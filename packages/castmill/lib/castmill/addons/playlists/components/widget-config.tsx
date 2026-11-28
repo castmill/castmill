@@ -1229,7 +1229,12 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
             // Bumped after an upload so the picker lists the new media.
             const [mediaListVersion, setMediaListVersion] = createSignal(0);
             const selectMedia = (media: JsonMedia) => {
-              setWidgetOptions({ ...widgetOptions(), [key]: media });
+              const processedMedia =
+                props.processedMedias?.().get(media.id) || media;
+              setWidgetOptions({
+                ...widgetOptions(),
+                [key]: processedMedia,
+              });
               setIsFormModified(true);
               setIsFormValid(checkFormValidity());
             };

@@ -458,4 +458,29 @@ describe('WidgetConfig media upload', () => {
 
     expect(previewOptions().image).toEqual(uploaded({ id: 7 }));
   });
+
+  it('uses processed media when a cached upload is selected again', async () => {
+    const [processedMedias, setProcessedMedias] = createSignal<
+      Map<number, ReturnType<typeof uploaded>>
+    >(new Map());
+    renderConfig({
+      item: imageItem(),
+      store: canCreateMedias,
+      processedMedias,
+    });
+
+    const cachedMedia = uploaded();
+    mediaUploadProps.current.onUpload(cachedMedia);
+    await waitFor(() => expect(previewOptions().image).toEqual(cachedMedia));
+
+    const readyMedia = uploaded({
+      status: 'ready',
+      files: { thumbnail: { uri: 'thumbnail.png' } },
+    });
+    setProcessedMedias(new Map([[42, readyMedia]]));
+    await waitFor(() => expect(previewOptions().image).toEqual(readyMedia));
+
+    mediaUploadProps.current.onUpload(cachedMedia);
+    await waitFor(() => expect(previewOptions().image).toEqual(readyMedia));
+  });
 });
