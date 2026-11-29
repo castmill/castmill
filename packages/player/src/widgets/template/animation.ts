@@ -4,7 +4,7 @@
  * This module provides a simple interface for animating components.
  *
  */
-import gsap from 'gsap';
+import { gsap } from 'gsap';
 import { Timeline, TimelineItem } from './timeline';
 
 export interface AnimationKeyframe {

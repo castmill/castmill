@@ -2,6 +2,7 @@ export * from './binding';
 export * from './group';
 export * from './image-carousel';
 export * from './image';
+export * from './motion';
 export * from './item';
 export * from './layout';
 export * from './paginated-list';
