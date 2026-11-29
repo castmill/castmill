@@ -109,6 +109,14 @@ Device playback does
 not wait for image preloading; a very slow or failed image may therefore be
 unavailable at its scheduled transition.
 
+`motion.ts` provides generic screensaver motion (zoom, pan, Ken Burns, random)
+as a GSAP timeline item (`applyMotion`). The `image` component uses it for
+`opts.motion`, animating an inner `data-motion` layer clipped by the component;
+without `motion` the image DOM is unchanged. The system Image widget exposes a
+`motion` option shown only while `autozoom` is on (migration
+`20261129100000_add_motion_to_image_widget.exs`). Only transforms are animated
+(Chrome 38 safe). Tests: `tests/motion.spec.ts`.
+
 The playlist editor measures dynamic item durations using a separate offscreen
 playlist. Measurements are hints for uninitialized preview widgets; their actual
 runtime duration supersedes the hint once loaded. Priming must not seek or reset
