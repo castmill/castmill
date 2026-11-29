@@ -165,6 +165,7 @@ export const Group: Component<GroupProps> = (props) => {
             component={component}
             globals={props.globals}
             timeline={props.timeline}
+            motionSchedule={props.motionSchedule}
             resourceManager={props.resourceManager}
             onReady={() => onReadyAfter(i())}
             onLayoutUpdate={props.onLayoutUpdate}

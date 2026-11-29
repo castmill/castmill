@@ -42,6 +42,12 @@ export interface MotionOptions {
   ease?: string;
 }
 
+export interface MotionSchedule {
+  displayDuration: number;
+  startOffset?: number;
+  cycleDuration?: number;
+}
+
 export const DEFAULT_MOTION_SCALE = 1.2;
 export const DEFAULT_MOTION_EASE = 'sine.inOut';
 const MIN_MOTION_SCALE = 1.05;
@@ -197,18 +203,35 @@ export function applyMotion(
   target: HTMLElement,
   motion: MotionOptions | undefined,
   duration: number,
-  random?: () => number
+  random?: () => number,
+  schedule?: MotionSchedule
 ): () => void {
-  const animation = motionAnimation(
-    motion,
+  const cycleDuration = schedule?.cycleDuration;
+  const animationDuration = Math.min(
     (motion && motion.duration) || duration,
-    random
+    cycleDuration || Number.POSITIVE_INFINITY
   );
+  const animation = motionAnimation(motion, animationDuration, random);
   if (!animation) return () => {};
+  if (cycleDuration) {
+    animation.init = {
+      repeat: -1,
+      repeatDelay: Math.max(0, cycleDuration - animationDuration) / 1000,
+    };
+  }
 
   // Show the first frame before the timeline starts playing.
   gsap.set(target, animation.keyframes[0].set!);
-  const cleanUp = applyAnimations(timeline, [animation], target);
+  const cleanUp = applyAnimations(
+    timeline,
+    [animation],
+    target,
+    undefined,
+    schedule?.startOffset || 0,
+    cycleDuration || schedule?.displayDuration,
+    Boolean(cycleDuration),
+    Boolean(schedule)
+  );
   return () => {
     cleanUp();
     gsap.set(target, { clearProps: 'transform' });
