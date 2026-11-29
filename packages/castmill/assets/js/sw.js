@@ -7,12 +7,19 @@
  */
 /// <reference lib="webworker" />
 
-// Version number - update this to force cache refresh
+// Version number - update this to force cache refresh. Changing it deletes
+// the cached player, so a device that goes offline before it is online again
+// can't start: only change it when the old cache must not be used.
 const SW_VERSION = '1.0.3';
 const APP_CACHE_NAME = `castmill-app-${SW_VERSION}`;
 
 // File patterns that should use network-first strategy (app code that may be updated)
 const NETWORK_FIRST_PATTERNS = [/\.js$/, /\.html$/, /\.css$/];
+
+// How long app code waits for the network before using the cached copy. A
+// network that drops packets (rather than refusing connections) would
+// otherwise keep a player that starts offline on a blank screen for minutes.
+const NETWORK_TIMEOUT_MS = 10000;
 
 // Request cache modes that explicitly ask for a network response.
 const BYPASS_CACHE_MODES = ['no-cache', 'reload', 'no-store'];
@@ -58,36 +65,14 @@ self.addEventListener('fetch', function (event) {
   const request = event.request;
   const url = new URL(request.url);
 
-  // Use network-first for app code (JS, HTML, CSS)
-  if (shouldUseNetworkFirst(url.pathname)) {
-    event.respondWith(
-      (async () => {
-        try {
-          // Try network first
-          const fetchRequest = request.clone();
-          const networkResponse = await fetch(fetchRequest);
-
-          // Cache the new response
-          if (networkResponse.ok) {
-            const cache = await caches.open(APP_CACHE_NAME);
-            cache.put(request, networkResponse.clone());
-          }
-
-          return networkResponse;
-        } catch (err) {
-          // Network failed, try cache
-          console.log(
-            'Network failed, falling back to cache for:',
-            url.pathname
-          );
-          const cachedResponse = await caches.match(request);
-          if (cachedResponse) {
-            return cachedResponse;
-          }
-          throw err;
-        }
-      })()
-    );
+  // Use network-first for app code: the player page itself (a navigation,
+  // e.g. to "/"), JS, HTML and CSS. The page must be cached too, or a player
+  // that starts offline has nothing to load.
+  if (
+    request.method === 'GET' &&
+    (request.mode === 'navigate' || shouldUseNetworkFirst(url.pathname))
+  ) {
+    event.respondWith(networkFirst(request, url));
   } else if (BYPASS_CACHE_MODES.indexOf(request.cache) !== -1) {
     // StorageBrowser refreshes cached data (channels, playlists) with
     // `cache: 'no-cache'`, so prefer the network over the stale copy. Fall back
@@ -126,3 +111,38 @@ self.addEventListener('fetch', function (event) {
     );
   }
 });
+
+async function networkFirst(request, url) {
+  const network = fetch(request.clone());
+  // Settled later when the cached copy is used: don't report it as unhandled.
+  network.catch(() => {});
+  try {
+    const networkResponse = await withTimeout(network, NETWORK_TIMEOUT_MS);
+
+    // Cache the new response. Not a redirected one: browsers refuse it as
+    // the answer to a navigation.
+    if (networkResponse.ok && !networkResponse.redirected) {
+      const cache = await caches.open(APP_CACHE_NAME);
+      await cache.put(request, networkResponse.clone());
+    }
+
+    return networkResponse;
+  } catch (err) {
+    // Network failed or is too slow, try cache
+    console.log('Network failed, falling back to cache for:', url.pathname);
+    const cachedResponse = await caches.match(request);
+    if (cachedResponse) {
+      return cachedResponse;
+    }
+    // Nothing cached: keep waiting for the network.
+    return network;
+  }
+}
+
+function withTimeout(promise, ms) {
+  let timer;
+  const timeout = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`no response in ${ms} ms`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
