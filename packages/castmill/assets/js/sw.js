@@ -168,7 +168,10 @@ async function networkFirst(request, url) {
   if (response.status >= 500) {
     const cachedResponse = await caches.match(request);
     if (cachedResponse) {
-      console.log(`Server error ${response.status}, using cache for:`, url.pathname);
+      console.log(
+        `Server error ${response.status}, using cache for:`,
+        url.pathname
+      );
       return cachedResponse;
     }
   }
