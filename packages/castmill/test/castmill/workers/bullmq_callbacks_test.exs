@@ -39,14 +39,18 @@ defmodule Castmill.Workers.BullMQCallbacksTest do
     assert log =~ "[warning]"
     assert log =~ "retrying queue=feed_media job=download id=7 attempt=1: :timeout"
 
-    # The last attempt is reported by on_failed instead.
-    assert capture_log(fn ->
-             assert processor.(%{job(3) | data: %{result: {:error, :timeout}}}) ==
-                      {:error, :timeout}
-           end) == ""
+    # The last attempt is reported by on_failed instead. capture_log also
+    # catches other async tests' logs, so look only for this worker's lines.
+    log =
+      capture_log(fn ->
+        assert processor.(%{job(3) | data: %{result: {:error, :timeout}}}) ==
+                 {:error, :timeout}
+      end)
 
-    assert capture_log(fn -> assert processor.(%{job(0) | data: %{result: :ok}}) == :ok end) ==
-             ""
+    refute log =~ "queue=feed_media"
+
+    log = capture_log(fn -> assert processor.(%{job(0) | data: %{result: :ok}}) == :ok end)
+    refute log =~ "queue=feed_media"
   end
 
   test "the processor logs and re-raises exceptions" do
