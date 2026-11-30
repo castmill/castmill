@@ -20,6 +20,7 @@ import { ComponentAnimation } from './animation';
 import { BaseComponentProps } from './interfaces/base-component-props';
 import { PlayerGlobals } from '../../interfaces/player-globals.interface';
 import { rectToStyle, zoneToStyle, LayoutRect } from './layout-utils';
+import { createIdleEffect } from '../../idle-effect';
 
 // Re-export from layout-utils for external use
 export { rectToStyle, zoneToStyle } from './layout-utils';
@@ -337,26 +338,22 @@ export const Layout: Component<LayoutProps> = (props) => {
 };
 
 /**
- * Placeholder component for containers without a playlist selected.
- * Shows an empty container with the positioning styles applied.
+ * Placeholder for zones without a playlist: Castmill's idle effect. Previews
+ * also name the reason, which screens on display do not show.
  */
 const LayoutContainerPlaceholder: Component<{
   style: JSX.CSSProperties;
+  globals: PlayerGlobals;
 }> = (props) => {
+  const effect = createIdleEffect(document, {
+    label:
+      props.globals.target === 'poster' ? undefined : 'No playlist selected',
+    still: props.globals.target === 'thumbnail',
+  });
+  onCleanup(() => effect.destroy());
   return (
-    <div
-      style={{
-        ...props.style,
-        display: 'flex',
-        'align-items': 'center',
-        'justify-content': 'center',
-        'background-color': 'rgba(128, 128, 128, 0.2)',
-        border: '1px dashed rgba(128, 128, 128, 0.5)',
-      }}
-    >
-      <span style={{ color: 'rgba(128, 128, 128, 0.7)', 'font-size': '0.8em' }}>
-        No playlist selected
-      </span>
+    <div data-empty-zone="" style={{ ...props.style, overflow: 'hidden' }}>
+      {effect.el}
     </div>
   );
 };
@@ -377,7 +374,9 @@ const LayoutContainer: Component<{
     props.container.playlist.items.length === 0
   ) {
     onMount(() => props.onReady());
-    return <LayoutContainerPlaceholder style={props.style} />;
+    return (
+      <LayoutContainerPlaceholder style={props.style} globals={props.globals} />
+    );
   }
 
   let containerRef: HTMLDivElement | undefined;

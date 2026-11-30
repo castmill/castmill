@@ -153,6 +153,23 @@ are primed before displaying the playlist. After priming:
 2. The controls are updated with the correct total duration
 3. Layer offsets are computed for proper sequential playback
 
+### Idle Effect (`src/idle-effect.ts`)
+
+`createIdleEffect(document, { logoUrl?, label?, still? })` returns Castmill's
+signature "nothing to play" screen: three soft brand-coloured lights
+(blue, violet, cyan) drifting over dark navy. It is plain DOM plus one shared
+`<style>` per document, so both Solid templates and the device shell can use
+it. Lights only move with prefixed CSS transforms, without canvas, filters,
+blend modes or Grid, so it stays smooth on Chrome 38 players.
+
+- Layout zones without a playlist render it. Previews add the English label
+  "No playlist selected"; screens (`target: 'poster'`) show no text, and
+  thumbnails show a still frame.
+- The device shows it, with the Castmill logo, at the bottom of its content
+  element while the content queue is empty. It hides immediately when content
+  is queued and shows again only after three empty one-second checks, to bridge
+  the gap between playlists (`Device.startIdleEffect`).
+
 ### Playback Debug Overlay (`src/debug.ts`)
 
 A debug overlay shows the item that each playlist is playing: its position
