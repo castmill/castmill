@@ -14,11 +14,7 @@ import { ComponentAnimation } from './animation';
 import { BaseComponentProps } from './interfaces/base-component-props';
 import { ResourceManager } from '@castmill/cache';
 import { PlayerGlobals } from '../../interfaces/player-globals.interface';
-import {
-  createImageObjectUrl,
-  getImageMediaWithTimeout,
-  prepareImage,
-} from './image-loading';
+import { getImageMediaWithTimeout, prepareImage } from './image-loading';
 import { TimelineBasic } from './timeline';
 export { preloadImages as preloadCarouselImages } from './image-loading';
 
@@ -35,7 +31,6 @@ const TRANSITION_SECONDS = 1;
 interface CarouselImageUrl {
   url: string;
   users: number;
-  release: () => void;
 }
 
 const sharedImageUrls = new WeakMap<
@@ -280,12 +275,21 @@ export const ImageCarousel: Component<ImageCarouselProps> = (props) => {
   const releaseImageUrl = (source: string, imageUrl: CarouselImageUrl) => {
     objectUrls.delete(source);
     if (--imageUrl.users === 0) {
-      imageUrl.release();
+      window.URL.revokeObjectURL(imageUrl.url);
       sharedObjectUrls.delete(source);
     }
   };
 
   const displayImageUrl = (source: string): string => {
+    const match = /^data:(image\/[^;,]+(?:;[^,]*)?);base64,/i.exec(source);
+    if (
+      !match ||
+      typeof window.URL?.createObjectURL !== 'function' ||
+      typeof window.URL?.revokeObjectURL !== 'function' ||
+      typeof window.Blob !== 'function'
+    ) {
+      return source;
+    }
     const existing = objectUrls.get(source);
     if (existing) return existing.url;
     // Incoming widgets overlap their predecessor while preparing. Reuse its
@@ -297,13 +301,27 @@ export const ImageCarousel: Component<ImageCarouselProps> = (props) => {
       return shared.url;
     }
 
-    const lease = createImageObjectUrl(source);
-    if (lease.url === source) return source;
-    // Keep megabytes of base64 out of animated CSS; cache identities stay intact.
-    const imageUrl = { ...lease, users: 1 };
-    sharedObjectUrls.set(source, imageUrl);
-    objectUrls.set(source, imageUrl);
-    return imageUrl.url;
+    try {
+      const decoded = window.atob(source.slice(match[0].length));
+      const bytes = new Uint8Array(decoded.length);
+      for (let index = 0; index < decoded.length; index++) {
+        bytes[index] = decoded.charCodeAt(index);
+      }
+      // Keep megabytes of base64 out of animated CSS; cache identities stay intact.
+      const url = window.URL.createObjectURL(
+        new window.Blob([bytes], { type: match[1] })
+      );
+      const imageUrl = { url, users: 1 };
+      sharedObjectUrls.set(source, imageUrl);
+      objectUrls.set(source, imageUrl);
+      return url;
+    } catch (error) {
+      console.warn(
+        'Could not create carousel image object URL, using data URL',
+        error
+      );
+      return source;
+    }
   };
 
   const releaseUnusedUrls = () => {

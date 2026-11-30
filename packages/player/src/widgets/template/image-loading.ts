@@ -2,45 +2,6 @@ import type { ResourceManager } from '@castmill/cache';
 
 const IMAGE_CACHE_TIMEOUT_MS = 5000;
 
-export function createImageObjectUrl(source: string): {
-  url: string;
-  release: () => void;
-} {
-  const match = /^data:(image\/[^;,]+(?:;[^,]*)?);base64,/i.exec(source);
-  if (
-    !match ||
-    typeof window === 'undefined' ||
-    typeof window.URL?.createObjectURL !== 'function' ||
-    typeof window.URL?.revokeObjectURL !== 'function' ||
-    typeof window.Blob !== 'function'
-  ) {
-    return { url: source, release: () => {} };
-  }
-
-  try {
-    const decoded = window.atob(source.slice(match[0].length));
-    const bytes = new Uint8Array(decoded.length);
-    for (let index = 0; index < decoded.length; index++) {
-      bytes[index] = decoded.charCodeAt(index);
-    }
-    const url = window.URL.createObjectURL(
-      new window.Blob([bytes], { type: match[1] })
-    );
-    let released = false;
-    return {
-      url,
-      release: () => {
-        if (released) return;
-        released = true;
-        window.URL.revokeObjectURL(url);
-      },
-    };
-  } catch (error) {
-    console.warn('Could not create image object URL, using data URL', error);
-    return { url: source, release: () => {} };
-  }
-}
-
 export async function getImageMediaWithTimeout(
   resourceManager: Pick<ResourceManager, 'getMedia'>,
   url: string

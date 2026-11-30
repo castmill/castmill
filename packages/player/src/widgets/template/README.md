@@ -321,10 +321,12 @@ Displays static or dynamic images with customizable sizing.
 
 `opts.motion` adds slow screensaver motion (Ken Burns): an effect name
 (`zoom-in`, `zoom-out`, `pan-left`, `pan-right`, `pan-up`, `pan-down`,
-`ken-burns`, `random` or `none`) or `{ effect, scale?, duration?, ease? }`, with
-bindings allowed for the whole value or each field. The image is then drawn on
-an inner `data-motion` layer clipped by the component. The motion lasts the
-widget duration unless `duration` (ms) is set.
+`ken-burns`, `random` or `none`) or `{ effect, scale? }`, with bindings
+allowed for the whole value or each field. The image is then drawn on an inner
+`data-motion` layer clipped by the component. The motion lasts the display time
+(the widget's duration, else the image's `duration`), so it never changes how
+long the image is shown. Inside a paginated list or scroller it lasts the
+image's `duration`, which can lengthen a shorter page.
 
 The motion itself lives in `motion.ts` and is generic: `resolveMotion` reads
 the option, `motionKeyframes`/`motionAnimation` build the preset, and

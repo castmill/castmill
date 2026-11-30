@@ -22,12 +22,6 @@ export interface TimelineItem {
   // This duration overrides the duration of the child.
   duration?: number;
 
-  // Keep the item from changing the duration of its parent timeline.
-  excludeFromDuration?: boolean;
-
-  // Keep the item from setting the duration used by dependent animations.
-  excludeFromDurationSource?: boolean;
-
   // The child timeline.
   child: TimelineBasic;
 }
@@ -43,10 +37,6 @@ export class Timeline implements TimelineBasic {
   intervalTimer: ReturnType<typeof setInterval> | undefined;
 
   private opts: { loop?: boolean; duration?: number };
-  private durationListeners = new Set<{
-    listener: (duration: number) => void;
-    excludeDecorativeMotion: boolean;
-  }>();
 
   // Any item has repeat enabled.
   private hasRepeat: boolean = false;
@@ -67,16 +57,6 @@ export class Timeline implements TimelineBasic {
 
   setDuration(duration: number) {
     this.opts.duration = duration;
-    this.notifyDurationChange();
-  }
-
-  observeDuration(
-    listener: (duration: number) => void,
-    excludeDecorativeMotion = false
-  ): () => void {
-    const subscription = { listener, excludeDecorativeMotion };
-    this.durationListeners.add(subscription);
-    return () => this.durationListeners.delete(subscription);
   }
 
   play(offset: number = 0) {
@@ -314,12 +294,11 @@ export class Timeline implements TimelineBasic {
   }
 
   add(item: TimelineItem) {
-    if (item.repeat && !item.excludeFromDuration) {
+    if (item.repeat) {
       this.hasRepeat = true;
     }
     this.items.push(item);
     this.items.sort((a, b) => a.start - b.start);
-    this.notifyDurationChange();
   }
 
   remove(item: TimelineItem) {
@@ -334,11 +313,8 @@ export class Timeline implements TimelineBasic {
 
     this.nextEndTick = 0;
     this.hasRepeat =
-      this.items.some((item) => item.repeat && !item.excludeFromDuration) ||
-      [...this.playing].some(
-        (item) => item.repeat && !item.excludeFromDuration
-      );
-    this.notifyDurationChange();
+      this.items.some((item) => item.repeat) ||
+      [...this.playing].some((item) => item.repeat);
   }
 
   isPlaying(item: TimelineItem) {
@@ -356,7 +332,7 @@ export class Timeline implements TimelineBasic {
     return !!this.opts.loop && !this.hasRepeat;
   }
 
-  duration(excludeDecorativeMotion = false) {
+  duration() {
     // Return static duration if explicitly set
     if (this.opts.duration) {
       return this.opts.duration;
@@ -366,12 +342,6 @@ export class Timeline implements TimelineBasic {
     // For repeat items, use their explicit duration if set (one loop cycle).
     // This gives us the total duration for one complete playthrough.
     const itemsDuration = this.items.reduce((acc: number, item) => {
-      if (
-        item.excludeFromDuration ||
-        (excludeDecorativeMotion && item.excludeFromDurationSource)
-      ) {
-        return acc;
-      }
       // For repeat items, only count them if they have an explicit duration
       // (representing one loop cycle). Repeat items without duration play indefinitely.
       if (item.repeat) {
@@ -387,12 +357,6 @@ export class Timeline implements TimelineBasic {
     }, 0);
 
     const playingDuration = [...this.playing].reduce((acc: number, item) => {
-      if (
-        item.excludeFromDuration ||
-        (excludeDecorativeMotion && item.excludeFromDurationSource)
-      ) {
-        return acc;
-      }
       if (item.repeat) {
         if (item.duration) {
           return Math.max(acc, item.start + item.duration);
@@ -413,11 +377,5 @@ export class Timeline implements TimelineBasic {
       clearInterval(this.intervalTimer);
       this.intervalTimer = undefined;
     }
-  }
-
-  private notifyDurationChange() {
-    this.durationListeners.forEach((subscription) =>
-      subscription.listener(this.duration(subscription.excludeDecorativeMotion))
-    );
   }
 }

@@ -82,8 +82,6 @@ describe('Motion', () => {
       const options: Record<string, unknown> = {
         effect: 'pan-left',
         scale: '1.3',
-        duration: 5000,
-        ease: 'none',
       };
       const resolve = (option: unknown) =>
         option && typeof option === 'object' && 'key' in (option as object)
@@ -92,29 +90,19 @@ describe('Motion', () => {
 
       expect(
         resolveMotion(
-          {
-            effect: { key: 'effect' },
-            scale: { key: 'scale' },
-            duration: { key: 'duration' },
-            ease: { key: 'ease' },
-          },
+          { effect: { key: 'effect' }, scale: { key: 'scale' } },
           resolve
         )
-      ).to.deep.equal({
-        effect: 'pan-left',
-        scale: 1.3,
-        duration: 5000,
-        ease: 'none',
-      });
+      ).to.deep.equal({ effect: 'pan-left', scale: 1.3 });
       expect(resolveMotion({ key: 'effect' }, resolve)).to.deep.equal({
         effect: 'pan-left',
       });
     });
 
     it('ignores invalid numbers', () => {
-      expect(
-        resolveMotion({ effect: 'zoom-out', scale: -1, duration: 'soon' })
-      ).to.deep.equal({ effect: 'zoom-out' });
+      expect(resolveMotion({ effect: 'zoom-out', scale: -1 })).to.deep.equal({
+        effect: 'zoom-out',
+      });
     });
   });
 
@@ -208,10 +196,6 @@ describe('Motion', () => {
           },
         ],
       });
-      expect(
-        motionAnimation({ effect: 'zoom-in', ease: 'none' }, 8000)!.keyframes[1]
-          .to!.ease
-      ).to.equal('none');
     });
 
     it('has no animation without motion or duration', () => {
@@ -249,17 +233,16 @@ describe('Motion', () => {
         expect(target.style.transform).to.equal('');
       }));
 
-    it('prefers the duration of the motion', () =>
+    it('starts pans zoomed in', () =>
       withDom((dom) => {
         const timeline = new Timeline('motion');
         const target = dom.window.document.createElement('div');
         const cleanUp = applyMotion(
           timeline,
           target,
-          { effect: 'pan-left', duration: 4000 },
+          { effect: 'pan-left' },
           10000
         );
-        expect(timeline.items[0].duration).to.equal(4000);
         // Pans start zoomed in, before playback.
         expect(target.style.transform).to.contain('scale(1.2');
         expect(target.style.transform).to.contain('8%');
@@ -333,174 +316,28 @@ describe('Motion', () => {
         }
       ));
 
-    it('keeps the image display duration independent of motion duration', () =>
+    it('lasts the display time without changing it', () =>
       showImage(
-        {
-          url: { key: 'options.url' },
-          duration: 20000,
-          motion: { key: 'options.motion' },
-        },
-        { url: 'photo.jpg', motion: { effect: 'zoom-in', duration: 4000 } },
+        { url: { key: 'options.url' }, motion: { key: 'options.motion' } },
+        { url: 'photo.jpg', motion: 'pan-left', duration: 20 },
         (_root, widget) => {
           const timeline = (widget as any).timeline as Timeline;
-          const motionItem = timeline.items.find(
-            (item) => item.excludeFromDurationSource
-          );
-          expect(motionItem?.duration).to.equal(20000);
-          expect(timeline.duration()).to.equal(20000);
+          expect(timeline.items).to.have.length(1);
+          expect(timeline.items[0].duration).to.equal(20000);
           expect(widget.duration()).to.equal(20000);
-          expect(motionItem?.child.duration()).to.equal(4);
         }
       ));
 
-    it('updates the default motion length when another component sets the duration', () =>
+    it('uses the image duration when the widget has none', () =>
       showImage(
-        {
-          url: { key: 'options.url' },
-          motion: { key: 'options.motion' },
-        },
-        { url: 'photo.jpg', motion: 'zoom-in' },
+        { url: { key: 'options.url' }, motion: 'zoom-in' },
+        { url: 'photo.jpg' },
         (_root, widget) => {
           const timeline = (widget as any).timeline as Timeline;
-          const videoItem = {
-            start: 0,
-            duration: 20000,
-            child: {
-              duration: () => 20000,
-              seek: () => {},
-              play: () => {},
-              pause: () => {},
-            },
-          };
-          timeline.add(videoItem);
-          const motionItem = timeline.items.find(
-            (item) => item.excludeFromDurationSource
-          );
-          expect(motionItem?.duration).to.equal(20000);
-          expect(timeline.duration()).to.equal(20000);
-          timeline.remove(videoItem);
-          expect(timeline.duration()).to.equal(10000);
+          expect(timeline.items[0].duration).to.equal(10000);
+          expect(widget.duration()).to.equal(10000);
         }
       ));
-
-    it('uses a render-only Blob URL for cached data images and revokes it on cleanup', async () => {
-      const blobs: Blob[] = [];
-      const revoked: string[] = [];
-      let background = '';
-      await withDom(async (dom) => {
-        dom.window.URL.createObjectURL = (blob: Blob) => {
-          blobs.push(blob);
-          return 'blob:motion-image';
-        };
-        dom.window.URL.revokeObjectURL = (url: string) => revoked.push(url);
-        const widget = new TemplateWidget(
-          { getMedia: async () => 'data:image/png;base64,AA==' } as any,
-          {
-            widget: {
-              name: 'image-motion',
-              template: {
-                type: 'image',
-                name: 'image',
-                opts: { url: 'photo.png', motion: 'zoom-in' },
-              },
-            } as any,
-            config: { options: {}, data: {} } as any,
-            globals: { target: 'poster' } as any,
-          }
-        );
-        const root = dom.window.document.getElementById('root')!;
-        try {
-          await firstValueFrom(widget.show(root, 0));
-          const layer = root.querySelector('[data-motion]') as HTMLElement;
-          background = layer.style.backgroundImage;
-        } finally {
-          widget.stop();
-          await widget.unload();
-        }
-      });
-
-      expect(background).to.contain('blob:motion-image');
-      expect(blobs).to.have.length(1);
-      expect(revoked).to.deep.equal(['blob:motion-image']);
-    });
-
-    it('starts paginated image motion with its page and repeats each list cycle', async () => {
-      await withDom(async (dom) => {
-        const globals = globalThis as any;
-        const savedRequestAnimationFrame = globals.requestAnimationFrame;
-        const savedRect =
-          dom.window.HTMLElement.prototype.getBoundingClientRect;
-        const rect = {
-          x: 0,
-          y: 0,
-          top: 0,
-          right: 400,
-          bottom: 200,
-          left: 0,
-          width: 400,
-          height: 200,
-          toJSON: () => ({}),
-        };
-        globals.requestAnimationFrame = (callback: () => void) =>
-          setTimeout(callback, 0);
-        dom.window.HTMLElement.prototype.getBoundingClientRect = () =>
-          rect as any;
-        const widget = new TemplateWidget(
-          { getMedia: async (url: string) => `/cached/${url}` } as any,
-          {
-            widget: {
-              name: 'paginated-images',
-              template: {
-                type: 'paginated-list',
-                name: 'pages',
-                opts: {
-                  items: { key: 'data.images' },
-                  pageDuration: 5,
-                  pageSize: 1,
-                },
-                component: {
-                  type: 'image',
-                  name: 'page-image',
-                  opts: { url: { key: '$.url' }, motion: 'zoom-in' },
-                },
-              },
-            } as any,
-            config: {
-              options: {},
-              data: { images: [{ url: 'first.png' }, { url: 'second.png' }] },
-            } as any,
-            globals: { target: 'poster' } as any,
-          }
-        );
-        const root = dom.window.document.getElementById('root')!;
-        try {
-          await firstValueFrom(widget.show(root, 0));
-          const motionItems = (widget as any).timeline.items.filter(
-            (item: any) => item.excludeFromDuration
-          );
-          expect(
-            motionItems
-              .map((item: any) => item.start)
-              .sort((a: number, b: number) => a - b)
-          ).to.deep.equal([0, 6000]);
-          expect(motionItems).to.have.length(2);
-          motionItems.forEach((item: any) => {
-            expect(item.duration).to.equal(13000);
-            expect(item.child.repeat()).to.equal(-1);
-            expect(item.child.repeatDelay()).to.equal(8);
-          });
-        } finally {
-          widget.stop();
-          await widget.unload();
-          dom.window.HTMLElement.prototype.getBoundingClientRect = savedRect;
-          if (savedRequestAnimationFrame) {
-            globals.requestAnimationFrame = savedRequestAnimationFrame;
-          } else {
-            delete globals.requestAnimationFrame;
-          }
-        }
-      });
-    });
 
     it('keeps a still image without motion', () =>
       showImage(

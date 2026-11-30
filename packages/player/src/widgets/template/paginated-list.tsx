@@ -21,7 +21,6 @@ import {
 } from './template';
 import { ResourceManager } from '@castmill/cache';
 import { Timeline, TimelineItem } from './timeline';
-import type { MotionSchedule } from './motion';
 import { ComponentAnimation } from './animation';
 import { BaseComponentProps } from './interfaces/base-component-props';
 import { PlayerGlobals } from '../../interfaces/player-globals.interface';
@@ -409,11 +408,6 @@ const AllPages: Component<PaginatedListProps> = (props) => {
                 pageIndex={i()}
                 totalPages={pages().length}
                 duration={pageSeconds(props.opts)}
-                motionSchedule={pageMotionSchedule(
-                  pages(),
-                  i(),
-                  pageSeconds(props.opts)
-                )}
                 skipAnimation={pages().length === 1}
                 resourceManager={props.resourceManager}
                 globals={props.globals}
@@ -441,7 +435,6 @@ const Page: Component<{
   pageIndex: number;
   totalPages: number;
   duration: number;
-  motionSchedule: MotionSchedule;
   skipAnimation: boolean;
   resourceManager: ResourceManager;
   globals: PlayerGlobals;
@@ -522,7 +515,6 @@ const Page: Component<{
             context={item}
             component={props.component}
             timeline={props.timeline}
-            motionSchedule={props.motionSchedule}
             resourceManager={props.resourceManager}
             onReady={() => onItemReady(i())}
             onLayoutUpdate={props.onLayoutUpdate}
@@ -533,36 +525,6 @@ const Page: Component<{
     </div>
   );
 };
-
-function pageMotionSchedule(
-  pages: any[][],
-  pageIndex: number,
-  pageDuration: number
-): MotionSchedule {
-  const transitionDuration = (page: any[]) =>
-    1 + Math.max(0, page.length - 1) * 0.1;
-  let startOffset = 0;
-  let cycleDuration = pageDuration;
-
-  if (pages.length > 1) {
-    if (pageIndex > 0) {
-      startOffset = pageDuration + transitionDuration(pages[0]);
-    }
-    cycleDuration += transitionDuration(pages[0]);
-    for (let index = 1; index < pages.length; index++) {
-      if (index < pageIndex) {
-        startOffset += pageDuration + 2 * transitionDuration(pages[index]);
-      }
-      cycleDuration += pageDuration + 2 * transitionDuration(pages[index]);
-    }
-  }
-
-  return {
-    displayDuration: pageDuration * 1000,
-    startOffset: startOffset * 1000,
-    cycleDuration: cycleDuration * 1000,
-  };
-}
 
 /**
  * Calculates how many items can fit in the container based on height

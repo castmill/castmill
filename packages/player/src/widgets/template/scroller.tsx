@@ -557,7 +557,6 @@ export const Scroller: Component<ScrollerProps> = (props) => {
                 context={entry.item}
                 component={props.component}
                 timeline={props.timeline}
-                motionSchedule={props.motionSchedule}
                 resourceManager={props.resourceManager}
                 onReady={() => onItemReady(entry, entry.revision)}
                 onLayoutUpdate={() => {

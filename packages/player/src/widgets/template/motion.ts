@@ -36,20 +36,11 @@ export interface MotionOptions {
   effect: MotionEffect;
   /** Largest scale of the target, between 1.05 and 2. Default 1.2. */
   scale?: number;
-  /** Duration in milliseconds. Default: the display time of the component. */
-  duration?: number;
-  /** GSAP ease. Default `sine.inOut`, a smooth start and stop. */
-  ease?: string;
-}
-
-export interface MotionSchedule {
-  displayDuration: number;
-  startOffset?: number;
-  cycleDuration?: number;
 }
 
 export const DEFAULT_MOTION_SCALE = 1.2;
-export const DEFAULT_MOTION_EASE = 'sine.inOut';
+// A smooth start and stop.
+const MOTION_EASE = 'sine.inOut';
 const MIN_MOTION_SCALE = 1.05;
 const MAX_MOTION_SCALE = 2;
 // Share of the room left by the scale that pans use, so edges never show.
@@ -100,23 +91,14 @@ export function resolveMotion(
 
   const motion: MotionOptions = { effect };
   const scale = positiveNumber(resolve(fields.scale));
-  const duration = positiveNumber(resolve(fields.duration));
-  const ease = resolve(fields.ease);
   if (scale !== undefined) motion.scale = scale;
-  if (duration !== undefined) motion.duration = duration;
-  if (typeof ease === 'string' && ease) motion.ease = ease;
   return motion;
 }
 
 /** True when both options describe the same motion. */
 export function sameMotion(a?: MotionOptions, b?: MotionOptions): boolean {
   if (!a || !b) return a === b;
-  return (
-    a.effect === b.effect &&
-    a.scale === b.scale &&
-    a.duration === b.duration &&
-    a.ease === b.ease
-  );
+  return a.effect === b.effect && a.scale === b.scale;
 }
 
 /**
@@ -186,7 +168,7 @@ export function motionAnimation(
         to: {
           ...keyframes.to,
           duration: duration / 1000,
-          ease: motion.ease || DEFAULT_MOTION_EASE,
+          ease: MOTION_EASE,
         },
       },
     ],
@@ -194,8 +176,9 @@ export function motionAnimation(
 }
 
 /**
- * Animates `target` with `motion` on `timeline` for `duration` milliseconds
- * (`motion.duration` takes precedence). Returns a function that stops the
+ * Animates `target` with `motion` on `timeline` for `duration` milliseconds,
+ * the display time of the component: the motion then ends with it and never
+ * changes how long the component is shown. Returns a function that stops the
  * motion and clears the transform.
  */
 export function applyMotion(
@@ -203,35 +186,14 @@ export function applyMotion(
   target: HTMLElement,
   motion: MotionOptions | undefined,
   duration: number,
-  random?: () => number,
-  schedule?: MotionSchedule
+  random?: () => number
 ): () => void {
-  const cycleDuration = schedule?.cycleDuration;
-  const animationDuration = Math.min(
-    (motion && motion.duration) || duration,
-    cycleDuration || Number.POSITIVE_INFINITY
-  );
-  const animation = motionAnimation(motion, animationDuration, random);
+  const animation = motionAnimation(motion, duration, random);
   if (!animation) return () => {};
-  if (cycleDuration) {
-    animation.init = {
-      repeat: -1,
-      repeatDelay: Math.max(0, cycleDuration - animationDuration) / 1000,
-    };
-  }
 
   // Show the first frame before the timeline starts playing.
   gsap.set(target, animation.keyframes[0].set!);
-  const cleanUp = applyAnimations(
-    timeline,
-    [animation],
-    target,
-    undefined,
-    schedule?.startOffset || 0,
-    cycleDuration || schedule?.displayDuration,
-    Boolean(cycleDuration),
-    Boolean(schedule)
-  );
+  const cleanUp = applyAnimations(timeline, [animation], target);
   return () => {
     cleanUp();
     gsap.set(target, { clearProps: 'transform' });

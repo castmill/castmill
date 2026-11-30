@@ -37,10 +37,7 @@ export const applyAnimations = (
    * If not provided, negative start times will be treated as 0.
    */
   parentDuration?: number,
-  startOffset = 0,
-  itemDuration?: number,
-  excludeFromDuration = false,
-  excludeFromDurationSource = false
+  startOffset = 0
 ) => {
   const addedItems: TimelineItem[] = [];
   const timelines: gsap.core.Timeline[] = [];
@@ -77,11 +74,9 @@ export const applyAnimations = (
 
     const tlItem = {
       start: startTime,
-      duration: itemDuration ?? tl.duration() * 1000,
+      duration: tl.duration() * 1000,
       repeat: !!tl.repeat(),
       child: tl,
-      excludeFromDuration,
-      excludeFromDurationSource,
     };
 
     timeline.add(tlItem);

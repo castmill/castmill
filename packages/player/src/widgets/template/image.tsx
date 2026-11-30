@@ -15,11 +15,7 @@ import { ComponentAnimation, applyAnimations } from './animation';
 import { BaseComponentProps } from './interfaces/base-component-props';
 import { ResourceManager } from '@castmill/cache';
 import { PlayerGlobals } from '../../interfaces/player-globals.interface';
-import {
-  createImageObjectUrl,
-  getImageMediaWithTimeout,
-  prepareImage,
-} from './image-loading';
+import { getImageMediaWithTimeout, prepareImage } from './image-loading';
 import {
   applyMotion,
   MotionOptions,
@@ -112,24 +108,16 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
   let preparation: ReturnType<typeof prepareImage> | undefined;
   let pending: 'cache lookup' | 'load/decode' | undefined;
   let pendingSince = 0;
-  let backgroundTarget: HTMLDivElement | undefined;
-  let displayUrlRelease: (() => void) | undefined;
   const loadBlock = {};
 
   // Options are resolved again on every binding change; only a different
-  // motion may restart it.
+  // motion restarts it.
   const motion = createMemo(() => props.opts.motion, undefined, {
     equals: sameMotion,
   });
-  // With motion, the image is a layer that moves inside this clipping frame.
+  // With motion, the image is drawn on a layer that moves inside this
+  // element, which clips it.
   const [motionLayer, setMotionLayer] = createSignal<HTMLDivElement>();
-  const [timelineDuration, setTimelineDuration] = createSignal(
-    props.timeline.duration(true)
-  );
-  const stopObservingDuration = props.timeline.observeDuration(
-    setTimelineDuration,
-    true
-  );
 
   const stopObserving = props.globals.observeWidgetPlayback?.(() => {
     if (!pending) return;
@@ -156,14 +144,11 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
     );
   });
 
-  const style = createMemo((): JSX.CSSProperties => {
-    const base = merged();
-    if (!motion()) return base;
-    return {
-      ...base,
-      overflow: 'hidden',
-      position: base.position || 'relative',
-    };
+  const frameStyle = createMemo((): JSX.CSSProperties => {
+    const style = merged();
+    return motion()
+      ? { ...style, overflow: 'hidden', position: style.position || 'relative' }
+      : style;
   });
 
   const layerStyle = createMemo((): JSX.CSSProperties => ({
@@ -177,12 +162,22 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
     'background-position': merged()['background-position'],
   }));
 
+  createEffect(() => {
+    const layer = motionLayer();
+    const currentMotion = motion();
+    if (!layer || !currentMotion) return;
+    // The display time: fixed by the widget when it has a duration option.
+    const duration =
+      props.timeline.duration() ||
+      props.opts.duration ||
+      DEFAULT_IMAGE_DURATION;
+    onCleanup(applyMotion(props.timeline, layer, currentMotion, duration));
+  });
+
   onCleanup(() => {
     stopObserving?.();
-    stopObservingDuration();
     loadId++;
     preparation?.release();
-    displayUrlRelease?.();
     props.globals.setPlaybackBlocked?.(loadBlock);
     cleanUpAnimations?.();
   });
@@ -201,44 +196,18 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
   });
 
   createEffect(() => {
-    const layer = motionLayer();
-    const currentMotion = motion();
-    if (!layer || !currentMotion) return;
-    const duration =
-      props.motionSchedule?.displayDuration ||
-      timelineDuration() ||
-      props.opts.duration ||
-      DEFAULT_IMAGE_DURATION;
-    onCleanup(
-      applyMotion(props.timeline, layer, currentMotion, duration, undefined, {
-        displayDuration: duration,
-        startOffset: props.motionSchedule?.startOffset,
-        cycleDuration: props.motionSchedule?.cycleDuration,
-      })
-    );
-  });
-
-  createEffect(() => {
     const sourceUrl =
       props.opts.url?.trim?.() || props.opts.fallbackUrl?.trim?.() || '';
-    const target = motion() ? motionLayer() : imageRef;
+    const layer = motion() ? motionLayer() : undefined;
+    const target = layer || imageRef;
     const currentLoad = ++loadId;
     preparation?.release();
     preparation = undefined;
-    if (displayUrlRelease) {
-      if (backgroundTarget) {
-        backgroundTarget.style.backgroundImage = '';
-      }
-      displayUrlRelease();
-      displayUrlRelease = undefined;
-    }
     pending = undefined;
     props.globals.setPlaybackBlocked?.(loadBlock);
-    if (backgroundTarget && backgroundTarget !== target) {
-      backgroundTarget.style.backgroundImage = '';
-    }
-    backgroundTarget = target;
     if (!target) return;
+    // Only the layer shows the image while there is motion.
+    if (layer && imageRef) imageRef.style.backgroundImage = '';
 
     if (!sourceUrl) {
       target.style.backgroundImage = '';
@@ -262,12 +231,8 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
             'Image unavailable from cache; trying the original source'
           );
         }
-        const source = cachedUrl || sourceUrl;
-        const renderUrl = motion() ? createImageObjectUrl(source) : undefined;
-        displayUrlRelease = renderUrl?.release;
-        const imageUrl = renderUrl?.url || source;
-        target.style.backgroundImage = `url(${imageUrl})`;
-        const loading = prepareImage(imageUrl);
+        target.style.backgroundImage = `url(${cachedUrl || sourceUrl})`;
+        const loading = prepareImage(cachedUrl || sourceUrl);
         preparation = loading;
         await loading.ready;
         if (currentLoad !== loadId) return;
@@ -298,7 +263,7 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
       ref={imageRef}
       data-component="image"
       data-name={props.name}
-      style={style()}
+      style={frameStyle()}
     >
       <Show when={motion()}>
         <div

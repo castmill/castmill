@@ -24,7 +24,6 @@ import {
 } from './template';
 import { Layout, LayoutComponent } from './layout';
 import { Timeline } from './timeline';
-import { BaseComponentProps } from './interfaces/base-component-props';
 import { PlayerGlobals } from '../../interfaces/player-globals.interface';
 
 /**
@@ -69,7 +68,6 @@ export const Item: Component<{
   resourceManager: ResourceManager;
   globals: PlayerGlobals;
   onReady: () => void;
-  motionSchedule?: BaseComponentProps['motionSchedule'];
   onLayoutUpdate?: () => void;
 }> = (props) => {
   const style = createMemo(() => {
@@ -120,7 +118,6 @@ export const Item: Component<{
               props.globals
             )}
             style={style()}
-            motionSchedule={props.motionSchedule}
             animations={props.component.animations}
             timeline={props.timeline}
             resourceManager={props.resourceManager}
@@ -139,7 +136,6 @@ export const Item: Component<{
             )}
             style={style()}
             timeline={props.timeline}
-            motionSchedule={props.motionSchedule}
             resourceManager={props.resourceManager}
             globals={props.globals}
             onReady={props.onReady}
@@ -198,7 +194,6 @@ export const Item: Component<{
             style={style()}
             animations={(props.component as GroupComponent).animations}
             timeline={props.timeline}
-            motionSchedule={props.motionSchedule}
             resourceManager={props.resourceManager}
             globals={props.globals}
             onReady={props.onReady}
@@ -238,7 +233,6 @@ export const Item: Component<{
             component={(props.component as PaginatedListComponent).component}
             style={style()}
             timeline={props.timeline}
-            motionSchedule={props.motionSchedule}
             resourceManager={props.resourceManager}
             globals={props.globals}
             onReady={props.onReady}
@@ -258,7 +252,6 @@ export const Item: Component<{
             component={(props.component as ScrollerComponent).component}
             style={style()}
             timeline={props.timeline}
-            motionSchedule={props.motionSchedule}
             resourceManager={props.resourceManager}
             globals={props.globals}
             onReady={props.onReady}
