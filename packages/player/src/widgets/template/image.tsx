@@ -207,7 +207,7 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
     props.globals.setPlaybackBlocked?.(loadBlock);
     if (!target) return;
     // Only the layer shows the image while there is motion.
-    if (layer && imageRef) imageRef.style.backgroundImage = '';
+    if (layer?.parentElement) layer.parentElement.style.backgroundImage = '';
 
     if (!sourceUrl) {
       target.style.backgroundImage = '';
