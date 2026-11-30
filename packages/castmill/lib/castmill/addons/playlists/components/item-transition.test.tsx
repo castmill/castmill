@@ -105,6 +105,7 @@ describe('ItemTransition', () => {
       })
     );
     expect(tab.textContent).toContain('playlists.transition.item.custom');
+    expect(screen.getByTestId('item-transition-popover')).toBeTruthy();
   });
 
   it('resets an override to the playlist default with null', async () => {
@@ -123,7 +124,7 @@ describe('ItemTransition', () => {
     await vi.waitFor(() => expect(onChange).toHaveBeenCalledWith(null));
   });
 
-  it('closes on Escape and on outside pointer presses', () => {
+  it('closes on Escape, outside presses and the close button', () => {
     const { tab } = renderTransition();
     fireEvent.click(tab);
     fireEvent.keyDown(screen.getByTestId('item-transition-popover'), {
@@ -135,5 +136,10 @@ describe('ItemTransition', () => {
     fireEvent.click(tab);
     fireEvent.pointerDown(screen.getByText('outside'));
     expect(screen.queryByTestId('item-transition-popover')).toBeNull();
+
+    fireEvent.click(tab);
+    fireEvent.click(screen.getByRole('button', { name: 'common.close' }));
+    expect(screen.queryByTestId('item-transition-popover')).toBeNull();
+    expect(document.activeElement).toBe(tab);
   });
 });

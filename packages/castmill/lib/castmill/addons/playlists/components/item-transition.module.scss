@@ -109,7 +109,45 @@
   background-color: var(--cm-bg-elevated);
   box-shadow: var(--cm-shadow-lg);
   font-size: 0.9em;
-  animation: popover-in 0.12s ease-out;
+
+  &.animated {
+    animation: popover-in 0.12s ease-out;
+  }
+}
+
+.close {
+  position: absolute;
+  top: 0.4em;
+  inset-inline-end: 0.4em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2em;
+  height: 2em;
+  padding: 0;
+  border: 0;
+  border-radius: 0.4em;
+  background: transparent;
+  color: var(--cm-text-secondary);
+  font-size: 1em;
+  cursor: pointer;
+
+  &:hover {
+    background-color: var(--cm-bg-hover);
+    color: var(--cm-text-primary);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--cm-primary);
+    outline-offset: 1px;
+  }
+
+  @media (pointer: coarse) {
+    top: 0.15em;
+    inset-inline-end: 0.15em;
+    width: 2.75em;
+    height: 2.75em;
+  }
 }
 
 @keyframes popover-in {

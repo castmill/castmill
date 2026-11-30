@@ -95,6 +95,21 @@ export const PlaylistItems: Component<{
   const locale = () => props.store.i18n?.locale() || 'en';
 
   const [showModal, setShowModal] = createSignal<JsonPlaylistItem>();
+  // Saving replaces the item and remounts its card, so the open popover and
+  // the save queue live here, keyed by item id.
+  const [openTransitionId, setOpenTransitionId] =
+    createSignal<JsonPlaylistItem['id']>();
+  let transitionSaves = Promise.resolve();
+  const changeTransition = (
+    item: JsonPlaylistItem,
+    transition: ItemTransitionValue | null
+  ) => {
+    const result = transitionSaves.then(() =>
+      props.onChangeTransition!(item, transition)
+    );
+    transitionSaves = result.then(() => undefined);
+    return result;
+  };
   const [configDirty, setConfigDirty] = createSignal(false);
   const [confirmDiscard, setConfirmDiscard] = createSignal(false);
   const [itemToRemove, setItemToRemove] = createSignal<JsonPlaylistItem>();
@@ -411,7 +426,10 @@ export const PlaylistItems: Component<{
                 props.playlistTransition && props.onChangeTransition
                   ? {
                       playlistDefault: props.playlistTransition,
-                      onChange: props.onChangeTransition,
+                      onChange: changeTransition,
+                      open: openTransitionId() === item.id,
+                      onOpenChange: (open: boolean) =>
+                        setOpenTransitionId(open ? item.id : undefined),
                     }
                   : undefined
               }

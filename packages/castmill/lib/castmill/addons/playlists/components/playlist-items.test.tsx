@@ -7,6 +7,7 @@ import {
   within,
 } from '@solidjs/testing-library';
 import type { JsonPlaylistItem, JsonWidget } from '@castmill/player';
+import { createSignal } from 'solid-js';
 import { PlaylistItems } from './playlist-items';
 import { PlaylistsService } from '../services/playlists.service';
 
@@ -312,6 +313,58 @@ describe('PlaylistItems', () => {
     expect(tabs).toHaveLength(3);
     expect(tabs[0].title).toBe('playlists.transition.item.chipTitleFirst');
     expect(tabs[1].title).toBe('playlists.transition.item.chipTitle');
+  });
+
+  it('keeps the transition popover open while saving replaces the item', async () => {
+    const [list, setList] = createSignal<JsonPlaylistItem[]>(items);
+    const onChangeTransition = vi.fn(
+      async (item: JsonPlaylistItem, transition: unknown) => {
+        setList(
+          list().map((i) =>
+            i.id === item.id ? ({ ...i, transition } as JsonPlaylistItem) : i
+          )
+        );
+        return true;
+      }
+    );
+    render(() => (
+      <PlaylistItems
+        {...({
+          store: {},
+          baseUrl: 'http://localhost:4000',
+          organizationId: 'org-1',
+          playlistId: 1,
+          onEditItem: vi.fn(),
+          onInsertItem: vi.fn(),
+          onMoveItem: vi.fn(),
+          onRemoveItem: vi.fn(),
+          onChangeDuration: vi.fn(),
+          playlistTransition: { type: 'crossfade', duration: 'medium' },
+          onChangeTransition,
+        } as any)}
+        items={list()}
+      />
+    ));
+
+    fireEvent.click(screen.getAllByTestId('item-transition-chip')[1]);
+    fireEvent.click(
+      screen.getByRole('radio', { name: 'playlists.transition.types.cube' })
+    );
+    await waitFor(() =>
+      expect(list()[1].transition).toEqual({ type: 'cube', duration: 'medium' })
+    );
+    expect(screen.getByTestId('item-transition-popover')).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole('radio', { name: 'playlists.transition.durations.long' })
+    );
+    await waitFor(() =>
+      expect(list()[1].transition).toEqual({ type: 'cube', duration: 'long' })
+    );
+    expect(onChangeTransition).toHaveBeenCalledTimes(2);
+
+    fireEvent.click(screen.getByTestId('item-transition-close'));
+    expect(screen.queryByTestId('item-transition-popover')).toBeNull();
   });
 
   it('hides transition connectors without a transition handler', () => {

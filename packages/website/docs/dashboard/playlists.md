@@ -72,7 +72,7 @@ Each item in the list has a small tab on top of its card. The tab shows the tran
 - **Default** means the item uses the playlist transition from **Settings**.
 - **Custom** means the item has its own transition.
 
-Select the tab to open a small panel next to it, then choose a different transition or length for that item, or **None** to cut straight to it. Changes are saved as soon as you pick them. Choose **Playlist default** to remove the override, and press Escape or click outside the panel to close it. Changing the playlist transition in **Settings** does not change items with a custom transition.
+Select the tab to open a small panel next to it, then choose a different transition or length for that item, or **None** to cut straight to it. Changes are saved as soon as you pick them, and the panel stays open so you can set both the transition and its length. Choose **Playlist default** to remove the override. To close the panel, select the close button in its corner, press Escape or click outside it. Changing the playlist transition in **Settings** does not change items with a custom transition.
 
 ## Adding items
 

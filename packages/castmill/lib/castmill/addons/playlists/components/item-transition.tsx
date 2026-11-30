@@ -8,7 +8,7 @@ import {
   Show,
 } from 'solid-js';
 import { IconWrapper } from '@castmill/ui-common';
-import { TbRepeat, TbTransitionBottom } from 'solid-icons/tb';
+import { TbRepeat, TbTransitionBottom, TbX } from 'solid-icons/tb';
 
 import {
   DEFAULT_TRANSITION_DURATION,
@@ -64,6 +64,9 @@ export const ItemTransition: Component<{
   /** First item: the transition runs when the playlist loops. */
   isFirst?: boolean;
   onChange: (transition: ItemTransitionValue | null) => Promise<boolean>;
+  /** Controlled open state; the popover manages it itself when omitted. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }> = (props) => {
   const t = props.t;
   const id = createUniqueId();
@@ -73,12 +76,19 @@ export const ItemTransition: Component<{
 
   const override = () => normalizeItemTransition(props.override);
   const effective = () => override() ?? props.playlistDefault;
-  const [open, setOpen] = createSignal(false);
+  const [localOpen, setLocalOpen] = createSignal(false);
+  const open = () => props.open ?? localOpen();
+  // Saving remounts the item, so only animate opens started here.
+  const [animated, setAnimated] = createSignal(false);
+  const setOpen = (value: boolean) => {
+    setAnimated(value);
+    setLocalOpen(value);
+    props.onOpenChange?.(value);
+  };
 
-  // Saves run in order so a quick series of changes ends on the last one.
-  let saving = Promise.resolve();
+  // The popover stays open while saving so type and length can both be set.
   const save = (value: ItemTransitionValue | null) => {
-    saving = saving.then(() => props.onChange(value).then(() => undefined));
+    void props.onChange(value);
   };
 
   const close = (restoreFocus = false) => {
@@ -146,7 +156,7 @@ export const ItemTransition: Component<{
           [styles.overridden]: !!override(),
           [styles.open]: open(),
         }}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => setOpen(!open())}
         title={title()}
         aria-label={`${title()}: ${t(typeLabel(effective().type))}, ${badge()}`}
         aria-haspopup="dialog"
@@ -167,10 +177,21 @@ export const ItemTransition: Component<{
           ref={popoverRef}
           id={id}
           class={styles.popover}
+          classList={{ [styles.animated]: animated() }}
           role="dialog"
           aria-label={title()}
           data-testid="item-transition-popover"
         >
+          <button
+            type="button"
+            class={styles.close}
+            onClick={() => close(true)}
+            aria-label={t('common.close')}
+            title={t('common.close')}
+            data-testid="item-transition-close"
+          >
+            <IconWrapper icon={TbX} />
+          </button>
           <fieldset class={styles.group}>
             <legend class={styles.legend}>
               {t('playlists.transition.label')}

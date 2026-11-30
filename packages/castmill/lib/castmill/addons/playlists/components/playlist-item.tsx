@@ -310,6 +310,8 @@ export const PlaylistItem: Component<{
       item: JsonPlaylistItem,
       transition: ItemTransitionValue | null
     ) => Promise<boolean>;
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
   };
 }> = (props) => {
   const t = (key: string, params?: Record<string, any>) =>
@@ -462,6 +464,8 @@ export const PlaylistItem: Component<{
             playlistDefault={transition().playlistDefault}
             isFirst={props.index === 0}
             onChange={(value) => transition().onChange(props.item, value)}
+            open={transition().open}
+            onOpenChange={(open) => transition().onOpenChange?.(open)}
           />
         )}
       </Show>
