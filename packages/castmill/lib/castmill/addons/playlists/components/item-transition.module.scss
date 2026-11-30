@@ -1,0 +1,157 @@
+// Connector between two playlist items: a vertical line with a chip for the
+// transition into the item below.
+.connector {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  padding: 0.2em 0;
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 50%;
+    width: 1px;
+    background-color: var(--cm-border-color);
+  }
+}
+
+.chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  max-width: 100%;
+  min-height: 1.9em;
+  padding: 0.15em 0.7em;
+  border: 1px dashed var(--cm-border-strong);
+  border-radius: 999px;
+  background-color: var(--cm-bg-secondary);
+  color: var(--cm-text-secondary);
+  font: inherit;
+  font-size: 0.8em;
+  line-height: 1.2;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+
+  &:hover {
+    border-color: var(--cm-text-tertiary);
+    background-color: var(--cm-bg-tertiary);
+    color: var(--cm-text-primary);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--cm-focus-ring);
+    outline-offset: 2px;
+  }
+
+  &.overridden {
+    border-style: solid;
+    border-color: var(--cm-primary);
+    // Tint over an opaque surface so the connector line stays hidden.
+    background-image: linear-gradient(
+      rgba(var(--cm-primary-rgb), 0.14),
+      rgba(var(--cm-primary-rgb), 0.14)
+    );
+    color: var(--cm-text-primary);
+
+    .chip-badge {
+      background-color: var(--cm-primary);
+      color: var(--cm-text-on-primary);
+    }
+  }
+
+  &.none:not(.overridden) {
+    opacity: 0.75;
+  }
+
+  @media (pointer: coarse) {
+    min-height: 2.75em;
+  }
+}
+
+.chip-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chip-badge {
+  flex-shrink: 0;
+  padding: 0.1em 0.5em;
+  border-radius: 999px;
+  background-color: var(--cm-bg-tertiary);
+  color: var(--cm-text-secondary);
+  font-size: 0.85em;
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 1em;
+  min-width: 0;
+}
+
+.flow {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  min-width: 0;
+}
+
+.flow-item {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0.5em 0.75em;
+  border: 1px solid var(--cm-border-color);
+  border-radius: 0.5em;
+  background-color: var(--cm-bg-sunken);
+  color: var(--cm-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-target {
+  border-color: var(--cm-primary);
+  background-color: rgba(var(--cm-primary-rgb), 0.12);
+  color: var(--cm-text-primary);
+}
+
+.flow-arrow {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--cm-primary);
+}
+
+:global([dir='rtl']) .flow-arrow {
+  transform: scaleX(-1);
+}
+
+.fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6em 1em;
+
+  > * {
+    flex: 1 1 12em;
+    min-width: 0;
+  }
+}
+
+.hint {
+  margin: 0;
+  color: var(--cm-text-tertiary);
+  font-size: 0.85em;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5em;
+}

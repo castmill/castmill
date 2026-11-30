@@ -65,6 +65,15 @@ An item that does not fill the screen moves together with its black bars (letter
 
 The transition also runs from the last item back to the first, and a playlist with a single item transitions into itself each time it repeats. Transitions do not change item durations: the animation plays at the start of the next item while the previous item stays still. Very short items use a shorter animation, or none.
 
+#### Changing the transition for one item
+
+Between the items in the list, a small connector shows the transition that plays **into** the item below it, when the playlist switches to that item from the previous one. Above the first item, the connector shows the transition that plays when the playlist loops from the last item back to the first.
+
+- **Default** means the item uses the playlist transition from **Settings**.
+- **Custom** means the item has its own transition.
+
+Select the connector to choose a different transition or length for that item, or **None** to cut straight to it. Choose **Playlist default** to remove the override. Changing the playlist transition in **Settings** does not change items with a custom transition.
+
 ## Adding items
 
 The **Widgets** list shows every widget available to your organization. Add a widget in one of these ways:

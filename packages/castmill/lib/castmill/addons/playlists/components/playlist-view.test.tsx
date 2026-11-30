@@ -866,6 +866,75 @@ describe('PlaylistView Component', () => {
     });
   });
 
+  describe('Item transitions', () => {
+    const items = [
+      { id: 7, duration: 5000, transition: null },
+      { id: 8, duration: 5000 },
+    ] as any;
+
+    const renderView = async () => {
+      vi.mocked(PlaylistsService.getPlaylist).mockResolvedValue({
+        ...mockPlaylist,
+        items,
+        settings: { transition: { type: 'flip', duration: 'long' } },
+      });
+      render(() => (
+        <PlaylistView
+          store={mockStore}
+          playlistId={playlistId}
+          organizationId={organizationId}
+          baseUrl={baseUrl}
+        />
+      ));
+      await waitFor(() =>
+        expect(playlistItemsProps.current?.items).toHaveLength(2)
+      );
+      return playlistItemsProps.current;
+    };
+
+    it('passes the playlist default and saves an item override', async () => {
+      vi.mocked(PlaylistsService.updateItemInPlaylist).mockResolvedValue(
+        undefined as any
+      );
+      const itemsProps = await renderView();
+      expect(itemsProps.playlistTransition).toEqual({
+        type: 'flip',
+        duration: 'long',
+      });
+
+      const override = { type: 'cube', duration: 'short' };
+      expect(await itemsProps.onChangeTransition(items[1], override)).toBe(
+        true
+      );
+      expect(PlaylistsService.updateItemInPlaylist).toHaveBeenCalledWith(
+        baseUrl,
+        organizationId,
+        playlistId,
+        8,
+        { transition: override }
+      );
+      expect(playlistItemsProps.current.items[1].transition).toEqual(override);
+      expect(mockToast.success).toHaveBeenCalledWith(
+        'playlists.transition.updated'
+      );
+    });
+
+    it('reverts the item when saving its override fails', async () => {
+      vi.mocked(PlaylistsService.updateItemInPlaylist).mockRejectedValueOnce(
+        new Error('Network error')
+      );
+      const itemsProps = await renderView();
+
+      expect(
+        await itemsProps.onChangeTransition(items[0], { type: 'none' })
+      ).toBe(false);
+      expect(playlistItemsProps.current.items[0].transition).toBeNull();
+      expect(mockToast.error).toHaveBeenCalledWith(
+        'playlists.transition.updateError'
+      );
+    });
+  });
+
   describe('Video item durations', () => {
     const videoWidget = {
       id: 2,

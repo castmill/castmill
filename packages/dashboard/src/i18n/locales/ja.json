@@ -1115,7 +1115,20 @@
         "long": "長い（2 秒）"
       },
       "updated": "トランジションを更新しました",
-      "updateError": "トランジションの更新中にエラーが発生しました：{{error}}"
+      "updateError": "トランジションの更新中にエラーが発生しました：{{error}}",
+      "item": {
+        "chipTitle": "前のアイテムからのトランジション",
+        "chipTitleFirst": "プレイリストがループするときの最後のアイテムからのトランジション",
+        "default": "デフォルト",
+        "custom": "カスタム",
+        "title": "{{name}} へのトランジション",
+        "description": "前のアイテム {{previous}} からこのアイテムに切り替わるときに再生されます。",
+        "descriptionFirst": "プレイリストが最後のアイテム {{previous}} からこのアイテムにループするときに再生されます。",
+        "descriptionOnly": "このアイテムが終了して再び始まるときに再生されます。",
+        "flow": "{{previous}} から {{name}} へ",
+        "useDefault": "プレイリストのデフォルト（{{transition}}）",
+        "hint": "このアイテムのみ、プレイリストのトランジションを置き換えます。アイテムの再生時間は変わりません。"
+      }
     }
   },
   "layouts": {

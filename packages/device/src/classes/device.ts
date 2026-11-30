@@ -306,7 +306,8 @@ export class Device extends EventEmitter {
   private cache: CacheBackend;
   private resourceManager?: ResourceManager;
   private contentQueue?: Playlist;
-  private programmingPlaylists = new WeakMap<Layer, number | string>();
+  /** Fingerprint of the JSON playlist each programming layer plays. */
+  private programmingPlaylists = new WeakMap<Layer, string>();
   private player?: Player;
   private channels: Channel[] = [];
   private channelIndex = 0;
@@ -576,11 +577,7 @@ export class Device extends EventEmitter {
 
           const calendar = this.channels[this.channelIndex];
           const entry = calendar.getPlaylistAt(Date.now());
-          if (entry && this.isOnlyQueuedPlaylist(entry.playlist)) {
-            // The single queued layer already loops this playlist, so its own
-            // transitions (including last -> first) run uninterrupted.
-            // Content updates arrive via playlist_updated, which resets the queue.
-          } else if (entry) {
+          if (entry) {
             const jsonPlaylist: JsonPlaylist | void =
               await this.resourceManager.getData(
                 `${this.baseUrl}/devices/${device.id}/playlists/${entry.playlist}`,
@@ -592,7 +589,12 @@ export class Device extends EventEmitter {
               continue;
             }
 
-            if (jsonPlaylist) {
+            if (jsonPlaylist && this.isOnlyQueuedContent(jsonPlaylist)) {
+              // The single queued layer already loops this content, so its
+              // own transitions (including last -> first) run uninterrupted.
+              // Changed content (e.g. a playlist_updated missed while offline)
+              // is queued below and plays after the current pass.
+            } else if (jsonPlaylist) {
               const medias = this.getPlaylistMedias(jsonPlaylist);
               await this.cacheMedias(medias);
 
@@ -657,7 +659,7 @@ export class Device extends EventEmitter {
     }
 
     this.contentQueue.add(layer);
-    this.programmingPlaylists.set(layer, jsonPlaylist.id);
+    this.programmingPlaylists.set(layer, JSON.stringify(jsonPlaylist));
 
     this.player.play({ loop: true });
 
@@ -670,11 +672,12 @@ export class Device extends EventEmitter {
     return true;
   }
 
-  private isOnlyQueuedPlaylist(playlistId: number | string): boolean {
+  /** Whether the only queued layer plays exactly this JSON playlist. */
+  private isOnlyQueuedContent(jsonPlaylist: JsonPlaylist): boolean {
     const queue = this.contentQueue;
     if (!queue || queue.length !== 1) return false;
     const queued = this.programmingPlaylists.get(queue.layers[0]);
-    return queued !== undefined && String(queued) === String(playlistId);
+    return queued !== undefined && queued === JSON.stringify(jsonPlaylist);
   }
 
   private startAutomations(deviceId: string, container: HTMLElement) {

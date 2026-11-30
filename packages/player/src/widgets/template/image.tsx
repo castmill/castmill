@@ -179,7 +179,8 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
     void getImageMediaWithTimeout(props.resourceManager, sourceUrl)
       .catch(() => undefined)
       .then(async (cachedUrl) => {
-        if (currentLoad !== loadId || !imageRef) return;
+        const el = imageRef;
+        if (currentLoad !== loadId || !el) return;
         pending = 'load/decode';
         pendingSince = Date.now();
         if (!cachedUrl) {
@@ -188,7 +189,7 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
           );
         }
         const load = async (url: string) => {
-          imageRef!.style.backgroundImage = `url(${url})`;
+          el.style.backgroundImage = `url(${url})`;
           const loading = prepareImage(url);
           preparation = loading;
           try {
@@ -237,7 +238,7 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
 
   return (
     <div
-      ref={imageRef}
+      ref={(node) => (imageRef = node)}
       data-component="image"
       data-name={props.name}
       style={merged()}

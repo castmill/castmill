@@ -158,7 +158,13 @@ item asks for confirmation.
 Settings is a single full-width card with no Save or Reset buttons: name,
 transition type and length (saved on change into `settings.transition`,
 keeping other settings keys), aspect ratio (with its hint) and a
-created/updated footer. The name (`PlaylistNameField`)
+created/updated footer. Per-item overrides of that transition live in the
+item list, not Settings: `ItemTransition` renders a connector chip above each
+item (the transition *into* it from the previous item; the first item's chip
+covers the loop from the last), labelled Default or Custom, which opens a
+dialog with a "Playlist default" option. It saves through
+`updateItemInPlaylist` with `{ transition }` (`null` = inherit), updating the
+item optimistically and reverting on error. The name (`PlaylistNameField`)
 saves on blur or Enter. Escape, or leaving with an invalid name, reverts it.
 Custom ratios save when focus leaves the width/height pair or on Enter. Renames
 call `onChange` so the drawer title and table refresh. Toggle the editor cards with `is-hidden` instead of

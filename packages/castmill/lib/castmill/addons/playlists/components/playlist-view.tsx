@@ -42,6 +42,7 @@ import { PlaylistsService } from '../services/playlists.service';
 import { ResourcesService } from '../services/resources.service';
 import { WidgetChooser } from './widget-chooser';
 import { PlaylistItems, CredentialsError } from './playlist-items';
+import { ItemTransitionValue } from './item-transition';
 import {
   PlaylistPreview,
   PlaylistPreviewRef,
@@ -634,6 +635,35 @@ export const PlaylistView: Component<{
         duration,
       }
     );
+  };
+
+  const onChangeTransition = async (
+    item: JsonPlaylistItem,
+    transition: ItemTransitionValue | null
+  ) => {
+    const previous = item.transition;
+    const setItemTransition = (value: typeof previous) =>
+      updatePlaylistItems(
+        items().map((i) => (i.id === item.id ? { ...i, transition: value } : i))
+      );
+    setItemTransition(transition);
+    try {
+      await PlaylistsService.updateItemInPlaylist(
+        props.baseUrl,
+        props.organizationId,
+        props.playlistId,
+        item.id,
+        { transition }
+      );
+      toast.success(t('playlists.transition.updated'));
+      return true;
+    } catch (error) {
+      setItemTransition(previous);
+      toast.error(
+        t('playlists.transition.updateError', { error: String(error) })
+      );
+      return false;
+    }
   };
 
   const getCurrentAspectRatio = () => {
@@ -1246,6 +1276,8 @@ export const PlaylistView: Component<{
               onMoveItem={onMoveItem}
               onRemoveItem={onRemoveItem}
               onChangeDuration={onChangeDuration}
+              playlistTransition={getSavedTransition()}
+              onChangeTransition={onChangeTransition}
               onCredentialsError={handleCredentialsError}
               onMediaUpload={handleMediaUpload}
               processedMedias={getProcessedMedias}

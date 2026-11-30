@@ -31,6 +31,7 @@ import {
 } from '../../common/utils/widget-catalog-utils';
 import styles from './playlist-item.module.scss';
 import { countOverrides } from './text-overrides';
+import { ItemTransition, ItemTransitionValue } from './item-transition';
 
 import {
   Component,
@@ -274,6 +275,17 @@ const Thumbnail: Component<{
   );
 };
 
+/** Short, positioned label naming an item, e.g. "2. Image · beach.jpg". */
+export const playlistItemLabel = (
+  item: JsonPlaylistItem,
+  position: number,
+  locale?: string
+) => {
+  const name = getTranslatedWidgetName(item.widget, locale);
+  const subtitle = getWidgetSubtitle(item);
+  return `${position}. ${subtitle ? `${name} · ${subtitle}` : name}`;
+};
+
 export const PlaylistItem: Component<{
   item: JsonPlaylistItem;
   index: number;
@@ -299,6 +311,18 @@ export const PlaylistItem: Component<{
   /** Briefly highlights the item after it has been moved. */
   highlighted?: boolean;
   animate: boolean;
+  /**
+   * Shows the connector above the item for the transition into it from the
+   * previous item; null resets the item to the playlist default.
+   */
+  transition?: {
+    playlistDefault: ItemTransitionValue;
+    previousName: string;
+    onChange: (
+      item: JsonPlaylistItem,
+      transition: ItemTransitionValue | null
+    ) => Promise<boolean>;
+  };
 }> = (props) => {
   const t = (key: string, params?: Record<string, any>) =>
     props.t?.(key, params) || key;
@@ -438,8 +462,28 @@ export const PlaylistItem: Component<{
     >
       <div
         class={`item-placeholder ${animationEnabled() && props.animate ? 'animate' : ''}`}
-        style={{ height: isDraggedOver() ? '6em' : '1em' }}
+        style={{
+          height: isDraggedOver() ? '6em' : props.transition ? '0.25em' : '1em',
+        }}
       ></div>
+      <Show when={props.transition}>
+        {(transition) => (
+          <ItemTransition
+            t={t}
+            override={props.item.transition}
+            playlistDefault={transition().playlistDefault}
+            itemName={playlistItemLabel(
+              props.item,
+              props.position ?? props.index + 1,
+              props.locale
+            )}
+            previousName={transition().previousName}
+            isFirst={props.index === 0}
+            isOnly={props.total === 1}
+            onChange={(value) => transition().onChange(props.item, value)}
+          />
+        )}
+      </Show>
       <div
         ref={draggingRef}
         class={styles.playlistItem}

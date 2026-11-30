@@ -52,6 +52,8 @@ export interface DebugTransitionInfo {
   preset?: string;
   /** Preset duration in milliseconds. */
   duration?: number;
+  /** Whether the current item overrides the playlist transition. */
+  override?: boolean;
   /** Whether a single item alternates with a copy of itself. */
   twin?: boolean;
   active?: { elapsed: number; duration: number };
@@ -256,7 +258,7 @@ export function describeDebugTransition(
         : `preload ${quotedName(info.next.name)} ${info.next.ms}ms`
       : 'idle';
   return [
-    `Transition ${info.type}${info.preset ? ` · ${info.preset} ${info.duration}ms` : ' · cut'}${info.twin ? ' · twin' : ''}`,
+    `Transition ${info.type}${info.preset ? ` · ${info.preset} ${info.duration}ms` : ' · cut'}${info.override ? ' · item' : ''}${info.twin ? ' · twin' : ''}`,
     `state ${state}`,
     `runs ${info.run} · cut ${info.cut} · forced ${info.forced}`,
     `preloads ${info.preloads} · peak ${info.peakPreload}ms${info.lastHold !== undefined ? ` · hold ${Math.round(info.lastHold)}ms` : ''}`,

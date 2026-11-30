@@ -604,6 +604,33 @@ defmodule Castmill.PlaylistsTest do
     end
   end
 
+  describe "playlist item transition validation" do
+    alias Castmill.Resources.PlaylistItem
+
+    defp item_changeset(transition) do
+      PlaylistItem.changeset(%PlaylistItem{}, %{
+        "duration" => 10_000,
+        "offset" => 0,
+        "playlist_id" => 1,
+        "transition" => transition
+      })
+    end
+
+    test "accepts an override, none or nil for the playlist transition" do
+      assert item_changeset(%{"type" => "cube", "duration" => "short"}).valid?
+      assert item_changeset(%{"type" => "none"}).valid?
+      assert item_changeset(nil).valid?
+    end
+
+    test "rejects invalid overrides" do
+      for transition <- [%{"type" => "zoom"}, %{"type" => "flip", "duration" => 5}] do
+        changeset = item_changeset(transition)
+        refute changeset.valid?
+        assert {_, _} = changeset.errors[:transition]
+      end
+    end
+  end
+
   describe "playlist transition validation" do
     alias Castmill.Resources.Playlist
 

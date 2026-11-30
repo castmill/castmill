@@ -1126,7 +1126,20 @@
         "long": "Longue (2 s)"
       },
       "updated": "Transition mise à jour avec succès",
-      "updateError": "Erreur lors de la mise à jour de la transition : {{error}}"
+      "updateError": "Erreur lors de la mise à jour de la transition : {{error}}",
+      "item": {
+        "chipTitle": "Transition depuis l’élément précédent",
+        "chipTitleFirst": "Transition depuis le dernier élément lorsque la playlist recommence",
+        "default": "Par défaut",
+        "custom": "Personnalisée",
+        "title": "Transition vers {{name}}",
+        "description": "Jouée lors du passage de l’élément précédent, {{previous}}, à cet élément.",
+        "descriptionFirst": "Jouée lorsque la playlist recommence du dernier élément, {{previous}}, à cet élément.",
+        "descriptionOnly": "Jouée lorsque cet élément se termine et recommence.",
+        "flow": "De {{previous}} à {{name}}",
+        "useDefault": "Par défaut de la playlist ({{transition}})",
+        "hint": "Remplace la transition de la playlist pour cet élément uniquement. La durée des éléments ne change pas."
+      }
     }
   },
   "layouts": {

@@ -29,6 +29,7 @@ import {
   clampTransitionDuration,
   createPlaylistTransition,
   describeDebugTransition,
+  resolveItemTransition,
   resolvePlaylistTransition,
 } from '../dist/index.js';
 
@@ -175,6 +176,16 @@ describe('Playlist transition settings', () => {
     ).to.equal(undefined);
   });
 
+  it('resolves an item override, a cut for none, or the playlist default', () => {
+    expect(resolveItemTransition(undefined)).to.equal(undefined);
+    expect(resolveItemTransition(null)).to.equal(undefined);
+    expect(resolveItemTransition({ type: 'zoom' })).to.equal(undefined);
+    expect(resolveItemTransition({ type: 'none' })).to.equal(null);
+    expect(
+      resolveItemTransition({ type: 'flip', duration: 'long' })
+    ).to.deep.equal({ type: 'flip', preset: 'long', duration: 2000 });
+  });
+
   it('limits a transition to half of each slot and cuts when too short', () => {
     expect(clampTransitionDuration(2000, 10000, 10000)).to.equal(2000);
     expect(clampTransitionDuration(2000, 10000, 1000)).to.equal(500);
@@ -274,7 +285,8 @@ describe('Renderer transitions and preloading', () => {
 
     renderer.prepare(asLayer(b));
     expect(b.seek.calledOnceWithExactly(0)).to.equal(true);
-    expect(b.show.calledOnce).to.equal(true);
+    // Without load-time compensation, so it starts from the beginning.
+    expect(b.show.calledOnceWithExactly(0, true)).to.equal(true);
     expect(b.el.style.visibility).to.equal('hidden');
     expect(mounted()).to.deep.equal(['a', 'b']);
     expect(renderer.getTransitionDebug().prepared).to.deep.include({
@@ -319,6 +331,53 @@ describe('Renderer transitions and preloading', () => {
     b.shown.next('shown');
     expect(transition.init.calledOnce).to.equal(true);
     expect(b.show.calledOnce).to.equal(true);
+  });
+
+  it('releases an earlier preparation when another layer is prepared', () => {
+    const a = named(fakeLayer('a'));
+    const b = named(fakeLayer('b', 3000, { manualShow: true }));
+    const c = named(fakeLayer('c'));
+    play(a);
+    renderer.prepare(asLayer(b));
+    expect(b.shown.observed).to.equal(true);
+
+    renderer.prepare(asLayer(c));
+    expect(b.shown.observed).to.equal(false);
+    expect(b.unload.calledOnce).to.equal(true);
+    expect(renderer.getPreparedLayer()).to.equal(asLayer(c));
+    expect(mounted()).to.deep.equal(['a', 'c']);
+  });
+
+  it('prepares another layer after the one playback waits for', () => {
+    const a = named(fakeLayer('a'));
+    const b = named(fakeLayer('b', 3000, { manualShow: true }));
+    const c = named(fakeLayer('c'));
+    play(a);
+    renderer.prepare(asLayer(b));
+    play(b);
+
+    renderer.prepare(asLayer(c));
+    expect(c.seek.called).to.equal(false);
+    expect(b.unload.called).to.equal(false);
+
+    b.shown.next('shown');
+    expect(renderer.getCurrentLayer()).to.equal(b);
+    clock.tick(50);
+    expect(c.seek.calledOnce).to.equal(true);
+    expect(mounted()).to.deep.equal(['b', 'c']);
+  });
+
+  it('finishes a transition when its incoming layer is shown', () => {
+    const a = named(fakeLayer('a'));
+    const b = named(fakeLayer('b'));
+    play(a);
+    const transition = new FakeTransition();
+    play(b, { transition, elapsed: () => 0 });
+
+    subscriptions.push(renderer.show(asLayer(b), 0).subscribe());
+    expect(transition.reset.called).to.equal(true);
+    expect(a.unload.calledOnce).to.equal(true);
+    expect(mounted()).to.deep.equal(['b']);
   });
 
   it('keeps the outgoing layer on top of a cut until the next has painted', () => {
@@ -610,6 +669,54 @@ describe('Playlist transitions', () => {
     start([fakeLayer('a', 8000), fakeLayer('b', 8000)], 'short', 'none');
     run(16000);
     expect(prepared).to.deep.equal([]);
+  });
+
+  it('uses the transition of the incoming item before the playlist one', () => {
+    const a = fakeLayer('a', 3000);
+    const b = fakeLayer('b', 3000);
+    const c = fakeLayer('c', 3000);
+    (b as any).transition = null;
+    (a as any).transition = resolveItemTransition({
+      type: 'flip',
+      duration: 'medium',
+    });
+    const playlist = start([a, b, c]);
+
+    run(9000);
+    expect(played.map(({ layer }) => layer.name)).to.deep.equal([
+      'a',
+      'b',
+      'c',
+      'a',
+    ]);
+    expect(played[1].transition).to.equal(undefined);
+    expect(played[2].transition?.duration).to.equal(500);
+    expect(played[3].transition?.duration).to.equal(1000);
+    expect(played[3].transition instanceof Flip).to.equal(true);
+    expect(playlist.transitionInto(asLayer(b))).to.equal(undefined);
+  });
+
+  it('prepares only items with a transition when it does not preload', () => {
+    const a = fakeLayer('a', 8000);
+    const b = fakeLayer('b', 8000);
+    (b as any).transition = resolveItemTransition({ type: 'crossfade' });
+    start([a, b], 'short', 'none');
+
+    run(16000);
+    expect(prepared.map(({ layer, at }) => [layer.name, at])).to.deep.equal([
+      ['b', 8000 - PRELOAD_LEAD_MS],
+    ]);
+    expect(played[1].transition instanceof CrossFade).to.equal(true);
+    expect(played[2].transition).to.equal(undefined);
+  });
+
+  it('loops a single item inside its slot when it overrides with none', () => {
+    const a = fakeLayer('a', 3000, { cloneable: true });
+    (a as any).transition = null;
+    start([a]);
+
+    run(9000);
+    expect(played.map(({ layer }) => layer.name)).to.deep.equal(['a']);
   });
 
   it('keeps looping a single item that cannot be copied', () => {

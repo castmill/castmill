@@ -154,8 +154,19 @@ sweep-right | side-scroll | flip | cube` and `duration` preset `short | medium |
 `PLAYLIST_TRANSITION_DURATION_MS`). Presets, not milliseconds, are stored so
 players can tune them. Missing or unknown values mean no transition. The
 `target` global only picks the media file variant (devices use `poster`), so
-it never disables transitions. The old per-item
-`json.transition`/`Layer.transition` path was removed. When a playlist update
+it never disables transitions.
+
+Each item can override the transition *into* it (from the previous item; the
+first item's override applies when the playlist loops, a single item's when it
+repeats). `playlist_items.transition_opts` is exposed as the item field
+`transition` (`Castmill.Resources.PlaylistTransition` validates both
+settings), patched through `PATCH .../playlists/:id/items/:item_id` with
+`options.transition` (`null` restores the playlist default). The player maps it
+with `resolveItemTransition` to `Layer.transition`: `undefined` inherits,
+`null` (`type: "none"`) cuts. `Playlist.transitionInto(layer)` resolves the
+boundary; unlike the removed legacy layer transitions it never changes
+durations. In the dashboard, `ItemTransition` (playlists addon) renders the
+connector chip above each item and its dialog. When a playlist update
 changes `settings`, `ResourceController.update` calls
 `PlaylistController.notify_devices_of_playlist_update`, so devices playing the
 playlist (or a layout that contains it) refetch it; renames do not notify.

@@ -1114,7 +1114,20 @@
         "long": "长（2 秒）"
       },
       "updated": "过渡效果已更新",
-      "updateError": "更新过渡效果时出错：{{error}}"
+      "updateError": "更新过渡效果时出错：{{error}}",
+      "item": {
+        "chipTitle": "从上一项切换的过渡效果",
+        "chipTitleFirst": "播放列表循环时从最后一项切换的过渡效果",
+        "default": "默认",
+        "custom": "自定义",
+        "title": "进入 {{name}} 的过渡效果",
+        "description": "从上一项 {{previous}} 切换到此项时播放。",
+        "descriptionFirst": "播放列表从最后一项 {{previous}} 循环回到此项时播放。",
+        "descriptionOnly": "此项结束并重新开始时播放。",
+        "flow": "从 {{previous}} 到 {{name}}",
+        "useDefault": "播放列表默认（{{transition}}）",
+        "hint": "仅为此项替换播放列表的过渡效果。各项时长不变。"
+      }
     }
   },
   "layouts": {

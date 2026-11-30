@@ -403,6 +403,51 @@ defmodule CastmillWeb.ResourceController.PlaylistsTest do
   end
 
   describe "update playlist items" do
+    test "overrides the transition into an item and resets it with null", %{
+      conn: conn,
+      organization: organization,
+      user: user
+    } do
+      {:ok, _} = Castmill.Organizations.set_user_role(organization.id, user.id, :manager)
+      conn = assign(conn, :current_user, user)
+      playlist = playlist_fixture(%{organization_id: organization.id})
+      widget = widget_fixture()
+
+      {:ok, item} =
+        Castmill.Resources.insert_item_into_playlist(playlist.id, nil, widget.id, 0, 10_000)
+
+      path =
+        "/dashboard/organizations/#{organization.id}/playlists/#{playlist.id}/items/#{item.id}"
+
+      transition = %{"type" => "flip", "duration" => "long"}
+
+      response =
+        conn
+        |> patch(path, %{"options" => %{"transition" => transition}})
+        |> json_response(200)
+
+      assert response["data"]["transition"] == transition
+      assert response["data"]["duration"] == 10_000
+      assert [%{transition: ^transition}] = Castmill.Resources.get_playlist(playlist.id).items
+
+      conn
+      |> patch(path, %{"options" => %{"duration" => 5_000}})
+      |> json_response(200)
+
+      assert Castmill.Resources.get_playlist_item(playlist.id, item.id).transition == transition
+
+      response =
+        conn
+        |> patch(path, %{"options" => %{"transition" => nil}})
+        |> json_response(200)
+
+      assert response["data"]["transition"] == nil
+
+      conn = patch(conn, path, %{"options" => %{"transition" => %{"type" => "zoom"}}})
+      assert json_response(conn, 422)
+      assert Castmill.Resources.get_playlist_item(playlist.id, item.id).transition == nil
+    end
+
     test "notifies assigned devices when an item is deleted", %{
       conn: conn,
       organization: organization

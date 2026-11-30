@@ -138,7 +138,7 @@ export const Dropdown: Component<DropdownProps> = (props) => {
       </Show>
       <div class="castmill-dropdown__control">
         <select
-          ref={selectRef}
+          ref={(el) => (selectRef = el)}
           id={dropdownId}
           name={props.name || dropdownId}
           onChange={handleChange}

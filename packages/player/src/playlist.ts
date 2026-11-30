@@ -31,6 +31,7 @@ import {
   PlaylistTransition,
   clampTransitionDuration,
   createPlaylistTransition,
+  resolveItemTransition,
   resolvePlaylistTransition,
 } from './transitions/playlist-transition';
 import { Transition } from './transitions/transition';
@@ -61,6 +62,8 @@ interface ItemPlayback {
   transition?: Transition;
   /** Starts loading the next item. */
   preload?: () => void;
+  /** How long before the slot ends `preload` runs. */
+  preloadLead?: number;
   /** End the slot when the playlist time wraps (a single looping item). */
   endOnWrap?: boolean;
 }
@@ -177,7 +180,10 @@ export class Playlist extends EventEmitter {
   /** Id of the JSON playlist this playlist was created from, if any. */
   public id?: number | string;
 
-  /** Transition between consecutive items, from the playlist settings. */
+  /**
+   * Transition between consecutive items, from the playlist settings. An
+   * item's `Layer.transition` overrides it for the transition into the item.
+   */
   public transition?: PlaylistTransition;
 
   /**
@@ -232,9 +238,13 @@ export class Playlist extends EventEmitter {
     playlist.preloadItems = true;
     const items = json.items || [];
     // A single item loops by itself, unless it transitions into itself.
+    const single =
+      items.length === 1 ? resolveItemTransition(items[0].transition) : null;
     const itemGlobals = {
       ...globals,
-      loopPlaylistItem: items.length === 1 && !playlist.transition,
+      loopPlaylistItem:
+        items.length === 1 &&
+        !(single === undefined ? playlist.transition : single),
     };
 
     for (let i = 0; i < items.length; i++) {
@@ -386,6 +396,12 @@ export class Playlist extends EventEmitter {
     }
   }
 
+  /** Transition from the previous item into `layer`, if any. */
+  transitionInto(layer: Layer): PlaylistTransition | undefined {
+    const override = this.originalOf(layer).transition;
+    return override === undefined ? this.transition : (override ?? undefined);
+  }
+
   private originalOf(layer: Layer): Layer {
     return this.originals.get(layer) ?? layer;
   }
@@ -407,7 +423,7 @@ export class Playlist extends EventEmitter {
    * twin when the item would otherwise transition into itself.
    */
   private instanceFor(layer: Layer, visible?: Layer): Layer {
-    if (!this.transition || visible !== layer) return layer;
+    if (visible !== layer || !this.transitionInto(layer)) return layer;
     return this.twinOf(layer) ?? layer;
   }
 
@@ -418,16 +434,24 @@ export class Playlist extends EventEmitter {
     next: LayerWithOffsets | undefined,
     isFirst: boolean
   ): ItemPlayback {
-    const config = this.transition;
-    if (!config) {
-      // Cut, but to a next item that is already loaded. A single item loops
-      // inside its widget instead.
-      const preload =
-        this.preloadItems && next && next.layer !== element.layer
-          ? () => renderer.prepare(next.layer)
-          : undefined;
-      return { instance: element.layer, preload };
-    }
+    const config = this.transitionInto(element.layer);
+    const nextConfig = next && this.transitionInto(next.layer);
+    // Loads the next item ahead of its slot: for its transition, or to cut
+    // to an item that is already loaded. A single item without transitions
+    // loops inside its widget instead.
+    const preload =
+      next &&
+      (nextConfig || (this.preloadItems && next.layer !== element.layer))
+        ? () =>
+            renderer.prepare(
+              this.instanceFor(next.layer, renderer.getCurrentLayer())
+            )
+        : undefined;
+    const preloadLead = Math.max(
+      PRELOAD_LEAD_MS,
+      2 * (nextConfig?.duration ?? 0)
+    );
+    if (!config) return { instance: element.layer, preload, preloadLead };
     const visible = renderer.getCurrentLayer();
     // Playback that (re)starts on the item that is visible continues it.
     const instance =
@@ -445,25 +469,25 @@ export class Playlist extends EventEmitter {
       transition: duration
         ? createPlaylistTransition(config.type, duration)
         : undefined,
-      preload: next
-        ? () =>
-            renderer.prepare(
-              this.instanceFor(next.layer, renderer.getCurrentLayer())
-            )
-        : undefined,
+      preload,
+      preloadLead,
       // A single item without a twin keeps looping inside its slot.
       endOnWrap: this.layers.length === 1 && element.layer.canClone(),
     };
   }
 
-  private transitionDebug(renderer: Renderer): DebugTransitionInfo | undefined {
-    const config = this.transition;
+  private transitionDebug(
+    renderer: Renderer,
+    current: Layer
+  ): DebugTransitionInfo | undefined {
+    const config = this.transitionInto(current);
     if (!config && !this.preloadItems) return;
     const { active, prepared, stats } = renderer.getTransitionDebug();
     return {
       type: config?.type ?? 'none',
       preset: config?.preset,
       duration: config?.duration,
+      override: this.originalOf(current).transition !== undefined,
       twin: this.twins.size > 0,
       active,
       next: prepared,
@@ -754,10 +778,7 @@ export class Playlist extends EventEmitter {
       playing = start(layerOffset);
       // Loads the next item ahead of its slot, once this item is visible.
       const preload = playback.preload;
-      const lead = Math.max(
-        PRELOAD_LEAD_MS,
-        2 * (this.transition?.duration ?? 0)
-      );
+      const lead = playback.preloadLead ?? PRELOAD_LEAD_MS;
       let preloaded = false;
       const preloading =
         preload && !subscriber.closed
@@ -858,7 +879,7 @@ export class Playlist extends EventEmitter {
       count,
       elapsed,
       health,
-      transition: this.transitionDebug(renderer),
+      transition: this.transitionDebug(renderer, current.layer),
       current: debugItem(current),
       next: next && next !== current ? debugItem(next) : undefined,
       playlist: {

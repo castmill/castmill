@@ -36,7 +36,10 @@ export const PLAYLIST_TRANSITION_DURATION_MS: Record<
 /** Transitions shorter than this are replaced by a cut. */
 export const MIN_TRANSITION_MS = 100;
 
-/** `settings.transition` of a JSON playlist. */
+/**
+ * `settings.transition` of a JSON playlist, or the `transition` of a playlist
+ * item that overrides it.
+ */
 export interface JsonPlaylistTransition {
   type?: PlaylistTransitionType | string;
   duration?: PlaylistTransitionDuration | string;
@@ -65,11 +68,31 @@ export function resolvePlaylistTransition(
   const json = settings?.transition;
   if (!json || !isOneOf(PLAYLIST_TRANSITION_TYPES, json.type)) return;
   if (json.type === 'none') return;
-  const preset = isOneOf(PLAYLIST_TRANSITION_DURATIONS, json.duration)
-    ? json.duration
+  return fromPreset(json.type, json.duration);
+}
+
+/**
+ * Resolves the transition into a playlist item, which overrides the playlist
+ * transition: `undefined` keeps the playlist transition (no or an unknown
+ * override), `null` is a cut (`none`).
+ */
+export function resolveItemTransition(
+  json: JsonPlaylistTransition | null | undefined
+): PlaylistTransition | null | undefined {
+  if (!json || !isOneOf(PLAYLIST_TRANSITION_TYPES, json.type)) return;
+  if (json.type === 'none') return null;
+  return fromPreset(json.type, json.duration);
+}
+
+function fromPreset(
+  type: PlaylistTransition['type'],
+  duration: unknown
+): PlaylistTransition {
+  const preset = isOneOf(PLAYLIST_TRANSITION_DURATIONS, duration)
+    ? duration
     : 'medium';
   return {
-    type: json.type,
+    type,
     preset,
     duration: PLAYLIST_TRANSITION_DURATION_MS[preset],
   };

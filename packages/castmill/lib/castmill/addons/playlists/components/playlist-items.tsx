@@ -25,7 +25,8 @@ import {
   usePhoneLayout,
 } from '@castmill/ui-common';
 
-import { PlaylistItem } from './playlist-item';
+import { PlaylistItem, playlistItemLabel } from './playlist-item';
+import { ItemTransitionValue } from './item-transition';
 import { WidgetConfig } from './widget-config';
 import { AddonStore } from '../../common/interfaces/addon-store';
 import { PlaylistsService } from '../services/playlists.service';
@@ -68,6 +69,12 @@ export const PlaylistItems: Component<{
   ) => Promise<void>;
   onRemoveItem: (item: JsonPlaylistItem) => Promise<void>;
   onChangeDuration: (item: JsonPlaylistItem, duration: number) => Promise<void>;
+  /** Playlist default transition; item overrides render when provided. */
+  playlistTransition?: ItemTransitionValue;
+  onChangeTransition?: (
+    item: JsonPlaylistItem,
+    transition: ItemTransitionValue | null
+  ) => Promise<boolean>;
   onCredentialsError?: (error: CredentialsError) => void;
   onMediaUpload?: (media: JsonMedia) => void;
   processedMedias?: () => ReadonlyMap<JsonMedia['id'], JsonMedia>;
@@ -88,6 +95,13 @@ export const PlaylistItems: Component<{
   const locale = () => props.store.i18n?.locale() || 'en';
 
   const [showModal, setShowModal] = createSignal<JsonPlaylistItem>();
+
+  // The item playing before the one at index; the first follows the last.
+  const previousLabel = (index: number) => {
+    const total = props.items.length;
+    const previous = (index - 1 + total) % total;
+    return playlistItemLabel(props.items[previous], previous + 1, locale());
+  };
   const [configDirty, setConfigDirty] = createSignal(false);
   const [confirmDiscard, setConfirmDiscard] = createSignal(false);
   const [itemToRemove, setItemToRemove] = createSignal<JsonPlaylistItem>();
@@ -400,6 +414,15 @@ export const PlaylistItems: Component<{
                 setTimeout(() => setAnimationEnabled(true), 100);
               }}
               animate={animationEnabled()}
+              transition={
+                props.playlistTransition && props.onChangeTransition
+                  ? {
+                      playlistDefault: props.playlistTransition,
+                      previousName: previousLabel(index()),
+                      onChange: props.onChangeTransition,
+                    }
+                  : undefined
+              }
             />
           )}
         </For>

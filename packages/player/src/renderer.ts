@@ -284,11 +284,19 @@ export class Renderer {
     }
     const loading =
       this.pendingLayer && this.pendingLayer !== this.prepared?.layer;
-    if (this.activeTransition || loading || this.held) {
+    // Playback may be waiting for the prepared layer: prepare after it.
+    if (
+      this.activeTransition ||
+      loading ||
+      this.held ||
+      this.prepared?.consumed
+    ) {
       this.queuedPrepare = layer;
       return;
     }
     this.queuedPrepare = undefined;
+    // Replaces an earlier preparation, releasing it before it is forgotten.
+    if (this.prepared) this.clearPendingLayer(this.prepared.layer);
 
     const prepared: PreparedLayer = {
       layer,
@@ -340,7 +348,9 @@ export class Renderer {
         switchMap(() => {
           // Append before showing, so that auto-fitted text can measure.
           this.el.appendChild(layer.el);
-          return layer.show(0);
+          // Without load-time compensation (as a retry): the layer must
+          // start from its beginning when its slot starts.
+          return layer.show(0, true);
         }),
         take(1)
       )
@@ -382,9 +392,9 @@ export class Renderer {
    */
   show(layer: Layer, offset: number) {
     this.releaseHeld();
-    if (this.activeTransition && this.activeTransition.incoming !== layer) {
-      this.finishTransition(true);
-    }
+    // Unlike `play`, also for the incoming layer: showing it (e.g. a seek in
+    // a paused preview) must not leave the animation running.
+    this.finishTransition(true);
     // It is annoying that seek and show are separate methods, in this case.
     // if the layout widget supported show with offset we could skip it.
     const prevLayer = this.currentLayer;

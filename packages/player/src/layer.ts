@@ -19,6 +19,10 @@ import { JsonLayer, JsonPlaylist } from './interfaces';
 import { applyCss, parseAspectRatio } from './utils';
 import { getLogicalSize } from './utils/logical-size';
 import {
+  PlaylistTransition,
+  resolveItemTransition,
+} from './transitions/playlist-transition';
+import {
   PlayerGlobals,
   PlayerRuntimeError,
 } from './interfaces/player-globals.interface';
@@ -78,6 +82,11 @@ export class Layer extends EventEmitter {
   debugInfo: LayerDebugInfo = {};
   offset = 0;
   slack: number = 0;
+  /**
+   * Transition into this layer when it plays in a playlist, overriding the
+   * playlist transition: `undefined` keeps it, `null` cuts.
+   */
+  transition?: PlaylistTransition | null;
 
   private widget?: Widget;
   private _duration = 0;
@@ -152,6 +161,7 @@ export class Layer extends EventEmitter {
       type: json.widget.template?.type,
       media: findMediaName(json.config?.options),
     };
+    layer.transition = resolveItemTransition(json.transition);
     layer.forwardErrors(globals);
     layer.retryFactory = () => Layer.fromJSON(json, resourceManager, globals);
 

@@ -302,4 +302,22 @@ describe('PlaylistItems', () => {
       vi.useRealTimers();
     }
   });
+
+  it('names the previous item for each transition, looping to the last', () => {
+    renderItems({
+      playlistTransition: { type: 'crossfade', duration: 'medium' },
+      onChangeTransition: vi.fn(async () => true),
+    });
+    const chips = screen.getAllByTestId('item-transition-chip');
+    expect(chips).toHaveLength(3);
+
+    fireEvent.click(chips[0]);
+    expect(screen.getByText('3. Widget 3')).toBeTruthy();
+    expect(screen.getByText('1. Widget 1')).toBeTruthy();
+  });
+
+  it('hides transition connectors without a transition handler', () => {
+    renderItems();
+    expect(screen.queryByTestId('item-transition-chip')).toBeNull();
+  });
 });

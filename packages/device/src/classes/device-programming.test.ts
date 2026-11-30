@@ -9,14 +9,14 @@ type Internals = {
   contentQueue?: unknown;
   player?: unknown;
   enqueueProgramming(json: unknown): Promise<boolean>;
-  isOnlyQueuedPlaylist(id: number | string): boolean;
+  isOnlyQueuedContent(json: unknown): boolean;
   clearPlayback(): void;
 };
 
 describe('Device programming queue', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('keeps looping a single queued playlist instead of queueing a copy', async () => {
+  it('keeps looping a single queued playlist until its content changes', async () => {
     const device = new Device({} as Machine, {} as StorageIntegration);
     const internals = device as unknown as Internals;
     const layers: unknown[] = [];
@@ -35,16 +35,23 @@ describe('Device programming queue', () => {
       async () => ({ on: vi.fn(), off: vi.fn(), unload: vi.fn() }) as never
     );
 
-    expect(internals.isOnlyQueuedPlaylist(12)).toBe(false);
-    await internals.enqueueProgramming({ id: 12, items: [] });
-    // Calendar entries carry the playlist id as a string.
-    expect(internals.isOnlyQueuedPlaylist('12')).toBe(true);
-    expect(internals.isOnlyQueuedPlaylist('13')).toBe(false);
+    const playlist = { id: 12, items: [{ id: 1, duration: 5000 }] };
+    expect(internals.isOnlyQueuedContent(playlist)).toBe(false);
+    await internals.enqueueProgramming(playlist);
+    expect(internals.isOnlyQueuedContent({ ...playlist })).toBe(true);
+    // Changed content (e.g. an update missed while offline) is queued again.
+    expect(
+      internals.isOnlyQueuedContent({
+        ...playlist,
+        items: [{ id: 1, duration: 8000 }],
+      })
+    ).toBe(false);
+    expect(internals.isOnlyQueuedContent({ id: 13, items: [] })).toBe(false);
 
     await internals.enqueueProgramming({ id: 13, items: [] });
-    expect(internals.isOnlyQueuedPlaylist('12')).toBe(false);
+    expect(internals.isOnlyQueuedContent(playlist)).toBe(false);
 
     internals.clearPlayback();
-    expect(internals.isOnlyQueuedPlaylist('12')).toBe(false);
+    expect(internals.isOnlyQueuedContent(playlist)).toBe(false);
   });
 });
