@@ -46,6 +46,8 @@ let stored: Map<string, FakeResponse>;
 // How cache writes behave: store, fail, or never finish.
 let put: 'store' | 'fail' | 'stall';
 let fetchMock: ReturnType<typeof vi.fn>;
+// What the last fetch event asked to wait for (event.waitUntil).
+let waiting: Promise<unknown>[] = [];
 
 function load() {
   const src = readFileSync(join(__dirname, 'sw.js'), 'utf8');
@@ -75,9 +77,11 @@ function load() {
 // browser handle the request.
 function dispatch(request: FakeRequest): Promise<FakeResponse> | undefined {
   let response: Promise<FakeResponse> | undefined;
+  waiting = [];
   handlers.fetch({
     request,
     respondWith: (p: Promise<FakeResponse>) => (response = p),
+    waitUntil: (p: Promise<unknown>) => waiting.push(p),
   });
   return response;
 }
@@ -130,6 +134,7 @@ describe('player service worker', () => {
     const html =
       '<link rel="stylesheet" href="/assets/app-1.css?vsn=d">' +
       '<script src="/assets/device-2.js?vsn=d"></script>' +
+      '<link rel="preload" href="/assets/device-2.js?vsn=d">' +
       '<link rel="icon" href="/favicon.png">' +
       '<script src="https://cdn.example/x.js"></script>';
     fetchMock.mockImplementation(async (url: string) =>
@@ -159,6 +164,21 @@ describe('player service worker', () => {
     const response = respond(req(PAGE));
     await vi.advanceTimersByTimeAsync(10_000);
     expect((await response).body).toBe('cached');
+  });
+
+  it('keeps the worker alive to cache a response that arrives late', async () => {
+    stored.set(PAGE, new FakeResponse('cached'));
+    vi.useFakeTimers();
+    let answer!: (r: FakeResponse) => void;
+    fetchMock.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const response = respond(req(PAGE));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect((await response).body).toBe('cached');
+
+    expect(waiting).toHaveLength(1);
+    answer(new FakeResponse('late'));
+    await Promise.all(waiting);
+    expect(stored.get(PAGE)?.body).toBe('late');
   });
 
   it('serves the cached page when caching the response stalls', async () => {

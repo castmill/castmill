@@ -82,14 +82,14 @@ self.addEventListener('fetch', function (event) {
     // player that starts offline has nothing to load. Other pages go to the
     // network untouched.
     if (request.method === 'GET' && isPlayerPage(url)) {
-      event.respondWith(networkFirst(request, url));
+      event.respondWith(networkFirst(event, url));
     }
     return;
   }
 
   // Use network-first for app code (JS, HTML, CSS)
   if (request.method === 'GET' && shouldUseNetworkFirst(url.pathname)) {
-    event.respondWith(networkFirst(request, url));
+    event.respondWith(networkFirst(event, url));
   } else if (BYPASS_CACHE_MODES.indexOf(request.cache) !== -1) {
     // StorageBrowser refreshes cached data (channels, playlists) with
     // `cache: 'no-cache'`, so prefer the network over the stale copy. Fall back
@@ -136,15 +136,17 @@ function isPlayerPage(url) {
 // Network first, with the cached copy when the network fails, answers with a
 // server error, or takes longer than NETWORK_TIMEOUT_MS (including caching
 // the response). Successful responses are cached, also when they arrive late.
-async function networkFirst(request, url) {
+async function networkFirst(event, url) {
+  const request = event.request;
   const network = fetch(request.clone()).then((response) => ({
     response,
     stored: cacheable(response)
       ? store(request, response.clone())
       : Promise.resolve(),
   }));
-  // Settled later when the cached copy is used: don't report it as unhandled.
-  network.catch(() => {});
+  // Keeps the worker alive until a late response is cached, after the cached
+  // copy was already served.
+  event.waitUntil(network.then((r) => r.stored).catch(() => {}));
 
   let response;
   try {
@@ -214,11 +216,16 @@ async function cachePlayer() {
 }
 
 function playerAssets(html) {
-  const assets = new Set();
-  for (const m of html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)) {
-    assets.add(m[1].replace(/&amp;/g, '&'));
+  // A RegExp loop rather than String.matchAll (Chrome 73+), for older
+  // WebViews.
+  const pattern = /(?:src|href)="(\/assets\/[^"]+)"/g;
+  const assets = [];
+  let m;
+  while ((m = pattern.exec(html))) {
+    const asset = m[1].replace(/&amp;/g, '&');
+    if (assets.indexOf(asset) === -1) assets.push(asset);
   }
-  return [...assets];
+  return assets;
 }
 
 function withTimeout(promise, ms) {
