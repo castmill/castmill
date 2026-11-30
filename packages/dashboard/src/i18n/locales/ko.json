@@ -1120,13 +1120,7 @@
         "chipTitleFirst": "재생 목록이 반복될 때 마지막 항목에서의 전환 효과",
         "default": "기본값",
         "custom": "사용자 지정",
-        "title": "{{name}}(으)로의 전환 효과",
-        "description": "이전 항목 {{previous}}에서 이 항목으로 전환될 때 재생됩니다.",
-        "descriptionFirst": "재생 목록이 마지막 항목 {{previous}}에서 이 항목으로 반복될 때 재생됩니다.",
-        "descriptionOnly": "이 항목이 끝나고 다시 시작될 때 재생됩니다.",
-        "flow": "{{previous}}에서 {{name}}(으)로",
-        "useDefault": "재생 목록 기본값({{transition}})",
-        "hint": "이 항목에 대해서만 재생 목록 전환 효과를 대체합니다. 항목 재생 시간은 변경되지 않습니다."
+        "useDefault": "재생 목록 기본값({{transition}})"
       }
     }
   },

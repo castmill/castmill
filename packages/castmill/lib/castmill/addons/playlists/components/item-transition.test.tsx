@@ -1,14 +1,11 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library';
-import { ItemTransition, normalizeItemTransition } from './item-transition';
-
-beforeAll(() => {
-  globalThis.ResizeObserver ??= class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  } as unknown as typeof ResizeObserver;
-});
+import { createSignal } from 'solid-js';
+import {
+  ItemTransition,
+  ItemTransitionValue,
+  normalizeItemTransition,
+} from './item-transition';
 
 afterEach(cleanup);
 
@@ -16,23 +13,30 @@ const t = (key: string, params?: Record<string, unknown>) =>
   params ? `${key} ${JSON.stringify(params)}` : key;
 
 const renderTransition = (
-  props: Partial<Parameters<typeof ItemTransition>[0]> = {}
+  props: { override?: unknown; isFirst?: boolean } = {}
 ) => {
-  const onChange = vi.fn(async () => true);
+  const [override, setOverride] = createSignal<unknown>(props.override);
+  const onChange = vi.fn(async (value: ItemTransitionValue | null) => {
+    setOverride(value);
+    return true;
+  });
   render(() => (
-    <ItemTransition
-      t={t}
-      playlistDefault={{ type: 'crossfade', duration: 'medium' }}
-      itemName="2. Image"
-      previousName="1. Video"
-      onChange={onChange}
-      {...props}
-    />
+    <div>
+      <ItemTransition
+        t={t}
+        override={override()}
+        isFirst={props.isFirst}
+        playlistDefault={{ type: 'crossfade', duration: 'medium' }}
+        onChange={onChange}
+      />
+      <button type="button">outside</button>
+    </div>
   ));
-  return { onChange, chip: screen.getByTestId('item-transition-chip') };
+  return { onChange, tab: screen.getByTestId('item-transition-chip') };
 };
 
-const select = (id: string) => document.getElementById(id) as HTMLSelectElement;
+const radio = (name: string) =>
+  screen.getByRole('radio', { name }) as HTMLInputElement;
 
 describe('normalizeItemTransition', () => {
   it('inherits for missing or unknown values and defaults the length', () => {
@@ -46,66 +50,90 @@ describe('normalizeItemTransition', () => {
 });
 
 describe('ItemTransition', () => {
-  it('shows the inherited playlist default on the connector', () => {
-    const { chip } = renderTransition();
-    expect(chip.textContent).toContain('playlists.transition.types.crossfade');
-    expect(chip.textContent).toContain('playlists.transition.item.default');
-    expect(chip.title).toBe('playlists.transition.item.chipTitle');
+  it('shows the inherited playlist default on the tab', () => {
+    const { tab } = renderTransition();
+    expect(tab.textContent).toContain('playlists.transition.types.crossfade');
+    expect(tab.textContent).toContain('playlists.transition.item.default');
+    expect(tab.title).toBe('playlists.transition.item.chipTitle');
+    expect(tab.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('marks an override and explains the loop on the first item', () => {
-    const { chip } = renderTransition({
+    const { tab } = renderTransition({
       override: { type: 'flip', duration: 'long' },
       isFirst: true,
     });
-    expect(chip.textContent).toContain('playlists.transition.types.flip');
-    expect(chip.textContent).toContain('playlists.transition.item.custom');
-    expect(chip.title).toBe('playlists.transition.item.chipTitleFirst');
+    expect(tab.textContent).toContain('playlists.transition.types.flip');
+    expect(tab.textContent).toContain('playlists.transition.item.custom');
+    expect(tab.title).toBe('playlists.transition.item.chipTitleFirst');
   });
 
-  it('saves an override from the dialog', async () => {
-    const { chip, onChange } = renderTransition();
-    fireEvent.click(chip);
+  it('saves a transition and length as soon as they are picked', async () => {
+    const { tab, onChange } = renderTransition();
+    fireEvent.click(tab);
 
+    expect(screen.getByTestId('item-transition-popover')).toBeTruthy();
     expect(
-      screen.getByText(/playlists\.transition\.item\.description /)
-    ).toBeTruthy();
-    expect(select('itemTransitionDuration').disabled).toBe(true);
+      radio(
+        'playlists.transition.item.useDefault {"transition":"playlists.transition.types.crossfade"}'
+      ).checked
+    ).toBe(true);
+    // The default's length is shown but only an override can change it.
+    expect(radio('playlists.transition.durations.medium').checked).toBe(true);
+    expect(
+      radio('playlists.transition.durations.short').matches(':disabled')
+    ).toBe(true);
 
-    fireEvent.change(select('itemTransitionType'), {
-      target: { value: 'cube' },
-    });
-    expect(select('itemTransitionDuration').disabled).toBe(false);
-    fireEvent.change(select('itemTransitionDuration'), {
-      target: { value: 'short' },
-    });
-    fireEvent.click(screen.getByText('common.save'));
-
+    fireEvent.click(radio('playlists.transition.types.cube'));
     await vi.waitFor(() =>
-      expect(onChange).toHaveBeenCalledWith({ type: 'cube', duration: 'short' })
+      expect(onChange).toHaveBeenLastCalledWith({
+        type: 'cube',
+        duration: 'medium',
+      })
     );
+    await vi.waitFor(() =>
+      expect(
+        radio('playlists.transition.durations.short').matches(':disabled')
+      ).toBe(false)
+    );
+
+    fireEvent.click(radio('playlists.transition.durations.short'));
+    await vi.waitFor(() =>
+      expect(onChange).toHaveBeenLastCalledWith({
+        type: 'cube',
+        duration: 'short',
+      })
+    );
+    expect(tab.textContent).toContain('playlists.transition.item.custom');
   });
 
   it('resets an override to the playlist default with null', async () => {
-    const { chip, onChange } = renderTransition({
-      override: { type: 'none' },
-    });
-    fireEvent.click(chip);
-    expect(select('itemTransitionType').value).toBe('none');
+    const { tab, onChange } = renderTransition({ override: { type: 'none' } });
+    fireEvent.click(tab);
+    expect(radio('playlists.transition.types.none').checked).toBe(true);
+    expect(
+      radio('playlists.transition.durations.long').matches(':disabled')
+    ).toBe(true);
 
-    fireEvent.change(select('itemTransitionType'), {
-      target: { value: 'default' },
-    });
-    fireEvent.click(screen.getByText('common.save'));
-
+    fireEvent.click(
+      radio(
+        'playlists.transition.item.useDefault {"transition":"playlists.transition.types.crossfade"}'
+      )
+    );
     await vi.waitFor(() => expect(onChange).toHaveBeenCalledWith(null));
   });
 
-  it('does not save when nothing changed', async () => {
-    const { chip, onChange } = renderTransition();
-    fireEvent.click(chip);
-    fireEvent.click(screen.getByText('common.save'));
-    await Promise.resolve();
-    expect(onChange).not.toHaveBeenCalled();
+  it('closes on Escape and on outside pointer presses', () => {
+    const { tab } = renderTransition();
+    fireEvent.click(tab);
+    fireEvent.keyDown(screen.getByTestId('item-transition-popover'), {
+      key: 'Escape',
+    });
+    expect(screen.queryByTestId('item-transition-popover')).toBeNull();
+    expect(document.activeElement).toBe(tab);
+
+    fireEvent.click(tab);
+    fireEvent.pointerDown(screen.getByText('outside'));
+    expect(screen.queryByTestId('item-transition-popover')).toBeNull();
   });
 });

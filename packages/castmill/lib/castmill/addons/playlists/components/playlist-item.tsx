@@ -275,17 +275,6 @@ const Thumbnail: Component<{
   );
 };
 
-/** Short, positioned label naming an item, e.g. "2. Image · beach.jpg". */
-export const playlistItemLabel = (
-  item: JsonPlaylistItem,
-  position: number,
-  locale?: string
-) => {
-  const name = getTranslatedWidgetName(item.widget, locale);
-  const subtitle = getWidgetSubtitle(item);
-  return `${position}. ${subtitle ? `${name} · ${subtitle}` : name}`;
-};
-
 export const PlaylistItem: Component<{
   item: JsonPlaylistItem;
   index: number;
@@ -317,7 +306,6 @@ export const PlaylistItem: Component<{
    */
   transition?: {
     playlistDefault: ItemTransitionValue;
-    previousName: string;
     onChange: (
       item: JsonPlaylistItem,
       transition: ItemTransitionValue | null
@@ -463,7 +451,7 @@ export const PlaylistItem: Component<{
       <div
         class={`item-placeholder ${animationEnabled() && props.animate ? 'animate' : ''}`}
         style={{
-          height: isDraggedOver() ? '6em' : props.transition ? '0.25em' : '1em',
+          height: isDraggedOver() ? '6em' : props.transition ? '0.6em' : '1em',
         }}
       ></div>
       <Show when={props.transition}>
@@ -472,14 +460,7 @@ export const PlaylistItem: Component<{
             t={t}
             override={props.item.transition}
             playlistDefault={transition().playlistDefault}
-            itemName={playlistItemLabel(
-              props.item,
-              props.position ?? props.index + 1,
-              props.locale
-            )}
-            previousName={transition().previousName}
             isFirst={props.index === 0}
-            isOnly={props.total === 1}
             onChange={(value) => transition().onChange(props.item, value)}
           />
         )}

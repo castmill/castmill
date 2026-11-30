@@ -1,35 +1,30 @@
-// Connector between two playlist items: a vertical line with a chip for the
-// transition into the item below.
-.connector {
+// A folder-style tab joined to the top edge of the item it transitions into,
+// plus the in-place popover it opens.
+.root {
   position: relative;
   display: flex;
-  justify-content: center;
-  padding: 0.2em 0;
-
-  &::before {
-    content: '';
-    position: absolute;
-    inset-block: 0;
-    inset-inline-start: 50%;
-    width: 1px;
-    background-color: var(--cm-border-color);
-  }
+  // Sits on the card's straight top edge, clear of its rounded corner.
+  padding-inline-start: 0.75em;
 }
 
-.chip {
+.tab {
   position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
-  gap: 0.35em;
-  max-width: 100%;
-  min-height: 1.9em;
-  padding: 0.15em 0.7em;
-  border: 1px dashed var(--cm-border-strong);
-  border-radius: 999px;
-  background-color: var(--cm-bg-secondary);
+  gap: 0.4em;
+  max-width: calc(100% - 1.5em);
+  min-height: 1.85em;
+  // Overlaps the card border so the tab and card read as one shape.
+  margin-bottom: -1px;
+  padding: 0.2em 0.55em 0.25em 0.5em;
+  border: 1px solid var(--cm-border-color);
+  border-bottom-color: transparent;
+  border-radius: 0.55em 0.55em 0 0;
+  background-color: var(--cm-bg-elevated);
   color: var(--cm-text-secondary);
   font: inherit;
-  font-size: 0.8em;
+  font-size: 0.78em;
   line-height: 1.2;
   cursor: pointer;
   touch-action: manipulation;
@@ -38,35 +33,166 @@
     border-color 0.15s ease,
     background-color 0.15s ease;
 
-  &:hover {
-    border-color: var(--cm-text-tertiary);
-    background-color: var(--cm-bg-tertiary);
+  &:hover,
+  &.open {
     color: var(--cm-text-primary);
+
+    .icon {
+      color: var(--cm-primary);
+    }
   }
 
   &:focus-visible {
     outline: 2px solid var(--cm-focus-ring);
-    outline-offset: 2px;
+    outline-offset: 1px;
   }
 
   &.overridden {
-    border-style: solid;
-    border-color: var(--cm-primary);
-    // Tint over an opaque surface so the connector line stays hidden.
-    background-image: linear-gradient(
-      rgba(var(--cm-primary-rgb), 0.14),
-      rgba(var(--cm-primary-rgb), 0.14)
-    );
     color: var(--cm-text-primary);
 
-    .chip-badge {
-      background-color: var(--cm-primary);
-      color: var(--cm-text-on-primary);
+    .icon {
+      color: var(--cm-primary);
+    }
+
+    .badge {
+      background-color: rgba(var(--cm-primary-rgb), 0.18);
+      color: var(--cm-primary);
     }
   }
 
-  &.none:not(.overridden) {
-    opacity: 0.75;
+  @media (pointer: coarse) {
+    min-height: 2.75em;
+    padding-inline: 0.8em;
+  }
+}
+
+.icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--cm-text-tertiary);
+  font-size: 1.1em;
+  transition: color 0.15s ease;
+}
+
+.label {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.badge {
+  flex-shrink: 0;
+  padding: 0.1em 0.5em;
+  border-radius: 999px;
+  background-color: var(--cm-bg-tertiary);
+  color: var(--cm-text-tertiary);
+  font-size: 0.85em;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.popover {
+  position: absolute;
+  top: calc(100% + 0.4em);
+  inset-inline-start: 0.5em;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75em;
+  box-sizing: border-box;
+  width: 21em;
+  max-width: calc(100% - 1em);
+  padding: 0.75em;
+  border: 1px solid var(--cm-border-strong);
+  border-radius: 0.75em;
+  background-color: var(--cm-bg-elevated);
+  box-shadow: var(--cm-shadow-lg);
+  font-size: 0.9em;
+  animation: popover-in 0.12s ease-out;
+}
+
+@keyframes popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-0.25em);
+  }
+}
+
+.group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+
+  &:disabled {
+    opacity: 0.5;
+  }
+}
+
+.legend {
+  margin-bottom: 0.4em;
+  padding: 0;
+  color: var(--cm-text-tertiary);
+  font-size: 0.8em;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1em;
+}
+
+// Radio inputs stay in the accessibility tree and keep arrow-key support.
+.option input,
+.segment input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  min-height: 2.25em;
+  padding: 0.3em 0.6em;
+  border-radius: 0.45em;
+  color: var(--cm-text-primary);
+  cursor: pointer;
+
+  &::before {
+    content: '';
+    flex-shrink: 0;
+    box-sizing: border-box;
+    width: 1em;
+    height: 1em;
+    border: 1.5px solid var(--cm-border-strong);
+    border-radius: 50%;
+    transition:
+      border-color 0.15s ease,
+      border-width 0.15s ease;
+  }
+
+  &:hover {
+    background-color: var(--cm-bg-hover);
+  }
+
+  &:has(input:checked) {
+    background-color: rgba(var(--cm-primary-rgb), 0.12);
+
+    &::before {
+      border: 0.3em solid var(--cm-primary);
+    }
+  }
+
+  &:has(input:focus-visible) {
+    outline: 2px solid var(--cm-focus-ring);
+    outline-offset: -2px;
   }
 
   @media (pointer: coarse) {
@@ -74,84 +200,71 @@
   }
 }
 
-.chip-type {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.chip-badge {
-  flex-shrink: 0;
-  padding: 0.1em 0.5em;
-  border-radius: 999px;
-  background-color: var(--cm-bg-tertiary);
+.default-option {
+  margin-bottom: 0.2em;
   color: var(--cm-text-secondary);
-  font-size: 0.85em;
-}
 
-.dialog {
-  display: flex;
-  flex-direction: column;
-  gap: 1em;
-  min-width: 0;
-}
-
-.flow {
-  display: flex;
-  align-items: center;
-  gap: 0.5em;
-  min-width: 0;
-}
-
-.flow-item {
-  flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
-  padding: 0.5em 0.75em;
-  border: 1px solid var(--cm-border-color);
-  border-radius: 0.5em;
-  background-color: var(--cm-bg-sunken);
-  color: var(--cm-text-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.flow-target {
-  border-color: var(--cm-primary);
-  background-color: rgba(var(--cm-primary-rgb), 0.12);
-  color: var(--cm-text-primary);
-}
-
-.flow-arrow {
-  display: inline-flex;
-  flex-shrink: 0;
-  color: var(--cm-primary);
-}
-
-:global([dir='rtl']) .flow-arrow {
-  transform: scaleX(-1);
-}
-
-.fields {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.6em 1em;
-
-  > * {
-    flex: 1 1 12em;
-    min-width: 0;
+  &::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0.6em;
+    bottom: -0.15em;
+    height: 1px;
+    background-color: var(--cm-border-color);
   }
 }
 
-.hint {
-  margin: 0;
-  color: var(--cm-text-tertiary);
-  font-size: 0.85em;
+.option-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
-.actions {
+.segments {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 0.5em;
+  padding: 0.2em;
+  border: 1px solid var(--cm-border-color);
+  border-radius: 0.55em;
+  background-color: var(--cm-bg-sunken);
+}
+
+.segment {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 2em;
+  padding: 0.25em 0.4em;
+  white-space: nowrap;
+  border-radius: 0.4em;
+  color: var(--cm-text-secondary);
+  font-size: 0.85em;
+  text-align: center;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--cm-text-primary);
+  }
+
+  &:has(input:checked) {
+    background-color: var(--cm-bg-elevated);
+    box-shadow: var(--cm-shadow-sm);
+    color: var(--cm-text-primary);
+    font-weight: 600;
+  }
+
+  &:has(input:focus-visible) {
+    outline: 2px solid var(--cm-focus-ring);
+    outline-offset: -2px;
+  }
+
+  @media (pointer: coarse) {
+    min-height: 2.75em;
+  }
+}
+
+.group:disabled .option,
+.group:disabled .segment {
+  cursor: default;
 }

@@ -1,13 +1,13 @@
-import { Component, createSignal, Show } from 'solid-js';
 import {
-  Button,
-  Dropdown,
-  IconWrapper,
-  Modal,
-  ModalRef,
-  usePhoneLayout,
-} from '@castmill/ui-common';
-import { BsArrowRight } from 'solid-icons/bs';
+  Component,
+  createEffect,
+  createSignal,
+  createUniqueId,
+  For,
+  onCleanup,
+  Show,
+} from 'solid-js';
+import { IconWrapper } from '@castmill/ui-common';
 import { TbRepeat, TbTransitionBottom } from 'solid-icons/tb';
 
 import {
@@ -52,200 +52,190 @@ const typeLabel = (type: PlaylistTransitionType) =>
   TRANSITION_TYPE_OPTIONS.find((option) => option.value === type)!.label;
 
 /**
- * Connector between two playlist items showing the transition into the item
- * below it, with a dialog to override the playlist default for this item.
+ * Tab on top of a playlist item showing the transition into it from the
+ * previous item. It opens an in-place popover that overrides the playlist
+ * default for this item; every change is saved at once.
  */
 export const ItemTransition: Component<{
   t: (key: string, params?: Record<string, any>) => string;
   /** The item's own override (null/undefined inherits the playlist default). */
   override?: unknown;
   playlistDefault: ItemTransitionValue;
-  itemName: string;
-  previousName: string;
   /** First item: the transition runs when the playlist loops. */
   isFirst?: boolean;
-  /** Only item: the transition runs when the item loops into itself. */
-  isOnly?: boolean;
   onChange: (transition: ItemTransitionValue | null) => Promise<boolean>;
 }> = (props) => {
   const t = props.t;
-  const isPhone = usePhoneLayout();
-  let modal: ModalRef | undefined;
+  const id = createUniqueId();
+  let rootRef: HTMLDivElement | undefined;
+  let triggerRef: HTMLButtonElement | undefined;
+  let popoverRef: HTMLDivElement | undefined;
 
   const override = () => normalizeItemTransition(props.override);
   const effective = () => override() ?? props.playlistDefault;
-
   const [open, setOpen] = createSignal(false);
-  const [saving, setSaving] = createSignal(false);
-  const [draftType, setDraftType] = createSignal<string>(DEFAULT_OPTION);
-  const [draftDuration, setDraftDuration] =
-    createSignal<PlaylistTransitionDuration>(DEFAULT_TRANSITION_DURATION);
 
-  const openDialog = () => {
-    const current = override();
-    setDraftType(current?.type ?? DEFAULT_OPTION);
-    setDraftDuration(current?.duration ?? props.playlistDefault.duration);
-    setOpen(true);
+  // Saves run in order so a quick series of changes ends on the last one.
+  let saving = Promise.resolve();
+  const save = (value: ItemTransitionValue | null) => {
+    saving = saving.then(() => props.onChange(value).then(() => undefined));
   };
 
-  const draft = (): ItemTransitionValue | null =>
-    draftType() === DEFAULT_OPTION
-      ? null
-      : {
-          type: draftType() as PlaylistTransitionType,
-          duration: draftDuration(),
-        };
-
-  const isUnchanged = () => {
-    const next = draft();
-    const current = override();
-    if (!next || !current) return !next && !current;
-    return next.type === current.type && next.duration === current.duration;
+  const close = (restoreFocus = false) => {
+    setOpen(false);
+    if (restoreFocus) triggerRef?.focus();
   };
 
-  const save = async () => {
-    if (isUnchanged()) {
-      modal?.close();
-      return;
-    }
-    setSaving(true);
-    const saved = await props.onChange(draft());
-    setSaving(false);
-    if (saved) modal?.close();
+  const onPointerDown = (event: PointerEvent) => {
+    if (!rootRef?.contains(event.target as Node)) close();
   };
 
-  const description = () => {
-    if (props.isOnly) return t('playlists.transition.item.descriptionOnly');
-    if (props.isFirst) {
-      return t('playlists.transition.item.descriptionFirst', {
-        previous: props.previousName,
-      });
-    }
-    return t('playlists.transition.item.description', {
-      previous: props.previousName,
+  createEffect(() => {
+    if (!open()) return;
+    document.addEventListener('pointerdown', onPointerDown);
+    onCleanup(() => document.removeEventListener('pointerdown', onPointerDown));
+    queueMicrotask(() => {
+      popoverRef
+        ?.querySelector<HTMLInputElement>('input:checked')
+        ?.focus({ preventScroll: true });
+      popoverRef?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
     });
-  };
+  });
 
-  const chipTitle = () =>
+  const title = () =>
     props.isFirst
       ? t('playlists.transition.item.chipTitleFirst')
       : t('playlists.transition.item.chipTitle');
 
-  const durationDisabled = () =>
-    draftType() === DEFAULT_OPTION || draftType() === 'none';
+  const badge = () =>
+    override()
+      ? t('playlists.transition.item.custom')
+      : t('playlists.transition.item.default');
+
+  const typeOptions = () => [
+    {
+      value: DEFAULT_OPTION,
+      label: t('playlists.transition.item.useDefault', {
+        transition: t(typeLabel(props.playlistDefault.type)),
+      }),
+    },
+    ...TRANSITION_TYPE_OPTIONS.map((option) => ({
+      value: option.value,
+      label: t(option.label),
+    })),
+  ];
+
+  const durationDisabled = () => !override() || override()!.type === 'none';
 
   return (
-    <div class={styles.connector}>
+    <div
+      ref={rootRef}
+      class={styles.root}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && open()) {
+          event.stopPropagation();
+          close(true);
+        }
+      }}
+    >
       <button
+        ref={triggerRef}
         type="button"
-        class={styles.chip}
+        class={styles.tab}
         classList={{
           [styles.overridden]: !!override(),
-          [styles.none]: effective().type === 'none',
+          [styles.open]: open(),
         }}
-        onClick={openDialog}
-        title={chipTitle()}
-        aria-label={`${chipTitle()}: ${t(typeLabel(effective().type))}, ${
-          override()
-            ? t('playlists.transition.item.custom')
-            : t('playlists.transition.item.default')
-        }`}
+        onClick={() => setOpen((value) => !value)}
+        title={title()}
+        aria-label={`${title()}: ${t(typeLabel(effective().type))}, ${badge()}`}
         aria-haspopup="dialog"
+        aria-expanded={open()}
+        aria-controls={open() ? id : undefined}
         data-testid="item-transition-chip"
+        data-transition-tab
       >
-        <IconWrapper icon={props.isFirst ? TbRepeat : TbTransitionBottom} />
-        <span class={styles.chipType}>{t(typeLabel(effective().type))}</span>
-        <span class={styles.chipBadge}>
-          {override()
-            ? t('playlists.transition.item.custom')
-            : t('playlists.transition.item.default')}
+        <span class={styles.icon} aria-hidden="true">
+          <IconWrapper icon={props.isFirst ? TbRepeat : TbTransitionBottom} />
         </span>
+        <span class={styles.label}>{t(typeLabel(effective().type))}</span>
+        <span class={styles.badge}>{badge()}</span>
       </button>
 
       <Show when={open()}>
-        <Modal
-          title={t('playlists.transition.item.title', {
-            name: props.itemName,
-          })}
-          description={description()}
-          onClose={() => setOpen(false)}
-          closeVariant={isPhone() ? 'back' : 'close'}
-          closeLabel={isPhone() ? t('common.back') : t('common.close')}
-          ref={(ref) => (modal = ref)}
+        <div
+          ref={popoverRef}
+          id={id}
+          class={styles.popover}
+          role="dialog"
+          aria-label={title()}
+          data-testid="item-transition-popover"
         >
-          <div class={styles.dialog}>
-            <Show when={!props.isOnly}>
-              <div
-                class={styles.flow}
-                role="img"
-                aria-label={t('playlists.transition.item.flow', {
-                  previous: props.previousName,
-                  name: props.itemName,
-                })}
-              >
-                <span class={styles.flowItem}>{props.previousName}</span>
-                <span class={styles.flowArrow} aria-hidden="true">
-                  <IconWrapper icon={BsArrowRight} />
-                </span>
-                <span class={`${styles.flowItem} ${styles.flowTarget}`}>
-                  {props.itemName}
-                </span>
-              </div>
-            </Show>
-            <div class={styles.fields}>
-              <Dropdown
-                id="itemTransitionType"
-                label={t('playlists.transition.label')}
-                items={[
-                  {
-                    value: DEFAULT_OPTION,
-                    name: t('playlists.transition.item.useDefault', {
-                      transition: t(typeLabel(props.playlistDefault.type)),
-                    }),
-                  },
-                  ...TRANSITION_TYPE_OPTIONS.map((option) => ({
-                    value: option.value,
-                    name: t(option.label),
-                  })),
-                ]}
-                value={draftType()}
-                onSelectChange={(value) => value && setDraftType(value)}
-              />
-              <Dropdown
-                id="itemTransitionDuration"
-                label={t('playlists.transition.duration')}
-                items={TRANSITION_DURATION_OPTIONS.map((option) => ({
-                  value: option.value,
-                  name: t(option.label),
-                }))}
-                value={
-                  draftType() === DEFAULT_OPTION
-                    ? props.playlistDefault.duration
-                    : draftDuration()
-                }
-                disabled={durationDisabled()}
-                onSelectChange={(value) =>
-                  isDuration(value) && setDraftDuration(value)
-                }
-              />
+          <fieldset class={styles.group}>
+            <legend class={styles.legend}>
+              {t('playlists.transition.label')}
+            </legend>
+            <div class={styles.options}>
+              <For each={typeOptions()}>
+                {(option) => (
+                  <label
+                    class={styles.option}
+                    classList={{
+                      [styles.defaultOption]: option.value === DEFAULT_OPTION,
+                    }}
+                  >
+                    <input
+                      type="radio"
+                      name={`${id}-type`}
+                      value={option.value}
+                      checked={
+                        (override()?.type ?? DEFAULT_OPTION) === option.value
+                      }
+                      onChange={() =>
+                        save(
+                          option.value === DEFAULT_OPTION
+                            ? null
+                            : {
+                                type: option.value as PlaylistTransitionType,
+                                duration:
+                                  override()?.duration ??
+                                  props.playlistDefault.duration,
+                              }
+                        )
+                      }
+                    />
+                    <span class={styles.optionLabel}>{option.label}</span>
+                  </label>
+                )}
+              </For>
             </div>
-            <p class={styles.hint}>{t('playlists.transition.item.hint')}</p>
-            <div class={styles.actions} data-modal-actions>
-              <Button
-                label={t('common.cancel')}
-                color="secondary"
-                onClick={() => modal?.close()}
-              />
-              <Button
-                label={t('common.save')}
-                color="primary"
-                loading={saving()}
-                disabled={saving()}
-                onClick={() => void save()}
-              />
+          </fieldset>
+
+          <fieldset class={styles.group} disabled={durationDisabled()}>
+            <legend class={styles.legend}>
+              {t('playlists.transition.duration')}
+            </legend>
+            <div class={styles.segments}>
+              <For each={TRANSITION_DURATION_OPTIONS}>
+                {(option) => (
+                  <label class={styles.segment}>
+                    <input
+                      type="radio"
+                      name={`${id}-duration`}
+                      value={option.value}
+                      checked={effective().duration === option.value}
+                      onChange={() =>
+                        override() &&
+                        save({ ...override()!, duration: option.value })
+                      }
+                    />
+                    <span>{t(option.label)}</span>
+                  </label>
+                )}
+              </For>
             </div>
-          </div>
-        </Modal>
+          </fieldset>
+        </div>
       </Show>
     </div>
   );

@@ -67,12 +67,12 @@ The transition also runs from the last item back to the first, and a playlist wi
 
 #### Changing the transition for one item
 
-Between the items in the list, a small connector shows the transition that plays **into** the item below it, when the playlist switches to that item from the previous one. Above the first item, the connector shows the transition that plays when the playlist loops from the last item back to the first.
+Each item in the list has a small tab on top of its card. The tab shows the transition that plays **into** that item, when the playlist switches to it from the previous item. On the first item, the tab shows the transition that plays when the playlist loops from the last item back to the first.
 
 - **Default** means the item uses the playlist transition from **Settings**.
 - **Custom** means the item has its own transition.
 
-Select the connector to choose a different transition or length for that item, or **None** to cut straight to it. Choose **Playlist default** to remove the override. Changing the playlist transition in **Settings** does not change items with a custom transition.
+Select the tab to open a small panel next to it, then choose a different transition or length for that item, or **None** to cut straight to it. Changes are saved as soon as you pick them. Choose **Playlist default** to remove the override, and press Escape or click outside the panel to close it. Changing the playlist transition in **Settings** does not change items with a custom transition.
 
 ## Adding items
 

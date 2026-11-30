@@ -1115,13 +1115,7 @@
         "chipTitleFirst": "Övergång från sista objektet när spellistan börjar om",
         "default": "Standard",
         "custom": "Anpassad",
-        "title": "Övergång till {{name}}",
-        "description": "Spelas vid byte till det här objektet från föregående objekt, {{previous}}.",
-        "descriptionFirst": "Spelas när spellistan börjar om från sista objektet, {{previous}}, till det här objektet.",
-        "descriptionOnly": "Spelas när objektet tar slut och börjar om.",
-        "flow": "Från {{previous}} till {{name}}",
-        "useDefault": "Spellistans standard ({{transition}})",
-        "hint": "Ersätter spellistans övergång endast för det här objektet. Objektens längd ändras inte."
+        "useDefault": "Spellistans standard ({{transition}})"
       }
     }
   },

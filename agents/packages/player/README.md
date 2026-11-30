@@ -166,7 +166,7 @@ with `resolveItemTransition` to `Layer.transition`: `undefined` inherits,
 `null` (`type: "none"`) cuts. `Playlist.transitionInto(layer)` resolves the
 boundary; unlike the removed legacy layer transitions it never changes
 durations. In the dashboard, `ItemTransition` (playlists addon) renders the
-connector chip above each item and its dialog. When a playlist update
+tab on each item card and its in-place popover. When a playlist update
 changes `settings`, `ResourceController.update` calls
 `PlaylistController.notify_devices_of_playlist_update`, so devices playing the
 playlist (or a layout that contains it) refetch it; renames do not notify.

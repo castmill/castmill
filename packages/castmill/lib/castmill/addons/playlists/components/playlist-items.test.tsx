@@ -303,17 +303,15 @@ describe('PlaylistItems', () => {
     }
   });
 
-  it('names the previous item for each transition, looping to the last', () => {
+  it('shows a transition tab on every item', () => {
     renderItems({
       playlistTransition: { type: 'crossfade', duration: 'medium' },
       onChangeTransition: vi.fn(async () => true),
     });
-    const chips = screen.getAllByTestId('item-transition-chip');
-    expect(chips).toHaveLength(3);
-
-    fireEvent.click(chips[0]);
-    expect(screen.getByText('3. Widget 3')).toBeTruthy();
-    expect(screen.getByText('1. Widget 1')).toBeTruthy();
+    const tabs = screen.getAllByTestId('item-transition-chip');
+    expect(tabs).toHaveLength(3);
+    expect(tabs[0].title).toBe('playlists.transition.item.chipTitleFirst');
+    expect(tabs[1].title).toBe('playlists.transition.item.chipTitle');
   });
 
   it('hides transition connectors without a transition handler', () => {

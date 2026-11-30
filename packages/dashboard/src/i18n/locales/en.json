@@ -1157,13 +1157,7 @@
         "chipTitleFirst": "Transition from the last item when the playlist loops",
         "default": "Default",
         "custom": "Custom",
-        "title": "Transition into {{name}}",
-        "description": "Plays when switching to this item from the previous item, {{previous}}.",
-        "descriptionFirst": "Plays when the playlist loops from the last item, {{previous}}, back to this item.",
-        "descriptionOnly": "Plays when this item ends and starts again.",
-        "flow": "From {{previous}} to {{name}}",
-        "useDefault": "Playlist default ({{transition}})",
-        "hint": "Overrides the playlist transition for this item only. Item durations do not change."
+        "useDefault": "Playlist default ({{transition}})"
       }
     }
   },

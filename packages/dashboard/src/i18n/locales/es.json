@@ -1148,13 +1148,7 @@
         "chipTitleFirst": "Transición desde el último elemento cuando la lista se repite",
         "default": "Predeterminada",
         "custom": "Personalizada",
-        "title": "Transición hacia {{name}}",
-        "description": "Se reproduce al pasar a este elemento desde el elemento anterior, {{previous}}.",
-        "descriptionFirst": "Se reproduce cuando la lista vuelve a empezar desde el último elemento, {{previous}}, hasta este elemento.",
-        "descriptionOnly": "Se reproduce cuando este elemento termina y vuelve a empezar.",
-        "flow": "De {{previous}} a {{name}}",
-        "useDefault": "Predeterminada de la lista ({{transition}})",
-        "hint": "Reemplaza la transición de la lista solo para este elemento. La duración de los elementos no cambia."
+        "useDefault": "Predeterminada de la lista ({{transition}})"
       }
     }
   },

@@ -1142,13 +1142,7 @@
         "chipTitleFirst": "Übergang vom letzten Element, wenn die Playlist neu beginnt",
         "default": "Standardwert",
         "custom": "Angepasst",
-        "title": "Übergang zu {{name}}",
-        "description": "Wird beim Wechsel vom vorherigen Element, {{previous}}, zu diesem Element abgespielt.",
-        "descriptionFirst": "Wird abgespielt, wenn die Playlist vom letzten Element, {{previous}}, wieder zu diesem Element springt.",
-        "descriptionOnly": "Wird abgespielt, wenn dieses Element endet und neu beginnt.",
-        "flow": "Von {{previous}} zu {{name}}",
-        "useDefault": "Playlist-Standard ({{transition}})",
-        "hint": "Ersetzt den Playlist-Übergang nur für dieses Element. Die Dauer der Elemente ändert sich nicht."
+        "useDefault": "Playlist-Standard ({{transition}})"
       }
     }
   },
