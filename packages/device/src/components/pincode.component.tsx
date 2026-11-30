@@ -9,7 +9,7 @@ export function PincodeComponent(props: { pincode: string }) {
       </div>
       <div class={styles.instructions}>
         Enter this code on the Castmill dashboard to register your device, or
-        scan the QR code below with your mobile device.
+        scan the QR code with your mobile device.
       </div>
     </div>
   );

@@ -281,6 +281,34 @@ $castmill-lightest-blue: #dcf2fd;
   }
 }
 
+// Landscape screens too short for the stacked layout (1280x720, 1366x768,
+// 1280x800): code and QR code side by side, so the card is about half as
+// tall and the footer stays below it.
+@media (orientation: landscape) and (max-height: 900px) {
+  .main {
+    max-width: 900px;
+  }
+
+  .content {
+    display: flex;
+    align-items: center;
+    gap: 2rem;
+    max-width: 860px;
+    padding: 1.25rem 1.5rem;
+
+    > :first-child {
+      flex: 1;
+      min-width: 0;
+      margin-bottom: 0;
+    }
+  }
+
+  .qrSection {
+    margin: 0;
+    flex-shrink: 0;
+  }
+}
+
 // Fullscreen support
 @media (display-mode: fullscreen) {
   .container {
