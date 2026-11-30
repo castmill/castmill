@@ -750,6 +750,122 @@ describe('PlaylistView Component', () => {
     });
   });
 
+  describe('Transition', () => {
+    beforeEach(() => {
+      vi.mocked(PlaylistsService.updatePlaylist).mockResolvedValue(undefined);
+    });
+
+    const renderView = async (settings?: Record<string, unknown>) => {
+      vi.mocked(PlaylistsService.getPlaylist).mockResolvedValue({
+        ...mockPlaylist,
+        settings,
+      });
+      const onChange = vi.fn();
+      render(() => (
+        <PlaylistView
+          store={mockStore}
+          playlistId={playlistId}
+          organizationId={organizationId}
+          baseUrl={baseUrl}
+          onChange={onChange}
+        />
+      ));
+      await waitFor(() => {
+        expect(screen.getByTestId('playlist-preview')).toBeInTheDocument();
+      });
+      return {
+        onChange,
+        type: screen.getByRole('combobox', {
+          name: 'playlists.transition.label',
+        }) as HTMLSelectElement,
+        duration: screen.getByRole('combobox', {
+          name: 'playlists.transition.duration',
+        }) as HTMLSelectElement,
+      };
+    };
+
+    it('defaults to no transition with the duration disabled', async () => {
+      const { type, duration } = await renderView();
+      expect(type.value).toBe('none');
+      expect(duration.value).toBe('medium');
+      expect(duration.disabled).toBe(true);
+    });
+
+    it('saves the transition while keeping the other settings', async () => {
+      const aspect_ratio = { width: 9, height: 16 };
+      const { type, duration, onChange } = await renderView({ aspect_ratio });
+
+      fireEvent.change(type, { target: { value: 'sweep-right' } });
+      await waitFor(() => {
+        expect(PlaylistsService.updatePlaylist).toHaveBeenCalledWith(
+          baseUrl,
+          organizationId,
+          '1',
+          expect.objectContaining({
+            settings: {
+              aspect_ratio,
+              transition: { type: 'sweep-right', duration: 'medium' },
+            },
+          })
+        );
+        expect(mockToast.success).toHaveBeenCalledWith(
+          'playlists.transition.updated'
+        );
+      });
+      expect(onChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          settings: {
+            aspect_ratio,
+            transition: { type: 'sweep-right', duration: 'medium' },
+          },
+        })
+      );
+      await waitFor(() => expect(duration.disabled).toBe(false));
+
+      fireEvent.change(duration, { target: { value: 'long' } });
+      await waitFor(() => {
+        expect(PlaylistsService.updatePlaylist).toHaveBeenLastCalledWith(
+          baseUrl,
+          organizationId,
+          '1',
+          expect.objectContaining({
+            settings: {
+              aspect_ratio,
+              transition: { type: 'sweep-right', duration: 'long' },
+            },
+          })
+        );
+      });
+    });
+
+    it('shows a saved transition and skips saving an unchanged one', async () => {
+      const { type, duration } = await renderView({
+        transition: { type: 'crossfade', duration: 'short' },
+      });
+      expect(type.value).toBe('crossfade');
+      expect(duration.value).toBe('short');
+
+      fireEvent.change(type, { target: { value: 'crossfade' } });
+      await Promise.resolve();
+      expect(PlaylistsService.updatePlaylist).not.toHaveBeenCalled();
+    });
+
+    it('shows an error toast and keeps the saved value when saving fails', async () => {
+      vi.mocked(PlaylistsService.updatePlaylist).mockRejectedValueOnce(
+        new Error('Network error')
+      );
+      const { type } = await renderView();
+
+      fireEvent.change(type, { target: { value: 'crossfade' } });
+      await waitFor(() => {
+        expect(mockToast.error).toHaveBeenCalledWith(
+          'playlists.transition.updateError'
+        );
+      });
+      await waitFor(() => expect(type.value).toBe('none'));
+    });
+  });
+
   describe('Video item durations', () => {
     const videoWidget = {
       id: 2,

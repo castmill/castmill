@@ -1095,6 +1095,26 @@
       "uploadVideo": "새 동영상 업로드",
       "uploadMedia": "새 미디어 파일 업로드",
       "description": "업로드한 파일이 이 위젯에 선택되며, 처리가 끝나면 미디어 라이브러리에 표시됩니다."
+    },
+    "transition": {
+      "label": "전환 효과",
+      "duration": "전환 길이",
+      "description": "항목 사이에 표시되는 애니메이션으로, 마지막 항목에서 첫 항목으로 돌아갈 때도 적용됩니다. 항목 재생 시간은 바뀌지 않습니다.",
+      "types": {
+        "none": "없음",
+        "crossfade": "크로스페이드",
+        "sweepRight": "오른쪽으로 쓸기",
+        "sideScroll": "옆으로 밀기",
+        "flip": "뒤집기",
+        "cube": "큐브"
+      },
+      "durations": {
+        "short": "짧게 (0.5초)",
+        "medium": "보통 (1초)",
+        "long": "길게 (2초)"
+      },
+      "updated": "전환 효과가 업데이트되었습니다",
+      "updateError": "전환 효과 업데이트 오류: {{error}}"
     }
   },
   "layouts": {

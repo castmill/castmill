@@ -51,7 +51,14 @@ import { AddonStore } from '../../common/interfaces/addon-store';
 import { getDefaultDataFromSchema } from '../utils/schema-utils';
 import { containsDynamicDurationComponent } from '../utils/duration-utils';
 import { resolveVideoWidgetDuration } from '../utils/video-duration';
-import { ASPECT_RATIO_OPTIONS } from '../constants';
+import {
+  ASPECT_RATIO_OPTIONS,
+  DEFAULT_TRANSITION_DURATION,
+  PlaylistTransitionDuration,
+  PlaylistTransitionType,
+  TRANSITION_DURATION_OPTIONS,
+  TRANSITION_TYPE_OPTIONS,
+} from '../constants';
 import {
   validateCustomRatioField,
   validateAspectRatioExtreme as validateAspectRatioExtremeUtil,
@@ -779,6 +786,89 @@ export const PlaylistView: Component<{
     });
   };
 
+  // Shown while a transition change is saving, so a failed save reverts the
+  // selects to the saved value.
+  const [pendingTransition, setPendingTransition] = createSignal<{
+    type: PlaylistTransitionType;
+    duration: PlaylistTransitionDuration;
+  }>();
+
+  const getSavedTransition = () => {
+    const transition = playlist()?.settings?.transition;
+    const type = TRANSITION_TYPE_OPTIONS.some(
+      (option) => option.value === transition?.type
+    )
+      ? (transition!.type as PlaylistTransitionType)
+      : 'none';
+    const duration = TRANSITION_DURATION_OPTIONS.some(
+      (option) => option.value === transition?.duration
+    )
+      ? (transition!.duration as PlaylistTransitionDuration)
+      : DEFAULT_TRANSITION_DURATION;
+    return { type, duration };
+  };
+
+  const getCurrentTransition = () =>
+    pendingTransition() ?? getSavedTransition();
+
+  const saveTransition = async (next: {
+    type: PlaylistTransitionType;
+    duration: PlaylistTransitionDuration;
+  }) => {
+    const originatingPlaylist = playlist();
+    if (!originatingPlaylist) {
+      return false;
+    }
+
+    setPendingTransition(next);
+    const saved = await serializePlaylistSave(async () => {
+      const currentPlaylist = playlist();
+      if (
+        !currentPlaylist ||
+        props.playlistId !== originatingPlaylist.id ||
+        currentPlaylist.id !== originatingPlaylist.id
+      ) {
+        return false;
+      }
+
+      const current = getSavedTransition();
+      if (current.type === next.type && current.duration === next.duration) {
+        return true;
+      }
+
+      const settings = { ...currentPlaylist.settings, transition: next };
+      try {
+        await PlaylistsService.updatePlaylist(
+          props.baseUrl,
+          props.organizationId,
+          `${currentPlaylist.id}`,
+          { name: currentPlaylist.name, description: '', settings }
+        );
+        if (
+          props.playlistId !== originatingPlaylist.id ||
+          playlist()?.id !== originatingPlaylist.id
+        ) {
+          return false;
+        }
+
+        const updatedPlaylist = { ...currentPlaylist, settings };
+        setPlaylist(updatedPlaylist);
+        props.onChange?.(updatedPlaylist);
+        toast.success(t('playlists.transition.updated'));
+        return true;
+      } catch (error) {
+        toast.error(
+          t('playlists.transition.updateError', { error: String(error) })
+        );
+        return false;
+      }
+    });
+    if (pendingTransition() === next) {
+      setPendingTransition(undefined);
+    }
+    return saved;
+  };
+
   const submitCustomAspectRatio = async () => {
     if (
       !validateCustomRatio('width', customWidth()) ||
@@ -1245,6 +1335,47 @@ export const PlaylistView: Component<{
               t={t}
               onSubmit={renamePlaylist}
             />
+
+            <div class="playlist-transition-form">
+              <div class="playlist-transition-fields">
+                <Dropdown
+                  id="playlistTransitionType"
+                  label={t('playlists.transition.label')}
+                  items={TRANSITION_TYPE_OPTIONS.map((option) => ({
+                    value: option.value,
+                    name: t(option.label),
+                  }))}
+                  value={getCurrentTransition().type}
+                  onSelectChange={(value) => {
+                    if (!value) return;
+                    void saveTransition({
+                      ...getCurrentTransition(),
+                      type: value as PlaylistTransitionType,
+                    });
+                  }}
+                />
+                <Dropdown
+                  id="playlistTransitionDuration"
+                  label={t('playlists.transition.duration')}
+                  items={TRANSITION_DURATION_OPTIONS.map((option) => ({
+                    value: option.value,
+                    name: t(option.label),
+                  }))}
+                  value={getCurrentTransition().duration}
+                  disabled={getCurrentTransition().type === 'none'}
+                  onSelectChange={(value) => {
+                    if (!value) return;
+                    void saveTransition({
+                      ...getCurrentTransition(),
+                      duration: value as PlaylistTransitionDuration,
+                    });
+                  }}
+                />
+              </div>
+              <p class="playlist-settings-hint">
+                {t('playlists.transition.description')}
+              </p>
+            </div>
 
             <div class="playlist-aspect-ratio-form">
               <Dropdown

@@ -1107,6 +1107,26 @@
       "uploadVideo": "Téléverser une nouvelle vidéo",
       "uploadMedia": "Téléverser un nouveau fichier multimédia",
       "description": "Le fichier téléversé est sélectionné pour ce widget et apparaît dans votre médiathèque une fois traité."
+    },
+    "transition": {
+      "label": "Effet de transition",
+      "duration": "Durée de la transition",
+      "description": "Animation entre les éléments, y compris du dernier élément au premier. La durée des éléments ne change pas.",
+      "types": {
+        "none": "Aucune",
+        "crossfade": "Fondu enchaîné",
+        "sweepRight": "Balayage vers la droite",
+        "sideScroll": "Défilement latéral",
+        "flip": "Retournement",
+        "cube": "Cube rotatif"
+      },
+      "durations": {
+        "short": "Courte (0,5 s)",
+        "medium": "Moyenne (1 s)",
+        "long": "Longue (2 s)"
+      },
+      "updated": "Transition mise à jour avec succès",
+      "updateError": "Erreur lors de la mise à jour de la transition : {{error}}"
     }
   },
   "layouts": {

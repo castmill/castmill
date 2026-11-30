@@ -97,4 +97,34 @@ describe('Dropdown Component', () => {
 
     expect(select.value).toBe('3');
   });
+
+  it('opens the list when the label or padding of the box is clicked', () => {
+    const showPicker = vi.fn();
+    const proto = HTMLSelectElement.prototype as { showPicker?: () => void };
+    const original = proto.showPicker;
+    proto.showPicker = showPicker;
+    try {
+      const { container, unmount } = render(() => (
+        <Dropdown {...sampleProps} />
+      ));
+      const select = screen.getByRole('combobox');
+      fireEvent.click(screen.getByText(sampleProps.label));
+      expect(showPicker).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).toBe(select);
+
+      fireEvent.click(container.querySelector('.castmill-dropdown')!);
+      expect(showPicker).toHaveBeenCalledTimes(2);
+
+      // The select opens natively; don't open it a second time.
+      fireEvent.click(select);
+      expect(showPicker).toHaveBeenCalledTimes(2);
+      unmount();
+
+      render(() => <Dropdown {...sampleProps} disabled />);
+      fireEvent.click(screen.getByText(sampleProps.label));
+      expect(showPicker).toHaveBeenCalledTimes(2);
+    } finally {
+      proto.showPicker = original;
+    }
+  });
 });

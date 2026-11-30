@@ -466,10 +466,15 @@ defmodule CastmillWeb.ResourceController do
 
       Castmill.Resources.update(playlist, params.update)
       |> case do
-        {:ok, playlist} ->
+        {:ok, updated} ->
+          # Settings (e.g. transitions) change playback; renames do not.
+          if updated.settings != playlist.settings do
+            CastmillWeb.PlaylistController.notify_devices_of_playlist_update(updated.id)
+          end
+
           conn
           |> put_status(:ok)
-          |> json(playlist)
+          |> json(updated)
 
         {:error, errors} ->
           conn

@@ -104,16 +104,41 @@ export const Dropdown: Component<DropdownProps> = (props) => {
 
   const isInlineVariant = () => props.variant === 'inline';
 
+  let selectRef: HTMLSelectElement | undefined;
+
+  // Clicks on the label or padding of the box open the list as well, not
+  // only clicks on the select itself.
+  const handleBoxClick = (event: MouseEvent) => {
+    const target = event.target as HTMLElement;
+    if (!selectRef || props.disabled) return;
+    if (target === selectRef || target.closest('button, select, option'))
+      return;
+    selectRef.focus();
+    const picker = (selectRef as { showPicker?: () => void }).showPicker;
+    if (typeof picker === 'function') {
+      try {
+        picker.call(selectRef);
+      } catch {
+        // Not allowed (for example without user activation); focus remains.
+      }
+    }
+  };
+
   return (
     <div
       class="castmill-dropdown"
-      classList={{ 'castmill-dropdown--inline': isInlineVariant() }}
+      classList={{
+        'castmill-dropdown--inline': isInlineVariant(),
+        'castmill-dropdown--disabled': !!props.disabled,
+      }}
+      onClick={handleBoxClick}
     >
       <Show when={props.label && !isInlineVariant()}>
         <span class="label">{props.label}</span>
       </Show>
       <div class="castmill-dropdown__control">
         <select
+          ref={selectRef}
           id={dropdownId}
           name={props.name || dropdownId}
           onChange={handleChange}

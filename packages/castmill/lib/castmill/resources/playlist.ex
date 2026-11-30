@@ -38,6 +38,55 @@ defmodule Castmill.Resources.Playlist do
     |> cast(attrs, [:name, :settings, :organization_id])
     |> validate_required([:name, :organization_id])
     |> validate_aspect_ratio()
+    |> validate_transition()
+  end
+
+  @transition_types ["none", "crossfade", "sweep-right", "side-scroll", "flip", "cube"]
+  @transition_durations ["short", "medium", "long"]
+
+  # Validates settings.transition, which players play between items:
+  # %{"type" => "crossfade", "duration" => "medium"}. nil removes it.
+  defp validate_transition(changeset) do
+    with settings when is_map(settings) <- get_field(changeset, :settings),
+         {:ok, transition} <- fetch_either(settings, "transition", :transition) do
+      validate_transition_value(changeset, transition)
+    else
+      _ -> changeset
+    end
+  end
+
+  defp validate_transition_value(changeset, nil), do: changeset
+
+  defp validate_transition_value(changeset, transition) when is_map(transition) do
+    keys = transition |> Map.keys() |> Enum.map(&to_string/1)
+    type = get_either(transition, "type", :type)
+    duration = get_either(transition, "duration", :duration)
+
+    cond do
+      type not in @transition_types ->
+        add_error(
+          changeset,
+          :settings,
+          "transition type must be one of: #{Enum.join(@transition_types, ", ")}"
+        )
+
+      not is_nil(duration) and duration not in @transition_durations ->
+        add_error(
+          changeset,
+          :settings,
+          "transition duration must be one of: #{Enum.join(@transition_durations, ", ")}"
+        )
+
+      keys -- ["type", "duration"] != [] ->
+        add_error(changeset, :settings, "transition only accepts type and duration")
+
+      true ->
+        changeset
+    end
+  end
+
+  defp validate_transition_value(changeset, _invalid) do
+    add_error(changeset, :settings, "transition must be a map with type and duration fields")
   end
 
   # Validates the aspect_ratio in settings if present
@@ -92,6 +141,21 @@ defmodule Castmill.Resources.Playlist do
       :settings,
       "aspect_ratio must be a map with width and height fields"
     )
+  end
+
+  # Settings use string keys from the API and atom keys from internal callers.
+  defp fetch_either(map, string_key, atom_key) do
+    case Map.fetch(map, string_key) do
+      :error -> Map.fetch(map, atom_key)
+      found -> found
+    end
+  end
+
+  defp get_either(map, string_key, atom_key) do
+    case fetch_either(map, string_key, atom_key) do
+      {:ok, value} -> value
+      :error -> nil
+    end
   end
 
   @doc """

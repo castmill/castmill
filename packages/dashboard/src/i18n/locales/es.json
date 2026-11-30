@@ -1123,6 +1123,26 @@
       "uploadVideo": "Subir un vídeo nuevo",
       "uploadMedia": "Subir un archivo multimedia nuevo",
       "description": "El archivo subido se selecciona para este widget y aparece en tu biblioteca de medios una vez procesado."
+    },
+    "transition": {
+      "label": "Transición",
+      "duration": "Duración de la transición",
+      "description": "Animación entre elementos, también del último elemento al primero. La duración de los elementos no cambia.",
+      "types": {
+        "none": "Ninguna",
+        "crossfade": "Fundido cruzado",
+        "sweepRight": "Barrido a la derecha",
+        "sideScroll": "Desplazamiento lateral",
+        "flip": "Giro",
+        "cube": "Cubo"
+      },
+      "durations": {
+        "short": "Corta (0,5 s)",
+        "medium": "Media (1 s)",
+        "long": "Larga (2 s)"
+      },
+      "updated": "Transición actualizada correctamente",
+      "updateError": "Error al actualizar la transición: {{error}}"
     }
   },
   "layouts": {

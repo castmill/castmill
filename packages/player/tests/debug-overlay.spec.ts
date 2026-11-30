@@ -145,8 +145,8 @@ describe('Debug overlay', () => {
     expect(el.style.top).to.equal('0.5em');
     expect(el.style.right).to.equal('0.5em');
     expect(el.style.pointerEvents).to.equal('none');
-    expect(el.style.width).to.equal('21em');
-    expect(el.style.fontSize).to.equal('12px');
+    expect(el.style.width).to.equal('32.8em');
+    expect(el.style.fontSize).to.equal('10px');
     expect(el.children.length).to.equal(1);
     expect(el.textContent).to.contain('Item 2/3 Video · video "Clip 2"');
     expect(el.textContent).to.contain('media: clip-2.mp4');
@@ -165,6 +165,50 @@ describe('Debug overlay', () => {
 
     overlay.remove();
     expect(root.children.length).to.equal(0);
+  });
+
+  it('shows the playlist transition above the health lines', () => {
+    const root = dom.window.document.getElementById('root')!;
+    const overlay = new DebugOverlay(root);
+    setDebugOverlay(true);
+
+    overlay.update({
+      ...state,
+      health: ['playing 10ms'],
+      transition: {
+        type: 'sweep-right',
+        preset: 'short',
+        duration: 500,
+        active: { elapsed: 200, duration: 500 },
+        run: 2,
+        cut: 0,
+        forced: 0,
+        preloads: 2,
+        peakPreload: 120,
+      },
+    });
+    const el = root.lastElementChild as HTMLElement;
+    const group = el.querySelector('[data-debug-transition]') as HTMLElement;
+    const rows = Array.prototype.map.call(
+      group.children,
+      (row: HTMLElement) => row.textContent
+    );
+    expect(rows).to.deep.equal([
+      'Transition sweep-right · short 500ms',
+      'state running 200/500ms',
+      'runs 2 · cut 0 · forced 0',
+      'preloads 2 · peak 120ms',
+    ]);
+    expect(group.style.borderLeft).to.contain('solid');
+    expect((group.children[0] as HTMLElement).style.fontWeight).to.equal(
+      'bold'
+    );
+    // The group sits above the health lines.
+    expect(group.nextElementSibling?.textContent).to.equal('playing 10ms');
+
+    overlay.update(state);
+    expect(group.style.display).to.equal('none');
+    overlay.remove();
   });
 
   it('describes the playlist with its progress and countdown', () => {

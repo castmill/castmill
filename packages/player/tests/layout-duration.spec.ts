@@ -542,6 +542,9 @@ describe('Layout widget duration before rendering', () => {
 
         ready.next();
         expect(renderer.getCurrentLayer()).to.equal(replacement);
+        // The outgoing item stays on top until the replacement has painted.
+        expect(outgoing.el.isConnected).to.equal(true);
+        await clock.tickAsync(100);
         expect(outgoing.el.isConnected).to.equal(false);
         expect(replacement.el.style.visibility).to.equal('visible');
       } finally {

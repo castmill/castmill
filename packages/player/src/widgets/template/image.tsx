@@ -23,6 +23,20 @@ export interface ImageComponentOptions {
   fallbackUrl?: string;
 }
 
+const recaching = new Set<string>();
+
+// Replaces a broken cache entry in the background so later plays use a
+// fresh cached copy instead of failing over to the network every time.
+const recacheImage = (resourceManager: ResourceManager, url: string) => {
+  if (typeof resourceManager?.refreshMedia !== 'function') return;
+  if (recaching.has(url)) return;
+  recaching.add(url);
+  void Promise.resolve()
+    .then(() => resourceManager.refreshMedia(url))
+    .catch((error) => console.warn('Image could not be cached again', error))
+    .then(() => recaching.delete(url));
+};
+
 export const getImageBackgroundSize = (opts: ImageComponentOptions) =>
   opts.autozoom === true || opts.autozoom === 'true'
     ? 'cover'
@@ -173,10 +187,31 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
             'Image unavailable from cache; trying the original source'
           );
         }
-        imageRef.style.backgroundImage = `url(${cachedUrl || sourceUrl})`;
-        const loading = prepareImage(cachedUrl || sourceUrl);
-        preparation = loading;
-        await loading.ready;
+        const load = async (url: string) => {
+          imageRef!.style.backgroundImage = `url(${url})`;
+          const loading = prepareImage(url);
+          preparation = loading;
+          try {
+            await loading.ready;
+          } catch (error) {
+            loading.release();
+            preparation = undefined;
+            throw error;
+          }
+          return loading;
+        };
+        let loading: ReturnType<typeof prepareImage>;
+        try {
+          loading = await load(cachedUrl || sourceUrl);
+        } catch (error) {
+          // A cache entry can outlive its file (e.g. a stale WebOS native
+          // file map), so retry the original source before blocking.
+          if (!cachedUrl || cachedUrl === sourceUrl) throw error;
+          if (currentLoad !== loadId || !imageRef) return;
+          console.warn('Cached image failed; trying the original source');
+          recacheImage(props.resourceManager, sourceUrl);
+          loading = await load(sourceUrl);
+        }
         if (currentLoad !== loadId) return;
         pending = undefined;
         loading.release();

@@ -11,9 +11,14 @@
   border-radius: 0.3em;
 
   background-color: var(--cm-bg-primary);
+  cursor: pointer;
 
   &:hover {
     border-color: var(--cm-text-secondary);
+  }
+
+  &--disabled {
+    cursor: not-allowed;
   }
 
   // Inline variant for use in table cells - minimal styling
@@ -80,6 +85,7 @@
     margin: 0;
     font-size: 1em;
     border: none;
+    cursor: pointer;
     color: var(--cm-text-secondary);
     background-color: var(--cm-bg-primary);
 

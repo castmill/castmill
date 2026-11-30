@@ -156,7 +156,9 @@ preview isn't visible there; wide layouts seek the preview instead. If the
 config for a picked widget is cancelled, the picker stays open. Removing an
 item asks for confirmation.
 Settings is a single full-width card with no Save or Reset buttons: name,
-aspect ratio (with its hint) and a created/updated footer. The name (`PlaylistNameField`)
+transition type and length (saved on change into `settings.transition`,
+keeping other settings keys), aspect ratio (with its hint) and a
+created/updated footer. The name (`PlaylistNameField`)
 saves on blur or Enter. Escape, or leaving with an invalid name, reverts it.
 Custom ratios save when focus leaves the width/height pair or on Enter. Renames
 call `onChange` so the drawer title and table refresh. Toggle the editor cards with `is-hidden` instead of

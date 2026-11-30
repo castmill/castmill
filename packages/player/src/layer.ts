@@ -16,7 +16,6 @@ import {
 import { of, Observable } from 'rxjs';
 import { catchError, last, map, tap, takeUntil } from 'rxjs/operators';
 import { JsonLayer, JsonPlaylist } from './interfaces';
-import { Transition, fromJSON } from './transitions';
 import { applyCss, parseAspectRatio } from './utils';
 import { getLogicalSize } from './utils/logical-size';
 import {
@@ -78,7 +77,6 @@ export class Layer extends EventEmitter {
   el: HTMLElement;
   debugInfo: LayerDebugInfo = {};
   offset = 0;
-  transition?: Transition;
   slack: number = 0;
 
   private widget?: Widget;
@@ -145,7 +143,6 @@ export class Layer extends EventEmitter {
     const layer = new Layer(json.name, {
       duration: json.duration,
       slack: json.slack,
-      transition: json.transition && fromJSON(json.transition),
       style: widgetStyle,
       widget,
       widgetAspectRatio: effectiveAspectRatio,
@@ -239,7 +236,6 @@ export class Layer extends EventEmitter {
       duration?: number;
       slack?: number; // Some extra slack over the widget duration.
       widget?: Widget;
-      transition?: Transition;
       style?: JSX.CSSProperties;
       widgetAspectRatio?: string;
     }
@@ -249,7 +245,6 @@ export class Layer extends EventEmitter {
     this._duration = opts?.duration || 0;
     this.slack = opts?.slack || 0;
     this.widget = opts?.widget;
-    this.transition = opts?.transition;
     this.widgetAspectRatio = parseAspectRatio(opts?.widgetAspectRatio);
 
     this.el = document.createElement('div');
@@ -363,6 +358,19 @@ export class Layer extends EventEmitter {
     return layer;
   }
 
+  /** Whether `clone` can create an independent copy of this layer. */
+  canClone(): boolean {
+    return !!this.retryFactory;
+  }
+
+  /**
+   * Creates an independent copy of this layer, e.g. so that a playlist with
+   * a single item can transition from the item to itself.
+   */
+  clone(): Layer | undefined {
+    return this.createRetryLayer();
+  }
+
   public unload() {
     // Cleanup ResizeObserver
     if (this.resizeObserver) {
@@ -440,18 +448,15 @@ export class Layer extends EventEmitter {
 
   setDurationHint(duration: number): void {
     if (!this._duration && this.widget instanceof TemplateWidget) {
-      this.widget.setDurationHint(
-        duration - this.slack - (this.transition?.duration || 0)
-      );
+      this.widget.setDurationHint(duration - this.slack);
     }
   }
 
   duration(): number {
-    const transitionDuration = this.transition?.duration || 0;
     if (this._duration) {
-      return this._duration + transitionDuration;
+      return this._duration;
     } else if (this.widget) {
-      return this.widget.duration() + this.slack + transitionDuration;
+      return this.widget.duration() + this.slack;
     } else {
       return this.slack;
     }

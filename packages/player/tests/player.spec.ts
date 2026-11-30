@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 import { describe, it, afterEach } from 'mocha';
-import { firstValueFrom, NEVER, of, Subscription } from 'rxjs';
+import { firstValueFrom, NEVER, of, ReplaySubject, Subscription } from 'rxjs';
 import { take } from 'rxjs/operators';
 import { spy, stub, restore, useFakeTimers } from 'sinon';
 
@@ -639,7 +639,12 @@ describe('Renderer.clear', () => {
     };
 
     (renderer as any).currentLayer = layer;
-    (renderer as any).currentTransition = { reset };
+    (renderer as any).activeTransition = {
+      transition: { reset },
+      outgoing: layer,
+      incoming: layer,
+      done$: new ReplaySubject(1),
+    };
 
     renderer.clear();
 
@@ -647,7 +652,7 @@ describe('Renderer.clear', () => {
     expect(unload.calledOnce).to.equal(true);
     expect(removeChild.calledOnceWithExactly(layer.el)).to.equal(true);
     expect((renderer as any).currentLayer).to.equal(undefined);
-    expect((renderer as any).currentTransition).to.equal(undefined);
+    expect((renderer as any).activeTransition).to.equal(undefined);
   });
 
   it('also unloads and removes a pending layer', () => {

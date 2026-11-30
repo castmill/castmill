@@ -16,13 +16,24 @@ import {
   tap,
   switchMap,
 } from 'rxjs/operators';
-import { PlaybackPhase, Renderer } from './renderer';
+import { PlaybackPhase, Renderer, RendererPlayOptions } from './renderer';
 import { JsonPlaylist } from './';
 import {
   PlayerGlobals,
   PlayerRuntimeError,
 } from './interfaces/player-globals.interface';
-import { DebugItemInfo, isDebugOverlayEnabled } from './debug';
+import {
+  DebugItemInfo,
+  DebugTransitionInfo,
+  isDebugOverlayEnabled,
+} from './debug';
+import {
+  PlaylistTransition,
+  clampTransitionDuration,
+  createPlaylistTransition,
+  resolvePlaylistTransition,
+} from './transitions/playlist-transition';
+import { Transition } from './transitions/transition';
 
 /**
  * How long the current item may stay blocked (e.g. a video waiting for a
@@ -34,6 +45,25 @@ const SAMPLE_MS = 1000;
 const PREPARATION_TIMEOUT_MS = 45_000;
 const STALL_GRACE_MS = 5000;
 const RESTART_COOLDOWN_MS = 120_000;
+
+/**
+ * With a transition, the next item starts loading this long before the
+ * current item ends (or twice the transition, when longer), so it can be
+ * shown at once when its slot starts.
+ */
+export const PRELOAD_LEAD_MS = 5000;
+
+/** Options of `playMonitoredItem` that depend on the playlist transition. */
+interface ItemPlayback {
+  /** The layer instance to play, the item's layer or its twin. */
+  instance: Layer;
+  /** Transition from the visible layer into this item. */
+  transition?: Transition;
+  /** Starts loading the next item. */
+  preload?: () => void;
+  /** End the slot when the playlist time wraps (a single looping item). */
+  endOnWrap?: boolean;
+}
 
 interface PlaybackStats {
   items: number;
@@ -147,6 +177,21 @@ export class Playlist extends EventEmitter {
   /** Id of the JSON playlist this playlist was created from, if any. */
   public id?: number | string;
 
+  /** Transition between consecutive items, from the playlist settings. */
+  public transition?: PlaylistTransition;
+
+  /**
+   * Loads the next item ahead of its slot even without a transition, so it
+   * is shown at once. Set for JSON playlists; queues of whole playlists (the
+   * device content queue) don't preload, which keeps at most two layers
+   * mounted.
+   */
+  public preloadItems = false;
+
+  // A single item transitions into a copy of itself, its twin.
+  private twins = new Map<Layer, Layer>();
+  private originals = new WeakMap<Layer, Layer>();
+
   private lastRestartAt = -Infinity;
   private readonly playbackStats: PlaybackStats = {
     items: 0,
@@ -182,8 +227,15 @@ export class Playlist extends EventEmitter {
     }
     const playlist = new Playlist(json.name, resourceManager, globals);
     playlist.id = json.id;
+    // `target` only selects the media file variant; devices play 'poster'.
+    playlist.transition = resolvePlaylistTransition(json.settings);
+    playlist.preloadItems = true;
     const items = json.items || [];
-    const itemGlobals = { ...globals, loopPlaylistItem: items.length === 1 };
+    // A single item loops by itself, unless it transitions into itself.
+    const itemGlobals = {
+      ...globals,
+      loopPlaylistItem: items.length === 1 && !playlist.transition,
+    };
 
     for (let i = 0; i < items.length; i++) {
       const layer = Layer.fromJSON(items[i], resourceManager, itemGlobals);
@@ -271,6 +323,7 @@ export class Playlist extends EventEmitter {
 
       const playing$ = from(elements).pipe(
         concatMap((element, i) => {
+          const isFirst = !!first;
           const layerOffset = first ? offset : 0;
           first = 0;
           stats.items++;
@@ -282,6 +335,16 @@ export class Playlist extends EventEmitter {
               : loop
                 ? elements[0]
                 : undefined;
+          const count = layersWithOffsets.length;
+          const previous =
+            layersWithOffsets[(itemIndex - 1 + count) % count] ?? element;
+          const playback = this.itemPlayback(
+            renderer,
+            element,
+            previous,
+            next,
+            isFirst
+          );
           return this.playMonitoredItem(
             renderer,
             clock,
@@ -307,7 +370,8 @@ export class Playlist extends EventEmitter {
                 },
                 health
               ),
-            !loop
+            !loop,
+            playback
           );
         })
       );
@@ -320,6 +384,96 @@ export class Playlist extends EventEmitter {
     } else {
       return of('end');
     }
+  }
+
+  private originalOf(layer: Layer): Layer {
+    return this.originals.get(layer) ?? layer;
+  }
+
+  private twinOf(layer: Layer): Layer | undefined {
+    let twin = this.twins.get(layer);
+    if (!twin) {
+      twin = layer.clone();
+      if (twin) {
+        this.twins.set(layer, twin);
+        this.originals.set(twin, layer);
+      }
+    }
+    return twin;
+  }
+
+  /**
+   * The instance of the item `layer` to show after the `visible` layer: its
+   * twin when the item would otherwise transition into itself.
+   */
+  private instanceFor(layer: Layer, visible?: Layer): Layer {
+    if (!this.transition || visible !== layer) return layer;
+    return this.twinOf(layer) ?? layer;
+  }
+
+  private itemPlayback(
+    renderer: Renderer,
+    element: LayerWithOffsets,
+    previous: LayerWithOffsets,
+    next: LayerWithOffsets | undefined,
+    isFirst: boolean
+  ): ItemPlayback {
+    const config = this.transition;
+    if (!config) {
+      // Cut, but to a next item that is already loaded. A single item loops
+      // inside its widget instead.
+      const preload =
+        this.preloadItems && next && next.layer !== element.layer
+          ? () => renderer.prepare(next.layer)
+          : undefined;
+      return { instance: element.layer, preload };
+    }
+    const visible = renderer.getCurrentLayer();
+    // Playback that (re)starts on the item that is visible continues it.
+    const instance =
+      isFirst && visible && this.originalOf(visible) === element.layer
+        ? visible
+        : this.instanceFor(element.layer, visible);
+
+    const duration = clampTransitionDuration(
+      config.duration,
+      previous.duration,
+      element.duration
+    );
+    return {
+      instance,
+      transition: duration
+        ? createPlaylistTransition(config.type, duration)
+        : undefined,
+      preload: next
+        ? () =>
+            renderer.prepare(
+              this.instanceFor(next.layer, renderer.getCurrentLayer())
+            )
+        : undefined,
+      // A single item without a twin keeps looping inside its slot.
+      endOnWrap: this.layers.length === 1 && element.layer.canClone(),
+    };
+  }
+
+  private transitionDebug(renderer: Renderer): DebugTransitionInfo | undefined {
+    const config = this.transition;
+    if (!config && !this.preloadItems) return;
+    const { active, prepared, stats } = renderer.getTransitionDebug();
+    return {
+      type: config?.type ?? 'none',
+      preset: config?.preset,
+      duration: config?.duration,
+      twin: this.twins.size > 0,
+      active,
+      next: prepared,
+      run: stats.run,
+      cut: stats.cut,
+      forced: stats.forced,
+      preloads: stats.preloads,
+      peakPreload: stats.peakPreload,
+      lastHold: stats.lastHold,
+    };
   }
 
   private notifyItemStart(index: number, count: number) {
@@ -349,13 +503,14 @@ export class Playlist extends EventEmitter {
     layerOffset: number,
     stats: PlaybackStats,
     draw: (health: string[]) => void,
-    holdOnReadiness: boolean
+    holdOnReadiness: boolean,
+    playback: ItemPlayback = { instance: element.layer }
   ): Observable<string | number> {
     return new Observable<string | number>((subscriber) => {
       let skipTimer: ReturnType<typeof setTimeout> | undefined;
       let waiting = false;
       let playing: Subscription | undefined;
-      let layer = element.layer;
+      let layer = playback.instance;
       let phase: PlaybackPhase = 'seeking';
       let phaseStarted = Date.now();
       let preparationStarted = phaseStarted;
@@ -468,7 +623,12 @@ export class Playlist extends EventEmitter {
           () => {
             slotEnded ??= Date.now();
           },
-          retry
+          retry,
+          {
+            transition: retry ? undefined : playback.transition,
+            elapsed: () => Math.max(0, this.time - element.start),
+          },
+          !!playback.endOnWrap
         ).subscribe({
           next: (value) => subscriber.next(value),
           error: (error) => subscriber.error(error),
@@ -518,8 +678,7 @@ export class Playlist extends EventEmitter {
           const health = [
             `${block ? 'blocked' : phase} ${now - phaseStarted}ms${reason?.code ? ` (${reason.code})` : ''}`,
             `Items ${stats.items} · skips ${stats.skips} · restarts ${stats.restarts}`,
-            `Peak ms: tick ${stats.tickGap} · prep ${stats.slowestPreparation}`,
-            `Peak transition ${stats.slowestTransition}ms`,
+            `Peak ms tick ${stats.tickGap} · prep ${stats.slowestPreparation} · trans ${stats.slowestTransition}`,
           ];
           if (stats.lastRestart)
             health.push(`Last restart: ${stats.lastRestart}`);
@@ -574,9 +733,16 @@ export class Playlist extends EventEmitter {
           const replacement = layer.createRetryLayer();
           if (replacement) {
             layerSubscriptions.unsubscribe();
-            const index = this.layers.indexOf(layer);
-            if (index !== -1) this.layers[index] = replacement;
-            layer = element.layer = replacement;
+            if (layer === element.layer) {
+              const index = this.layers.indexOf(layer);
+              if (index !== -1) this.layers[index] = replacement;
+              this.twins.delete(layer);
+              element.layer = replacement;
+            } else {
+              this.twins.set(element.layer, replacement);
+              this.originals.set(replacement, element.layer);
+            }
+            layer = replacement;
             layerSubscriptions = watchLayer();
           }
         }
@@ -586,6 +752,27 @@ export class Playlist extends EventEmitter {
         playing = start(0, true);
       };
       playing = start(layerOffset);
+      // Loads the next item ahead of its slot, once this item is visible.
+      const preload = playback.preload;
+      const lead = Math.max(
+        PRELOAD_LEAD_MS,
+        2 * (this.transition?.duration ?? 0)
+      );
+      let preloaded = false;
+      const preloading =
+        preload && !subscriber.closed
+          ? timer$.subscribe((value) => {
+              if (
+                preloaded ||
+                (phase !== 'playing' && phase !== 'transitioning') ||
+                value < element.start ||
+                element.end - value > lead
+              )
+                return;
+              preloaded = true;
+              preload();
+            })
+          : undefined;
       // Short items may complete before the periodic sample.
       if (
         !subscriber.closed &&
@@ -599,6 +786,7 @@ export class Playlist extends EventEmitter {
           : undefined;
 
       return () => {
+        preloading?.unsubscribe();
         clearInterval(healthTimer);
         stopTimer();
         layerSubscriptions.unsubscribe();
@@ -618,14 +806,21 @@ export class Playlist extends EventEmitter {
     end: () => number,
     onPhase: (phase: PlaybackPhase, expectedMs?: number) => void,
     onSlotEnd: () => void,
-    retry: boolean
+    retry: boolean,
+    opts: RendererPlayOptions = {},
+    endOnWrap = false
   ): Observable<string | number> {
     const volume = 100;
+    let last: number | undefined;
     return renderer.play(
       layer,
       timer$.pipe(
         takeWhile((value) => {
-          const inSlot = value >= start() && value < end();
+          // A single item's slot spans the whole playlist, so it only ends
+          // when the playlist time wraps.
+          const wrapped = endOnWrap && last !== undefined && value < last;
+          last = value;
+          const inSlot = !wrapped && value >= start() && value < end();
           if (!inSlot) onSlotEnd();
           return inSlot;
         }),
@@ -635,7 +830,8 @@ export class Playlist extends EventEmitter {
       layerOffset,
       volume,
       onPhase,
-      retry
+      retry,
+      opts
     );
   }
 
@@ -662,6 +858,7 @@ export class Playlist extends EventEmitter {
       count,
       elapsed,
       health,
+      transition: this.transitionDebug(renderer),
       current: debugItem(current),
       next: next && next !== current ? debugItem(next) : undefined,
       playlist: {
@@ -740,6 +937,8 @@ export class Playlist extends EventEmitter {
 
   unload(): void {
     this.layers.forEach((layer) => layer.unload());
+    this.twins.forEach((twin) => twin.unload());
+    this.twins.clear();
   }
 
   private findLayer(offset: number) {

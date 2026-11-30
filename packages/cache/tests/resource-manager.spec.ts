@@ -200,6 +200,34 @@ describe('ResourceManager', () => {
       }
     });
 
+    it('treats data downloaded "in the future" as stale after the clock moves backwards', async () => {
+      const uri = 'https://example.com/clock-reset.json';
+      const filesFixture = { [uri]: '{"version":1}' };
+      const cache = new Cache(
+        new StorageMockup(filesFixture),
+        'test-data-clock-reset',
+        10
+      );
+      const manager = new ResourceManager(cache);
+      await manager.init();
+      const now = vi.spyOn(Date, 'now');
+
+      try {
+        now.mockReturnValue(1_795_905_896_916);
+        expect(await manager.getData(uri, 1000)).to.eql({ version: 1 });
+        filesFixture[uri] = '{"version":2}';
+        // The device reboots without a real-time clock and starts in 2014.
+        now.mockReturnValue(1_420_070_400_000);
+        expect(await manager.getData(uri, 1000)).to.eql({ version: 2 });
+        // The refreshed copy is fresh again under the current clock.
+        filesFixture[uri] = '{"version":3}';
+        now.mockReturnValue(1_420_070_400_500);
+        expect(await manager.getData(uri, 1000)).to.eql({ version: 2 });
+      } finally {
+        now.mockRestore();
+      }
+    });
+
     it('treats data cached before download times were tracked as stale', async () => {
       const uri = 'https://example.com/legacy.json';
       const filesFixture = { [uri]: '{"version":1}' };

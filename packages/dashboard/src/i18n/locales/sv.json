@@ -1090,6 +1090,26 @@
       "uploadVideo": "Ladda upp en ny video",
       "uploadMedia": "Ladda upp en ny mediefil",
       "description": "Den uppladdade filen väljs för den här widgeten och visas i ditt mediebibliotek när den har bearbetats."
+    },
+    "transition": {
+      "label": "Övergång",
+      "duration": "Övergångens längd",
+      "description": "Animering mellan objekt, även från det sista objektet tillbaka till det första. Objektens längd ändras inte.",
+      "types": {
+        "none": "Ingen",
+        "crossfade": "Övertoning",
+        "sweepRight": "Svep åt höger",
+        "sideScroll": "Sidoscroll",
+        "flip": "Vändning",
+        "cube": "Kub"
+      },
+      "durations": {
+        "short": "Kort (0,5 s)",
+        "medium": "Medel (1 s)",
+        "long": "Lång (2 s)"
+      },
+      "updated": "Övergången har uppdaterats",
+      "updateError": "Fel vid uppdatering av övergången: {{error}}"
     }
   },
   "layouts": {

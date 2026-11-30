@@ -452,6 +452,41 @@ defmodule CastmillWeb.ResourceController.PlaylistsTest do
 
       assert playlist_id == playlist.id
     end
+
+    test "notifies assigned devices when playlist settings change, not on rename", %{
+      conn: conn,
+      organization: organization
+    } do
+      playlist = playlist_fixture(%{organization_id: organization.id})
+
+      channel =
+        channel_fixture(%{
+          organization_id: organization.id,
+          timezone: "UTC",
+          default_playlist_id: playlist.id
+        })
+
+      {:ok, registration} = device_registration_fixture()
+
+      {:ok, {device, _token}} =
+        Castmill.Devices.register_device(organization.id, registration.pincode, %{
+          name: "Playing Device"
+        })
+
+      {:ok, _} = Castmill.Devices.add_channel(device.id, channel.id)
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{device.id}")
+      path = "/api/organizations/#{organization.id}/playlists/#{playlist.id}"
+
+      conn = patch(conn, path, %{"update" => %{"name" => "Renamed"}})
+      assert json_response(conn, 200)["name"] == "Renamed"
+      refute_receive %{event: "playlist_updated"}, 100
+
+      settings = %{"transition" => %{"type" => "crossfade", "duration" => "short"}}
+      conn = patch(conn, path, %{"update" => %{"settings" => settings}})
+      assert json_response(conn, 200)["settings"] == settings
+      playlist_id = playlist.id
+      assert_receive %{event: "playlist_updated", playlist_id: ^playlist_id}, 1000
+    end
   end
 
   describe "full playlist lifecycle" do
