@@ -319,6 +319,24 @@ inside lists. See `agents/systems/IN-PLACE-TEXT-EDITING.md`.
 
 Displays static or dynamic images with customizable sizing.
 
+`opts.motion` adds slow screensaver motion (Ken Burns): an effect name
+(`zoom-in`, `zoom-out`, `pan-left`, `pan-right`, `pan-up`, `pan-down`,
+`ken-burns`, `random` or `none`) or `{ effect, scale? }`, with bindings
+allowed for the whole value or each field. The image is then drawn on an inner
+`data-motion` layer clipped by the component. The motion lasts the display time
+(the widget's fixed duration, else the image's `duration`) and is a
+decorative timeline item, so it never changes how long the image, its group
+or a page is shown. Inside a paginated list or scroller it lasts the image's
+`duration`.
+
+The motion itself lives in `motion.ts` and is generic: `resolveMotion` reads
+the option, `motionKeyframes`/`motionAnimation` build the preset, and
+`applyMotion(timeline, element, motion, durationMs)` adds it to a component's
+`Timeline` as a decorative item (seekable, restarts on loops, not counted in
+`Timeline.duration()`) and returns a cleanup. Any component
+can reuse it; its target must be clipped with `overflow: hidden`. Only
+transforms are animated, which keeps it cheap on Chrome 38 players.
+
 ### Video
 
 Plays video content with optional looping and controls.

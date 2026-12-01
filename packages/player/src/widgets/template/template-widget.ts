@@ -92,6 +92,7 @@ export class TemplateWidget extends TimelineWidget {
   ) {
     super(resourceManager, opts);
     this.timeline.setLoop(opts.globals.loopPlaylistItem !== false);
+    this.timeline.setPlaybackDurationProvider(() => this.duration());
 
     this.globals = Object.assign({}, opts.globals, {
       setPlaybackBlocked: (source: object, block?: PlayerRuntimeError) =>
