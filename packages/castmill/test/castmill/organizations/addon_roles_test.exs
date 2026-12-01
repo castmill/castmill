@@ -12,6 +12,7 @@ defmodule Castmill.Organizations.AddonRolesTest do
     def organization_roles do
       [
         %{id: :reviewer, name: "Reviewer", name_key: "roles.reviewer", permissions: :guest},
+        %{id: :team_lead, name: "Team lead", permissions: :member},
         # Invalid: core roles cannot be redefined, permissions must name a core role.
         %{id: :admin, name: "Admin", permissions: :guest},
         %{id: :superuser, name: "Superuser", permissions: :root}
@@ -40,7 +41,11 @@ defmodule Castmill.Organizations.AddonRolesTest do
   end
 
   test "addons add roles with the permissions of a core role" do
-    assert [%{id: :reviewer, name: "Reviewer", permissions: :guest}] = Role.addon_roles()
+    assert [
+             %{id: :reviewer, name: "Reviewer", permissions: :guest},
+             %{id: :team_lead, permissions: :member}
+           ] = Role.addon_roles()
+
     assert :reviewer in Role.all()
     refute :superuser in Role.all()
 
@@ -94,7 +99,8 @@ defmodule Castmill.Organizations.AddonRolesTest do
              "role" => "reviewer",
              "permissions" => %{"playlists" => ["list", "show"]},
              "addon_roles" => [
-               %{"id" => "reviewer", "name" => "Reviewer", "name_key" => "roles.reviewer"}
+               %{"id" => "reviewer", "name" => "Reviewer", "name_key" => "roles.reviewer"},
+               %{"id" => "team_lead", "name" => "Team lead"}
              ]
            } = body
   end
@@ -107,6 +113,9 @@ defmodule Castmill.Organizations.AddonRolesTest do
 
     assert Organizations.has_any_role?(organization.id, user.id, [:admin, :guest])
     assert Organizations.has_any_role?(organization.id, user.id, [:reviewer])
+    assert Organizations.has_any_role?(organization.id, user.id, ["reviewer"])
+    assert Organizations.has_any_role?(organization.id, user.id, ["guest"])
+    refute Organizations.has_any_role?(organization.id, user.id, ["unknown"])
     refute Organizations.has_any_role?(organization.id, user.id, [:admin, :member])
   end
 
@@ -125,5 +134,33 @@ defmodule Castmill.Organizations.AddonRolesTest do
     assert conn
            |> get("/dashboard/organizations/#{organization.id}/search?query=abc")
            |> json_response(200)
+  end
+
+  test "addon roles get the team access of their core role", %{
+    conn: conn,
+    organization: organization,
+    user: user
+  } do
+    {:ok, team} = Castmill.Teams.create_team(%{name: "Ops", organization_id: organization.id})
+    members_path = "/dashboard/organizations/#{organization.id}/teams/#{team.id}/members"
+    conn = assign(conn, :current_user, user)
+
+    {:ok, _} = Organizations.update_role(organization.id, user.id, :team_lead)
+    assert conn |> get(members_path) |> json_response(200)
+
+    {:ok, _} = Organizations.update_role(organization.id, user.id, :reviewer)
+    assert conn |> get(members_path) |> response(403)
+  end
+
+  test "an invitation whose addon role was removed cannot be accepted", %{
+    organization: organization,
+    user: user
+  } do
+    {:ok, token} = Organizations.invite_user(organization.id, user.email, "reviewer")
+    Application.put_env(:castmill, :external_addons, [])
+
+    assert {:error, :invalid_role} = Organizations.accept_invitation(token, user.id)
+    assert Organizations.get_invitation(token).status == "invited"
+    assert Organizations.get_user_role(organization.id, user.id) == nil
   end
 end

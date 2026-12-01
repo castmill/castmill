@@ -542,16 +542,11 @@ defmodule Castmill.Organizations do
 
   defp normalize_role_input(nil), do: nil
 
+  # Core and addon role names; unknown names match no role.
   defp normalize_role_input(role) when is_binary(role) do
-    case role do
-      "admin" -> :admin
-      "manager" -> :manager
-      "member" -> :member
-      "editor" -> :editor
-      "publisher" -> :publisher
-      "device_manager" -> :device_manager
-      "guest" -> :guest
-      _ -> role
+    case Castmill.Organizations.Role.cast(role) do
+      {:ok, role} -> role
+      :error -> role
     end
   end
 
@@ -1429,6 +1424,10 @@ defmodule Castmill.Organizations do
 
             invitation.status != "invited" ->
               Repo.rollback(:invalid_status)
+
+            # The role's addon may have been removed since the invitation.
+            Castmill.Organizations.Role.cast(invitation.role) == :error ->
+              Repo.rollback(:invalid_role)
 
             not members_room?(invitation.organization_id, 1) ->
               Repo.rollback(:quota_exceeded)
