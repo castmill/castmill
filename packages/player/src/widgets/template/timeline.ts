@@ -42,6 +42,8 @@ export class Timeline implements TimelineBasic {
 
   private opts: { loop?: boolean; duration?: number };
 
+  private playbackDurationProvider?: () => number;
+
   // Any item has repeat enabled.
   private hasRepeat: boolean = false;
 
@@ -61,6 +63,10 @@ export class Timeline implements TimelineBasic {
 
   setDuration(duration: number) {
     this.opts.duration = duration;
+  }
+
+  setPlaybackDurationProvider(provider: () => number) {
+    this.playbackDurationProvider = provider;
   }
 
   /**
@@ -358,7 +364,11 @@ export class Timeline implements TimelineBasic {
    * decorative items when there is no content to time it.
    */
   private cycleDuration() {
-    return this.duration() || this.itemsEnd(true);
+    return (
+      this.playbackDurationProvider?.() ||
+      this.duration() ||
+      this.itemsEnd(true)
+    );
   }
 
   private itemsEnd(includeDecorative: boolean) {

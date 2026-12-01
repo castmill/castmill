@@ -3,6 +3,7 @@ import { describe, it } from 'mocha';
 // @ts-ignore jsdom is hoisted from other workspaces without type declarations.
 import { JSDOM } from 'jsdom';
 import { firstValueFrom } from 'rxjs';
+import { useFakeTimers } from 'sinon';
 
 import { TemplateWidget } from '../dist/index.js';
 import {
@@ -400,6 +401,16 @@ describe('Motion', () => {
             expect(timeline.items).to.have.length(1);
             expect(timeline.items[0].duration).to.equal(10000);
             expect(widget.duration()).to.equal(20000);
+
+            const clock = useFakeTimers();
+            try {
+              timeline.play(0);
+              clock.tick(11000);
+              expect(timeline.time).to.equal(11000);
+            } finally {
+              timeline.pause();
+              clock.restore();
+            }
           }
         ));
 
