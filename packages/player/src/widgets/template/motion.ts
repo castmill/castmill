@@ -10,8 +10,9 @@
  * (`overflow: hidden`) because it is scaled beyond its bounds; it is moved
  * with transforms only, which is cheap on legacy players (Chrome 38).
  *
- * The motion runs as a GSAP timeline on the component's `Timeline`, so it is
- * seekable and restarts when the playlist item loops.
+ * The motion runs as a decorative GSAP timeline on the component's
+ * `Timeline`, so it is seekable and restarts when the playlist item loops,
+ * but never counts towards the timeline's duration.
  */
 import { gsap } from 'gsap';
 import { applyAnimations, ComponentAnimation } from './animation';
@@ -193,7 +194,12 @@ export function applyMotion(
 
   // Show the first frame before the timeline starts playing.
   gsap.set(target, animation.keyframes[0].set!);
-  const cleanUp = applyAnimations(timeline, [animation], target);
+  // Decorative: the motion never changes the timeline's duration.
+  const cleanUp = applyAnimations(
+    timeline,
+    [{ ...animation, decorative: true }],
+    target
+  );
   return () => {
     cleanUp();
     gsap.set(target, { clearProps: 'transform' });

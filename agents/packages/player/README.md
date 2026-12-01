@@ -110,7 +110,9 @@ not wait for image preloading; a very slow or failed image may therefore be
 unavailable at its scheduled transition.
 
 `motion.ts` provides generic screensaver motion (zoom, pan, Ken Burns, random)
-as a GSAP timeline item (`applyMotion`). The `image` component uses it for
+as a decorative GSAP timeline item (`applyMotion`): decorative items
+(`TimelineItem.decorative`) play with the content but never count towards
+`Timeline.duration()`, so motion cannot shorten or lengthen a playlist slot. The `image` component uses it for
 `opts.motion`, animating an inner `data-motion` layer clipped by the component;
 without `motion` the image DOM is unchanged. The system Image widget exposes a
 `motion` option shown only while `autozoom` is on (migration

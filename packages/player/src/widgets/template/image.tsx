@@ -167,8 +167,10 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
     const currentMotion = motion();
     if (!layer || !currentMotion) return;
     // The display time: fixed by the widget when it has a duration option.
+    // Items accumulated on the timeline (e.g. a sibling's motion) are not
+    // the image's display time.
     const duration =
-      props.timeline.duration() ||
+      props.timeline.fixedDuration() ||
       props.opts.duration ||
       DEFAULT_IMAGE_DURATION;
     onCleanup(applyMotion(props.timeline, layer, currentMotion, duration));

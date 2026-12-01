@@ -219,7 +219,9 @@ describe('Motion', () => {
         expect(timeline.items).to.have.length(1);
         expect(timeline.items[0].start).to.equal(0);
         expect(timeline.items[0].duration).to.equal(10000);
-        expect(timeline.duration()).to.equal(10000);
+        expect(timeline.items[0].decorative).to.equal(true);
+        // Decorative: the motion never sets the timeline's duration.
+        expect(timeline.duration()).to.equal(0);
         // The first frame (scale 1) is set before playback.
         expect(target.style.transform).to.not.equal('');
         expect(target.style.transform).to.not.contain('scale(');
@@ -247,6 +249,22 @@ describe('Motion', () => {
         expect(target.style.transform).to.contain('scale(1.2');
         expect(target.style.transform).to.contain('8%');
         cleanUp();
+      }));
+
+    it('leaves the duration to the content', () =>
+      withDom((dom) => {
+        const timeline = new Timeline('motion');
+        const target = dom.window.document.createElement('div');
+        const cleanUp = applyMotion(
+          timeline,
+          target,
+          { effect: 'zoom-in' },
+          10000
+        );
+        timeline.add({ start: 0, duration: 4000, child: new Timeline('x') });
+        expect(timeline.duration()).to.equal(4000);
+        cleanUp();
+        timeline.pause();
       }));
 
     it('does nothing without motion', () =>
@@ -338,6 +356,69 @@ describe('Motion', () => {
           expect(widget.duration()).to.equal(10000);
         }
       ));
+
+    describe('in an auto-duration group', () => {
+      const showGroup = (
+        images: Record<string, unknown>[],
+        run: (widget: TemplateWidget) => void
+      ) =>
+        withDom(async (dom) => {
+          const widget = new TemplateWidget(
+            { getMedia: async (url: string) => `/cached/${url}` } as any,
+            {
+              widget: {
+                name: 'image-motion-group',
+                template: {
+                  type: 'group',
+                  name: 'group',
+                  components: images.map((opts, index) => ({
+                    type: 'image',
+                    name: `image-${index}`,
+                    opts: { url: `photo-${index}.jpg`, ...opts },
+                  })),
+                },
+              } as any,
+              config: { options: {}, data: {} } as any,
+              globals: { target: 'poster' } as any,
+            }
+          );
+          const root = dom.window.document.getElementById('root')!;
+          try {
+            await firstValueFrom(widget.show(root, 0));
+            run(widget);
+          } finally {
+            widget.stop();
+            await widget.unload();
+          }
+        });
+
+      it('keeps the content duration beside a longer still image', () =>
+        showGroup(
+          [{ motion: 'zoom-in', duration: 10000 }, { duration: 20000 }],
+          (widget) => {
+            const timeline = (widget as any).timeline as Timeline;
+            expect(timeline.items).to.have.length(1);
+            expect(timeline.items[0].duration).to.equal(10000);
+            expect(widget.duration()).to.equal(20000);
+          }
+        ));
+
+      it('gives each moving image its own duration', () =>
+        showGroup(
+          [
+            { motion: 'zoom-in', duration: 10000 },
+            { motion: 'pan-left', duration: 20000 },
+          ],
+          (widget) => {
+            const timeline = (widget as any).timeline as Timeline;
+            const durations = timeline.items
+              .map((item) => item.duration)
+              .sort((a, b) => a! - b!);
+            expect(durations).to.deep.equal([10000, 20000]);
+            expect(widget.duration()).to.equal(20000);
+          }
+        ));
+    });
 
     it('keeps a still image without motion', () =>
       showImage(
