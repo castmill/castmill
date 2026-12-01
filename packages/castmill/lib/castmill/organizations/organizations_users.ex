@@ -14,8 +14,8 @@ defmodule Castmill.Organizations.OrganizationsUsers do
     # - :publisher - Like editor + publish action
     # - :device_manager - Full device/channel management
     # - :guest - Read-only access
-    field :role, Ecto.Enum,
-      values: [:admin, :manager, :member, :editor, :publisher, :device_manager, :guest]
+    # Addons can add roles: see Castmill.Organizations.Role.
+    field :role, Castmill.Organizations.Role
 
     belongs_to :organization, Castmill.Organizations.Organization,
       type: Ecto.UUID,

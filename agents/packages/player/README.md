@@ -109,6 +109,16 @@ Device playback does
 not wait for image preloading; a very slow or failed image may therefore be
 unavailable at its scheduled transition.
 
+`motion.ts` provides generic screensaver motion (zoom, pan, Ken Burns, random)
+as a decorative GSAP timeline item (`applyMotion`): decorative items
+(`TimelineItem.decorative`) play with the content but never count towards
+`Timeline.duration()`, so motion cannot shorten or lengthen a playlist slot. The `image` component uses it for
+`opts.motion`, animating an inner `data-motion` layer clipped by the component;
+without `motion` the image DOM is unchanged. The system Image widget exposes a
+`motion` option shown only while `autozoom` is on (migration
+`20261129100000_add_motion_to_image_widget.exs`). Only transforms are animated
+(Chrome 38 safe). Tests: `tests/motion.spec.ts`.
+
 The playlist editor measures dynamic item durations using a separate offscreen
 playlist. Measurements are hints for uninitialized preview widgets; their actual
 runtime duration supersedes the hint once loaded. Priming must not seek or reset
@@ -152,6 +162,23 @@ are primed before displaying the playlist. After priming:
 1. Each layer's duration is calculated based on its actual content
 2. The controls are updated with the correct total duration
 3. Layer offsets are computed for proper sequential playback
+
+### Idle Effect (`src/idle-effect.ts`)
+
+`createIdleEffect(document, { logoUrl?, label?, still? })` returns Castmill's
+signature "nothing to play" screen: three soft brand-coloured lights
+(blue, violet, cyan) drifting over dark navy. It is plain DOM plus one shared
+`<style>` per document, so both Solid templates and the device shell can use
+it. Lights only move with prefixed CSS transforms, without canvas, filters,
+blend modes or Grid, so it stays smooth on Chrome 38 players.
+
+- Layout zones without a playlist render it. Previews add the English label
+  "No playlist selected"; screens (`target: 'poster'`) show no text, and
+  thumbnails show a still frame.
+- The device shows it, with the Castmill logo, at the bottom of its content
+  element while the content queue is empty. It hides immediately when content
+  is queued and shows again only after three empty one-second checks, to bridge
+  the gap between playlists (`Device.startIdleEffect`).
 
 ### Playback Debug Overlay (`src/debug.ts`)
 

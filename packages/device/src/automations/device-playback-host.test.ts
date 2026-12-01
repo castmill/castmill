@@ -44,6 +44,7 @@ const setup = () => {
     playerGlobals: () => ({ target: 'poster' as const }),
     clearPlayback: vi.fn(),
     enqueueProgramming: vi.fn(async (_json: JsonPlaylist) => undefined),
+    onContentQueued: vi.fn(),
     wake: vi.fn(),
   };
   const host = new DevicePlaybackHost(deps);
@@ -116,6 +117,23 @@ describe('DevicePlaybackHost', () => {
     host.resumeProgramming();
     expect(deps.enqueueProgramming).not.toHaveBeenCalled();
     expect(deps.wake).toHaveBeenCalled();
+  });
+
+  it('notifies the shell after enqueueing and before playing an interruption', async () => {
+    const { host, deps, player, queue } = setup();
+    queue.length = 0;
+    queue.add.mockImplementation(() => {
+      queue.length++;
+    });
+    deps.onContentQueued.mockImplementation(() => {
+      expect(queue.length).toBe(1);
+      expect(player.play).not.toHaveBeenCalled();
+    });
+    const done = host.playInterruption(playlist(5, 1), 1, new AbortFlag());
+    await settle();
+    expect(deps.onContentQueued).toHaveBeenCalledTimes(1);
+    player.emit('completed');
+    await done;
   });
 
   it('wakes programming when resuming fails', async () => {

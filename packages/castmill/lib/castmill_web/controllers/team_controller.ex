@@ -75,31 +75,17 @@ defmodule CastmillWeb.TeamController do
     end
   end
 
-  defp isOrganizationAdmin?(team_id, user_id) do
-    team = Teams.get_team(team_id)
+  # Addon roles count as the core role whose permissions they have.
+  defp isOrganizationAdmin?(team_id, user_id),
+    do: team_role_in?(team_id, user_id, [:admin, :manager])
 
-    if team == nil do
-      false
-    else
-      role = Castmill.Organizations.get_user_role(team.organization_id, user_id)
-      # Managers can manage team members, just like admins
-      role == :admin or role == :manager
-    end
-  end
+  defp isOrganizationMember?(team_id, user_id),
+    do: team_role_in?(team_id, user_id, [:admin, :manager, :member])
 
-  defp isOrganizationMember?(team_id, user_id) do
-    team = Teams.get_team(team_id)
-
-    if team == nil do
-      false
-    else
-      role = Castmill.Organizations.get_user_role(team.organization_id, user_id)
-
-      if role == :admin or role == :manager or role == :member do
-        true
-      else
-        false
-      end
+  defp team_role_in?(team_id, user_id, roles) do
+    case Teams.get_team(team_id) do
+      nil -> false
+      team -> Castmill.Organizations.has_any_role?(team.organization_id, user_id, roles)
     end
   end
 

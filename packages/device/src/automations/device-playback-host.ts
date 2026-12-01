@@ -22,6 +22,8 @@ export interface DevicePlaybackDeps {
   clearPlayback(): void;
   /** Queues a playlist of normal programming and starts playback. */
   enqueueProgramming(json: JsonPlaylist): Promise<void | boolean>;
+  /** Notifies the shell before newly queued interruption content starts playing. */
+  onContentQueued?(): void;
   /** Wakes the programming loop so it schedules content immediately. */
   wake(): void;
   /** Rewinds the scheduler for normal playlists discarded after the current one. */
@@ -168,6 +170,7 @@ export class DevicePlaybackHost implements PlaybackHost {
 
     this.deps.clearPlayback();
     queue.add(layer);
+    this.deps.onContentQueued?.();
     queue.time = 0;
 
     await new Promise<void>((resolve) => {
