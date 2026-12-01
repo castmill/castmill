@@ -49,6 +49,24 @@ defmodule Castmill.Addons.AddonBehaviour do
   @callback visible?(context :: %{user: Castmill.Accounts.User.t(), network_id: String.t() | nil}) ::
               boolean()
 
+  @doc """
+  Organization roles the add-on adds to Castmill's own. Each is a map with
+  `:id` (atom), `:name` (fallback label), optional `:name_key` (translation
+  key for the label, from the add-on's translations) and `:permissions` (the
+  core role whose permissions it has, e.g. `:guest`). Members can then be
+  given the role, and the add-on grants it whatever else it allows, e.g. a
+  page limited with `ComponentInfo.organization_roles` and the matching
+  checks in its endpoints.
+  """
+  @callback organization_roles() :: [
+              %{
+                required(:id) => atom(),
+                required(:name) => String.t(),
+                optional(:name_key) => String.t(),
+                required(:permissions) => atom()
+              }
+            ]
+
   @callback search(
               organization_id :: String.t(),
               query :: String.t(),
@@ -167,6 +185,7 @@ defmodule Castmill.Addons.AddonBehaviour do
     register_hooks: 0,
     component_info: 0,
     visible?: 1,
+    organization_roles: 0,
     search: 3,
     router_module: 0,
     api_routes: 0,

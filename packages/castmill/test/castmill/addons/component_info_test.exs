@@ -4,9 +4,9 @@ defmodule Castmill.Addons.ComponentInfoTest do
   alias Castmill.Addons.ComponentInfo
 
   test "sends the organization roles that may see the component" do
-    info = %ComponentInfo{id: "billing", organization_roles: ["admin", "billing_manager"]}
+    info = %ComponentInfo{id: "reports", organization_roles: ["admin", "reviewer"]}
 
-    assert %{"organization_roles" => ["admin", "billing_manager"]} =
+    assert %{"organization_roles" => ["admin", "reviewer"]} =
              info |> Jason.encode!() |> Jason.decode!()
   end
 

@@ -65,7 +65,7 @@ export interface AddOn {
 
   /**
    * Organization roles whose members see the AddOn in an organization, e.g.
-   * ['admin', 'billing_manager']. Every member sees it when omitted.
+   * ['admin', 'accountant']. Every member sees it when omitted.
    */
   organization_roles?: string[];
 

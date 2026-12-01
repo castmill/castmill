@@ -911,7 +911,6 @@
     "roleEditor": "Editor de Contenido",
     "rolePublisher": "Publicador",
     "roleDeviceManager": "Administrador de dispositivos",
-    "roleBillingManager": "Gestor de facturación",
     "roleGuest": "Invitado",
     "teamRoleAdmin": "Administrador de equipo",
     "teamRoleMember": "Miembro de equipo",
@@ -981,7 +980,6 @@
       "editor": "Gestión completa de contenido, no puede gestionar equipos",
       "publisher": "Como editor más acciones de flujo de publicación",
       "device_manager": "Gestión completa de dispositivos y canales",
-      "billing_manager": "Gestiona la facturación, acceso de solo lectura a los recursos",
       "guest": "Acceso de solo lectura a recursos"
     },
     "teamRoleDescriptions": {

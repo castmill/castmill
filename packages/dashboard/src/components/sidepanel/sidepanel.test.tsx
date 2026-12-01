@@ -378,7 +378,7 @@ describe('SidePanel responsive navigation', () => {
     mockViewport(DESKTOP);
     const invoices = {
       ...addon('Invoices', 'sidepanel.bottom.invoices', '/invoices'),
-      organization_roles: ['admin', 'billing_manager'],
+      organization_roles: ['admin', 'accountant'],
     };
     const tree = () => new AddOnTree([...addons, invoices]);
 
@@ -388,7 +388,7 @@ describe('SidePanel responsive navigation', () => {
     expect(screen.getByText('Help')).toBeInTheDocument();
     cleanup();
 
-    setStore('permissions', { role: 'billing_manager', matrix: undefined });
+    setStore('permissions', { role: 'accountant', matrix: undefined });
     renderPanel(tree());
     expect(screen.getByText('Invoices').closest('a')).toHaveAttribute(
       'href',

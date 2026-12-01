@@ -904,7 +904,6 @@
     "roleEditor": "Redaktör",
     "rolePublisher": "Publicerare",
     "roleDeviceManager": "Enhetshanterare",
-    "roleBillingManager": "Faktureringsansvarig",
     "roleGuest": "Gäst",
     "teamRoleAdmin": "Teamadministratör",
     "teamRoleMember": "Teammedlem",
@@ -946,7 +945,6 @@
       "editor": "Full innehållshantering, kan inte hantera team",
       "publisher": "Som redaktör plus arbetsflödesåtgärder för publicering",
       "device_manager": "Full enhets- och kanalhantering",
-      "billing_manager": "Hanterar fakturering, läsbehörighet till resurser",
       "guest": "Läsbehörighet till resurser"
     },
     "teamRoleDescriptions": {

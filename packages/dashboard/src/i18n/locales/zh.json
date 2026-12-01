@@ -909,7 +909,6 @@
     "roleEditor": "编辑者",
     "rolePublisher": "发布者",
     "roleDeviceManager": "设备管理员",
-    "roleBillingManager": "账单管理员",
     "roleGuest": "访客",
     "teamRoleAdmin": "团队管理员",
     "teamRoleMember": "团队成员",
@@ -951,7 +950,6 @@
       "editor": "完整的内容管理，不能管理团队",
       "publisher": "类似编辑者，加上发布工作流操作",
       "device_manager": "完整的设备和频道管理",
-      "billing_manager": "管理账单，对资源只读访问",
       "guest": "对资源的只读访问权限"
     },
     "teamRoleDescriptions": {

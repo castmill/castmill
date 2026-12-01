@@ -9,17 +9,7 @@ defmodule Castmill.Organizations.OrganizationsInvitation do
     field :email, :string
     field :token, :string
 
-    field :role, Ecto.Enum,
-      values: [
-        :admin,
-        :manager,
-        :member,
-        :editor,
-        :publisher,
-        :device_manager,
-        :billing_manager,
-        :guest
-      ]
+    field :role, Castmill.Organizations.Role
 
     field :status, :string, default: "invited"
     field :expires_at, :utc_datetime

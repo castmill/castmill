@@ -2,6 +2,8 @@ import { createSignal } from 'solid-js';
 import { OrganizationRole } from '../../types/organization-role.type';
 import { Button, Dropdown, FormItem } from '@castmill/ui-common';
 import { useI18n } from '../../i18n';
+import { store } from '../../store/store';
+import { addonRoleItems } from '../../utils/addon-access';
 
 import style from './organization-invite-form.module.scss';
 
@@ -86,10 +88,6 @@ export const OrganizationInviteForm = (props: {
               value: 'device_manager',
             },
             {
-              name: t('organization.roleBillingManager'),
-              value: 'billing_manager',
-            },
-            {
               name: t('organization.roleMember'),
               value: 'member',
             },
@@ -97,6 +95,7 @@ export const OrganizationInviteForm = (props: {
               name: t('organization.roleGuest'),
               value: 'guest',
             },
+            ...addonRoleItems(store.permissions?.addonRoles, t),
           ]}
           defaultValue={role()}
           onSelectChange={(value: string | null) => {

@@ -862,7 +862,6 @@
     "roleEditor": "Editor",
     "rolePublisher": "Publisher",
     "roleDeviceManager": "Device Manager",
-    "roleBillingManager": "Billing Manager",
     "roleGuest": "Guest",
     "teamRoleAdmin": "Team Admin",
     "teamRoleMember": "Team Member",
@@ -874,7 +873,6 @@
       "editor": "Full content management, cannot manage teams",
       "publisher": "Like editor plus publish workflow actions",
       "device_manager": "Full device and channel management",
-      "billing_manager": "Manages billing, read-only access to resources",
       "guest": "Read-only access to resources"
     },
     "teamRoleDescriptions": {

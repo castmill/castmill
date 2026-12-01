@@ -3,7 +3,7 @@ defmodule Castmill.Addons.ComponentInfo do
   Describes an add-on's dashboard component.
 
   `organization_roles` optionally lists the organization roles (as strings,
-  e.g. `["admin", "billing_manager"]`) whose members see the component in an
+  e.g. `["admin", "reviewer"]`) whose members see the component in an
   organization; `nil` shows it to every member. The dashboard hides the
   component and its route from other roles. This is only UI: the add-on's
   endpoints must still check access themselves.

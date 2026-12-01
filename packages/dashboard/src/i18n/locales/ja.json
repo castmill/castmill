@@ -909,7 +909,6 @@
     "roleEditor": "編集者",
     "rolePublisher": "パブリッシャー",
     "roleDeviceManager": "デバイス管理者",
-    "roleBillingManager": "請求管理者",
     "roleGuest": "ゲスト",
     "teamRoleAdmin": "チーム管理者",
     "teamRoleMember": "チームメンバー",
@@ -951,7 +950,6 @@
       "editor": "完全なコンテンツ管理、チームは管理できません",
       "publisher": "編集者と同様に公開ワークフローアクションが追加されます",
       "device_manager": "完全なデバイスとチャンネル管理",
-      "billing_manager": "請求を管理し、リソースは閲覧のみ",
       "guest": "リソースへの読み取り専用アクセス"
     },
     "teamRoleDescriptions": {

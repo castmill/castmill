@@ -847,7 +847,6 @@
     "roleEditor": "Redakteur",
     "rolePublisher": "Veröffentlicher",
     "roleDeviceManager": "Geräteverwalter",
-    "roleBillingManager": "Abrechnungsmanager",
     "roleGuest": "Gast",
     "teamRoleAdmin": "Team-Administrator",
     "teamRoleMember": "Teammitglied",
@@ -889,7 +888,6 @@
       "editor": "Vollständige Inhaltsverwaltung, kann keine Teams verwalten",
       "publisher": "Wie Redakteur plus Veröffentlichungs-Workflow-Aktionen",
       "device_manager": "Vollständige Geräte- und Kanalverwaltung",
-      "billing_manager": "Verwaltet die Abrechnung, Lesezugriff auf Ressourcen",
       "guest": "Nur-Lese-Zugriff auf Ressourcen"
     },
     "teamRoleDescriptions": {

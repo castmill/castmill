@@ -13,6 +13,7 @@ import {
   tableCardLabels,
 } from '@castmill/ui-common';
 import { store, setStore } from '../../store/store';
+import { addonRoleItems } from '../../utils/addon-access';
 import { PermissionButton } from '../../components/permission-button/permission-button';
 import { usePermissions } from '../../hooks/usePermissions';
 import { BsCheckLg } from 'solid-icons/bs';
@@ -134,12 +135,9 @@ export const OrganizationMembersView = (props: {
     { name: t('organization.roleEditor'), value: 'editor' },
     { name: t('organization.rolePublisher'), value: 'publisher' },
     { name: t('organization.roleDeviceManager'), value: 'device_manager' },
-    {
-      name: t('organization.roleBillingManager'),
-      value: 'billing_manager',
-    },
     { name: t('organization.roleMember'), value: 'member' },
     { name: t('organization.roleGuest'), value: 'guest' },
+    ...addonRoleItems(store.permissions?.addonRoles, t),
   ];
 
   const handleRoleChange = async (
