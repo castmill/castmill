@@ -3,6 +3,7 @@ import { useNavigate, useParams } from '@solidjs/router';
 import { useKeyboardShortcuts } from '../../hooks';
 import { useI18n } from '../../i18n';
 import { store } from '../../store/store';
+import { addonAllowedForRole } from '../../utils/addon-access';
 
 /** Prefix key for "go to" navigation sequences, e.g. G then C. */
 export const NAVIGATION_PREFIX = 'G';
@@ -135,8 +136,11 @@ export const GlobalShortcuts: Component<GlobalShortcutsProps> = (props) => {
       registeredAddonShortcuts = [];
 
       // Register shortcuts for each addon that has keyboard shortcut metadata
+      // and that the member's role may see. Reading the role here re-runs
+      // this effect when it changes, so the legend only lists allowed pages.
+      const role = store.permissions?.role;
       store.addons.forEach((addon) => {
-        if (addon.keyboard_shortcut) {
+        if (addon.keyboard_shortcut && addonAllowedForRole(addon, role)) {
           const shortcutId = `goto-${addon.id}`;
           registeredAddonShortcuts.push(shortcutId);
 

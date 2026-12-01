@@ -201,7 +201,7 @@ defmodule Castmill.Authorization.Permissions do
   """
   @spec can?(role(), resource_type(), action()) :: boolean()
   def can?(role, resource_type, action) do
-    case get_in(@permissions, [role, resource_type]) do
+    case get_in(@permissions, [core_role(role), resource_type]) do
       nil -> false
       actions -> action in actions
     end
@@ -220,7 +220,7 @@ defmodule Castmill.Authorization.Permissions do
   """
   @spec allowed_actions(role(), resource_type()) :: [action()]
   def allowed_actions(role, resource_type) do
-    get_in(@permissions, [role, resource_type]) || []
+    get_in(@permissions, [core_role(role), resource_type]) || []
   end
 
   @doc """
@@ -233,7 +233,7 @@ defmodule Castmill.Authorization.Permissions do
   """
   @spec accessible_resources(role()) :: [resource_type()]
   def accessible_resources(role) do
-    case Map.get(@permissions, role) do
+    case Map.get(@permissions, core_role(role)) do
       nil ->
         []
 
@@ -258,8 +258,12 @@ defmodule Castmill.Authorization.Permissions do
   """
   @spec role_permissions(role()) :: %{resource_type() => [action()]}
   def role_permissions(role) do
-    Map.get(@permissions, role, %{})
+    Map.get(@permissions, core_role(role), %{})
   end
+
+  # Roles added by addons have the permissions of the core role they name.
+  defp core_role(role) when is_map_key(@permissions, role), do: role
+  defp core_role(role), do: Castmill.Organizations.Role.permissions_role(role)
 
   @doc """
   Checks if a role can perform ANY action on a resource type.
@@ -281,7 +285,8 @@ defmodule Castmill.Authorization.Permissions do
   end
 
   @doc """
-  Returns all defined roles in the system.
+  Returns Castmill's own roles. Addons can add more, which have the
+  permissions of one of these (see `Castmill.Organizations.Role`).
   """
   @spec all_roles() :: [role()]
   def all_roles do

@@ -5,6 +5,13 @@ import { OrganizationMembersView } from './organization-members-view';
 import { OrganizationsService } from '../../services/organizations.service';
 import { getUser } from '../../components/auth';
 import { QuotasService } from '../../services/quotas.service';
+import { createSignal } from 'solid-js';
+import type { AddonRole } from '../../utils/addon-access';
+
+// The permissions load asynchronously, so tests can change them after render.
+const [permissions, setPermissions] = createSignal<{
+  addonRoles?: AddonRole[];
+}>({});
 
 const toastSpies = {
   success: vi.fn(),
@@ -59,6 +66,9 @@ const mockStore = {
     loading: false,
     selectedId: 'org-1',
     selectedName: 'Test Organization',
+  },
+  get permissions() {
+    return permissions();
   },
 };
 
@@ -369,5 +379,49 @@ describe('OrganizationMembersView - leave organization', () => {
         screen.queryByRole('button', { name: /leave organization/i })
       ).not.toBeInTheDocument();
     });
+  });
+});
+
+describe('OrganizationMembersView - addon roles', () => {
+  beforeEach(() => {
+    setPermissions({});
+    vi.mocked(getUser).mockReturnValue({
+      id: 'user-1',
+      name: 'Alice',
+      email: 'alice@example.com',
+    });
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('labels addon roles once the permissions load', async () => {
+    vi.mocked(OrganizationsService.fetchMembers).mockResolvedValue({
+      count: 1,
+      data: [
+        {
+          user: { id: 'user-1', name: 'Alice', email: 'alice@example.com' },
+          user_id: 'user-1',
+          role: 'reviewer',
+        },
+      ],
+    });
+
+    render(() => (
+      <I18nProvider>
+        <OrganizationMembersView
+          organizationId="org-1"
+          organizationName="Test Organization"
+          onRemove={vi.fn()}
+        />
+      </I18nProvider>
+    ));
+
+    expect(await screen.findByText('reviewer')).toBeInTheDocument();
+
+    setPermissions({ addonRoles: [{ id: 'reviewer', name: 'Reviewer' }] });
+
+    expect(await screen.findByText('Reviewer')).toBeInTheDocument();
   });
 });

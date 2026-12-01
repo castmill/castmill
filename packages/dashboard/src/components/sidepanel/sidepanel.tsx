@@ -37,6 +37,7 @@ import { FiGrid } from 'solid-icons/fi';
 import { useI18n } from '../../i18n';
 import { useNavigate, useLocation } from '@solidjs/router';
 import { canPerformAction } from '../../services/permissions.service';
+import { addonAllowedForRole } from '../../utils/addon-access';
 
 const addOnBasePath = `${baseUrl}/assets/addons`;
 
@@ -75,7 +76,15 @@ const SidePanelTree: Component<{
 
   return (
     <>
-      <Show when={addon}>
+      {/* Organization roles only govern the organization tree: the network
+          tree (with a basePath) is governed by network-admin access. */}
+      <Show
+        when={
+          addon &&
+          (props.basePath !== undefined ||
+            addonAllowedForRole(addon, store.permissions?.role))
+        }
+      >
         <Suspense fallback={<div style="height: 2.5em;"></div>}>
           <PanelItem
             to={`${getBasePath()}${getLinkPath()}`}

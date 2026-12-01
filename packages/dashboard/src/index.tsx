@@ -33,6 +33,7 @@ import SearchPage from './pages/search-page/search-page';
 import { SelectSheetHost, ToastProvider, useToast } from '@castmill/ui-common';
 
 import { AddOnTree } from './classes/addon-tree';
+import { addonAllowedForRole } from './utils/addon-access';
 
 import { store, setStore } from './store/store';
 import UsagePage from './pages/usage-page/usage-page';
@@ -360,8 +361,22 @@ render(() => {
                       const KeyedComponent = organizationRoute((props) => {
                         const routeParams = useParams();
                         const Component = wrapLazyComponent(addon);
+                        // Roles the add-on is not meant for get a not-found
+                        // page, once the member's role is known.
                         return (
-                          <Component {...props} routeParams={routeParams} />
+                          <Show
+                            when={addonAllowedForRole(
+                              addon,
+                              store.permissions?.role
+                            )}
+                            fallback={
+                              <Show when={!store.permissions?.loading}>
+                                <NotFound />
+                              </Show>
+                            }
+                          >
+                            <Component {...props} routeParams={routeParams} />
+                          </Show>
                         );
                       });
 
