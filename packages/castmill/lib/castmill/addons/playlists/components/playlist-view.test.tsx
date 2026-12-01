@@ -838,6 +838,46 @@ describe('PlaylistView Component', () => {
       });
     });
 
+    it('preserves item edits made while a transition save is pending', async () => {
+      let resolveSave!: () => void;
+      const item = { id: 44, duration: 10 } as any;
+      vi.mocked(PlaylistsService.updatePlaylist).mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveSave = resolve;
+          })
+      );
+      vi.mocked(PlaylistsService.getPlaylist).mockResolvedValue({
+        ...mockPlaylist,
+        items: [item],
+      });
+      render(() => (
+        <PlaylistView
+          store={mockStore}
+          playlistId={playlistId}
+          organizationId={organizationId}
+          baseUrl={baseUrl}
+        />
+      ));
+      const type = await screen.findByRole('combobox', {
+        name: 'playlists.transition.label',
+      });
+
+      fireEvent.change(type, { target: { value: 'flip' } });
+      await waitFor(() =>
+        expect(PlaylistsService.updatePlaylist).toHaveBeenCalledTimes(1)
+      );
+      await playlistItemsProps.current.onChangeDuration(item, 30);
+
+      resolveSave();
+      await waitFor(() =>
+        expect(
+          playlistPreviewProps.current.playlist.settings.transition
+        ).toEqual({ type: 'flip', duration: 'medium' })
+      );
+      expect(playlistPreviewProps.current.playlist.items[0].duration).toBe(30);
+    });
+
     it('shows a saved transition and skips saving an unchanged one', async () => {
       const { type, duration } = await renderView({
         transition: { type: 'crossfade', duration: 'short' },

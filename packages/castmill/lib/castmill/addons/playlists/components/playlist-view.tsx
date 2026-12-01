@@ -881,7 +881,14 @@ export const PlaylistView: Component<{
           return false;
         }
 
-        const updatedPlaylist = { ...currentPlaylist, settings };
+        // Items may have changed while the request was pending.
+        const latestPlaylist = playlist();
+        if (!latestPlaylist) return false;
+
+        const updatedPlaylist = {
+          ...latestPlaylist,
+          settings: { ...latestPlaylist.settings, transition: next },
+        };
         setPlaylist(updatedPlaylist);
         props.onChange?.(updatedPlaylist);
         toast.success(t('playlists.transition.updated'));
