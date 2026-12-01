@@ -8,6 +8,7 @@ import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
 import android.hardware.display.DisplayManager;
+import android.media.MediaCodecInfo;
 import android.view.Display;
 
 import androidx.appcompat.app.AppCompatActivity;
@@ -165,5 +166,65 @@ public class CastmillPluginTest {
         assertFalse(CastmillPlugin.isSoftwareCodecName("OMX.SEC.avc.dec"));
         assertFalse(CastmillPlugin.isSoftwareCodecName("c2.qti.avc.decoder"));
         assertFalse(CastmillPlugin.isSoftwareCodecName("arc.c2.avc.decoder"));
+    }
+
+    // A codec named name, for mimeType, supporting instances at once.
+    private static MediaCodecInfo codec(
+            String name, boolean encoder, boolean hardware, String mimeType, int instances) {
+        MediaCodecInfo info = mock(MediaCodecInfo.class);
+        MediaCodecInfo.CodecCapabilities capabilities =
+            mock(MediaCodecInfo.CodecCapabilities.class);
+        when(info.getName()).thenReturn(name);
+        when(info.isEncoder()).thenReturn(encoder);
+        when(info.isHardwareAccelerated()).thenReturn(hardware);
+        when(info.getSupportedTypes()).thenReturn(new String[] { mimeType });
+        when(info.getCapabilitiesForType(mimeType)).thenReturn(capabilities);
+        when(capabilities.getMaxSupportedInstances()).thenReturn(instances);
+        return info;
+    }
+
+    @Test
+    @Config(manifest = Config.NONE, sdk = 29)
+    public void testMaxHardwareDecoderInstances_UsesHardwareH264Decoders() {
+        MediaCodecInfo[] codecs = new MediaCodecInfo[] {
+            codec("OMX.qcom.video.decoder.avc", false, true, "video/avc", 8),
+            codec("OMX.Exynos.avc.dec", false, true, "video/avc", 12),
+            // Not counted: encoders, software decoders and other formats.
+            codec("OMX.qcom.video.encoder.avc", true, true, "video/avc", 32),
+            codec("c2.android.avc.decoder", false, false, "video/avc", 32),
+            codec("OMX.qcom.video.decoder.hevc", false, true, "video/hevc", 32),
+        };
+
+        assertEquals(12, CastmillPlugin.maxHardwareDecoderInstances(codecs, "video/avc"));
+        assertEquals(0, CastmillPlugin.maxHardwareDecoderInstances(
+            new MediaCodecInfo[] { codecs[2], codecs[3] }, "video/avc"));
+    }
+
+    @Test
+    @Config(manifest = Config.NONE, sdk = 29)
+    public void testGetHardwareCapabilities_CapsMaxVideos() {
+        when(mockContext.getSystemService(Context.DISPLAY_SERVICE)).thenReturn(null);
+        doReturn(new MediaCodecInfo[] {
+            codec("OMX.qcom.video.decoder.avc", false, true, "video/avc", 100),
+        }).when(plugin).codecInfos();
+
+        plugin.getHardwareCapabilities(mockCall);
+
+        ArgumentCaptor<JSObject> result = ArgumentCaptor.forClass(JSObject.class);
+        verify(mockCall).resolve(result.capture());
+        assertEquals(64, result.getValue().getInteger("max_videos").intValue());
+    }
+
+    @Test
+    @Config(manifest = Config.NONE, sdk = 22)
+    public void testGetHardwareCapabilities_VideosUnknownBeforeAndroid6() {
+        when(mockContext.getSystemService(Context.DISPLAY_SERVICE)).thenReturn(null);
+
+        plugin.getHardwareCapabilities(mockCall);
+
+        ArgumentCaptor<JSObject> result = ArgumentCaptor.forClass(JSObject.class);
+        verify(mockCall).resolve(result.capture());
+        assertFalse(result.getValue().has("max_videos"));
+        verify(plugin, never()).codecInfos();
     }
 }

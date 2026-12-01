@@ -146,9 +146,16 @@ export const getMachineGUID = async () => {
 // Electron's GPU feature status is only complete after the first
 // `gpu-info-update`, which can come after `app.whenReady()`.
 let gpuInfoReady = false;
-app.once('gpu-info-update', () => {
-  gpuInfoReady = true;
-});
+
+/*
+ * Watches for the GPU status. Call it once at start-up, before the app is
+ * ready, so the first `gpu-info-update` is not missed.
+ */
+export const watchGpuInfo = () => {
+  app.once('gpu-info-update', () => {
+    gpuInfoReady = true;
+  });
+};
 
 /*
  * What the hardware can do: every connected display is an output the app

@@ -9,6 +9,8 @@ import android.os.Build;
 import android.util.Log;
 import android.widget.Toast;
 
+import androidx.annotation.RequiresApi;
+
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -71,7 +73,10 @@ public class CastmillPlugin extends Plugin {
             if (displays != null) {
                 result.put("display_outputs", Math.min(displays.getDisplays().length, MAX_COUNT));
             }
-            int videos = maxHardwareVideoDecoders("video/avc");
+            // Instance counts exist from Android 6.
+            int videos = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                ? maxHardwareDecoderInstances(codecInfos(), "video/avc")
+                : 0;
             if (videos > 0) {
                 result.put("max_videos", Math.min(videos, MAX_COUNT));
             }
@@ -81,11 +86,20 @@ public class CastmillPlugin extends Plugin {
         call.resolve(result);
     }
 
-    /** The most instances any hardware decoder of mimeType supports, or 0 if unknown. */
-    static int maxHardwareVideoDecoders(String mimeType) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return 0;
+    /** The codecs of the device. Public so tests can replace them. */
+    @RequiresApi(Build.VERSION_CODES.M)
+    public MediaCodecInfo[] codecInfos() {
+        return new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos();
+    }
+
+    /**
+     * The most instances any hardware decoder of mimeType supports among
+     * codecs, or 0 if there is none. Encoders and software codecs are skipped.
+     */
+    @RequiresApi(Build.VERSION_CODES.M)
+    public static int maxHardwareDecoderInstances(MediaCodecInfo[] codecs, String mimeType) {
         int max = 0;
-        for (MediaCodecInfo info : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+        for (MediaCodecInfo info : codecs) {
             if (info.isEncoder() || isSoftwareCodec(info)) continue;
             for (String type : info.getSupportedTypes()) {
                 if (type.equalsIgnoreCase(mimeType)) {
