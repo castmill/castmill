@@ -44,6 +44,7 @@ describe('Idle effect', () => {
       null
     );
     expect(effect.el.querySelector('.castmill-idle-mark')).to.equal(null);
+    expect(effect.el.getAttribute('aria-hidden')).to.equal('true');
 
     const css = doc.getElementById('castmill-idle-effect-style').textContent;
     // Chrome 38 needs the prefixed animations; Grid and blend modes are
@@ -72,6 +73,7 @@ describe('Idle effect', () => {
     expect(
       effect.el.querySelector('.castmill-idle-label')?.textContent
     ).to.equal('Nothing here');
+    expect(effect.el.hasAttribute('aria-hidden')).to.equal(false);
   });
 
   it('hides, pauses and removes itself', () => {
@@ -161,6 +163,7 @@ describe('Idle effect', () => {
       const { effect, cleanUp } = render('preview');
       try {
         expect(effect.textContent).to.equal('No playlist selected');
+        expect(effect.hasAttribute('aria-hidden')).to.equal(false);
       } finally {
         cleanUp();
       }

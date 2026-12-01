@@ -133,7 +133,7 @@ export function createIdleEffect(
     ? 'castmill-idle castmill-idle-still'
     : 'castmill-idle';
   el.setAttribute('data-castmill-idle', '');
-  el.setAttribute('aria-hidden', 'true');
+  if (!opts.label) el.setAttribute('aria-hidden', 'true');
 
   LIGHTS.forEach(([name, rgb, seconds, frames]) => {
     const light = doc.createElement('div');
