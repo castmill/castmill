@@ -11,6 +11,8 @@ import {
   PlayerGlobals,
   VideoPlaybackControllerFactory,
   isDebugOverlayEnabled,
+  createIdleEffect,
+  type IdleEffect,
 } from '@castmill/player';
 import {
   ResourceManager,
@@ -33,6 +35,7 @@ import {
   WifiStatus,
 } from '../interfaces/machine';
 import { getCastmillIntro } from './intro';
+import idleLogo from '../assets/castmill-logo-transparent.png';
 import { Channel, JsonChannel } from './channel';
 import { Schema } from '../interfaces';
 import { JsonMedia } from '../interfaces/json-media';
@@ -69,6 +72,11 @@ const OS_UPDATE_RETRIES = 10;
 const DEFAULT_MAX_LOGS = 100;
 const DEFAULT_FETCH_TIMEOUT_MS = 5000;
 const PROGRAMMING_LOOP_INTERVAL_MS = 5000;
+// How often the idle effect checks for content, and how many checks in a row
+// must find none before it shows. The delay bridges the short gaps while one
+// playlist ends and the next one is queued.
+const IDLE_CHECK_INTERVAL_MS = 1000;
+const IDLE_EMPTY_CHECKS = 3;
 /** Automations (clock occurrences) are refreshed at least daily. */
 const AUTOMATIONS_REFRESH_MS = 24 * 60 * 60 * 1000;
 const AUTOMATIONS_DEBUG_INTERVAL_MS = 1000;
@@ -325,6 +333,9 @@ export class Device extends EventEmitter {
   private recoveryWatcherRunning = false;
   private orientationManager: OrientationManager;
   private renderer?: Renderer;
+  private idleEffect?: IdleEffect;
+  private idleTimer?: ReturnType<typeof setInterval>;
+  private idleEmptyChecks = 0;
   private automationRegistry: AutomationRegistry;
   private automationEngine?: AutomationEngine;
   private automationPlayback?: DevicePlaybackHost;
@@ -387,6 +398,7 @@ export class Device extends EventEmitter {
         if (this.player) {
           await this.player.stop();
         }
+        this.stopIdleEffect();
         this.showTimerOffOverlay();
       },
       onTurnOn: () => {
@@ -531,6 +543,7 @@ export class Device extends EventEmitter {
     this.playerContainer = el;
     await this.orientationManager.ready();
     const content = this.orientationManager.attach(el);
+    this.startIdleEffect(content);
     const renderer = new Renderer(content);
     this.renderer = renderer;
     this.player = new Player(
@@ -622,6 +635,41 @@ export class Device extends EventEmitter {
   }
 
   /**
+   * Shows Castmill's idle effect instead of a blank screen while there is no
+   * content to play: before the first playlist is ready, and when nothing is
+   * scheduled. It sits below the player's layers and hides as soon as content
+   * is queued.
+   */
+  private startIdleEffect(container: HTMLElement) {
+    this.stopIdleEffect();
+    const effect = createIdleEffect(document, { logoUrl: idleLogo });
+    container.insertBefore(effect.el, container.firstChild);
+    this.idleEffect = effect;
+    this.idleEmptyChecks = IDLE_EMPTY_CHECKS;
+    this.idleTimer = setInterval(
+      () => this.updateIdleEffect(),
+      IDLE_CHECK_INTERVAL_MS
+    );
+  }
+
+  private updateIdleEffect() {
+    if (!this.idleEffect) return;
+    if (this.contentQueue && this.contentQueue.length > 0) {
+      this.idleEmptyChecks = 0;
+    } else if (this.idleEmptyChecks < IDLE_EMPTY_CHECKS) {
+      this.idleEmptyChecks++;
+    }
+    this.idleEffect.setVisible(this.idleEmptyChecks >= IDLE_EMPTY_CHECKS);
+  }
+
+  private stopIdleEffect() {
+    clearInterval(this.idleTimer);
+    this.idleTimer = undefined;
+    this.idleEffect?.destroy();
+    this.idleEffect = undefined;
+  }
+
+  /**
    * Adds a playlist of normal programming to the content queue and plays it.
    * Content is discarded when the channels changed while it was prepared, or
    * while an automation interrupts playback.
@@ -652,6 +700,7 @@ export class Device extends EventEmitter {
     }
 
     this.contentQueue.add(layer);
+    this.updateIdleEffect();
 
     this.player.play({ loop: true });
 
@@ -674,6 +723,7 @@ export class Device extends EventEmitter {
       playerGlobals: () => this.getPlayerGlobals(),
       clearPlayback: () => this.clearPlayback(),
       enqueueProgramming: (json) => this.enqueueProgramming(json),
+      onContentQueued: () => this.updateIdleEffect(),
       rewindProgramming: (pendingPlaylists) => {
         if (!this.channels.length) return;
         this.channelIndex =
@@ -926,6 +976,7 @@ export class Device extends EventEmitter {
       );
     }
     await this.player?.stop();
+    this.stopIdleEffect();
     await this.orientationManager.ready();
     this.orientationManager.dispose();
     this.player = undefined;
