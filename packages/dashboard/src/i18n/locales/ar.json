@@ -909,6 +909,7 @@
     "roleEditor": "محرر",
     "rolePublisher": "ناشر",
     "roleDeviceManager": "مسؤول الأجهزة",
+    "roleBillingManager": "مدير الفوترة",
     "roleGuest": "ضيف",
     "teamRoleAdmin": "مسؤول الفريق",
     "teamRoleMember": "عضو الفريق",
@@ -950,6 +951,7 @@
       "editor": "إدارة كاملة للمحتوى، لا يمكنه إدارة الفرق",
       "publisher": "مثل المحرر بالإضافة إلى إجراءات سير عمل النشر",
       "device_manager": "إدارة كاملة للأجهزة والقنوات",
+      "billing_manager": "يدير الفوترة، مع صلاحية قراءة فقط للموارد",
       "guest": "وصول للقراءة فقط إلى الموارد"
     },
     "teamRoleDescriptions": {

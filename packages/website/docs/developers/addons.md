@@ -75,6 +75,7 @@ end
 | `mount_point` | Position in the sidebar as a dotted path, such as `sidepanel.reports` or `sidepanel.content.reports`. The parent must exist. |
 | `keyboard_shortcut` | Optional key that opens the page as a **G** then *key* sequence, for example **G** then **R**. Pick a letter that no other page uses (C, D, I, L, M, O, P and T are taken). |
 | `translations_path` | Optional folder with `<locale>.json` files. The dashboard loads the user's language and falls back to `en.json`. |
+| `organization_roles` | Optional list of organization roles that see the page in an organization, for example `["admin", "billing_manager"]`. Every member sees it when it's left out. This only hides the page: the addon's endpoints must check the role too. |
 
 ### Hooks
 

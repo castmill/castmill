@@ -194,7 +194,21 @@ defmodule Castmill.Authorization.PermissionsTest do
       assert :editor in roles
       assert :publisher in roles
       assert :device_manager in roles
+      assert :billing_manager in roles
       assert :guest in roles
+    end
+  end
+
+  describe "billing_manager" do
+    test "has the same read-only access as a guest" do
+      for resource <- Permissions.all_resource_types() do
+        assert Permissions.allowed_actions(:billing_manager, resource) ==
+                 Permissions.allowed_actions(:guest, resource)
+      end
+
+      assert Permissions.can?(:billing_manager, :playlists, :show)
+      refute Permissions.can?(:billing_manager, :playlists, :update)
+      refute Permissions.can?(:billing_manager, :organizations, :update)
     end
   end
 

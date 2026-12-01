@@ -8,7 +8,9 @@
 import { baseUrl } from '../env';
 
 import { authFetch } from '../components/auth';
-export type Role = 'admin' | 'manager' | 'member' | 'guest';
+import type { OrganizationRole } from '../types/organization-role.type';
+
+export type Role = OrganizationRole;
 
 export type ResourceType =
   | 'playlists'

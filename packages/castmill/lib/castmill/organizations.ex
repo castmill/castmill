@@ -549,6 +549,7 @@ defmodule Castmill.Organizations do
       "editor" -> :editor
       "publisher" -> :publisher
       "device_manager" -> :device_manager
+      "billing_manager" -> :billing_manager
       "guest" -> :guest
       _ -> role
     end

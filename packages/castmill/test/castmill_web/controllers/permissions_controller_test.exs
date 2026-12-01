@@ -83,6 +83,33 @@ defmodule CastmillWeb.PermissionsControllerTest do
       assert "widgets" in resources
     end
 
+    test "returns the read-only permissions matrix for a billing manager", %{
+      conn: conn,
+      organization: org,
+      network: network
+    } do
+      {:ok, user} =
+        Accounts.create_user(%{
+          email: "billing@test.com",
+          name: "Billing Manager",
+          network_id: network.id
+        })
+
+      {:ok, _} = Organizations.update_role(org.id, user.id, "billing_manager")
+
+      conn =
+        conn
+        |> assign(:current_user, user)
+        |> get("/dashboard/organizations/#{org.id}/permissions")
+
+      assert %{"role" => "billing_manager", "permissions" => permissions} =
+               json_response(conn, 200)
+
+      assert permissions["playlists"] == ["list", "show"]
+      assert permissions["devices"] == ["list", "show"]
+      assert permissions["organizations"] == ["list", "show"]
+    end
+
     test "returns permissions matrix for member user", %{
       conn: conn,
       organization: org,

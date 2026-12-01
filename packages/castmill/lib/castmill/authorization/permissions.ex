@@ -27,6 +27,8 @@ defmodule Castmill.Authorization.Permissions do
   - `:editor` - Full CRUD on content (media, playlists, files), cannot manage teams/org
   - `:publisher` - Like editor + publish action for workflow approval
   - `:device_manager` - Full device/channel management, read-only on content
+  - `:billing_manager` - Read-only access like a guest; billing add-ons also
+    grant this role access to the organization's billing
   - `:guest` - Read-only access to specific resources
 
   ## Usage
@@ -41,7 +43,15 @@ defmodule Castmill.Authorization.Permissions do
       [:list, :show, :create, :update, :delete]
   """
 
-  @type role :: :admin | :manager | :member | :editor | :publisher | :device_manager | :guest
+  @type role ::
+          :admin
+          | :manager
+          | :member
+          | :editor
+          | :publisher
+          | :device_manager
+          | :billing_manager
+          | :guest
   @type resource_type ::
           :playlists
           | :medias
@@ -166,6 +176,22 @@ defmodule Castmill.Authorization.Permissions do
       feeds: [:list, :show],
       # Automations follow the channel permissions (no publish)
       automations: [:list, :show, :create, :update, :delete],
+      organizations: [:list, :show]
+    },
+
+    # Billing manager: read-only like a guest. Billing itself is provided by
+    # add-ons, which grant this role access to it (see
+    # Castmill.Addons.ComponentInfo `organization_roles`).
+    billing_manager: %{
+      playlists: [:list, :show],
+      medias: [:list, :show],
+      channels: [:list, :show],
+      devices: [:list, :show],
+      teams: [:list, :show],
+      widgets: [:list, :show],
+      layouts: [:list, :show],
+      feeds: [:list, :show],
+      automations: [:list, :show],
       organizations: [:list, :show]
     },
 

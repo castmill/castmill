@@ -64,6 +64,12 @@ export interface AddOn {
   mount_path?: string;
 
   /**
+   * Organization roles whose members see the AddOn in an organization, e.g.
+   * ['admin', 'billing_manager']. Every member sees it when omitted.
+   */
+  organization_roles?: string[];
+
+  /**
    * The icon of the AddOn.
    */
   icon: string;

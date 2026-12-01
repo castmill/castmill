@@ -10,7 +10,7 @@ This document summarizes the implementation of the Castmill 2.0 RBAC (Role-Based
 
 Added to `organizations` table:
 - `default_role` - Default role for new members (`:member` by default)
-  - Options: `:admin`, `:manager`, `:member`, `:editor`, `:publisher`, `:device_manager`, `:guest`
+  - Options: `:admin`, `:manager`, `:member`, `:editor`, `:publisher`, `:device_manager`, `:billing_manager`, `:guest`
 - `visibility_mode` - Controls parent/child organization access
   - `:full` - Parent can see/edit all child org resources
   - `:read_only_parent` - Parent can read child resources, child can edit shared parent resources
@@ -35,6 +35,7 @@ Added to `organizations` table:
 | `:editor` | Full CRUD on content only | Content specialists |
 | `:publisher` | Editor + `:publish` action | Workflow approvers |
 | `:device_manager` | Device/channel management | AV technicians, installers |
+| `:billing_manager` | Billing (via add-ons), read-only elsewhere | Finance and accounts staff |
 | `:guest` | Read-only access | Temporary viewers, auditors |
 
 #### New Actions:

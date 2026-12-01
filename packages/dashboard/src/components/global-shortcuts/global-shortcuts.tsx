@@ -3,6 +3,7 @@ import { useNavigate, useParams } from '@solidjs/router';
 import { useKeyboardShortcuts } from '../../hooks';
 import { useI18n } from '../../i18n';
 import { store } from '../../store/store';
+import { addonAllowedForRole } from '../../utils/addon-access';
 
 /** Prefix key for "go to" navigation sequences, e.g. G then C. */
 export const NAVIGATION_PREFIX = 'G';
@@ -147,11 +148,16 @@ export const GlobalShortcuts: Component<GlobalShortcutsProps> = (props) => {
             category: 'navigation',
             action: () => {
               const orgId = getOrgId();
-              if (orgId) {
+              if (
+                orgId &&
+                addonAllowedForRole(addon, store.permissions?.role)
+              ) {
                 navigate(`/org/${orgId}${addon.mount_path}`);
               }
             },
-            condition: () => !!getOrgId(),
+            condition: () =>
+              !!getOrgId() &&
+              addonAllowedForRole(addon, store.permissions?.role),
           });
         }
       });

@@ -134,6 +134,10 @@ export const OrganizationMembersView = (props: {
     { name: t('organization.roleEditor'), value: 'editor' },
     { name: t('organization.rolePublisher'), value: 'publisher' },
     { name: t('organization.roleDeviceManager'), value: 'device_manager' },
+    {
+      name: t('organization.roleBillingManager'),
+      value: 'billing_manager',
+    },
     { name: t('organization.roleMember'), value: 'member' },
     { name: t('organization.roleGuest'), value: 'guest' },
   ];

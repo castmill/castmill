@@ -373,4 +373,26 @@ describe('SidePanel responsive navigation', () => {
     );
     expect(document.querySelector('#organization-selector')).toBeNull();
   });
+
+  it('shows role-restricted add-ons only to the roles they list', () => {
+    mockViewport(DESKTOP);
+    const invoices = {
+      ...addon('Invoices', 'sidepanel.bottom.invoices', '/invoices'),
+      organization_roles: ['admin', 'billing_manager'],
+    };
+    const tree = () => new AddOnTree([...addons, invoices]);
+
+    setStore('permissions', { role: 'member', matrix: undefined });
+    renderPanel(tree());
+    expect(screen.queryByText('Invoices')).toBeNull();
+    expect(screen.getByText('Help')).toBeInTheDocument();
+    cleanup();
+
+    setStore('permissions', { role: 'billing_manager', matrix: undefined });
+    renderPanel(tree());
+    expect(screen.getByText('Invoices').closest('a')).toHaveAttribute(
+      'href',
+      '/org/org-1/invoices'
+    );
+  });
 });

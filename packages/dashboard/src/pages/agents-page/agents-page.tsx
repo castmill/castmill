@@ -62,6 +62,7 @@ const ROLE_LABEL_KEYS: Record<OrganizationRole, string> = {
   editor: 'organization.roleEditor',
   publisher: 'organization.rolePublisher',
   device_manager: 'organization.roleDeviceManager',
+  billing_manager: 'organization.roleBillingManager',
   guest: 'organization.roleGuest',
 };
 

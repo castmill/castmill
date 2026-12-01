@@ -5,6 +5,7 @@
 // - editor: Full CRUD on content, cannot manage teams/org
 // - publisher: Like editor + publish action for workflow
 // - device_manager: Full device/channel management
+// - billing_manager: Manages billing (via add-ons), read-only elsewhere
 // - guest: Read-only access
 export type OrganizationRole =
   | 'admin'
@@ -13,4 +14,5 @@ export type OrganizationRole =
   | 'editor'
   | 'publisher'
   | 'device_manager'
+  | 'billing_manager'
   | 'guest';

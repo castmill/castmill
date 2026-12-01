@@ -210,6 +210,15 @@ defmodule Castmill.OrganizationsTest do
       assert invitation.role == :admin
     end
 
+    test "creates invitation with billing manager role", %{organization: organization} do
+      email = "billing-invite@example.com"
+
+      assert {:ok, token} =
+               Organizations.invite_user(organization.id, email, "billing_manager")
+
+      assert Organizations.get_invitation(token).role == :billing_manager
+    end
+
     test "rejects duplicate active invitation for same email and organization", %{
       organization: organization
     } do

@@ -86,6 +86,10 @@ export const OrganizationInviteForm = (props: {
               value: 'device_manager',
             },
             {
+              name: t('organization.roleBillingManager'),
+              value: 'billing_manager',
+            },
+            {
               name: t('organization.roleMember'),
               value: 'member',
             },

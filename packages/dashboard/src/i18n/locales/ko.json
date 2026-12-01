@@ -909,6 +909,7 @@
     "roleEditor": "편집자",
     "rolePublisher": "퍼블리셔",
     "roleDeviceManager": "디바이스 관리자",
+    "roleBillingManager": "결제 관리자",
     "roleGuest": "게스트",
     "teamRoleAdmin": "팀 관리자",
     "teamRoleMember": "팀 멤버",
@@ -950,6 +951,7 @@
       "editor": "전체 콘텐츠 관리, 팀을 관리할 수 없음",
       "publisher": "편집자와 동일하며 게시 워크플로 작업 추가",
       "device_manager": "전체 기기 및 채널 관리",
+      "billing_manager": "결제를 관리하며 리소스에는 읽기 전용으로 접근",
       "guest": "리소스에 대한 읽기 전용 액세스"
     },
     "teamRoleDescriptions": {
