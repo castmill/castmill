@@ -98,4 +98,32 @@ defmodule Castmill.Organizations.AddonRolesTest do
              ]
            } = body
   end
+
+  test "role checks treat an addon role as its core role", %{
+    organization: organization,
+    user: user
+  } do
+    {:ok, _} = Organizations.update_role(organization.id, user.id, :reviewer)
+
+    assert Organizations.has_any_role?(organization.id, user.id, [:admin, :guest])
+    assert Organizations.has_any_role?(organization.id, user.id, [:reviewer])
+    refute Organizations.has_any_role?(organization.id, user.id, [:admin, :member])
+  end
+
+  test "addon roles can use read endpoints of their core role", %{
+    conn: conn,
+    organization: organization,
+    user: user
+  } do
+    {:ok, _} = Organizations.update_role(organization.id, user.id, :reviewer)
+    conn = assign(conn, :current_user, user)
+
+    assert conn
+           |> get("/dashboard/organizations/#{organization.id}/tags")
+           |> json_response(200)
+
+    assert conn
+           |> get("/dashboard/organizations/#{organization.id}/search?query=abc")
+           |> json_response(200)
+  end
 end

@@ -136,8 +136,11 @@ export const GlobalShortcuts: Component<GlobalShortcutsProps> = (props) => {
       registeredAddonShortcuts = [];
 
       // Register shortcuts for each addon that has keyboard shortcut metadata
+      // and that the member's role may see. Reading the role here re-runs
+      // this effect when it changes, so the legend only lists allowed pages.
+      const role = store.permissions?.role;
       store.addons.forEach((addon) => {
-        if (addon.keyboard_shortcut) {
+        if (addon.keyboard_shortcut && addonAllowedForRole(addon, role)) {
           const shortcutId = `goto-${addon.id}`;
           registeredAddonShortcuts.push(shortcutId);
 
@@ -148,16 +151,11 @@ export const GlobalShortcuts: Component<GlobalShortcutsProps> = (props) => {
             category: 'navigation',
             action: () => {
               const orgId = getOrgId();
-              if (
-                orgId &&
-                addonAllowedForRole(addon, store.permissions?.role)
-              ) {
+              if (orgId) {
                 navigate(`/org/${orgId}${addon.mount_path}`);
               }
             },
-            condition: () =>
-              !!getOrgId() &&
-              addonAllowedForRole(addon, store.permissions?.role),
+            condition: () => !!getOrgId(),
           });
         }
       });

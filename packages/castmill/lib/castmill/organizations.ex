@@ -531,12 +531,13 @@ defmodule Castmill.Organizations do
     role == :manager
   end
 
+  # An addon role also matches the core role whose permissions it has.
   def has_any_role?(organization_id, user_id, roles) do
     role = get_user_role(organization_id, user_id)
+    roles = Enum.map(roles, &normalize_role_input/1)
 
-    roles
-    |> Enum.map(&normalize_role_input/1)
-    |> Enum.member?(role)
+    role != nil and
+      (role in roles or Castmill.Organizations.Role.permissions_role(role) in roles)
   end
 
   defp normalize_role_input(nil), do: nil

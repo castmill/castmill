@@ -76,7 +76,15 @@ const SidePanelTree: Component<{
 
   return (
     <>
-      <Show when={addon && addonAllowedForRole(addon, store.permissions?.role)}>
+      {/* Organization roles only govern the organization tree: the network
+          tree (with a basePath) is governed by network-admin access. */}
+      <Show
+        when={
+          addon &&
+          (props.basePath !== undefined ||
+            addonAllowedForRole(addon, store.permissions?.role))
+        }
+      >
         <Suspense fallback={<div style="height: 2.5em;"></div>}>
           <PanelItem
             to={`${getBasePath()}${getLinkPath()}`}

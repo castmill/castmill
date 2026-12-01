@@ -395,4 +395,20 @@ describe('SidePanel responsive navigation', () => {
       '/org/org-1/invoices'
     );
   });
+
+  it('does not filter network add-ons by the organization role', () => {
+    mockViewport(DESKTOP);
+    const networkBilling = {
+      ...addon('Network billing', 'network.billing', '/billing'),
+      organization_roles: ['admin'],
+    };
+    setStore('network', { isAdmin: true });
+    setStore('permissions', { role: undefined, matrix: undefined });
+    renderPanel(new AddOnTree([networkBilling]));
+
+    expect(screen.getByText('Network billing').closest('a')).toHaveAttribute(
+      'href',
+      '/network/billing'
+    );
+  });
 });
