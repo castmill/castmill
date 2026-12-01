@@ -7,6 +7,7 @@ import {
   DeviceInfo,
   SettingKey,
   TelemetryData,
+  HardwareCapabilities,
   getBrowserLocation,
 } from '@castmill/device';
 import { Castmill } from '../../plugins/castmill';
@@ -54,6 +55,10 @@ export class AndroidMachine implements Machine {
 
   async getTimezone(): Promise<string> {
     return Intl.DateTimeFormat().resolvedOptions().timeZone;
+  }
+
+  getHardwareCapabilities(): Promise<HardwareCapabilities> {
+    return Castmill.getHardwareCapabilities();
   }
 
   async getDeviceInfo(): Promise<DeviceInfo> {

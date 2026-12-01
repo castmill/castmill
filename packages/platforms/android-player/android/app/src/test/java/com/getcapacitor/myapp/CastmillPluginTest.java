@@ -2,18 +2,25 @@ package com.getcapacitor.myapp;
 
 import static org.mockito.Mockito.*;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+
 import android.content.Context;
+import android.hardware.display.DisplayManager;
+import android.view.Display;
 
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.castmill.android.app.CastmillPlugin;
 import com.castmill.android.app.RecoveryTools;
 import com.getcapacitor.Bridge;
+import com.getcapacitor.JSObject;
 import com.getcapacitor.PluginCall;
 
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.MockitoAnnotations;
@@ -114,5 +121,32 @@ public class CastmillPluginTest {
 
         verify(mockCall).resolve();
         verify(mockActivity).finishAffinity();  // Verify the app is closed properly
+    }
+
+    @Test
+    public void testGetHardwareCapabilities_ReportsDisplays() {
+        DisplayManager displays = mock(DisplayManager.class);
+        when(displays.getDisplays())
+            .thenReturn(new Display[] { mock(Display.class), mock(Display.class) });
+        when(mockContext.getSystemService(Context.DISPLAY_SERVICE)).thenReturn(displays);
+
+        plugin.getHardwareCapabilities(mockCall);
+
+        ArgumentCaptor<JSObject> result = ArgumentCaptor.forClass(JSObject.class);
+        verify(mockCall).resolve(result.capture());
+        assertEquals(2, result.getValue().getInteger("display_outputs").intValue());
+        // Robolectric has no hardware video decoders: the count stays unknown.
+        assertFalse(result.getValue().has("max_videos"));
+    }
+
+    @Test
+    public void testGetHardwareCapabilities_ResolvesWhenUnknown() {
+        when(mockContext.getSystemService(Context.DISPLAY_SERVICE)).thenReturn(null);
+
+        plugin.getHardwareCapabilities(mockCall);
+
+        ArgumentCaptor<JSObject> result = ArgumentCaptor.forClass(JSObject.class);
+        verify(mockCall).resolve(result.capture());
+        assertFalse(result.getValue().has("display_outputs"));
     }
 }

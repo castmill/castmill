@@ -177,34 +177,41 @@ defmodule CastmillWeb.DeviceController do
   def info(conn, %{"info" => info}) when is_map(info) do
     device = conn.assigns.current_actor
 
-    if valid_device_info?(info) do
-      case Devices.update_device(device, %{info: info}) do
-        {:ok, device} ->
-          # Let open dashboards refresh capabilities without a page reload.
-          Phoenix.PubSub.broadcast(Castmill.PubSub, "device_updates:#{device.id}", %{
-            info: device.info
-          })
+    case Devices.update_device(device, %{info: sanitize_device_info(info)}) do
+      {:ok, device} ->
+        # Let open dashboards refresh capabilities without a page reload.
+        Phoenix.PubSub.broadcast(Castmill.PubSub, "device_updates:#{device.id}", %{
+          info: device.info
+        })
 
-          send_resp(conn, :no_content, "")
+        send_resp(conn, :no_content, "")
 
-        {:error, changeset} ->
-          {:error, changeset}
-      end
-    else
-      send_resp(conn, :bad_request, "")
+      {:error, changeset} ->
+        {:error, changeset}
     end
   end
 
   def info(conn, _params), do: send_resp(conn, :bad_request, "")
 
-  defp valid_device_info?(info) do
-    Enum.all?(info, fn {key, value} ->
-      (key in @device_info_keys and is_binary(value) and
-         byte_size(value) <= @max_device_info_value_bytes) or
-        (key == "graphicsAcceleration" and value in @graphics_acceleration_values) or
-        (key == "videoDecoding" and valid_video_decoding?(value)) or
-        (key == "capabilities" and valid_device_capabilities?(value))
+  # Keeps the metadata this server knows, dropping unknown or invalid
+  # entries, so players newer than the server can still report the rest.
+  defp sanitize_device_info(info) do
+    info
+    |> Enum.flat_map(fn
+      {"capabilities", value} when is_map(value) ->
+        [{"capabilities", sanitize_device_capabilities(value)}]
+
+      {key, value} ->
+        if valid_device_info_entry?(key, value), do: [{key, value}], else: []
     end)
+    |> Map.new()
+  end
+
+  defp valid_device_info_entry?(key, value) do
+    (key in @device_info_keys and is_binary(value) and
+       byte_size(value) <= @max_device_info_value_bytes) or
+      (key == "graphicsAcceleration" and value in @graphics_acceleration_values) or
+      (key == "videoDecoding" and valid_video_decoding?(value))
   end
 
   defp valid_video_decoding?(value) when is_list(value) do
@@ -214,16 +221,14 @@ defmodule CastmillWeb.DeviceController do
 
   defp valid_video_decoding?(_value), do: false
 
-  defp valid_device_capabilities?(capabilities) when is_map(capabilities) do
-    Enum.all?(capabilities, fn {key, value} ->
+  defp sanitize_device_capabilities(capabilities) do
+    Map.filter(capabilities, fn {key, value} ->
       (key in @device_capability_keys and is_boolean(value)) or
         (key in @device_capability_list_keys and valid_capability_list?(value)) or
         (key in @device_capability_count_keys and is_integer(value) and value >= 0 and
            value <= @max_device_capability_count)
     end)
   end
-
-  defp valid_device_capabilities?(_capabilities), do: false
 
   defp valid_capability_list?(value) when is_list(value) do
     length(value) <= @max_device_capability_list_length and

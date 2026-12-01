@@ -177,7 +177,7 @@ defmodule CastmillWeb.DeviceControllerTest do
       assert Castmill.Devices.get_device(device.id).info == info
     end
 
-    test "rejects malformed, unknown, and oversized player metadata", %{
+    test "drops unknown and invalid player metadata, keeping the rest", %{
       organization: organization
     } do
       {:ok, devices_registration} =
@@ -188,34 +188,46 @@ defmodule CastmillWeb.DeviceControllerTest do
           name: "Invalid Info Device"
         })
 
-      invalid_info_values = [
-        "invalid",
-        %{"unknown" => "value"},
-        %{"appType" => %{"nested" => "value"}},
-        %{"capabilities" => %{"updateFirmware" => "true"}},
-        %{"capabilities" => %{"unknown" => true}},
-        %{"capabilities" => %{"max_videos" => -1}},
-        %{"capabilities" => %{"display_outputs" => 65}},
-        %{"capabilities" => %{"max_videos" => "2"}},
-        %{"capabilities" => %{"gpu" => "yes"}},
-        %{"userAgent" => String.duplicate("a", 1025)},
-        %{"graphicsAcceleration" => "fast"},
-        %{"videoDecoding" => "H.264"},
-        %{"videoDecoding" => [1]},
-        %{"videoDecoding" => List.duplicate("H.264", 17)}
-      ]
-
-      for info <- invalid_info_values do
-        conn =
-          build_conn()
-          |> put_req_header("accept", "application/json")
-          |> put_req_header("authorization", Enum.join(["Bearer", token], " "))
-          |> post("/devices/#{device.id}/info", %{"info" => info})
-
-        assert response(conn, 400)
+      post_info = fn info ->
+        build_conn()
+        |> put_req_header("accept", "application/json")
+        |> put_req_header("authorization", Enum.join(["Bearer", token], " "))
+        |> post("/devices/#{device.id}/info", %{"info" => info})
       end
 
+      assert response(post_info.("invalid"), 400)
       assert Castmill.Devices.get_device(device.id).info == nil
+
+      info = %{
+        "appType" => "WebOS",
+        # A newer player may send metadata this server doesn't know yet.
+        "unknown" => "value",
+        "os" => %{"nested" => "value"},
+        "userAgent" => String.duplicate("a", 1025),
+        "graphicsAcceleration" => "fast",
+        "videoDecoding" => List.duplicate("H.264", 17),
+        "capabilities" => %{
+          "reboot" => true,
+          "updateFirmware" => "true",
+          "unknown" => true,
+          "max_videos" => -1,
+          "display_outputs" => 65,
+          "gpu" => "yes",
+          "css_hardware" => false,
+          "automation_actions" => [1]
+        }
+      }
+
+      assert response(post_info.(info), 204)
+
+      assert Castmill.Devices.get_device(device.id).info == %{
+               "appType" => "WebOS",
+               "capabilities" => %{"reboot" => true, "css_hardware" => false}
+             }
+
+      # Capabilities that are not a map are dropped too.
+      assert response(post_info.(%{"appType" => "WebOS", "capabilities" => "all"}), 204)
+      assert Castmill.Devices.get_device(device.id).info == %{"appType" => "WebOS"}
     end
   end
 

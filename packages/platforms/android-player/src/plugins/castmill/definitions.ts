@@ -1,3 +1,5 @@
+import type { HardwareCapabilities } from '@castmill/device';
+
 export interface CastmillPlugin {
   /**
    * Restart the Castmill application.
@@ -13,4 +15,10 @@ export interface CastmillPlugin {
    * Quit the Castmill application.
    */
   quit(): Promise<void>;
+
+  /**
+   * What the hardware can do: the displays it drives and how many videos its
+   * hardware decoders can play at once. Unknown values are left out.
+   */
+  getHardwareCapabilities(): Promise<HardwareCapabilities>;
 }

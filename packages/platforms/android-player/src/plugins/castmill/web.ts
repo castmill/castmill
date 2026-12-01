@@ -1,4 +1,5 @@
 import { WebPlugin } from '@capacitor/core';
+import type { HardwareCapabilities } from '@castmill/device';
 import type { CastmillPlugin } from './definitions';
 
 /**
@@ -22,5 +23,10 @@ export class CastmillWeb extends WebPlugin implements CastmillPlugin {
   quit(): Promise<void> {
     console.log('quit');
     return Promise.resolve();
+  }
+
+  // A browser can't tell; the device detects what it can.
+  getHardwareCapabilities(): Promise<HardwareCapabilities> {
+    return Promise.resolve({});
   }
 }
