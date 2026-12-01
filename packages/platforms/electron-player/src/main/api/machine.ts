@@ -2,13 +2,13 @@
 // Any actions required to be performed by the main process should be defined here.
 import { exec } from 'child_process';
 import os from 'os';
-import { app } from 'electron';
+import { app, screen } from 'electron';
 import { is } from '@electron-toolkit/utils';
 import { autoUpdater } from 'electron-updater';
 import { one } from 'macaddress';
 import { createHash } from 'crypto';
 import si, { Systeminformation } from 'systeminformation';
-import type { TelemetryData } from '@castmill/device';
+import type { HardwareCapabilities, TelemetryData } from '@castmill/device';
 
 /*
  * show a toast notification
@@ -141,6 +141,21 @@ export const getMachineGUID = async () => {
   const shasum = createHash('sha1');
   shasum.update(macAddress);
   return shasum.digest('hex');
+};
+
+/*
+ * What the hardware can do: every connected display is an output the app
+ * can drive, and Chromium composites (including CSS) on the GPU when GPU
+ * compositing is enabled.
+ */
+export const getHardwareCapabilities = (): HardwareCapabilities => {
+  const compositing = app.getGPUFeatureStatus().gpu_compositing ?? '';
+  const gpu = compositing.startsWith('enabled');
+  return {
+    display_outputs: screen.getAllDisplays().length,
+    gpu,
+    css_hardware: gpu,
+  };
 };
 
 /*

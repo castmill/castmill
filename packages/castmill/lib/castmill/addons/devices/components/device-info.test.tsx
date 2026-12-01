@@ -26,6 +26,9 @@ const t = (key: string) =>
       'devices.info.videoDecoding': 'Hardware video decoding',
       'devices.info.videoDecodingNone': 'None',
       'devices.info.display': 'Display',
+      'devices.info.cssAcceleration': 'CSS acceleration',
+      'devices.info.displayOutputs': 'Display outputs',
+      'devices.info.maxVideos': 'Simultaneous videos',
     }) as Record<string, string>
   )[key] || key;
 
@@ -161,5 +164,38 @@ describe('DeviceInfo', () => {
     expect(screen.getByText('None')).toBeInTheDocument();
     // Players that don't report hardware details don't show the fields.
     expect(screen.queryByText('Processor')).not.toBeInTheDocument();
+  });
+
+  it('shows the hardware capabilities the player reports', () => {
+    render(() => (
+      <DeviceInfo
+        device={
+          {
+            ...device,
+            info: {
+              ...device.info,
+              capabilities: {
+                display_outputs: 2,
+                max_videos: 4,
+                gpu: false,
+                css_hardware: false,
+              },
+            },
+          } as Device
+        }
+        t={t}
+      />
+    ));
+
+    const field = (id: string) =>
+      document.querySelector(`[data-field="${id}"]`) as HTMLElement;
+    expect(field('display-outputs')).toHaveTextContent('2');
+    expect(field('max-videos')).toHaveTextContent('4');
+    // Without a platform report, the detected GPU capability is shown.
+    expect(field('graphics-acceleration')).toHaveTextContent(
+      'Software only (CPU)'
+    );
+    expect(field('graphics-acceleration')).toHaveClass('warning');
+    expect(field('css-acceleration')).toHaveTextContent('Software only (CPU)');
   });
 });

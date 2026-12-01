@@ -1907,6 +1907,9 @@ describe('Device - loginOrRegister (non-blocking login)', () => {
                 orientation: true,
                 automation_sources: ['clock'],
                 automation_actions: ['interrupt'],
+                // Detected hardware capabilities (jsdom has no WebGL, so the
+                // GPU stays unknown).
+                display_outputs: 1,
               },
             },
           }),

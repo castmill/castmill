@@ -6,7 +6,9 @@ import {
   TelemetryData,
   Orientation,
   OrientationResult,
+  HardwareCapabilities,
 } from '@castmill/device';
+import { getWebosHardwareCapabilities } from '../shared/hardware-capabilities';
 import {
   applyWebosOrientation,
   setWebosNativeOrientation,
@@ -169,6 +171,10 @@ export class WebosMachine implements Machine {
       console.error('Failed to get WebOS time zone', error);
     }
     return 'UTC';
+  }
+
+  getHardwareCapabilities(): Promise<HardwareCapabilities> {
+    return getWebosHardwareCapabilities();
   }
 
   async getDeviceInfo(): Promise<DeviceInfo> {

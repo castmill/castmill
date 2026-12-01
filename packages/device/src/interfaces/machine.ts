@@ -17,7 +17,23 @@ export interface DeviceInfo {
   capabilities?: DeviceCapabilities;
 }
 
-export interface DeviceCapabilities {
+/**
+ * What the player's hardware can do, to decide which content it can play
+ * well, e.g. whether it can run a video mosaic. A missing value is unknown.
+ * Keys are snake_case because the server reads them from the device info.
+ */
+export interface HardwareCapabilities {
+  /** Independent display outputs the player drives, e.g. HDMI ports. */
+  display_outputs?: number;
+  /** Whether the player renders on the GPU rather than in software. */
+  gpu?: boolean;
+  /** Whether CSS transforms, opacity and animations are GPU-composited. */
+  css_hardware?: boolean;
+  /** How many videos can decode and play at the same time. */
+  max_videos?: number;
+}
+
+export interface DeviceCapabilities extends HardwareCapabilities {
   restart: boolean;
   quit: boolean;
   reboot: boolean;
@@ -247,6 +263,12 @@ export interface Machine {
    * Returns the device information, such as the software and hardware versions.
    */
   getDeviceInfo(): Promise<DeviceInfo>;
+
+  /**
+   * What the hardware can do (see HardwareCapabilities). Report only what
+   * the platform knows for sure; the device detects the rest where it can.
+   */
+  getHardwareCapabilities?(): Promise<HardwareCapabilities>;
 
   /**
    * Restart the device application.

@@ -123,7 +123,11 @@ defmodule CastmillWeb.DeviceControllerTest do
           "shutdown" => true,
           "update" => true,
           "updateFirmware" => true,
-          "orientation" => true
+          "orientation" => true,
+          "display_outputs" => 2,
+          "gpu" => true,
+          "css_hardware" => true,
+          "max_videos" => 4
         }
       }
 
@@ -190,6 +194,10 @@ defmodule CastmillWeb.DeviceControllerTest do
         %{"appType" => %{"nested" => "value"}},
         %{"capabilities" => %{"updateFirmware" => "true"}},
         %{"capabilities" => %{"unknown" => true}},
+        %{"capabilities" => %{"max_videos" => -1}},
+        %{"capabilities" => %{"display_outputs" => 65}},
+        %{"capabilities" => %{"max_videos" => "2"}},
+        %{"capabilities" => %{"gpu" => "yes"}},
         %{"userAgent" => String.duplicate("a", 1025)},
         %{"graphicsAcceleration" => "fast"},
         %{"videoDecoding" => "H.264"},

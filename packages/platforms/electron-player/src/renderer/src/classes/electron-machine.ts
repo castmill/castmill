@@ -3,6 +3,7 @@ import {
   DeviceInfo,
   SettingKey,
   TelemetryData,
+  HardwareCapabilities,
 } from '@castmill/device';
 
 export class ElectronMachine implements Machine {
@@ -141,5 +142,9 @@ export class ElectronMachine implements Machine {
 
   async getTelemetry(): Promise<TelemetryData> {
     return window.api.getTelemetry();
+  }
+
+  async getHardwareCapabilities(): Promise<HardwareCapabilities> {
+    return window.api.getHardwareCapabilities();
   }
 }

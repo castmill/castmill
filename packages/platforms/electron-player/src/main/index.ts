@@ -249,6 +249,10 @@ file: app.whenReady().then(() => {
     return api.getTelemetry();
   });
 
+  ipcMain.handle(Action.GET_HARDWARE_CAPABILITIES, () => {
+    return api.getHardwareCapabilities();
+  });
+
   createWindow();
 
   app.on('activate', function () {

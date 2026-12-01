@@ -39,7 +39,12 @@ defmodule CastmillWeb.DeviceController do
     update
     updateFirmware
     orientation
+    gpu
+    css_hardware
   )
+  # Hardware capabilities that count something, e.g. display outputs.
+  @device_capability_count_keys ~w(display_outputs max_videos)
+  @max_device_capability_count 64
   # Automation capabilities are lists of supported source/action types.
   @device_capability_list_keys ~w(automation_sources automation_actions)
   @max_device_capability_list_length 32
@@ -212,7 +217,9 @@ defmodule CastmillWeb.DeviceController do
   defp valid_device_capabilities?(capabilities) when is_map(capabilities) do
     Enum.all?(capabilities, fn {key, value} ->
       (key in @device_capability_keys and is_boolean(value)) or
-        (key in @device_capability_list_keys and valid_capability_list?(value))
+        (key in @device_capability_list_keys and valid_capability_list?(value)) or
+        (key in @device_capability_count_keys and is_integer(value) and value >= 0 and
+           value <= @max_device_capability_count)
     end)
   end
 

@@ -21,4 +21,5 @@ export enum Action {
 
   // Telemetry
   GET_TELEMETRY = 'GET_TELEMETRY',
+  GET_HARDWARE_CAPABILITIES = 'GET_HARDWARE_CAPABILITIES',
 }
