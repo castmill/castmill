@@ -641,7 +641,8 @@ export const PlaylistView: Component<{
     item: JsonPlaylistItem,
     transition: ItemTransitionValue | null
   ) => {
-    const previous = item.transition;
+    // Saves are queued, so roll back to the value when this one starts.
+    const previous = items().find((i) => i.id === item.id)?.transition;
     const setItemTransition = (value: typeof previous) =>
       updatePlaylistItems(
         items().map((i) => (i.id === item.id ? { ...i, transition: value } : i))

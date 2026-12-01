@@ -973,6 +973,25 @@ describe('PlaylistView Component', () => {
         'playlists.transition.updateError'
       );
     });
+
+    it('rolls queued failed saves back to the persisted value', async () => {
+      vi.mocked(PlaylistsService.updateItemInPlaylist)
+        .mockRejectedValueOnce(new Error('Network error'))
+        .mockRejectedValueOnce(new Error('Network error'));
+      const itemsProps = await renderView();
+      const cube = { type: 'cube', duration: 'medium' } as const;
+
+      expect(await itemsProps.onChangeTransition(items[0], cube)).toBe(false);
+      // A queued change still holds the item from before the first rollback.
+      const clicked = { ...items[0], transition: cube };
+      expect(
+        await itemsProps.onChangeTransition(clicked, {
+          ...cube,
+          duration: 'long',
+        })
+      ).toBe(false);
+      expect(playlistItemsProps.current.items[0].transition).toBeNull();
+    });
   });
 
   describe('Video item durations', () => {
