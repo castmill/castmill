@@ -2,7 +2,13 @@ import { expect } from 'chai';
 import { afterEach, beforeEach, describe, it } from 'mocha';
 // @ts-ignore jsdom is hoisted from other workspaces without type declarations.
 import { JSDOM } from 'jsdom';
-import { createIdleEffect, Layer, Renderer } from '../dist/index.js';
+import {
+  createIdleEffect,
+  Layer,
+  Player,
+  Playlist,
+  Renderer,
+} from '../dist/index.js';
 
 describe('Idle effect', () => {
   const globals = globalThis as any;
@@ -93,6 +99,44 @@ describe('Idle effect', () => {
     expect(effect.el.parentNode).to.equal(null);
   });
 
+  it('pauses lights and the mark without hiding them', () => {
+    const doc = dom.window.document;
+    const effect = createIdleEffect(doc, { logoUrl: 'logo.png' });
+    effect.setPaused(true);
+    expect(effect.el.classList.contains('castmill-idle-paused')).to.equal(true);
+    expect(effect.el.classList.contains('castmill-idle-hidden')).to.equal(
+      false
+    );
+    const css = doc.getElementById('castmill-idle-effect-style').textContent;
+    expect(css).to.contain('.castmill-idle-paused .castmill-idle-light');
+    expect(css).to.contain('.castmill-idle-paused .castmill-idle-mark');
+    expect(css).to.contain(
+      '-webkit-animation-play-state:paused;animation-play-state:paused'
+    );
+    effect.setPaused(false);
+    expect(effect.el.classList.contains('castmill-idle-paused')).to.equal(
+      false
+    );
+  });
+
+  it('does not resume still or hidden effects when unpaused', () => {
+    const doc = dom.window.document;
+    for (const still of [true, false]) {
+      const effect = createIdleEffect(doc, { still, label: 'Nothing here' });
+      doc.body.appendChild(effect.el);
+      effect.setVisible(still);
+      effect.setPaused(true);
+      effect.setPaused(false);
+      for (const selector of ['.castmill-idle-light', '.castmill-idle-mark']) {
+        expect(
+          dom.window.getComputedStyle(effect.el.querySelector(selector))
+            .animationPlayState
+        ).to.equal('paused');
+      }
+      effect.destroy();
+    }
+  });
+
   describe('in a layout zone without a playlist', () => {
     const layoutItem = () => ({
       name: 'layout',
@@ -137,12 +181,16 @@ describe('Idle effect', () => {
         ready = true;
       });
       const effect = root.querySelector('[data-castmill-idle]') as HTMLElement;
+      const queue = new Playlist('device', resources);
+      queue.add(layer);
+      const player = new Player(queue, renderer);
       const cleanUp = () => {
+        player.stop();
         subscription.unsubscribe();
         renderer.clear();
         layer.unload();
       };
-      return { effect, ready, root, cleanUp };
+      return { effect, ready, root, player, cleanUp };
     };
 
     it('shows the effect without text on screens', () => {
@@ -170,13 +218,37 @@ describe('Idle effect', () => {
     });
 
     it('shows a still frame in thumbnails', () => {
-      const { effect, cleanUp } = render('thumbnail');
+      const { effect, player, cleanUp } = render('thumbnail');
       try {
+        expect(effect.classList.contains('castmill-idle-still')).to.equal(true);
+        player.play({ loop: true });
+        expect(effect.classList.contains('castmill-idle-still')).to.equal(true);
+        player.stop();
         expect(effect.classList.contains('castmill-idle-still')).to.equal(true);
       } finally {
         cleanUp();
       }
     });
+
+    for (const target of ['poster', 'preview'] as const) {
+      it(`pauses and resumes ${target} effects with playback`, () => {
+        const { effect, player, cleanUp } = render(target);
+        const paused = () => effect.classList.contains('castmill-idle-paused');
+        try {
+          expect(paused()).to.equal(true);
+          player.play({ loop: true });
+          expect(paused()).to.equal(false);
+          player.stop();
+          expect(paused()).to.equal(true);
+          player.play({ loop: true });
+          expect(paused()).to.equal(false);
+          player.stop();
+          expect(paused()).to.equal(true);
+        } finally {
+          cleanUp();
+        }
+      });
+    }
 
     it('removes the effect when the layout is cleared', () => {
       const { root, cleanUp } = render('poster');

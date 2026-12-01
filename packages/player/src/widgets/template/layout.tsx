@@ -344,13 +344,29 @@ export const Layout: Component<LayoutProps> = (props) => {
 const LayoutContainerPlaceholder: Component<{
   style: JSX.CSSProperties;
   globals: PlayerGlobals;
+  timeline: Timeline;
 }> = (props) => {
   const effect = createIdleEffect(document, {
     label:
       props.globals.target === 'poster' ? undefined : 'No playlist selected',
     still: props.globals.target === 'thumbnail',
   });
-  onCleanup(() => effect.destroy());
+  const timelineItem: TimelineItem = {
+    start: 0,
+    repeat: true,
+    child: {
+      play: () => effect.setPaused(false),
+      pause: () => effect.setPaused(true),
+      seek: () => {},
+      duration: () => 0,
+    },
+  };
+  effect.setPaused(!props.timeline.isRunning());
+  props.timeline.add(timelineItem);
+  onCleanup(() => {
+    props.timeline.remove(timelineItem);
+    effect.destroy();
+  });
   return (
     <div data-empty-zone="" style={{ ...props.style, overflow: 'hidden' }}>
       {effect.el}
@@ -375,7 +391,11 @@ const LayoutContainer: Component<{
   ) {
     onMount(() => props.onReady());
     return (
-      <LayoutContainerPlaceholder style={props.style} globals={props.globals} />
+      <LayoutContainerPlaceholder
+        style={props.style}
+        globals={props.globals}
+        timeline={props.timeline}
+      />
     );
   }
 

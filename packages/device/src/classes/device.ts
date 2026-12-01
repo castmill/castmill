@@ -723,6 +723,7 @@ export class Device extends EventEmitter {
       playerGlobals: () => this.getPlayerGlobals(),
       clearPlayback: () => this.clearPlayback(),
       enqueueProgramming: (json) => this.enqueueProgramming(json),
+      onContentQueued: () => this.updateIdleEffect(),
       rewindProgramming: (pendingPlaylists) => {
         if (!this.channels.length) return;
         this.channelIndex =

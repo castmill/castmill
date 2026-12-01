@@ -22,6 +22,8 @@ export interface IdleEffect {
   el: HTMLElement;
   /** Shows or hides the effect. Hidden effects do not animate. */
   setVisible(visible: boolean): void;
+  /** Pauses motion without hiding the effect. Still effects never animate. */
+  setPaused(paused: boolean): void;
   destroy(): void;
 }
 
@@ -93,7 +95,8 @@ const CSS =
   '-webkit-animation-timing-function:ease-in-out;animation-timing-function:ease-in-out;' +
   '-webkit-animation-iteration-count:infinite;animation-iteration-count:infinite}' +
   '.castmill-idle-still .castmill-idle-light,.castmill-idle-hidden .castmill-idle-light,' +
-  '.castmill-idle-still .castmill-idle-mark,.castmill-idle-hidden .castmill-idle-mark' +
+  '.castmill-idle-paused .castmill-idle-light,.castmill-idle-still .castmill-idle-mark,' +
+  '.castmill-idle-hidden .castmill-idle-mark,.castmill-idle-paused .castmill-idle-mark' +
   '{-webkit-animation-play-state:paused;animation-play-state:paused}' +
   '.castmill-idle-hidden{display:none}' +
   '.castmill-idle-vignette{position:absolute;left:0;top:0;width:100%;height:100%;' +
@@ -179,6 +182,9 @@ export function createIdleEffect(
     el,
     setVisible(visible: boolean) {
       el.classList.toggle('castmill-idle-hidden', !visible);
+    },
+    setPaused(paused: boolean) {
+      el.classList.toggle('castmill-idle-paused', paused);
     },
     destroy() {
       if (el.parentNode) el.parentNode.removeChild(el);
