@@ -4,6 +4,7 @@ import static org.mockito.Mockito.*;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
 import android.hardware.display.DisplayManager;
@@ -148,5 +149,21 @@ public class CastmillPluginTest {
         ArgumentCaptor<JSObject> result = ArgumentCaptor.forClass(JSObject.class);
         verify(mockCall).resolve(result.capture());
         assertFalse(result.getValue().has("display_outputs"));
+    }
+
+    @Test
+    public void testIsSoftwareCodecName_RecognizesVendorSoftwareDecoders() {
+        assertTrue(CastmillPlugin.isSoftwareCodecName("OMX.google.h264.decoder"));
+        assertTrue(CastmillPlugin.isSoftwareCodecName("c2.android.avc.decoder"));
+        assertTrue(CastmillPlugin.isSoftwareCodecName("OMX.SEC.avc.sw.dec"));
+        assertTrue(CastmillPlugin.isSoftwareCodecName("OMX.ffmpeg.h264.decoder"));
+        assertTrue(CastmillPlugin.isSoftwareCodecName("OMX.qcom.video.decoder.hevcswvdec"));
+        assertTrue(CastmillPlugin.isSoftwareCodecName("AVCDecoder"));
+
+        assertFalse(CastmillPlugin.isSoftwareCodecName("OMX.qcom.video.decoder.avc"));
+        assertFalse(CastmillPlugin.isSoftwareCodecName("OMX.Exynos.avc.dec"));
+        assertFalse(CastmillPlugin.isSoftwareCodecName("OMX.SEC.avc.dec"));
+        assertFalse(CastmillPlugin.isSoftwareCodecName("c2.qti.avc.decoder"));
+        assertFalse(CastmillPlugin.isSoftwareCodecName("arc.c2.avc.decoder"));
     }
 }

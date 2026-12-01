@@ -3,8 +3,10 @@ import type { DeviceInfo, HardwareCapabilities } from '../interfaces/machine';
 /** Upper bound for the counted capabilities, to reject nonsense values. */
 const MAX_COUNT = 64;
 
-// WebGL renderers that draw on the CPU.
-const SOFTWARE_RENDERER = /swiftshader|llvmpipe|softpipe|software/i;
+// WebGL renderers that draw on the CPU, including Windows' WARP
+// ("Microsoft Basic Render Driver").
+const SOFTWARE_RENDERER =
+  /swiftshader|llvmpipe|softpipe|software|basic render driver/i;
 
 /**
  * Whether WebGL draws on a GPU: true or false when the renderer says so,
@@ -35,21 +37,21 @@ export function detectWebglGpu(doc: Document = document): boolean | undefined {
 /**
  * What the device can tell without help from the platform. A player drives
  * at least one display; the GPU comes from the platform's graphics
- * acceleration report or WebGL; Chromium composites CSS on the GPU exactly
- * when it renders on one. Simultaneous videos are left to the platform.
+ * acceleration report or WebGL. CSS compositing follows the platform's
+ * report only: hardware WebGL can coexist with software compositing, so
+ * WebGL alone leaves it unknown. Simultaneous videos are left to the platform.
  */
 export function detectHardwareCapabilities(
   info?: Partial<DeviceInfo>,
   doc: Document = document
 ): HardwareCapabilities {
-  const gpu =
-    info?.graphicsAcceleration !== undefined
-      ? info.graphicsAcceleration === 'hardware'
-      : detectWebglGpu(doc);
+  if (info?.graphicsAcceleration !== undefined) {
+    const gpu = info.graphicsAcceleration === 'hardware';
+    return { display_outputs: 1, gpu, css_hardware: gpu };
+  }
   return pickHardwareCapabilities({
     display_outputs: 1,
-    gpu,
-    css_hardware: gpu,
+    gpu: detectWebglGpu(doc),
   });
 }
 

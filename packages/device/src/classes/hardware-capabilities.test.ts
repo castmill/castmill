@@ -44,6 +44,13 @@ describe('hardware capabilities', () => {
     expect(detectWebglGpu(documentWithRenderer('llvmpipe (LLVM 15)').doc)).toBe(
       false
     );
+    expect(
+      detectWebglGpu(
+        documentWithRenderer(
+          'ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0, D3D11)'
+        ).doc
+      )
+    ).toBe(false);
   });
 
   it('leaves the GPU unknown without WebGL or a renderer name', () => {
@@ -56,10 +63,10 @@ describe('hardware capabilities', () => {
     expect(
       detectHardwareCapabilities({ graphicsAcceleration: 'software' }, doc)
     ).toEqual({ display_outputs: 1, gpu: false, css_hardware: false });
+    // WebGL says nothing about CSS compositing.
     expect(detectHardwareCapabilities({}, doc)).toEqual({
       display_outputs: 1,
       gpu: true,
-      css_hardware: true,
     });
   });
 

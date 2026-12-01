@@ -143,19 +143,32 @@ export const getMachineGUID = async () => {
   return shasum.digest('hex');
 };
 
+// Electron's GPU feature status is only complete after the first
+// `gpu-info-update`, which can come after `app.whenReady()`.
+let gpuInfoReady = false;
+app.once('gpu-info-update', () => {
+  gpuInfoReady = true;
+});
+
 /*
  * What the hardware can do: every connected display is an output the app
  * can drive, and Chromium composites (including CSS) on the GPU when GPU
- * compositing is enabled.
+ * compositing is enabled. The GPU flags are left out (unknown) until the GPU
+ * status is known, so the renderer's own detection is used meanwhile.
  */
 export const getHardwareCapabilities = (): HardwareCapabilities => {
-  const compositing = app.getGPUFeatureStatus().gpu_compositing ?? '';
-  const gpu = compositing.startsWith('enabled');
-  return {
+  const capabilities: HardwareCapabilities = {
     display_outputs: screen.getAllDisplays().length,
-    gpu,
-    css_hardware: gpu,
   };
+  const compositing = gpuInfoReady
+    ? app.getGPUFeatureStatus().gpu_compositing
+    : undefined;
+  if (compositing) {
+    const gpu = compositing.startsWith('enabled');
+    capabilities.gpu = gpu;
+    capabilities.css_hardware = gpu;
+  }
+  return capabilities;
 };
 
 /*

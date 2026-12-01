@@ -101,8 +101,25 @@ public class CastmillPlugin extends Plugin {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             return !info.isHardwareAccelerated();
         }
-        String name = info.getName().toLowerCase();
-        return name.startsWith("omx.google.") || name.startsWith("c2.android.");
+        return isSoftwareCodecName(info.getName());
+    }
+
+    /**
+     * Whether a codec name belongs to a software codec, for Android versions
+     * that do not say so themselves. Vendor software decoders use names such
+     * as OMX.SEC.avc.sw.dec or OMX.ffmpeg.*, and codecs outside the OMX and
+     * Codec2 namespaces are software (except ARC codecs on Chrome OS).
+     */
+    public static boolean isSoftwareCodecName(String codecName) {
+        String name = codecName.toLowerCase(java.util.Locale.ROOT);
+        if (name.startsWith("arc.")) return false;
+        return name.startsWith("omx.google.")
+            || name.startsWith("omx.ffmpeg.")
+            || (name.startsWith("omx.sec.") && name.contains(".sw."))
+            || name.equals("omx.qcom.video.decoder.hevcswvdec")
+            || name.startsWith("c2.android.")
+            || name.startsWith("c2.google.")
+            || (!name.startsWith("omx.") && !name.startsWith("c2."));
     }
 
     @PluginMethod()
