@@ -19,7 +19,11 @@ defmodule CastmillWeb.ResourceController.DevicesTest do
     {:ok, _result} = Teams.add_user_to_team(team.id, user.id, :member)
 
     access_token =
-      access_token_fixture(%{secret: "testuser:testpass", user_id: user.id, is_root: true})
+      access_token_fixture(%{
+        secret: "testuser:testpass:#{System.unique_integer([:positive])}",
+        user_id: user.id,
+        is_root: true
+      })
 
     conn =
       conn

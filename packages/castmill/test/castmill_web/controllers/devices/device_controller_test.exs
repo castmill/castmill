@@ -31,7 +31,7 @@ defmodule CastmillWeb.DeviceControllerTest do
     # Create an access token for the user
     access_token =
       access_token_fixture(%{
-        secret: "testuser:testpass",
+        secret: "testuser:testpass:#{System.unique_integer([:positive])}",
         user_id: user.id,
         is_root: false
       })
@@ -588,7 +588,7 @@ defmodule CastmillWeb.DeviceControllerTest do
       # Create access token for publisher
       publisher_token =
         access_token_fixture(%{
-          secret: "publisher:testpass",
+          secret: "publisher:testpass:#{System.unique_integer([:positive])}",
           user_id: publisher_user.id,
           is_root: false
         })

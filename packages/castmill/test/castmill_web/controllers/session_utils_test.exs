@@ -19,7 +19,11 @@ defmodule CastmillWeb.SessionUtilsTest do
     user = user_fixture(%{organization_id: organization.id})
 
     access_token =
-      access_token_fixture(%{secret: "testuser:testpass", user_id: user.id, is_root: true})
+      access_token_fixture(%{
+        secret: "testuser:testpass:#{System.unique_integer([:positive])}",
+        user_id: user.id,
+        is_root: true
+      })
 
     # Mock the function call
     Mox.stub(Castmill.AccountsMock, :generate_user_session_token, fn _user_id ->

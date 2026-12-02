@@ -17,7 +17,11 @@ defmodule CastmillWeb.OrganizationUsageControllerTest do
 
     # Create access token for authentication
     access_token =
-      access_token_fixture(%{secret: "testuser:testpass", user_id: user.id, is_root: true})
+      access_token_fixture(%{
+        secret: "testuser:testpass:#{System.unique_integer([:positive])}",
+        user_id: user.id,
+        is_root: true
+      })
 
     # Set up a plan with quotas for the organization
     plan =
