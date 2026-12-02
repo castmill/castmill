@@ -296,6 +296,9 @@ describe('Idle effect', () => {
 
     const still = createIdleEffect(doc, { still: true });
     expect(still.el.classList.contains('castmill-idle-still')).to.equal(true);
+    expect(still.el.classList.contains('castmill-idle-entering')).to.equal(
+      false
+    );
     const drawn = canvas.fills();
     still.setPaused(false);
     canvas.advance(40);

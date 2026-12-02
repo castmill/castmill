@@ -195,7 +195,7 @@ export function createIdleEffect(
 
   const el = doc.createElement('div');
   el.className = opts.still
-    ? 'castmill-idle castmill-idle-still castmill-idle-entering'
+    ? 'castmill-idle castmill-idle-still'
     : 'castmill-idle castmill-idle-entering';
   el.setAttribute('data-castmill-idle', '');
   if (!opts.label) el.setAttribute('aria-hidden', 'true');
