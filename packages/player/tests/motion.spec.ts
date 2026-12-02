@@ -2,11 +2,11 @@ import { expect } from 'chai';
 import { describe, it } from 'mocha';
 // @ts-ignore jsdom is hoisted from other workspaces without type declarations.
 import { JSDOM } from 'jsdom';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, NEVER, Observable, Subject } from 'rxjs';
 import { useFakeTimers } from 'sinon';
 import { gsap } from 'gsap';
 
-import { TemplateWidget } from '../dist/index.js';
+import { Layer, TemplateWidget } from '../dist/index.js';
 import {
   applyMotion,
   motionAnimation,
@@ -349,6 +349,37 @@ describe('Motion', () => {
         const target = dom.window.document.createElement('div');
         applyMotion(timeline, target, undefined, 10000)();
         expect(timeline.items).to.have.length(0);
+      }));
+
+    it('stops the widget on cancellation, but not when its slot ends', () =>
+      withDom(() => {
+        let playbackTornDown = false;
+        let stopped = false;
+        let stoppedAfterTeardown = false;
+        const widget = {
+          play: () =>
+            new Observable<string>(() => () => {
+              playbackTornDown = true;
+            }),
+          stop: () => {
+            stopped = true;
+            stoppedAfterTeardown = playbackTornDown;
+          },
+        };
+        const layer = new Layer('test', { widget: widget as any });
+        const timer$ = new Subject<number>();
+        const completed = layer.play(timer$).subscribe();
+
+        timer$.next(0);
+        timer$.complete();
+        expect(completed.closed).to.equal(true);
+        expect(stopped).to.equal(false);
+
+        playbackTornDown = false;
+        const cancelled = layer.play(NEVER).subscribe();
+        cancelled.unsubscribe();
+        expect(stopped).to.equal(true);
+        expect(stoppedAfterTeardown).to.equal(true);
       }));
   });
 
