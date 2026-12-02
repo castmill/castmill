@@ -18,7 +18,11 @@ defmodule CastmillWeb.TagControllerTest do
     user = user_fixture(%{organization_id: organization.id})
 
     access_token =
-      access_token_fixture(%{secret: "testuser:testpass", user_id: user.id, is_root: true})
+      access_token_fixture(%{
+        secret: "testuser:testpass:#{System.unique_integer([:positive])}",
+        user_id: user.id,
+        is_root: true
+      })
 
     conn =
       conn

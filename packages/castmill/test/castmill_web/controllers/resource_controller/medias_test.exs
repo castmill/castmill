@@ -21,9 +21,13 @@ defmodule CastmillWeb.ResourceController.MediasTest do
     # {:ok, _result} = Teams.add_resource_to_team(team.id, media.id, :media, [:read])
 
     # TODO: change this to a non-root user
-    # access_token = access_token_fixture(%{secret: "testuser:testpass", user_id: user.id})
+    # access_token = access_token_fixture(%{secret: "testuser:testpass:#{System.unique_integer([:positive])}", user_id: user.id})
     access_token =
-      access_token_fixture(%{secret: "testuser:testpass", user_id: user.id, is_root: true})
+      access_token_fixture(%{
+        secret: "testuser:testpass:#{System.unique_integer([:positive])}",
+        user_id: user.id,
+        is_root: true
+      })
 
     conn =
       conn
