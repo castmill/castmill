@@ -173,6 +173,94 @@ describe('Idle effect', () => {
     expect(effect.el.parentNode).to.equal(null);
   });
 
+  it('lets an early hide interrupt the entrance fade', () => {
+    const canvas = fakeCanvas();
+    const doc = dom.window.document;
+    const effect = createIdleEffect(doc);
+    doc.body.appendChild(effect.el);
+
+    effect.setVisible(false);
+    expect(effect.el.classList.contains('castmill-idle-entering')).to.equal(
+      true
+    );
+    expect(effect.el.classList.contains('castmill-idle-hidden')).to.equal(true);
+    canvas.advance(40);
+    expect(effect.el.classList.contains('castmill-idle-entering')).to.equal(
+      false
+    );
+
+    const css = doc.getElementById('castmill-idle-effect-style').textContent;
+    expect(css).to.contain('.castmill-idle-entering{opacity:0}');
+    expect(css).to.contain(`transition:opacity ${IDLE_FADE_MS}ms ease-in-out`);
+    expect(css).to.not.contain('castmill-idle-in');
+    effect.destroy();
+  });
+
+  it('updates drawing when reduced-motion preference changes and unsubscribes', () => {
+    const canvas = fakeCanvas();
+    let matches = false;
+    let listener: (() => void) | undefined;
+    let removed = false;
+    dom.window.matchMedia = () =>
+      ({
+        get matches() {
+          return matches;
+        },
+        addEventListener: (_type: string, callback: () => void) => {
+          listener = callback;
+        },
+        removeEventListener: (_type: string, callback: () => void) => {
+          removed = callback === listener;
+        },
+      }) as any;
+    const effect = createIdleEffect(dom.window.document);
+    const initial = canvas.fills();
+
+    canvas.advance(40);
+    expect(canvas.fills()).to.be.above(initial);
+
+    matches = true;
+    listener?.();
+    const reduced = canvas.fills();
+    canvas.advance(40);
+    expect(canvas.fills()).to.equal(reduced);
+
+    matches = false;
+    listener?.();
+    canvas.advance(40);
+    expect(canvas.fills()).to.be.above(reduced);
+
+    effect.destroy();
+    expect(removed).to.equal(true);
+  });
+
+  it('supports legacy reduced-motion media-query listeners', () => {
+    const canvas = fakeCanvas();
+    let matches = false;
+    let listener: (() => void) | undefined;
+    let removed = false;
+    dom.window.matchMedia = () =>
+      ({
+        get matches() {
+          return matches;
+        },
+        addListener: (callback: () => void) => {
+          listener = callback;
+        },
+        removeListener: (callback: () => void) => {
+          removed = callback === listener;
+        },
+      }) as any;
+    const effect = createIdleEffect(dom.window.document);
+    matches = true;
+    listener?.();
+    const reduced = canvas.fills();
+    canvas.advance(40);
+    expect(canvas.fills()).to.equal(reduced);
+    effect.destroy();
+    expect(removed).to.equal(true);
+  });
+
   it('draws nothing while paused, and once when still', () => {
     const canvas = fakeCanvas();
     const doc = dom.window.document;

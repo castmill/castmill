@@ -102,14 +102,12 @@ const CSS =
   `overflow:hidden;background:${BACKGROUND};pointer-events:none;opacity:1;` +
   `-webkit-transition:opacity ${IDLE_FADE_MS}ms ease-in-out,visibility 0s linear 0s;` +
   `transition:opacity ${IDLE_FADE_MS}ms ease-in-out,visibility 0s linear 0s;` +
-  `-webkit-animation:castmill-idle-in ${IDLE_FADE_MS}ms ease-in-out;` +
-  `animation:castmill-idle-in ${IDLE_FADE_MS}ms ease-in-out}` +
+  '}' +
+  '.castmill-idle-entering{opacity:0}' +
   '.castmill-idle-still{-webkit-animation:none;animation:none}' +
   '.castmill-idle-hidden{opacity:0;visibility:hidden;' +
   `-webkit-transition:opacity ${IDLE_FADE_MS}ms ease-in-out,visibility 0s linear ${IDLE_FADE_MS}ms;` +
   `transition:opacity ${IDLE_FADE_MS}ms ease-in-out,visibility 0s linear ${IDLE_FADE_MS}ms}` +
-  '@-webkit-keyframes castmill-idle-in{0%{opacity:0}100%{opacity:1}}' +
-  '@keyframes castmill-idle-in{0%{opacity:0}100%{opacity:1}}' +
   '.castmill-idle-canvas{position:absolute;left:0;top:0;width:100%;height:100%}' +
   '.castmill-idle-mark{position:absolute;left:0;top:0;width:100%;height:100%;' +
   'display:-webkit-box;display:-webkit-flex;display:flex;' +
@@ -197,8 +195,8 @@ export function createIdleEffect(
 
   const el = doc.createElement('div');
   el.className = opts.still
-    ? 'castmill-idle castmill-idle-still'
-    : 'castmill-idle';
+    ? 'castmill-idle castmill-idle-still castmill-idle-entering'
+    : 'castmill-idle castmill-idle-entering';
   el.setAttribute('data-castmill-idle', '');
   if (!opts.label) el.setAttribute('aria-hidden', 'true');
 
@@ -233,14 +231,17 @@ export function createIdleEffect(
     el.appendChild(mark);
   }
 
-  const reducedMotion = (() => {
+  let motionQuery: MediaQueryList | undefined;
+  let reducedMotion = (() => {
     try {
-      return !!win?.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      motionQuery = win?.matchMedia?.('(prefers-reduced-motion: reduce)');
+      return !!motionQuery?.matches;
     } catch {
       return false;
     }
   })();
-  const still = !!opts.still || reducedMotion;
+  const forceStill = !!opts.still;
+  let still = forceStill || reducedMotion;
 
   let visible = true;
   let paused = false;
@@ -251,6 +252,8 @@ export function createIdleEffect(
   let lastResize = -Infinity;
   let frameRequest: number | undefined;
   let fadeTimer: ReturnType<typeof setTimeout> | undefined;
+  let entranceFrame: number | undefined;
+  let entranceTimer: ReturnType<typeof setTimeout> | undefined;
 
   const now = () =>
     win?.performance?.now ? win.performance.now() : Date.now();
@@ -325,6 +328,28 @@ export function createIdleEffect(
     }
   };
 
+  const finishEntrance = () => {
+    entranceFrame = undefined;
+    entranceTimer = undefined;
+    if (!destroyed) el.classList.remove('castmill-idle-entering');
+  };
+  if (win?.requestAnimationFrame) {
+    entranceFrame = win.requestAnimationFrame(finishEntrance);
+  } else {
+    entranceTimer = setTimeout(finishEntrance, 0);
+  }
+
+  const onReducedMotionChange = () => {
+    reducedMotion = !!motionQuery?.matches;
+    still = forceStill || reducedMotion;
+    update();
+  };
+  if (motionQuery?.addEventListener) {
+    motionQuery.addEventListener('change', onReducedMotionChange);
+  } else {
+    motionQuery?.addListener?.(onReducedMotionChange);
+  }
+
   draw(now());
   update();
 
@@ -354,7 +379,18 @@ export function createIdleEffect(
       destroyed = true;
       clearTimeout(fadeTimer);
       fadeTimer = undefined;
+      if (entranceFrame !== undefined) {
+        win?.cancelAnimationFrame?.(entranceFrame);
+        entranceFrame = undefined;
+      }
+      clearTimeout(entranceTimer);
+      entranceTimer = undefined;
       cancel();
+      if (motionQuery?.removeEventListener) {
+        motionQuery.removeEventListener('change', onReducedMotionChange);
+      } else {
+        motionQuery?.removeListener?.(onReducedMotionChange);
+      }
       if (el.parentNode) el.parentNode.removeChild(el);
     },
   };
