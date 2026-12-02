@@ -2,9 +2,12 @@ import { expect } from 'chai';
 import { afterEach, beforeEach, describe, it } from 'mocha';
 // @ts-ignore jsdom is hoisted from other workspaces without type declarations.
 import { JSDOM } from 'jsdom';
+import { useFakeTimers } from 'sinon';
 import {
   createIdleEffect,
+  IDLE_FADE_MS,
   Layer,
+  lightFrame,
   Player,
   Playlist,
   Renderer,
@@ -25,6 +28,8 @@ describe('Idle effect', () => {
       globals[key] = key === 'window' ? dom.window : dom.window[key];
     });
     globals.document = dom.window.document;
+    // jsdom has no canvas: the effect then keeps its plain background.
+    dom.window.HTMLCanvasElement.prototype.getContext = () => null;
   });
 
   afterEach(() => {
@@ -33,43 +38,90 @@ describe('Idle effect', () => {
     });
   });
 
-  it('draws moving lights with legacy-compatible CSS', () => {
+  // A 2D context that records the drawn frames, and manual animation frames.
+  const fakeCanvas = () => {
+    let fills = 0;
+    let nextId = 0;
+    const frames = new Map<number, () => void>();
+    const ctx = {
+      setTransform() {},
+      fillRect() {
+        fills++;
+      },
+      createRadialGradient: () => ({ addColorStop() {} }),
+      fillStyle: '',
+    };
+    dom.window.HTMLCanvasElement.prototype.getContext = () => ctx;
+    dom.window.requestAnimationFrame = (callback: () => void) => {
+      frames.set(++nextId, callback);
+      return nextId;
+    };
+    dom.window.cancelAnimationFrame = (id: number) => frames.delete(id);
+    let time = 0;
+    dom.window.performance.now = () => time;
+    return {
+      fills: () => fills,
+      // Runs the pending frames `ms` later.
+      advance(ms: number) {
+        time += ms;
+        const pending = [...frames.values()];
+        frames.clear();
+        pending.forEach((frame) => frame());
+      },
+    };
+  };
+
+  it('draws the lights on a small canvas with legacy-compatible CSS', () => {
+    const canvas = fakeCanvas();
     const doc = dom.window.document;
     const effect = createIdleEffect(doc);
     doc.body.appendChild(effect.el);
 
-    const lights = effect.el.querySelectorAll<HTMLElement>(
-      '.castmill-idle-light'
-    );
-    expect(lights).to.have.length(3);
-    lights.forEach((light: HTMLElement) => {
-      expect(light.style.background).to.contain('radial-gradient');
-      expect(light.style.animationName).to.match(/^castmill-idle-/);
-    });
-    expect(effect.el.querySelector('.castmill-idle-vignette')).to.not.equal(
+    expect(effect.el.querySelector('canvas.castmill-idle-canvas')).to.not.equal(
       null
     );
+    // The first frame is drawn at once: the background, three lights and
+    // the vignette.
+    expect(canvas.fills()).to.equal(5);
     expect(effect.el.querySelector('.castmill-idle-mark')).to.equal(null);
     expect(effect.el.getAttribute('aria-hidden')).to.equal('true');
 
+    canvas.advance(40);
+    expect(canvas.fills()).to.equal(10);
+    // About 30 frames a second: a frame soon after is skipped.
+    canvas.advance(10);
+    expect(canvas.fills()).to.equal(10);
+    effect.destroy();
+
     const css = doc.getElementById('castmill-idle-effect-style').textContent;
-    // Chrome 38 needs the prefixed animations; Grid and blend modes are
-    // unsupported there.
-    expect(css).to.contain('@-webkit-keyframes castmill-idle-a');
-    expect(css).to.contain('@keyframes castmill-idle-a');
+    // Chrome 38 needs prefixed animations; Grid, blend modes and filters
+    // are unsupported or too slow there.
+    expect(css).to.contain('@-webkit-keyframes castmill-idle-breathe');
+    expect(css).to.contain('-webkit-transition:opacity');
     expect(css).to.not.match(/display:\s*grid|mix-blend-mode|filter:/);
   });
 
+  it('works without canvas support', () => {
+    dom.window.HTMLCanvasElement.prototype.getContext = () => {
+      throw new Error('Not implemented');
+    };
+    const effect = createIdleEffect(dom.window.document);
+    expect(effect.el.querySelector('canvas')).to.not.equal(null);
+    effect.destroy();
+  });
+
   it('adds its style to a document only once', () => {
+    fakeCanvas();
     const doc = dom.window.document;
-    createIdleEffect(doc);
-    createIdleEffect(doc);
+    createIdleEffect(doc).destroy();
+    createIdleEffect(doc).destroy();
     expect(doc.querySelectorAll('#castmill-idle-effect-style')).to.have.length(
       1
     );
   });
 
   it('shows an optional logo and label', () => {
+    fakeCanvas();
     const effect = createIdleEffect(dom.window.document, {
       logoUrl: 'logo.png',
       label: 'Nothing here',
@@ -80,26 +132,49 @@ describe('Idle effect', () => {
       effect.el.querySelector('.castmill-idle-label')?.textContent
     ).to.equal('Nothing here');
     expect(effect.el.hasAttribute('aria-hidden')).to.equal(false);
+    effect.destroy();
   });
 
-  it('hides, pauses and removes itself', () => {
+  it('fades out, keeps moving meanwhile, then stops drawing', () => {
+    const canvas = fakeCanvas();
     const doc = dom.window.document;
-    const effect = createIdleEffect(doc, { still: true });
+    const effect = createIdleEffect(doc, { logoUrl: 'logo.png' });
     doc.body.appendChild(effect.el);
-    expect(effect.el.classList.contains('castmill-idle-still')).to.equal(true);
 
-    effect.setVisible(false);
-    expect(effect.el.classList.contains('castmill-idle-hidden')).to.equal(true);
-    effect.setVisible(true);
-    expect(effect.el.classList.contains('castmill-idle-hidden')).to.equal(
-      false
-    );
+    const clock = useFakeTimers();
+    try {
+      effect.setVisible(false);
+      expect(effect.el.classList.contains('castmill-idle-hidden')).to.equal(
+        true
+      );
+      const css = doc.getElementById('castmill-idle-effect-style').textContent;
+      expect(css).to.contain(`.castmill-idle-hidden{opacity:0`);
 
-    effect.destroy();
+      const before = canvas.fills();
+      canvas.advance(40);
+      expect(canvas.fills()).to.be.above(before);
+
+      clock.tick(IDLE_FADE_MS);
+      canvas.advance(40);
+      const faded = canvas.fills();
+      canvas.advance(40);
+      expect(canvas.fills()).to.equal(faded);
+
+      effect.setVisible(true);
+      expect(effect.el.classList.contains('castmill-idle-hidden')).to.equal(
+        false
+      );
+      canvas.advance(40);
+      expect(canvas.fills()).to.be.above(faded);
+    } finally {
+      effect.destroy();
+      clock.restore();
+    }
     expect(effect.el.parentNode).to.equal(null);
   });
 
-  it('pauses lights and the mark without hiding them', () => {
+  it('draws nothing while paused, and once when still', () => {
+    const canvas = fakeCanvas();
     const doc = dom.window.document;
     const effect = createIdleEffect(doc, { logoUrl: 'logo.png' });
     effect.setPaused(true);
@@ -107,34 +182,35 @@ describe('Idle effect', () => {
     expect(effect.el.classList.contains('castmill-idle-hidden')).to.equal(
       false
     );
+    const paused = canvas.fills();
+    canvas.advance(40);
+    expect(canvas.fills()).to.equal(paused);
     const css = doc.getElementById('castmill-idle-effect-style').textContent;
-    expect(css).to.contain('.castmill-idle-paused .castmill-idle-light');
-    expect(css).to.contain('.castmill-idle-paused .castmill-idle-mark');
-    expect(css).to.contain(
-      '-webkit-animation-play-state:paused;animation-play-state:paused'
-    );
+    expect(css).to.contain('.castmill-idle-paused .castmill-idle-logo');
     effect.setPaused(false);
-    expect(effect.el.classList.contains('castmill-idle-paused')).to.equal(
-      false
-    );
+    canvas.advance(40);
+    expect(canvas.fills()).to.be.above(paused);
+    effect.destroy();
+
+    const still = createIdleEffect(doc, { still: true });
+    expect(still.el.classList.contains('castmill-idle-still')).to.equal(true);
+    const drawn = canvas.fills();
+    still.setPaused(false);
+    canvas.advance(40);
+    expect(canvas.fills()).to.equal(drawn);
+    still.destroy();
   });
 
-  it('does not resume still or hidden effects when unpaused', () => {
-    const doc = dom.window.document;
-    for (const still of [true, false]) {
-      const effect = createIdleEffect(doc, { still, label: 'Nothing here' });
-      doc.body.appendChild(effect.el);
-      effect.setVisible(still);
-      effect.setPaused(true);
-      effect.setPaused(false);
-      for (const selector of ['.castmill-idle-light', '.castmill-idle-mark']) {
-        expect(
-          dom.window.getComputedStyle(effect.el.querySelector(selector))
-            .animationPlayState
-        ).to.equal('paused');
-      }
-      effect.destroy();
-    }
+  it('eases each light around its looping keyframes', () => {
+    const frames: Array<[number, number, number]> = [
+      [0, 0, 1],
+      [10, 0, 1],
+    ];
+    expect(lightFrame(frames, 10, 0)).to.deep.equal([0, 0, 1]);
+    expect(lightFrame(frames, 10, 2.5)[0]).to.be.closeTo(5, 1e-9);
+    expect(lightFrame(frames, 10, 5)).to.deep.equal([10, 0, 1]);
+    // It loops back to the first frame.
+    expect(lightFrame(frames, 10, 10)).to.deep.equal([0, 0, 1]);
   });
 
   describe('in a layout zone without a playlist', () => {

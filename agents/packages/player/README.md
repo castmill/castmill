@@ -277,14 +277,19 @@ are primed before displaying the playlist. After priming:
 signature "nothing to play" screen: three soft brand-coloured lights
 (blue, violet, cyan) drifting over dark navy. It is plain DOM plus one shared
 `<style>` per document, so both Solid templates and the device shell can use
-it. Lights only move with prefixed CSS transforms, without canvas, filters,
-blend modes or Grid, so it stays smooth on Chrome 38 players.
+it. The lights are drawn on a tiny canvas (about 1/16 of the screen, at most
+192px) that CSS scales up, redrawn at about 30 fps only while visible and
+playing; the GPU then composites one layer. Do not go back to large animated
+CSS gradient layers: they cost several full screens of blending per frame and
+dropped below a few fps without GPU compositing. Only the logo breathes (CSS
+opacity), and `setVisible` fades in and out (`IDLE_FADE_MS`) instead of
+cutting. No filters, blend modes or Grid, so it runs on Chrome 38 players.
 
 - Layout zones without a playlist render it. Previews add the English label
   "No playlist selected"; screens (`target: 'poster'`) show no text, and
   thumbnails show a still frame.
 - The device shows it, with the Castmill logo, at the bottom of its content
-  element while the content queue is empty. It hides immediately when content
+  element while the content queue is empty. It fades out when content
   is queued and shows again only after three empty one-second checks, to bridge
   the gap between playlists (`Device.startIdleEffect`).
 
