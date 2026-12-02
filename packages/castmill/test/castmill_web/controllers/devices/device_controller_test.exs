@@ -287,6 +287,11 @@ defmodule CastmillWeb.DeviceControllerTest do
       assert Map.has_key?(response, "data")
       assert is_list(response["data"])
       assert length(response["data"]) == 1
+
+      # The dashboard also gets what the channel plays and who uses it.
+      assert [%{"device_count" => 1, "scheduled" => false} = listed] = response["data"]
+      assert Map.has_key?(listed, "current_playlist_name")
+      assert Map.has_key?(listed, "default_playlist_name")
     end
   end
 

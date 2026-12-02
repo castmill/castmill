@@ -540,6 +540,33 @@ defmodule Castmill.Devices do
   end
 
   @doc """
+  The channels of a device for the dashboard: like `list_channels/1`, with
+  the playlist each one plays now and its default playlist (see
+  `Castmill.Resources.add_channel_playlist_names/2`), and how many devices
+  use each channel (`device_count`).
+  """
+  def list_channels_with_playback(device_id, now \\ DateTime.utc_now()) do
+    channels =
+      device_id
+      |> list_channels()
+      |> Enum.sort_by(& &1.id)
+      |> Castmill.Resources.add_channel_playlist_names(now)
+
+    channel_ids = Enum.map(channels, & &1.id)
+
+    device_counts =
+      from(dc in Castmill.Devices.DevicesChannels,
+        where: dc.channel_id in ^channel_ids,
+        group_by: dc.channel_id,
+        select: {dc.channel_id, count(dc.device_id)}
+      )
+      |> Repo.all()
+      |> Map.new()
+
+    Enum.map(channels, &Map.put(&1, :device_count, Map.get(device_counts, &1.id, 0)))
+  end
+
+  @doc """
   Removes a device and all its entries.
   Notifies the device via WebSocket if it's connected.
 

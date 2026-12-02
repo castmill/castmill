@@ -1649,6 +1649,23 @@
       "help": "Où se trouve cet écran. Les appareils qui ne peuvent pas se localiser eux-mêmes (comme Castmill OS) utilisent cet emplacement.",
       "search": "Emplacement",
       "clear": "Effacer l'emplacement"
+    },
+    "nowPlaying": {
+      "title": "En cours de lecture",
+      "description": "Ce qu'affiche cet écran. Modifiez-le ici sans ouvrir la chaîne.",
+      "nothing": "Rien à lire",
+      "none": "aucune",
+      "default": "Playlist par défaut de {{channel}}",
+      "scheduled": "Programmée maintenant · playlist par défaut : {{name}}",
+      "scheduledNote": "Une playlist programmée est en cours. La nouvelle playlist par défaut sera lue à sa fin.",
+      "change": "Playlist par défaut",
+      "choose": "Choisir une playlist",
+      "changed": "Lecture de « {{name}} »",
+      "changeError": "Impossible de changer la playlist : {{error}}",
+      "shared": "Cette chaîne est aussi diffusée sur d'autres écrans ({{count}}). Modifiez-la depuis la chaîne.",
+      "multiple": "Cet écran diffuse {{count}} chaînes à tour de rôle.",
+      "noChannels": "Aucune chaîne n'est encore attribuée. Ajoutez-en une dans l'onglet Chaînes.",
+      "openChannel": "Ouvrir la chaîne"
     }
   },
   "validation": {

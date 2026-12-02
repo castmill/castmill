@@ -106,7 +106,8 @@
   gap: 1em;
 }
 
-.device-overview > .device-health {
+.device-overview > .device-health,
+.device-overview > .device-now-playing {
   grid-column: 1 / -1;
 }
 

@@ -1665,6 +1665,23 @@
       "help": "Dónde está esta pantalla. Los dispositivos que no pueden ubicarse por sí mismos (como Castmill OS) usan esta ubicación.",
       "search": "Ubicación",
       "clear": "Borrar ubicación"
+    },
+    "nowPlaying": {
+      "title": "Reproduciendo ahora",
+      "description": "Lo que muestra esta pantalla. Cámbialo aquí sin abrir el canal.",
+      "nothing": "Nada que reproducir",
+      "none": "ninguna",
+      "default": "Lista de reproducción predeterminada de {{channel}}",
+      "scheduled": "Programada ahora · predeterminada: {{name}}",
+      "scheduledNote": "Ahora se reproduce una lista programada. La nueva lista predeterminada se reproducirá cuando termine.",
+      "change": "Lista de reproducción predeterminada",
+      "choose": "Elige una lista de reproducción",
+      "changed": "Reproduciendo \"{{name}}\"",
+      "changeError": "No se pudo cambiar la lista de reproducción: {{error}}",
+      "shared": "Este canal también se reproduce en otras pantallas ({{count}}). Cámbialo desde el canal.",
+      "multiple": "Esta pantalla reproduce {{count}} canales por turnos.",
+      "noChannels": "Aún no hay ningún canal asignado. Añade uno en la pestaña Canales.",
+      "openChannel": "Abrir canal"
     }
   },
   "validation": {
