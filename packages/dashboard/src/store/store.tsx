@@ -6,6 +6,7 @@ import { Socket } from 'phoenix';
 import { createStore } from 'solid-js/store';
 
 import { AddOn } from '../interfaces/addon.interface';
+import type { AddonRole } from '../utils/addon-access';
 import { Organization } from '../interfaces/organization';
 import { baseUrl, origin, domain } from '../env';
 import type {
@@ -50,6 +51,8 @@ interface CastmillStore {
     loading: boolean;
     role?: Role;
     matrix?: Record<ResourceType, Action[]>;
+    /** Roles that addons add, which members can be given. */
+    addonRoles?: AddonRole[];
   };
 
   // Network admin state

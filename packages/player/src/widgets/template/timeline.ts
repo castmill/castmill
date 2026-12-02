@@ -22,6 +22,10 @@ export interface TimelineItem {
   // This duration overrides the duration of the child.
   duration?: number;
 
+  // Decorative items (such as image motion) play along with the content but
+  // never count towards the timeline's duration.
+  decorative?: boolean;
+
   // The child timeline.
   child: TimelineBasic;
 }
@@ -37,6 +41,8 @@ export class Timeline implements TimelineBasic {
   intervalTimer: ReturnType<typeof setInterval> | undefined;
 
   private opts: { loop?: boolean; duration?: number };
+
+  private playbackDurationProvider?: () => number;
 
   // Any item has repeat enabled.
   private hasRepeat: boolean = false;
@@ -59,6 +65,18 @@ export class Timeline implements TimelineBasic {
     this.opts.duration = duration;
   }
 
+  setPlaybackDurationProvider(provider: () => number) {
+    this.playbackDurationProvider = provider;
+  }
+
+  /**
+   * The duration set explicitly (e.g. a widget's fixed display duration),
+   * or 0 when the duration comes from the items.
+   */
+  fixedDuration(): number {
+    return this.opts.duration || 0;
+  }
+
   play(offset: number = 0) {
     this.clearInterval();
 
@@ -72,7 +90,7 @@ export class Timeline implements TimelineBasic {
     const tick = () => {
       try {
         // Recalculate duration each tick since items may be added dynamically
-        const currentDuration = this.duration();
+        const currentDuration = this.cycleDuration();
 
         let time = Date.now() - basetime + offset;
         if (currentDuration > 0 && time >= currentDuration && !this.opts.loop) {
@@ -338,10 +356,29 @@ export class Timeline implements TimelineBasic {
       return this.opts.duration;
     }
 
+    return this.itemsEnd(false);
+  }
+
+  /**
+   * The length of one playthrough: the duration, or the end of the
+   * decorative items when there is no content to time it.
+   */
+  private cycleDuration() {
+    return (
+      this.playbackDurationProvider?.() ||
+      this.duration() ||
+      this.itemsEnd(true)
+    );
+  }
+
+  private itemsEnd(includeDecorative: boolean) {
     // Calculate duration from all items.
     // For repeat items, use their explicit duration if set (one loop cycle).
     // This gives us the total duration for one complete playthrough.
-    const itemsDuration = this.items.reduce((acc: number, item) => {
+    const end = (acc: number, item: TimelineItem) => {
+      if (item.decorative && !includeDecorative) {
+        return acc;
+      }
       // For repeat items, only count them if they have an explicit duration
       // (representing one loop cycle). Repeat items without duration play indefinitely.
       if (item.repeat) {
@@ -354,22 +391,12 @@ export class Timeline implements TimelineBasic {
         acc,
         item.start + (item.duration || this.childDuration(item))
       );
-    }, 0);
+    };
 
-    const playingDuration = [...this.playing].reduce((acc: number, item) => {
-      if (item.repeat) {
-        if (item.duration) {
-          return Math.max(acc, item.start + item.duration);
-        }
-        return acc;
-      }
-      return Math.max(
-        acc,
-        item.start + (item.duration || this.childDuration(item))
-      );
-    }, 0);
-
-    return Math.max(itemsDuration, playingDuration);
+    return Math.max(
+      this.items.reduce(end, 0),
+      [...this.playing].reduce(end, 0)
+    );
   }
 
   private clearInterval() {

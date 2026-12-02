@@ -2,10 +2,12 @@ import {
   Component,
   createEffect,
   createMemo,
+  createSignal,
   JSX,
   mergeProps,
   onCleanup,
   onMount,
+  Show,
 } from 'solid-js';
 import { TemplateConfig, resolveOption } from './binding';
 import { TemplateComponent, TemplateComponentType } from './template';
@@ -14,6 +16,12 @@ import { BaseComponentProps } from './interfaces/base-component-props';
 import { ResourceManager } from '@castmill/cache';
 import { PlayerGlobals } from '../../interfaces/player-globals.interface';
 import { getImageMediaWithTimeout, prepareImage } from './image-loading';
+import {
+  applyMotion,
+  MotionOptions,
+  resolveMotion,
+  sameMotion,
+} from './motion';
 
 export interface ImageComponentOptions {
   url?: string;
@@ -21,6 +29,8 @@ export interface ImageComponentOptions {
   duration?: number;
   autozoom?: boolean | 'true' | 'false';
   fallbackUrl?: string;
+  /** Slow zoom/pan during the display time. See motion.ts. */
+  motion?: MotionOptions;
 }
 
 const recaching = new Set<string>();
@@ -36,6 +46,8 @@ const recacheImage = (resourceManager: ResourceManager, url: string) => {
     .catch((error) => console.warn('Image could not be cached again', error))
     .then(() => recaching.delete(url));
 };
+
+const DEFAULT_IMAGE_DURATION = 10000;
 
 export const getImageBackgroundSize = (opts: ImageComponentOptions) =>
   opts.autozoom === true || opts.autozoom === 'true'
@@ -54,7 +66,7 @@ export class ImageComponent implements TemplateComponent {
   ) {}
 
   resolveDuration(medias: { [index: string]: string }): number {
-    return this.opts.duration || 10000;
+    return this.opts.duration || DEFAULT_IMAGE_DURATION;
   }
 
   static fromJSON(json: any): ImageComponent {
@@ -89,6 +101,9 @@ export class ImageComponent implements TemplateComponent {
       size: resolveOption(opts.size, config, context, globals),
       duration: resolveOption(opts.duration, config, context, globals),
       autozoom: resolveOption(opts.autozoom, config, context, globals),
+      motion: resolveMotion(opts.motion, (option) =>
+        resolveOption(option, config, context, globals)
+      ),
     };
   }
 }
@@ -108,6 +123,15 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
   let pending: 'cache lookup' | 'load/decode' | undefined;
   let pendingSince = 0;
   const loadBlock = {};
+
+  // Options are resolved again on every binding change; only a different
+  // motion restarts it.
+  const motion = createMemo(() => props.opts.motion, undefined, {
+    equals: sameMotion,
+  });
+  // With motion, the image is drawn on a layer that moves inside this
+  // element, which clips it.
+  const [motionLayer, setMotionLayer] = createSignal<HTMLDivElement>();
 
   const stopObserving = props.globals.observeWidgetPlayback?.(() => {
     if (!pending) return;
@@ -134,6 +158,38 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
     );
   });
 
+  const frameStyle = createMemo((): JSX.CSSProperties => {
+    const style = merged();
+    return motion()
+      ? { ...style, overflow: 'hidden', position: style.position || 'relative' }
+      : style;
+  });
+
+  const layerStyle = createMemo((): JSX.CSSProperties => ({
+    position: 'absolute',
+    top: '0',
+    left: '0',
+    width: '100%',
+    height: '100%',
+    'background-size': merged()['background-size'],
+    'background-repeat': merged()['background-repeat'],
+    'background-position': merged()['background-position'],
+  }));
+
+  createEffect(() => {
+    const layer = motionLayer();
+    const currentMotion = motion();
+    if (!layer || !currentMotion) return;
+    // The display time: fixed by the widget when it has a duration option.
+    // Items accumulated on the timeline (e.g. a sibling's motion) are not
+    // the image's display time.
+    const duration =
+      props.timeline.fixedDuration() ||
+      props.opts.duration ||
+      DEFAULT_IMAGE_DURATION;
+    onCleanup(applyMotion(props.timeline, layer, currentMotion, duration));
+  });
+
   onCleanup(() => {
     stopObserving?.();
     loadId++;
@@ -158,15 +214,19 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
   createEffect(() => {
     const sourceUrl =
       props.opts.url?.trim?.() || props.opts.fallbackUrl?.trim?.() || '';
+    const layer = motion() ? motionLayer() : undefined;
+    const target = layer || imageRef;
     const currentLoad = ++loadId;
     preparation?.release();
     preparation = undefined;
     pending = undefined;
     props.globals.setPlaybackBlocked?.(loadBlock);
-    if (!imageRef) return;
+    if (!target) return;
+    // Only the layer shows the image while there is motion.
+    if (layer?.parentElement) layer.parentElement.style.backgroundImage = '';
 
     if (!sourceUrl) {
-      imageRef.style.backgroundImage = '';
+      target.style.backgroundImage = '';
       if (!hasReportedReady) {
         hasReportedReady = true;
         props.onReady();
@@ -179,8 +239,7 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
     void getImageMediaWithTimeout(props.resourceManager, sourceUrl)
       .catch(() => undefined)
       .then(async (cachedUrl) => {
-        const el = imageRef;
-        if (currentLoad !== loadId || !el) return;
+        if (currentLoad !== loadId) return;
         pending = 'load/decode';
         pendingSince = Date.now();
         if (!cachedUrl) {
@@ -189,7 +248,7 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
           );
         }
         const load = async (url: string) => {
-          el.style.backgroundImage = `url(${url})`;
+          target.style.backgroundImage = `url(${url})`;
           const loading = prepareImage(url);
           preparation = loading;
           try {
@@ -208,7 +267,7 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
           // A cache entry can outlive its file (e.g. a stale WebOS native
           // file map), so retry the original source before blocking.
           if (!cachedUrl || cachedUrl === sourceUrl) throw error;
-          if (currentLoad !== loadId || !imageRef) return;
+          if (currentLoad !== loadId) return;
           console.warn('Cached image failed; trying the original source');
           recacheImage(props.resourceManager, sourceUrl);
           loading = await load(sourceUrl);
@@ -223,7 +282,7 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
         }
       })
       .catch((error) => {
-        if (currentLoad !== loadId || !imageRef) return;
+        if (currentLoad !== loadId) return;
         pending = undefined;
         preparation?.release();
         preparation = undefined;
@@ -241,7 +300,15 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
       ref={(node) => (imageRef = node)}
       data-component="image"
       data-name={props.name}
-      style={merged()}
-    ></div>
+      style={frameStyle()}
+    >
+      <Show when={motion()}>
+        <div
+          ref={setMotionLayer}
+          data-motion={motion()?.effect}
+          style={layerStyle()}
+        ></div>
+      </Show>
+    </div>
   );
 };

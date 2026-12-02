@@ -75,6 +75,19 @@ end
 | `mount_point` | Position in the sidebar as a dotted path, such as `sidepanel.reports` or `sidepanel.content.reports`. The parent must exist. |
 | `keyboard_shortcut` | Optional key that opens the page as a **G** then *key* sequence, for example **G** then **R**. Pick a letter that no other page uses (C, D, I, L, M, O, P and T are taken). |
 | `translations_path` | Optional folder with `<locale>.json` files. The dashboard loads the user's language and falls back to `en.json`. |
+| `organization_roles` | Optional list of organization roles that see the page in an organization, for example `["admin", "reviewer"]`, including roles that addons add (see [Organization roles](#organization-roles)). Every member sees it when it's left out. This only hides the page: the addon's endpoints must check the role too. |
+
+### Organization roles
+
+An addon can add organization roles with the optional `organization_roles/0` callback. Each role has the permissions of one of Castmill's roles, and the addon decides what else it may do:
+
+```elixir
+def organization_roles do
+  [%{id: :reviewer, name: "Reviewer", name_key: "roles.reviewer", permissions: :guest}]
+end
+```
+
+Admins can then invite members with the role or change a member to it. The dashboard labels the role with `name_key` from the addon's translations, or `name` when the addon has none. To give the role a page of its own, list it in the page's `organization_roles`, and check it in the addon's endpoints, for example with `Castmill.Organizations.get_user_role/2`. Definitions that reuse a Castmill role id, or whose `permissions` is not a Castmill role, are ignored. A member keeps a role whose addon was removed, but it then has no permissions.
 
 ### Hooks
 

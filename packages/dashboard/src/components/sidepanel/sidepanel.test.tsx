@@ -373,4 +373,42 @@ describe('SidePanel responsive navigation', () => {
     );
     expect(document.querySelector('#organization-selector')).toBeNull();
   });
+
+  it('shows role-restricted add-ons only to the roles they list', () => {
+    mockViewport(DESKTOP);
+    const invoices = {
+      ...addon('Invoices', 'sidepanel.bottom.invoices', '/invoices'),
+      organization_roles: ['admin', 'accountant'],
+    };
+    const tree = () => new AddOnTree([...addons, invoices]);
+
+    setStore('permissions', { role: 'member', matrix: undefined });
+    renderPanel(tree());
+    expect(screen.queryByText('Invoices')).toBeNull();
+    expect(screen.getByText('Help')).toBeInTheDocument();
+    cleanup();
+
+    setStore('permissions', { role: 'accountant', matrix: undefined });
+    renderPanel(tree());
+    expect(screen.getByText('Invoices').closest('a')).toHaveAttribute(
+      'href',
+      '/org/org-1/invoices'
+    );
+  });
+
+  it('does not filter network add-ons by the organization role', () => {
+    mockViewport(DESKTOP);
+    const networkBilling = {
+      ...addon('Network billing', 'network.billing', '/billing'),
+      organization_roles: ['admin'],
+    };
+    setStore('network', { isAdmin: true });
+    setStore('permissions', { role: undefined, matrix: undefined });
+    renderPanel(new AddOnTree([networkBilling]));
+
+    expect(screen.getByText('Network billing').closest('a')).toHaveAttribute(
+      'href',
+      '/network/billing'
+    );
+  });
 });

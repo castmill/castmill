@@ -4,7 +4,7 @@
  * This module provides a simple interface for animating components.
  *
  */
-import gsap from 'gsap';
+import { gsap } from 'gsap';
 import { Timeline, TimelineItem } from './timeline';
 
 export interface AnimationKeyframe {
@@ -26,6 +26,11 @@ export interface ComponentAnimation {
    * For example, -1000 means "start 1 second before the end".
    */
   start?: number;
+  /**
+   * Decorative animations never count towards the duration of the
+   * timeline, so they cannot change how long the content is shown.
+   */
+  decorative?: boolean;
 }
 
 export const applyAnimations = (
@@ -76,6 +81,7 @@ export const applyAnimations = (
       start: startTime,
       duration: tl.duration() * 1000,
       repeat: !!tl.repeat(),
+      decorative: animation.decorative,
       child: tl,
     };
 

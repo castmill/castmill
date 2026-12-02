@@ -531,26 +531,22 @@ defmodule Castmill.Organizations do
     role == :manager
   end
 
+  # An addon role also matches the core role whose permissions it has.
   def has_any_role?(organization_id, user_id, roles) do
     role = get_user_role(organization_id, user_id)
+    roles = Enum.map(roles, &normalize_role_input/1)
 
-    roles
-    |> Enum.map(&normalize_role_input/1)
-    |> Enum.member?(role)
+    role != nil and
+      (role in roles or Castmill.Organizations.Role.permissions_role(role) in roles)
   end
 
   defp normalize_role_input(nil), do: nil
 
+  # Core and addon role names; unknown names match no role.
   defp normalize_role_input(role) when is_binary(role) do
-    case role do
-      "admin" -> :admin
-      "manager" -> :manager
-      "member" -> :member
-      "editor" -> :editor
-      "publisher" -> :publisher
-      "device_manager" -> :device_manager
-      "guest" -> :guest
-      _ -> role
+    case Castmill.Organizations.Role.cast(role) do
+      {:ok, role} -> role
+      :error -> role
     end
   end
 
@@ -1428,6 +1424,10 @@ defmodule Castmill.Organizations do
 
             invitation.status != "invited" ->
               Repo.rollback(:invalid_status)
+
+            # The role's addon may have been removed since the invitation.
+            Castmill.Organizations.Role.cast(invitation.role) == :error ->
+              Repo.rollback(:invalid_role)
 
             not members_room?(invitation.organization_id, 1) ->
               Repo.rollback(:quota_exceeded)

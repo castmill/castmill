@@ -13,6 +13,7 @@ import {
   tableCardLabels,
 } from '@castmill/ui-common';
 import { store, setStore } from '../../store/store';
+import { addonRoleItems } from '../../utils/addon-access';
 import { PermissionButton } from '../../components/permission-button/permission-button';
 import { usePermissions } from '../../hooks/usePermissions';
 import { BsCheckLg } from 'solid-icons/bs';
@@ -128,7 +129,9 @@ export const OrganizationMembersView = (props: {
 
   const currentUser = getUser();
 
-  const roleItems = [
+  // A memo: addon roles arrive with the permissions, which can load after
+  // this view mounts.
+  const roleItems = createMemo(() => [
     { name: t('organization.roleAdmin'), value: 'admin' },
     { name: t('organization.roleManager'), value: 'manager' },
     { name: t('organization.roleEditor'), value: 'editor' },
@@ -136,7 +139,8 @@ export const OrganizationMembersView = (props: {
     { name: t('organization.roleDeviceManager'), value: 'device_manager' },
     { name: t('organization.roleMember'), value: 'member' },
     { name: t('organization.roleGuest'), value: 'guest' },
-  ];
+    ...addonRoleItems(store.permissions?.addonRoles, t),
+  ]);
 
   const handleRoleChange = async (
     memberId: string,
@@ -207,16 +211,16 @@ export const OrganizationMembersView = (props: {
 
     // Disable role change for current user or if no permission
     if (isCurrentUser || !canUpdate) {
-      const roleLabel =
-        roleItems.find((r) => r.value === item.role)?.name || item.role;
-      return <span>{roleLabel}</span>;
+      const roleLabel = () =>
+        roleItems().find((r) => r.value === item.role)?.name || item.role;
+      return <span>{roleLabel()}</span>;
     }
 
     return (
       <Dropdown
         label={t('common.role')}
         variant="inline"
-        items={roleItems}
+        items={roleItems()}
         value={item.role}
         id={`member-role-${item.user_id}`}
         name="member_role"
