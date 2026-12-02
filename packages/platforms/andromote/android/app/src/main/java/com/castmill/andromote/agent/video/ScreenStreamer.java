@@ -1,0 +1,460 @@
+package com.castmill.andromote.agent.video;
+
+import android.graphics.Bitmap;
+import android.graphics.PixelFormat;
+import android.media.Image;
+import android.media.ImageReader;
+import android.media.MediaCodec;
+import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
+import android.media.MediaFormat;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.IBinder;
+import android.view.Surface;
+import com.castmill.andromote.agent.AgentLog;
+import com.castmill.andromote.agent.net.Frames;
+import com.castmill.andromote.agent.sys.DisplayInfo;
+import com.castmill.andromote.agent.sys.Displays;
+import com.castmill.andromote.agent.sys.SurfaceControlCompat;
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import org.json.JSONObject;
+
+/**
+ * Captures display 0 through a hidden SurfaceControl virtual display and encodes it as H.264
+ * (MediaCodec, surface input) or JPEG (ImageReader). Restarts on rotation/size changes and falls
+ * back to JPEG if the H.264 encoder fails.
+ */
+public final class ScreenStreamer implements Runnable {
+  private static final String MIME = "video/avc";
+  private static final int[] FALLBACK_SIZES = {1920, 1600, 1280, 1024, 800, 640};
+  private static final long DISPLAY_CHECK_MS = 500;
+  private static final long FIRST_FRAME_TIMEOUT_MS = 10_000;
+
+  private final FrameSink sink;
+  private volatile VideoSettings settings;
+  private volatile boolean running;
+  private volatile boolean restart;
+  private volatile boolean keyframe;
+  private volatile int pendingBitrate = -1;
+  private volatile boolean h264Failed;
+  private volatile DisplayInfo current;
+  private Thread thread;
+
+  public ScreenStreamer(FrameSink sink, VideoSettings settings) {
+    this.sink = sink;
+    this.settings = settings;
+  }
+
+  public static boolean hasH264Encoder() {
+    try {
+      for (int i = 0; i < MediaCodecList.getCodecCount(); i++) {
+        MediaCodecInfo info = MediaCodecList.getCodecInfoAt(i);
+        if (!info.isEncoder()) continue;
+        for (String t : info.getSupportedTypes()) if (MIME.equalsIgnoreCase(t)) return true;
+      }
+    } catch (Throwable t) {
+      AgentLog.w("codec list failed", t);
+    }
+    return false;
+  }
+
+  public synchronized void start() {
+    if (thread != null) return;
+    running = true;
+    thread = new Thread(this, "andromote-video");
+    thread.start();
+  }
+
+  public void stop() {
+    Thread t;
+    synchronized (this) {
+      running = false;
+      t = thread;
+      thread = null;
+    }
+    if (t != null) {
+      try {
+        t.join(5000);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    }
+  }
+
+  public void requestKeyframe() {
+    keyframe = true;
+  }
+
+  public DisplayInfo display() {
+    return current;
+  }
+
+  public VideoSettings settings() {
+    return settings;
+  }
+
+  public void update(VideoSettings next) {
+    VideoSettings prev = settings;
+    settings = next;
+    if ("h264".equals(next.codec) && !"h264".equals(prev.codec)) h264Failed = false;
+    if (prev.needsRestart(next)) {
+      restart = true;
+    } else if (prev.bitrate != next.bitrate) {
+      pendingBitrate = next.bitrate;
+    }
+  }
+
+  @Override
+  public void run() {
+    String lastError = null;
+    while (running) {
+      boolean h264 = "h264".equals(settings.codec) && !h264Failed;
+      try {
+        DisplayInfo info = Displays.get();
+        current = info;
+        restart = false;
+        if (h264) runH264(info);
+        else runJpeg(info);
+        lastError = null;
+      } catch (Throwable t) {
+        String msg = t.getClass().getSimpleName() + ": " + t.getMessage();
+        if (h264) {
+          AgentLog.e("H.264 capture failed, falling back to JPEG", t);
+          h264Failed = true;
+          sink.error("capture_fallback", msg);
+        } else {
+          AgentLog.e("capture failed", t);
+          if (!msg.equals(lastError)) sink.error("capture_failed", msg);
+          lastError = msg;
+          sleep(3000);
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- H.264
+
+  private MediaFormat format(int w, int h, VideoSettings s) {
+    MediaFormat f = MediaFormat.createVideoFormat(MIME, w, h);
+    f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+    f.setInteger(MediaFormat.KEY_BIT_RATE, s.bitrate);
+    f.setInteger(MediaFormat.KEY_FRAME_RATE, s.fps);
+    f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 10);
+    f.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000);
+    if (Build.VERSION.SDK_INT >= 29) f.setFloat("max-fps-to-encoder", s.fps);
+    return f;
+  }
+
+  private void runH264(DisplayInfo info) throws Exception {
+    VideoSettings s = settings;
+    MediaCodec codec = null;
+    Surface surface = null;
+    int w = 0;
+    int h = 0;
+    Exception lastError = null;
+    for (int max : candidateSizes(s.maxSize)) {
+      int[] size = VideoUtil.fitSize(info.width, info.height, max);
+      try {
+        codec = MediaCodec.createEncoderByType(MIME);
+        codec.configure(format(size[0], size[1], s), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+        surface = codec.createInputSurface();
+        codec.start();
+        w = size[0];
+        h = size[1];
+        break;
+      } catch (Exception e) {
+        AgentLog.w("encoder config " + size[0] + "x" + size[1] + " failed: " + e);
+        lastError = e;
+        if (surface != null) surface.release();
+        surface = null;
+        if (codec != null) codec.release();
+        codec = null;
+      }
+    }
+    if (codec == null) throw lastError != null ? lastError : new IllegalStateException("no encoder");
+    IBinder display = null;
+    try {
+      display = SurfaceControlCompat.mirror(surface, info, w, h);
+      AgentLog.i("H.264 capture " + w + "x" + h + " of " + info);
+      drain(codec, info, w, h);
+    } finally {
+      if (display != null) SurfaceControlCompat.destroyDisplay(display);
+      try {
+        codec.stop();
+      } catch (Throwable ignored) {
+        // already stopped
+      }
+      codec.release();
+      surface.release();
+    }
+  }
+
+  static int[] candidateSizes(int maxSize) {
+    int n = 1;
+    for (int s : FALLBACK_SIZES) if (s < maxSize) n++;
+    int[] out = new int[n];
+    out[0] = maxSize;
+    int i = 1;
+    for (int s : FALLBACK_SIZES) if (s < maxSize) out[i++] = s;
+    return out;
+  }
+
+  @SuppressWarnings("deprecation")
+  private void drain(MediaCodec codec, DisplayInfo info, int w, int h) throws Exception {
+    MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
+    ByteBuffer[] outBufs = Build.VERSION.SDK_INT < 21 ? codec.getOutputBuffers() : null;
+    byte[] config = null;
+    sentConfig = null;
+    boolean dropping = false;
+    boolean gotFrame = false;
+    long started = System.currentTimeMillis();
+    long lastCheck = started;
+    long lastKeyRequest = 0;
+    while (running && !restart) {
+      long now = System.currentTimeMillis();
+      if (keyframe) {
+        keyframe = false;
+        requestSync(codec);
+      }
+      int bitrate = pendingBitrate;
+      if (bitrate > 0) {
+        pendingBitrate = -1;
+        Bundle b = new Bundle();
+        b.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitrate);
+        codec.setParameters(b);
+      }
+      if (now - lastCheck >= DISPLAY_CHECK_MS) {
+        lastCheck = now;
+        DisplayInfo n = Displays.get();
+        if (!n.sameGeometry(info)) {
+          AgentLog.i("display changed: " + n);
+          return;
+        }
+      }
+      if (!gotFrame && now - started > FIRST_FRAME_TIMEOUT_MS) {
+        throw new IllegalStateException("encoder produced no frames");
+      }
+      int idx = codec.dequeueOutputBuffer(bi, 100_000);
+      if (idx == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED) {
+        outBufs = codec.getOutputBuffers();
+        continue;
+      }
+      if (idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+        if (config == null) {
+          config = csd(codec.getOutputFormat());
+          if (config != null) sendH264Config(config, info, w, h);
+        }
+        continue;
+      }
+      if (idx < 0) continue;
+      try {
+        ByteBuffer buf = Build.VERSION.SDK_INT >= 21 ? codec.getOutputBuffer(idx) : outBufs[idx];
+        if (bi.size <= 0 || buf == null) continue;
+        byte[] data = new byte[bi.size];
+        buf.position(bi.offset);
+        buf.limit(bi.offset + bi.size);
+        buf.get(data);
+        if ((bi.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
+          config = data;
+          sendH264Config(config, info, w, h);
+          continue;
+        }
+        gotFrame = true;
+        boolean key = (bi.flags & MediaCodec.BUFFER_FLAG_SYNC_FRAME) != 0;
+        if (key) {
+          dropping = false;
+          if (config != null) {
+            byte[] out = new byte[config.length + data.length];
+            System.arraycopy(config, 0, out, 0, config.length);
+            System.arraycopy(data, 0, out, config.length, data.length);
+            sink.videoFrame(Frames.FLAG_KEY | Frames.FLAG_CONFIG, bi.presentationTimeUs, out, 0, out.length);
+          } else {
+            sink.videoFrame(Frames.FLAG_KEY, bi.presentationTimeUs, data, 0, data.length);
+          }
+        } else if (dropping || sink.congested()) {
+          dropping = true;
+          if (now - lastKeyRequest > 1000) {
+            lastKeyRequest = now;
+            requestSync(codec);
+          }
+        } else {
+          sink.videoFrame(0, bi.presentationTimeUs, data, 0, data.length);
+        }
+      } finally {
+        codec.releaseOutputBuffer(idx, false);
+      }
+    }
+  }
+
+  private static void requestSync(MediaCodec codec) {
+    try {
+      Bundle b = new Bundle();
+      b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
+      codec.setParameters(b);
+    } catch (Throwable t) {
+      AgentLog.w("sync frame request failed: " + t);
+    }
+  }
+
+  private static byte[] csd(MediaFormat f) {
+    try {
+      ByteBuffer a = f.getByteBuffer("csd-0");
+      ByteBuffer b = f.getByteBuffer("csd-1");
+      if (a == null) return null;
+      int len = a.remaining() + (b != null ? b.remaining() : 0);
+      byte[] out = new byte[len];
+      a.duplicate().get(out, 0, a.remaining());
+      if (b != null) b.duplicate().get(out, a.remaining(), b.remaining());
+      return out;
+    } catch (Throwable t) {
+      return null;
+    }
+  }
+
+  private String sentConfig;
+
+  /** Sends VIDEO_CONFIG unless the same one was already sent for this encoder run. */
+  private void sendH264Config(byte[] config, DisplayInfo info, int w, int h) {
+    String codecString = VideoUtil.codecString(config, 0, config.length);
+    if (codecString == null) codecString = "avc1.42C01F";
+    String json = configJson("h264", codecString, w, h, info);
+    if (json.equals(sentConfig)) return;
+    sentConfig = json;
+    sink.videoConfig(json);
+  }
+
+  public static String configJson(String codec, String codecString, int w, int h, DisplayInfo info) {
+    try {
+      JSONObject o = new JSONObject();
+      o.put("codec", codec);
+      if (codecString != null) o.put("codec_string", codecString);
+      o.put("width", w);
+      o.put("height", h);
+      o.put("rotation", info.rotation);
+      o.put("screen_width", info.width);
+      o.put("screen_height", info.height);
+      return o.toString();
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  // ---------------------------------------------------------------- JPEG
+
+  private void runJpeg(DisplayInfo info) throws Exception {
+    VideoSettings s = settings;
+    int[] size = VideoUtil.fitSize(info.width, info.height, s.maxSize);
+    int w = size[0];
+    int h = size[1];
+    ImageReader reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2);
+    IBinder display = null;
+    JpegEncoder encoder = new JpegEncoder();
+    try {
+      display = SurfaceControlCompat.mirror(reader.getSurface(), info, w, h);
+      AgentLog.i("JPEG capture " + w + "x" + h + " of " + info);
+      sink.videoConfig(configJson("jpeg", null, w, h, info));
+      byte[] last = null;
+      long started = System.currentTimeMillis();
+      long lastCheck = started;
+      while (running && !restart) {
+        long frameStart = System.currentTimeMillis();
+        long interval = 1000L / Math.max(1, settings.fps);
+        if (frameStart - lastCheck >= DISPLAY_CHECK_MS) {
+          lastCheck = frameStart;
+          DisplayInfo n = Displays.get();
+          if (!n.sameGeometry(info)) {
+            AgentLog.i("display changed: " + n);
+            return;
+          }
+        }
+        Image img = reader.acquireLatestImage();
+        if (img != null) {
+          long pts = img.getTimestamp() / 1000;
+          try {
+            last = encoder.encode(img, w, h);
+          } finally {
+            img.close();
+          }
+          if (!sink.congested()) {
+            keyframe = false;
+            sink.videoFrame(Frames.FLAG_KEY, pts, last, 0, last.length);
+          }
+        } else if (keyframe && last != null) {
+          keyframe = false;
+          sink.videoFrame(Frames.FLAG_KEY, System.nanoTime() / 1000, last, 0, last.length);
+        } else if (last == null && frameStart - started > FIRST_FRAME_TIMEOUT_MS) {
+          throw new IllegalStateException("no frames from virtual display");
+        }
+        long spent = System.currentTimeMillis() - frameStart;
+        if (spent < interval) sleep(interval - spent);
+      }
+    } finally {
+      if (display != null) SurfaceControlCompat.destroyDisplay(display);
+      encoder.release();
+      reader.close();
+    }
+  }
+
+  /** Converts RGBA_8888 images to JPEG, handling row stride padding. */
+  static final class JpegEncoder {
+    private Bitmap bitmap;
+    private final ByteArrayOutputStream out = new ByteArrayOutputStream(256 * 1024);
+
+    byte[] encode(Image img, int w, int h) {
+      Image.Plane plane = img.getPlanes()[0];
+      ByteBuffer buf = plane.getBuffer();
+      int pixelStride = plane.getPixelStride();
+      int rowStride = plane.getRowStride();
+      int bw = rowStride / pixelStride;
+      if (bitmap == null || bitmap.getWidth() != bw || bitmap.getHeight() != h) {
+        if (bitmap != null) bitmap.recycle();
+        bitmap = Bitmap.createBitmap(bw, h, Bitmap.Config.ARGB_8888);
+      }
+      int needed = bw * h * 4;
+      buf.rewind();
+      if (buf.remaining() >= needed) {
+        bitmap.copyPixelsFromBuffer(buf);
+      } else {
+        // The last row may be unpadded; copy into a full-size buffer.
+        ByteBuffer padded = ByteBuffer.allocate(needed);
+        padded.put(buf);
+        padded.rewind();
+        bitmap.copyPixelsFromBuffer(padded);
+      }
+      Bitmap src = bw == w ? bitmap : Bitmap.createBitmap(bitmap, 0, 0, w, h);
+      out.reset();
+      src.compress(Bitmap.CompressFormat.JPEG, 60, out);
+      if (src != bitmap) src.recycle();
+      return out.toByteArray();
+    }
+
+    void release() {
+      if (bitmap != null) bitmap.recycle();
+      bitmap = null;
+    }
+  }
+
+  private static void sleep(long ms) {
+    try {
+      Thread.sleep(ms);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
+  /** Captures {@code durationMs} of H.264 into {@code sink} (self-test). */
+  public void captureForSelfTest(long durationMs) {
+    running = true;
+    Thread t = new Thread(this, "andromote-video-selftest");
+    t.start();
+    sleep(durationMs);
+    running = false;
+    try {
+      t.join(5000);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+}

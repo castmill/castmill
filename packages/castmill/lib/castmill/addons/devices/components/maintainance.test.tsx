@@ -3,22 +3,29 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Maintainance } from './maintainance';
 import { DevicesService } from '../services/devices.service';
 
-vi.mock('@castmill/ui-common', async (importOriginal) => ({
-  SectionCard: (await importOriginal<typeof import('@castmill/ui-common')>())
-    .SectionCard,
-  useToast: () => ({ error: vi.fn(), success: vi.fn() }),
-}));
+vi.mock('@castmill/ui-common', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@castmill/ui-common')>();
+  return {
+    SectionCard: actual.SectionCard,
+    ConfirmDialog: actual.ConfirmDialog,
+    formatBytes: actual.formatBytes,
+    useToast: () => ({ error: vi.fn(), success: vi.fn() }),
+  };
+});
 
 vi.mock('../services/devices.service', () => ({
   DevicesService: {
     sendCommand: vi.fn().mockResolvedValue(undefined),
     updateDevice: vi.fn().mockResolvedValue(undefined),
+    getAndromote: vi
+      .fn()
+      .mockResolvedValue({ installation: null, session: null }),
   },
 }));
 
 const t = (key: string) =>
   (
-    ({
+    {
       'devices.maintenance.run': 'Run',
       'devices.maintenance.edit': 'Edit',
       'devices.maintenance.enableForOneHour': 'Enable for one hour',
@@ -42,7 +49,7 @@ const t = (key: string) =>
         'Check updates description',
       'devices.maintenance.updateFirmwareDescription':
         'Update firmware description',
-    }) as Record<string, string>
+    } as Record<string, string>
   )[key] || key;
 
 const renderMaintenance = (capabilities?: {

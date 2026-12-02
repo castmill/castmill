@@ -1,0 +1,496 @@
+import {
+  Component,
+  createSignal,
+  Match,
+  onCleanup,
+  onMount,
+  Show,
+  Switch,
+} from 'solid-js';
+import { useParams } from '@solidjs/router';
+import { Button, ConfirmDialog, ToolBar, useToast } from '@castmill/ui-common';
+import {
+  BsArrowsFullscreen,
+  BsClipboard,
+  BsFolder2Open,
+  BsFullscreenExit,
+  BsKeyboard,
+  BsStopCircle,
+} from 'solid-icons/bs';
+import { useI18n } from '../../i18n';
+import { usePermissions } from '../../hooks/usePermissions';
+import { baseUrl as defaultBaseUrl } from '../../env';
+import { AndromoteService } from '../../services/andromote.service';
+import {
+  AndromoteApi,
+  AndromoteSession,
+  ConnectionState,
+  StartErrorKind,
+} from './andromote-session';
+import { FileClient } from './file-client';
+import { VideoEnvironment, VideoRenderer, VideoStats } from './video-renderer';
+import { RemoteScreen, RemoteScreenHandle } from './remote-screen';
+import { ClipboardPanel } from './clipboard-panel';
+import { FilesPanel } from './files-panel';
+import { NavBar } from './nav-bar';
+import type { NavAction } from './protocol';
+
+import './andromote-page.scss';
+
+export type Quality = 'low' | 'medium' | 'high';
+
+export const QUALITY_PRESETS: Record<
+  Quality,
+  { max_size: number; bitrate: number; fps: number }
+> = {
+  low: { max_size: 720, bitrate: 1_000_000, fps: 15 },
+  medium: { max_size: 1280, bitrate: 2_000_000, fps: 24 },
+  high: { max_size: 1920, bitrate: 4_000_000, fps: 30 },
+};
+
+const QUALITY_STORAGE_KEY = 'castmill.andromote.quality';
+
+const KNOWN_END_REASONS = new Set([
+  'stopped',
+  'replaced',
+  'replaced_viewer',
+  'device_unreachable',
+  'viewer_gone',
+  'max_duration',
+  'revoked',
+  'device_ended',
+  'error',
+]);
+
+const loadQuality = (): Quality => {
+  try {
+    const value = localStorage.getItem(QUALITY_STORAGE_KEY);
+    if (value === 'low' || value === 'medium' || value === 'high') return value;
+  } catch {
+    // Storage unavailable.
+  }
+  return 'medium';
+};
+
+export interface AndromoteViewerProps {
+  deviceId: string;
+  api?: AndromoteApi;
+  baseUrl?: string;
+  WebSocketImpl?: typeof WebSocket;
+  videoEnvironment?: VideoEnvironment;
+}
+
+export const AndromoteViewer: Component<AndromoteViewerProps> = (props) => {
+  const { t } = useI18n();
+  const toast = useToast();
+  const session = new AndromoteSession({
+    deviceId: props.deviceId,
+    baseUrl: props.baseUrl ?? defaultBaseUrl,
+    api: props.api ?? AndromoteService,
+    WebSocketImpl: props.WebSocketImpl,
+  });
+  const files = new FileClient({
+    send: (message) => session.send(message),
+    sendBinary: (bytes) => session.sendBinary(bytes),
+  });
+
+  const [state, setState] = createSignal<ConnectionState>('idle');
+  const [startError, setStartError] = createSignal<StartErrorKind | null>(null);
+  const [endReason, setEndReason] = createSignal<string | null>(null);
+  const [latency, setLatency] = createSignal<number | null>(null);
+  const [stats, setStats] = createSignal<VideoStats>({ fps: 0, bitrate: 0 });
+  const [videoSize, setVideoSize] = createSignal<{
+    width: number;
+    height: number;
+  } | null>(null);
+  const [model, setModel] = createSignal<string | null>(null);
+  const [deviceClipboard, setDeviceClipboard] = createSignal<string | null>(
+    null
+  );
+  const [panel, setPanel] = createSignal<'files' | 'clipboard' | null>(null);
+  const [confirmEnd, setConfirmEnd] = createSignal(false);
+  const [quality, setQuality] = createSignal<Quality>(loadQuality());
+  const [captured, setCaptured] = createSignal(false);
+  const [fullscreen, setFullscreen] = createSignal(false);
+  let renderer: VideoRenderer | null = null;
+  let screen: RemoteScreenHandle | undefined;
+  let root!: HTMLDivElement;
+
+  const connected = () => state() === 'connected';
+
+  const send = (message: Parameters<AndromoteSession['send']>[0]) => {
+    session.send(message);
+  };
+
+  const sendNav = (action: NavAction) => {
+    if (connected()) send({ t: 'nav', action });
+  };
+
+  const applyQuality = (value: Quality) => {
+    setQuality(value);
+    try {
+      localStorage.setItem(QUALITY_STORAGE_KEY, value);
+    } catch {
+      // Storage unavailable.
+    }
+    send({ t: 'video', ...QUALITY_PRESETS[value] });
+  };
+
+  const unsubscribers = [
+    session.on('state', (value) => {
+      const previous = state();
+      setState(value);
+      if (value === 'connected' && previous !== 'connected') {
+        if (quality() !== 'medium') {
+          send({ t: 'video', ...QUALITY_PRESETS[quality()] });
+        }
+      }
+      if (value !== 'connected') setLatency(null);
+    }),
+    session.on('error', (kind) => setStartError(kind)),
+    session.on('ended', (reason) => {
+      setEndReason(reason);
+      setPanel(null);
+      setConfirmEnd(false);
+    }),
+    session.on('latency', (value) => setLatency(Math.round(value))),
+    session.on('videoConfig', (config) => {
+      setVideoSize({ width: config.width, height: config.height });
+      void renderer?.configure(config);
+    }),
+    session.on('videoFrame', (frame) => renderer?.handleFrame(frame)),
+    session.on('fileData', (file) => files.handleFileData(file)),
+    session.on('disconnected', () => files.handleDisconnect()),
+    session.on('event', (event) => {
+      if (files.handleEvent(event)) return;
+      switch (event.t) {
+        case 'hello':
+          setModel(typeof event.model === 'string' ? event.model : null);
+          break;
+        case 'clipboard':
+          setDeviceClipboard(typeof event.text === 'string' ? event.text : '');
+          break;
+        case 'error':
+          toast.error(
+            t('andromote.deviceError', {
+              code: String(event.code || 'unknown'),
+            })
+          );
+          break;
+      }
+    }),
+  ];
+
+  const start = () => {
+    setStartError(null);
+    setEndReason(null);
+    setVideoSize(null);
+    void session.start();
+  };
+
+  const statsTimer = setInterval(() => {
+    if (renderer) setStats(renderer.takeStats());
+  }, 1000);
+
+  const onPageHide = () => session.dispose();
+  const onFullscreenChange = () => setFullscreen(!!document.fullscreenElement);
+
+  onMount(() => {
+    document.title = t('andromote.documentTitle');
+    window.addEventListener('pagehide', onPageHide);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    start();
+  });
+
+  onCleanup(() => {
+    clearInterval(statsTimer);
+    unsubscribers.forEach((unsubscribe) => unsubscribe());
+    window.removeEventListener('pagehide', onPageHide);
+    document.removeEventListener('fullscreenchange', onFullscreenChange);
+    files.handleDisconnect();
+    session.dispose();
+    renderer?.dispose();
+  });
+
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await root.requestFullscreen?.();
+      }
+    } catch {
+      toast.error(t('andromote.fullscreenFailed'));
+    }
+  };
+
+  const endSession = async () => {
+    setConfirmEnd(false);
+    await session.end();
+  };
+
+  const statusLabel = () => {
+    switch (state()) {
+      case 'connected':
+        return t('andromote.status.connected');
+      case 'device_offline':
+        return t('andromote.status.deviceOffline');
+      case 'reconnecting':
+        return t('andromote.status.reconnecting');
+      case 'waiting_device':
+        return t('andromote.status.waitingDevice');
+      case 'ended':
+        return t('andromote.status.ended');
+      case 'error':
+        return t('andromote.status.error');
+      default:
+        return t('andromote.status.connecting');
+    }
+  };
+
+  const statusTone = () =>
+    connected()
+      ? 'success'
+      : state() === 'ended' || state() === 'error'
+        ? 'neutral'
+        : state() === 'device_offline'
+          ? 'danger'
+          : 'warning';
+
+  const endReasonText = () => {
+    const reason = endReason() ?? 'error';
+    return t(
+      `andromote.ended.${KNOWN_END_REASONS.has(reason) ? reason : 'unknown'}`
+    );
+  };
+
+  const togglePanel = (value: 'files' | 'clipboard') =>
+    setPanel(panel() === value ? null : value);
+
+  const overlayVisible = () => !connected() || !videoSize();
+
+  return (
+    <div class="andromote-page" ref={root}>
+      <header class="andromote-header">
+        <ToolBar
+          title={
+            model()
+              ? t('andromote.titleWithModel', { model: model()! })
+              : t('andromote.title')
+          }
+          hideSearch
+          filtersLabel={t('andromote.toolbar.controls')}
+          titleActions={
+            <div class="andromote-status" role="status" aria-live="polite">
+              <span class="andromote-pill" data-tone={statusTone()}>
+                <span class="andromote-dot" aria-hidden="true" />
+                {statusLabel()}
+              </span>
+              <Show when={connected()}>
+                <span class="andromote-stats">
+                  <Show when={latency() !== null}>
+                    <span>
+                      {t('andromote.stats.latency', { ms: latency()! })}
+                    </span>
+                  </Show>
+                  <span>{t('andromote.stats.fps', { fps: stats().fps })}</span>
+                  <span>
+                    {t('andromote.stats.bitrate', {
+                      kbps: Math.round(stats().bitrate / 1000),
+                    })}
+                  </span>
+                </span>
+              </Show>
+            </div>
+          }
+          actions={
+            <div class="andromote-actions">
+              <NavBar disabled={!connected()} onNav={sendNav} />
+              <label class="andromote-quality">
+                <span>{t('andromote.quality.label')}</span>
+                <select
+                  value={quality()}
+                  disabled={!connected()}
+                  onChange={(event) =>
+                    applyQuality(event.currentTarget.value as Quality)
+                  }
+                >
+                  <option value="low">{t('andromote.quality.low')}</option>
+                  <option value="medium">
+                    {t('andromote.quality.medium')}
+                  </option>
+                  <option value="high">{t('andromote.quality.high')}</option>
+                </select>
+              </label>
+              <Button
+                icon={BsKeyboard}
+                title={t('andromote.toolbar.keyboard')}
+                color="secondary"
+                aria-pressed={captured()}
+                disabled={!connected()}
+                onClick={() =>
+                  captured()
+                    ? screen?.releaseKeyboard()
+                    : screen?.focusKeyboard()
+                }
+              />
+              <Button
+                icon={BsFolder2Open}
+                label={t('andromote.toolbar.files')}
+                color="secondary"
+                aria-pressed={panel() === 'files'}
+                disabled={state() === 'ended' || state() === 'error'}
+                onClick={() => togglePanel('files')}
+              />
+              <Button
+                icon={BsClipboard}
+                label={t('andromote.toolbar.clipboard')}
+                color="secondary"
+                aria-pressed={panel() === 'clipboard'}
+                disabled={state() === 'ended' || state() === 'error'}
+                onClick={() => togglePanel('clipboard')}
+              />
+              <Button
+                icon={fullscreen() ? BsFullscreenExit : BsArrowsFullscreen}
+                title={
+                  fullscreen()
+                    ? t('andromote.toolbar.exitFullscreen')
+                    : t('andromote.toolbar.fullscreen')
+                }
+                color="secondary"
+                onClick={() => void toggleFullscreen()}
+              />
+            </div>
+          }
+          mainAction={
+            <Show when={state() !== 'ended' && state() !== 'error'}>
+              <Button
+                icon={BsStopCircle}
+                label={t('andromote.endSession')}
+                color="danger"
+                onClick={() => setConfirmEnd(true)}
+              />
+            </Show>
+          }
+        />
+        <Show when={captured()}>
+          <p class="andromote-hint" role="note">
+            {t('andromote.keyboardCaptured')}
+          </p>
+        </Show>
+      </header>
+
+      <main class="andromote-main">
+        <RemoteScreen
+          videoSize={videoSize}
+          enabled={connected}
+          send={send}
+          onNav={sendNav}
+          onCanvas={(canvas) => {
+            renderer = new VideoRenderer(
+              canvas,
+              (message) => session.send(message),
+              undefined,
+              props.videoEnvironment
+            );
+          }}
+          onKeyboardCapture={setCaptured}
+          ref={(handle) => (screen = handle)}
+          label={t('andromote.screenLabel')}
+          keyboardLabel={t('andromote.keyboardLabel')}
+        >
+          <Show when={overlayVisible()}>
+            <div class="andromote-overlay" data-testid="andromote-overlay">
+              <Switch
+                fallback={
+                  <p role="status">
+                    {state() === 'connected'
+                      ? t('andromote.waitingVideo')
+                      : statusLabel()}
+                  </p>
+                }
+              >
+                <Match when={state() === 'ended'}>
+                  <p role="alert">{endReasonText()}</p>
+                  <Button label={t('andromote.startNew')} onClick={start} />
+                </Match>
+                <Match when={state() === 'error'}>
+                  <p role="alert">
+                    {t(`andromote.startError.${startError() ?? 'failed'}`)}
+                  </p>
+                  <Show when={startError() !== 'forbidden'}>
+                    <Button label={t('andromote.retry')} onClick={start} />
+                  </Show>
+                </Match>
+                <Match when={state() === 'device_offline'}>
+                  <p role="status">{t('andromote.deviceOfflineHint')}</p>
+                </Match>
+              </Switch>
+            </div>
+          </Show>
+        </RemoteScreen>
+      </main>
+
+      <Show when={panel() === 'files'}>
+        <FilesPanel
+          client={files}
+          connected={connected}
+          onClose={() => setPanel(null)}
+        />
+      </Show>
+      <Show when={panel() === 'clipboard'}>
+        <ClipboardPanel
+          deviceText={deviceClipboard}
+          connected={connected}
+          onSend={(text) => send({ t: 'clipboard_set', text })}
+          onRequest={() => send({ t: 'clipboard_get' })}
+          onClose={() => setPanel(null)}
+        />
+      </Show>
+
+      <ConfirmDialog
+        show={confirmEnd()}
+        title={t('andromote.endSessionTitle')}
+        message={t('andromote.endSessionMessage')}
+        confirmLabel={t('andromote.endSession')}
+        cancelLabel={t('common.cancel')}
+        closeLabel={t('common.close')}
+        onConfirm={() => void endSession()}
+        onClose={() => setConfirmEnd(false)}
+      />
+    </div>
+  );
+};
+
+/** Route component for `/org/:orgId/devices/:deviceId/andromote`. */
+const AndromotePage: Component = () => {
+  const params = useParams();
+  const { t } = useI18n();
+  const permissions = usePermissions();
+
+  return (
+    <Show
+      when={permissions.isLoaded()}
+      fallback={
+        <div class="andromote-page andromote-centered" role="status">
+          {t('common.loading')}
+        </div>
+      }
+    >
+      <Show
+        when={permissions.canPerformAction('devices', 'remote_access')}
+        fallback={
+          <div class="andromote-page andromote-centered" role="alert">
+            {t('andromote.noPermission')}
+          </div>
+        }
+      >
+        <Show when={params.deviceId} keyed>
+          {(deviceId) => <AndromoteViewer deviceId={deviceId} />}
+        </Show>
+      </Show>
+    </Show>
+  );
+};
+
+export default AndromotePage;

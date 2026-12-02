@@ -132,6 +132,12 @@ defmodule CastmillWeb.DeviceUpdatesChannel do
     {:noreply, socket}
   end
 
+  # Andromote installation/session status (see Castmill.Andromote.status/1).
+  def handle_info(%{andromote: status}, socket) do
+    push(socket, "andromote:status", status)
+    {:noreply, socket}
+  end
+
   defp sync_orientation(socket) do
     device = Devices.get_device(socket.assigns.device_id)
     report = socket.assigns[:orientation_status]

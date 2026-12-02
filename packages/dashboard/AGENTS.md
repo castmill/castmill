@@ -1363,3 +1363,34 @@ this resolver for any new place that shows the network logo.
   literal colours if they read well on both backgrounds.
 - Before submitting, check every new view, dialog, and state (empty, loading,
   error, hover, selected, disabled) in both themes with the topbar toggle.
+
+## Andromote (Android Remote Management)
+
+Contract: `agents/systems/ANDROMOTE.md`.
+
+- **Route**: `/org/:orgId/devices/:deviceId/andromote` is a full-screen
+  route registered in `src/index.tsx` outside the `App` wrapper (no
+  Topbar/Footer) but inside `ProtectedRoute`/`organizationRoute`. It is
+  declared before the `/org/:orgId/*` addon routes so they don't shadow it.
+  The page requires `canPerformAction('devices', 'remote_access')`.
+- **Entry point**: the devices addon Maintenance tab renders
+  `addons/devices/components/andromote-panel.tsx` ("Remote management").
+  It opens the page with a synchronous `window.open` (no popup blocker);
+  the page creates the session itself.
+- **Files** (`src/pages/andromote-page/`):
+  - `protocol.ts`: pure binary frame encode/decode (VIDEO_CONFIG,
+    VIDEO_FRAME, CONTROL, EVENT, FILE_DATA, SYSTEM).
+  - `andromote-session.ts`: REST session + relay WebSocket lifecycle,
+    reconnect with token refresh, ping/latency, `keepalive` DELETE on exit.
+  - `video-renderer.ts`: WebCodecs H.264 with a JPEG fallback.
+  - `remote-screen.tsx`, `geometry.ts`, `keymap.ts`: canvas input
+    (letterboxed touch mapping, wheel, keys, text/IME/paste).
+    Ctrl+Alt+Shift releases keyboard capture.
+  - `file-client.ts` + `files-panel.tsx`: file browser and transfers with
+    the protocol's flow control; `clipboard-panel.tsx`, `nav-bar.tsx`.
+  - REST client: `src/services/andromote.service.ts`.
+- **i18n**: page strings live in `andromote.*`, panel strings in
+  `devices.andromote.*` (all 9 locales).
+- **Tests**: `npx vitest run src/pages/andromote-page`; panel tests run
+  from `packages/castmill/assets` with
+  `npx vitest run ../lib/castmill/addons/devices/`.

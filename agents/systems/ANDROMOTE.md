@@ -1,0 +1,348 @@
+# Andromote – Unattended Android Remote Management
+
+Andromote replaces TeamViewer for rooted Castmill Android players. Operators
+open a device's **Device Details → Maintenance → Andromote** panel in the
+dashboard to view the full Android screen, control it, transfer files and
+exchange clipboard text. Once Andromote is installed and provisioned, it runs
+without anyone at the device and keeps working after reboots.
+
+| Part | Location |
+| --- | --- |
+| Android app + privileged agent | `packages/platforms/andromote/` |
+| Backend context, relay, bridge | `packages/castmill/lib/castmill/andromote/`, `lib/castmill/andromote.ex` |
+| Backend web layer | `packages/castmill/lib/castmill_web/controllers/andromote/`, `lib/castmill_web/channels/andromote_relay_socket.ex`, routes in `router.ex`, socket in `endpoint.ex` |
+| Dashboard Maintenance entry | `packages/castmill/lib/castmill/addons/devices/components/andromote-panel.tsx` |
+| Dashboard remote view | `packages/dashboard/src/pages/andromote-page/` (route `/org/:orgId/devices/:deviceId/andromote`) |
+
+Supported Android versions: 4.4.4 (API 19), 5.1.1 (API 22) and 11 (API 30), all
+rooted.
+
+## Architecture
+
+```
+Browser tab ──WSS (binary)──▶ web node A ◀──TCP bridge (HMAC)──▶ web node B ◀──WSS (binary)── Andromote agent
+     │                              │                                │                       (outbound only, NAT ok)
+     └─ REST /dashboard/... ───────▶│◀──── Postgres LISTEN/NOTIFY ──▶│◀── REST /andromote/poll (long poll)
+```
+
+- **Android app** (`com.castmill.andromote`) is a normal app. It starts on
+  boot, runs a foreground service, gets root and keeps the privileged agent
+  alive. It also computes the device ID and shows the on-device "Remote session
+  active" overlay.
+- **Agent** (`com.castmill.andromote.agent.Main`) runs with
+  `app_process` as root (via `su`) or as the adb shell user (loopback `adb shell`
+  fallback). It uses hidden framework APIs, as scrcpy does, for screen capture
+  (`SurfaceControl` virtual display + MediaCodec H.264, or ImageReader JPEG),
+  input injection (`InputManager.injectInputEvent`), clipboard (`IClipboard`)
+  and the file system. Nothing needs to be approved on the device:
+  MediaProjection and AccessibilityService are **not** used. The agent owns all
+  networking: enrollment, polling and the relay WebSocket.
+- **Backend** stores installations, sessions and audit events in PostgreSQL.
+  Signals that must reach every web node (a new session request, session end,
+  revocation) are sent with `pg_notify('andromote', …)`, and each node relays
+  them to its local `Castmill.PubSub`. Web nodes do not need BEAM clustering.
+- **Relay**: one `Castmill.Andromote.Relay` process per session runs on the
+  session's *home node*, the node where the first peer connected, recorded in
+  `andromote_sessions.relay_node`. A peer that connects to a different node is
+  piped to the home node over the internal TCP bridge
+  (`Castmill.Andromote.Bridge`). Single-node installs never use the bridge.
+
+## Device identity
+
+Andromote must report exactly the `hardware_id` that the Castmill player
+registered with:
+
+- **Capacitor player** (`com.castmill.android.app`) uses `Device.getId()`, i.e.
+  `Settings.Secure.ANDROID_ID`, unchanged
+  (`node_modules/@capacitor/device/android/.../Device.java`,
+  `packages/platforms/android-player/src/ts/classes/android-machine.ts`).
+- On API ≤ 25, `ANDROID_ID` is device-wide, so Andromote reads the same value.
+- On API ≥ 26, `ANDROID_ID` is scoped per signing key. Andromote must be signed
+  with the **same key** as the player; its Gradle signing setup reads the same
+  `CM_ANDROID_KEYSTORE`, `CM_ANDROID_KEYSTORE_PASSWORD`, `CM_ANDROID_KEY_ALIAS` and `CM_ANDROID_KEY_PASSWORD` environment variables (without them the release build falls back to the debug key). As a fallback (for example
+  CI-built debug APKs with different keys), the agent reads the player's value
+  as root from `/data/system/users/0/settings_ssaid.xml` (the `<setting>` whose
+  `package="com.castmill.android.app"`) and uses it. It also reports
+  `id_source: "ssaid_player"` so the mismatch is visible.
+- The legacy wrapper (`com.optimalbits`) also uses `ANDROID_ID`, adding
+  `_<mac>` on Minix X68-i. Andromote follows `Device.getId()` and does not add
+  that suffix.
+
+## Enrollment and authentication
+
+Device-side endpoints live under `/andromote` and accept and return JSON.
+Andromote tokens are random 32-byte URL-safe strings. Only their SHA-256 hash is
+stored (`andromote_installations.token_hash`). Tokens and secrets are never
+logged.
+
+`POST /andromote/enroll`
+
+```jsonc
+// request
+{
+  "hardware_id": "a1b2…",            // required
+  "enrollment_secret": "…",          // required, random, generated once and persisted by the agent
+  "device_id": "uuid",               // optional: from the player's stored credentials (read as root)
+  "device_token": "…",               // optional: from the player's stored credentials
+  "app_version": "1.0.0", "android_version": "11", "sdk_int": 30,
+  "model": "…", "root_mode": "su" | "adb" | "shell"
+}
+// 200 – active (zero-touch: device_id+device_token verified and device.hardware_id == hardware_id,
+//        or an operator approved a pending installation whose enrollment_secret matches)
+{ "status": "active", "device_id": "uuid", "token": "…" }   // a new token is issued on every successful enroll
+// 202 – waiting for operator approval in the dashboard
+{ "status": "pending", "device_id": "uuid" }
+// 404 – no Castmill device with this hardware_id yet (player not registered)
+{ "status": "unknown_device" }
+// 403 – installation revoked
+{ "status": "revoked" }
+```
+
+Player credentials are read as root from:
+
+- `/data/data/com.castmill.android.app/shared_prefs/CapacitorStorage.xml`, key
+  `credentials`, JSON `{"device":{"id","name","token"}}`, and key `BASE_URL`
+  (the server URL);
+- legacy `/data/data/com.optimalbits/shared_prefs/CASTMILL_preferences.xml`, key
+  `CREDENTIALS`.
+
+The server URL is resolved in this order: provisioning file
+`/sdcard/castmill-andromote.json` (`{"base_url": "https://…"}`, deleted once
+read), then the player's `BASE_URL`, then the build-time default.
+
+`POST /andromote/poll` (`Authorization: Bearer <token>`) is both the heartbeat
+and the long poll for session requests.
+
+```jsonc
+// request
+{ "wait": 25,   // seconds, 0..30
+  "app_version": "1.0.0", "agent_version": "1.0.0", "root_mode": "su", "id_source": "android_id",
+  "capabilities": { "h264": true, "jpeg": true, "input": true, "clipboard": true, "files": true },
+  "screen": { "width": 1920, "height": 1080, "rotation": 0, "density": 160 } }
+// 200
+{ "session": null, "poll_interval": 1 }
+{ "session": { "id": "uuid", "token": "…", "relay_path": "/andromote/relay/websocket",
+               "video": { "codec": "h264", "max_size": 1280, "bitrate": 2000000, "fps": 24 } } }
+// 401 – bad or revoked token: the agent re-enrolls
+```
+
+Enrollment rules:
+
+- Zero-touch always wins (unless revoked): the installation becomes `active`
+  with `enrollment_method: "player_token"` and the presented secret.
+- An `active` installation only issues a token to the same
+  `enrollment_secret`; any other secret gets `202 pending` and the state is not
+  changed, so an unauthenticated request cannot take over.
+- While `pending` or `revoked`, the latest presented secret is stored. An
+  approval (`pending` or `revoked` → `active`) trusts that secret, so operators
+  should check the reported model and versions before approving.
+- Revoking a `pending` installation deletes it; revoking an `active` one marks
+  it `revoked`, clears its token and ends its open session.
+- `/andromote/enroll` is rate limited per client IP (20 per minute, `429`).
+
+The server answers immediately when a session is waiting (`requested` or
+`active`, so a reconnecting agent rejoins it). Otherwise it waits up to `wait`
+seconds for a `session_requested` notification. Each poll updates
+`last_seen_at` and the reported metadata. An installation is **online** when
+`last_seen_at` is less than 75 s old.
+
+## Sessions
+
+States: `requested` → `active` (device peer connected) → `ended`.
+`end_reason` is one of `stopped`, `replaced`, `device_unreachable`
+(not active within 90 s), `viewer_gone` (no viewer for 120 s), `max_duration`
+(4 h), `revoked`, `device_ended` or `error`.
+
+Only one session per device can be open (`requested` or `active`); creating a
+new one ends the previous one with `replaced`. A session belongs to the user who
+created it. Only that user can obtain viewer tokens for it, and any user with
+`remote_access` can end it.
+
+Relay tokens are `Phoenix.Token`s (salt `"andromote relay"`, `max_age` 120 s)
+containing `%{s: session_id, r: "device" | "viewer", u: user_id | nil}`. They
+are single purpose: the relay rejects tokens for ended sessions.
+
+## Relay WebSocket
+
+URL: `<base>/andromote/relay/websocket?token=<relay token>` (`ws`/`wss` matching
+the base URL scheme). All application frames are **binary**: the first byte is
+the frame type and the rest is the payload. Text frames are ignored. Each
+connection allows one peer per role: a second `device` or `viewer` connection
+replaces the first, which is closed with a `system` `{"t":"replaced"}`.
+
+| Type | Name | Direction | Payload |
+| --- | --- | --- | --- |
+| `0x01` | VIDEO_CONFIG | device→viewer | UTF-8 JSON `{"codec":"h264"\|"jpeg","codec_string":"avc1.42C01F","width":1280,"height":720,"rotation":0,"screen_width":1920,"screen_height":1080}` |
+| `0x02` | VIDEO_FRAME | device→viewer | `flags:u8` (bit0 = key frame, bit1 = codec config), `pts_us:u64 BE`, data (H.264 Annex B access unit, or a JPEG image) |
+| `0x10` | CONTROL | viewer→device | UTF-8 JSON (see below) |
+| `0x11` | EVENT | device→viewer | UTF-8 JSON (see below) |
+| `0x20` | FILE_DATA | both | `transfer_id:u32 BE`, `offset:u64 BE`, chunk (≤ 64 KiB) |
+| `0x40` | SYSTEM | relay→peer | UTF-8 JSON from the relay |
+
+The relay keeps the device's `hello` EVENT, the last VIDEO_CONFIG and the last key frame (with SPS/PPS
+prepended) and sends them to a viewer that joins or rejoins, so the picture
+appears straight away. When the viewer's outbound queue is over its limit, the
+relay drops non-key VIDEO_FRAMEs until the next key frame. It then asks the
+device for one (`{"t":"keyframe"}`). CONTROL, EVENT, FILE_DATA and SYSTEM frames
+are never dropped. A viewer that joins also triggers a key frame request.
+
+H.264 is sent as Annex B with SPS/PPS in front of every key frame. The
+dashboard decodes it with WebCodecs `VideoDecoder`, configured with
+`codec_string` and no `description`. If WebCodecs or the codec is unavailable,
+the viewer sends `{"t":"video","codec":"jpeg"}` and the device switches to
+JPEG frames.
+
+### SYSTEM messages (relay → peer)
+
+- `{"t":"peer","role":"device"|"viewer","state":"connected"|"disconnected"}`
+- `{"t":"ended","reason":"<end_reason>"}`; the relay then closes the socket.
+- `{"t":"replaced"}`: another connection took this role.
+
+### CONTROL messages (viewer → device)
+
+Coordinates are normalized (`0.0..1.0`) to the current video frame, which shows
+the whole display in its current rotation.
+
+- `{"t":"touch","action":"down"|"move"|"up"|"cancel","id":0,"x":0.5,"y":0.5}` (multi-pointer, `id` 0..9)
+- `{"t":"scroll","x":0.5,"y":0.5,"dx":0,"dy":-1}` (wheel steps; positive `dy` scrolls down)
+- `{"t":"key","action":"down"|"up","code":66,"meta":0}`: Android `KeyEvent` key code and meta state
+- `{"t":"text","text":"hello"}`: types text; characters the virtual key map can't produce are pasted from the clipboard
+- `{"t":"nav","action":"back"|"home"|"recents"|"power"|"volume_up"|"volume_down"|"menu"|"notifications"|"wake"}`
+- `{"t":"clipboard_set","text":"…"}` sets the device clipboard; `{"t":"clipboard_get"}` asks for it
+- `{"t":"video","codec":"h264"|"jpeg","max_size":1280,"bitrate":2000000,"fps":24}` (any subset)
+- `{"t":"keyframe"}`
+- `{"t":"ping","ts":123}`
+- Files (every request has a client-chosen `req` id; paths are absolute):
+  - `{"t":"fs_list","req":1,"path":"/sdcard"}`
+  - `{"t":"fs_mkdir","req":2,"path":"/sdcard/new"}`
+  - `{"t":"fs_delete","req":3,"path":"/sdcard/x"}` (directories are deleted recursively)
+  - `{"t":"fs_rename","req":4,"from":"/sdcard/a","to":"/sdcard/b"}`
+  - `{"t":"fs_download","req":5,"transfer":7,"path":"/sdcard/a.log"}`
+  - `{"t":"fs_upload","req":6,"transfer":8,"path":"/sdcard/b.apk","size":12345,"overwrite":false}`
+  - `{"t":"fs_upload_end","transfer":8}`
+  - `{"t":"fs_ack","transfer":7,"offset":131072}`: download flow control
+  - `{"t":"fs_cancel","transfer":7}`
+
+### EVENT messages (device → viewer)
+
+- `{"t":"hello","agent_version","sdk_int","android_version","model","root_mode","uid":0,"screen":{"width","height","rotation","density"},"capabilities":{…}}`
+- `{"t":"pong","ts":123}`
+- `{"t":"clipboard","text":"…"}`: sent whenever the device clipboard changes (polled every second while a viewer is connected) and as the reply to `clipboard_get`
+- `{"t":"fs_result","req":1,"ok":true,"path":"/sdcard","entries":[{"name":"a.log","dir":false,"size":12,"mtime":1700000000000,"link":false}]}`
+- `{"t":"fs_result","req":3,"ok":false,"error":"permission_denied"|"not_found"|"exists"|"io_error"|"invalid_path"|"busy","message":"…"}`
+- `{"t":"fs_download_start","req":5,"transfer":7,"size":1234}`, then FILE_DATA chunks, then `{"t":"fs_download_end","transfer":7}`
+- `{"t":"fs_upload_ready","req":6,"transfer":8}`, then the viewer sends FILE_DATA; the device replies `{"t":"fs_ack","transfer":8,"offset":…}` every 256 KiB, then `{"t":"fs_upload_done","transfer":8}` after `fs_upload_end`
+- `{"t":"fs_transfer_error","transfer":7,"error":"…"}`
+- `{"t":"error","code":"capture_failed"|"input_failed"|"…","message":"…"}`
+
+Flow control: the side that sends file data keeps at most 1 MiB that the other
+side has not acknowledged with `fs_ack`. Each file is at most 2 GiB.
+
+### Audit (`andromote_events`)
+
+The relay JSON-decodes only CONTROL frames that contain `"fs_` or
+`"clipboard_` (any key order) and records metadata only (never file data or clipboard text):
+`file_download`, `file_upload`, `file_delete`, `file_rename`, `file_mkdir`,
+`clipboard_to_device`, `clipboard_from_device` (counted, not stored
+per change). Other events: `enrollment_pending`, `enrollment_approved`,
+`enrolled` (zero-touch), `revoked`, `session_requested`, `session_started`,
+`session_ended` (with `reason` and `duration_s`). Each event has the device,
+session, user and IP where known.
+
+## Dashboard REST API (authenticated user)
+
+Every route requires access to the device's organization. `GET` status needs
+devices `show`. Everything else needs the devices **`remote_access`** action,
+which only `admin`, `manager` and `device_manager` have.
+
+| Method | Path | Result |
+| --- | --- | --- |
+| GET | `/dashboard/devices/:device_id/andromote` | `{installation: null \| {status, online, last_seen_at, enrollment_method, app_version, agent_version, android_version, sdk_int, model, root_mode, id_source, capabilities, screen}, session: null \| {id, status, user_id, user_name, user_email, inserted_at}}` |
+| POST | `/dashboard/devices/:device_id/andromote/approve` | approves a `pending` installation |
+| DELETE | `/dashboard/devices/:device_id/andromote` | revokes the installation (ends its session) |
+| POST | `/dashboard/devices/:device_id/andromote/sessions` | `{session:{id,status}, token, relay_path}`; ends earlier sessions with `replaced` |
+| POST | `/dashboard/devices/:device_id/andromote/sessions/:id/token` | fresh viewer token for the session owner (for reconnects) |
+| DELETE | `/dashboard/devices/:device_id/andromote/sessions/:id` | ends the session (`stopped`) |
+| GET | `/dashboard/devices/:device_id/andromote/events?page=1&page_size=20` | audit events, newest first |
+
+Errors are `{error: code}`: `409 not_enrolled`, `409 invalid_state`,
+`403 not_session_owner`, `410 ended` (with `reason`) and `404 not_found`.
+Event entries are `{id, event_type, metadata, ip, session_id, user_id,
+user_name, user_email, inserted_at}` and the response is `{data, count}`.
+
+Whenever the installation or session changes (enroll, approve, revoke, the
+first poll after being offline, session request/start/end), the
+`device_updates:<device_id>` channel (UserSocket) pushes `andromote:status`
+with the same body as `GET /dashboard/devices/:device_id/andromote`. This works
+across nodes through the NOTIFY listener.
+
+## Configuration (backend)
+
+| Env | Default | Meaning |
+| --- | --- | --- |
+| `ANDROMOTE_BRIDGE_PORT` | unset (bridge off) | TCP port for the internal node-to-node bridge |
+| `ANDROMOTE_BRIDGE_HOST` | node hostname | address other nodes use to reach this node's bridge |
+| `ANDROMOTE_BRIDGE_SECRET` | derived from `SECRET_KEY_BASE` | HMAC key for bridge handshakes |
+
+The bridge carries session traffic between web nodes. Run it only on a private
+network, or keep a single web node. When the bridge is off and the two peers
+land on different nodes, the relay closes the second peer with
+`{"t":"ended","reason":"error"}`.
+
+Reverse proxies must allow WebSocket upgrades on `/andromote/relay/websocket`
+and long-poll requests of 35 s on `/andromote/poll`.
+
+## Android lifecycle (unattended)
+
+1. `BootReceiver` (`BOOT_COMPLETED`, `QUICKBOOT_POWERON`, `MY_PACKAGE_REPLACED`)
+   starts `AndromoteService` (`startForegroundService` on API 26+).
+2. The service obtains root with the player's strategy (`RootShell`): it looks
+   for an `su` binary, runs `su` with the command on stdin and checks `id` for
+   `uid=0`. Otherwise it falls back to loopback `adb shell`, running
+   `adb connect localhost` first when needed. Every command has a timeout, and
+   the service never `force-stop`s itself.
+   **Loopback adb fails while another adb connection is up.** Some players
+   (for example Intel `cht_cr_rvp` on 5.1.1 with AOSP `su`, which only allows
+   uid 0/2000) accept a single TCP adb client: while a host is connected over
+   network adb, the on-device `localhost:5555` transport stays `offline` and
+   the service reports `no_root`, and the on-device client kicks the host
+   session (`error: closed`). Loopback adb is needed only to launch the agent:
+   once the agent reports a fresh status, the service runs `adb kill-server`
+   (its server otherwise auto-attaches `localhost:5555` as an emulator
+   transport and keeps the slot), so a host can connect while the agent keeps
+   running. To relaunch the agent (after an upgrade or a crash), disconnect the
+   host and wait for the watchdog (30 s ticks; up to 5 minutes if root
+   detection already failed). Jobs started from
+   a host `adb shell` die when that session drops, even with `trap '' HUP`.
+   Apps need the `INTERNET` permission (inet gid) to reach loopback adb.
+3. The service writes the launch script and starts the agent detached:
+   `CLASSPATH=<apk> app_process /system/bin com.castmill.andromote.agent.Main --hardware-id … --state-dir …`.
+   The script first moves itself out of the app's cgroup, so the agent survives
+   when the app is killed.
+4. The agent holds the abstract socket `@castmill_andromote` (one instance) and
+   writes `status.json` every 10 s. The service checks that file every 30 s and
+   restarts a stale agent. An `AlarmManager` alarm restarts the service every
+   5 min, and the agent restarts the service when its process disappears.
+5. On first start, root runs these one-time exemptions:
+   `dumpsys deviceidle whitelist +com.castmill.andromote` (API 23+) and
+   `appops set com.castmill.andromote SYSTEM_ALERT_WINDOW allow` (API 23+).
+6. While a viewer is connected, the agent broadcasts
+   `com.castmill.andromote.SESSION_STATE` to the app, which shows the overlay.
+
+TLS on Android 4.4 and 5.1: the agent turns on TLS 1.2 itself and trusts the
+system certificates **plus** the bundled ISRG Root X1/X2 (Let's Encrypt), which
+older trust stores lack.
+
+## Testing
+
+- Backend: `cd packages/castmill && mix test test/castmill/andromote test/castmill/andromote_test.exs test/castmill_web/controllers/andromote`
+- Dashboard: `cd packages/dashboard && npx vitest run src/pages/andromote-page`
+- Addon: `cd packages/castmill/assets && npx vitest run ../lib/castmill/addons/devices/components/andromote-panel.test.tsx`
+- Android unit tests: `cd packages/platforms/andromote/android && ./gradlew testDebugUnitTest`
+- Emulator (API 30 `google_apis` image): `adb root`, install the APK, then
+  start the agent with `scripts/run-agent-adb.sh` and point it at the dev
+  server through `10.0.2.2:4000`.
+- Before release, check on physical rooted 4.4.4, 5.1.1 and 11 devices:
+  operation after a reboot with nobody at the device, a matching
+  `hardware_id`, control of the whole system UI, file transfer in both
+  directions, clipboard in both directions, and NAT.

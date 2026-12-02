@@ -1,0 +1,93 @@
+defmodule CastmillWeb.AndromoteDeviceController do
+  @moduledoc """
+  Device-side Andromote API: enrollment and the heartbeat/long poll for
+  session requests. See `agents/systems/ANDROMOTE.md`.
+  """
+  use CastmillWeb, :controller
+
+  alias Castmill.Andromote
+  alias Castmill.Andromote.Notifier
+
+  @max_wait_s 30
+  @enroll_limit_per_minute 20
+
+  def enroll(conn, params) do
+    ip = Andromote.client_ip(conn)
+
+    with :ok <- Castmill.RateLimiter.allow({:andromote_enroll, ip}, @enroll_limit_per_minute) do
+      case Andromote.enroll(params, ip) do
+        {:active, installation, token} ->
+          json(conn, %{status: "active", device_id: installation.device_id, token: token})
+
+        {:pending, installation} ->
+          conn
+          |> put_status(:accepted)
+          |> json(%{status: "pending", device_id: installation.device_id})
+
+        {:error, :unknown_device} ->
+          conn |> put_status(:not_found) |> json(%{status: "unknown_device"})
+
+        {:error, :revoked} ->
+          conn |> put_status(:forbidden) |> json(%{status: "revoked"})
+
+        {:error, :invalid} ->
+          conn |> put_status(:bad_request) |> json(%{status: "invalid"})
+      end
+    else
+      {:error, :rate_limited} ->
+        conn |> put_status(:too_many_requests) |> json(%{status: "rate_limited"})
+    end
+  end
+
+  def poll(conn, params) do
+    case authenticate(conn) do
+      nil ->
+        conn |> put_status(:unauthorized) |> json(%{status: "unauthorized"})
+
+      installation ->
+        ip = Andromote.client_ip(conn)
+        installation = Andromote.heartbeat(installation, params, ip)
+        device_id = installation.device_id
+        topic = "andromote:device:#{device_id}"
+
+        # Subscribe before checking so a request in between is not missed.
+        :ok = Notifier.subscribe(topic)
+
+        session =
+          case Andromote.get_open_session(device_id) do
+            nil -> wait_for_session(device_id, wait_ms(params))
+            session -> session
+          end
+
+        Notifier.unsubscribe(topic)
+
+        if session do
+          json(conn, %{session: Andromote.device_session_payload(session)})
+        else
+          json(conn, %{session: nil, poll_interval: 1})
+        end
+    end
+  end
+
+  defp wait_for_session(_device_id, 0), do: nil
+
+  defp wait_for_session(device_id, ms) do
+    receive do
+      {:andromote, "session_requested", _} -> Andromote.get_open_session(device_id)
+    after
+      ms -> nil
+    end
+  end
+
+  defp wait_ms(%{"wait" => wait}) when is_integer(wait),
+    do: (wait |> max(0) |> min(@max_wait_s)) * 1000
+
+  defp wait_ms(_), do: 0
+
+  defp authenticate(conn) do
+    case get_req_header(conn, "authorization") do
+      ["Bearer " <> token] -> Andromote.authenticate_token(String.trim(token))
+      _ -> nil
+    end
+  end
+end

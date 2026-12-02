@@ -132,6 +132,17 @@ does not change dashboard localization requirements.
   and run the action through `Device.runMaintenanceAction` so menu and
   dashboard triggers share it. Toast text is English only (no i18n).
 
+## Andromote on Devices
+
+- When `su` is unusable by apps, Andromote and the legacy player get root
+  through loopback adb. That fails while another adb connection is up, for
+  example your `adb connect <ip>:5555` session: the app reports `no_root` and
+  the host session keeps dropping. After installing or inspecting, run
+  `adb disconnect` and wait (up to the 5-minute root retry) for the agent to
+  launch. Once the
+  agent runs, the app stops its adb server and host adb can reconnect. See
+  `agents/systems/ANDROMOTE.md`.
+
 ## Light and Dark Mode
 
 - The dashboard, ui-common, and addons support light and dark mode. Every new

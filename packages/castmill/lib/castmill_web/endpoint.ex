@@ -32,6 +32,18 @@ defmodule CastmillWeb.Endpoint do
     ]
   )
 
+  # Andromote remote-session relay (binary frames, token in the query string).
+  socket("/andromote/relay", CastmillWeb.AndromoteRelaySocket,
+    websocket: [
+      path: "/websocket",
+      check_origin: false,
+      timeout: 60_000,
+      max_frame_size: 8_000_000,
+      connect_info: [:peer_data, :x_headers]
+    ],
+    longpoll: false
+  )
+
   # Socket used for real time communication with the user's browser (mostly observing devices)
   # This socket must use the same authentication as the user's browser (dashboard endpoints)
   socket("/user_socket", CastmillWeb.UserSocket,

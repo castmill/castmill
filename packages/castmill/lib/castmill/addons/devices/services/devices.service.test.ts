@@ -332,3 +332,103 @@ describe('DevicesService - Multiple Channel Assignment', () => {
     });
   });
 });
+
+describe('DevicesService - Andromote', () => {
+  const baseUrl = 'http://test.com';
+  const deviceId = 'device-1';
+  const root = `${baseUrl}/dashboard/devices/${deviceId}/andromote`;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const respond = (body: unknown, status = 200) =>
+    vi
+      .mocked(fetch)
+      .mockResolvedValueOnce(
+        new Response(body === null ? null : JSON.stringify(body), { status })
+      );
+
+  it('gets the installation status', async () => {
+    const payload = { installation: null, session: null };
+    respond(payload);
+    expect(await DevicesService.getAndromote(baseUrl, deviceId)).toEqual(
+      payload
+    );
+    expect(fetch).toHaveBeenCalledWith(
+      root,
+      expect.objectContaining({ method: 'GET' })
+    );
+  });
+
+  it('approves and revokes installations', async () => {
+    respond(null);
+    await DevicesService.approveAndromote(baseUrl, deviceId);
+    expect(fetch).toHaveBeenLastCalledWith(
+      `${root}/approve`,
+      expect.objectContaining({ method: 'POST' })
+    );
+    respond(null, 204);
+    await DevicesService.revokeAndromote(baseUrl, deviceId);
+    expect(fetch).toHaveBeenLastCalledWith(
+      root,
+      expect.objectContaining({ method: 'DELETE' })
+    );
+  });
+
+  it('creates, refreshes and ends sessions', async () => {
+    const grant = {
+      session: { id: 's1', status: 'requested' },
+      token: 'tok',
+      relay_path: '/andromote/relay/websocket',
+    };
+    respond(grant);
+    expect(
+      await DevicesService.createAndromoteSession(baseUrl, deviceId)
+    ).toEqual(grant);
+    expect(fetch).toHaveBeenLastCalledWith(
+      `${root}/sessions`,
+      expect.objectContaining({ method: 'POST' })
+    );
+
+    respond({ token: 'tok2' });
+    expect(
+      await DevicesService.refreshAndromoteToken(baseUrl, deviceId, 's1')
+    ).toEqual({ token: 'tok2' });
+    expect(fetch).toHaveBeenLastCalledWith(
+      `${root}/sessions/s1/token`,
+      expect.objectContaining({ method: 'POST' })
+    );
+
+    respond(null, 204);
+    await DevicesService.endAndromoteSession(baseUrl, deviceId, 's1');
+    expect(fetch).toHaveBeenLastCalledWith(
+      `${root}/sessions/s1`,
+      expect.objectContaining({ method: 'DELETE' })
+    );
+  });
+
+  it('lists audit events and accepts bare arrays', async () => {
+    const event = { id: 1, event_type: 'session_started', inserted_at: 'x' };
+    respond({ data: [event], count: 3 });
+    expect(
+      await DevicesService.listAndromoteEvents(baseUrl, deviceId, 2, 5)
+    ).toEqual({ data: [event], count: 3 });
+    expect(fetch).toHaveBeenLastCalledWith(
+      `${root}/events?page=2&page_size=5`,
+      expect.objectContaining({ method: 'GET' })
+    );
+
+    respond([event]);
+    expect(await DevicesService.listAndromoteEvents(baseUrl, deviceId)).toEqual(
+      { data: [event], count: 1 }
+    );
+  });
+
+  it('throws HttpError with the status on failures', async () => {
+    respond({ errors: { detail: 'Forbidden' } }, 403);
+    await expect(
+      DevicesService.createAndromoteSession(baseUrl, deviceId)
+    ).rejects.toMatchObject({ status: 403 });
+  });
+});

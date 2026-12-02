@@ -15,6 +15,7 @@ import {
 import { Device } from '../interfaces/device.interface';
 import { DevicesService } from '../services/devices.service';
 import { DeviceNotice } from './device-section';
+import { AndromotePanel, AndromotePanelProps } from './andromote-panel';
 
 import './maintainance.scss';
 import { DeviceCommand } from '../types/device-command.type';
@@ -32,6 +33,10 @@ export const Maintainance: Component<{
   device: Device;
   onDeviceUpdated?: (device: Partial<Device>) => void;
   t?: (key: string, params?: Record<string, any>) => string;
+  /** User may use Andromote (devices `remote_access`). */
+  canRemoteAccess?: boolean;
+  socket?: AndromotePanelProps['socket'];
+  formatDate?: AndromotePanelProps['formatDate'];
 }> = (props) => {
   const t = props.t || ((key: string) => key);
   const toast = useToast();
@@ -257,6 +262,16 @@ export const Maintainance: Component<{
           <p>{t('devices.maintenance.offlineMessage')}</p>
         </DeviceNotice>
       </Show>
+
+      <AndromotePanel
+        baseUrl={props.baseUrl}
+        organizationId={props.organizationId}
+        deviceId={props.device.id}
+        canRemoteAccess={!!props.canRemoteAccess}
+        socket={props.socket}
+        formatDate={props.formatDate}
+        t={props.t}
+      />
 
       <SectionCard
         icon={BsTools}

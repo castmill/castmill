@@ -81,6 +81,9 @@ const DeviceView: Component<{
     !props.store?.permissions ||
     props.store.permissions.matrix.devices.includes('update');
 
+  const canRemoteAccess = () =>
+    !!props.store?.permissions?.matrix?.devices?.includes('remote_access');
+
   const updateDevice = async (device: DeviceUpdate) => {
     setLoading(true);
 
@@ -260,6 +263,9 @@ const DeviceView: Component<{
           onDeviceUpdated={(device) => {
             props.onChange?.({ ...props.device, ...device });
           }}
+          canRemoteAccess={canRemoteAccess()}
+          socket={props.store?.socket as any}
+          formatDate={props.store?.i18n?.formatDate}
           t={t}
         />
       ),

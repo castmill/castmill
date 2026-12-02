@@ -33,7 +33,8 @@ export type Action =
   | 'update'
   | 'delete'
   | 'publish'
-  | 'manage';
+  | 'manage'
+  | 'remote_access';
 
 export interface PermissionsResponse {
   role: Role;

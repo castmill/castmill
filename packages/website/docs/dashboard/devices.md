@@ -155,6 +155,8 @@ The **Automations** section lists the automations this device runs, whether **As
 
 The player shows a short message on the screen, such as "Rebooting", before it runs a command.
 
+On rooted Android players with Andromote installed, **Maintenance** also has a **Remote management** panel. Use it to open a remote session where you see and control the whole device, transfer files and share the clipboard. See [Andromote remote management](/docs/players/andromote).
+
 The dashboard has no command to quit the player or shut the device down. On players that support them, those actions are available in the on-screen menu. See [On-screen menu and debugging](/docs/players/on-screen-menu-and-debugging).
 
 ### Recover lost settings

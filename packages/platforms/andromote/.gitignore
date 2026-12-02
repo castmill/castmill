@@ -1,0 +1,10 @@
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+selftest-out/
+*.iml
+mock-out/
+!.gitignore
+!android/gradle/wrapper/gradle-wrapper.jar

@@ -13,6 +13,11 @@ import {
 import { authFetch } from '../../common/services/auth-fetch';
 import { DeviceCommand } from '../types/device-command.type';
 import { DeviceEvent } from '../interfaces/device-event.interface';
+import {
+  AndromoteEventsPage,
+  AndromoteSessionGrant,
+  AndromoteStatus,
+} from '../interfaces/andromote.interface';
 import { DeviceUpdate } from '../components/device-details';
 
 export interface DeviceAutomationRule {
@@ -716,7 +721,113 @@ export const DevicesService = {
   ) {
     return await removeChannelFromDevice(baseUrl, deviceId, channelId);
   },
+
+  /**
+   * Andromote installation and open session of a device.
+   */
+  async getAndromote(baseUrl: string, deviceId: string) {
+    const response = await authFetch(andromoteUrl(baseUrl, deviceId), {
+      method: 'GET',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    return handleResponse<AndromoteStatus>(response, { parse: true });
+  },
+
+  /**
+   * Approves an installation that is waiting for approval.
+   */
+  async approveAndromote(baseUrl: string, deviceId: string) {
+    const response = await authFetch(
+      `${andromoteUrl(baseUrl, deviceId)}/approve`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' } }
+    );
+    await handleResponse(response);
+  },
+
+  /**
+   * Revokes the installation and ends its session.
+   */
+  async revokeAndromote(baseUrl: string, deviceId: string) {
+    const response = await authFetch(andromoteUrl(baseUrl, deviceId), {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    await handleResponse(response);
+  },
+
+  /**
+   * Opens a remote session (ending earlier ones) and returns a viewer token.
+   */
+  async createAndromoteSession(baseUrl: string, deviceId: string) {
+    const response = await authFetch(
+      `${andromoteUrl(baseUrl, deviceId)}/sessions`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' } }
+    );
+    return handleResponse<AndromoteSessionGrant>(response, { parse: true });
+  },
+
+  /**
+   * Fresh viewer token for reconnecting to a session.
+   */
+  async refreshAndromoteToken(
+    baseUrl: string,
+    deviceId: string,
+    sessionId: string
+  ) {
+    const response = await authFetch(
+      `${andromoteUrl(baseUrl, deviceId)}/sessions/${encodeURIComponent(sessionId)}/token`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' } }
+    );
+    return handleResponse<{ token: string; relay_path?: string }>(response, {
+      parse: true,
+    });
+  },
+
+  /**
+   * Ends a session.
+   */
+  async endAndromoteSession(
+    baseUrl: string,
+    deviceId: string,
+    sessionId: string
+  ) {
+    const response = await authFetch(
+      `${andromoteUrl(baseUrl, deviceId)}/sessions/${encodeURIComponent(sessionId)}`,
+      { method: 'DELETE', headers: { 'Content-Type': 'application/json' } }
+    );
+    await handleResponse(response);
+  },
+
+  /**
+   * Audit events, newest first.
+   */
+  async listAndromoteEvents(
+    baseUrl: string,
+    deviceId: string,
+    page = 1,
+    pageSize = 20
+  ) {
+    const query = new URLSearchParams({
+      page: String(page),
+      page_size: String(pageSize),
+    });
+    const response = await authFetch(
+      `${andromoteUrl(baseUrl, deviceId)}/events?${query}`,
+      { method: 'GET', headers: { 'Content-Type': 'application/json' } }
+    );
+    const result = await handleResponse<
+      AndromoteEventsPage | AndromoteEventsPage['data']
+    >(response, { parse: true });
+    if (Array.isArray(result)) {
+      return { data: result, count: result.length };
+    }
+    const data = result?.data ?? [];
+    return { data, count: result?.count ?? data.length };
+  },
 };
+
+const andromoteUrl = (baseUrl: string, deviceId: string) =>
+  `${baseUrl}/dashboard/devices/${encodeURIComponent(deviceId)}/andromote`;
 
 /**
  * Adds a channel to a device.

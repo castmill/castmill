@@ -252,6 +252,14 @@ defmodule CastmillWeb.Router do
     post("/:device_id/info", DeviceController, :info)
   end
 
+  # Andromote app on Android devices: enrollment and the heartbeat/long poll.
+  scope "/andromote", CastmillWeb do
+    pipe_through(:device_api)
+
+    post("/enroll", AndromoteDeviceController, :enroll)
+    post("/poll", AndromoteDeviceController, :poll)
+  end
+
   # Allows starting a signup process for Passkeys
   pipeline :dashboard do
     plug(:put_secure_browser_headers)
@@ -834,6 +842,21 @@ defmodule CastmillWeb.Router do
     )
 
     post("/devices/:device_id/commands", DeviceController, :send_command)
+
+    # Andromote remote management (see agents/systems/ANDROMOTE.md)
+    get("/devices/:device_id/andromote", AndromoteController, :show)
+    delete("/devices/:device_id/andromote", AndromoteController, :revoke)
+    post("/devices/:device_id/andromote/approve", AndromoteController, :approve)
+    get("/devices/:device_id/andromote/events", AndromoteController, :events)
+    post("/devices/:device_id/andromote/sessions", AndromoteController, :create_session)
+
+    post(
+      "/devices/:device_id/andromote/sessions/:id/token",
+      AndromoteController,
+      :session_token
+    )
+
+    delete("/devices/:device_id/andromote/sessions/:id", AndromoteController, :end_session)
     get("/devices/:device_id/events", DeviceController, :list_events)
     delete("/devices/:device_id/events", DeviceController, :delete_events)
     get("/devices/:device_id/cache", DeviceController, :get_cache)

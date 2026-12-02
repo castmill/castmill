@@ -35,6 +35,7 @@ agents/
 | Automations (event-driven actions)   | `agents/systems/AUTOMATIONS.md`         |
 | White-label email branding           | `agents/systems/EMAIL-BRANDING.md`      |
 | Castmill OS platform (Linux OS)      | `agents/systems/CASTMILL-OS.md`         |
+| Andromote (Android remote control)   | `agents/systems/ANDROMOTE.md`           |
 
 ## 🏗️ Project Structure
 

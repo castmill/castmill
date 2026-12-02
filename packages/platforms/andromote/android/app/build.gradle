@@ -1,0 +1,91 @@
+apply plugin: 'com.android.application'
+
+// Release signing mirrors packages/platforms/android-player/android/app/build.gradle.
+// Andromote MUST be signed with the same key as the Castmill player so that
+// Settings.Secure.ANDROID_ID (scoped per signing key on API 26+) matches the
+// player's hardware_id.
+def releaseStoreFile = System.getenv('CM_ANDROID_KEYSTORE')
+def releaseStorePassword = System.getenv('CM_ANDROID_KEYSTORE_PASSWORD')
+def releaseKeyAlias = System.getenv('CM_ANDROID_KEY_ALIAS')
+def releaseKeyPassword = System.getenv('CM_ANDROID_KEY_PASSWORD')
+def hasReleaseSigning = releaseStoreFile && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
+def defaultBaseUrl = project.findProperty('andromoteDefaultBaseUrl') ?: 'https://api.castmill.io'
+
+android {
+    namespace 'com.castmill.andromote'
+    compileSdk 34
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    defaultConfig {
+        applicationId 'com.castmill.andromote'
+        minSdkVersion 19
+        //noinspection ExpiredTargetSdkVersion
+        targetSdkVersion 30
+        versionCode 1
+        versionName '1.0.0'
+        buildConfigField 'String', 'DEFAULT_BASE_URL', "\"${defaultBaseUrl}\""
+        buildConfigField 'String', 'AGENT_VERSION', "\"1.0.0\""
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    signingConfigs {
+        release {
+            if (hasReleaseSigning) {
+                storeFile file(releaseStoreFile)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // The agent is loaded by app_process and uses reflection; keep code unshrunk.
+            minifyEnabled false
+            signingConfig hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    lint {
+        abortOnError true
+        // targetSdk 30 is deliberate: these devices are sideloaded and never go through Play.
+        disable 'ExpiredTargetSdkVersion', 'OldTargetApi'
+        // The agent intentionally uses hidden framework APIs (as scrcpy does) via reflection.
+        disable 'PrivateApi', 'DiscouragedPrivateApi', 'SoonBlockedPrivateApi', 'BlockedPrivateApi'
+        // Low-level device tooling: deliberate choices, not mistakes.
+        disable 'SetWorldReadable', 'SdCardPath', 'WakelockTimeout', 'GradleDependency', 'NewerVersionAvailable', 'UnspecifiedRegisterReceiverFlag'
+    }
+
+    testOptions {
+        unitTests.returnDefaultValues = true
+        unitTests.all {
+            // Keep test scratch files (TemporaryFolder) inside the build directory.
+            def scratch = file("$buildDir/tmp/unit-tests")
+            doFirst { scratch.mkdirs() }
+            systemProperty 'java.io.tmpdir', scratch.absolutePath
+        }
+    }
+
+    packagingOptions {
+        resources {
+            excludes += ['META-INF/*.kotlin_module', 'META-INF/*.version']
+        }
+    }
+}
+
+dependencies {
+    // OkHttp 3.12.x is the last line that supports API < 21.
+    implementation 'com.squareup.okhttp3:okhttp:3.12.13'
+    testImplementation 'junit:junit:4.13.2'
+    // Real org.json implementation for JVM unit tests (android.jar only has stubs).
+    testImplementation 'org.json:json:20231013'
+}

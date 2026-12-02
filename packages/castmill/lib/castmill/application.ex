@@ -146,6 +146,8 @@ defmodule Castmill.Application do
     web_only = [
       # Start the single-use WebAuthn challenge store
       CastmillWeb.ChallengeStore,
+      # Andromote remote-management relays, signaling and session reaper
+      Castmill.Andromote.Supervisor,
       # Start the Endpoint (http/https)
       CastmillWeb.Endpoint
     ]

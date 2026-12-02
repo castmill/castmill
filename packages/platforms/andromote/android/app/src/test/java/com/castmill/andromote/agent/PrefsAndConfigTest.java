@@ -1,0 +1,146 @@
+package com.castmill.andromote.agent;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import java.util.Map;
+import org.junit.Test;
+
+public class PrefsAndConfigTest {
+  static final String CAPACITOR =
+      "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
+          + "    <string name=\"credentials\">{&quot;device&quot;:{&quot;id&quot;:&quot;7c9e&quot;,"
+          + "&quot;name&quot;:&quot;Lobby &amp; bar&quot;,&quot;token&quot;:&quot;s3cr&lt;t&quot;}}</string>\n"
+          + "    <string name=\"BASE_URL\">https://api.example.com</string>\n"
+          + "    <string name=\"empty\" />\n"
+          + "    <boolean name=\"flag\" value=\"true\" />\n"
+          + "    <int name=\"count\" value=\"3\" />\n"
+          + "</map>\n";
+
+  @Test
+  public void parsesCapacitorStorage() {
+    Map<String, String> p = PrefsXml.parseSharedPrefs(CAPACITOR);
+    assertEquals("https://api.example.com", p.get("BASE_URL"));
+    assertEquals("", p.get("empty"));
+    assertEquals("true", p.get("flag"));
+    assertEquals("3", p.get("count"));
+    Credentials c = Credentials.parse(p.get("credentials"));
+    assertEquals("7c9e", c.deviceId);
+    assertEquals("s3cr<t", c.token);
+  }
+
+  @Test
+  public void parsesLegacyFlatCredentials() {
+    String xml = "<map><string name=\"CREDENTIALS\">{&quot;id&quot;:&quot;a&quot;,&quot;token&quot;:&quot;b&quot;}</string></map>";
+    Credentials c = Credentials.parse(PrefsXml.parseSharedPrefs(xml).get("CREDENTIALS"));
+    assertEquals("a", c.deviceId);
+    assertEquals("b", c.token);
+  }
+
+  @Test
+  public void invalidCredentials() {
+    assertNull(Credentials.parse(null));
+    assertNull(Credentials.parse("not json"));
+    assertNull(Credentials.parse("{\"device\":{\"id\":\"x\"}}"));
+    assertTrue(PrefsXml.parseSharedPrefs(null).isEmpty());
+  }
+
+  @Test
+  public void numericEntities() {
+    assertEquals("a&b<>\"'é", PrefsXml.decode("a&amp;b&lt;&gt;&quot;&apos;&#xE9;"));
+    assertEquals("A&bogus;", PrefsXml.decode("&#65;&bogus;"));
+  }
+
+  static final String SSAID =
+      "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>\n<settings version=\"-1\">\n"
+          + "  <setting id=\"0\" name=\"userkey\" value=\"ABCDEF\" package=\"android\" defaultValue=\"ABCDEF\" defaultSysSet=\"true\" tag=\"null\" />\n"
+          + "  <setting id=\"3\" name=\"10120\" value=\"3a6f296abd6077f0\" package=\"com.castmill.android.app\" defaultValue=\"3a6f296abd6077f0\" defaultSysSet=\"false\" tag=\"null\" />\n"
+          + "  <setting id=\"4\" name=\"10169\" value=\"dc0dde6a03aebc3d\" package=\"com.castmill.andromote\" />\n"
+          + "</settings>\n";
+
+  @Test
+  public void parsesSsaid() {
+    assertEquals("3a6f296abd6077f0", PrefsXml.ssaidFor(SSAID, "com.castmill.android.app"));
+    assertEquals("dc0dde6a03aebc3d", PrefsXml.ssaidFor(SSAID, "com.castmill.andromote"));
+    assertNull(PrefsXml.ssaidFor(SSAID, "com.other"));
+  }
+
+  @Test
+  public void detectsBinaryXml() {
+    assertTrue(PrefsXml.isBinaryXml(new byte[] {'A', 'B', 'X', 0}));
+    assertFalse(PrefsXml.isBinaryXml("<?xml".getBytes()));
+    assertFalse(PrefsXml.isBinaryXml(null));
+  }
+
+  @Test
+  public void hardwareIdPrefersPlayerSsaidOnScopedApis() {
+    Config.Identity a = Config.resolveHardwareId("app", "player", 30);
+    assertEquals("player", a.hardwareId);
+    assertEquals("ssaid_player", a.source);
+    Config.Identity same = Config.resolveHardwareId("x", "x", 30);
+    assertEquals("android_id", same.source);
+    Config.Identity old = Config.resolveHardwareId("app", "player", 22);
+    assertEquals("app", old.hardwareId);
+    assertEquals("android_id", old.source);
+    assertEquals("android_id", Config.resolveHardwareId("app", null, 30).source);
+    assertEquals("p", Config.resolveHardwareId(null, "p", 19).hardwareId);
+    assertNull(Config.resolveHardwareId(null, null, 30));
+  }
+
+  @Test
+  public void baseUrlOrder() {
+    assertEquals("https://p", Config.resolveBaseUrl("https://p/", "https://player", "https://arg", "https://def"));
+    assertEquals("https://player", Config.resolveBaseUrl(null, "https://player", "https://arg", "https://def"));
+    assertEquals("https://arg", Config.resolveBaseUrl("junk", "", "https://arg", "https://def"));
+    assertEquals("https://def", Config.resolveBaseUrl(null, null, null, "https://def"));
+    assertNull(Config.resolveBaseUrl(null, null, null, null));
+  }
+
+  @Test
+  public void args() {
+    Args a =
+        Args.parse(new String[] {"--hardware-id", "h", "--state-dir", "/s", "--app-uid", "10169", "--root-mode",
+            "su", "--base-url", " ", "--unknown", "--selftest", "/o"});
+    assertEquals("h", a.hardwareId);
+    assertEquals("/s", a.stateDir);
+    assertEquals(10169, a.appUid);
+    assertEquals("su", a.rootMode);
+    assertNull(a.baseUrl);
+    assertEquals("/o", a.selftestDir);
+    assertEquals(-1, Args.parse(new String[] {"--app-uid", "x"}).appUid);
+  }
+
+  @Test
+  public void appBridgeCommands() {
+    assertEquals(
+        "[am, broadcast, --user, 0, -a, com.castmill.andromote.SESSION_STATE, -n, "
+            + "com.castmill.andromote/.SessionStateReceiver, --ez, active, true]",
+        AppBridge.sessionStateCommand(true, 30).toString());
+    assertEquals(
+        "[am, broadcast, -a, com.castmill.andromote.SESSION_STATE, -n, "
+            + "com.castmill.andromote/.SessionStateReceiver, --ez, active, false]",
+        AppBridge.sessionStateCommand(false, 16).toString());
+    assertEquals(
+        "[am, start-foreground-service, --user, 0, -n, com.castmill.andromote/.AndromoteService]",
+        AppBridge.startServiceCommand(30).toString());
+    assertEquals("[am, startservice, --user, 0, -n, com.castmill.andromote/.AndromoteService]",
+        AppBridge.startServiceCommand(19).toString());
+  }
+
+  @Test
+  public void appCmdline() {
+    assertTrue(AppBridge.isAppCmdline("com.castmill.andromote\0"));
+    assertTrue(AppBridge.isAppCmdline("com.castmill.andromote:bg\0"));
+    assertFalse(AppBridge.isAppCmdline("castmill-andromote-agent\0"));
+    assertFalse(AppBridge.isAppCmdline("sh\0-c\0com.castmill.andromote\0"));
+  }
+
+  @Test
+  public void processGroupParsesProcStatWithSpacesInName() {
+    assertEquals(4041, Main.processGroup("4041 (andromote agent) S 1 4041 4032 0 -1 1077944576"));
+    assertEquals(-1, Main.processGroup("garbage"));
+    assertEquals(-1, Main.processGroup(null));
+  }
+}
