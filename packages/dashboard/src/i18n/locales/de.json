@@ -1117,6 +1117,33 @@
       "uploadVideo": "Neues Video hochladen",
       "uploadMedia": "Neue Mediendatei hochladen",
       "description": "Die hochgeladene Datei wird für dieses Widget ausgewählt und erscheint nach der Verarbeitung in Ihrer Medienbibliothek."
+    },
+    "transition": {
+      "label": "Übergang",
+      "duration": "Übergangsdauer",
+      "description": "Animation zwischen Elementen, auch vom letzten Element zurück zum ersten. Die Dauer der Elemente ändert sich nicht.",
+      "types": {
+        "none": "Keiner",
+        "crossfade": "Überblenden",
+        "sweepRight": "Nach rechts wischen",
+        "sideScroll": "Seitlich schieben",
+        "flip": "Umdrehen",
+        "cube": "Würfel"
+      },
+      "durations": {
+        "short": "Kurz (0,5 s)",
+        "medium": "Mittel (1 s)",
+        "long": "Lang (2 s)"
+      },
+      "updated": "Übergang erfolgreich aktualisiert",
+      "updateError": "Fehler beim Aktualisieren des Übergangs: {{error}}",
+      "item": {
+        "chipTitle": "Übergang vom vorherigen Element",
+        "chipTitleFirst": "Übergang vom letzten Element, wenn die Playlist neu beginnt",
+        "default": "Standardwert",
+        "custom": "Angepasst",
+        "useDefault": "Playlist-Standard ({{transition}})"
+      }
     }
   },
   "layouts": {

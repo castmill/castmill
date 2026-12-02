@@ -156,7 +156,19 @@ preview isn't visible there; wide layouts seek the preview instead. If the
 config for a picked widget is cancelled, the picker stays open. Removing an
 item asks for confirmation.
 Settings is a single full-width card with no Save or Reset buttons: name,
-aspect ratio (with its hint) and a created/updated footer. The name (`PlaylistNameField`)
+transition type and length (saved on change into `settings.transition`,
+keeping other settings keys), aspect ratio (with its hint) and a
+created/updated footer. Per-item overrides of that transition live in the
+item list, not Settings: `ItemTransition` renders a folder-style tab joined to the
+top of each item card (the transition *into* it from the previous item; the
+first item's tab covers the loop from the last), labelled Default or Custom.
+The tab opens an in-place popover (no modal) with a transition radio list
+starting with "Playlist default" and a length segmented control; every choice
+saves immediately and keeps it open; the close button, Escape or an outside
+press closes it. Saving replaces the item and remounts its card, so
+`PlaylistItems` owns the open item id and serializes the saves. It saves through
+`updateItemInPlaylist` with `{ transition }` (`null` = inherit), updating the
+item optimistically and reverting on error. The name (`PlaylistNameField`)
 saves on blur or Enter. Escape, or leaving with an invalid name, reverts it.
 Custom ratios save when focus leaves the width/height pair or on Enter. Renames
 call `onChange` so the drawer title and table refresh. Toggle the editor cards with `is-hidden` instead of

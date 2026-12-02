@@ -918,7 +918,9 @@ defmodule CastmillWeb.MCP.Tools do
         "name" => "update_playlist_item",
         "title" => "Update playlist item",
         "description" =>
-          "Updates playlist item attributes such as {duration, offset} or transitions.",
+          "Updates playlist item attributes: duration, offset or transition. 'transition' " <>
+            "({type, duration}) overrides the playlist transition into this item from the " <>
+            "previous one; null uses the playlist's settings.transition again.",
         "inputSchema" =>
           object(
             %{

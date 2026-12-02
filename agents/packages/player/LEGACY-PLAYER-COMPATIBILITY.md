@@ -2,6 +2,9 @@
 
 ## Scope
 
+For debugging deployed Android units, see
+[ANDROID-LEGACY-TROUBLESHOOTING.md](./ANDROID-LEGACY-TROUBLESHOOTING.md).
+
 Legacy Android players run the legacy adapter in Crosswalk on Android 5.1. Treat them
 as an old Chromium browser even when the device itself has a newer Android WebView.
 The legacy adapter Vite build targets Chrome 38:
@@ -151,6 +154,10 @@ Put revisions in the data URL's MIME parameters, never a `#fragment`: Crosswalk
 The fetch polyfill upgrades older fragment-versioned cache URLs while reading
 them so existing offline data remains usable.
 Keep its 30-second timeout, HTTP failure/206 rejection, and Range-request guard.
+Some legacy boards have no working RTC or NTP and boot at their epoch (e.g.
+2014/2015). `ResourceManager.getData` therefore treats a negative cache age
+(`storedAt` in the future) as stale; otherwise playlists and channels cached
+under the correct clock would be served indefinitely after such a reboot.
 The legacy Android adapter renders public `https://broker.images.castmill.io`
 images directly using Crosswalk's HTTP cache. It bypasses both the native
 downloader (the broker omits HEAD lengths and ignores ranges) and the IndexedDB
@@ -482,6 +489,20 @@ Avoid adding a large polyfill merely for a narrow use case. For example, a
 `ResizeObserver` polyfill may poll or use fragile mutation heuristics. Native
 `ResizeObserver` plus a `window.resize` fallback is more reliable and keeps the
 legacy bundle smaller.
+
+### Playlist transitions
+
+Playlist transitions (crossfade, sweep right, side scroll, flip) animate only
+`opacity` and GSAP transforms with `force3D`, never `left`/`width`, so Chrome 38
+can composite them. Sweep right moves one layer and is the cheapest; side
+scroll moves two; crossfade blends one layer over an opaque one; flip needs 3D
+transforms and backface culling and is the most expensive. The next item is preloaded before its slot, which keeps at most
+two layers, and therefore two video decoders, mounted: the current item and the
+prepared next one. A prepare request waits until the running transition has
+removed the outgoing layer, and a prepared layer that reports `blocked$` is
+dropped instead of taking a decoder early. Validate video-to-video crossfades,
+sweep frame rate and a single-item video loop on old WebOS and Android 5.1
+hardware.
 
 ## CSS and Layout Rules
 

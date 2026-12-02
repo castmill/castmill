@@ -41,7 +41,30 @@ export interface DebugOverlayState {
   next?: DebugItemInfo;
   /** The playlist that is playing the item, i.e. the one in this renderer. */
   playlist?: DebugPlaylistInfo;
+  /** The playlist transition and preloading of the next item. */
+  transition?: DebugTransitionInfo;
   health?: string[];
+}
+
+export interface DebugTransitionInfo {
+  type: string;
+  /** Duration preset; unset for `none` (a cut to the preloaded item). */
+  preset?: string;
+  /** Preset duration in milliseconds. */
+  duration?: number;
+  /** Whether the current item overrides the playlist transition. */
+  override?: boolean;
+  /** Whether a single item alternates with a copy of itself. */
+  twin?: boolean;
+  active?: { elapsed: number; duration: number };
+  next?: { name: string; state: 'preparing' | 'ready'; ms: number };
+  run: number;
+  cut: number;
+  forced: number;
+  preloads: number;
+  peakPreload: number;
+  /** How long the last cut kept the outgoing item until the next painted. */
+  lastHold?: number;
 }
 
 export interface DebugPlaylistInfo {
@@ -219,6 +242,29 @@ export function describeDebugPlaylist(
   };
 }
 
+/**
+ * Lines describing the playlist transition, or none without one. The first
+ * line is the group title; the overlay shows the rest indented below it.
+ */
+export function describeDebugTransition(
+  info: DebugTransitionInfo | undefined
+): string[] {
+  if (!info) return [];
+  const state = info.active
+    ? `running ${Math.round(info.active.elapsed)}/${info.active.duration}ms`
+    : info.next
+      ? info.next.state === 'ready'
+        ? `ready ${quotedName(info.next.name)} prep ${info.next.ms}ms`
+        : `preload ${quotedName(info.next.name)} ${info.next.ms}ms`
+      : 'idle';
+  return [
+    `Transition ${info.type}${info.preset ? ` · ${info.preset} ${info.duration}ms` : ' · cut'}${info.override ? ' · item' : ''}${info.twin ? ' · twin' : ''}`,
+    `state ${state}`,
+    `runs ${info.run} · cut ${info.cut} · forced ${info.forced}`,
+    `preloads ${info.preloads} · peak ${info.peakPreload}ms${info.lastHold !== undefined ? ` · hold ${Math.round(info.lastHold)}ms` : ''}`,
+  ];
+}
+
 const OVERLAY_PROPERTY = '__castmillDebugOverlay';
 
 interface DebugContainer extends HTMLElement {
@@ -320,6 +366,8 @@ export class DebugOverlay {
   private el?: HTMLElement;
   private sections: SectionElements[] = [];
   private healthLines: HTMLElement[] = [];
+  private transitionGroup?: HTMLElement;
+  private transitionLines: HTMLElement[] = [];
 
   constructor(private readonly container: HTMLElement) {
     (container as DebugContainer)[OVERLAY_PROPERTY] = this;
@@ -350,12 +398,45 @@ export class DebugOverlay {
     if (el.parentNode !== container) container.appendChild(el);
     if (el.style.display !== 'block') el.style.display = 'block';
     this.render(el, views);
+    this.renderTransition(el, describeDebugTransition(state.transition));
     const health = state.health ?? [];
     while (this.healthLines.length > health.length) {
       el.removeChild(this.healthLines.pop()!);
     }
     health.forEach((text, i) => {
       const row = this.healthLines[i] ?? (this.healthLines[i] = line(el));
+      setText(row, text);
+    });
+  }
+
+  /** Transition lines in their own outlined group above the health lines. */
+  private renderTransition(el: HTMLElement, lines: string[]): void {
+    let group = this.transitionGroup;
+    if (!lines.length) {
+      if (group && group.style.display !== 'none') group.style.display = 'none';
+      return;
+    }
+    if (!group) {
+      group = this.transitionGroup = document.createElement('div');
+      group.setAttribute('data-debug-transition', '');
+      group.style.margin = '0.3em 0';
+      group.style.paddingLeft = '0.5em';
+      group.style.borderLeft = '0.2em solid #f0c040';
+    }
+    if (group.parentNode !== el) {
+      el.insertBefore(group, this.healthLines[0] ?? null);
+    }
+    if (group.style.display !== 'block') group.style.display = 'block';
+    while (this.transitionLines.length > lines.length) {
+      group.removeChild(this.transitionLines.pop()!);
+    }
+    lines.forEach((text, i) => {
+      let row = this.transitionLines[i];
+      if (!row) {
+        row = this.transitionLines[i] = line(group!);
+        if (i === 0) row.style.fontWeight = 'bold';
+        else row.style.paddingLeft = '0.8em';
+      }
       setText(row, text);
     });
   }
@@ -371,6 +452,8 @@ export class DebugOverlay {
     this.el = undefined;
     this.sections = [];
     this.healthLines = [];
+    this.transitionGroup = undefined;
+    this.transitionLines = [];
   }
 
   private hasVisibleDescendant(): boolean {
@@ -432,15 +515,16 @@ export class DebugOverlay {
     style.right = '0.5em';
     style.zIndex = '2147483000';
     // Fixed width so that the box doesn't resize as the text changes; long
-    // lines are truncated with an ellipsis. The bar row is 20.6em wide.
-    style.width = '21em';
+    // lines are truncated with an ellipsis. 32.8em at 10px is 30% wider than
+    // the former 21em at 12px.
+    style.width = '32.8em';
     style.maxWidth = '90%';
     style.padding = '0.4em 0.6em';
     style.background = 'rgba(0, 0, 0, 0.7)';
     style.color = '#fff';
     style.fontFamily = 'monospace';
     // Fixed size: renderer elements may inherit scaled widget font sizes.
-    style.fontSize = '12px';
+    style.fontSize = '10px';
     style.lineHeight = '1.3';
     style.overflow = 'hidden';
     style.textAlign = 'left';

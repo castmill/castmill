@@ -31,6 +31,11 @@ import {
 } from '../../common/utils/widget-catalog-utils';
 import styles from './playlist-item.module.scss';
 import { countOverrides } from './text-overrides';
+import {
+  ItemTransition,
+  ItemTransitionGroup,
+  ItemTransitionValue,
+} from './item-transition';
 
 import {
   Component,
@@ -299,6 +304,23 @@ export const PlaylistItem: Component<{
   /** Briefly highlights the item after it has been moved. */
   highlighted?: boolean;
   animate: boolean;
+  /**
+   * Shows the connector above the item for the transition into it from the
+   * previous item; null resets the item to the playlist default.
+   */
+  transition?: {
+    playlistDefault: ItemTransitionValue;
+    onChange: (
+      item: JsonPlaylistItem,
+      transition: ItemTransitionValue | null
+    ) => Promise<boolean>;
+    /** A choice still waiting to be saved; shown instead of the item's. */
+    pending?: { value: ItemTransitionValue | null };
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
+    focusGroup?: () => ItemTransitionGroup;
+    onFocusGroup?: (group: ItemTransitionGroup) => void;
+  };
 }> = (props) => {
   const t = (key: string, params?: Record<string, any>) =>
     props.t?.(key, params) || key;
@@ -438,8 +460,29 @@ export const PlaylistItem: Component<{
     >
       <div
         class={`item-placeholder ${animationEnabled() && props.animate ? 'animate' : ''}`}
-        style={{ height: isDraggedOver() ? '6em' : '1em' }}
+        style={{
+          height: isDraggedOver() ? '6em' : props.transition ? '0.6em' : '1em',
+        }}
       ></div>
+      <Show when={props.transition}>
+        {(transition) => (
+          <ItemTransition
+            t={t}
+            override={
+              transition().pending
+                ? transition().pending!.value
+                : props.item.transition
+            }
+            playlistDefault={transition().playlistDefault}
+            isFirst={props.index === 0}
+            onChange={(value) => transition().onChange(props.item, value)}
+            open={transition().open}
+            onOpenChange={(open) => transition().onOpenChange?.(open)}
+            focusGroup={transition().focusGroup?.()}
+            onFocusGroup={(group) => transition().onFocusGroup?.(group)}
+          />
+        )}
+      </Show>
       <div
         ref={draggingRef}
         class={styles.playlistItem}

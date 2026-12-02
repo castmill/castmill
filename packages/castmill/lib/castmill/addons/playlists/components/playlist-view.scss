@@ -417,6 +417,23 @@
   }
 }
 
+.playlist-transition-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+}
+
+.playlist-transition-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6em 1em;
+
+  > * {
+    flex: 1 1 12em;
+    min-width: 0;
+  }
+}
+
 .playlist-aspect-ratio-form {
   display: flex;
   flex-direction: column;

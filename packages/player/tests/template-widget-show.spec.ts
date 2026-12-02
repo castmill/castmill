@@ -8,6 +8,7 @@ import { spy, useFakeTimers } from 'sinon';
 import { TemplateWidget, Layer, Renderer } from '../dist/index.js';
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+const painted = () => new Promise((resolve) => setTimeout(resolve, 60));
 
 describe('TemplateWidget.show', () => {
   const globals = globalThis as any;
@@ -192,6 +193,46 @@ describe('TemplateWidget.show', () => {
       subscription.unsubscribe();
       await widget.unload();
       clock.restore();
+    }
+  });
+
+  it('falls back to the original source and re-caches when a cached image file fails', async () => {
+    const sourceUrl = 'https://example.com/original.png';
+    const cachedUrl = 'http://127.0.0.1:9080/castmill-cache/missing.png';
+    const loadedUrls: string[] = [];
+    globals.Image = class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(url: string) {
+        if (!url) return;
+        loadedUrls.push(url);
+        setTimeout(() => (url === cachedUrl ? this.onerror : this.onload)?.());
+      }
+    };
+    const blocked = spy();
+    const refreshMedia = spy(async () => 'fresh');
+    const widget = new TemplateWidget(
+      { getMedia: async () => cachedUrl, refreshMedia } as any,
+      {
+        widget: {
+          name: 'photo',
+          template: { type: 'image', opts: { url: sourceUrl } },
+        } as any,
+        config: { options: {}, data: {} } as any,
+        globals: { target: 'poster', setPlaybackBlocked: blocked } as any,
+      }
+    );
+    const root = dom.window.document.getElementById('root');
+    try {
+      await firstValueFrom(widget.show(root, 0));
+      expect(loadedUrls).to.deep.equal([cachedUrl, sourceUrl]);
+      expect(
+        root.querySelector('[data-component=image]').style.backgroundImage
+      ).to.contain(sourceUrl);
+      expect(blocked.args.some(([, error]) => error)).to.equal(false);
+      expect(refreshMedia.args).to.deep.equal([[sourceUrl]]);
+    } finally {
+      await widget.unload();
     }
   });
 
@@ -540,6 +581,11 @@ describe('TemplateWidget.show', () => {
           await flush();
           expect(renderer.getCurrentLayer()).to.equal(incoming);
           expect(incoming.el.style.visibility).to.equal('visible');
+          if (playing) {
+            // Kept on top until the incoming layer has painted underneath.
+            expect(previous.el.isConnected).to.equal(true);
+            await painted();
+          }
           expect(previous.el.isConnected).to.equal(false);
         } finally {
           subscription.unsubscribe();

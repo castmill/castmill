@@ -155,6 +155,109 @@ adapter is one such integration. Rendered hook/default-behavior tests run in
 `legacy-adapter-player/src/components/video-playback.test.tsx` using its existing
 Solid/Vitest harness; controller tests live alongside the adapter implementation.
 
+### Playlist Transitions (`src/transitions/playlist-transition.ts`)
+
+A playlist can animate between consecutive items. The setting is stored in
+`playlist.settings.transition = { type, duration }` (validated by
+`Castmill.Resources.Playlist.changeset`) with `type` `none | crossfade |
+sweep-right | side-scroll | flip | cube` and `duration` preset `short | medium | long` (500/1000/2000 ms,
+`PLAYLIST_TRANSITION_DURATION_MS`). Presets, not milliseconds, are stored so
+players can tune them. Missing or unknown values mean no transition. The
+`target` global only picks the media file variant (devices use `poster`), so
+it never disables transitions.
+
+Each item can override the transition *into* it (from the previous item; the
+first item's override applies when the playlist loops, a single item's when it
+repeats). `playlist_items.transition_opts` is exposed as the item field
+`transition` (`Castmill.Resources.PlaylistTransition` validates both
+settings), patched through `PATCH .../playlists/:id/items/:item_id` with
+`options.transition` (`null` restores the playlist default). The player maps it
+with `resolveItemTransition` to `Layer.transition`: `undefined` inherits,
+`null` (`type: "none"`) cuts. `Playlist.transitionInto(layer)` resolves the
+boundary; unlike the removed legacy layer transitions it never changes
+durations. In the dashboard, `ItemTransition` (playlists addon) renders the
+tab on each item card and its in-place popover. When a playlist update
+changes `settings`, `ResourceController.update` calls
+`PlaylistController.notify_devices_of_playlist_update`, so devices playing the
+playlist (or a layout that contains it) refetch it; renames do not notify.
+
+- **Timing**: slot and playlist durations never change. The transition runs
+  over the first `T` ms of the incoming slot while the outgoing item stays
+  frozen (videos hold their last frame). `clampTransitionDuration` limits `T`
+  to half of each slot and cuts below 100 ms. A late incoming layer starts the
+  transition part way (`elapsed`), or cuts when it would already have ended.
+- **Preloading**: `Playlist.playMonitoredItem` calls `Renderer.prepare(next)`
+  once `max(PRELOAD_LEAD_MS, 2·T)` remain in the slot. The layer is appended
+  hidden and seeked/shown without playing, and `Renderer.play` reuses it at the
+  boundary. A prepare request waits while a transition runs or another layer is
+  loading, so at most two layers (two video decoders) are mounted. A prepared
+  layer that reports `blocked$` is dropped and loaded again normally.
+  Playlists from `Playlist.fromJSON` (`preloadItems`) also preload the next
+  item with transition `none` and cut to it; the device content queue
+  (`new Playlist`, whole playlists) never preloads.
+- **Cuts without a black frame**: on a cut (`none`, or a transition that got
+  ready too late) `Renderer.cut` makes the incoming layer visible underneath
+  and keeps the outgoing layer on top, painted with the backdrop so its
+  letterbox hides the incoming one, until `whenPainted`
+  (`utils/when-painted.ts`) reports that the incoming images have loaded,
+  its videos present moving frames (`requestVideoFrameCallback`, or
+  `timeupdate` with an advancing `currentTime` on Chrome 38) and two
+  animation frames passed, capped at `PAINT_HOLD_MAX_MS` (1 s). Playing,
+  showing, clearing or blanking another layer releases the held layer first,
+  and preparing waits for it, so at most two layers are mounted. The debug
+  overlay shows the last hold as `hold <ms>`. `Renderer.show()` (seek/scrub)
+  still swaps at once.
+- **One at a time**: the renderer owns a single `activeTransition`. Playing
+  another layer, `show()`, `clear()`, `blank()` or a stall reset finishes it
+  first (counted as `forced`); a deadline of `T + TRANSITION_DEADLINE_GRACE_MS`
+  ends a transition whose animation never completes. The renderer owns the
+  subscription, so it survives the Player's loop-boundary restart.
+  `Renderer.show()` (seek/scrub) always cuts.
+- **Wrap and single items**: with `loop`, the last item transitions into the
+  first. Devices keep a single channel layer looping while the calendar still
+  points at the same playlist (`Device.isOnlyQueuedPlaylist`), so the inner
+  playlist's last→first transition is never cut by the outer content queue
+  swapping in a second copy of the playlist. A single item alternates with a twin from `Layer.clone()` (the
+  `retryFactory`), so it transitions into itself every loop; `endOnWrap` ends
+  its slot when the clock wraps. Layers that can't be cloned keep looping
+  without a transition. Without a transition, a single item still loops inside
+  its widget (`loopPlaylistItem`) and nothing is preloaded.
+- **Animations** (cheapest first): `SweepRight` (the outgoing layer on top
+  moves `xPercent` 0→100 with `force3D`), `SideScroll` (push: outgoing
+  `xPercent` 0→-100, incoming 100→0), `CrossFade` (incoming fades in on top)
+  and `Flip` (3D `rotationY` with a size-relative perspective on the parent,
+  in two halves: the outgoing layer turns to 90° and is hidden, then the
+  incoming layer is shown at -90° and turns to 0°. Videos ignore an
+  ancestor's `backface-visibility`, so the layers are hidden explicitly with
+  opacity; `visibility` would make slow players paint the incoming layer at
+  the midpoint and pause edge-on), and `Cube` (both layers turn
+  `rotationX` by 90° together about a `transformOrigin` half the area's
+  height behind the screen: the outgoing layer turns up and away while the
+  incoming one rises from the bottom. Layers are drawn in stacking order,
+  not by depth, so a face is hidden with opacity while it shows its back:
+  the outgoing face becomes the top face seen from below, the incoming one
+  starts as the bottom face seen from above. `cubeFaceLimit` gives the angle,
+  `acos(h / (2·perspective + h))`, and the opacity switches sit on the
+  timeline so seeking works. Both layers are 3D at once, about as costly as
+  `Flip`). Moving
+  transitions clip the parent
+  (`clip-parent.ts`). Sweep right is not mirrored in RTL.
+- **Letterbox**: `GsapTransition.init` paints both layers with the first opaque
+  background colour behind the playlist (`findBackdrop`, default black), so an
+  item's letterbox moves or fades with it instead of uncovering the other item.
+  It is skipped when a background image is behind the playlist; then
+  `CrossFade` also fades the outgoing layer out. With a backdrop, the outgoing
+  layer stays opaque, avoiding a dip to black. `GsapTransition.reset()`
+  restores the layers' and parent's inline styles.
+- **Debug overlay**: `describeDebugTransition` returns a bold
+  `Transition <type> · <preset>` title (`Transition none · cut` without a
+  transition; and `twin`) followed by indented
+  `state` (running, preload/ready with prep time, or idle), run/cut/forced
+  counts and preload count/peak. The overlay draws them as one group with a
+  yellow left border (`data-debug-transition`) above the health lines. The overlay
+  uses a fixed 10px font and 32.8em width.
+- Tests: `tests/playlist-transitions.spec.ts`.
+
 ### Playlist Priming
 
 The `primeAllLayers` function in playlist-preview.tsx ensures all auto-duration widgets
@@ -223,7 +326,7 @@ metadata loads.
 - The overlay uses plain DOM, inline styles, `textContent`, and
   inline-block progress bars (no flexbox or grid). It reuses its elements and
   only writes values that changed, so it works on Chrome 38 (legacy WebOS).
-  The box has a fixed width (21em at 12px) so it doesn't jump as the text
+  The box has a fixed width (32.8em at 10px) so it doesn't jump as the text
   changes; long lines are truncated with an ellipsis. While disabled, ticks
   only hide the overlay.
 
@@ -364,3 +467,6 @@ and `test/castmill/workers/video_transcoder_test.exs`.
 For JavaScript, CSS, layout, SVG, auto-fit text, build-order, and ADB verification
 requirements for the Android 5.1/Crosswalk legacy player, see
 [LEGACY-PLAYER-COMPATIBILITY.md](./LEGACY-PLAYER-COMPATIBILITY.md).
+For debugging deployed Android units (self force-stop, stalls, clock resets,
+stale cache, remote debugging over ADB), see
+[ANDROID-LEGACY-TROUBLESHOOTING.md](./ANDROID-LEGACY-TROUBLESHOOTING.md).

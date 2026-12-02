@@ -17,6 +17,8 @@ import {
 } from '../dist/index.js';
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+// A cut keeps the outgoing layer until the incoming one has painted.
+const painted = () => new Promise((resolve) => setTimeout(resolve, 60));
 
 const silenceWarnings = async <T>(fn: () => Promise<T>) => {
   const warn = console.warn;
@@ -1127,6 +1129,7 @@ describe('ImageCarousel', () => {
           expect(
             dom.window.document.querySelector('[data-layer="next"]')
           ).not.to.equal(null);
+          await painted();
           expect(
             dom.window.document.querySelector('[data-layer="carousel"]')
           ).to.equal(null);

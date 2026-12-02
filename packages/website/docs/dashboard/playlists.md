@@ -40,11 +40,39 @@ The editor has these sections:
 
 - **Content**: the widgets you can add and the items of the playlist.
 - **Preview**: the playlist rendered by the Castmill player. On wide screens the preview sits next to the items and has no tab of its own.
-- **Settings**: the aspect ratio.
+- **Settings**: the name, aspect ratio and transition.
 
 The summary at the top shows the total duration and when the playlist was created and updated.
 
 <Screenshot src="playlists-editor" alt="The playlist editor with the widget list, five items with their durations and a preview of the lunch specials slide" />
+
+### Transitions
+
+In **Settings**, choose a **Transition** to animate the change from one item to the next:
+
+| Transition | Effect |
+| --- | --- |
+| **None** | The next item replaces the current one at once. This is the default. |
+| **Crossfade** | The next item fades in over the current one. |
+| **Sweep right** | The current item slides away to the right and reveals the next item below it. |
+| **Side scroll** | The next item slides in from the right and pushes the current item out to the left. |
+| **Flip** | The item turns around like a card, with the next item on its back. This is the most demanding transition for older screens. |
+| **Cube** | The items sit on two sides of a turning cube: the current item turns up and away while the next one rises from the bottom. As demanding as Flip on older screens. |
+
+An item that does not fill the screen moves together with its black bars (letterbox), so the next item only appears where the animation uncovers it.
+
+**Transition length** sets how long the animation takes: **Short** (0.5 s), **Medium** (1 s) or **Long** (2 s). Changes are saved at once.
+
+The transition also runs from the last item back to the first, and a playlist with a single item transitions into itself each time it repeats. Transitions do not change item durations: the animation plays at the start of the next item while the previous item stays still. Very short items use a shorter animation, or none.
+
+#### Changing the transition for one item
+
+Each item in the list has a small tab on top of its card. The tab shows the transition that plays **into** that item, when the playlist switches to it from the previous item. On the first item, the tab shows the transition that plays when the playlist loops from the last item back to the first.
+
+- **Default** means the item uses the playlist transition from **Settings**.
+- **Custom** means the item has its own transition.
+
+Select the tab to open a small panel next to it, then choose a different transition or length for that item, or **None** to cut straight to it. Changes are saved as soon as you pick them, and the panel stays open so you can set both the transition and its length. Choose **Playlist default** to remove the override. To close the panel, select the close button in its corner, press Escape or click outside it. Changing the playlist transition in **Settings** does not change items with a custom transition.
 
 ## Adding items
 

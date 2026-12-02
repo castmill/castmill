@@ -1132,6 +1132,33 @@
       "uploadVideo": "Upload a new video",
       "uploadMedia": "Upload a new media file",
       "description": "The uploaded file is selected for this widget and appears in your media library once it has been processed."
+    },
+    "transition": {
+      "label": "Transition",
+      "duration": "Transition length",
+      "description": "Animation shown between items, also from the last item back to the first. Item durations do not change.",
+      "types": {
+        "none": "None",
+        "crossfade": "Crossfade",
+        "sweepRight": "Sweep right",
+        "sideScroll": "Side scroll",
+        "flip": "Flip",
+        "cube": "Cube"
+      },
+      "durations": {
+        "short": "Short (0.5 s)",
+        "medium": "Medium (1 s)",
+        "long": "Long (2 s)"
+      },
+      "updated": "Transition updated successfully",
+      "updateError": "Error updating transition: {{error}}",
+      "item": {
+        "chipTitle": "Transition from the previous item",
+        "chipTitleFirst": "Transition from the last item when the playlist loops",
+        "default": "Default",
+        "custom": "Custom",
+        "useDefault": "Playlist default ({{transition}})"
+      }
     }
   },
   "layouts": {

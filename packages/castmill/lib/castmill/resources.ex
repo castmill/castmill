@@ -273,7 +273,7 @@ defmodule Castmill.Resources do
     # Take required fields from item and merge the modified widget data and other info
     result =
       item
-      |> Map.take([:id, :duration, :offset, :inserted_at, :updated_at])
+      |> Map.take([:id, :duration, :offset, :transition, :inserted_at, :updated_at])
       |> Map.merge(%{
         config: modified_widget_config_with_integration,
         widget: sanitized_widget

@@ -1,0 +1,308 @@
+// A folder-style tab joined to the top edge of the item it transitions into,
+// plus the in-place popover it opens.
+.root {
+  position: relative;
+  display: flex;
+  // Sits on the card's straight top edge, clear of its rounded corner.
+  padding-inline-start: 0.75em;
+}
+
+.tab {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  max-width: calc(100% - 1.5em);
+  min-height: 1.85em;
+  // Overlaps the card border so the tab and card read as one shape.
+  margin-bottom: -1px;
+  padding: 0.2em 0.55em 0.25em 0.5em;
+  border: 1px solid var(--cm-border-color);
+  border-bottom-color: transparent;
+  border-radius: 0.55em 0.55em 0 0;
+  background-color: var(--cm-bg-elevated);
+  color: var(--cm-text-secondary);
+  font: inherit;
+  font-size: 0.78em;
+  line-height: 1.2;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+
+  &:hover,
+  &.open {
+    color: var(--cm-text-primary);
+
+    .icon {
+      color: var(--cm-primary);
+    }
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--cm-focus-ring);
+    outline-offset: 1px;
+  }
+
+  &.overridden {
+    color: var(--cm-text-primary);
+
+    .icon {
+      color: var(--cm-primary);
+    }
+
+    .badge {
+      background-color: rgba(var(--cm-primary-rgb), 0.18);
+      color: var(--cm-primary);
+    }
+  }
+
+  @media (pointer: coarse) {
+    min-height: 2.75em;
+    padding-inline: 0.8em;
+  }
+}
+
+.icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--cm-text-tertiary);
+  font-size: 1.1em;
+  transition: color 0.15s ease;
+}
+
+.label {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.badge {
+  flex-shrink: 0;
+  padding: 0.1em 0.5em;
+  border-radius: 999px;
+  background-color: var(--cm-bg-tertiary);
+  color: var(--cm-text-tertiary);
+  font-size: 0.85em;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.popover {
+  position: absolute;
+  top: calc(100% + 0.4em);
+  inset-inline-start: 0.5em;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75em;
+  box-sizing: border-box;
+  width: 21em;
+  max-width: calc(100% - 1em);
+  padding: 0.75em;
+  border: 1px solid var(--cm-border-strong);
+  border-radius: 0.75em;
+  background-color: var(--cm-bg-elevated);
+  box-shadow: var(--cm-shadow-lg);
+  font-size: 0.9em;
+
+  &.animated {
+    animation: popover-in 0.12s ease-out;
+  }
+}
+
+.close {
+  position: absolute;
+  top: 0.4em;
+  inset-inline-end: 0.4em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2em;
+  height: 2em;
+  padding: 0;
+  border: 0;
+  border-radius: 0.4em;
+  background: transparent;
+  color: var(--cm-text-secondary);
+  font-size: 1em;
+  cursor: pointer;
+
+  &:hover {
+    background-color: var(--cm-bg-hover);
+    color: var(--cm-text-primary);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--cm-primary);
+    outline-offset: 1px;
+  }
+
+  @media (pointer: coarse) {
+    top: 0.15em;
+    inset-inline-end: 0.15em;
+    width: 2.75em;
+    height: 2.75em;
+  }
+}
+
+@keyframes popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-0.25em);
+  }
+}
+
+.group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+
+  &:disabled {
+    opacity: 0.5;
+  }
+}
+
+.legend {
+  margin-bottom: 0.4em;
+  padding: 0;
+  color: var(--cm-text-tertiary);
+  font-size: 0.8em;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1em;
+}
+
+// Radio inputs stay in the accessibility tree and keep arrow-key support.
+.option input,
+.segment input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  min-height: 2.25em;
+  padding: 0.3em 0.6em;
+  border-radius: 0.45em;
+  color: var(--cm-text-primary);
+  cursor: pointer;
+
+  &::before {
+    content: '';
+    flex-shrink: 0;
+    box-sizing: border-box;
+    width: 1em;
+    height: 1em;
+    border: 1.5px solid var(--cm-border-strong);
+    border-radius: 50%;
+    transition:
+      border-color 0.15s ease,
+      border-width 0.15s ease;
+  }
+
+  &:hover {
+    background-color: var(--cm-bg-hover);
+  }
+
+  &:has(input:checked) {
+    background-color: rgba(var(--cm-primary-rgb), 0.12);
+
+    &::before {
+      border: 0.3em solid var(--cm-primary);
+    }
+  }
+
+  &:has(input:focus-visible) {
+    outline: 2px solid var(--cm-focus-ring);
+    outline-offset: -2px;
+  }
+
+  @media (pointer: coarse) {
+    min-height: 2.75em;
+  }
+}
+
+.default-option {
+  margin-bottom: 0.2em;
+  color: var(--cm-text-secondary);
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0.6em;
+    bottom: -0.15em;
+    height: 1px;
+    background-color: var(--cm-border-color);
+  }
+}
+
+.option-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.segments {
+  display: flex;
+  padding: 0.2em;
+  border: 1px solid var(--cm-border-color);
+  border-radius: 0.55em;
+  background-color: var(--cm-bg-sunken);
+}
+
+.segment {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 2em;
+  padding: 0.25em 0.4em;
+  white-space: nowrap;
+  border-radius: 0.4em;
+  color: var(--cm-text-secondary);
+  font-size: 0.85em;
+  text-align: center;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--cm-text-primary);
+  }
+
+  &:has(input:checked) {
+    background-color: var(--cm-bg-elevated);
+    box-shadow: var(--cm-shadow-sm);
+    color: var(--cm-text-primary);
+    font-weight: 600;
+  }
+
+  &:has(input:focus-visible) {
+    outline: 2px solid var(--cm-focus-ring);
+    outline-offset: -2px;
+  }
+
+  @media (pointer: coarse) {
+    min-height: 2.75em;
+  }
+}
+
+.group:disabled .option,
+.group:disabled .segment {
+  cursor: default;
+}

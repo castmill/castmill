@@ -603,4 +603,120 @@ defmodule Castmill.PlaylistsTest do
       assert is_map(updated_playlist.settings)
     end
   end
+
+  describe "playlist item transition validation" do
+    alias Castmill.Resources.PlaylistItem
+
+    defp item_changeset(transition) do
+      PlaylistItem.changeset(%PlaylistItem{}, %{
+        "duration" => 10_000,
+        "offset" => 0,
+        "playlist_id" => 1,
+        "transition" => transition
+      })
+    end
+
+    test "accepts an override, none or nil for the playlist transition" do
+      assert item_changeset(%{"type" => "cube", "duration" => "short"}).valid?
+      assert item_changeset(%{"type" => "none"}).valid?
+      assert item_changeset(nil).valid?
+    end
+
+    test "rejects invalid overrides" do
+      for transition <- [%{"type" => "zoom"}, %{"type" => "flip", "duration" => 5}] do
+        changeset = item_changeset(transition)
+        refute changeset.valid?
+        assert {_, _} = changeset.errors[:transition]
+      end
+    end
+  end
+
+  describe "playlist transition validation" do
+    alias Castmill.Resources.Playlist
+
+    defp transition_changeset(transition) do
+      Playlist.changeset(%Playlist{}, %{
+        "name" => "Playlist",
+        "organization_id" => Ecto.UUID.generate(),
+        "settings" => %{
+          "aspect_ratio" => %{"width" => 16, "height" => 9},
+          "transition" => transition
+        }
+      })
+    end
+
+    test "accepts string-keyed settings without a transition" do
+      changeset =
+        Playlist.changeset(%Playlist{}, %{
+          "name" => "Playlist",
+          "organization_id" => Ecto.UUID.generate(),
+          "settings" => %{"aspect_ratio" => %{"width" => 16, "height" => 9}}
+        })
+
+      assert changeset.valid?
+    end
+
+    test "accepts every transition type and duration" do
+      for type <- ["none", "crossfade", "sweep-right", "side-scroll", "flip", "cube"],
+          duration <- ["short", "medium", "long"] do
+        assert transition_changeset(%{"type" => type, "duration" => duration}).valid?
+      end
+
+      assert transition_changeset(%{"type" => "crossfade"}).valid?
+      assert transition_changeset(nil).valid?
+    end
+
+    test "accepts atom keys" do
+      changeset =
+        Playlist.changeset(%Playlist{}, %{
+          name: "Playlist",
+          organization_id: Ecto.UUID.generate(),
+          settings: %{transition: %{type: "sweep-right", duration: "long"}}
+        })
+
+      assert changeset.valid?
+    end
+
+    test "rejects unknown types, durations and fields" do
+      for transition <- [
+            %{"type" => "zoom", "duration" => "short"},
+            %{"duration" => "short"},
+            %{"type" => "crossfade", "duration" => 1000},
+            %{"type" => "crossfade", "duration" => "short", "ease" => "linear"},
+            "crossfade"
+          ] do
+        changeset = transition_changeset(transition)
+        refute changeset.valid?
+        assert {_, _} = changeset.errors[:settings]
+      end
+    end
+
+    test "persists the transition and keeps other settings" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+
+      playlist =
+        playlist_fixture(%{
+          organization_id: organization.id,
+          settings: %{"aspect_ratio" => %{"width" => 16, "height" => 9}}
+        })
+
+      {:ok, updated} =
+        Castmill.Resources.update(playlist, %{
+          settings:
+            Map.put(playlist.settings, "transition", %{
+              "type" => "crossfade",
+              "duration" => "short"
+            })
+        })
+
+      assert updated.settings["transition"] == %{"type" => "crossfade", "duration" => "short"}
+      assert updated.settings["aspect_ratio"] == %{"width" => 16, "height" => 9}
+
+      assert {:error, _} =
+               Castmill.Resources.update(updated, %{
+                 settings: %{"transition" => %{"type" => "wipe", "duration" => "short"}}
+               })
+    end
+  end
 end

@@ -1,75 +1,55 @@
 /*
- * Resolve requestAnimationFrame and cancelAnimationFrame regardless of whether window exists.
- * Source: https://gist.github.com/mertenvg/704cc30f419bb14bf34df9ef3083c1bf
+ * requestAnimationFrame and cancelAnimationFrame with vendor-prefixed and
+ * setTimeout fallbacks. They are looked up on every call, so they work
+ * whether or not `window` exists when this module loads.
+ * Based on: https://gist.github.com/mertenvg/704cc30f419bb14bf34df9ef3083c1bf
  */
 
-/*
- * make window type index-able
- */
 interface IndexableWindow {
   [key: string]: any;
 }
 
-/*
- * Create an object to store the requestAnimationFrame and cancelAnimationFrame functions so it doesn't interfere
- * with functions declared in the global space.
- */
-const animation: {
-  requestAnimationFrame(callback: FrameRequestCallback): number;
-  cancelAnimationFrame(id: number): void;
-} = {
-  requestAnimationFrame: () => 0,
-  cancelAnimationFrame: () => undefined,
+const VENDORS = ['ms', 'moz', 'webkit', 'o'];
+
+const findNative = (names: (vendor: string) => string[], standard: string) => {
+  if (typeof window === 'undefined') return undefined;
+  const win = window as unknown as IndexableWindow;
+  if (typeof win[standard] === 'function') return win[standard].bind(win);
+  for (const vendor of VENDORS) {
+    for (const name of names(vendor)) {
+      if (typeof win[name] === 'function') return win[name].bind(win);
+    }
+  }
+  return undefined;
 };
 
-/*
- * Look for browser specific implementations of the requestAnimationFrame, and cancelAnimationFrame functions
- */
-if (window) {
-  const vendors = ['ms', 'moz', 'webkit', 'o'];
-  const win = window as IndexableWindow;
+let lastTime = 0;
 
-  animation.requestAnimationFrame = vendors
-    .map((vendor) => win[vendor + 'RequestAnimationFrame'])
-    .reduce(
-      (accumulator, func) => accumulator || func,
-      window.requestAnimationFrame
-    );
+export const requestAnimationFrame = (
+  callback: FrameRequestCallback
+): number => {
+  const native = findNative(
+    (vendor) => [vendor + 'RequestAnimationFrame'],
+    'requestAnimationFrame'
+  );
+  if (native) return native(callback);
+  const currTime = new Date().getTime();
+  const timeToCall = Math.max(0, 16 - (currTime - lastTime));
+  lastTime = currTime + timeToCall;
+  return setTimeout(
+    () => callback(currTime + timeToCall),
+    timeToCall
+  ) as unknown as number;
+};
 
-  animation.cancelAnimationFrame = vendors
-    .map(
-      (vendor) =>
-        win[vendor + 'CancelAnimationFrame'] ||
-        win[vendor + 'CancelRequestAnimationFrame']
-    )
-    .reduce(
-      (accumulator, func) => accumulator || func,
-      window.cancelAnimationFrame
-    );
-}
-
-/*
- * Fallback to setTimeout logic if no existing alternatives can be found
- */
-if (!animation.requestAnimationFrame) {
-  let lastTime = 0;
-  animation.requestAnimationFrame = (callback) => {
-    const currTime = new Date().getTime();
-    const timeToCall = Math.max(0, 16 - (currTime - lastTime));
-    const id = window.setTimeout(() => {
-      callback(currTime + timeToCall);
-    }, timeToCall);
-    lastTime = currTime + timeToCall;
-    return id;
-  };
-
-  if (!animation.cancelAnimationFrame) {
-    animation.cancelAnimationFrame = (id) => {
-      clearTimeout(id);
-    };
-  }
-}
-
-export const requestAnimationFrame = animation.requestAnimationFrame;
-
-export const cancelAnimationFrame = animation.cancelAnimationFrame;
+export const cancelAnimationFrame = (id: number): void => {
+  const native = findNative(
+    (vendor) => [
+      vendor + 'CancelAnimationFrame',
+      vendor + 'CancelRequestAnimationFrame',
+    ],
+    'cancelAnimationFrame'
+  );
+  if (native) native(id);
+  else clearTimeout(id as unknown as ReturnType<typeof setTimeout>);
+};

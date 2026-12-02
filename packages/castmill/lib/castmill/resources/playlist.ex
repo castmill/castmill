@@ -38,6 +38,19 @@ defmodule Castmill.Resources.Playlist do
     |> cast(attrs, [:name, :settings, :organization_id])
     |> validate_required([:name, :organization_id])
     |> validate_aspect_ratio()
+    |> validate_transition()
+  end
+
+  # Validates settings.transition, which players play between items:
+  # %{"type" => "crossfade", "duration" => "medium"}. nil removes it.
+  defp validate_transition(changeset) do
+    with settings when is_map(settings) <- get_field(changeset, :settings),
+         {:ok, transition} <- fetch_either(settings, "transition", :transition),
+         {:error, message} <- Castmill.Resources.PlaylistTransition.validate(transition) do
+      add_error(changeset, :settings, message)
+    else
+      _ -> changeset
+    end
   end
 
   # Validates the aspect_ratio in settings if present
@@ -92,6 +105,14 @@ defmodule Castmill.Resources.Playlist do
       :settings,
       "aspect_ratio must be a map with width and height fields"
     )
+  end
+
+  # Settings use string keys from the API and atom keys from internal callers.
+  defp fetch_either(map, string_key, atom_key) do
+    case Map.fetch(map, string_key) do
+      :error -> Map.fetch(map, atom_key)
+      found -> found
+    end
   end
 
   @doc """

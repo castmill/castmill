@@ -750,6 +750,250 @@ describe('PlaylistView Component', () => {
     });
   });
 
+  describe('Transition', () => {
+    beforeEach(() => {
+      vi.mocked(PlaylistsService.updatePlaylist).mockResolvedValue(undefined);
+    });
+
+    const renderView = async (settings?: Record<string, unknown>) => {
+      vi.mocked(PlaylistsService.getPlaylist).mockResolvedValue({
+        ...mockPlaylist,
+        settings,
+      });
+      const onChange = vi.fn();
+      render(() => (
+        <PlaylistView
+          store={mockStore}
+          playlistId={playlistId}
+          organizationId={organizationId}
+          baseUrl={baseUrl}
+          onChange={onChange}
+        />
+      ));
+      await waitFor(() => {
+        expect(screen.getByTestId('playlist-preview')).toBeInTheDocument();
+      });
+      return {
+        onChange,
+        type: screen.getByRole('combobox', {
+          name: 'playlists.transition.label',
+        }) as HTMLSelectElement,
+        duration: screen.getByRole('combobox', {
+          name: 'playlists.transition.duration',
+        }) as HTMLSelectElement,
+      };
+    };
+
+    it('defaults to no transition with the duration disabled', async () => {
+      const { type, duration } = await renderView();
+      expect(type.value).toBe('none');
+      expect(duration.value).toBe('medium');
+      expect(duration.disabled).toBe(true);
+    });
+
+    it('saves the transition while keeping the other settings', async () => {
+      const aspect_ratio = { width: 9, height: 16 };
+      const { type, duration, onChange } = await renderView({ aspect_ratio });
+
+      fireEvent.change(type, { target: { value: 'sweep-right' } });
+      await waitFor(() => {
+        expect(PlaylistsService.updatePlaylist).toHaveBeenCalledWith(
+          baseUrl,
+          organizationId,
+          '1',
+          expect.objectContaining({
+            settings: {
+              aspect_ratio,
+              transition: { type: 'sweep-right', duration: 'medium' },
+            },
+          })
+        );
+        expect(mockToast.success).toHaveBeenCalledWith(
+          'playlists.transition.updated'
+        );
+      });
+      expect(onChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          settings: {
+            aspect_ratio,
+            transition: { type: 'sweep-right', duration: 'medium' },
+          },
+        })
+      );
+      await waitFor(() => expect(duration.disabled).toBe(false));
+
+      fireEvent.change(duration, { target: { value: 'long' } });
+      await waitFor(() => {
+        expect(PlaylistsService.updatePlaylist).toHaveBeenLastCalledWith(
+          baseUrl,
+          organizationId,
+          '1',
+          expect.objectContaining({
+            settings: {
+              aspect_ratio,
+              transition: { type: 'sweep-right', duration: 'long' },
+            },
+          })
+        );
+      });
+    });
+
+    it('preserves item edits made while a transition save is pending', async () => {
+      let resolveSave!: () => void;
+      const item = { id: 44, duration: 10 } as any;
+      vi.mocked(PlaylistsService.updatePlaylist).mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveSave = resolve;
+          })
+      );
+      vi.mocked(PlaylistsService.getPlaylist).mockResolvedValue({
+        ...mockPlaylist,
+        items: [item],
+      });
+      render(() => (
+        <PlaylistView
+          store={mockStore}
+          playlistId={playlistId}
+          organizationId={organizationId}
+          baseUrl={baseUrl}
+        />
+      ));
+      const type = await screen.findByRole('combobox', {
+        name: 'playlists.transition.label',
+      });
+
+      fireEvent.change(type, { target: { value: 'flip' } });
+      await waitFor(() =>
+        expect(PlaylistsService.updatePlaylist).toHaveBeenCalledTimes(1)
+      );
+      await playlistItemsProps.current.onChangeDuration(item, 30);
+
+      resolveSave();
+      await waitFor(() =>
+        expect(
+          playlistPreviewProps.current.playlist.settings.transition
+        ).toEqual({ type: 'flip', duration: 'medium' })
+      );
+      expect(playlistPreviewProps.current.playlist.items[0].duration).toBe(30);
+    });
+
+    it('shows a saved transition and skips saving an unchanged one', async () => {
+      const { type, duration } = await renderView({
+        transition: { type: 'crossfade', duration: 'short' },
+      });
+      expect(type.value).toBe('crossfade');
+      expect(duration.value).toBe('short');
+
+      fireEvent.change(type, { target: { value: 'crossfade' } });
+      await Promise.resolve();
+      expect(PlaylistsService.updatePlaylist).not.toHaveBeenCalled();
+    });
+
+    it('shows an error toast and keeps the saved value when saving fails', async () => {
+      vi.mocked(PlaylistsService.updatePlaylist).mockRejectedValueOnce(
+        new Error('Network error')
+      );
+      const { type } = await renderView();
+
+      fireEvent.change(type, { target: { value: 'crossfade' } });
+      await waitFor(() => {
+        expect(mockToast.error).toHaveBeenCalledWith(
+          'playlists.transition.updateError'
+        );
+      });
+      await waitFor(() => expect(type.value).toBe('none'));
+    });
+  });
+
+  describe('Item transitions', () => {
+    const items = [
+      { id: 7, duration: 5000, transition: null },
+      { id: 8, duration: 5000 },
+    ] as any;
+
+    const renderView = async () => {
+      vi.mocked(PlaylistsService.getPlaylist).mockResolvedValue({
+        ...mockPlaylist,
+        items,
+        settings: { transition: { type: 'flip', duration: 'long' } },
+      });
+      render(() => (
+        <PlaylistView
+          store={mockStore}
+          playlistId={playlistId}
+          organizationId={organizationId}
+          baseUrl={baseUrl}
+        />
+      ));
+      await waitFor(() =>
+        expect(playlistItemsProps.current?.items).toHaveLength(2)
+      );
+      return playlistItemsProps.current;
+    };
+
+    it('passes the playlist default and saves an item override', async () => {
+      vi.mocked(PlaylistsService.updateItemInPlaylist).mockResolvedValue(
+        undefined as any
+      );
+      const itemsProps = await renderView();
+      expect(itemsProps.playlistTransition).toEqual({
+        type: 'flip',
+        duration: 'long',
+      });
+
+      const override = { type: 'cube', duration: 'short' };
+      expect(await itemsProps.onChangeTransition(items[1], override)).toBe(
+        true
+      );
+      expect(PlaylistsService.updateItemInPlaylist).toHaveBeenCalledWith(
+        baseUrl,
+        organizationId,
+        playlistId,
+        8,
+        { transition: override }
+      );
+      expect(playlistItemsProps.current.items[1].transition).toEqual(override);
+      expect(mockToast.success).toHaveBeenCalledWith(
+        'playlists.transition.updated'
+      );
+    });
+
+    it('reverts the item when saving its override fails', async () => {
+      vi.mocked(PlaylistsService.updateItemInPlaylist).mockRejectedValueOnce(
+        new Error('Network error')
+      );
+      const itemsProps = await renderView();
+
+      expect(
+        await itemsProps.onChangeTransition(items[0], { type: 'none' })
+      ).toBe(false);
+      expect(playlistItemsProps.current.items[0].transition).toBeNull();
+      expect(mockToast.error).toHaveBeenCalledWith(
+        'playlists.transition.updateError'
+      );
+    });
+
+    it('rolls queued failed saves back to the persisted value', async () => {
+      vi.mocked(PlaylistsService.updateItemInPlaylist)
+        .mockRejectedValueOnce(new Error('Network error'))
+        .mockRejectedValueOnce(new Error('Network error'));
+      const itemsProps = await renderView();
+      const cube = { type: 'cube', duration: 'medium' } as const;
+
+      expect(await itemsProps.onChangeTransition(items[0], cube)).toBe(false);
+      // A queued change still holds the item from before the first rollback.
+      const clicked = { ...items[0], transition: cube };
+      expect(
+        await itemsProps.onChangeTransition(clicked, {
+          ...cube,
+          duration: 'long',
+        })
+      ).toBe(false);
+      expect(playlistItemsProps.current.items[0].transition).toBeNull();
+    });
+  });
+
   describe('Video item durations', () => {
     const videoWidget = {
       id: 2,

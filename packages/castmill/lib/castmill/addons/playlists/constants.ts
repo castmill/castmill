@@ -83,3 +83,43 @@ export const MAX_ASPECT_RATIO = 10;
  * Minimum allowed aspect ratio (width/height)
  */
 export const MIN_ASPECT_RATIO = 0.1;
+
+export type PlaylistTransitionType =
+  | 'none'
+  | 'crossfade'
+  | 'sweep-right'
+  | 'side-scroll'
+  | 'flip'
+  | 'cube';
+export type PlaylistTransitionDuration = 'short' | 'medium' | 'long';
+
+export const DEFAULT_TRANSITION_DURATION: PlaylistTransitionDuration = 'medium';
+
+/**
+ * Transitions players run between playlist items
+ * (settings.transition.type).
+ */
+export const TRANSITION_TYPE_OPTIONS: {
+  value: PlaylistTransitionType;
+  label: string;
+}[] = [
+  { value: 'none', label: 'playlists.transition.types.none' },
+  { value: 'crossfade', label: 'playlists.transition.types.crossfade' },
+  { value: 'sweep-right', label: 'playlists.transition.types.sweepRight' },
+  { value: 'side-scroll', label: 'playlists.transition.types.sideScroll' },
+  { value: 'flip', label: 'playlists.transition.types.flip' },
+  { value: 'cube', label: 'playlists.transition.types.cube' },
+];
+
+/**
+ * Transition lengths (settings.transition.duration); players map them to
+ * 0.5 s, 1 s and 2 s.
+ */
+export const TRANSITION_DURATION_OPTIONS: {
+  value: PlaylistTransitionDuration;
+  label: string;
+}[] = [
+  { value: 'short', label: 'playlists.transition.durations.short' },
+  { value: 'medium', label: 'playlists.transition.durations.medium' },
+  { value: 'long', label: 'playlists.transition.durations.long' },
+];

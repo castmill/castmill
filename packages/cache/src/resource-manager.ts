@@ -216,7 +216,11 @@ export class ResourceManager {
     const age =
       item?.storedAt !== undefined ? Date.now() - item.storedAt : Infinity;
 
-    if (!item || age >= freshness) {
+    // A negative age means the clock moved backwards since the download (for
+    // example a player without a real-time clock that boots at its epoch
+    // before network time sync). Treat it as stale, otherwise the entry would
+    // stay "fresh" until the clock catches up with the download time.
+    if (!item || age < 0 || age >= freshness) {
       try {
         const freshItem = await this.cache.set(
           url,

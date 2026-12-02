@@ -1095,6 +1095,33 @@
       "uploadVideo": "上传新视频",
       "uploadMedia": "上传新媒体文件",
       "description": "上传的文件将被选用于此小部件，处理完成后会显示在您的媒体库中。"
+    },
+    "transition": {
+      "label": "过渡效果",
+      "duration": "过渡时长",
+      "description": "在项目之间显示的动画，包括从最后一个项目回到第一个项目。项目时长不变。",
+      "types": {
+        "none": "无",
+        "crossfade": "交叉淡化",
+        "sweepRight": "向右扫出",
+        "sideScroll": "横向推移",
+        "flip": "翻转",
+        "cube": "立方体"
+      },
+      "durations": {
+        "short": "短（0.5 秒）",
+        "medium": "中（1 秒）",
+        "long": "长（2 秒）"
+      },
+      "updated": "过渡效果已更新",
+      "updateError": "更新过渡效果时出错：{{error}}",
+      "item": {
+        "chipTitle": "从上一项切换的过渡效果",
+        "chipTitleFirst": "播放列表循环时从最后一项切换的过渡效果",
+        "default": "默认",
+        "custom": "自定义",
+        "useDefault": "播放列表默认（{{transition}}）"
+      }
     }
   },
   "layouts": {
