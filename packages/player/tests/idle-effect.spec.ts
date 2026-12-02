@@ -61,6 +61,7 @@ describe('Idle effect', () => {
     dom.window.performance.now = () => time;
     return {
       fills: () => fills,
+      pending: () => frames.size,
       // Runs the pending frames `ms` later.
       advance(ms: number) {
         time += ms;
@@ -102,11 +103,15 @@ describe('Idle effect', () => {
   });
 
   it('works without canvas support', () => {
+    const canvas = fakeCanvas();
     dom.window.HTMLCanvasElement.prototype.getContext = () => {
       throw new Error('Not implemented');
     };
     const effect = createIdleEffect(dom.window.document);
     expect(effect.el.querySelector('canvas')).to.not.equal(null);
+    expect(canvas.pending()).to.equal(1);
+    canvas.advance(40);
+    expect(canvas.pending()).to.equal(0);
     effect.destroy();
   });
 
@@ -184,7 +189,16 @@ describe('Idle effect', () => {
       true
     );
     expect(effect.el.classList.contains('castmill-idle-hidden')).to.equal(true);
+    let styleFlushes = 0;
+    Object.defineProperty(effect.el, 'offsetWidth', {
+      configurable: true,
+      get: () => {
+        styleFlushes++;
+        return 0;
+      },
+    });
     canvas.advance(40);
+    expect(styleFlushes).to.equal(1);
     expect(effect.el.classList.contains('castmill-idle-entering')).to.equal(
       false
     );

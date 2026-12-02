@@ -283,7 +283,7 @@ export function createIdleEffect(
   };
 
   const running = () =>
-    !still && !paused && !destroyed && (visible || !!fadeTimer);
+    !!ctx && !still && !paused && !destroyed && (visible || !!fadeTimer);
 
   const request = (callback: () => void) => {
     if (win?.requestAnimationFrame) {
@@ -331,7 +331,9 @@ export function createIdleEffect(
   const finishEntrance = () => {
     entranceFrame = undefined;
     entranceTimer = undefined;
-    if (!destroyed) el.classList.remove('castmill-idle-entering');
+    if (destroyed) return;
+    void el.offsetWidth;
+    el.classList.remove('castmill-idle-entering');
   };
   if (win?.requestAnimationFrame) {
     entranceFrame = win.requestAnimationFrame(finishEntrance);
