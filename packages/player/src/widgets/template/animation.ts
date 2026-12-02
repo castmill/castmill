@@ -31,6 +31,8 @@ export interface ComponentAnimation {
    * timeline, so they cannot change how long the content is shown.
    */
   decorative?: boolean;
+  /** Keeps playing when playback ends (see `TimelineItem.coast`). */
+  coast?: boolean;
 }
 
 export const applyAnimations = (
@@ -82,6 +84,7 @@ export const applyAnimations = (
       duration: tl.duration() * 1000,
       repeat: !!tl.repeat(),
       decorative: animation.decorative,
+      coast: animation.coast,
       child: tl,
     };
 

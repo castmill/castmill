@@ -13,6 +13,11 @@
  * The motion runs as a decorative GSAP timeline on the component's
  * `Timeline`, so it is seekable and restarts when the playlist item loops,
  * but never counts towards the timeline's duration.
+ *
+ * For a slideshow, motion must look continuous across items: it moves at a
+ * constant speed (no easing in or out) and keeps moving after the display
+ * time, while the item transitions out (a `coast` item), so neither image
+ * stands still during a crossfade.
  */
 import { gsap } from 'gsap';
 import { applyAnimations, ComponentAnimation } from './animation';
@@ -33,15 +38,21 @@ export const MOTION_EFFECTS = [
 export type MotionEffect = (typeof MOTION_EFFECTS)[number];
 
 export interface MotionOptions {
-  /** The motion preset. */
+  /** The motion preset. `true` in an option means `random`. */
   effect: MotionEffect;
   /** Largest scale of the target, between 1.05 and 2. Default 1.2. */
   scale?: number;
 }
 
 export const DEFAULT_MOTION_SCALE = 1.2;
-// A smooth start and stop.
-const MOTION_EASE = 'sine.inOut';
+// Constant speed, so that motion never stops between slideshow items.
+const MOTION_EASE = 'none';
+/**
+ * How much longer than the display time the motion lasts, so that it keeps
+ * moving while the item transitions out. Playlist transitions take at most
+ * half of an item's display time.
+ */
+export const MOTION_OVERRUN = 0.5;
 const MIN_MOTION_SCALE = 1.05;
 const MAX_MOTION_SCALE = 2;
 // Share of the room left by the scale that pans use, so edges never show.
@@ -70,16 +81,18 @@ const positiveNumber = (value: unknown): number | undefined => {
 };
 
 /**
- * Normalizes a motion option: an effect name (`"zoom-in"`) or an object
+ * Normalizes a motion option: on or off (`true`: a random effect per
+ * item), an effect name (`"zoom-in"`) or an object
  * (`{ "effect": "pan-left", "scale": 1.3 }`). The fields of an object are
  * passed through `resolve`, so they can be bindings. Returns undefined for
- * no motion (`"none"`, empty or unknown values).
+ * no motion (`false`, `"none"`, empty or unknown values).
  */
 export function resolveMotion(
   value: unknown,
   resolve: (option: unknown) => unknown = (option) => option
 ): MotionOptions | undefined {
   const option = resolve(value);
+  if (option === true || option === 'true') return { effect: 'random' };
   if (isMotionEffect(option)) {
     return option === 'none' ? undefined : { effect: option };
   }
@@ -151,8 +164,9 @@ export function motionKeyframes(
 }
 
 /**
- * The component animation of a motion lasting `duration` milliseconds, or
- * undefined for no motion.
+ * The component animation of a motion shown for `duration` milliseconds, or
+ * undefined for no motion. It runs on for `MOTION_OVERRUN` more, at the same
+ * speed, while the item transitions out.
  */
 export function motionAnimation(
   motion: MotionOptions | undefined,
@@ -168,7 +182,7 @@ export function motionAnimation(
       {
         to: {
           ...keyframes.to,
-          duration: duration / 1000,
+          duration: (duration * (1 + MOTION_OVERRUN)) / 1000,
           ease: MOTION_EASE,
         },
       },
@@ -178,8 +192,8 @@ export function motionAnimation(
 
 /**
  * Animates `target` with `motion` on `timeline` for `duration` milliseconds,
- * the display time of the component: the motion then ends with it and never
- * changes how long the component is shown. Returns a function that stops the
+ * the display time of the component, and on while it transitions out. It
+ * never changes how long the component is shown. Returns a function that stops the
  * motion and clears the transform.
  */
 export function applyMotion(
@@ -197,7 +211,7 @@ export function applyMotion(
   // Decorative: the motion never changes the timeline's duration.
   const cleanUp = applyAnimations(
     timeline,
-    [{ ...animation, decorative: true }],
+    [{ ...animation, decorative: true, coast: true }],
     target
   );
   return () => {

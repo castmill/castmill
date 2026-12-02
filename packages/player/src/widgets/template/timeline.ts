@@ -12,6 +12,14 @@ export interface TimelineBasic {
   duration(): number;
 }
 
+export interface PauseOptions {
+  /**
+   * Lets `coast` items keep playing. Used when playback reaches its end, so
+   * decorative motion carries on while the content transitions out.
+   */
+  coast?: boolean;
+}
+
 export interface TimelineItem {
   // Start time in milliseconds.
   start: number;
@@ -26,6 +34,10 @@ export interface TimelineItem {
   // never count towards the timeline's duration.
   decorative?: boolean;
 
+  // Keeps playing when playback ends or wraps, until the next seek, play
+  // or stop, instead of freezing (e.g. image motion during a transition).
+  coast?: boolean;
+
   // The child timeline.
   child: TimelineBasic;
 }
@@ -36,6 +48,8 @@ export class Timeline implements TimelineBasic {
   items: TimelineItem[] = [];
 
   playing: Set<TimelineItem> = new Set();
+  // `coast` items still running after playback ended or wrapped.
+  private coasting: Set<TimelineItem> = new Set();
   nextEndTick: number = 0;
 
   intervalTimer: ReturnType<typeof setInterval> | undefined;
@@ -79,6 +93,7 @@ export class Timeline implements TimelineBasic {
 
   play(offset: number = 0) {
     this.clearInterval();
+    this.stopCoasting();
 
     const basetime = Date.now();
     this.time = offset;
@@ -94,7 +109,7 @@ export class Timeline implements TimelineBasic {
 
         let time = Date.now() - basetime + offset;
         if (currentDuration > 0 && time >= currentDuration && !this.opts.loop) {
-          this.pause();
+          this.pause({ coast: true });
           return;
         }
 
@@ -110,7 +125,10 @@ export class Timeline implements TimelineBasic {
           this.nextEndTick = 0;
           // When looping, we need to reset all items so they can be replayed
           this.playing.forEach((item) => {
-            if (!item.repeat) {
+            if (item.coast) {
+              // Carries on instead of jumping back to its start.
+              this.coastItem(item);
+            } else if (!item.repeat) {
               // Non-repeat items get paused and moved back to items list
               this.pauseItem(item);
             } else {
@@ -173,7 +191,13 @@ export class Timeline implements TimelineBasic {
   }
 
   private playItemsFrom(position: number) {
+    // Coasting items play again once they have run out.
+    this.coasting.forEach((item) => {
+      if (!isActive(item)) this.stopCoasting(item);
+    });
+
     const itemsToPlay = this.items.filter((item) => {
+      if (this.coasting.has(item)) return false;
       if (item.repeat) {
         return item.start <= position;
       } else {
@@ -254,6 +278,7 @@ export class Timeline implements TimelineBasic {
   }
 
   seek(offset: number) {
+    this.stopCoasting();
     // If there are still playing items, pause them first
     // This can happen when seek is called during cleanup/restart scenarios
     if (this.playing.size !== 0) {
@@ -303,11 +328,31 @@ export class Timeline implements TimelineBasic {
       : duration;
   }
 
-  pause() {
+  pause(opts: PauseOptions = {}) {
     this.clearInterval();
     this.nextEndTick = 0;
+    if (!opts.coast) this.stopCoasting();
     this.playing.forEach((item) => {
-      this.pauseItem(item, true); // Force pause all items, including infinite-repeat
+      if (opts.coast && item.coast) {
+        this.coastItem(item);
+      } else {
+        this.pauseItem(item, true); // Force pause all items, including infinite-repeat
+      }
+    });
+  }
+
+  // Moves a playing item back to the items list but lets it run.
+  private coastItem(item: TimelineItem) {
+    this.playing.delete(item);
+    this.coasting.add(item);
+    this.items.push(item);
+    this.items.sort((a, b) => a.start - b.start);
+  }
+
+  private stopCoasting(item?: TimelineItem) {
+    const items = item ? [item] : [...this.coasting];
+    items.forEach((coasting) => {
+      if (this.coasting.delete(coasting)) coasting.child.pause();
     });
   }
 
@@ -325,7 +370,7 @@ export class Timeline implements TimelineBasic {
       this.items.splice(index, 1);
     }
 
-    if (this.playing.delete(item)) {
+    if (this.playing.delete(item) || this.coasting.delete(item)) {
       item.child.pause();
     }
 
@@ -406,3 +451,6 @@ export class Timeline implements TimelineBasic {
     }
   }
 }
+
+const isActive = (item: TimelineItem) =>
+  item.child instanceof gsap.core.Timeline && item.child.isActive();

@@ -112,11 +112,16 @@ unavailable at its scheduled transition.
 `motion.ts` provides generic screensaver motion (zoom, pan, Ken Burns, random)
 as a decorative GSAP timeline item (`applyMotion`): decorative items
 (`TimelineItem.decorative`) play with the content but never count towards
-`Timeline.duration()`, so motion cannot shorten or lengthen a playlist slot. The `image` component uses it for
+`Timeline.duration()`, so motion cannot shorten or lengthen a playlist slot.
+Motion is linear and lasts 1.5x the display time; as a `coast` item it keeps
+running when playback ends (`Timeline.pause({ coast: true })` from
+`TimelineWidget`'s play teardown, or a wrap) until the next seek/play/stop, so
+it keeps moving while the layer transitions out; unload seeks and stops it. The `image` component uses it for
 `opts.motion`, animating an inner `data-motion` layer clipped by the component;
 without `motion` the image DOM is unchanged. The system Image widget exposes a
-`motion` option shown only while `autozoom` is on (migration
-`20261129100000_add_motion_to_image_widget.exs`). Only transforms are animated
+`motion` on/off switch (`true` = random effect per item) shown only while
+`autozoom` is on (migrations `20261129100000_add_motion_to_image_widget.exs`
+and `20261202100000_make_image_motion_a_switch.exs`). Only transforms are animated
 (Chrome 38 safe). Tests: `tests/motion.spec.ts`.
 
 The playlist editor measures dynamic item durations using a separate offscreen
