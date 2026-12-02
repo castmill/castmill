@@ -26,6 +26,8 @@ export interface ItemTransitionValue {
 
 const DEFAULT_OPTION = 'default';
 
+export type ItemTransitionGroup = 'type' | 'duration';
+
 const isType = (value: unknown): value is PlaylistTransitionType =>
   TRANSITION_TYPE_OPTIONS.some((option) => option.value === value);
 
@@ -67,6 +69,12 @@ export const ItemTransition: Component<{
   /** Controlled open state; the popover manages it itself when omitted. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /**
+   * Group to focus when the popover mounts open. Saving remounts the item,
+   * so the owner remembers the group last used.
+   */
+  focusGroup?: ItemTransitionGroup;
+  onFocusGroup?: (group: ItemTransitionGroup) => void;
 }> = (props) => {
   const t = props.t;
   const id = createUniqueId();
@@ -105,9 +113,12 @@ export const ItemTransition: Component<{
     document.addEventListener('pointerdown', onPointerDown);
     onCleanup(() => document.removeEventListener('pointerdown', onPointerDown));
     queueMicrotask(() => {
-      popoverRef
-        ?.querySelector<HTMLInputElement>('input:checked')
-        ?.focus({ preventScroll: true });
+      const group = props.focusGroup ?? 'type';
+      (
+        popoverRef?.querySelector<HTMLInputElement>(
+          `[data-group="${group}"]:enabled input:checked`
+        ) ?? popoverRef?.querySelector<HTMLInputElement>('input:checked')
+      )?.focus({ preventScroll: true });
       popoverRef?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
     });
   });
@@ -178,6 +189,12 @@ export const ItemTransition: Component<{
           id={id}
           class={styles.popover}
           classList={{ [styles.animated]: animated() }}
+          onFocusIn={(event) => {
+            const group = (event.target as HTMLElement)
+              .closest('[data-group]')
+              ?.getAttribute('data-group');
+            if (group) props.onFocusGroup?.(group as ItemTransitionGroup);
+          }}
           role="dialog"
           aria-label={title()}
           data-testid="item-transition-popover"
@@ -192,7 +209,7 @@ export const ItemTransition: Component<{
           >
             <IconWrapper icon={TbX} />
           </button>
-          <fieldset class={styles.group}>
+          <fieldset class={styles.group} data-group="type">
             <legend class={styles.legend}>
               {t('playlists.transition.label')}
             </legend>
@@ -232,7 +249,11 @@ export const ItemTransition: Component<{
             </div>
           </fieldset>
 
-          <fieldset class={styles.group} disabled={durationDisabled()}>
+          <fieldset
+            class={styles.group}
+            disabled={durationDisabled()}
+            data-group="duration"
+          >
             <legend class={styles.legend}>
               {t('playlists.transition.duration')}
             </legend>

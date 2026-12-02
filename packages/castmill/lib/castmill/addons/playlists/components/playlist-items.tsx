@@ -26,7 +26,7 @@ import {
 } from '@castmill/ui-common';
 
 import { PlaylistItem } from './playlist-item';
-import { ItemTransitionValue } from './item-transition';
+import { ItemTransitionGroup, ItemTransitionValue } from './item-transition';
 import { WidgetConfig } from './widget-config';
 import { AddonStore } from '../../common/interfaces/addon-store';
 import { PlaylistsService } from '../services/playlists.service';
@@ -99,15 +99,35 @@ export const PlaylistItems: Component<{
   // the save queue live here, keyed by item id.
   const [openTransitionId, setOpenTransitionId] =
     createSignal<JsonPlaylistItem['id']>();
+  let transitionFocus: ItemTransitionGroup = 'type';
+  // Choices waiting in the save queue, shown and built upon right away.
+  const [pendingTransitions, setPendingTransitions] = createSignal(
+    new Map<JsonPlaylistItem['id'], { value: ItemTransitionValue | null }>()
+  );
+  const setPendingTransition = (
+    id: JsonPlaylistItem['id'],
+    entry?: { value: ItemTransitionValue | null }
+  ) => {
+    const next = new Map(pendingTransitions());
+    if (entry) next.set(id, entry);
+    else next.delete(id);
+    setPendingTransitions(next);
+  };
   let transitionSaves = Promise.resolve();
   const changeTransition = (
     item: JsonPlaylistItem,
     transition: ItemTransitionValue | null
   ) => {
+    const entry = { value: transition };
+    setPendingTransition(item.id, entry);
     const result = transitionSaves.then(() =>
       props.onChangeTransition!(item, transition)
     );
-    transitionSaves = result.then(() => undefined);
+    transitionSaves = result.then(() => {
+      if (pendingTransitions().get(item.id) === entry) {
+        setPendingTransition(item.id);
+      }
+    });
     return result;
   };
   const [configDirty, setConfigDirty] = createSignal(false);
@@ -427,9 +447,15 @@ export const PlaylistItems: Component<{
                   ? {
                       playlistDefault: props.playlistTransition,
                       onChange: changeTransition,
+                      pending: pendingTransitions().get(item.id),
                       open: openTransitionId() === item.id,
-                      onOpenChange: (open: boolean) =>
-                        setOpenTransitionId(open ? item.id : undefined),
+                      onOpenChange: (open: boolean) => {
+                        transitionFocus = 'type';
+                        setOpenTransitionId(open ? item.id : undefined);
+                      },
+                      focusGroup: () => transitionFocus,
+                      onFocusGroup: (group: ItemTransitionGroup) =>
+                        (transitionFocus = group),
                     }
                   : undefined
               }

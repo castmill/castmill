@@ -31,7 +31,11 @@ import {
 } from '../../common/utils/widget-catalog-utils';
 import styles from './playlist-item.module.scss';
 import { countOverrides } from './text-overrides';
-import { ItemTransition, ItemTransitionValue } from './item-transition';
+import {
+  ItemTransition,
+  ItemTransitionGroup,
+  ItemTransitionValue,
+} from './item-transition';
 
 import {
   Component,
@@ -310,8 +314,12 @@ export const PlaylistItem: Component<{
       item: JsonPlaylistItem,
       transition: ItemTransitionValue | null
     ) => Promise<boolean>;
+    /** A choice still waiting to be saved; shown instead of the item's. */
+    pending?: { value: ItemTransitionValue | null };
     open?: boolean;
     onOpenChange?: (open: boolean) => void;
+    focusGroup?: () => ItemTransitionGroup;
+    onFocusGroup?: (group: ItemTransitionGroup) => void;
   };
 }> = (props) => {
   const t = (key: string, params?: Record<string, any>) =>
@@ -460,12 +468,18 @@ export const PlaylistItem: Component<{
         {(transition) => (
           <ItemTransition
             t={t}
-            override={props.item.transition}
+            override={
+              transition().pending
+                ? transition().pending!.value
+                : props.item.transition
+            }
             playlistDefault={transition().playlistDefault}
             isFirst={props.index === 0}
             onChange={(value) => transition().onChange(props.item, value)}
             open={transition().open}
             onOpenChange={(open) => transition().onOpenChange?.(open)}
+            focusGroup={transition().focusGroup?.()}
+            onFocusGroup={(group) => transition().onFocusGroup?.(group)}
           />
         )}
       </Show>
