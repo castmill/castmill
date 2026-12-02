@@ -40,11 +40,16 @@ defmodule Castmill.Notifications do
 
   @doc """
   Creates a notification for all users in an organization.
+  Important types are also emailed (`Castmill.Notifications.Email`).
   """
   def create_organization_notification(attrs) do
     %Notification{}
     |> Notification.changeset(attrs)
     |> Repo.insert()
+    |> tap(fn
+      {:ok, notification} -> Castmill.Notifications.Email.schedule(notification)
+      _error -> :ok
+    end)
     |> broadcast_notification()
   end
 
