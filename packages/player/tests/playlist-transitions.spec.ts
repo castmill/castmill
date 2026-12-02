@@ -872,6 +872,27 @@ describe('Transition animations', () => {
     expect(dst.el.getAttribute('style')).to.equal('position: absolute;');
   });
 
+  it('does not carry a cube turn into the next transition of a layer', () => {
+    const { src, dst } = layers();
+    const cube = new Cube({ duration: 1000 });
+    cube.init(src, dst);
+    cube.seek(1000);
+    cube.reset();
+
+    // The playlist loops: the layer that turned away comes back in.
+    const scroll = new SideScroll({ duration: 1000 });
+    scroll.init(dst, src);
+    scroll.seek(1000);
+    expect(src.el.style.transform).not.to.match(/rotate/);
+    scroll.reset();
+
+    const sweep = new SweepRight({ duration: 1000 });
+    sweep.init(src, dst);
+    sweep.seek(500);
+    expect(src.el.style.transform).not.to.match(/rotate/);
+    sweep.reset();
+  });
+
   it('hides a cube face from the angle where it shows its back', () => {
     // 360px high area, viewer 1280px in front: cos(limit) = 360 / 2920.
     expect(cubeFaceLimit(360, 1280)).to.be.closeTo(82.92, 0.01);

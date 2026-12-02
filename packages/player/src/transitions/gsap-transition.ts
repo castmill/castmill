@@ -98,6 +98,9 @@ export class GsapTransition extends Transition {
 
 function restoreStyle(layer: Layer | null, style: string | null) {
   if (!layer) return;
+  // GSAP caches transforms on the element; clear them too, or the next
+  // transition of this layer would start from this one's final rotation.
+  gsap.set(layer.el, { clearProps: 'transform' });
   if (style === null) layer.el.removeAttribute('style');
   else layer.el.setAttribute('style', style);
 }
