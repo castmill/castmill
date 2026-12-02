@@ -267,6 +267,23 @@ defmodule CastmillWeb.Router do
     )
   end
 
+  # Addon API routes: like :dashboard, but public addon routes may also serve
+  # pages to browsers and mail clients (e.g. an unsubscribe page), so HTML
+  # requests are accepted too.
+  pipeline :addon_api do
+    plug(:put_secure_browser_headers)
+    plug(:fetch_session)
+    plug(:fetch_dashboard_user)
+    plug(CastmillWeb.Plugs.ResolveNetwork)
+    plug(:accepts, ["json", "html"])
+
+    plug(Plug.Parsers,
+      parsers: [:multipart],
+      pass: ["*/*"],
+      length: 10_000_000
+    )
+  end
+
   # Pipeline for large file uploads with 5GB limit
   # Authenticates before parsing to prevent unauthenticated large requests
   pipeline :large_upload do
@@ -335,7 +352,7 @@ defmodule CastmillWeb.Router do
   end
 
   scope "/api/addons", CastmillWeb do
-    pipe_through(:dashboard)
+    pipe_through(:addon_api)
 
     get("/:addon_id/*path", AddonApiController, :dispatch_get)
     post("/:addon_id/*path", AddonApiController, :dispatch_post)

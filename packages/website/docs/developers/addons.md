@@ -95,7 +95,7 @@ Admins can then invite members with the role or change a member to it. The dashb
 
 ### API routes and webhooks
 
-Routes from `api_routes/0` are mounted under `/api/addons/<id>/` and require a signed-in dashboard user. Routes from `public_api_routes/0` do not require authentication, so check the input carefully. Each webhook handler is a map with a `:path`, a `:handler` function and an optional `:verify` function, which should check the provider's signature before the handler runs.
+Routes from `api_routes/0` are mounted under `/api/addons/<id>/` and require a signed-in dashboard user. Routes from `public_api_routes/0` do not require authentication, so check the input carefully. They accept JSON and HTML requests, so a public route can also serve a page, such as an unsubscribe confirmation. Each webhook handler is a map with a `:path`, a `:handler` function and an optional `:verify` function, which should check the provider's signature before the handler runs.
 
 ### Configuration
 
