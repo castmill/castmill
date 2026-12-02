@@ -5,14 +5,19 @@ import { I18nProvider } from '../../i18n';
 import { ToastProvider } from '@castmill/ui-common';
 import * as storeModule from '../../store/store';
 
-const { mockFetchChannels } = vi.hoisted(() => ({
-  mockFetchChannels: vi.fn(),
-}));
+const { mockFetchChannels, mockGetChannel, mockSearchParams } = vi.hoisted(
+  () => ({
+    mockFetchChannels: vi.fn(),
+    mockGetChannel: vi.fn(),
+    mockSearchParams: {} as Record<string, string | undefined>,
+  })
+);
 
 // Mock the channels service
 vi.mock('../../services/channels.service', () => ({
   ChannelsService: vi.fn().mockImplementation(() => ({
     fetchChannels: mockFetchChannels,
+    getChannel: mockGetChannel,
     removeChannel: vi.fn(() => Promise.resolve({ success: true })),
     addChannel: vi.fn(() =>
       Promise.resolve({ data: { id: 3, name: 'New Channel' } })
@@ -65,7 +70,7 @@ vi.mock('../../hooks/useKeyboardShortcuts', () => ({
 }));
 
 vi.mock('@solidjs/router', () => ({
-  useSearchParams: () => [{}, vi.fn()],
+  useSearchParams: () => [mockSearchParams, vi.fn()],
   useLocation: () => ({
     pathname: '/channels',
   }),
@@ -84,6 +89,11 @@ describe('ChannelsPage - Delete Button Permission Tests', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    delete mockSearchParams.itemId;
+    mockGetChannel.mockResolvedValue({
+      id: 42,
+      name: 'Unloaded channel',
+    });
     mockFetchChannels.mockResolvedValue({
       data: [
         {
@@ -118,6 +128,14 @@ describe('ChannelsPage - Delete Button Permission Tests', () => {
   });
 
   describe('Delete Button Permissions', () => {
+    it('fetches a channel for a deep link outside the loaded page', async () => {
+      mockSearchParams.itemId = '42';
+      renderWithProviders(() => <ChannelsPage />);
+
+      expect(await screen.findByText('Calendar details')).toBeInTheDocument();
+      expect(mockGetChannel).toHaveBeenCalledWith(42);
+    });
+
     it('shows default and current playlists', async () => {
       renderWithProviders(() => <ChannelsPage />);
 

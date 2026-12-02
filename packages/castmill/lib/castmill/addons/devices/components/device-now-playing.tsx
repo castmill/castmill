@@ -1,4 +1,11 @@
-import { Component, createSignal, For, onMount, Show } from 'solid-js';
+import {
+  Component,
+  createSignal,
+  For,
+  onCleanup,
+  onMount,
+  Show,
+} from 'solid-js';
 import {
   Button,
   ComboBox,
@@ -48,7 +55,7 @@ export const DeviceNowPlaying: Component<{
     !props.store?.permissions ||
     !!props.store.permissions.matrix.channels?.includes('update');
 
-  const load = async () => {
+  const load = async (silent = false) => {
     try {
       const result = await DevicesService.fetchChannelByDeviceId(
         props.baseUrl,
@@ -56,14 +63,20 @@ export const DeviceNowPlaying: Component<{
       );
       setChannels(result.data || []);
     } catch (error) {
-      console.error('Failed to fetch device channels:', error);
-      toast.error(t('devices.channelList.loadError'));
+      if (!silent) {
+        console.error('Failed to fetch device channels:', error);
+        toast.error(t('devices.channelList.loadError'));
+      }
     } finally {
       setLoading(false);
     }
   };
 
-  onMount(load);
+  onMount(() => {
+    void load();
+    const interval = window.setInterval(() => void load(true), 60_000);
+    onCleanup(() => window.clearInterval(interval));
+  });
 
   /** The channel when the device has exactly one. */
   const single = () => (channels().length === 1 ? channels()[0] : undefined);
@@ -89,6 +102,7 @@ export const DeviceNowPlaying: Component<{
       toast.success(t('devices.nowPlaying.changed', { name: playlist.name }));
       await load();
     } catch (error) {
+      await load(true);
       toast.error(
         t('devices.nowPlaying.changeError', { error: String(error) })
       );

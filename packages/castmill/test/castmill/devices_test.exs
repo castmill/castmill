@@ -373,7 +373,7 @@ defmodule Castmill.DevicesTest do
           default_playlist_id: morning.id
         })
 
-      now = DateTime.utc_now() |> DateTime.truncate(:second)
+      now = ~U[2025-01-15 12:00:00Z]
 
       channel_entry_fixture(shared.id, %{
         start: DateTime.add(now, -3600),

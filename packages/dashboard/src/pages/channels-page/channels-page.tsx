@@ -409,8 +409,19 @@ const ChannelsPage: Component = () => {
     getItemIdFromUrl: () => searchParams.itemId,
     isModalOpen: () => showDrawer(),
     closeModal: () => setShowDrawer(false),
-    openModal: (itemId: string) => {
-      const channel = data().find((c) => String(c.id) === String(itemId));
+    openModal: async (itemId: string) => {
+      let channel = data().find((c) => String(c.id) === String(itemId));
+      if (!channel) {
+        const channelId = Number(itemId);
+        if (!Number.isSafeInteger(channelId) || channelId < 1) return;
+        try {
+          channel = await channelsService.getChannel(channelId);
+        } catch (error) {
+          console.error('Failed to fetch channel from URL:', error);
+          return;
+        }
+      }
+      if (searchParams.itemId !== itemId) return;
       if (channel) {
         setCurrentChannel(channel);
         setShowDrawer(true);

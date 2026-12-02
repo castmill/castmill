@@ -6,18 +6,29 @@ import { DevicesService } from '../services/devices.service';
 
 const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
 
-vi.mock('@castmill/ui-common', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@castmill/ui-common')>()),
-  ComboBox: (props: any) => (
-    <button
-      data-value={props.value?.name ?? ''}
-      onClick={() => props.onSelect({ id: 7, name: 'Lunch menu' })}
-    >
-      {props.label}
-    </button>
-  ),
-  useToast: () => toast,
-}));
+vi.mock('@castmill/ui-common', async (importOriginal) => {
+  const { createEffect, createSignal } = await import('solid-js');
+  return {
+    ...(await importOriginal<typeof import('@castmill/ui-common')>()),
+    ComboBox: (props: any) => {
+      const [selectedItem, setSelectedItem] = createSignal(props.value);
+      createEffect(() => setSelectedItem(props.value));
+      return (
+        <button
+          data-value={selectedItem()?.name ?? ''}
+          onClick={() => {
+            const item = { id: 7, name: 'Lunch menu' };
+            setSelectedItem(item);
+            props.onSelect(item);
+          }}
+        >
+          {props.label}
+        </button>
+      );
+    },
+    useToast: () => toast,
+  };
+});
 
 vi.mock('../services/devices.service', () => ({
   DevicesService: {
@@ -142,6 +153,51 @@ describe('Device now playing', () => {
     ).toBeInTheDocument();
   });
 
+  it('refreshes playback periodically and clears the poll on unmount', async () => {
+    let refresh: (() => void) | undefined;
+    const setInterval = vi
+      .spyOn(window, 'setInterval')
+      .mockImplementation((handler, delay) => {
+        expect(delay).toBe(60_000);
+        refresh = () => {
+          if (typeof handler === 'function') handler();
+        };
+        return 123;
+      });
+    const clearInterval = vi
+      .spyOn(window, 'clearInterval')
+      .mockImplementation(() => {});
+    vi.mocked(DevicesService.fetchChannelByDeviceId)
+      .mockResolvedValueOnce({ data: [channel()] } as any)
+      .mockResolvedValueOnce({
+        data: [
+          channel({
+            current_playlist_id: 9,
+            current_playlist_name: 'Happy hour',
+            scheduled: true,
+          }),
+        ],
+      } as any);
+
+    const { unmount } = render(() => (
+      <DeviceNowPlaying
+        baseUrl="/api"
+        organizationId="organization-1"
+        device={device}
+        t={t}
+      />
+    ));
+
+    expect(await screen.findByText('Morning')).toBeInTheDocument();
+    refresh?.();
+    expect(await screen.findByText('Happy hour')).toBeInTheDocument();
+    unmount();
+    expect(setInterval).toHaveBeenCalledWith(expect.any(Function), 60_000);
+    expect(clearInterval).toHaveBeenCalledWith(123);
+    setInterval.mockRestore();
+    clearInterval.mockRestore();
+  });
+
   it('only links to a channel that other screens share', async () => {
     const navigate = vi.fn();
     renderCard([channel({ device_count: 3 })], { navigate });
@@ -223,17 +279,24 @@ describe('Device now playing', () => {
   });
 
   it('reports a failed change', async () => {
+    vi.mocked(DevicesService.fetchChannelByDeviceId)
+      .mockResolvedValueOnce({ data: [channel()] } as any)
+      .mockResolvedValueOnce({ data: [channel()] } as any);
     vi.mocked(DevicesService.setChannelDefaultPlaylist).mockRejectedValueOnce(
       new Error('boom')
     );
     renderCard([channel()]);
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'devices.nowPlaying.change' })
-    );
+    const picker = await screen.findByRole('button', {
+      name: 'devices.nowPlaying.change',
+    });
+    fireEvent.click(picker);
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
         'devices.nowPlaying.changeError:Error: boom'
       )
+    );
+    await waitFor(() =>
+      expect(picker).toHaveAttribute('data-value', 'Morning')
     );
   });
 });
