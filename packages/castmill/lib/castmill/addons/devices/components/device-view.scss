@@ -145,52 +145,6 @@
   min-width: 0;
 }
 
-.device-notice {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.7em;
-  padding: 0.75em 1em;
-  border: 1px solid;
-  border-radius: 0.5em;
-  font-size: 0.88em;
-  line-height: 1.45;
-
-  .device-notice-icon {
-    display: flex;
-    flex-shrink: 0;
-    padding-top: 0.1em;
-    font-size: 1.1em;
-  }
-
-  .device-notice-body {
-    min-width: 0;
-    color: var(--cm-text-primary);
-
-    p {
-      margin: 0;
-    }
-  }
-
-  &.offline,
-  &.warning {
-    border-color: rgba(var(--cm-warning-rgb), 0.35);
-    background: rgba(var(--cm-warning-rgb), 0.08);
-    color: var(--cm-warning);
-  }
-
-  &.error {
-    border-color: rgba(var(--cm-error-rgb), 0.4);
-    background: rgba(var(--cm-error-rgb), 0.08);
-    color: var(--cm-error);
-  }
-
-  &.info {
-    border-color: rgba(var(--cm-primary-rgb), 0.35);
-    background: rgba(var(--cm-primary-rgb), 0.08);
-    color: var(--cm-primary);
-  }
-}
-
 .device-icon-button {
   display: inline-flex;
   flex-shrink: 0;

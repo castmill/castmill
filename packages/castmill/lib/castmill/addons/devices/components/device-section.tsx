@@ -1,35 +1,5 @@
-import { ParentComponent } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import type { IconTypes } from 'solid-icons';
-import {
-  BsExclamationTriangle,
-  BsInfoCircle,
-  BsWifiOff,
-  BsXOctagon,
-} from 'solid-icons/bs';
-
-export type DeviceNoticeTone = 'offline' | 'warning' | 'error' | 'info';
-
-const NOTICE_ICONS: Record<DeviceNoticeTone, IconTypes> = {
-  offline: BsWifiOff,
-  warning: BsExclamationTriangle,
-  error: BsXOctagon,
-  info: BsInfoCircle,
-};
-
-export const DeviceNotice: ParentComponent<{ tone: DeviceNoticeTone }> = (
-  props
-) => (
-  <div
-    class={`device-notice ${props.tone}`}
-    role={props.tone === 'error' ? 'alert' : 'status'}
-  >
-    <span class="device-notice-icon" aria-hidden="true">
-      <Dynamic component={NOTICE_ICONS[props.tone]} />
-    </span>
-    <div class="device-notice-body">{props.children}</div>
-  </div>
-);
 
 export const DeviceIconButton = (props: {
   label: string;

@@ -6,7 +6,7 @@ import {
   Show,
   For,
 } from 'solid-js';
-import { SectionCard } from '@castmill/ui-common';
+import { Notice, SectionCard } from '@castmill/ui-common';
 import { Device } from '../interfaces/device.interface';
 import { authFetch } from '../../common/services/auth-fetch';
 import { DevicesService, JsonChannel } from '../services/devices.service';
@@ -19,7 +19,6 @@ import {
 } from '@castmill/player';
 import { ResourceManager, Cache, StorageDummy } from '@castmill/cache';
 import { BsEye } from 'solid-icons/bs';
-import { DeviceNotice } from './device-section';
 import './device-preview.scss';
 
 /**
@@ -423,9 +422,9 @@ export const DevicePreview: Component<{
       </Show>
 
       <Show when={!loading() && error()}>
-        <DeviceNotice tone="info">
+        <Notice tone="info">
           <p>{error()}</p>
-        </DeviceNotice>
+        </Notice>
       </Show>
 
       <Show when={!loading() && !error() && currentPlaylistId()}>

@@ -7,8 +7,7 @@ import { DevicesService } from '../services/devices.service';
 const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
 
 vi.mock('@castmill/ui-common', async (importOriginal) => ({
-  SectionCard: (await importOriginal<typeof import('@castmill/ui-common')>())
-    .SectionCard,
+  ...(await importOriginal<typeof import('@castmill/ui-common')>()),
   ComboBox: (props: any) => (
     <button
       data-value={props.value?.name ?? ''}
@@ -99,6 +98,9 @@ describe('Device now playing', () => {
     expect(
       screen.getByText('devices.nowPlaying.default:Lobby TV Default')
     ).toBeInTheDocument();
+    expect(
+      screen.getByText('Morning').closest('[data-entity-card]')
+    ).toHaveAttribute('aria-current', 'true');
 
     const picker = screen.getByRole('button', {
       name: 'devices.nowPlaying.change',
@@ -168,15 +170,19 @@ describe('Device now playing', () => {
   });
 
   it('lists what each channel plays when there are several', async () => {
-    renderCard([
-      channel(),
-      channel({
-        id: 43,
-        name: 'Menu',
-        current_playlist_name: 'Lunch menu',
-        default_playlist_name: 'Lunch menu',
-      }),
-    ]);
+    const navigate = vi.fn();
+    renderCard(
+      [
+        channel(),
+        channel({
+          id: 43,
+          name: 'Menu',
+          current_playlist_name: 'Lunch menu',
+          default_playlist_name: 'Lunch menu',
+        }),
+      ],
+      { navigate }
+    );
 
     expect(
       await screen.findByText('devices.nowPlaying.multiple:2')
@@ -186,9 +192,11 @@ describe('Device now playing', () => {
     expect(
       screen.queryByRole('button', { name: 'devices.nowPlaying.change' })
     ).toBeNull();
-    expect(
-      screen.getAllByRole('button', { name: 'devices.nowPlaying.openChannel' })
-    ).toHaveLength(2);
+    // Each card opens its channel.
+    fireEvent.click(screen.getByRole('button', { name: 'Lunch menu' }));
+    expect(navigate).toHaveBeenCalledWith(
+      '/org/organization-1/channels?itemId=43'
+    );
   });
 
   it('shows when nothing plays and when there is no channel', async () => {

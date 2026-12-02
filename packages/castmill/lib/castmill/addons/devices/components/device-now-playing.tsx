@@ -1,6 +1,18 @@
 import { Component, createSignal, For, onMount, Show } from 'solid-js';
-import { ComboBox, SectionCard, useToast } from '@castmill/ui-common';
-import { BsBoxArrowUpRight, BsPlayCircle } from 'solid-icons/bs';
+import {
+  Button,
+  ComboBox,
+  EntityCardIcon,
+  EntityListCard,
+  Notice,
+  SectionCard,
+  useToast,
+} from '@castmill/ui-common';
+import {
+  BsBoxArrowUpRight,
+  BsCollectionPlay,
+  BsPlayCircle,
+} from 'solid-icons/bs';
 
 import { Device } from '../interfaces/device.interface';
 import {
@@ -9,7 +21,6 @@ import {
   JsonPlaylistSummary,
 } from '../services/devices.service';
 import { AddonStore } from '../../common/interfaces/addon-store';
-import { DeviceIconButton } from './device-section';
 import './device-now-playing.scss';
 
 /**
@@ -114,76 +125,61 @@ export const DeviceNowPlaying: Component<{
           <Show
             when={single()}
             fallback={
-              <>
-                <p class="device-now-playing-note">
+              <div class="device-now-playing-body">
+                <Notice tone="info">
                   {t('devices.nowPlaying.multiple', {
                     count: channels().length,
                   })}
-                </p>
-                <ul class="device-now-playing-list">
-                  <For each={channels()}>
-                    {(channel) => (
-                      <li class="device-now-playing-row">
-                        <div class="device-now-playing-text">
-                          <span class="device-now-playing-row-name">
-                            {playing(channel)}
-                          </span>
-                          <span class="device-now-playing-meta">
-                            {source(channel)}
-                          </span>
-                        </div>
-                        <DeviceIconButton
-                          icon={BsBoxArrowUpRight}
-                          label={t('devices.nowPlaying.openChannel')}
-                          onClick={() => openChannel(channel)}
-                        />
-                      </li>
-                    )}
-                  </For>
-                </ul>
-              </>
+                </Notice>
+                <For each={channels()}>
+                  {(channel) => (
+                    <EntityListCard
+                      title={playing(channel)}
+                      titleText={playing(channel)}
+                      subtitle={source(channel)}
+                      visual={<EntityCardIcon icon={BsCollectionPlay} />}
+                      onOpen={() => openChannel(channel)}
+                    />
+                  )}
+                </For>
+              </div>
             }
           >
             {(channel) => (
-              <>
-                <div
-                  class="device-now-playing-current"
-                  classList={{
-                    'device-now-playing-current--empty':
-                      !channel().current_playlist_name,
-                  }}
-                  data-testid="now-playing-current"
-                >
-                  <span class="device-now-playing-name">
-                    {playing(channel())}
-                  </span>
-                  <span class="device-now-playing-meta">
-                    {source(channel())}
-                  </span>
-                </div>
+              <div class="device-now-playing-body">
+                <EntityListCard
+                  title={playing(channel())}
+                  titleText={playing(channel())}
+                  subtitle={source(channel())}
+                  visual={<EntityCardIcon icon={BsPlayCircle} />}
+                  active={!!channel().current_playlist_name}
+                />
 
                 <Show
                   when={!shared(channel())}
                   fallback={
-                    <div class="device-now-playing-shared">
-                      <p class="device-now-playing-note">
+                    <Notice tone="info">
+                      <p>
                         {t('devices.nowPlaying.shared', {
                           count: (channel().device_count ?? 1) - 1,
                         })}
                       </p>
-                      <DeviceIconButton
-                        icon={BsBoxArrowUpRight}
-                        label={t('devices.nowPlaying.openChannel')}
-                        onClick={() => openChannel(channel())}
-                      />
-                    </div>
+                      <div class="device-now-playing-actions">
+                        <Button
+                          color="secondary"
+                          icon={BsBoxArrowUpRight}
+                          label={t('devices.nowPlaying.openChannel')}
+                          onClick={() => openChannel(channel())}
+                        />
+                      </div>
+                    </Notice>
                   }
                 >
                   <Show when={canUpdateChannels()}>
                     <Show when={channel().scheduled}>
-                      <p class="device-now-playing-note">
+                      <Notice tone="info">
                         {t('devices.nowPlaying.scheduledNote')}
-                      </p>
+                      </Notice>
                     </Show>
                     <ComboBox<JsonPlaylistSummary>
                       closeLabel={t('common.close')}
@@ -225,7 +221,7 @@ export const DeviceNowPlaying: Component<{
                     />
                   </Show>
                 </Show>
-              </>
+              </div>
             )}
           </Show>
         </Show>

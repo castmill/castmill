@@ -91,6 +91,20 @@ describe('EntityListCard', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
     expect(screen.getByRole('checkbox')).toBeDisabled();
   });
+
+  it('highlights the current card without a checkbox', () => {
+    const { container } = render(() => (
+      <>
+        <EntityListCard title="Morning" active />
+        <EntityListCard title="Lunch menu" />
+      </>
+    ));
+    const [current, other] = container.querySelectorAll('[data-entity-card]');
+    expect(current).toHaveAttribute('aria-current', 'true');
+    expect(other).not.toHaveAttribute('aria-current');
+    expect(current.className).not.toEqual(other.className);
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  });
 });
 
 describe('EntityCardThumbnail', () => {

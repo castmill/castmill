@@ -175,7 +175,10 @@ components:
   `<button>` whose `::after` covers the card, calling `onRowClick`); the
   checkbox, meta controls and the actions menu sit above it, so nothing is
   nested inside another interactive element. Selected cards get a subtle
-  tinted border; `disabled`/`busy` dim the card or mark it `aria-busy`.
+  tinted border; `active` gives the same highlight without a checkbox (with
+  `aria-current`) for the current item among others, e.g. the playlist a
+  screen plays; `disabled`/`busy` dim the card or mark it `aria-busy`.
+  `EntityListCard` also works outside tables for short lists of entities.
   Provide content per entity with the Table/TableView `card` prop, an adapter
   `(item) => TableCardContent` (`visual`, `title`, `titleText`, `subtitle`,
   `meta[]`, `footer`, `actions`, `disabled`, `busy`). Without it, the first
@@ -324,6 +327,15 @@ as signal strength), `usagePercent(used, total)` and `USAGE_THRESHOLDS`
 (warning 70, critical 90) instead of re-implementing thresholds. Cells use
 `--metric-cell-bg` (default `--cm-bg-elevated`) so they contrast inside a
 `SectionCard`.
+
+### Notice
+
+`Notice` (`components/notice/`) is a tinted message inside a card or form:
+`tone` `info | warning | error` picks the colour and icon (`icon` replaces
+the icon, e.g. `BsWifiOff` for an offline device). Errors use
+`role="alert"`, others `role="status"`. The root has `data-notice` for
+sibling spacing rules. Use it instead of hand-made callouts;
+`EntityCardNotice` is only for problems inside an `EntityListCard`.
 
 ### TableViewRef Interface
 

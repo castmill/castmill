@@ -1,86 +1,12 @@
-.device-now-playing-current {
+.device-now-playing-body {
   display: flex;
   flex-direction: column;
-  gap: 0.25em;
-  min-width: 0;
-  margin-block-end: 1em;
-  padding: 0.9em 1em;
-  border: 1px solid rgba(var(--cm-primary-rgb), 0.55);
-  border-radius: 0.6em;
-  background: rgba(var(--cm-primary-rgb), 0.1);
-}
-
-.device-now-playing-current--empty {
-  border-color: var(--cm-border-color);
-  background: var(--cm-bg-sunken);
-}
-
-.device-now-playing-name {
-  overflow: hidden;
-  color: var(--cm-text-primary);
-  font-size: 1.15em;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.device-now-playing-meta {
-  color: var(--cm-text-secondary);
-  font-size: 0.85em;
-  overflow-wrap: anywhere;
-}
-
-.device-now-playing-note {
-  margin: 0 0 0.75em;
-  color: var(--cm-text-secondary);
-  font-size: 0.9em;
-}
-
-.device-now-playing-shared {
-  display: flex;
-  align-items: center;
   gap: 0.75em;
-
-  .device-now-playing-note {
-    flex: 1 1 auto;
-    margin: 0;
-  }
-}
-
-.device-now-playing-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5em;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.device-now-playing-row {
-  display: flex;
-  align-items: center;
-  gap: 0.8em;
-  min-width: 0;
-  padding: 0.7em 0.8em;
-  border: 1px solid var(--cm-border-color);
-  border-radius: 0.5em;
-  background: var(--cm-bg-sunken);
-}
-
-.device-now-playing-text {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 0.15em;
   min-width: 0;
 }
 
-.device-now-playing-row-name {
-  overflow: hidden;
-  color: var(--cm-text-primary);
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.device-now-playing-actions {
+  margin-block-start: 0.6em;
 }
 
 .device-now-playing .combo-box {
