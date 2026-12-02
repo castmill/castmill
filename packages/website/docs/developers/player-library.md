@@ -79,9 +79,23 @@ A new platform implements the `Machine` interface from `@castmill/device` and pr
 | `update()`, `updateFirmware()` | No | Update the app or the firmware |
 | `getTimers()`, `setTimers()` | No | Hardware power on and off timers. Without them, the device uses a software schedule. |
 | `getTelemetry()` | No | CPU, memory, storage and network figures for the **Telemetry** tab |
+| `getHardwareCapabilities()` | No | What the hardware can do. See [Hardware capabilities](#hardware-capabilities). |
 | `clearCache()` | No | Platform-specific cache clean-up |
 
 The device reports which optional methods exist as its capabilities, so the dashboard knows which actions the platform supports.
+
+### Hardware capabilities
+
+The device also reports what the hardware can do, so the server and dashboard can decide which content a player can handle, for example whether it can play a video mosaic. The values are sent in the device info's `capabilities`, and the dashboard shows them in the device's **Info**:
+
+| Capability | Meaning |
+| --- | --- |
+| `display_outputs` | Independent displays the player drives, such as HDMI ports |
+| `gpu` | Whether the player renders on the GPU |
+| `css_hardware` | Whether CSS transforms, opacity and animations are composited on the GPU |
+| `max_videos` | How many videos can decode and play at the same time |
+
+`getHardwareCapabilities()` returns what the platform knows for sure. The device completes it with what it can detect: one display output, and the GPU from `graphicsAcceleration` in the device info or else from the WebGL renderer. CSS compositing is only taken from `graphicsAcceleration` or the platform, because hardware WebGL does not mean CSS is composited on the GPU. A value that is neither reported nor detected is left out, which means unknown. The webOS players report their two-video decoder budget. The Electron player reports its connected displays and, once Electron knows the GPU status, GPU compositing. The Android player reports its displays and, on Android 6 and later, the most H.264 videos its hardware decoders support at once; that is the codec's own maximum, so the real limit can be lower. The server keeps the capabilities it knows and drops unknown ones, so a player newer than the server can still report the rest.
 
 For storage, pass a `StorageIntegration` to the `Device`. `StorageBrowser` stores files with the browser's Cache API. The Android, Electron and webOS players implement `StorageIntegration` on top of the platform's file system. The device keeps its index of cached files in IndexedDB. On platforms without a usable IndexedDB, such as webOS, pass a `MemoryCache` as the `cacheBackend` option of the `Device`.
 

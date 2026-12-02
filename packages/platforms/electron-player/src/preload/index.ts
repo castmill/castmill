@@ -18,6 +18,8 @@ const api: ApplicationAPI = {
     ipcRenderer.send(Action.SET_STORE_VALUE, key, value),
   deleteItem: (key: string) => ipcRenderer.send(Action.DELETE_STORE_VALUE, key),
   getTelemetry: () => ipcRenderer.invoke(Action.GET_TELEMETRY),
+  getHardwareCapabilities: () =>
+    ipcRenderer.invoke(Action.GET_HARDWARE_CAPABILITIES),
 };
 
 const fsApi = {

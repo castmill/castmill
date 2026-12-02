@@ -44,11 +44,18 @@ vi.mock('@electron-toolkit/utils', () => ({
   },
 }));
 
+const appListeners: Record<string, () => void> = {};
+
 vi.mock('electron', () => ({
   app: {
     relaunch: vi.fn(),
     exit: vi.fn(),
+    once: vi.fn((event: string, listener: () => void) => {
+      appListeners[event] = listener;
+    }),
+    getGPUFeatureStatus: vi.fn(),
   },
+  screen: { getAllDisplays: () => [{}, {}] },
 }));
 
 vi.mock('child_process', () => ({
@@ -350,5 +357,44 @@ describe('main/api/machine identifiers and telemetry', () => {
     const telemetry = await getTelemetry();
 
     expect(telemetry).toEqual({});
+  });
+});
+
+describe('main/api/machine hardware capabilities', () => {
+  it('leaves the GPU unknown until Electron reports the GPU status', async () => {
+    const { getHardwareCapabilities, watchGpuInfo } = await loadMachineApi();
+    vi.mocked(app.getGPUFeatureStatus).mockReturnValue({} as never);
+    watchGpuInfo();
+
+    expect(getHardwareCapabilities()).toEqual({ display_outputs: 2 });
+    expect(app.getGPUFeatureStatus).not.toHaveBeenCalled();
+
+    // Known status without a compositing entry: still unknown.
+    appListeners['gpu-info-update']();
+    expect(getHardwareCapabilities()).toEqual({ display_outputs: 2 });
+  });
+
+  it('reports GPU compositing once the GPU status is known', async () => {
+    const { getHardwareCapabilities, watchGpuInfo } = await loadMachineApi();
+    watchGpuInfo();
+    appListeners['gpu-info-update']();
+
+    vi.mocked(app.getGPUFeatureStatus).mockReturnValue({
+      gpu_compositing: 'enabled_on',
+    } as never);
+    expect(getHardwareCapabilities()).toEqual({
+      display_outputs: 2,
+      gpu: true,
+      css_hardware: true,
+    });
+
+    vi.mocked(app.getGPUFeatureStatus).mockReturnValue({
+      gpu_compositing: 'disabled_software',
+    } as never);
+    expect(getHardwareCapabilities()).toEqual({
+      display_outputs: 2,
+      gpu: false,
+      css_hardware: false,
+    });
   });
 });

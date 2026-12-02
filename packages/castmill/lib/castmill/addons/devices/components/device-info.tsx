@@ -18,14 +18,25 @@ export const DeviceInfo: Component<{
   const date = (value?: Date | string | null) =>
     value ? formatTimestamp(value) : undefined;
 
-  const graphicsAcceleration = () => {
-    switch (props.device.info?.graphicsAcceleration) {
-      case 'hardware':
-        return props.t('devices.info.graphicsAccelerationHardware');
-      case 'software':
-        return props.t('devices.info.graphicsAccelerationSoftware');
-    }
+  const capabilities = () => props.device.info?.capabilities;
+
+  const acceleration = (hardware?: boolean) =>
+    hardware === undefined
+      ? undefined
+      : props.t(
+          hardware
+            ? 'devices.info.graphicsAccelerationHardware'
+            : 'devices.info.graphicsAccelerationSoftware'
+        );
+
+  // Reported by the platform, or else detected by the player.
+  const gpu = () => {
+    const reported = props.device.info?.graphicsAcceleration;
+    return reported ? reported === 'hardware' : capabilities()?.gpu;
   };
+
+  const count = (value?: number) =>
+    typeof value === 'number' ? String(value) : undefined;
 
   // Reported by players that check it (Castmill OS); an empty list means
   // every format is decoded by the CPU.
@@ -79,9 +90,16 @@ export const DeviceInfo: Component<{
     {
       id: 'graphics-acceleration',
       label: props.t('devices.info.graphicsAcceleration'),
-      value: graphicsAcceleration(),
+      value: acceleration(gpu()),
       optional: true,
-      warning: props.device.info?.graphicsAcceleration === 'software',
+      warning: gpu() === false,
+    },
+    {
+      id: 'css-acceleration',
+      label: props.t('devices.info.cssAcceleration'),
+      value: acceleration(capabilities()?.css_hardware),
+      optional: true,
+      warning: capabilities()?.css_hardware === false,
     },
     {
       id: 'video-decoding',
@@ -93,6 +111,18 @@ export const DeviceInfo: Component<{
       id: 'display',
       label: props.t('devices.info.display'),
       value: props.device.info?.display,
+      optional: true,
+    },
+    {
+      id: 'display-outputs',
+      label: props.t('devices.info.displayOutputs'),
+      value: count(capabilities()?.display_outputs),
+      optional: true,
+    },
+    {
+      id: 'max-videos',
+      label: props.t('devices.info.maxVideos'),
+      value: count(capabilities()?.max_videos),
       optional: true,
     },
     {

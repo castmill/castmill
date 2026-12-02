@@ -2,8 +2,12 @@ import {
   BrowserMachine,
   type Orientation,
   type OrientationResult,
+  type HardwareCapabilities,
 } from '@castmill/device';
-import { applyWebosOrientation } from '@castmill/webos-player/shared';
+import {
+  applyWebosOrientation,
+  getWebosHardwareCapabilities,
+} from '@castmill/webos-player/shared';
 import {
   getWebosMachineGUID,
   initWebosLegacyApi,
@@ -17,6 +21,10 @@ import {
 import { PING_INTERVAL } from './legacy-machine';
 
 export class WebosLegacyMachine extends BrowserMachine {
+  getHardwareCapabilities(): Promise<HardwareCapabilities> {
+    return getWebosHardwareCapabilities();
+  }
+
   async setOrientation(orientation: Orientation): Promise<OrientationResult> {
     return applyWebosOrientation(orientation, setWebosOrientation);
   }

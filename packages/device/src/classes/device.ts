@@ -33,8 +33,13 @@ import {
   CacheUsage,
   OsUpdateTarget,
   WifiStatus,
+  HardwareCapabilities,
 } from '../interfaces/machine';
 import { getCastmillIntro } from './intro';
+import {
+  detectHardwareCapabilities,
+  mergeHardwareCapabilities,
+} from './hardware-capabilities';
 import idleLogo from '../assets/castmill-logo-transparent.png';
 import { Channel, JsonChannel } from './channel';
 import { Schema } from '../interfaces';
@@ -1926,6 +1931,25 @@ export class Device extends EventEmitter {
     };
   }
 
+  /**
+   * What the hardware can do: the platform's report, completed with what
+   * the device detects. A failing platform report falls back to detection.
+   */
+  async getHardwareCapabilities(
+    info?: Partial<DeviceInfo>
+  ): Promise<HardwareCapabilities> {
+    let reported: unknown;
+    try {
+      reported = await this.integration.getHardwareCapabilities?.();
+    } catch (error) {
+      this.logger.warn(`Unable to read hardware capabilities: ${error}`);
+    }
+    return mergeHardwareCapabilities(
+      detectHardwareCapabilities(info),
+      reported
+    );
+  }
+
   private orientationChannel?: PhoenixChannel;
   private orientationListenerRef?: number;
 
@@ -2039,9 +2063,13 @@ export class Device extends EventEmitter {
 
   private async updateDeviceInfo(credentials: Credentials) {
     try {
+      const deviceInfo = await this.integration.getDeviceInfo();
       const info = {
-        ...(await this.integration.getDeviceInfo()),
-        capabilities: this.getCapabilities(),
+        ...deviceInfo,
+        capabilities: {
+          ...this.getCapabilities(),
+          ...(await this.getHardwareCapabilities(deviceInfo)),
+        },
       };
       const csrfToken = document
         .querySelector("meta[name='csrf-token']")

@@ -11,6 +11,12 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+// SCAP deadlines use setTimeout only. Faking just these keeps timers that
+// the test runner schedules itself (e.g. setImmediate while collecting
+// coverage) out of the timer counts below.
+const useDeadlineTimers = () =>
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
 function install(configuration: Custom['Configuration']) {
   vi.stubGlobal(
     'Custom',
@@ -67,7 +73,7 @@ describe('Custom native portrait binding', () => {
   });
 
   it('clears deadlines on synchronous API throws', async () => {
-    vi.useFakeTimers();
+    useDeadlineTimers();
     install({
       getNativePortraitMode: () => {
         throw new Error('native throw');
@@ -81,7 +87,7 @@ describe('Custom native portrait binding', () => {
   });
 
   it('bounds stalled native reads and writes', async () => {
-    vi.useFakeTimers();
+    useDeadlineTimers();
     install({ getNativePortraitMode: vi.fn(), setNativePortraitMode: vi.fn() });
     const api = getNativePortraitApi()!;
     const read = expect(api.getNativePortraitMode()).rejects.toThrow(

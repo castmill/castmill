@@ -39,6 +39,7 @@ vi.mock('../../plugins/castmill', () => ({
     restart: vi.fn(),
     quit: vi.fn(),
     reboot: vi.fn(),
+    getHardwareCapabilities: vi.fn(),
   },
 }));
 
@@ -244,5 +245,17 @@ describe('AndroidMachine', () => {
     await machine.update();
 
     expect(consoleSpy).toHaveBeenCalledWith('Update');
+  });
+
+  it('reports the hardware capabilities from the native plugin', async () => {
+    vi.mocked(Castmill.getHardwareCapabilities).mockResolvedValue({
+      display_outputs: 1,
+      max_videos: 8,
+    });
+
+    expect(await machine.getHardwareCapabilities()).toEqual({
+      display_outputs: 1,
+      max_videos: 8,
+    });
   });
 });

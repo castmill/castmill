@@ -5,7 +5,7 @@ import {
   StoreOptions,
   StoreFileReturnValue,
 } from '@castmill/cache';
-import { TelemetryData } from '@castmill/device';
+import { HardwareCapabilities, TelemetryData } from '@castmill/device';
 
 export interface ApplicationAPI {
   relaunch: () => void;
@@ -18,6 +18,7 @@ export interface ApplicationAPI {
   getItem: (key: string) => Promise<string>;
   deleteItem: (key: string) => void;
   getTelemetry: () => Promise<TelemetryData>;
+  getHardwareCapabilities: () => Promise<HardwareCapabilities>;
 }
 
 interface OsInfo {
