@@ -1689,7 +1689,7 @@
       "retry": "Try again",
       "notInstalledHint": "Andromote is not installed on this device. Install the Andromote app on a rooted device to manage it remotely.",
       "pendingHint": "Andromote was installed on this device and is waiting for approval.",
-      "revokedHint": "Remote access was revoked. The device must enroll again before it can be managed.",
+      "revokedHint": "Remote access was revoked. Approve the device to allow remote management again. It reconnects within about 10 minutes.",
       "appVersion": "App version",
       "androidVersion": "Android version",
       "androidWithSdk": "{{version}} (API level {{sdk}})",
@@ -1737,7 +1737,22 @@
       "endSessionFailed": "Could not end the remote session.",
       "popupBlocked": "Your browser blocked the new window. Allow pop-ups for this site and try again.",
       "revokeTitle": "Revoke remote access?",
-      "revokeMessage": "Andromote on this device will stop working and any open session ends. The device must enroll again to be managed."
+      "revokeMessage": "Andromote on this device will stop working and any open session ends. The device must enroll again to be managed.",
+      "recentConnections": "Recent connections",
+      "noConnections": "No remote connections yet.",
+      "connectionsFailed": "Could not load recent connections.",
+      "connectionInProgress": "In progress",
+      "durationUnderMinute": "duration: under 1 min",
+      "endReasons": {
+        "stopped": "Ended by user",
+        "replaced": "Replaced by a new session",
+        "device_unreachable": "Device unreachable",
+        "viewer_gone": "Browser disconnected",
+        "max_duration": "Maximum duration reached",
+        "revoked": "Access revoked",
+        "device_ended": "Ended by device",
+        "error": "Ended by an error"
+      }
     }
   },
   "validation": {

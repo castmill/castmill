@@ -14,6 +14,7 @@ import { authFetch } from '../../common/services/auth-fetch';
 import { DeviceCommand } from '../types/device-command.type';
 import { DeviceEvent } from '../interfaces/device-event.interface';
 import {
+  AndromoteConnection,
   AndromoteEventsPage,
   AndromoteSessionGrant,
   AndromoteStatus,
@@ -801,6 +802,23 @@ export const DevicesService = {
   /**
    * Audit events, newest first.
    */
+  async listAndromoteConnections(
+    baseUrl: string,
+    deviceId: string,
+    limit = 10
+  ): Promise<AndromoteConnection[]> {
+    const query = new URLSearchParams({ limit: String(limit) });
+    const response = await authFetch(
+      `${andromoteUrl(baseUrl, deviceId)}/connections?${query}`,
+      { method: 'GET', headers: { 'Content-Type': 'application/json' } }
+    );
+    const result = await handleResponse<{ data: AndromoteConnection[] }>(
+      response,
+      { parse: true }
+    );
+    return result?.data ?? [];
+  },
+
   async listAndromoteEvents(
     baseUrl: string,
     deviceId: string,

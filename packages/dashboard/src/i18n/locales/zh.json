@@ -1652,7 +1652,7 @@
       "retry": "重试",
       "notInstalledHint": "此设备未安装 Andromote。请在已 root 的设备上安装 Andromote 应用以进行远程管理。",
       "pendingHint": "此设备已安装 Andromote，正在等待批准。",
-      "revokedHint": "远程访问已被撤销。设备必须重新注册后才能管理。",
+      "revokedHint": "远程访问已被撤销。批准该设备即可重新允许远程管理。设备将在约 10 分钟内重新连接。",
       "appVersion": "应用版本",
       "androidVersion": "Android 版本",
       "androidWithSdk": "{{version}}（API 级别 {{sdk}}）",
@@ -1700,7 +1700,22 @@
       "endSessionFailed": "无法结束远程会话。",
       "popupBlocked": "您的浏览器阻止了新窗口。请允许此网站的弹出窗口后重试。",
       "revokeTitle": "撤销远程访问？",
-      "revokeMessage": "此设备上的 Andromote 将停止工作，所有打开的会话都会结束。设备必须重新注册才能被管理。"
+      "revokeMessage": "此设备上的 Andromote 将停止工作，所有打开的会话都会结束。设备必须重新注册才能被管理。",
+      "recentConnections": "最近的连接",
+      "noConnections": "尚无远程连接。",
+      "connectionsFailed": "无法加载最近的连接。",
+      "connectionInProgress": "进行中",
+      "durationUnderMinute": "时长：不到 1 分钟",
+      "endReasons": {
+        "stopped": "由用户结束",
+        "replaced": "已被新会话替换",
+        "device_unreachable": "设备无法访问",
+        "viewer_gone": "浏览器已断开",
+        "max_duration": "已达到最长时长",
+        "revoked": "访问已撤销",
+        "device_ended": "由设备结束",
+        "error": "因错误结束"
+      }
     }
   },
   "validation": {

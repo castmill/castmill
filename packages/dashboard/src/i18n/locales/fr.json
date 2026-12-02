@@ -1664,7 +1664,7 @@
       "retry": "Réessayer",
       "notInstalledHint": "Andromote n'est pas installé sur cet appareil. Installez l'application Andromote sur un appareil rooté pour le gérer à distance.",
       "pendingHint": "Andromote a été installé sur cet appareil et attend une approbation.",
-      "revokedHint": "L'accès à distance a été révoqué. L'appareil doit s'inscrire à nouveau avant de pouvoir être géré.",
+      "revokedHint": "L’accès à distance a été révoqué. Approuvez l’appareil pour autoriser à nouveau la gestion à distance. Il se reconnectera dans environ 10 minutes.",
       "appVersion": "Version de l'application",
       "androidVersion": "Version d'Android",
       "androidWithSdk": "{{version}} (niveau d'API {{sdk}})",
@@ -1712,7 +1712,22 @@
       "endSessionFailed": "Impossible de terminer la session à distance.",
       "popupBlocked": "Votre navigateur a bloqué la nouvelle fenêtre. Autorisez les fenêtres contextuelles pour ce site et réessayez.",
       "revokeTitle": "Révoquer l'accès à distance ?",
-      "revokeMessage": "Andromote cessera de fonctionner sur cet appareil et toute session ouverte sera terminée. L'appareil devra s'inscrire à nouveau pour être géré."
+      "revokeMessage": "Andromote cessera de fonctionner sur cet appareil et toute session ouverte sera terminée. L'appareil devra s'inscrire à nouveau pour être géré.",
+      "recentConnections": "Connexions récentes",
+      "noConnections": "Aucune connexion à distance pour le moment.",
+      "connectionsFailed": "Impossible de charger les connexions récentes.",
+      "connectionInProgress": "En cours",
+      "durationUnderMinute": "durée : moins d'1 min",
+      "endReasons": {
+        "stopped": "Terminée par l'utilisateur",
+        "replaced": "Remplacée par une nouvelle session",
+        "device_unreachable": "Appareil injoignable",
+        "viewer_gone": "Navigateur déconnecté",
+        "max_duration": "Durée maximale atteinte",
+        "revoked": "Accès révoqué",
+        "device_ended": "Terminée par l'appareil",
+        "error": "Terminée par une erreur"
+      }
     }
   },
   "validation": {

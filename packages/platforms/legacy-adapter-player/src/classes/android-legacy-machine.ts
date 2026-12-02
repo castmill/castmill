@@ -19,6 +19,10 @@ const logger = new Logger('LegacyMachine');
 export const UNSET_VALUE = 'YES';
 
 export class AndroidLegacyMachine implements LegacyMachine {
+  supportsRemoteManagement(): boolean {
+    return true;
+  }
+
   initLegacy(): void {
     initAndroidLegacyApi();
     setInterval(() => {

@@ -1,4 +1,10 @@
-import { fireEvent, render, screen } from '@solidjs/testing-library';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@solidjs/testing-library';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Maintainance } from './maintainance';
 import { DevicesService } from '../services/devices.service';
@@ -57,6 +63,7 @@ const renderMaintenance = (capabilities?: {
   reboot?: boolean;
   update?: boolean;
   updateFirmware?: boolean;
+  remote_management?: boolean;
 }) =>
   render(() => (
     <Maintainance
@@ -76,6 +83,21 @@ const renderMaintenance = (capabilities?: {
 describe('Maintainance', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('shows remote management only on devices that support it', async () => {
+    renderMaintenance({ remote_management: true });
+    expect(
+      await screen.findByText('devices.andromote.notInstalledHint')
+    ).toBeInTheDocument();
+    cleanup();
+
+    renderMaintenance({ reboot: true });
+    await waitFor(() =>
+      expect(DevicesService.getAndromote).toHaveBeenCalledTimes(2)
+    );
+    await Promise.resolve();
+    expect(screen.queryByText('devices.andromote.title')).toBeNull();
   });
 
   it('disables optional actions until the player reports support', () => {

@@ -137,7 +137,9 @@ Enrollment rules:
   approval (`pending` or `revoked` → `active`) trusts that secret, so operators
   should check the reported model and versions before approving.
 - Revoking a `pending` installation deletes it; revoking an `active` one marks
-  it `revoked`, clears its token and ends its open session.
+  it `revoked`, clears its token and ends its open session. The Maintenance
+  panel offers **Approve** for revoked installations; the agent retries
+  enrollment every 10 minutes while revoked, so it reconnects within that time.
 - `/andromote/enroll` is rate limited per client IP (20 per minute, `429`).
 
 The server answers immediately when a session is waiting (`requested` or
@@ -264,6 +266,7 @@ which only `admin`, `manager` and `device_manager` have.
 | POST | `/dashboard/devices/:device_id/andromote/sessions/:id/token` | fresh viewer token for the session owner (for reconnects) |
 | DELETE | `/dashboard/devices/:device_id/andromote/sessions/:id` | ends the session (`stopped`) |
 | GET | `/dashboard/devices/:device_id/andromote/events?page=1&page_size=20` | audit events, newest first |
+| GET | `/dashboard/devices/:device_id/andromote/connections?limit=10` | `{data: [{id, status, end_reason, client_ip, started_at, ended_at, user_id, user_name, user_email}]}`: sessions that reached the device, newest first (max 50) |
 
 Errors are `{error: code}`: `409 not_enrolled`, `409 invalid_state`,
 `403 not_session_owner`, `410 ended` (with `reason`) and `404 not_found`.
@@ -275,6 +278,17 @@ first poll after being offline, session request/start/end), the
 `device_updates:<device_id>` channel (UserSocket) pushes `andromote:status`
 with the same body as `GET /dashboard/devices/:device_id/andromote`. This works
 across nodes through the NOTIFY listener.
+
+### Maintenance panel visibility
+
+Players report the `remote_management` capability in `/devices/:id/info`
+(`Machine.supportsRemoteManagement()`, implemented by `AndroidMachine` and
+`AndroidLegacyMachine`; whitelisted in `DeviceController`). The **Remote
+management** panel is shown when the capability is `true`, or when the device
+already has an Andromote installation (older player builds that do not report
+the capability). Users with `remote_access` see **Recent connections** (from
+`/connections`, reloaded on every status poll or push) and an expandable
+**Recent activity** audit log.
 
 ## Configuration (backend)
 

@@ -268,6 +268,7 @@ export const Maintainance: Component<{
         organizationId={props.organizationId}
         deviceId={props.device.id}
         canRemoteAccess={!!props.canRemoteAccess}
+        supported={props.device.info?.capabilities?.remote_management === true}
         socket={props.socket}
         formatDate={props.formatDate}
         t={props.t}

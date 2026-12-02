@@ -57,6 +57,19 @@ export interface AndromoteEvent {
   metadata?: Record<string, any> | null;
 }
 
+/** A remote session that reached the device. */
+export interface AndromoteConnection {
+  id: string;
+  status: 'requested' | 'active' | 'ended';
+  end_reason?: string | null;
+  client_ip?: string | null;
+  started_at: string;
+  ended_at?: string | null;
+  user_id?: string | null;
+  user_name?: string | null;
+  user_email?: string | null;
+}
+
 export interface AndromoteEventsPage {
   data: AndromoteEvent[];
   count: number;

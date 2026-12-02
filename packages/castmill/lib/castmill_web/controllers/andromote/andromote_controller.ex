@@ -110,6 +110,10 @@ defmodule CastmillWeb.AndromoteController do
     )
   end
 
+  def connections(conn, %{"device_id" => device_id} = params) do
+    json(conn, %{data: Andromote.list_connections(device_id, int(params["limit"], 10))})
+  end
+
   defp user_id(conn) do
     actor = conn.assigns[:current_actor] || conn.assigns[:current_user]
     actor && actor.id

@@ -1647,7 +1647,7 @@
       "retry": "Försök igen",
       "notInstalledHint": "Andromote är inte installerad på den här enheten. Installera Andromote-appen på en rootad enhet för att fjärrhantera den.",
       "pendingHint": "Andromote har installerats på den här enheten och väntar på godkännande.",
-      "revokedHint": "Fjärråtkomsten återkallades. Enheten måste registreras igen innan den kan hanteras.",
+      "revokedHint": "Fjärråtkomsten har återkallats. Godkänn enheten för att tillåta fjärrhantering igen. Den återansluter inom cirka 10 minuter.",
       "appVersion": "Appversion",
       "androidVersion": "Android-version",
       "androidWithSdk": "{{version}} (API-nivå {{sdk}})",
@@ -1695,7 +1695,22 @@
       "endSessionFailed": "Kunde inte avsluta fjärrsessionen.",
       "popupBlocked": "Webbläsaren blockerade det nya fönstret. Tillåt popup-fönster för webbplatsen och försök igen.",
       "revokeTitle": "Återkalla fjärråtkomst?",
-      "revokeMessage": "Andromote på den här enheten slutar fungera och öppna sessioner avslutas. Enheten måste registreras igen för att kunna hanteras."
+      "revokeMessage": "Andromote på den här enheten slutar fungera och öppna sessioner avslutas. Enheten måste registreras igen för att kunna hanteras.",
+      "recentConnections": "Senaste anslutningar",
+      "noConnections": "Inga fjärranslutningar ännu.",
+      "connectionsFailed": "Det gick inte att läsa in de senaste anslutningarna.",
+      "connectionInProgress": "Pågår",
+      "durationUnderMinute": "varaktighet: under 1 min",
+      "endReasons": {
+        "stopped": "Avslutad av användaren",
+        "replaced": "Ersatt av en ny session",
+        "device_unreachable": "Enheten kunde inte nås",
+        "viewer_gone": "Webbläsaren kopplades från",
+        "max_duration": "Maximal varaktighet uppnådd",
+        "revoked": "Åtkomst återkallad",
+        "device_ended": "Avslutad av enheten",
+        "error": "Avslutad av ett fel"
+      }
     }
   },
   "validation": {

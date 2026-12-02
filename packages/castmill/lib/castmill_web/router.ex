@@ -848,6 +848,7 @@ defmodule CastmillWeb.Router do
     delete("/devices/:device_id/andromote", AndromoteController, :revoke)
     post("/devices/:device_id/andromote/approve", AndromoteController, :approve)
     get("/devices/:device_id/andromote/events", AndromoteController, :events)
+    get("/devices/:device_id/andromote/connections", AndromoteController, :connections)
     post("/devices/:device_id/andromote/sessions", AndromoteController, :create_session)
 
     post(

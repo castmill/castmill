@@ -242,10 +242,25 @@ defmodule CastmillWeb.AndromoteControllerTest do
       assert %{"session" => %{"id" => ^id, "user_email" => ^admin_email, "user_name" => _}} =
                build_conn() |> as(users.member) |> get(apath(device)) |> json_response(200)
 
+      assert :ok = Andromote.activate_session(id)
+
       assert build_conn()
              |> as(users.device_manager)
              |> delete(apath(device, "/sessions/#{id}"))
              |> response(204)
+
+      assert %{
+               "data" => [%{"id" => ^id, "end_reason" => "stopped", "user_email" => ^admin_email}]
+             } =
+               build_conn()
+               |> as(users.admin)
+               |> get(apath(device, "/connections"))
+               |> json_response(200)
+
+      assert build_conn()
+             |> as(users.member)
+             |> get(apath(device, "/connections"))
+             |> json_response(403)
 
       assert %{"error" => "ended", "reason" => "stopped"} =
                build_conn()
@@ -259,7 +274,7 @@ defmodule CastmillWeb.AndromoteControllerTest do
              |> json_response(404)
 
       assert %{
-               "count" => 3,
+               "count" => 4,
                "data" => [%{"event_type" => "session_ended", "user_id" => user_id} | _]
              } =
                build_conn()

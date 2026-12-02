@@ -1653,7 +1653,7 @@
       "retry": "再試行",
       "notInstalledHint": "このデバイスには Andromote がインストールされていません。リモートで管理するには、root 化されたデバイスに Andromote アプリをインストールしてください。",
       "pendingHint": "このデバイスに Andromote がインストールされ、承認を待っています。",
-      "revokedHint": "リモートアクセスは取り消されました。管理するにはデバイスを再登録する必要があります。",
+      "revokedHint": "リモートアクセスは取り消されました。リモート管理を再び許可するには、デバイスを承認してください。約10分以内に再接続されます。",
       "appVersion": "アプリのバージョン",
       "androidVersion": "Android のバージョン",
       "androidWithSdk": "{{version}}（API レベル {{sdk}}）",
@@ -1701,7 +1701,22 @@
       "endSessionFailed": "リモートセッションを終了できませんでした。",
       "popupBlocked": "ブラウザーが新しいウィンドウをブロックしました。このサイトのポップアップを許可して再試行してください。",
       "revokeTitle": "リモートアクセスを取り消しますか？",
-      "revokeMessage": "このデバイスの Andromote は動作を停止し、開いているセッションは終了します。管理するにはデバイスを再登録する必要があります。"
+      "revokeMessage": "このデバイスの Andromote は動作を停止し、開いているセッションは終了します。管理するにはデバイスを再登録する必要があります。",
+      "recentConnections": "最近の接続",
+      "noConnections": "リモート接続はまだありません。",
+      "connectionsFailed": "最近の接続を読み込めませんでした。",
+      "connectionInProgress": "接続中",
+      "durationUnderMinute": "時間: 1 分未満",
+      "endReasons": {
+        "stopped": "ユーザーが終了",
+        "replaced": "新しいセッションに置き換え",
+        "device_unreachable": "デバイスに到達できません",
+        "viewer_gone": "ブラウザーが切断されました",
+        "max_duration": "最大時間に達しました",
+        "revoked": "アクセスが取り消されました",
+        "device_ended": "デバイスが終了",
+        "error": "エラーで終了"
+      }
     }
   },
   "validation": {

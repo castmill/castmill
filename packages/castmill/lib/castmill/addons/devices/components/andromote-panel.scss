@@ -123,14 +123,54 @@
     min-height: 2.75em;
     display: flex;
     align-items: center;
+    gap: 0.5em;
     cursor: pointer;
     font-weight: 600;
     color: var(--cm-text-primary);
+    list-style: none;
+
+    &::-webkit-details-marker {
+      display: none;
+    }
 
     &:focus-visible {
       outline: 2px solid var(--cm-focus-ring);
       outline-offset: 2px;
     }
+  }
+}
+
+.andromote-panel-chevron {
+  flex-shrink: 0;
+  transition: transform 0.15s ease;
+
+  [open] > summary > & {
+    transform: rotate(180deg);
+  }
+}
+
+.andromote-panel-connections {
+  border-top: 1px solid var(--cm-border-color);
+  padding-top: 0.6em;
+  min-width: 0;
+
+  h4 {
+    margin: 0 0 0.3em;
+    font-size: 1em;
+    font-weight: 600;
+    color: var(--cm-text-primary);
+  }
+
+  li[data-status='active'] .andromote-panel-event-type::before,
+  li[data-status='requested'] .andromote-panel-event-type::before {
+    content: '';
+    display: inline-block;
+    width: 0.5em;
+    height: 0.5em;
+    margin-inline-end: 0.4em;
+    border-radius: 50%;
+    background: var(--cm-success);
+    vertical-align: middle;
   }
 }
 

@@ -1680,7 +1680,7 @@
       "retry": "Reintentar",
       "notInstalledHint": "Andromote no está instalado en este dispositivo. Instala la aplicación Andromote en un dispositivo rooteado para gestionarlo de forma remota.",
       "pendingHint": "Andromote se instaló en este dispositivo y está pendiente de aprobación.",
-      "revokedHint": "Se revocó el acceso remoto. El dispositivo debe volver a inscribirse para poder gestionarse.",
+      "revokedHint": "Se revocó el acceso remoto. Aprueba el dispositivo para volver a permitir la gestión remota. Se reconectará en unos 10 minutos.",
       "appVersion": "Versión de la aplicación",
       "androidVersion": "Versión de Android",
       "androidWithSdk": "{{version}} (nivel de API {{sdk}})",
@@ -1728,7 +1728,22 @@
       "endSessionFailed": "No se pudo finalizar la sesión remota.",
       "popupBlocked": "Tu navegador bloqueó la nueva ventana. Permite las ventanas emergentes para este sitio e inténtalo de nuevo.",
       "revokeTitle": "¿Revocar el acceso remoto?",
-      "revokeMessage": "Andromote dejará de funcionar en este dispositivo y cualquier sesión abierta finalizará. El dispositivo deberá volver a inscribirse para gestionarse."
+      "revokeMessage": "Andromote dejará de funcionar en este dispositivo y cualquier sesión abierta finalizará. El dispositivo deberá volver a inscribirse para gestionarse.",
+      "recentConnections": "Conexiones recientes",
+      "noConnections": "Aún no hay conexiones remotas.",
+      "connectionsFailed": "No se pudieron cargar las conexiones recientes.",
+      "connectionInProgress": "En curso",
+      "durationUnderMinute": "duración: menos de 1 min",
+      "endReasons": {
+        "stopped": "Finalizada por el usuario",
+        "replaced": "Sustituida por una nueva sesión",
+        "device_unreachable": "Dispositivo inaccesible",
+        "viewer_gone": "Navegador desconectado",
+        "max_duration": "Duración máxima alcanzada",
+        "revoked": "Acceso revocado",
+        "device_ended": "Finalizada por el dispositivo",
+        "error": "Finalizada por un error"
+      }
     }
   },
   "validation": {

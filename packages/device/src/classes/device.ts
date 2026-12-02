@@ -1926,6 +1926,7 @@ export class Device extends EventEmitter {
       update: !!this.integration.update,
       updateFirmware: !!this.integration.updateFirmware,
       orientation: true,
+      remote_management: !!this.integration.supportsRemoteManagement?.(),
       automation_sources: this.automationRegistry?.sourceTypes() ?? [],
       automation_actions: this.automationRegistry?.actionTypes() ?? [],
     };

@@ -28,6 +28,7 @@ vi.mock('../services/devices.service', () => ({
     revokeAndromote: vi.fn(),
     endAndromoteSession: vi.fn(),
     listAndromoteEvents: vi.fn(),
+    listAndromoteConnections: vi.fn(),
   },
 }));
 
@@ -107,6 +108,7 @@ describe('AndromotePanel', () => {
         organizationId="org 1"
         deviceId="device-1"
         canRemoteAccess
+        supported
         openWindow={openWindow}
         formatDate={(date) => `D(${date.toISOString()})`}
         t={t}
@@ -122,6 +124,7 @@ describe('AndromotePanel', () => {
     service.revokeAndromote.mockResolvedValue(undefined);
     service.endAndromoteSession.mockResolvedValue(undefined);
     service.listAndromoteEvents.mockResolvedValue({ data: [], count: 0 });
+    service.listAndromoteConnections.mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -178,6 +181,82 @@ describe('AndromotePanel', () => {
       await screen.findByText('devices.andromote.notInstalledHint')
     ).toBeInTheDocument();
     expect(screen.queryByText('devices.andromote.open')).toBeNull();
+  });
+
+  it('renders nothing on unsupported devices without an installation', async () => {
+    service.getAndromote.mockResolvedValue(statusWith(null));
+    const view = renderPanel({ supported: false });
+    await waitFor(() => expect(service.getAndromote).toHaveBeenCalled());
+    await Promise.resolve();
+    expect(view.container).toBeEmptyDOMElement();
+  });
+
+  it('shows existing installations on devices without the capability', async () => {
+    renderPanel({ supported: undefined });
+    expect(
+      await screen.findByText('devices.andromote.status.online')
+    ).toBeInTheDocument();
+  });
+
+  it('lists recent connections', async () => {
+    service.listAndromoteConnections.mockResolvedValue([
+      {
+        id: 'c1',
+        status: 'active',
+        started_at: '2026-01-02T10:00:00Z',
+        user_name: 'Ada',
+        client_ip: '10.0.0.1',
+      },
+      {
+        id: 'c2',
+        status: 'ended',
+        end_reason: 'stopped',
+        started_at: '2026-01-02T08:00:00Z',
+        ended_at: '2026-01-02T08:05:00Z',
+        user_email: 'bob@example.com',
+      },
+      {
+        id: 'c3',
+        status: 'ended',
+        end_reason: 'custom',
+        started_at: '2026-01-02T07:00:00Z',
+        ended_at: '2026-01-02T07:00:20Z',
+      },
+    ]);
+    renderPanel();
+    const list = await screen.findByTestId('andromote-connections');
+    await waitFor(() => expect(list.querySelectorAll('li')).toHaveLength(3));
+    expect(service.listAndromoteConnections).toHaveBeenCalledWith(
+      '/api',
+      'device-1'
+    );
+    const [active, stopped, other] = Array.from(list.querySelectorAll('li'));
+    expect(active).toHaveTextContent('Ada');
+    expect(active).toHaveTextContent(
+      'devices.andromote.connectionInProgress · 10.0.0.1'
+    );
+    expect(stopped).toHaveTextContent('bob@example.com');
+    expect(stopped).toHaveTextContent(
+      'devices.andromote.duration {"minutes":5} · devices.andromote.endReasons.stopped'
+    );
+    expect(other).toHaveTextContent('devices.andromote.unknownUser');
+    expect(other).toHaveTextContent(
+      'devices.andromote.durationUnderMinute · devices.andromote.reason {"reason":"custom"}'
+    );
+  });
+
+  it('shows failed and empty connection states', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    service.listAndromoteConnections.mockRejectedValueOnce(new Error('x'));
+    renderPanel();
+    expect(
+      await screen.findByText('devices.andromote.connectionsFailed')
+    ).toBeInTheDocument();
+    cleanup();
+    renderPanel();
+    expect(
+      await screen.findByText('devices.andromote.noConnections')
+    ).toBeInTheDocument();
   });
 
   it('shows minimal installations with placeholders', async () => {
@@ -263,13 +342,18 @@ describe('AndromotePanel', () => {
     );
   });
 
-  it('shows the revoked state without mutating actions', async () => {
+  it('re-approves revoked installations', async () => {
     service.getAndromote.mockResolvedValue(statusWith({ status: 'revoked' }));
     renderPanel();
     expect(
       await screen.findByText('devices.andromote.revokedHint')
     ).toBeInTheDocument();
     expect(screen.queryByText('devices.andromote.revoke')).toBeNull();
+    fireEvent.click(screen.getByText('devices.andromote.approve'));
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith('devices.andromote.approved')
+    );
+    expect(service.approveAndromote).toHaveBeenCalledWith('/api', 'device-1');
   });
 
   it('shows and ends an active session', async () => {
@@ -339,6 +423,8 @@ describe('AndromotePanel', () => {
     expect(
       screen.getByText('devices.andromote.open').closest('button')
     ).toBeDisabled();
+    expect(screen.queryByTestId('andromote-connections')).toBeNull();
+    expect(service.listAndromoteConnections).not.toHaveBeenCalled();
   });
 
   it('shows load errors and retries', async () => {
@@ -470,9 +556,13 @@ describe('AndromotePanel', () => {
     await waitFor(() =>
       expect(service.listAndromoteEvents).toHaveBeenCalledTimes(1)
     );
+    const connectionLoads = service.listAndromoteConnections.mock.calls.length;
     channel.push('andromote:status', statusWith());
     await waitFor(() =>
       expect(service.listAndromoteEvents).toHaveBeenCalledTimes(2)
+    );
+    expect(service.listAndromoteConnections.mock.calls.length).toBe(
+      connectionLoads + 1
     );
 
     view.unmount();

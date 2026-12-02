@@ -645,6 +645,30 @@ defmodule Castmill.Andromote do
     %{data: entries, count: Repo.aggregate(base, :count)}
   end
 
+  @doc "The latest sessions that reached the device (connections), newest first."
+  def list_connections(device_id, limit \\ 10) do
+    limit = limit |> max(1) |> min(50)
+
+    from(s in Session,
+      left_join: u in assoc(s, :user),
+      where: s.device_id == ^device_id and not is_nil(s.started_at),
+      order_by: [desc: s.started_at, desc: s.id],
+      limit: ^limit,
+      select: %{
+        id: s.id,
+        status: s.status,
+        end_reason: s.end_reason,
+        client_ip: s.client_ip,
+        started_at: s.started_at,
+        ended_at: s.ended_at,
+        user_id: s.user_id,
+        user_name: u.name,
+        user_email: u.email
+      }
+    )
+    |> Repo.all()
+  end
+
   defp now, do: DateTime.utc_now() |> DateTime.truncate(:second)
   defp naive_now, do: NaiveDateTime.utc_now() |> NaiveDateTime.truncate(:second)
   defp to_naive(dt), do: dt |> DateTime.to_naive() |> NaiveDateTime.truncate(:second)

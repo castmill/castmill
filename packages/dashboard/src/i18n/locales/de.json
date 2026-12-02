@@ -1674,7 +1674,7 @@
       "retry": "Erneut versuchen",
       "notInstalledHint": "Andromote ist auf diesem Gerät nicht installiert. Installieren Sie die Andromote-App auf einem gerooteten Gerät, um es fernzuverwalten.",
       "pendingHint": "Andromote wurde auf diesem Gerät installiert und wartet auf Genehmigung.",
-      "revokedHint": "Der Fernzugriff wurde widerrufen. Das Gerät muss sich erneut registrieren, bevor es verwaltet werden kann.",
+      "revokedHint": "Der Fernzugriff wurde widerrufen. Genehmigen Sie das Gerät, um die Fernverwaltung wieder zuzulassen. Es verbindet sich innerhalb von etwa 10 Minuten erneut.",
       "appVersion": "App-Version",
       "androidVersion": "Android-Version",
       "androidWithSdk": "{{version}} (API-Level {{sdk}})",
@@ -1722,7 +1722,22 @@
       "endSessionFailed": "Die Fernsitzung konnte nicht beendet werden.",
       "popupBlocked": "Ihr Browser hat das neue Fenster blockiert. Erlauben Sie Pop-ups für diese Website und versuchen Sie es erneut.",
       "revokeTitle": "Fernzugriff widerrufen?",
-      "revokeMessage": "Andromote funktioniert auf diesem Gerät nicht mehr und offene Sitzungen werden beendet. Das Gerät muss sich erneut registrieren, um verwaltet zu werden."
+      "revokeMessage": "Andromote funktioniert auf diesem Gerät nicht mehr und offene Sitzungen werden beendet. Das Gerät muss sich erneut registrieren, um verwaltet zu werden.",
+      "recentConnections": "Letzte Verbindungen",
+      "noConnections": "Noch keine Fernverbindungen.",
+      "connectionsFailed": "Die letzten Verbindungen konnten nicht geladen werden.",
+      "connectionInProgress": "Läuft",
+      "durationUnderMinute": "Dauer: unter 1 Min.",
+      "endReasons": {
+        "stopped": "Vom Benutzer beendet",
+        "replaced": "Durch eine neue Sitzung ersetzt",
+        "device_unreachable": "Gerät nicht erreichbar",
+        "viewer_gone": "Browser getrennt",
+        "max_duration": "Maximale Dauer erreicht",
+        "revoked": "Zugriff widerrufen",
+        "device_ended": "Vom Gerät beendet",
+        "error": "Durch einen Fehler beendet"
+      }
     }
   },
   "validation": {

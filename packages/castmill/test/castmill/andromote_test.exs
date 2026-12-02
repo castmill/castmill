@@ -252,6 +252,22 @@ defmodule Castmill.AndromoteTest do
                count: 4
              } =
                Andromote.list_events(device.id, 1, 2)
+
+      # Sessions that never reached the device are not connections.
+      {:ok, _} = Andromote.create_session(device.id, user.id)
+      session_id = session.id
+      user_id = user.id
+
+      assert [
+               %{
+                 id: ^session_id,
+                 status: "ended",
+                 end_reason: "stopped",
+                 user_id: ^user_id,
+                 started_at: %DateTime{},
+                 ended_at: %DateTime{}
+               }
+             ] = Andromote.list_connections(device.id)
     end
 
     test "unknown end reasons are stored as error", %{device: device, user: user} do
