@@ -13,6 +13,7 @@ defmodule Castmill.Repo.Migrations.AddNotificationEmailOutbox do
       add :email_data, :map, null: false
       add :claimed_at, :utc_datetime
       add :delivered_at, :utc_datetime
+      add :expires_at, :utc_datetime
 
       timestamps(type: :utc_datetime)
     end

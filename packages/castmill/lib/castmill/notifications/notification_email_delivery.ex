@@ -8,6 +8,7 @@ defmodule Castmill.Notifications.NotificationEmailDelivery do
     field :email_data, :map
     field :claimed_at, :utc_datetime
     field :delivered_at, :utc_datetime
+    field :expires_at, :utc_datetime
 
     timestamps(type: :utc_datetime)
   end

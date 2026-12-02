@@ -61,7 +61,7 @@ defmodule Castmill.Notifications.Email do
   type's pending notifications, the others find nothing left to send.
   """
   def schedule(%Notification{id: id, organization_id: org_id, type: type})
-      when is_binary(id) and is_binary(org_id) do
+      when is_integer(id) and is_binary(org_id) do
     if level(type) == :info do
       :ok
     else
@@ -189,7 +189,8 @@ defmodule Castmill.Notifications.Email do
 
           Repo.insert!(%NotificationEmailDelivery{
             recipient_email: email,
-            email_data: email_data
+            email_data: email_data,
+            expires_at: expiration(recipient_notifications)
           })
         end)
       end
@@ -295,24 +296,31 @@ defmodule Castmill.Notifications.Email do
 
   defp deliver_pending do
     with {:ok, deliveries} <- claim_pending_deliveries() do
-      Enum.reduce_while(deliveries, :ok, fn delivery, :ok ->
-        email = EmailDelivery.deserialize_email(delivery.email_data)
-        context = delivery.email_data["context"] || "notifications"
+      Enum.reduce(deliveries, :ok, fn delivery, result ->
+        if expired?(delivery.expires_at) do
+          from(d in NotificationEmailDelivery, where: d.id == ^delivery.id)
+          |> Repo.delete_all()
 
-        case EmailDelivery.deliver_now(email, context: context) do
-          {:ok, _email} ->
-            now = DateTime.utc_now() |> DateTime.truncate(:second)
+          result
+        else
+          email = EmailDelivery.deserialize_email(delivery.email_data)
+          context = delivery.email_data["context"] || "notifications"
 
-            from(d in NotificationEmailDelivery, where: d.id == ^delivery.id)
-            |> Repo.update_all(set: [delivered_at: now, claimed_at: nil])
+          case EmailDelivery.deliver_now(email, context: context) do
+            {:ok, _email} ->
+              now = DateTime.utc_now() |> DateTime.truncate(:second)
 
-            {:cont, :ok}
+              from(d in NotificationEmailDelivery, where: d.id == ^delivery.id)
+              |> Repo.update_all(set: [delivered_at: now, claimed_at: nil])
 
-          {:error, reason} ->
-            from(d in NotificationEmailDelivery, where: d.id == ^delivery.id)
-            |> Repo.update_all(set: [claimed_at: nil])
+              result
 
-            {:halt, {:error, reason}}
+            {:error, reason} ->
+              from(d in NotificationEmailDelivery, where: d.id == ^delivery.id)
+              |> Repo.update_all(set: [claimed_at: nil])
+
+              if result == :ok, do: {:error, reason}, else: result
+          end
         end
       end)
     end
@@ -324,10 +332,16 @@ defmodule Castmill.Notifications.Email do
     batch_size = @delivery_batch_size
 
     Repo.transaction(fn ->
+      from(d in NotificationEmailDelivery,
+        where: not is_nil(d.expires_at) and d.expires_at <= ^now
+      )
+      |> Repo.delete_all()
+
       deliveries =
         from(d in NotificationEmailDelivery,
           where:
             is_nil(d.delivered_at) and
+              (is_nil(d.expires_at) or d.expires_at > ^now) and
               (is_nil(d.claimed_at) or d.claimed_at < ^stale_before),
           order_by: [asc: d.inserted_at, asc: d.id],
           limit: ^batch_size,
@@ -344,6 +358,19 @@ defmodule Castmill.Notifications.Email do
 
       deliveries
     end)
+  end
+
+  defp expiration(notifications) do
+    notifications
+    |> Enum.min_by(& &1.inserted_at, DateTime)
+    |> Map.fetch!(:inserted_at)
+    |> DateTime.add(@max_age_seconds)
+  end
+
+  defp expired?(nil), do: false
+
+  defp expired?(%DateTime{} = expires_at) do
+    DateTime.compare(expires_at, DateTime.utc_now()) != :gt
   end
 
   defp to_role(role) when is_atom(role), do: [role]

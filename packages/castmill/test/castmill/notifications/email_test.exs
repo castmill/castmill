@@ -108,16 +108,21 @@ defmodule Castmill.Notifications.EmailTest do
 
     :ok = Email.process(%{"organization_id" => org.id, "type" => "device_offline_alert"})
 
-    for {to, included, excluded} <- [
-          {"admin@example.com", "Admin screen", "Manager screen"},
-          {"devices@example.com", "Manager screen", "Admin screen"}
-        ] do
-      assert_email_sent(fn email ->
-        assert email.to == [{"", to}]
-        assert email.text_body =~ included
-        refute email.text_body =~ excluded
-      end)
+    emails =
+      for _ <- 1..3 do
+        assert_receive {:email, %Swoosh.Email{} = email}
+        email
+      end
+
+    for to <- ["admin@example.com", "admin2@example.com"] do
+      assert email = Enum.find(emails, &(&1.to == [{"", to}]))
+      assert email.text_body =~ "Admin screen"
+      refute email.text_body =~ "Manager screen"
     end
+
+    assert email = Enum.find(emails, &(&1.to == [{"", "devices@example.com"}]))
+    assert email.text_body =~ "Manager screen"
+    refute email.text_body =~ "Admin screen"
 
     refute_email_sent()
   end
@@ -189,7 +194,10 @@ defmodule Castmill.Notifications.EmailTest do
       organization_id: org.id,
       type: "device_removal",
       actor_type: "system",
-      metadata: %{"device_name" => "Retry screen"}
+      metadata: %{
+        "device_name" => "Retry screen",
+        "excluded_user_ids" => [user_id(org.id, "admin2@example.com")]
+      }
     })
 
     capture_log(fn ->
@@ -210,6 +218,72 @@ defmodule Castmill.Notifications.EmailTest do
 
     assert [%NotificationEmailDelivery{delivered_at: %DateTime{}}] =
              Repo.all(NotificationEmailDelivery)
+  end
+
+  test "a rejected delivery doesn't block the rest of the batch", %{org: org} do
+    previous_mailer = Application.get_env(:castmill, Castmill.Mailer)
+
+    on_exit(fn ->
+      Application.put_env(:castmill, Castmill.Mailer, previous_mailer)
+    end)
+
+    Application.put_env(:castmill, Castmill.Mailer, adapter: ErrorMailerAdapter)
+
+    Repo.insert!(%Notification{
+      organization_id: org.id,
+      type: "device_removal",
+      actor_type: "system",
+      metadata: %{"device_name" => "Batch screen"}
+    })
+
+    capture_log(fn ->
+      assert {:error, :provider_error} =
+               Email.process(%{"organization_id" => org.id, "type" => "device_removal"})
+    end)
+
+    deliveries = Repo.all(NotificationEmailDelivery)
+    assert length(deliveries) == 2
+    assert Enum.all?(deliveries, &is_nil(&1.claimed_at))
+  end
+
+  test "pending deliveries expire with their oldest notification", %{org: org} do
+    previous_mailer = Application.get_env(:castmill, Castmill.Mailer)
+
+    on_exit(fn ->
+      Application.put_env(:castmill, Castmill.Mailer, previous_mailer)
+    end)
+
+    Application.put_env(:castmill, Castmill.Mailer, adapter: ErrorMailerAdapter)
+    inserted_at =
+      DateTime.utc_now()
+      |> DateTime.add(-30, :minute)
+      |> DateTime.truncate(:second)
+
+    Repo.insert!(%Notification{
+      organization_id: org.id,
+      type: "device_removal",
+      actor_type: "system",
+      metadata: %{"device_name" => "Expiring screen"},
+      inserted_at: inserted_at
+    })
+
+    capture_log(fn ->
+      assert {:error, :provider_error} =
+               Email.process(%{"organization_id" => org.id, "type" => "device_removal"})
+    end)
+
+    deliveries = Repo.all(NotificationEmailDelivery)
+    assert length(deliveries) == 2
+    assert Enum.all?(deliveries, &(&1.expires_at == DateTime.add(inserted_at, 3600)))
+
+    expired_at = DateTime.utc_now() |> DateTime.add(-1, :second) |> DateTime.truncate(:second)
+    Repo.update_all(NotificationEmailDelivery, set: [expires_at: expired_at])
+    Application.put_env(:castmill, Castmill.Mailer, adapter: Swoosh.Adapters.Test)
+
+    :ok = Email.recover_pending()
+
+    assert Repo.all(NotificationEmailDelivery) == []
+    refute_email_sent()
   end
 
   test "the recovery worker schedules pending notification emails", %{org: org} do
