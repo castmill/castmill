@@ -24,9 +24,10 @@ Each recipient gets their own email; addresses aren't shared.
 
 ## Grouping
 
-Creating a notification schedules a job on the `email` queue, 5 minutes later. The first job to run for an organization and type marks all of the type's pending notifications as emailed (`emailed_at`) and sends one email listing them. The other jobs find nothing left. So 40 screens going offline in a power cut send one email, not 40.
+Creating a notification persists its pending email intent and schedules a job on the `email` queue, 5 minutes later. The first job to run for an organization and type atomically claims the pending notifications and creates recipient-specific outbox entries. A recovery job retries missing scheduling and pending deliveries. So 40 screens going offline in a power cut send one email, not 40.
 
 Notifications older than an hour are never emailed, for example when the jobs ran very late.
+Each recipient's digest contains only items allowed by their role and not excluded for that recipient.
 
 ## Not yet
 

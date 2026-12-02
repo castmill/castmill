@@ -14,8 +14,9 @@ defmodule Castmill.Notifications.Email do
 
   Notifications of the same type and organization are collected for a few
   minutes and sent as one email, so a site losing power sends one email
-  listing its screens, not one per screen. Each notification is emailed at
-  most once (`emailed_at`).
+  listing its screens, not one per screen. Claimed notifications and their
+  recipient-specific deliveries are persisted together so failed deliveries
+  can be retried.
   """
 
   import Ecto.Query, warn: false
@@ -26,6 +27,7 @@ defmodule Castmill.Notifications.Email do
   alias Castmill.EmailLayout
   alias Castmill.Notifications
   alias Castmill.Notifications.Notification
+  alias Castmill.Notifications.NotificationEmailDelivery
   alias Castmill.Organizations.Organization
   alias Castmill.Organizations.OrganizationsUsers
   alias Castmill.Repo
@@ -45,6 +47,10 @@ defmodule Castmill.Notifications.Email do
   @max_age_seconds 3600
   # Items listed in one email; the rest are counted.
   @max_items 20
+  @recovery_interval_ms 60_000
+  @schedule_recovery_after_seconds 900
+  @delivery_lease_seconds 300
+  @delivery_batch_size 50
 
   @doc "The level of a notification type: `:security`, `:alert` or `:info`."
   def level(type), do: Map.get(@levels, type, :info)
@@ -54,55 +60,150 @@ defmodule Castmill.Notifications.Email do
   emailed. One job per notification; the first one to run sends all of the
   type's pending notifications, the others find nothing left to send.
   """
-  def schedule(%Notification{organization_id: org_id, type: type})
-      when is_binary(org_id) do
+  def schedule(%Notification{id: id, organization_id: org_id, type: type})
+      when is_binary(id) and is_binary(org_id) do
     if level(type) == :info do
       :ok
     else
-      BullMQHelper.add_job(
-        "email",
-        "notification_email",
-        %{"organization_id" => org_id, "type" => type},
-        delay: @delay_seconds
-      )
-      |> case do
-        {:ok, _job} -> :ok
-        {:error, reason} -> {:error, reason}
+      case enqueue(org_id, type, @delay_seconds) do
+        :ok ->
+          mark_scheduled([id])
+
+        result ->
+          result
       end
     end
   end
 
   def schedule(_notification), do: :ok
 
-  @doc "Sends the pending notifications of a type and organization (the email job)."
-  def process(%{"organization_id" => org_id, "type" => type}) do
-    with %Organization{} = org <- Repo.get(Organization, org_id),
-         [_ | _] = notifications <- claim(org_id, type) do
-      notifications = Notifications.put_actor_names(notifications)
-      brand = EmailBrand.for_network(org.network_id)
+  @doc false
+  def ensure_scheduled do
+    BullMQHelper.upsert_scheduler(
+      "email",
+      "notification_email_recovery",
+      %{every: @recovery_interval_ms},
+      "notification_email_recovery",
+      %{},
+      attempts: 3
+    )
+  end
 
-      org_id
-      |> recipients(type, notifications)
-      |> Enum.each(fn email ->
-        {html, text} = render(type, org, notifications, brand)
+  @doc false
+  def recover_pending do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+    stale_before = DateTime.add(now, -@schedule_recovery_after_seconds)
+    oldest_allowed = DateTime.add(now, -@max_age_seconds)
+    email_types = Map.keys(@levels)
 
-        Swoosh.Email.new()
-        |> Swoosh.Email.to(email)
-        |> EmailBrand.put_sender(brand)
-        |> Swoosh.Email.subject(subject(type, org, length(notifications)))
-        |> Swoosh.Email.html_body(html)
-        |> Swoosh.Email.text_body(text)
-        |> EmailDelivery.deliver(context: "notifications.#{type}")
+    pending =
+      from(n in Notification,
+        where:
+          n.type in ^email_types and n.email_scheduling_enabled and is_nil(n.emailed_at) and
+            (is_nil(n.email_scheduled_at) or n.email_scheduled_at < ^stale_before) and
+            n.inserted_at > ^oldest_allowed,
+        select: {n.organization_id, n.type, n.id}
+      )
+      |> Repo.all()
+
+    result =
+      pending
+      |> Enum.group_by(fn {org_id, type, _id} -> {org_id, type} end)
+      |> Enum.reduce_while(:ok, fn {{org_id, type}, notifications}, :ok ->
+        ids = Enum.map(notifications, &elem(&1, 2))
+
+        case enqueue(org_id, type, 0) do
+          :ok ->
+            mark_scheduled(ids)
+            {:cont, :ok}
+
+          {:error, reason} ->
+            {:halt, {:error, reason}}
+        end
       end)
 
-      :ok
-    else
-      _nothing_to_send -> :ok
+    with :ok <- result do
+      deliver_pending()
     end
   end
 
-  # Marks the pending notifications as emailed and returns them, oldest
-  # first. Atomic, so concurrent jobs never send one twice.
+  @doc "Sends the pending notifications of a type and organization (the email job)."
+  def process(%{"organization_id" => org_id, "type" => type}) do
+    case Repo.get(Organization, org_id) do
+      %Organization{} = org ->
+        with :ok <- claim_and_create_deliveries(org, type),
+             :ok <- deliver_pending() do
+          :ok
+        end
+
+      nil ->
+        :ok
+    end
+  end
+
+  defp enqueue(org_id, type, delay) do
+    case BullMQHelper.add_job(
+           "email",
+           "notification_email",
+           %{"organization_id" => org_id, "type" => type},
+           delay: delay
+         ) do
+      {:ok, _job} -> :ok
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp mark_scheduled(ids) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    from(n in Notification, where: n.id in ^ids and is_nil(n.emailed_at))
+    |> Repo.update_all(set: [email_scheduled_at: now])
+
+    :ok
+  end
+
+  # Claim notifications and persist one recipient-specific delivery per email
+  # in a single transaction. A failure to create any delivery rolls back the
+  # claim, leaving the notification available to the recovery worker.
+  defp claim_and_create_deliveries(org, type) do
+    Repo.transaction(fn ->
+      notifications = claim(org.id, type)
+
+      if notifications != [] do
+        brand = EmailBrand.for_network(org.network_id)
+
+        notifications
+        |> Notifications.put_actor_names()
+        |> recipients(type)
+        |> Enum.each(fn {email, recipient_notifications} ->
+          {html, text} = render(type, org, recipient_notifications, brand)
+
+          email_data =
+            Swoosh.Email.new()
+            |> Swoosh.Email.to(email)
+            |> EmailBrand.put_sender(brand)
+            |> Swoosh.Email.subject(subject(type, org, length(recipient_notifications)))
+            |> Swoosh.Email.html_body(html)
+            |> Swoosh.Email.text_body(text)
+            |> EmailDelivery.serialize_email(context: "notifications.#{type}")
+
+          Repo.insert!(%NotificationEmailDelivery{
+            recipient_email: email,
+            email_data: email_data
+          })
+        end)
+      end
+
+      :ok
+    end)
+    |> case do
+      {:ok, :ok} -> :ok
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # Marks pending notifications as emailed and returns them, oldest first.
+  # The caller inserts the corresponding outbox rows in this same transaction.
   defp claim(org_id, type) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
     since = DateTime.add(now, -@max_age_seconds)
@@ -114,50 +215,135 @@ defmodule Castmill.Notifications.Email do
             n.inserted_at > ^since,
         select: n
       )
-      |> Repo.update_all(set: [emailed_at: now])
+      |> Repo.update_all(set: [emailed_at: now, email_scheduling_enabled: false])
 
     Enum.sort_by(notifications, & &1.inserted_at, DateTime)
   end
 
-  # Email addresses of the members to tell. Users who were the actor of
-  # every notification (they did it themselves) and excluded users are left
-  # out.
-  defp recipients(org_id, type, notifications) do
-    roles = roles(type, notifications)
+  # Every recipient gets only the notifications their role permits and that
+  # don't exclude them. Users sharing an address still receive one digest.
+  defp recipients(notifications, type) do
+    org_id = hd(notifications).organization_id
 
-    skip =
-      Enum.flat_map(notifications, &excluded_user_ids/1) ++
-        case Enum.uniq_by(notifications, &{&1.actor_type, &1.actor_id}) do
-          [%Notification{actor_type: "user", actor_id: id}] when is_binary(id) -> [id]
-          _ -> []
-        end
+    roles =
+      notifications
+      |> Enum.flat_map(&notification_roles(type, &1))
+      |> Enum.uniq()
 
-    from(ou in OrganizationsUsers,
-      join: u in User,
-      on: u.id == ou.user_id,
-      where: ou.organization_id == ^org_id and ou.role in ^roles and u.id not in ^skip,
-      where: not is_nil(u.email),
-      select: u.email
-    )
-    |> Repo.all()
-    |> Enum.uniq()
+    members =
+      from(ou in OrganizationsUsers,
+        join: u in User,
+        on: u.id == ou.user_id,
+        where: ou.organization_id == ^org_id and ou.role in ^roles,
+        where: not is_nil(u.email),
+        select: {u.id, u.email, ou.role}
+      )
+      |> Repo.all()
+
+    single_actor_id =
+      case Enum.uniq_by(notifications, &{&1.actor_type, &1.actor_id}) do
+        [%Notification{actor_type: "user", actor_id: id}] when is_binary(id) -> id
+        _ -> nil
+      end
+
+    members
+    |> Enum.group_by(&elem(&1, 1))
+    |> Enum.flat_map(fn {email, email_members} ->
+      eligible_members =
+        Enum.reject(email_members, fn {user_id, _email, _role} ->
+          user_id == single_actor_id
+        end)
+
+      allowed =
+        Enum.filter(notifications, fn notification ->
+          allowed_roles =
+            notification_roles(type, notification)
+            |> Enum.map(&to_string/1)
+
+          Enum.any?(eligible_members, fn {user_id, _email, role} ->
+            user_id not in excluded_user_ids(notification) and
+              to_string(role) in allowed_roles
+          end)
+        end)
+
+      if allowed == [], do: [], else: [{email, allowed}]
+    end)
   end
 
-  defp roles(type, notifications) do
-    case level(type) do
-      :security ->
-        [:admin]
+  defp notification_roles(type, _notification)
+       when type in [
+              "device_registration",
+              "device_removal",
+              "invitation_accepted",
+              "member_removed"
+            ],
+       do: [:admin]
 
-      :alert ->
-        notifications
-        |> Enum.flat_map(&(&1.roles || []))
-        |> Enum.uniq()
-        |> case do
-          [] -> ["admin", "device_manager"]
-          roles -> roles
-        end
+  defp notification_roles("device_offline_alert", notification) do
+    case List.wrap(notification.roles) do
+      [] ->
+        [:admin, :device_manager]
+
+      roles ->
+        roles
         |> Enum.flat_map(&to_role/1)
+        |> Enum.uniq()
     end
+  end
+
+  defp notification_roles(_type, _notification), do: []
+
+  defp deliver_pending do
+    with {:ok, deliveries} <- claim_pending_deliveries() do
+      Enum.reduce_while(deliveries, :ok, fn delivery, :ok ->
+        email = EmailDelivery.deserialize_email(delivery.email_data)
+        context = delivery.email_data["context"] || "notifications"
+
+        case EmailDelivery.deliver_now(email, context: context) do
+          {:ok, _email} ->
+            now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+            from(d in NotificationEmailDelivery, where: d.id == ^delivery.id)
+            |> Repo.update_all(set: [delivered_at: now, claimed_at: nil])
+
+            {:cont, :ok}
+
+          {:error, reason} ->
+            from(d in NotificationEmailDelivery, where: d.id == ^delivery.id)
+            |> Repo.update_all(set: [claimed_at: nil])
+
+            {:halt, {:error, reason}}
+        end
+      end)
+    end
+  end
+
+  defp claim_pending_deliveries do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+    stale_before = DateTime.add(now, -@delivery_lease_seconds)
+    batch_size = @delivery_batch_size
+
+    Repo.transaction(fn ->
+      deliveries =
+        from(d in NotificationEmailDelivery,
+          where:
+            is_nil(d.delivered_at) and
+              (is_nil(d.claimed_at) or d.claimed_at < ^stale_before),
+          order_by: [asc: d.inserted_at, asc: d.id],
+          limit: ^batch_size,
+          lock: "FOR UPDATE SKIP LOCKED"
+        )
+        |> Repo.all()
+
+      ids = Enum.map(deliveries, & &1.id)
+
+      if ids != [] do
+        from(d in NotificationEmailDelivery, where: d.id in ^ids)
+        |> Repo.update_all(set: [claimed_at: now])
+      end
+
+      deliveries
+    end)
   end
 
   defp to_role(role) when is_atom(role), do: [role]

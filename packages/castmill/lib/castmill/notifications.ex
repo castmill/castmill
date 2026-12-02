@@ -45,10 +45,28 @@ defmodule Castmill.Notifications do
   def create_organization_notification(attrs) do
     %Notification{}
     |> Notification.changeset(attrs)
+    |> then(fn changeset ->
+      if Castmill.Notifications.Email.level(Ecto.Changeset.get_field(changeset, :type)) == :info do
+        changeset
+      else
+        Ecto.Changeset.put_change(changeset, :email_scheduling_enabled, true)
+      end
+    end)
     |> Repo.insert()
-    |> tap(fn
-      {:ok, notification} -> Castmill.Notifications.Email.schedule(notification)
-      _error -> :ok
+    |> then(fn
+      {:ok, notification} = result ->
+        case Castmill.Notifications.Email.schedule(notification) do
+          :ok ->
+            result
+
+          {:error, reason} ->
+            require Logger
+            Logger.warning("Could not schedule notification email: #{inspect(reason)}")
+            result
+        end
+
+      error ->
+        error
     end)
     |> broadcast_notification()
   end

@@ -1,6 +1,7 @@
 defmodule Castmill.Notifications.EmailTest do
   use Castmill.DataCase
 
+  import ExUnit.CaptureLog
   import Castmill.OrganizationsFixtures
   import Castmill.NetworksFixtures
   import Swoosh.TestAssertions
@@ -9,7 +10,15 @@ defmodule Castmill.Notifications.EmailTest do
   alias Castmill.Notifications.Email
   alias Castmill.Notifications.Events
   alias Castmill.Notifications.Notification
+  alias Castmill.Notifications.NotificationEmailDelivery
   alias Castmill.Repo
+
+  defmodule ErrorMailerAdapter do
+    use Swoosh.Adapter, required_config: []
+
+    @impl true
+    def deliver(_email, _config), do: {:error, :provider_error}
+  end
 
   setup do
     network = network_fixture(%{name: "Acme Signage", domain: "app.acme.test"})
@@ -80,6 +89,146 @@ defmodule Castmill.Notifications.EmailTest do
     refute_email_sent()
   end
 
+  test "alert digests include only items authorized for each recipient", %{org: org} do
+    Repo.insert!(%Notification{
+      organization_id: org.id,
+      type: "device_offline_alert",
+      roles: ["admin"],
+      actor_type: "system",
+      metadata: %{"device_name" => "Admin screen"}
+    })
+
+    Repo.insert!(%Notification{
+      organization_id: org.id,
+      type: "device_offline_alert",
+      roles: ["device_manager"],
+      actor_type: "system",
+      metadata: %{"device_name" => "Manager screen"}
+    })
+
+    :ok = Email.process(%{"organization_id" => org.id, "type" => "device_offline_alert"})
+
+    for {to, included, excluded} <- [
+          {"admin@example.com", "Admin screen", "Manager screen"},
+          {"devices@example.com", "Manager screen", "Admin screen"}
+        ] do
+      assert_email_sent(fn email ->
+        assert email.to == [{"", to}]
+        assert email.text_body =~ included
+        refute email.text_body =~ excluded
+      end)
+    end
+
+    refute_email_sent()
+  end
+
+  test "exclusions filter individual digest items", %{org: org} do
+    Repo.insert!(%Notification{
+      organization_id: org.id,
+      type: "device_registration",
+      actor_type: "system",
+      metadata: %{
+        "device_name" => "Admin 1 screen",
+        "excluded_user_ids" => [user_id(org.id, "admin@example.com")]
+      }
+    })
+
+    Repo.insert!(%Notification{
+      organization_id: org.id,
+      type: "device_registration",
+      actor_type: "system",
+      metadata: %{
+        "device_name" => "Admin 2 screen",
+        "excluded_user_ids" => [user_id(org.id, "admin2@example.com")]
+      }
+    })
+
+    :ok = Email.process(%{"organization_id" => org.id, "type" => "device_registration"})
+
+    for {to, included, excluded} <- [
+          {"admin@example.com", "Admin 2 screen", "Admin 1 screen"},
+          {"admin2@example.com", "Admin 1 screen", "Admin 2 screen"}
+        ] do
+      assert_email_sent(fn email ->
+        assert email.to == [{"", to}]
+        assert email.text_body =~ included
+        refute email.text_body =~ excluded
+      end)
+    end
+
+    refute_email_sent()
+  end
+
+  test "recipients with no authorized items get no digest", %{org: org, admin: admin, admin2: admin2} do
+    Repo.insert!(%Notification{
+      organization_id: org.id,
+      type: "device_registration",
+      actor_type: "system",
+      metadata: %{
+        "device_name" => "Private screen",
+        "excluded_user_ids" => [admin.id, admin2.id]
+      }
+    })
+
+    :ok = Email.process(%{"organization_id" => org.id, "type" => "device_registration"})
+
+    assert Repo.all(NotificationEmailDelivery) == []
+    refute_email_sent()
+  end
+
+  test "failed delivery remains in the outbox and can be retried", %{org: org} do
+    previous_mailer = Application.get_env(:castmill, Castmill.Mailer)
+
+    on_exit(fn ->
+      Application.put_env(:castmill, Castmill.Mailer, previous_mailer)
+    end)
+
+    Application.put_env(:castmill, Castmill.Mailer, adapter: ErrorMailerAdapter)
+
+    Repo.insert!(%Notification{
+      organization_id: org.id,
+      type: "device_removal",
+      actor_type: "system",
+      metadata: %{"device_name" => "Retry screen"}
+    })
+
+    capture_log(fn ->
+      assert {:error, :provider_error} =
+               Email.process(%{"organization_id" => org.id, "type" => "device_removal"})
+    end)
+
+    assert [%NotificationEmailDelivery{delivered_at: nil, claimed_at: nil}] =
+             Repo.all(NotificationEmailDelivery)
+
+    Application.put_env(:castmill, Castmill.Mailer, adapter: Swoosh.Adapters.Test)
+    :ok = Email.recover_pending()
+
+    assert_email_sent(fn email ->
+      assert email.to == [{"", "admin@example.com"}]
+      assert email.text_body =~ "Retry screen"
+    end)
+
+    assert [%NotificationEmailDelivery{delivered_at: %DateTime{}}] =
+             Repo.all(NotificationEmailDelivery)
+  end
+
+  test "the recovery worker schedules pending notification emails", %{org: org} do
+    Repo.insert!(%Notification{
+      organization_id: org.id,
+      type: "device_removal",
+      email_scheduling_enabled: true,
+      actor_type: "system",
+      metadata: %{"device_name" => "Recovered screen"}
+    })
+
+    :ok = Email.recover_pending()
+
+    assert_email_sent(fn email ->
+      assert email.to == [{"", "admin@example.com"}]
+      assert email.text_body =~ "Recovered screen"
+    end)
+  end
+
   test "dashboard-only notifications aren't emailed", %{org: org} do
     {:ok, _} = Events.notify_media_transcoded("logo.png", 1, org.id)
     refute_email_sent()
@@ -131,5 +280,16 @@ defmodule Castmill.Notifications.EmailTest do
 
     assert [%Notification{type: "device_removal"}] =
              Notifications.list_user_notifications(editor.id)
+  end
+
+  defp user_id(org_id, email) do
+    Repo.one(
+      from(ou in Castmill.Organizations.OrganizationsUsers,
+        join: u in Castmill.Accounts.User,
+        on: u.id == ou.user_id,
+        where: ou.organization_id == ^org_id and u.email == ^email,
+        select: u.id
+      )
+    )
   end
 end

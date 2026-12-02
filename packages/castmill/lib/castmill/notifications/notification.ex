@@ -19,6 +19,9 @@ defmodule Castmill.Notifications.Notification do
     field :actor_type, :string, default: "user"
     # When it was emailed (Castmill.Notifications.Email); set by the email job.
     field :emailed_at, :utc_datetime
+    # When its email job was queued; nil means the recovery worker must schedule it.
+    field :email_scheduled_at, :utc_datetime
+    field :email_scheduling_enabled, :boolean, default: false
     # Name of the user actor, filled in when notifications are read or sent
     # (`Castmill.Notifications.put_actor_names/1`), so renames show up.
     field :actor_name, :string, virtual: true
