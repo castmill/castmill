@@ -33,7 +33,7 @@ defmodule Castmill.Workers.Helpers do
   def get_stream_from_uri(uri) do
     case URI.parse(uri) do
       %URI{scheme: "file", path: path} = _uri ->
-        {:ok, File.stream!(path, [], 8192)}
+        {:ok, File.stream!(path, 8192)}
 
       # Assume that https and http are for S3 files
       %URI{path: path, scheme: scheme} = _uri when scheme in ["http", "https", "s3"] ->
@@ -102,7 +102,7 @@ defmodule Castmill.Workers.Helpers do
     # Get file size
     %{size: size} = File.stat!(local_path)
 
-    File.stream!(local_path, [], @chunk_size)
+    File.stream!(local_path, @chunk_size)
     |> ExAws.S3.upload(bucket, dst_path, part_size: @chunk_size)
     |> ExAws.request!()
 

@@ -35,6 +35,7 @@ agents/
 | Automations (event-driven actions)   | `agents/systems/AUTOMATIONS.md`         |
 | White-label email branding           | `agents/systems/EMAIL-BRANDING.md`      |
 | Castmill OS platform (Linux OS)      | `agents/systems/CASTMILL-OS.md`         |
+| Post-quantum cryptography            | `agents/systems/POST-QUANTUM.md`        |
 
 ## 🏗️ Project Structure
 

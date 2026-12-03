@@ -2,7 +2,6 @@ defmodule Castmill.Teams do
   @moduledoc """
   The Teams context.
   """
-  require Logger
 
   import Ecto.Query, warn: false
   alias Ecto.Multi
@@ -497,7 +496,7 @@ defmodule Castmill.Teams do
       {join_mod, foreign_key, resource_mod, assoc_field} ->
         resource_preloads =
           if function_exported?(resource_mod, :preloads, 0) do
-            resource_mod.preloads()
+            apply(resource_mod, :preloads, [])
           else
             []
           end

@@ -86,6 +86,14 @@ defmodule Castmill.Resources.Layout do
   end
 
   @doc """
+  A bare query with no named binding, used where you need a pinned query
+  or want to avoid compile-time binding conflicts.
+  """
+  def bare_query do
+    from(r in __MODULE__)
+  end
+
+  @doc """
   Returns a query that includes both organization-specific layouts and system layouts.
   This overrides the standard where_org_id behavior to include is_system layouts.
   """

@@ -11,9 +11,12 @@
 #   - https://pkgs.org/ - resource for finding needed packages
 #   - Ex: hexpm/elixir:1.15.6-erlang-26.0.2-debian-bullseye-20230612-slim
 #
-ARG ELIXIR_VERSION=1.17.2
-ARG OTP_VERSION=25.3.2.9
-ARG DEBIAN_VERSION=bookworm-20240812-slim
+# OTP 29 on Debian trixie (OpenSSL 3.5): outgoing TLS connections prefer the
+# post-quantum hybrid X25519MLKEM768 key exchange, falling back to classical
+# groups when the other side doesn't support it. OpenSSL 3.0 (bookworm) can't.
+ARG ELIXIR_VERSION=1.20.5
+ARG OTP_VERSION=29.1.3
+ARG DEBIAN_VERSION=trixie-20261123-slim
 
 ARG BUILDER_IMAGE="hexpm/elixir:${ELIXIR_VERSION}-erlang-${OTP_VERSION}-debian-${DEBIAN_VERSION}"
 ARG RUNNER_IMAGE="debian:${DEBIAN_VERSION}"
@@ -74,7 +77,7 @@ RUN mix release
 FROM ${RUNNER_IMAGE}
 
 RUN apt-get update -y && \
-  apt-get install -y libstdc++6 openssl libncurses5 locales ca-certificates ffmpeg \
+  apt-get install -y libstdc++6 openssl libncurses6 locales ca-certificates ffmpeg \
   \
   && apt-get clean && rm -f /var/lib/apt/lists/*_*
 

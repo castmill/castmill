@@ -458,11 +458,6 @@ defmodule CastmillWeb.WidgetIntegrationController do
         conn
         |> put_status(:not_found)
         |> json(%{error: "Integration or credentials not found"})
-
-      {:error, reason} ->
-        conn
-        |> put_status(:bad_request)
-        |> json(%{error: reason})
     end
   end
 

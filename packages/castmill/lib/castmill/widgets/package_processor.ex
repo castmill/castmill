@@ -10,8 +10,6 @@ defmodule Castmill.Widgets.PackageProcessor do
   Assets are extracted and stored, with their paths updated in the widget definition.
   """
 
-  require Logger
-
   # 10MB
   @max_package_size 10 * 1024 * 1024
   @max_file_size %{
