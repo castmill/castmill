@@ -74,7 +74,10 @@ export const DeviceNowPlaying: Component<{
 
   onMount(() => {
     void load();
-    const interval = window.setInterval(() => void load(true), 60_000);
+    // Follows schedule changes; skipped while the browser tab is hidden.
+    const interval = window.setInterval(() => {
+      if (!document.hidden) void load(true);
+    }, 60_000);
     onCleanup(() => window.clearInterval(interval));
   });
 

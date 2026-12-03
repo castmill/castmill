@@ -201,6 +201,13 @@ describe('Device now playing', () => {
     expect(await screen.findByText('Morning')).toBeInTheDocument();
     refresh?.();
     expect(await screen.findByText('Happy hour')).toBeInTheDocument();
+
+    // No refresh while the tab is hidden.
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    refresh?.();
+    expect(DevicesService.fetchChannelByDeviceId).toHaveBeenCalledTimes(2);
+    hidden.mockRestore();
+
     unmount();
     expect(setInterval).toHaveBeenCalledWith(expect.any(Function), 60_000);
     expect(clearInterval).toHaveBeenCalledWith(123);
