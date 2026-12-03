@@ -37,6 +37,12 @@ the current and next photos assigned, releasing evicted backgrounds, preloader
 references and render-only Blob URLs. Remove inactive elements from layout with
 `display: none` as well; empty animated elements can retain GPU surfaces.
 Eagerly decoding a whole property gallery can exhaust legacy player memory.
+Displayed (prepared) carousel photos use `will-change: transform, opacity` so
+each stays on its own compositor layer; without it Android WebViews
+re-rasterize the full photo when it becomes visible, causing a 50–170 ms hitch
+at each transition start. Carousel playback syncs once per animation frame
+(`startFrameLoop` in `src/utils/frame-loop.ts`), not on a 16 ms interval that
+drifts against vsync and makes tweens skip or repeat frames.
 If the next photo is not ready at its
 transition, hold the fully loaded current photo and extend the slot by the wait.
 Seeks must also wait for their selected visible photos before handoff.

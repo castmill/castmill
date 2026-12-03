@@ -16,6 +16,7 @@ import { ResourceManager } from '@castmill/cache';
 import { PlayerGlobals } from '../../interfaces/player-globals.interface';
 import { getImageMediaWithTimeout, prepareImage } from './image-loading';
 import { TimelineBasic } from './timeline';
+import { startFrameLoop } from '../../utils/frame-loop';
 export { preloadImages as preloadCarouselImages } from './image-loading';
 
 export type ImageCarouselTransition = 'slide' | 'fade';
@@ -164,6 +165,10 @@ export const ImageCarousel: Component<ImageCarouselProps> = (props) => {
         'background-position': 'center',
         position: 'absolute',
         display: 'none',
+        // Only prepared photos (at most two) are displayed, so this keeps two
+        // GPU layers. Without it, Android WebViews re-rasterize the full photo
+        // when it becomes visible and the transition stutters.
+        'will-change': 'transform, opacity',
       },
       props.style
     )
@@ -189,7 +194,7 @@ export const ImageCarousel: Component<ImageCarouselProps> = (props) => {
   const prepared = new Map<number, PreparedImage>();
   let sources: string[] = [];
   let images: HTMLElement[] = [];
-  let interval: ReturnType<typeof setInterval> | undefined;
+  let stopFrames: (() => void) | undefined;
   let running = false;
   let position = 0;
   let started = 0;
@@ -232,15 +237,15 @@ export const ImageCarousel: Component<ImageCarouselProps> = (props) => {
       started = Date.now();
       if (waiting) waitingSince = started;
       syncImages();
-      interval = setInterval(syncImages, 16);
+      stopFrames = startFrameLoop(syncImages);
     },
     pause: () => {
       position = currentPosition();
       if (waitingSince !== undefined) waited += Date.now() - waitingSince;
       waitingSince = undefined;
       running = false;
-      clearInterval(interval);
-      interval = undefined;
+      stopFrames?.();
+      stopFrames = undefined;
     },
   };
   const timelineItem = { start: 0, child: playback };
@@ -587,6 +592,8 @@ export const ImageCarousel: Component<ImageCarouselProps> = (props) => {
 
   onCleanup(() => {
     disposed = true;
+    stopFrames?.();
+    stopFrames = undefined;
     props.globals.setPlaybackBlocked?.(loadBlock);
     props.globals.setPlaybackReadinessBlocked?.(loadBlock);
     buildId++;

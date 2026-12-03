@@ -489,6 +489,41 @@ describe('ImageCarousel', () => {
       }
     });
 
+    it('keeps carousel photos on their own compositor layers', async () => {
+      const widget = new TemplateWidget(
+        { getMedia: async (url: string) => url } as any,
+        {
+          widget: {
+            name: 'layered-carousel',
+            template: {
+              type: 'image-carousel',
+              name: 'layered-carousel',
+              opts: {
+                images: ['https://img/1', 'https://img/2'],
+                imageDuration: 5,
+              },
+            },
+          } as any,
+          config: { options: {}, data: {} } as any,
+          globals: { target: 'poster' },
+        }
+      );
+      try {
+        await firstValueFrom(
+          widget.show(dom.window.document.getElementById('root'), 0)
+        );
+        const images = dom.window.document.querySelectorAll(
+          '[data-component="image"]'
+        );
+        expect(images).to.have.length(2);
+        images.forEach((image: HTMLElement) =>
+          expect(image.style.willChange).to.equal('transform, opacity')
+        );
+      } finally {
+        await widget.unload();
+      }
+    });
+
     it('bounds a large gallery to the current and next photos, releasing images on seeks and unload', async () => {
       let created = 0;
       const live = new Set<string>();
