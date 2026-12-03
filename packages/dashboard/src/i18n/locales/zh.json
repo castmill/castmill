@@ -1701,6 +1701,11 @@
       "popupBlocked": "您的浏览器阻止了新窗口。请允许此网站的弹出窗口后重试。",
       "revokeTitle": "撤销远程访问？",
       "revokeMessage": "此设备上的 Andromote 将停止工作，所有打开的会话都会结束。设备必须重新注册才能被管理。",
+      "remove": "移除",
+      "removeTitle": "移除安装？",
+      "removeMessage": "已撤销的安装将被删除。如果设备上仍安装了 Andromote，它将再次请求批准。",
+      "removed": "安装已移除。",
+      "removeFailed": "无法移除安装。",
       "recentConnections": "最近的连接",
       "noConnections": "尚无远程连接。",
       "connectionsFailed": "无法加载最近的连接。",
@@ -2592,6 +2597,7 @@
     },
     "quality": {
       "label": "画质",
+      "veryLow": "极低（480p，慢速网络）",
       "low": "低（720p）",
       "medium": "中（1280p）",
       "high": "高（1920p）"

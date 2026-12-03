@@ -1713,6 +1713,11 @@
       "popupBlocked": "Votre navigateur a bloqué la nouvelle fenêtre. Autorisez les fenêtres contextuelles pour ce site et réessayez.",
       "revokeTitle": "Révoquer l'accès à distance ?",
       "revokeMessage": "Andromote cessera de fonctionner sur cet appareil et toute session ouverte sera terminée. L'appareil devra s'inscrire à nouveau pour être géré.",
+      "remove": "Supprimer",
+      "removeTitle": "Supprimer l’installation ?",
+      "removeMessage": "L’installation révoquée est supprimée. Si Andromote est toujours installé sur l’appareil, il demandera à nouveau une approbation.",
+      "removed": "Installation supprimée.",
+      "removeFailed": "Impossible de supprimer l’installation.",
       "recentConnections": "Connexions récentes",
       "noConnections": "Aucune connexion à distance pour le moment.",
       "connectionsFailed": "Impossible de charger les connexions récentes.",
@@ -2604,6 +2609,7 @@
     },
     "quality": {
       "label": "Qualité",
+      "veryLow": "Très basse (480p, réseaux lents)",
       "low": "Basse (720p)",
       "medium": "Moyenne (1280p)",
       "high": "Haute (1920p)"

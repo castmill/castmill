@@ -177,6 +177,21 @@ describe('AndromoteViewer', () => {
     });
   });
 
+  it('applies the stored very low preset', async () => {
+    localStorage.setItem('castmill.andromote.quality', 'veryLow');
+    const ws = await connect();
+    expect(ws.controls()).toContainEqual({
+      t: 'video',
+      ...QUALITY_PRESETS.veryLow,
+    });
+  });
+
+  it('falls back to medium for unknown stored qualities', async () => {
+    localStorage.setItem('castmill.andromote.quality', 'constructor');
+    const ws = await connect();
+    expect(ws.controls().some((c) => c.t === 'video')).toBe(false);
+  });
+
   it('shows the device clipboard, errors and toggles panels', async () => {
     const ws = await connect();
     fireEvent.click(screen.getByRole('button', { name: 'Clipboard' }));

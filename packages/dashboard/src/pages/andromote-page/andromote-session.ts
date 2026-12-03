@@ -62,6 +62,12 @@ interface SessionEvents {
 type Listener<T> = (value: T) => void;
 
 export const PING_INTERVAL_MS = 2000;
+/**
+ * With the device connected it answers pings every 2 s; if nothing arrives for
+ * this long the connection is presumed dead (e.g. half-open after a network
+ * change) and is replaced. Generous so very slow links still work.
+ */
+export const INACTIVITY_TIMEOUT_MS = 45_000;
 export const RECONNECT_BASE_MS = 1000;
 export const RECONNECT_MAX_MS = 15000;
 export const MAX_RECONNECT_ATTEMPTS = 20;
@@ -98,6 +104,7 @@ export class AndromoteSession {
   private disposed = false;
   private deviceConnected = false;
   private generation = 0;
+  private lastInbound = 0;
   private readonly WS: typeof WebSocket;
   private readonly now: () => number;
 
@@ -189,6 +196,7 @@ export class AndromoteSession {
     ws.binaryType = 'arraybuffer';
     this.ws = ws;
     this.deviceConnected = false;
+    this.lastInbound = this.now();
 
     ws.onopen = () => {
       if (this.ws !== ws) return;
@@ -198,19 +206,24 @@ export class AndromoteSession {
     };
     ws.onmessage = (event: MessageEvent) => {
       if (this.ws !== ws) return;
+      this.lastInbound = this.now();
       if (typeof event.data === 'string') return;
       this.handleFrame(event.data as ArrayBuffer);
     };
     ws.onclose = () => {
       if (this.ws !== ws) return;
-      this.ws = null;
-      this.stopPing();
-      this.emit('disconnected', undefined);
-      if (!this.finished && !this.disposed) this.scheduleReconnect();
+      this.dropSocket();
     };
     ws.onerror = () => {
       // onclose follows and handles reconnection.
     };
+  }
+
+  private dropSocket() {
+    this.ws = null;
+    this.stopPing();
+    this.emit('disconnected', undefined);
+    if (!this.finished && !this.disposed) this.scheduleReconnect();
   }
 
   private markDevice() {
@@ -272,6 +285,21 @@ export class AndromoteSession {
   private startPing() {
     this.stopPing();
     this.pingTimer = setInterval(() => {
+      const ws = this.ws;
+      if (
+        ws &&
+        this.deviceConnected &&
+        this.now() - this.lastInbound > INACTIVITY_TIMEOUT_MS
+      ) {
+        // Detach first: the close handshake of a dead socket can take minutes.
+        try {
+          ws.close(4000);
+        } catch {
+          // already closing
+        }
+        this.dropSocket();
+        return;
+      }
       this.send({ t: 'ping', ts: Math.round(this.now()) });
     }, PING_INTERVAL_MS);
   }

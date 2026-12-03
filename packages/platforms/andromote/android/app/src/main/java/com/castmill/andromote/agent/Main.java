@@ -27,7 +27,8 @@ public final class Main {
   static final String CONFIG_FILE = "config.json";
   static final String TOKEN_FILE = "token.json";
   static final String SECRET_FILE = "enrollment_secret";
-  private static final int POLL_WAIT_S = 25;
+  // Long-poll wait; the server caps it at 50 s (below common 60 s proxy idle timeouts).
+  private static final int POLL_WAIT_S = 45;
 
   private final Args args;
   private final File stateDir;
@@ -35,6 +36,7 @@ public final class Main {
   private final ApiClient api;
   private String secret;
   private String token;
+  private final PollMetadata pollMetadata = new PollMetadata();
   private static volatile Boolean h264Available;
 
   private Main(Args args, File stateDir) {
@@ -335,6 +337,9 @@ public final class Main {
           continue;
         }
         PollResult p = api.poll(state.baseUrl, token, pollBody());
+        if (p.kind != PollResult.Kind.IDLE && p.kind != PollResult.Kind.SESSION) {
+          pollMetadata.reset();
+        }
         if (p.kind == PollResult.Kind.UNAUTHORIZED) {
           AgentLog.i("token rejected, re-enrolling");
           state.online = false;
@@ -398,13 +403,15 @@ public final class Main {
   private JSONObject pollBody() throws Exception {
     JSONObject b = new JSONObject();
     b.put("wait", POLL_WAIT_S);
-    b.put("app_version", state.appVersion);
-    b.put("agent_version", BuildConfig.AGENT_VERSION);
-    b.put("root_mode", state.rootMode);
-    b.put("id_source", state.idSource);
-    b.put("capabilities", capabilities());
+    JSONObject m = new JSONObject();
+    m.put("app_version", state.appVersion);
+    m.put("agent_version", BuildConfig.AGENT_VERSION);
+    m.put("root_mode", state.rootMode);
+    m.put("id_source", state.idSource);
+    m.put("capabilities", capabilities());
     JSONObject screen = screenJson();
-    if (screen != null) b.put("screen", screen);
+    if (screen != null) m.put("screen", screen);
+    pollMetadata.addTo(b, m, System.currentTimeMillis());
     return b;
   }
 

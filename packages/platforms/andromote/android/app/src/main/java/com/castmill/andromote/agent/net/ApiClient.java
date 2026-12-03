@@ -18,6 +18,9 @@ import org.json.JSONObject;
 public final class ApiClient {
   private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
 
+  // Linux doubles it; ~64 KiB drains in 16 s even at 32 kbps, so pings are not starved.
+  static final int WS_SEND_BUFFER = 32 * 1024;
+
   private final OkHttpClient http;
   private final OkHttpClient ws;
 
@@ -25,7 +28,8 @@ public final class ApiClient {
     OkHttpClient.Builder b =
         new OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(40, TimeUnit.SECONDS)
+            // Long polls wait up to 45 s on the server.
+            .readTimeout(75, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .connectionSpecs(
@@ -37,7 +41,14 @@ public final class ApiClient {
       AgentLog.e("TLS setup failed, using platform defaults", t);
     }
     http = b.build();
-    ws = http.newBuilder().readTimeout(0, TimeUnit.SECONDS).pingInterval(20, TimeUnit.SECONDS).build();
+    // A pong must arrive before the next ping; 30 s leaves room for a slow uplink. A small
+    // kernel send buffer keeps the backlog in OkHttp's queue, where congestion is measured.
+    ws =
+        http.newBuilder()
+            .readTimeout(0, TimeUnit.SECONDS)
+            .pingInterval(30, TimeUnit.SECONDS)
+            .socketFactory(new SendBufferSocketFactory(WS_SEND_BUFFER))
+            .build();
   }
 
   public EnrollResult enroll(String baseUrl, JSONObject body) {

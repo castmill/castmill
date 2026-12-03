@@ -37,7 +37,9 @@ public final class ScreenStreamer implements Runnable {
   private volatile boolean running;
   private volatile boolean restart;
   private volatile boolean keyframe;
-  private volatile int pendingBitrate = -1;
+  private volatile boolean bitrateChanged;
+  private volatile boolean remoteCongestion;
+  private final RateController rate;
   private volatile boolean h264Failed;
   private volatile DisplayInfo current;
   private Thread thread;
@@ -45,6 +47,7 @@ public final class ScreenStreamer implements Runnable {
   public ScreenStreamer(FrameSink sink, VideoSettings settings) {
     this.sink = sink;
     this.settings = settings;
+    this.rate = new RateController(settings.bitrate);
   }
 
   public static boolean hasH264Encoder() {
@@ -87,6 +90,15 @@ public final class ScreenStreamer implements Runnable {
     keyframe = true;
   }
 
+  /** The relay is dropping frames for a slow viewer: lower the bitrate. */
+  public void congestion() {
+    remoteCongestion = true;
+  }
+
+  public int currentBitrate() {
+    return rate.bitrate();
+  }
+
   public DisplayInfo display() {
     return current;
   }
@@ -101,8 +113,10 @@ public final class ScreenStreamer implements Runnable {
     if ("h264".equals(next.codec) && !"h264".equals(prev.codec)) h264Failed = false;
     if (prev.needsRestart(next)) {
       restart = true;
-    } else if (prev.bitrate != next.bitrate) {
-      pendingBitrate = next.bitrate;
+    }
+    if (prev.bitrate != next.bitrate) {
+      rate.setTarget(next.bitrate, System.currentTimeMillis());
+      bitrateChanged = true;
     }
   }
 
@@ -139,7 +153,7 @@ public final class ScreenStreamer implements Runnable {
   private MediaFormat format(int w, int h, VideoSettings s) {
     MediaFormat f = MediaFormat.createVideoFormat(MIME, w, h);
     f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-    f.setInteger(MediaFormat.KEY_BIT_RATE, s.bitrate);
+    f.setInteger(MediaFormat.KEY_BIT_RATE, rate.bitrate());
     f.setInteger(MediaFormat.KEY_FRAME_RATE, s.fps);
     f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 10);
     f.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000);
@@ -218,13 +232,13 @@ public final class ScreenStreamer implements Runnable {
         keyframe = false;
         requestSync(codec);
       }
-      int bitrate = pendingBitrate;
-      if (bitrate > 0) {
-        pendingBitrate = -1;
-        Bundle b = new Bundle();
-        b.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitrate);
-        codec.setParameters(b);
-      }
+      boolean lower = remoteCongestion;
+      remoteCongestion = false;
+      boolean changed = bitrateChanged;
+      bitrateChanged = false;
+      if (lower) changed |= rate.congestion(now);
+      else if (!sink.congested()) changed |= rate.tick(now);
+      if (changed) setBitrate(codec, rate.bitrate());
       if (now - lastCheck >= DISPLAY_CHECK_MS) {
         lastCheck = now;
         DisplayInfo n = Displays.get();
@@ -263,7 +277,12 @@ public final class ScreenStreamer implements Runnable {
         }
         gotFrame = true;
         boolean key = (bi.flags & MediaCodec.BUFFER_FLAG_SYNC_FRAME) != 0;
-        if (key) {
+        if (sink.congested()) {
+          // Drop everything (key frames are the largest) until the queue drains,
+          // then resume with a fresh key frame at the lowered bitrate.
+          dropping = true;
+          if (rate.congestion(now)) setBitrate(codec, rate.bitrate());
+        } else if (key) {
           dropping = false;
           if (config != null) {
             byte[] out = new byte[config.length + data.length];
@@ -273,8 +292,7 @@ public final class ScreenStreamer implements Runnable {
           } else {
             sink.videoFrame(Frames.FLAG_KEY, bi.presentationTimeUs, data, 0, data.length);
           }
-        } else if (dropping || sink.congested()) {
-          dropping = true;
+        } else if (dropping) {
           if (now - lastKeyRequest > 1000) {
             lastKeyRequest = now;
             requestSync(codec);
@@ -285,6 +303,17 @@ public final class ScreenStreamer implements Runnable {
       } finally {
         codec.releaseOutputBuffer(idx, false);
       }
+    }
+  }
+
+  private static void setBitrate(MediaCodec codec, int bitrate) {
+    AgentLog.i("video bitrate " + (bitrate / 1000) + " kbps");
+    try {
+      Bundle b = new Bundle();
+      b.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitrate);
+      codec.setParameters(b);
+    } catch (Throwable t) {
+      AgentLog.w("bitrate change failed: " + t);
     }
   }
 
@@ -360,7 +389,10 @@ public final class ScreenStreamer implements Runnable {
       long lastCheck = started;
       while (running && !restart) {
         long frameStart = System.currentTimeMillis();
-        long interval = 1000L / Math.max(1, settings.fps);
+        boolean lower = remoteCongestion;
+        remoteCongestion = false;
+        if (lower) rate.congestion(frameStart);
+        long interval = rate.jpegIntervalMs(settings.fps);
         if (frameStart - lastCheck >= DISPLAY_CHECK_MS) {
           lastCheck = frameStart;
           DisplayInfo n = Displays.get();
@@ -369,23 +401,27 @@ public final class ScreenStreamer implements Runnable {
             return;
           }
         }
-        Image img = reader.acquireLatestImage();
-        if (img != null) {
-          long pts = img.getTimestamp() / 1000;
-          try {
-            last = encoder.encode(img, w, h);
-          } finally {
-            img.close();
-          }
-          if (!sink.congested()) {
+        // While congested, leave frames in the reader; the latest one is sent once it drains.
+        if (sink.congested()) {
+          rate.congestion(frameStart);
+        } else {
+          rate.tick(frameStart);
+          Image img = reader.acquireLatestImage();
+          if (img != null) {
+            long pts = img.getTimestamp() / 1000;
+            try {
+              last = encoder.encode(img, w, h, rate.jpegQuality());
+            } finally {
+              img.close();
+            }
             keyframe = false;
             sink.videoFrame(Frames.FLAG_KEY, pts, last, 0, last.length);
+          } else if (keyframe && last != null) {
+            keyframe = false;
+            sink.videoFrame(Frames.FLAG_KEY, System.nanoTime() / 1000, last, 0, last.length);
+          } else if (last == null && frameStart - started > FIRST_FRAME_TIMEOUT_MS) {
+            throw new IllegalStateException("no frames from virtual display");
           }
-        } else if (keyframe && last != null) {
-          keyframe = false;
-          sink.videoFrame(Frames.FLAG_KEY, System.nanoTime() / 1000, last, 0, last.length);
-        } else if (last == null && frameStart - started > FIRST_FRAME_TIMEOUT_MS) {
-          throw new IllegalStateException("no frames from virtual display");
         }
         long spent = System.currentTimeMillis() - frameStart;
         if (spent < interval) sleep(interval - spent);
@@ -402,7 +438,7 @@ public final class ScreenStreamer implements Runnable {
     private Bitmap bitmap;
     private final ByteArrayOutputStream out = new ByteArrayOutputStream(256 * 1024);
 
-    byte[] encode(Image img, int w, int h) {
+    byte[] encode(Image img, int w, int h, int quality) {
       Image.Plane plane = img.getPlanes()[0];
       ByteBuffer buf = plane.getBuffer();
       int pixelStride = plane.getPixelStride();
@@ -425,7 +461,7 @@ public final class ScreenStreamer implements Runnable {
       }
       Bitmap src = bw == w ? bitmap : Bitmap.createBitmap(bitmap, 0, 0, w, h);
       out.reset();
-      src.compress(Bitmap.CompressFormat.JPEG, 60, out);
+      src.compress(Bitmap.CompressFormat.JPEG, quality, out);
       if (src != bitmap) src.recycle();
       return out.toByteArray();
     }

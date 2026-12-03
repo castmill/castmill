@@ -66,6 +66,15 @@ defmodule Castmill.Andromote.RelayTest do
 
   defp json(<<_type, json::binary>>), do: Jason.decode!(json)
   defp json(iodata), do: iodata |> IO.iodata_to_binary() |> json()
+
+  defp flush_viewer_deltas do
+    receive do
+      {:viewer, :frame, <<0x02, 0, _::binary>>} -> flush_viewer_deltas()
+    after
+      50 -> :ok
+    end
+  end
+
   defp frame(flags, data \\ "x"), do: <<0x02, flags, 1::64, data::binary>>
 
   defp join_relay(session, role, pid, meta \\ %{}) do
@@ -124,7 +133,9 @@ defmodule Castmill.Andromote.RelayTest do
     refute_receive {:viewer, :frame, <<0x02, 0, _::binary>>}, 50
   end
 
-  test "drops delta frames for a congested viewer and asks for a key frame", %{session: session} do
+  test "a congested viewer gets no video until it drains, then a fresh key frame", %{
+    session: session
+  } do
     device = peer(:device)
     viewer = peer(:viewer)
     relay = join_relay(session, "device", device)
@@ -133,14 +144,25 @@ defmodule Castmill.Andromote.RelayTest do
 
     send(viewer, :block)
     for _ <- 1..12, do: send(relay, {:peer_in, "device", device, frame(0)})
-    state = :sys.get_state(relay)
-    assert state.dropping
-    assert_receive {:device, :frame, <<0x10, ~s({"t":"keyframe"})>>}
+    assert :sys.get_state(relay).dropping
+    # Rate-limited: one congestion signal for the whole burst.
+    assert_receive {:device, :frame, <<0x10, ~s({"t":"congestion"})>>}
+    refute_receive {:device, :frame, <<0x10, ~s({"t":"congestion"})>>}, 50
 
+    # Key frames are also held back while the link is congested.
     send(relay, {:peer_in, "device", device, frame(1, "key")})
-    refute :sys.get_state(relay).dropping
+    assert :sys.get_state(relay).dropping
+
     send(viewer, :unblock)
+    assert_receive {:viewer, :frame, <<0x02, 0, _::binary>>}
+    flush_viewer_deltas()
+    refute_receive {:viewer, :frame, <<0x02, 1, _::64, "key">>}, 50
+
+    send(relay, {:peer_in, "device", device, frame(0)})
+    assert_receive {:device, :frame, <<0x10, ~s({"t":"keyframe"})>>}
+    send(relay, {:peer_in, "device", device, frame(1, "key")})
     assert_receive {:viewer, :frame, <<0x02, 1, _::64, "key">>}
+    refute :sys.get_state(relay).dropping
   end
 
   test "a second peer of the same role replaces the first", %{session: session} do

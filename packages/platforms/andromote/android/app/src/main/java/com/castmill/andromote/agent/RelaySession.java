@@ -26,7 +26,9 @@ import org.json.JSONObject;
 
 /** One relay WebSocket connection for a session (device role). */
 public final class RelaySession implements FrameSink, FileService.Sink, InputController.DisplaySource {
-  static final long CONGESTED_BYTES = 2L * 1024 * 1024;
+  // Beyond this many unsent bytes video is dropped: on a 256 kbps uplink it is ~4 s of lag.
+  // The kernel send buffer is capped too (ApiClient), so OkHttp's queue reflects the backlog.
+  static final long CONGESTED_BYTES = 128L * 1024;
   private static final long CLIPBOARD_POLL_MS = 1000;
   private static final long BADGE_REFRESH_MS = 30_000;
 
@@ -261,6 +263,9 @@ public final class RelaySession implements FrameSink, FileService.Sink, InputCon
       } else if ("keyframe".equals(t)) {
         ScreenStreamer s = streamer;
         if (s != null) s.requestKeyframe();
+      } else if ("congestion".equals(t)) {
+        ScreenStreamer s = streamer;
+        if (s != null) s.congestion();
       } else if ("ping".equals(t)) {
         JSONObject p = new JSONObject();
         p.put("t", "pong");

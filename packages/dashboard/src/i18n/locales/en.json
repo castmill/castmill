@@ -1738,6 +1738,11 @@
       "popupBlocked": "Your browser blocked the new window. Allow pop-ups for this site and try again.",
       "revokeTitle": "Revoke remote access?",
       "revokeMessage": "Andromote on this device will stop working and any open session ends. The device must enroll again to be managed.",
+      "remove": "Remove",
+      "removeTitle": "Remove installation?",
+      "removeMessage": "The revoked installation is deleted. If Andromote is still installed on the device, it requests approval again.",
+      "removed": "Installation removed.",
+      "removeFailed": "Could not remove the installation.",
       "recentConnections": "Recent connections",
       "noConnections": "No remote connections yet.",
       "connectionsFailed": "Could not load recent connections.",
@@ -2587,6 +2592,7 @@
     },
     "quality": {
       "label": "Quality",
+      "veryLow": "Very low (480p, slow networks)",
       "low": "Low (720p)",
       "medium": "Medium (1280p)",
       "high": "High (1920p)"

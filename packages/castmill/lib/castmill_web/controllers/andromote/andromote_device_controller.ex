@@ -8,7 +8,8 @@ defmodule CastmillWeb.AndromoteDeviceController do
   alias Castmill.Andromote
   alias Castmill.Andromote.Notifier
 
-  @max_wait_s 30
+  # Below the common 60 s idle timeout of proxies and the HTTP server.
+  @max_wait_s 50
   @enroll_limit_per_minute 20
 
   def enroll(conn, params) do

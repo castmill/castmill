@@ -143,6 +143,48 @@ defmodule Castmill.AndromoteTest do
       assert {:active, _, _} = enroll(device)
     end
 
+    test "unauthenticated enrolls cannot replace a pending or revoked installation's secret", %{
+      device: device,
+      device_token: token,
+      user: user
+    } do
+      other = %{"enrollment_secret" => String.duplicate("x", 32), "model" => "Attacker"}
+
+      {:pending, _} = enroll(device, %{"model" => "Original"})
+      assert {:pending, inst} = enroll(device, other)
+      assert inst.model == "Original"
+      assert {:ok, _} = Andromote.approve(device.id, user.id)
+      assert {:pending, _} = enroll(device, other)
+      assert {:active, _, _} = enroll(device)
+
+      {:ok, _} = Andromote.revoke(device.id, user.id)
+      assert {:error, :revoked} = enroll(device, other)
+      assert Andromote.get_installation(device.id).model == "Original"
+      assert {:ok, _} = Andromote.approve(device.id, user.id)
+      assert {:pending, _} = enroll(device, other)
+      assert {:active, _, _} = enroll(device)
+
+      # The player's token still proves ownership after a reinstall.
+      assert {:active, _, _} =
+               enroll(
+                 device,
+                 Map.merge(other, %{"device_id" => device.id, "device_token" => token})
+               )
+    end
+
+    test "revoking a revoked installation removes it so a reinstalled agent can enroll again", %{
+      device: device,
+      device_token: token,
+      user: user
+    } do
+      activate(device, token)
+      {:ok, %Installation{status: "revoked"}} = Andromote.revoke(device.id, user.id)
+      assert {:ok, nil} = Andromote.revoke(device.id, user.id)
+      refute Andromote.get_installation(device.id)
+
+      assert {:pending, _} = enroll(device, %{"enrollment_secret" => String.duplicate("y", 32)})
+    end
+
     test "revoking a pending installation removes it", %{device: device, user: user} do
       {:pending, _} = enroll(device)
       assert {:ok, nil} = Andromote.revoke(device.id, user.id)

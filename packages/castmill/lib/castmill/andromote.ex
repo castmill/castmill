@@ -15,7 +15,8 @@ defmodule Castmill.Andromote do
 
   require Logger
 
-  @online_seconds 75
+  # Poll cycle (50 s long poll + 1 s) plus slack for one slow request.
+  @online_seconds 110
   @relay_token_salt "andromote relay"
   @relay_token_max_age 120
   @relay_path "/andromote/relay/websocket"
@@ -115,8 +116,11 @@ defmodule Castmill.Andromote do
     result =
       cond do
         installation && installation.status == "revoked" ->
-          # Keep the latest secret so an operator can re-approve this agent.
-          update_installation(installation, Map.put(base, :enrollment_secret_hash, secret_hash))
+          # Re-approval goes to the agent that enrolled before; an unauthenticated
+          # request must not swap in its own secret (or metadata) first.
+          if secure_equal?(installation.enrollment_secret_hash, secret_hash),
+            do: update_installation(installation, base)
+
           {:error, :revoked}
 
         zero_touch? ->
@@ -151,6 +155,11 @@ defmodule Castmill.Andromote do
             # Do not let an unauthenticated request take over an active installation.
             {:pending, installation}
           end
+
+        installation && installation.status == "pending" &&
+            not secure_equal?(installation.enrollment_secret_hash, secret_hash) ->
+          # First request wins until an operator approves or rejects it.
+          {:pending, installation}
 
         true ->
           attrs =
@@ -246,13 +255,17 @@ defmodule Castmill.Andromote do
     end
   end
 
-  @doc "Revokes an installation and ends its open session. Pending installations are removed."
+  @doc """
+  Revokes an installation and ends its open session. Pending and already revoked
+  installations are removed, so the next enroll starts a fresh pending request
+  (e.g. after the app was reinstalled with a new enrollment secret).
+  """
   def revoke(device_id, user_id) do
     case get_installation(device_id) do
       nil ->
         {:error, :not_found}
 
-      %Installation{status: "pending"} = inst ->
+      %Installation{status: status} = inst when status in ["pending", "revoked"] ->
         {:ok, _} = Repo.delete(inst)
         log_event(%{device_id: device_id, user_id: user_id, event_type: "revoked"})
         broadcast_status(device_id)

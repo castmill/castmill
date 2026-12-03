@@ -37,12 +37,14 @@ import type { NavAction } from './protocol';
 
 import './andromote-page.scss';
 
-export type Quality = 'low' | 'medium' | 'high';
+export type Quality = 'veryLow' | 'low' | 'medium' | 'high';
 
 export const QUALITY_PRESETS: Record<
   Quality,
   { max_size: number; bitrate: number; fps: number }
 > = {
+  // For very slow links; the device lowers the bitrate further when congested.
+  veryLow: { max_size: 480, bitrate: 250_000, fps: 8 },
   low: { max_size: 720, bitrate: 1_000_000, fps: 15 },
   medium: { max_size: 1280, bitrate: 2_000_000, fps: 24 },
   high: { max_size: 1920, bitrate: 4_000_000, fps: 30 },
@@ -65,7 +67,8 @@ const KNOWN_END_REASONS = new Set([
 const loadQuality = (): Quality => {
   try {
     const value = localStorage.getItem(QUALITY_STORAGE_KEY);
-    if (value === 'low' || value === 'medium' || value === 'high') return value;
+    if (value && Object.prototype.hasOwnProperty.call(QUALITY_PRESETS, value))
+      return value as Quality;
   } catch {
     // Storage unavailable.
   }
@@ -315,6 +318,9 @@ export const AndromoteViewer: Component<AndromoteViewerProps> = (props) => {
                     applyQuality(event.currentTarget.value as Quality)
                   }
                 >
+                  <option value="veryLow">
+                    {t('andromote.quality.veryLow')}
+                  </option>
                   <option value="low">{t('andromote.quality.low')}</option>
                   <option value="medium">
                     {t('andromote.quality.medium')}

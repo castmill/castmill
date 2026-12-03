@@ -245,12 +245,19 @@ export const AndromotePanel: Component<AndromotePanelProps> = (props) => {
       'devices.andromote.approveFailed'
     );
 
+  // Revoking an already revoked installation removes it, so a reinstalled
+  // app (with a new enrollment secret) can request approval again.
+  const removing = () => displayStatus() === 'revoked';
+
   const revoke = () => {
+    const remove = removing();
     setConfirmRevoke(false);
     return run(
       () => DevicesService.revokeAndromote(props.baseUrl, props.deviceId),
-      'devices.andromote.revoked',
-      'devices.andromote.revokeFailed'
+      remove ? 'devices.andromote.removed' : 'devices.andromote.revoked',
+      remove
+        ? 'devices.andromote.removeFailed'
+        : 'devices.andromote.revokeFailed'
     );
   };
 
@@ -525,9 +532,7 @@ export const AndromotePanel: Component<AndromotePanelProps> = (props) => {
                   {t('devices.andromote.approve')}
                 </button>
               </Show>
-              <Show
-                when={props.canRemoteAccess && displayStatus() !== 'revoked'}
-              >
+              <Show when={props.canRemoteAccess}>
                 <button
                   type="button"
                   class="device-text-button danger"
@@ -535,7 +540,9 @@ export const AndromotePanel: Component<AndromotePanelProps> = (props) => {
                   onClick={() => setConfirmRevoke(true)}
                 >
                   <BsShieldX aria-hidden="true" />
-                  {t('devices.andromote.revoke')}
+                  {removing()
+                    ? t('devices.andromote.remove')
+                    : t('devices.andromote.revoke')}
                 </button>
               </Show>
             </div>
@@ -688,9 +695,21 @@ export const AndromotePanel: Component<AndromotePanelProps> = (props) => {
 
         <ConfirmDialog
           show={confirmRevoke()}
-          title={t('devices.andromote.revokeTitle')}
-          message={t('devices.andromote.revokeMessage')}
-          confirmLabel={t('devices.andromote.revoke')}
+          title={
+            removing()
+              ? t('devices.andromote.removeTitle')
+              : t('devices.andromote.revokeTitle')
+          }
+          message={
+            removing()
+              ? t('devices.andromote.removeMessage')
+              : t('devices.andromote.revokeMessage')
+          }
+          confirmLabel={
+            removing()
+              ? t('devices.andromote.remove')
+              : t('devices.andromote.revoke')
+          }
           cancelLabel={t('common.cancel')}
           closeLabel={t('common.close')}
           onConfirm={() => void revoke()}

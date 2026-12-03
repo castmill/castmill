@@ -9,6 +9,7 @@ import {
 } from 'vitest';
 import {
   AndromoteSession,
+  INACTIVITY_TIMEOUT_MS,
   MAX_RECONNECT_ATTEMPTS,
   PING_INTERVAL_MS,
   RECONNECT_BASE_MS,
@@ -146,6 +147,32 @@ describe('AndromoteSession', () => {
     clock = 1042;
     ws.event({ t: 'pong', ts: 1000 });
     expect(latencies).toEqual([42]);
+  });
+
+  it('replaces a silent connection once the device is connected', async () => {
+    const session = create();
+    await session.start();
+    const ws = MockWebSocket.last;
+    ws.open();
+
+    // No watchdog while waiting for the device.
+    clock += INACTIVITY_TIMEOUT_MS * 2;
+    vi.advanceTimersByTime(PING_INTERVAL_MS);
+    expect(ws.closeCode).toBeUndefined();
+
+    ws.system({ t: 'peer', role: 'device', state: 'connected' });
+    clock += INACTIVITY_TIMEOUT_MS;
+    vi.advanceTimersByTime(PING_INTERVAL_MS);
+    expect(ws.closeCode).toBeUndefined();
+
+    clock += PING_INTERVAL_MS;
+    vi.advanceTimersByTime(PING_INTERVAL_MS);
+    expect(ws.closeCode).toBe(4000);
+    expect(session.state).toBe('reconnecting');
+
+    await vi.advanceTimersByTimeAsync(RECONNECT_BASE_MS);
+    expect(api.refreshToken).toHaveBeenCalledWith('d1', 's1');
+    expect(MockWebSocket.instances).toHaveLength(2);
   });
 
   it('isolates listener failures and supports unsubscribe', async () => {

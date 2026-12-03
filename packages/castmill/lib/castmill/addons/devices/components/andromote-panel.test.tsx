@@ -356,6 +356,27 @@ describe('AndromotePanel', () => {
     expect(service.approveAndromote).toHaveBeenCalledWith('/api', 'device-1');
   });
 
+  it('removes revoked installations after confirmation', async () => {
+    service.getAndromote.mockResolvedValue(statusWith({ status: 'revoked' }));
+    renderPanel();
+    fireEvent.click(await screen.findByText('devices.andromote.remove'));
+    expect(
+      await screen.findByText('devices.andromote.removeMessage')
+    ).toBeInTheDocument();
+    let buttons: HTMLElement[] = [];
+    await waitFor(() => {
+      buttons = screen.getAllByRole('button', {
+        name: 'devices.andromote.remove',
+      });
+      expect(buttons.length).toBe(2);
+    });
+    fireEvent.click(buttons[1]);
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith('devices.andromote.removed')
+    );
+    expect(service.revokeAndromote).toHaveBeenCalledWith('/api', 'device-1');
+  });
+
   it('shows and ends an active session', async () => {
     service.getAndromote.mockResolvedValue(
       statusWith(

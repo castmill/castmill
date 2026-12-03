@@ -90,7 +90,8 @@ interface UploadState {
   reject: (error: FsError) => void;
 }
 
-export const REQUEST_TIMEOUT_MS = 30_000;
+// Slow links (and large directory listings) need patience.
+export const REQUEST_TIMEOUT_MS = 90_000;
 
 const readSlice = (blob: Blob, start: number, end: number) => {
   const slice = blob.slice(start, end);
@@ -371,7 +372,7 @@ export class FileClient {
   handleEvent(event: EventMessage): boolean {
     if (!event.t?.startsWith('fs_')) return false;
 
-    for (const waiter of [...this.waiters]) {
+    for (const waiter of this.waiters) {
       if (waiter.accept(event)) {
         waiter.resolve(event);
         return true;

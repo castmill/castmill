@@ -186,7 +186,7 @@ public class FileServiceTest {
     assertEquals("fs_download_start", sink.next().getString("t"));
     Thread.sleep(300);
     synchronized (sink) {
-      assertEquals(FileService.WINDOW / Frames.MAX_FILE_CHUNK, sink.frames.size());
+      assertEquals(FileService.WINDOW / FileService.DOWNLOAD_CHUNK, sink.frames.size());
     }
     fs.handle(msg("{\"t\":\"fs_ack\",\"transfer\":3,\"offset\":" + FileService.WINDOW * 2 + "}"));
     assertEquals("fs_download_end", sink.next().getString("t"));

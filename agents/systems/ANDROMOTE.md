@@ -115,7 +115,9 @@ and the long poll for session requests.
 
 ```jsonc
 // request
-{ "wait": 25,   // seconds, 0..30
+{ "wait": 45,   // seconds, 0..50
+  // Metadata below is only sent on the first poll, when it changes, after a
+  // failed poll and every 30 min; the server only updates fields that are present.
   "app_version": "1.0.0", "agent_version": "1.0.0", "root_mode": "su", "id_source": "android_id",
   "capabilities": { "h264": true, "jpeg": true, "input": true, "clipboard": true, "files": true },
   "screen": { "width": 1920, "height": 1080, "rotation": 0, "density": 160 } }
@@ -133,20 +135,31 @@ Enrollment rules:
 - An `active` installation only issues a token to the same
   `enrollment_secret`; any other secret gets `202 pending` and the state is not
   changed, so an unauthenticated request cannot take over.
-- While `pending` or `revoked`, the latest presented secret is stored. An
-  approval (`pending` or `revoked` → `active`) trusts that secret, so operators
-  should check the reported model and versions before approving.
-- Revoking a `pending` installation deletes it; revoking an `active` one marks
-  it `revoked`, clears its token and ends its open session. The Maintenance
-  panel offers **Approve** for revoked installations; the agent retries
-  enrollment every 10 minutes while revoked, so it reconnects within that time.
+- The first secret presented for a `pending` installation is kept. Requests
+  with another secret get `202 pending` and change neither the secret nor the
+  metadata, so whoever knows the hardware ID cannot swap in their own agent
+  before an operator approves. A `revoked` installation also keeps its secret;
+  approval (`pending` or `revoked` → `active`) trusts it. Operators should still
+  check the reported model and versions before approving.
+- Revoking a `pending` or already `revoked` installation deletes it; revoking an
+  `active` one marks it `revoked`, clears its token and ends its open session.
+  The Maintenance panel offers **Approve** and **Remove** for revoked
+  installations. The agent retries enrollment every 10 minutes while revoked,
+  so it reconnects within that time after approval. If the app was reinstalled
+  (new secret) while revoked, use **Remove**: the next enroll creates a fresh
+  pending request (zero-touch agents are re-activated by approval regardless).
 - `/andromote/enroll` is rate limited per client IP (20 per minute, `429`).
 
 The server answers immediately when a session is waiting (`requested` or
 `active`, so a reconnecting agent rejoins it). Otherwise it waits up to `wait`
 seconds for a `session_requested` notification. Each poll updates
 `last_seen_at` and the reported metadata. An installation is **online** when
-`last_seen_at` is less than 75 s old.
+`last_seen_at` is less than 110 s old.
+
+Background traffic is one long poll per ~46 s (about 1,900 a day). Without
+metadata a poll is a few hundred bytes of HTTP headers each way, roughly
+1.5 MB a day or 45 MB a month; TLS adds a little when connections are reused.
+Nothing else is sent while no session is open.
 
 ## Sessions
 
@@ -183,10 +196,36 @@ replaces the first, which is closed with a `system` `{"t":"replaced"}`.
 
 The relay keeps the device's `hello` EVENT, the last VIDEO_CONFIG and the last key frame (with SPS/PPS
 prepended) and sends them to a viewer that joins or rejoins, so the picture
-appears straight away. When the viewer's outbound queue is over its limit, the
-relay drops non-key VIDEO_FRAMEs until the next key frame. It then asks the
-device for one (`{"t":"keyframe"}`). CONTROL, EVENT, FILE_DATA and SYSTEM frames
-are never dropped. A viewer that joins also triggers a key frame request.
+appears straight away. CONTROL, EVENT, FILE_DATA and SYSTEM frames are never
+dropped. A viewer that joins also triggers a key frame request.
+
+### Slow networks
+
+Sessions are designed to stay usable (if not pretty) on very slow links:
+
+- **Relay → viewer:** while the viewer's outbound queue is over its limit, the
+  relay drops *all* VIDEO_FRAMEs, key frames included (the largest frames would
+  only deepen the backlog; the latest one is still kept for rejoining viewers),
+  and sends the device `{"t":"congestion"}` at most once a second. Once the
+  queue drains it asks for a key frame (`{"t":"keyframe"}`, at most once a
+  second) and forwards again from that key frame.
+- **Device uplink:** the WebSocket's kernel send buffer is capped (32 KiB
+  requested, ~64 KiB effective) so OkHttp's queue reflects the backlog. Above
+  128 KiB queued the agent drops all video and resumes with a key frame.
+- **Adaptive bitrate (AIMD):** congestion (local or signalled by the relay)
+  halves the H.264 bitrate at most once a second, down to 100 kbps. After 5 s
+  without congestion it grows by 25 % every 2 s up to the viewer's setting.
+  JPEG quality (25–60) and frame rate follow the same level. A static screen
+  sends nothing.
+- **Files:** downloads use 16 KiB chunks and keep at most 32 KiB queued, so
+  video and control frames interleave; a transfer fails only after 180 s
+  without any progress. The dashboard waits 90 s for file replies.
+- **Liveness:** the agent pings every 30 s (OkHttp fails the socket if the
+  pong is missing by the next ping). The dashboard pings every 2 s and, while
+  the device is connected, replaces a connection that received nothing for
+  45 s (e.g. half-open after a network change), reconnecting with backoff.
+- The viewer offers a **Very low** preset (480 px, 250 kbps, 8 fps) for very
+  slow links.
 
 H.264 is sent as Annex B with SPS/PPS in front of every key frame. The
 dashboard decodes it with WebCodecs `VideoDecoder`, configured with
@@ -213,6 +252,7 @@ the whole display in its current rotation.
 - `{"t":"clipboard_set","text":"…"}` sets the device clipboard; `{"t":"clipboard_get"}` asks for it
 - `{"t":"video","codec":"h264"|"jpeg","max_size":1280,"bitrate":2000000,"fps":24}` (any subset)
 - `{"t":"keyframe"}`
+- `{"t":"congestion"}` (sent by the relay: lower the bitrate)
 - `{"t":"ping","ts":123}`
 - Files (every request has a client-chosen `req` id; paths are absolute):
   - `{"t":"fs_list","req":1,"path":"/sdcard"}`
@@ -304,7 +344,9 @@ land on different nodes, the relay closes the second peer with
 `{"t":"ended","reason":"error"}`.
 
 Reverse proxies must allow WebSocket upgrades on `/andromote/relay/websocket`
-and long-poll requests of 35 s on `/andromote/poll`.
+and long-poll requests of 55 s on `/andromote/poll`. Relay WebSocket tokens are
+passed as `?token=`; `token` and `secret` are in Phoenix `filter_parameters` so
+they never appear in request logs.
 
 ## Android lifecycle (unattended)
 

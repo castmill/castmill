@@ -29,6 +29,8 @@ defmodule Castmill.Andromote.Relay do
   @touch_ms 30_000
   # Pending messages in the viewer process before non-key frames are dropped.
   @viewer_queue_limit 8
+  # Minimum interval between congestion signals / keyframe requests to the device.
+  @signal_interval_ms 1_000
 
   # ---------------------------------------------------------------------------
   # API
@@ -97,6 +99,8 @@ defmodule Castmill.Andromote.Relay do
       csd: nil,
       key: nil,
       dropping: false,
+      last_congestion: nil,
+      last_keyframe_request: nil,
       clipboard_from_device: 0,
       timers: %{},
       device_grace: Keyword.get(opts, :device_grace_ms, @device_grace_ms),
@@ -230,16 +234,19 @@ defmodule Castmill.Andromote.Relay do
         send_to(state, "viewer", frame)
         %{state | csd: frame}
 
+      # On a slow viewer link a keyframe (the largest frame) would only deepen
+      # the backlog: drop it too, keep it for late joiners and ask the device
+      # to lower its bitrate. A fresh keyframe is requested once it drained.
+      viewer_congested?(state) ->
+        state = if key?, do: %{state | key: frame}, else: state
+        signal_congestion(%{state | dropping: true})
+
       key? ->
         send_to(state, "viewer", frame)
         %{state | key: frame, dropping: false}
 
       state.dropping ->
-        state
-
-      viewer_congested?(state) ->
-        send_to(state, "device", control(%{t: "keyframe"}))
-        %{state | dropping: true}
+        request_keyframe(state)
 
       true ->
         send_to(state, "viewer", frame)
@@ -274,6 +281,29 @@ defmodule Castmill.Andromote.Relay do
   end
 
   defp route(_role, _frame, state), do: state
+
+  defp signal_congestion(state) do
+    if due?(state.last_congestion) do
+      send_to(state, "device", control(%{t: "congestion"}))
+      %{state | last_congestion: now_ms()}
+    else
+      state
+    end
+  end
+
+  defp request_keyframe(state) do
+    if due?(state.last_keyframe_request) do
+      send_to(state, "device", control(%{t: "keyframe"}))
+      %{state | last_keyframe_request: now_ms()}
+    else
+      state
+    end
+  end
+
+  defp due?(nil), do: true
+  defp due?(last), do: now_ms() - last >= @signal_interval_ms
+
+  defp now_ms, do: System.monotonic_time(:millisecond)
 
   defp viewer_congested?(state) do
     case state.peers["viewer"] do

@@ -27,8 +27,12 @@ public final class FileService {
   public static final long MAX_FILE = 2L * 1024 * 1024 * 1024;
   public static final long WINDOW = 1024 * 1024;
   public static final long UPLOAD_ACK_EVERY = 256 * 1024;
-  static final long ACK_TIMEOUT_MS = 60_000;
-  static final long MAX_QUEUED = 4L * 1024 * 1024;
+  // Fails a transfer only after this long without any progress (slow links are fine).
+  static final long ACK_TIMEOUT_MS = 180_000;
+  // Keep the outbound queue below the video congestion threshold so the screen stays usable
+  // during downloads; small chunks let control/video frames interleave on slow links.
+  static final long MAX_QUEUED = 32L * 1024;
+  static final int DOWNLOAD_CHUNK = 16 * 1024;
 
   /** Output channel (the relay session). */
   public interface Sink {
@@ -273,7 +277,7 @@ public final class FileService {
         start.put("transfer", id);
         start.put("size", size);
         sink.event(start);
-        byte[] buf = new byte[Frames.MAX_FILE_CHUNK];
+        byte[] buf = new byte[DOWNLOAD_CHUNK];
         while (!cancelled) {
           if (!awaitWindow()) return;
           int n = in.read(buf);
@@ -300,13 +304,22 @@ public final class FileService {
 
     private synchronized boolean awaitWindow() throws InterruptedException {
       long deadline = System.currentTimeMillis() + ACK_TIMEOUT_MS;
-      while (!cancelled && (sent - acked >= WINDOW || sink.queuedBytes() > MAX_QUEUED)) {
-        long left = deadline - System.currentTimeMillis();
-        if (left <= 0) {
+      long lastAcked = acked;
+      long lastQueued = sink.queuedBytes();
+      while (!cancelled && (sent - acked >= WINDOW || lastQueued > MAX_QUEUED)) {
+        long now = System.currentTimeMillis();
+        if (acked != lastAcked) {
+          lastAcked = acked;
+          deadline = now + ACK_TIMEOUT_MS;
+        }
+        if (now >= deadline) {
           transferError(id, "timeout");
           return false;
         }
-        wait(Math.min(left, 200));
+        wait(Math.min(deadline - now, 50));
+        long queued = sink.queuedBytes();
+        if (queued < lastQueued) deadline = System.currentTimeMillis() + ACK_TIMEOUT_MS;
+        lastQueued = queued;
       }
       return !cancelled;
     }

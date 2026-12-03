@@ -1696,6 +1696,11 @@
       "popupBlocked": "Webbläsaren blockerade det nya fönstret. Tillåt popup-fönster för webbplatsen och försök igen.",
       "revokeTitle": "Återkalla fjärråtkomst?",
       "revokeMessage": "Andromote på den här enheten slutar fungera och öppna sessioner avslutas. Enheten måste registreras igen för att kunna hanteras.",
+      "remove": "Ta bort",
+      "removeTitle": "Ta bort installationen?",
+      "removeMessage": "Den återkallade installationen tas bort. Om Andromote fortfarande är installerat på enheten begär det godkännande igen.",
+      "removed": "Installationen togs bort.",
+      "removeFailed": "Det gick inte att ta bort installationen.",
       "recentConnections": "Senaste anslutningar",
       "noConnections": "Inga fjärranslutningar ännu.",
       "connectionsFailed": "Det gick inte att läsa in de senaste anslutningarna.",
@@ -2587,6 +2592,7 @@
     },
     "quality": {
       "label": "Kvalitet",
+      "veryLow": "Mycket låg (480p, långsamma nätverk)",
       "low": "Låg (720p)",
       "medium": "Medel (1280p)",
       "high": "Hög (1920p)"

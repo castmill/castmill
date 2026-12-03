@@ -1723,6 +1723,11 @@
       "popupBlocked": "Ihr Browser hat das neue Fenster blockiert. Erlauben Sie Pop-ups für diese Website und versuchen Sie es erneut.",
       "revokeTitle": "Fernzugriff widerrufen?",
       "revokeMessage": "Andromote funktioniert auf diesem Gerät nicht mehr und offene Sitzungen werden beendet. Das Gerät muss sich erneut registrieren, um verwaltet zu werden.",
+      "remove": "Entfernen",
+      "removeTitle": "Installation entfernen?",
+      "removeMessage": "Die widerrufene Installation wird gelöscht. Ist Andromote noch auf dem Gerät installiert, fordert es erneut eine Freigabe an.",
+      "removed": "Installation entfernt.",
+      "removeFailed": "Die Installation konnte nicht entfernt werden.",
       "recentConnections": "Letzte Verbindungen",
       "noConnections": "Noch keine Fernverbindungen.",
       "connectionsFailed": "Die letzten Verbindungen konnten nicht geladen werden.",
@@ -2587,6 +2592,7 @@
     },
     "quality": {
       "label": "Qualität",
+      "veryLow": "Sehr niedrig (480p, langsame Netze)",
       "low": "Niedrig (720p)",
       "medium": "Mittel (1280p)",
       "high": "Hoch (1920p)"
