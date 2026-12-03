@@ -12,7 +12,7 @@ import { DEVICE_TOAST_ID } from '../src/classes/device-toast';
 import { DEFAULT_SERVERS } from '../src/classes/servers';
 import { Cache, ResourceManager } from '@castmill/cache';
 import { Socket } from 'phoenix';
-import { Layer, Player } from '@castmill/player';
+import { Layer, Player, Playlist } from '@castmill/player';
 import { Channel } from '../src/classes/channel';
 import type { Channel as PhoenixChannel } from 'phoenix';
 import type { Machine } from '../src/interfaces/machine';
@@ -1412,6 +1412,89 @@ describe('Device - Channel Updates', () => {
     expect(contentQueue.remove).toHaveBeenCalledWith(queuedLayer);
     expect(contentQueue.length).toBe(0);
     expect(contentQueue.time).toBe(0);
+  });
+});
+
+describe('Device - Programming queue', () => {
+  let device: Device;
+
+  const layer = (duration: number) =>
+    ({ duration: () => duration, unload: vi.fn() }) as unknown as Layer;
+
+  const setup = (...layers: Layer[]) => {
+    const queue = new Playlist('content-queue', {} as any);
+    layers.forEach((entry) => {
+      queue.add(entry);
+      device['programmingPlaylists'].set(entry, '{}');
+    });
+    const play = vi.fn();
+    const discard = vi.fn();
+    device['contentQueue'] = queue;
+    device['player'] = { play } as any;
+    device['renderer'] = { discard } as any;
+    return { queue, play, discard };
+  };
+
+  beforeEach(() => {
+    device = new Device(
+      {
+        getCredentials: vi.fn(),
+        getMachineGUID: vi.fn(),
+        removeCredentials: vi.fn(),
+      } as any,
+      { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() } as any,
+      { cache: { maxItems: 100 } }
+    );
+  });
+
+  it('drops programming that finished its pass and keeps the position', () => {
+    const previous = layer(20000);
+    const next = layer(24000);
+    const { queue, play, discard } = setup(previous, next);
+    const wake = vi.fn();
+    device['wakeProgramming'] = wake;
+    queue.time = 20500;
+
+    device['retireFinishedProgramming']();
+
+    expect(queue.layers).toEqual([next]);
+    expect(queue.time).toBe(500);
+    expect(discard).toHaveBeenCalledWith(previous);
+    expect(play).toHaveBeenCalledWith({ loop: true });
+    expect(wake).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the queue while the first layer is still playing', () => {
+    const { queue, play } = setup(layer(20000), layer(24000));
+    queue.time = 19950;
+
+    device['retireFinishedProgramming']();
+
+    expect(queue.length).toBe(2);
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it('never empties a queue with a single looping layer', () => {
+    const only = layer(20000);
+    const { queue, play } = setup(only);
+    queue.time = 25000;
+
+    device['retireFinishedProgramming']();
+
+    expect(queue.layers).toEqual([only]);
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it('leaves automation content alone', () => {
+    const interruption = layer(20000);
+    const { queue, play } = setup(layer(24000));
+    queue.add(interruption, 0);
+    queue.time = 21000;
+
+    device['retireFinishedProgramming']();
+
+    expect(queue.length).toBe(2);
+    expect(play).not.toHaveBeenCalled();
   });
 });
 

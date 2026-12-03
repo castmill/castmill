@@ -735,6 +735,27 @@ export class Renderer {
     };
   }
 
+  /**
+   * Forgets a layer that was removed from the playlist: stops preparing it
+   * and unmounts it. A visible or outgoing layer is left alone; the renderer
+   * removes it once the next layer replaces it.
+   */
+  discard(layer: Layer) {
+    if (this.queuedPrepare === layer) this.queuedPrepare = undefined;
+    if (
+      layer === this.currentLayer ||
+      layer === this.held?.layer ||
+      layer === this.activeTransition?.outgoing ||
+      layer === this.activeTransition?.incoming
+    ) {
+      return;
+    }
+    if (this.prepared?.layer === layer || this.pendingLayer === layer) {
+      this.clearPendingLayer(layer);
+      this.flushPrepare();
+    }
+  }
+
   /** The layer being loaded hidden for the next slot, if any. */
   getPreparedLayer(): Layer | undefined {
     return this.prepared?.layer;

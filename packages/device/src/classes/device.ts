@@ -583,6 +583,18 @@ export class Device extends EventEmitter {
       this.errorReporter
     );
 
+    let retireScheduled = false;
+    this.player.on('time', () => {
+      if (retireScheduled || !this.contentQueue || this.contentQueue.length < 2)
+        return;
+      retireScheduled = true;
+      // Restart outside of the timer callback that is emitting.
+      setTimeout(() => {
+        retireScheduled = false;
+        this.retireFinishedProgramming();
+      }, 0);
+    });
+
     this.startAutomations(device.id, content);
 
     this.emitProgress(5, 5, 'Starting player');
@@ -739,14 +751,48 @@ export class Device extends EventEmitter {
     this.updateIdleEffect();
 
     this.player.play({ loop: true });
-
-    const onEnd = () => {
-      this.contentQueue!.remove(layer);
-      layer.off('end', onEnd);
-    };
-
-    layer.on('end', onEnd);
     return true;
+  }
+
+  /**
+   * Removes queued programming that finished its pass: once playback enters
+   * a later layer, the layers before it are dropped and playback restarts on
+   * the remaining queue at the same position. Otherwise the queue never
+   * shrinks, so the device would alternate between old and new content
+   * forever and stop fetching programming.
+   */
+  private retireFinishedProgramming() {
+    const queue = this.contentQueue;
+    const player = this.player;
+    if (
+      !queue ||
+      !player ||
+      queue.length < 2 ||
+      this.automationPlayback?.interrupted
+    ) {
+      return;
+    }
+    const time = queue.time;
+    let start = 0;
+    let index = 0;
+    for (; index < queue.length - 1; index++) {
+      const end = start + queue.layers[index].duration();
+      if (!(time >= end)) break;
+      start = end;
+    }
+    if (index === 0) return;
+    const retired = queue.layers.slice(0, index);
+    if (!retired.every((layer) => this.programmingPlaylists.has(layer))) {
+      return;
+    }
+    retired.forEach((layer) => {
+      queue.remove(layer);
+      this.programmingPlaylists.delete(layer);
+      this.renderer?.discard(layer);
+    });
+    queue.time = Math.max(0, time - start);
+    player.play({ loop: true });
+    this.wakeProgramming?.();
   }
 
   /** Whether the only queued layer plays exactly this JSON playlist. */

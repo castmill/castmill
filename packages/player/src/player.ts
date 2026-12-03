@@ -81,8 +81,9 @@ export class Player extends EventEmitter {
 
     // Do we really need to seek here, since we also seek when doing "show"?
     const startTime = opts.synced ? baseline : this.playlist.time || 0;
-    // Layer offsets are snapshotted when playback starts, so compare each
-    // layer's duration: offsets can shift even when the total is unchanged.
+    // The layer list is snapshotted when playback starts. Finite playback
+    // also compares each layer's duration: offsets can shift even when the
+    // total is unchanged.
     const refreshOffsets = !opts.synced;
     const layerDurations = refreshOffsets ? this.playlist.layerDurations() : [];
     let restartScheduled = false;
@@ -109,14 +110,23 @@ export class Player extends EventEmitter {
             const wrapped = value < currTime;
             currTime = value;
             if (restartScheduled) return false;
-            // Item offsets are computed when playback starts. Items without
-            // an explicit duration (e.g. videos) use a 10 s fallback until
-            // their media has loaded, so refresh offsets when durations
-            // change during finite playback or at the next loop boundary.
+            // Items without an explicit duration (e.g. videos) use a 10 s
+            // fallback until their media has loaded. Finite playback
+            // restarts to refresh its offsets when durations change. Looping
+            // playback reads offsets and the loop length live, so it only
+            // restarts at a loop boundary when layers were added or removed:
+            // restarting re-seeks the layers, which would cut the transition
+            // from the last item to the first.
+            const current = refreshOffsets
+              ? this.playlist.layerDurations()
+              : [];
             if (
-              (opts.loop ? wrapped : true) &&
               refreshOffsets &&
-              timingChanged(layerDurations, this.playlist.layerDurations())
+              (opts.loop
+                ? wrapped &&
+                  current.length !== layerDurations.length &&
+                  timingChanged(layerDurations, current)
+                : timingChanged(layerDurations, current))
             ) {
               restartScheduled = true;
               // Restart outside of the timer callback that is emitting.

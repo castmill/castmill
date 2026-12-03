@@ -220,9 +220,17 @@ playlist (or a layout that contains it) refetch it; renames do not notify.
   `Renderer.show()` (seek/scrub) always cuts.
 - **Wrap and single items**: with `loop`, the last item transitions into the
   first. Devices keep a single channel layer looping while the calendar still
-  points at the same playlist (`Device.isOnlyQueuedPlaylist`), so the inner
+  points at the same playlist (`Device.isOnlyQueuedContent`), so the inner
   playlist's last→first transition is never cut by the outer content queue
-  swapping in a second copy of the playlist. A single item alternates with a twin from `Layer.clone()` (the
+  swapping in a second copy of the playlist. Changed content is queued behind
+  it; once playback enters the newer layer, `Device.retireFinishedProgramming`
+  removes the finished layers (`Renderer.discard` unmounts a preloaded one)
+  and restarts the player at the same position, so the queue drains back to
+  one layer. Looping `Player.play` reads offsets and the loop length live and
+  only restarts at a wrap when layers were added or removed: a restart
+  re-seeks the layers, and a layout layer's seek shows its inner playlist's
+  first item with a cut (finite playback still restarts when item durations
+  change). A single item alternates with a twin from `Layer.clone()` (the
   `retryFactory`), so it transitions into itself every loop; `endOnWrap` ends
   its slot when the clock wraps. Layers that can't be cloned keep looping
   without a transition. Without a transition, a single item still loops inside

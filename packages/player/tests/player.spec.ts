@@ -248,43 +248,64 @@ describe('Player loop duration refresh', () => {
     return { player: new Player(playlist, renderer), playlist, seek, play };
   };
 
-  it('restarts looping playback with fresh offsets once item durations change', () => {
+  it('keeps looping without a restart when item durations change', () => {
     const clock = useFakeTimers({ now: 1_000_000 });
     let duration = 1000;
-    const { player, playlist, seek, play } = setup(() => duration);
+    const { player, seek, play } = setup(() => duration);
+    const times: number[] = [];
+    player.on('time', (time: number) => times.push(time));
     try {
       player.play({ loop: true });
       clock.tick(500);
-      // A video item finished loading and reported its real length.
+      // A video item finished loading and reported its real length. The
+      // playlist reads offsets live, so restarting would only re-seek the
+      // layers and cut the transition from the last item to the first.
       duration = 1500;
-      playlist.time = 900;
-      clock.tick(600);
+      clock.tick(1100);
       // The loop boundary moved with the new duration.
-      expect(play.calledOnce).to.equal(true);
+      expect(times.some((time) => time >= 1500)).to.equal(false);
+      expect(times.some((time) => time > 1000)).to.equal(true);
       clock.tick(500);
 
-      expect(play.calledTwice).to.equal(true);
-      expect(seek.lastCall.args[0]).to.equal(0);
+      expect(play.calledOnce).to.equal(true);
+      expect(seek.calledOnce).to.equal(true);
+      expect(times.some((time, i) => i > 0 && time < times[i - 1])).to.equal(
+        true
+      );
     } finally {
       player.stop();
       clock.restore();
     }
   });
 
-  it('restarts when item offsets change but the total duration does not', () => {
+  it('keeps looping when item offsets change but the total does not', () => {
     const clock = useFakeTimers({ now: 1_000_000 });
     let durations = [500, 500];
-    const { player, playlist, seek, play } = setup(() => durations);
+    const { player, play } = setup(() => durations);
     try {
       player.play({ loop: true });
       clock.tick(500);
-      // Two videos replaced their fallback durations with real lengths.
       durations = [400, 600];
-      playlist.time = 900;
       clock.tick(600);
 
+      expect(play.calledOnce).to.equal(true);
+    } finally {
+      player.stop();
+      clock.restore();
+    }
+  });
+
+  it('restarts finite playback with fresh offsets when durations change', () => {
+    const clock = useFakeTimers({ now: 1_000_000 });
+    let durations = [500, 500];
+    const { player, play } = setup(() => durations);
+    try {
+      player.play();
+      clock.tick(100);
+      durations = [400, 600];
+      clock.tick(100);
+
       expect(play.calledTwice).to.equal(true);
-      expect(seek.lastCall.args[0]).to.equal(0);
     } finally {
       player.stop();
       clock.restore();
