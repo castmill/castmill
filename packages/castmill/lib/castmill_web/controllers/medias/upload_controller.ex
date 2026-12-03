@@ -99,14 +99,16 @@ defmodule CastmillWeb.UploadController do
             name = Path.basename(filename, Path.extname(filename))
 
             # Create media with the extracted mime_type - check media count quota
-            case Castmill.Resources.create_media(%{
-                   organization_id: organization_id,
-                   status: :uploading,
-                   name: name,
-                   path: filename,
-                   mimetype: mime_type,
+            case Castmill.Resources.create_media(
+                   %{
+                     organization_id: organization_id,
+                     status: :uploading,
+                     name: name,
+                     path: filename,
+                     mimetype: mime_type
+                   },
                    created_by_id: CastmillWeb.CurrentUser.id(conn)
-                 }) do
+                 ) do
               {:ok, media} ->
                 # Proceed with transcoding and job queuing
                 case queue_transcoding_job(

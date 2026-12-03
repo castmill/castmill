@@ -3,8 +3,8 @@ defmodule Castmill.Resources.Creator do
   The user who created a resource (`created_by`), shown in the dashboard so
   that members of large organizations know whom to ask about it.
 
-  It is set once, when the resource is created, from the signed-in user, and
-  is never cast from request params. The dashboard's resource lists preload
+  It is set once, when the resource is created, from the signed-in user (the
+  `created_by_id:` option of the `create_*` functions), never from params. The dashboard's resource lists preload
   only the user's id and name; JSON includes it only where it was preloaded,
   so it is not sent to devices.
   """
@@ -13,9 +13,13 @@ defmodule Castmill.Resources.Creator do
   alias Castmill.Accounts.User
   alias Castmill.Repo
 
-  @doc "Sets the creator of a new resource from `attrs` (`created_by_id`)."
-  def put(%Ecto.Changeset{} = changeset, attrs) do
-    case Map.get(attrs, :created_by_id) || Map.get(attrs, "created_by_id") do
+  @doc """
+  Sets the creator of a new resource from the `created_by_id:` option. It is a
+  separate option, never read from the resource's attrs, so that request
+  params can't set it.
+  """
+  def put(%Ecto.Changeset{} = changeset, opts) do
+    case Keyword.get(opts, :created_by_id) do
       nil -> changeset
       user_id -> Ecto.Changeset.put_change(changeset, :created_by_id, user_id)
     end

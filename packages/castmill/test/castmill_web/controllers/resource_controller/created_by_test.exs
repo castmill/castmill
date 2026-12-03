@@ -76,11 +76,24 @@ defmodule CastmillWeb.ResourceController.CreatedByTest do
 
     assert Repo.get!(Playlist, id).created_by_id == user.id
 
-    put(conn, "/api/organizations/#{organization.id}/playlists/#{id}", %{
+    conn
+    |> put("/api/organizations/#{organization.id}/playlists/#{id}", %{
       "update" => %{"name" => "Renamed", "created_by_id" => other.id}
     })
+    |> json_response(200)
 
-    assert Repo.get!(Playlist, id).created_by_id == user.id
+    assert %{name: "Renamed", created_by_id: creator_id} = Repo.get!(Playlist, id)
+    assert creator_id == user.id
+
+    # Nor through the attrs of the context functions.
+    {:ok, playlist} =
+      Castmill.Resources.create_playlist(%{
+        name: "Attrs",
+        organization_id: organization.id,
+        created_by_id: other.id
+      })
+
+    assert playlist.created_by_id == nil
   end
 
   test "a registered device shows who registered it", %{
@@ -103,22 +116,21 @@ defmodule CastmillWeb.ResourceController.CreatedByTest do
              list(conn, organization, "devices")
   end
 
-  test "a device's default channel and playlist have its creator", %{
-    conn: conn,
-    user: user,
-    organization: organization
-  } do
+  test "a device registered from the dashboard, its channel and playlist have its creator",
+       %{conn: conn, user: user, organization: organization} do
     device_registration_fixture(%{pincode: "CREATOR2"})
 
-    {:ok, _} =
-      Castmill.Devices.register_device(
-        organization.id,
-        "CREATOR2",
-        %{name: "Hall TV", created_by_id: user.id},
-        %{add_default_channel: true}
-      )
+    conn
+    |> post("/dashboard/organizations/#{organization.id}/devices", %{
+      "name" => "Hall TV",
+      "pincode" => "CREATOR2"
+    })
+    |> json_response(201)
 
     creator = %{"id" => user.id, "name" => "Ada Lovelace"}
+
+    assert [%{"name" => "Hall TV", "created_by" => ^creator}] =
+             list(conn, organization, "devices")
 
     assert [%{"name" => "Hall TV Default", "created_by" => ^creator}] =
              list(conn, organization, "channels")
@@ -127,25 +139,43 @@ defmodule CastmillWeb.ResourceController.CreatedByTest do
              list(conn, organization, "playlists")
   end
 
-  test "resources stay when their creator is deleted", %{
+  test "an uploaded media has its creator", %{
     conn: conn,
     user: user,
     organization: organization
   } do
+    path = Path.join(System.tmp_dir!(), "creator-#{System.unique_integer([:positive])}.jpg")
+    File.write!(path, <<0xFF, 0xD8, 0xFF, 0xE0>> <> :crypto.strong_rand_bytes(1024))
+    on_exit(fn -> File.rm(path) end)
+
+    # Processing the synthetic JPEG may fail after the media is created.
+    try do
+      post(conn, "/dashboard/organizations/#{organization.id}/medias", %{
+        "file" => %Plug.Upload{path: path, filename: "lobby.jpg"}
+      })
+    rescue
+      _ -> :ok
+    end
+
+    assert %{created_by_id: creator_id} =
+             Repo.get_by!(Castmill.Resources.Media, organization_id: organization.id)
+
+    assert creator_id == user.id
+  end
+
+  test "resources stay when their creator is deleted", %{conn: conn, organization: organization} do
     other = user_fixture(%{organization_id: organization.id})
 
     {:ok, playlist} =
-      Castmill.Resources.create_playlist(%{
-        name: "Orphan",
-        organization_id: organization.id,
+      Castmill.Resources.create_playlist(
+        %{name: "Orphan", organization_id: organization.id},
         created_by_id: other.id
-      })
+      )
 
     Repo.delete!(other)
 
     assert Repo.get!(Playlist, playlist.id).created_by_id == nil
     assert [%{"name" => "Orphan", "created_by" => nil}] = list(conn, organization, "playlists")
-    assert user.id
   end
 
   test "JSON outside the dashboard lists, e.g. for devices, has no creator", %{
@@ -153,11 +183,12 @@ defmodule CastmillWeb.ResourceController.CreatedByTest do
     organization: organization
   } do
     {:ok, playlist} =
-      Castmill.Resources.create_playlist(%{
-        name: "Player",
-        organization_id: organization.id,
+      Castmill.Resources.create_playlist(
+        %{name: "Player", organization_id: organization.id},
         created_by_id: user.id
-      })
+      )
+
+    assert playlist.created_by_id == user.id
 
     refute playlist |> Jason.encode!() |> Jason.decode!() |> Map.has_key?("created_by")
   end

@@ -75,9 +75,14 @@ with the shared column instead of a custom one:
 columns={[..., createdByColumn(t('common.createdBy')), ...]}
 ```
 
-The backend sets it once on create from the signed-in user
-(`Castmill.Resources.Creator`) and only includes it in the dashboard list
-endpoint, so device payloads are unchanged.
+The backend sets it once on create from the signed-in user, passed to the
+`create_*` functions as the `created_by_id:` option and never read from
+params (`Castmill.Resources.Creator`). Only the resource list endpoint
+(`ResourceController.index`, also used by `/api` tokens and MCP agents)
+includes it, so it is visible to anyone who can list the organization's
+resources; device and player payloads are unchanged. Resources an AI agent
+creates record the agent's own user. Devices registered from the admin
+LiveView have no creator.
 
 **Common Issue**: If your data type has `id?: number` (optional), you must create a type alias with a required ID:
 

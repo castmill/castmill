@@ -31,7 +31,7 @@ defmodule Castmill.Devices do
   @doc """
   Creates a device.
   """
-  def create_device(attrs \\ %{}) do
+  def create_device(attrs \\ %{}, opts \\ []) do
     organization_id = Map.get(attrs, "organization_id") || Map.get(attrs, :organization_id)
 
     insert = fn ->
@@ -41,7 +41,7 @@ defmodule Castmill.Devices do
            :ok <- check_device_quota(organization_id) do
         %Device{}
         |> Device.changeset(attrs)
-        |> Castmill.Resources.Creator.put(attrs)
+        |> Castmill.Resources.Creator.put(opts)
         |> Repo.insert()
       end
     end
@@ -329,7 +329,10 @@ defmodule Castmill.Devices do
       )
 
     with {:ok, _} <- Repo.delete(devices_registration),
-         {:ok, device} <- create_device(Map.merge(params, attrs)) do
+         {:ok, device} <-
+           create_device(Map.merge(params, attrs),
+             created_by_id: Map.get(opts, :created_by_id)
+           ) do
       add_channel_option = Map.get(opts, :add_default_channel, false)
 
       add_channel_result =

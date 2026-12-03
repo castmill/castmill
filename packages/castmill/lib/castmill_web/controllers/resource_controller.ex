@@ -618,11 +618,10 @@ defmodule CastmillWeb.ResourceController do
       }) do
     create_attrs =
       Map.merge(media, %{
-        "organization_id" => organization_id,
-        "created_by_id" => CastmillWeb.CurrentUser.id(conn)
+        "organization_id" => organization_id
       })
 
-    case Castmill.Resources.create_media(create_attrs) do
+    case Castmill.Resources.create_media(create_attrs, creator(conn)) do
       {:ok, %Media{} = media} ->
         conn
         |> put_status(:created)
@@ -655,11 +654,10 @@ defmodule CastmillWeb.ResourceController do
       playlist_params
       |> Map.delete("team_id")
       |> Map.merge(%{
-        "organization_id" => organization_id,
-        "created_by_id" => CastmillWeb.CurrentUser.id(conn)
+        "organization_id" => organization_id
       })
 
-    case Castmill.Resources.create_playlist(create_attrs) do
+    case Castmill.Resources.create_playlist(create_attrs, creator(conn)) do
       {:ok, %Playlist{} = playlist} ->
         # If team_id was provided, add the playlist to the team
         if team_id do
@@ -712,11 +710,11 @@ defmodule CastmillWeb.ResourceController do
       channel_params
       |> Map.delete("team_id")
       |> Map.merge(%{
-        "organization_id" => organization_id,
-        "created_by_id" => CastmillWeb.CurrentUser.id(conn)
+        "organization_id" => organization_id
       })
 
-    with {:ok, %Channel{} = channel} <- Castmill.Resources.create_channel(create_attrs) do
+    with {:ok, %Channel{} = channel} <-
+           Castmill.Resources.create_channel(create_attrs, creator(conn)) do
       # If team_id was provided, add the channel to the team
       if team_id do
         case Castmill.Teams.add_resource_to_team(team_id, "channels", channel.id, [
@@ -787,12 +785,11 @@ defmodule CastmillWeb.ResourceController do
       layout_params
       |> Map.delete("team_id")
       |> Map.merge(%{
-        "organization_id" => organization_id,
-        "created_by_id" => CastmillWeb.CurrentUser.id(conn)
+        "organization_id" => organization_id
       })
       |> layout_attrs_for_actor(conn)
 
-    case Castmill.Resources.create_layout(create_attrs) do
+    case Castmill.Resources.create_layout(create_attrs, creator(conn)) do
       {:ok, %Layout{} = layout} ->
         # If team_id was provided, add the layout to the team
         if team_id do
@@ -1230,4 +1227,7 @@ defmodule CastmillWeb.ResourceController do
         end
     end
   end
+
+  # The signed-in user, recorded as the creator of new resources.
+  defp creator(conn), do: [created_by_id: CastmillWeb.CurrentUser.id(conn)]
 end
