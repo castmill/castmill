@@ -332,7 +332,13 @@ and long-poll requests of 35 s on `/andromote/poll`.
 3. The service writes the launch script and starts the agent detached:
    `CLASSPATH=<apk> app_process /system/bin com.castmill.andromote.agent.Main --hardware-id … --state-dir …`.
    The script first moves itself out of the app's cgroup, so the agent survives
-   when the app is killed.
+   when the app is killed. On Android 11+ (app data isolation) `su` started
+   from the app inherits the app's mount namespace, where `/data/data` only
+   contains Andromote; the agent could then not read the player's prefs (it
+   fell back to the build-default server) or browse other apps' files. When
+   `nsenter` exists and its mount namespace differs from init's, the script
+   re-runs itself with `nsenter -t 1 -m` (guarded by a trial
+   `nsenter -t 1 -m true`, so devices without it keep the old behaviour).
 4. The agent holds the abstract socket `@castmill_andromote` (one instance) and
    writes `status.json` every 10 s. The service checks that file every 30 s and
    restarts a stale agent. An `AlarmManager` alarm restarts the service every
@@ -360,3 +366,7 @@ older trust stores lack.
   operation after a reboot with nobody at the device, a matching
   `hardware_id`, control of the whole system UI, file transfer in both
   directions, clipboard in both directions, and NAT.
+- Validated hardware: Intel `cht_cr_rvp` 5.1.1 (root via loopback adb) and
+  Rockchip RK3568 `AIoT3568` 11 userdebug (permissive SELinux, `/system/xbin/su`
+  usable by apps; zero-touch enrollment, H.264/JPEG, input, files, clipboard
+  and recovery after reboot).

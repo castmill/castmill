@@ -38,7 +38,9 @@ last version that supports API 19.
 ```
 
 The agent runs outside the app process. Killing or force-stopping the app does
-not stop it, because the launch script moves itself to the root cgroups. The
+not stop it, because the launch script moves itself to the root cgroups. On
+Android 11+ the script also joins init's mount namespace (`nsenter -t 1 -m`)
+so the agent sees all of `/data/data` despite app data isolation. The
 agent also restarts the app service if the app process is gone. The agent
 never force-stops itself or the app.
 

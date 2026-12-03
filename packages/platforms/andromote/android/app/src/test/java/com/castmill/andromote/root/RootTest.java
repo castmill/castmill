@@ -87,6 +87,11 @@ public class RootTest {
     p.baseUrl = "https://api.castmill.io";
     String launch = AgentLauncher.launchScript(p);
     assertTrue(launch.contains("echo $$ 2>/dev/null > \"$f\""));
+    // Joins init's mount namespace (Android 11 app data isolation) before starting the agent.
+    int ns = launch.indexOf("exec nsenter -t 1 -m /system/bin/sh \"$0\"");
+    assertTrue(ns > 0);
+    assertTrue(launch.contains("nsenter -t 1 -m true 2>/dev/null; then"));
+    assertTrue(ns < launch.indexOf("exec app_process"));
     assertTrue(launch.contains("export CLASSPATH='/data/app/com.castmill.andromote-1/base.apk'"));
     assertTrue(launch.contains("exec app_process /system/bin com.castmill.andromote.agent.Main --hardware-id 'abc'\\''d'"
         + " --state-dir '/data/data/com.castmill.andromote/files/agent' --app-uid 10169 --root-mode 'su'"

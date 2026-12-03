@@ -28,6 +28,16 @@ public final class AgentLauncher {
         .append(" /dev/stune/tasks /dev/cpuctl/tasks; do\n")
         .append("  [ -w \"$f\" ] && echo $$ 2>/dev/null > \"$f\"\n")
         .append("done\n");
+    // Android 11+ isolates app data per mount namespace: su started from the app inherits a view
+    // of /data/data that only contains Andromote. Re-run this script in init's namespace so the
+    // agent can read the player's prefs and browse the whole filesystem. Skipped when nsenter is
+    // missing (Android < 10) or not permitted.
+    sb.append("if [ -z \"$CM_ANDROMOTE_NS\" ] && command -v nsenter >/dev/null 2>&1")
+        .append(" && [ \"$(readlink /proc/1/ns/mnt)\" != \"$(readlink /proc/self/ns/mnt)\" ]")
+        .append(" && nsenter -t 1 -m true 2>/dev/null; then\n")
+        .append("  export CM_ANDROMOTE_NS=1\n")
+        .append("  exec nsenter -t 1 -m /system/bin/sh \"$0\"\n")
+        .append("fi\n");
     sb.append("cd /\n");
     sb.append("export CLASSPATH=").append(RootShell.quote(p.apkPath)).append('\n');
     sb.append("exec app_process /system/bin ").append(Constants.AGENT_MAIN);
