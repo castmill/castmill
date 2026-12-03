@@ -49,13 +49,13 @@ defmodule Castmill.Notifications.EmailTest do
   test "a removed screen is emailed to the admins, not to other members", %{org: org} do
     {:ok, _} = Events.notify_device_removal("Lobby screen", org.id, "device-1")
 
+    emails = sent_emails(2)
+
     for to <- ["admin@example.com", "admin2@example.com"] do
-      assert_email_sent(fn email ->
-        assert email.to == [{"", to}]
-        assert email.subject == "A screen was removed from Lobby Org"
-        assert email.text_body =~ "Lobby screen"
-        assert email.text_body =~ "https://app.acme.test/org/#{org.id}/devices"
-      end)
+      email = Map.fetch!(emails, to)
+      assert email.subject == "A screen was removed from Lobby Org"
+      assert email.text_body =~ "Lobby screen"
+      assert email.text_body =~ "https://app.acme.test/org/#{org.id}/devices"
     end
 
     refute_email_sent()
@@ -150,15 +150,15 @@ defmodule Castmill.Notifications.EmailTest do
 
     :ok = Email.process(%{"organization_id" => org.id, "type" => "device_registration"})
 
+    emails = sent_emails(2)
+
     for {to, included, excluded} <- [
           {"admin@example.com", "Admin 2 screen", "Admin 1 screen"},
           {"admin2@example.com", "Admin 1 screen", "Admin 2 screen"}
         ] do
-      assert_email_sent(fn email ->
-        assert email.to == [{"", to}]
-        assert email.text_body =~ included
-        refute email.text_body =~ excluded
-      end)
+      email = Map.fetch!(emails, to)
+      assert email.text_body =~ included
+      refute email.text_body =~ excluded
     end
 
     refute_email_sent()
@@ -302,10 +302,11 @@ defmodule Castmill.Notifications.EmailTest do
 
     :ok = Email.recover_pending()
 
-    assert_email_sent(fn email ->
-      assert email.to == [{"", "admin@example.com"}]
+    for {_to, email} <- sent_emails(2) do
       assert email.text_body =~ "Recovered screen"
-    end)
+    end
+
+    refute_email_sent()
   end
 
   test "dashboard-only notifications aren't emailed", %{org: org} do
@@ -326,13 +327,13 @@ defmodule Castmill.Notifications.EmailTest do
 
     :ok = Email.process(%{"organization_id" => org.id, "type" => "device_registration"})
 
+    emails = sent_emails(2)
+
     for to <- ["admin@example.com", "admin2@example.com"] do
-      assert_email_sent(fn email ->
-        assert email.to == [{"", to}]
-        assert email.subject == "3 screens were added to Lobby Org"
-        assert email.text_body =~ "Screen 1"
-        assert email.text_body =~ "Screen 3"
-      end)
+      email = Map.fetch!(emails, to)
+      assert email.subject == "3 screens were added to Lobby Org"
+      assert email.text_body =~ "Screen 1"
+      assert email.text_body =~ "Screen 3"
     end
 
     # The next job finds nothing left to send.
@@ -359,6 +360,14 @@ defmodule Castmill.Notifications.EmailTest do
 
     assert [%Notification{type: "device_removal"}] =
              Notifications.list_user_notifications(editor.id)
+  end
+
+  # The emails sent, by recipient: recipients are emailed in no set order.
+  defp sent_emails(count) do
+    for _ <- 1..count, into: %{} do
+      assert_receive {:email, %Swoosh.Email{to: [{_, to}]} = email}
+      {to, email}
+    end
   end
 
   defp user_id(org_id, email) do
