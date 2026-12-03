@@ -23,7 +23,7 @@ The player receives its credentials, reloads and starts playing. Use **Register 
 
 A pincode expires one hour after the player showed it. If registration fails with "This pincode has expired", restart the player to get a new pincode.
 
-When you register a device through the dashboard, Castmill also creates a channel named "*device name* Default". Its default playlist, with the same name, contains the Intro widget, so the new screen shows something right away. Replace or edit this channel when you are ready. Registering a device needs the Administrator, Manager or Device manager role.
+When you register a device through the dashboard, Castmill also creates a channel named "*device name* Default". Its default playlist, with the same name, contains the Intro widget, so the new screen shows something right away. To show other content, choose another playlist in the device's [**Now playing**](#now-playing) card; you don't need to open the channel. Registering a device needs the Administrator, Manager or Device manager role.
 
 :::tip
 To try Castmill without hardware, open the browser player in another window. It shows a pincode like any other player. See [Your first screen](../getting-started/first-screen.md).
@@ -47,7 +47,7 @@ Click a device to open its details. The header shows when the device was last se
 
 | Section | What you do there |
 | --- | --- |
-| **Overview** | Edit name, description and orientation; read device information |
+| **Overview** | See and change what the screen plays; edit name, description and orientation; read device information |
 | **Channels** | Choose the channels the device plays |
 | **Schedule** | Set when the screen is on |
 | **Automations** | See the automations the device runs and their next firings |
@@ -58,6 +58,16 @@ Click a device to open its details. The header shows when the device was last se
 | **Maintenance** | Send commands such as refresh or restart |
 
 ### Overview
+
+#### Now playing
+
+**Now playing** shows the playlist the screen plays now, and where it comes from: the channel's default playlist, or a scheduled entry.
+
+When the device has a single channel that no other device uses, as the channel created at registration, choose another playlist under **Default playlist** to change what the screen shows. The device gets the change right away. A scheduled entry that is playing keeps playing; the new default playlist plays when it ends. Changing it needs permission to update channels.
+
+If other screens use the channel too, changing it would change those screens as well, so the card links to the channel instead. A device with several channels lists what each one plays.
+
+#### Settings and info
 
 **Settings** contains the **Name**, the **Description** (both at least 5 characters) and the [orientation](#orientation). Click **Save** to store changes, or **Reset** to undo them.
 

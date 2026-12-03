@@ -5,6 +5,7 @@ import {
   BsDatabase,
   BsTrash3,
   BsXCircle,
+  BsWifiOff,
 } from 'solid-icons/bs';
 
 import {
@@ -22,16 +23,13 @@ import {
   mimeTypeIcon,
   revealTab,
   tabKeyTarget,
+  Notice,
 } from '@castmill/ui-common';
 
 import { Device } from '../interfaces/device.interface';
 
 import { DevicesService } from '../services/devices.service';
-import {
-  DeviceIconButton,
-  DeviceNotice,
-  DeviceTableTime,
-} from './device-section';
+import { DeviceIconButton, DeviceTableTime } from './device-section';
 import './device-cache.scss';
 
 type CacheType = 'data' | 'code' | 'media';
@@ -275,9 +273,9 @@ export const DeviceCache: Component<{
       <Show
         when={props.device.online}
         fallback={
-          <DeviceNotice tone="offline">
+          <Notice tone="warning" icon={BsWifiOff}>
             <p>{t('devices.cache.offlineWarning')}</p>
-          </DeviceNotice>
+          </Notice>
         }
       >
         <SectionCard

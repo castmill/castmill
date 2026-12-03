@@ -6,7 +6,7 @@ import {
   createSignal,
   onMount,
 } from 'solid-js';
-import { SectionCard } from '@castmill/ui-common';
+import { Notice, SectionCard } from '@castmill/ui-common';
 import { BsArrowClockwise, BsLightningCharge } from 'solid-icons/bs';
 import { Device } from '../interfaces/device.interface';
 import {
@@ -15,7 +15,7 @@ import {
   DeviceAutomationsPayload,
   DevicesService,
 } from '../services/devices.service';
-import { DeviceIconButton, DeviceNotice } from './device-section';
+import { DeviceIconButton } from './device-section';
 import './device-automations.scss';
 
 type Translate = (key: string, params?: Record<string, any>) => string;
@@ -170,9 +170,9 @@ export const DeviceAutomations: Component<{
         }
       >
         <Show when={error()}>
-          <DeviceNotice tone="error">
+          <Notice tone="error">
             <p>{t('automations.device.loadFailed')}</p>
-          </DeviceNotice>
+          </Notice>
         </Show>
 
         <Show

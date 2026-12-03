@@ -49,7 +49,10 @@ vi.mock('./device-os-update', () => ({
   DeviceOsUpdate: () => <p>OS update panel</p>,
 }));
 vi.mock('../services/devices.service', () => ({
-  DevicesService: { updateDevice: vi.fn() },
+  DevicesService: {
+    updateDevice: vi.fn(),
+    fetchChannelByDeviceId: vi.fn().mockResolvedValue({ data: [] }),
+  },
 }));
 
 afterEach(() => {

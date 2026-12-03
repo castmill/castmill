@@ -74,8 +74,23 @@ export interface JsonChannel {
   name: string;
   timezone: string;
 
-  default_playlist_id: number;
+  default_playlist_id: number | null;
   entries: JsonChannelEntry[];
+
+  // Sent with a device's channels (`fetchChannelByDeviceId`).
+  default_playlist_name?: string | null;
+  /** The playlist playing now: a scheduled one, else the default. */
+  current_playlist_id?: number | null;
+  current_playlist_name?: string | null;
+  /** Whether a schedule entry, not the default playlist, plays now. */
+  scheduled?: boolean;
+  /** How many devices use the channel. */
+  device_count?: number;
+}
+
+export interface JsonPlaylistSummary {
+  id: number;
+  name: string;
 }
 
 async function handleResponse<T = any>(
@@ -668,6 +683,37 @@ export const DevicesService = {
   /**
    * Get the current channel of a device
    */
+  async fetchPlaylists(
+    baseUrl: string,
+    organizationId: string,
+    opts: FetchDataOptions
+  ): Promise<{ data: JsonPlaylistSummary[]; count: number }> {
+    const queryString = fetchOptionsToQueryString(opts);
+    const response = await authFetch(
+      `${baseUrl}/dashboard/organizations/${organizationId}/playlists?${queryString}`,
+      { method: 'GET' }
+    );
+    return handleResponse(response, { parse: true });
+  },
+
+  /** Sets the playlist a channel plays when nothing is scheduled. */
+  async setChannelDefaultPlaylist(
+    baseUrl: string,
+    organizationId: string,
+    channelId: number,
+    playlistId: number
+  ) {
+    const response = await authFetch(
+      `${baseUrl}/dashboard/organizations/${organizationId}/channels/${channelId}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ update: { default_playlist_id: playlistId } }),
+      }
+    );
+    return handleResponse(response);
+  },
+
   async fetchChannelByDeviceId(baseUrl: string, deviceId: string) {
     const response = await authFetch(
       `${baseUrl}/dashboard/devices/${deviceId}/channels`,

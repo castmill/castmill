@@ -1637,6 +1637,23 @@
       "help": "이 화면이 있는 위치입니다. 스스로 위치를 알 수 없는 기기(예: Castmill OS)는 이 위치를 사용합니다.",
       "search": "위치",
       "clear": "위치 지우기"
+    },
+    "nowPlaying": {
+      "title": "지금 재생 중",
+      "description": "이 화면에 표시되는 콘텐츠입니다. 채널을 열지 않고 여기에서 변경하세요.",
+      "nothing": "재생할 콘텐츠 없음",
+      "none": "없음",
+      "default": "{{channel}}의 기본 재생목록",
+      "scheduled": "현재 예약됨 · 기본 재생목록: {{name}}",
+      "scheduledNote": "현재 예약된 재생목록이 재생 중입니다. 끝나면 새 기본 재생목록이 재생됩니다.",
+      "change": "기본 재생목록",
+      "choose": "재생목록 선택",
+      "changed": "\"{{name}}\" 재생 중",
+      "changeError": "재생목록을 변경할 수 없습니다: {{error}}",
+      "shared": "이 채널은 다른 화면에서도 재생됩니다({{count}}). 채널에서 변경하세요.",
+      "multiple": "이 화면은 {{count}}개 채널을 번갈아 재생합니다.",
+      "noChannels": "아직 할당된 채널이 없습니다. 채널 탭에서 추가하세요.",
+      "openChannel": "채널 열기"
     }
   },
   "validation": {

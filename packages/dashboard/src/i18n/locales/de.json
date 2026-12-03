@@ -1659,6 +1659,23 @@
       "help": "Wo sich dieser Bildschirm befindet. Geräte, die ihren Standort nicht selbst bestimmen können (wie Castmill OS), verwenden diesen Standort.",
       "search": "Standort",
       "clear": "Standort entfernen"
+    },
+    "nowPlaying": {
+      "title": "Läuft gerade",
+      "description": "Was dieser Bildschirm zeigt. Hier ändern, ohne den Kanal zu öffnen.",
+      "nothing": "Nichts abzuspielen",
+      "none": "keine",
+      "default": "Standard-Playlist von {{channel}}",
+      "scheduled": "Gerade geplant · Standard-Playlist: {{name}}",
+      "scheduledNote": "Gerade läuft eine geplante Playlist. Eine neue Standard-Playlist läuft, wenn sie endet.",
+      "change": "Standard-Playlist",
+      "choose": "Playlist auswählen",
+      "changed": "Jetzt läuft „{{name}}“",
+      "changeError": "Die Playlist konnte nicht geändert werden: {{error}}",
+      "shared": "Dieser Kanal läuft auch auf anderen Bildschirmen ({{count}}). Ändern Sie ihn im Kanal.",
+      "multiple": "Dieser Bildschirm spielt {{count}} Kanäle abwechselnd.",
+      "noChannels": "Noch kein Kanal zugewiesen. Fügen Sie einen im Tab „Kanäle“ hinzu.",
+      "openChannel": "Kanal öffnen"
     }
   },
   "validation": {

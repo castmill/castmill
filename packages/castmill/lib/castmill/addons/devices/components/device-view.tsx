@@ -30,6 +30,7 @@ import {
 } from '@castmill/ui-common';
 import { Device } from '../interfaces/device.interface';
 import { Channels } from './channels';
+import { DeviceNowPlaying } from './device-now-playing';
 import { Maintainance } from './maintainance';
 import { DeviceLogs } from './device-events';
 import { DeviceDetails, DeviceUpdate } from './device-details';
@@ -140,6 +141,13 @@ const DeviceView: Component<{
       icon: BsGrid1x2,
       content: () => (
         <div class="device-overview">
+          <DeviceNowPlaying
+            baseUrl={props.baseUrl}
+            organizationId={props.organization_id}
+            device={props.device}
+            store={props.store}
+            t={t}
+          />
           <DeviceHealth baseUrl={props.baseUrl} device={props.device} t={t} />
           <DeviceDetails
             device={props.device}

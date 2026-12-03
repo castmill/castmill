@@ -38,6 +38,11 @@ export interface EntityListCardProps {
   visual?: JSX.Element;
   /** Optional row for genuinely important operational information. */
   footer?: JSX.Element;
+  /**
+   * Highlights the card as the current one among others (e.g. the playlist
+   * a screen plays), without a checkbox. Sets `aria-current`.
+   */
+  active?: boolean;
   /** Selection checkbox; omitted when not selectable. */
   selection?: EntityListCardSelection;
   /** Overflow menu (or other trailing actions), pinned to the top end. */
@@ -80,12 +85,13 @@ export const EntityListCard: Component<EntityListCardProps> = (props) => {
     <div
       class={`${style.card} ${props.class ?? ''}`}
       classList={{
-        [style.selected]: !!props.selection?.checked,
+        [style.selected]: !!props.selection?.checked || !!props.active,
         [style.openable]: canOpen(),
         [style.disabled]: !!props.disabled,
         [style.busy]: !!props.busy,
       }}
       aria-busy={props.busy ? 'true' : undefined}
+      aria-current={props.active ? 'true' : undefined}
       aria-disabled={props.disabled ? 'true' : undefined}
       data-entity-card=""
     >

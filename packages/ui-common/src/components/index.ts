@@ -39,6 +39,7 @@ export * from './menu-button/menu-button';
 export * from './drawer/drawer';
 export * from './choices-field/choices-field';
 export * from './details-summary/details-summary';
+export * from './notice/notice';
 export * from './section-card/section-card';
 export * from './save-bar/save-bar';
 export * from './metrics/metrics';

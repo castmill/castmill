@@ -6,6 +6,7 @@ import { DevicesService } from '../services/devices.service';
 vi.mock('@castmill/ui-common', async (importOriginal) => ({
   SectionCard: (await importOriginal<typeof import('@castmill/ui-common')>())
     .SectionCard,
+  Notice: (await importOriginal<typeof import('@castmill/ui-common')>()).Notice,
   useToast: () => ({ error: vi.fn(), success: vi.fn() }),
 }));
 

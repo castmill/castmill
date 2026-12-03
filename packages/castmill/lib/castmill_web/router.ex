@@ -845,8 +845,11 @@ defmodule CastmillWeb.Router do
     put("/devices/:device_id/os-update", OsUpdateController, :set_device_override)
     delete("/devices/:device_id/cache", DeviceController, :delete_cache)
 
-    # Endpoint to get all channels of a device in the dashboard scope
-    get("/devices/:device_id/channels", DeviceController, :get_channels)
+    # Endpoint to get all channels of a device in the dashboard scope, with
+    # the playlists they play
+    get("/devices/:device_id/channels", DeviceController, :get_channels,
+      assigns: %{with_playback: true}
+    )
 
     # Endpoint to add a channel to a device in the dashboard scope
     post("/devices/:device_id/channels", DeviceController, :add_channel)

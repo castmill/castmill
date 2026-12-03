@@ -1954,7 +1954,7 @@ defmodule Castmill.Resources do
     channel_ids = Enum.map(channels, & &1.id)
     today = DateTime.to_date(now)
 
-    current_playlist_names =
+    current_playlists =
       from(entry in ChannelEntry,
         join: playlist in assoc(entry, :playlist),
         where:
@@ -1968,7 +1968,7 @@ defmodule Castmill.Resources do
       |> Repo.all()
       |> Enum.reduce(%{}, fn {entry, playlist_name}, names ->
         if channel_entry_active_at?(entry, now) do
-          Map.put(names, entry.channel_id, playlist_name)
+          Map.put(names, entry.channel_id, {entry.playlist_id, playlist_name})
         else
           names
         end
@@ -1977,12 +1977,17 @@ defmodule Castmill.Resources do
     Enum.map(channels, fn channel ->
       default_playlist_name = channel.playlist && channel.playlist.name
 
+      {current_id, current_name, scheduled} =
+        case Map.fetch(current_playlists, channel.id) do
+          {:ok, {id, name}} -> {id, name, true}
+          :error -> {channel.default_playlist_id, default_playlist_name, false}
+        end
+
       channel
       |> Map.put(:default_playlist_name, default_playlist_name)
-      |> Map.put(
-        :current_playlist_name,
-        Map.get(current_playlist_names, channel.id, default_playlist_name)
-      )
+      |> Map.put(:current_playlist_name, current_name)
+      |> Map.put(:current_playlist_id, current_id)
+      |> Map.put(:scheduled, scheduled)
     end)
   end
 

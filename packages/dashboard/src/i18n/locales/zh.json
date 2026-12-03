@@ -1637,6 +1637,23 @@
       "help": "此屏幕所在的位置。无法自行定位的设备（例如 Castmill OS）将使用此位置。",
       "search": "位置",
       "clear": "清除位置"
+    },
+    "nowPlaying": {
+      "title": "正在播放",
+      "description": "此屏幕显示的内容。无需打开频道即可在此更改。",
+      "nothing": "没有可播放的内容",
+      "none": "无",
+      "default": "{{channel}} 的默认播放列表",
+      "scheduled": "当前为计划内容 · 默认播放列表：{{name}}",
+      "scheduledNote": "当前正在播放计划的播放列表。结束后将播放新的默认播放列表。",
+      "change": "默认播放列表",
+      "choose": "选择播放列表",
+      "changed": "正在播放“{{name}}”",
+      "changeError": "无法更改播放列表：{{error}}",
+      "shared": "此频道也在其他屏幕上播放（{{count}}）。请在频道中更改。",
+      "multiple": "此屏幕轮流播放 {{count}} 个频道。",
+      "noChannels": "尚未分配频道。请在“频道”标签页中添加。",
+      "openChannel": "打开频道"
     }
   },
   "validation": {

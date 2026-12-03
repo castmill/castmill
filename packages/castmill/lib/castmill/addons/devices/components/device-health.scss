@@ -26,8 +26,8 @@
     }
   }
 
-  .device-notice + .device-health-body,
-  .device-notice + .device-health-empty {
+  [data-notice] + .device-health-body,
+  [data-notice] + .device-health-empty {
     margin-top: 0.75em;
   }
 }

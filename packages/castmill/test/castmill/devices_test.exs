@@ -350,6 +350,66 @@ defmodule Castmill.DevicesTest do
       assert timezone == channel.timezone
     end
 
+    test "list_channels_with_playback/2 adds what each channel plays and how many devices use it" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      device = device_fixture(%{organization_id: organization.id})
+      other_device = device_fixture(%{organization_id: organization.id})
+
+      morning = playlist_fixture(%{organization_id: organization.id, name: "Morning"})
+      lunch = playlist_fixture(%{organization_id: organization.id, name: "Lunch menu"})
+
+      own =
+        channel_fixture(%{
+          organization_id: organization.id,
+          timezone: "UTC",
+          default_playlist_id: morning.id
+        })
+
+      shared =
+        channel_fixture(%{
+          organization_id: organization.id,
+          timezone: "UTC",
+          default_playlist_id: morning.id
+        })
+
+      now = ~U[2025-01-15 12:00:00Z]
+
+      channel_entry_fixture(shared.id, %{
+        start: DateTime.add(now, -3600),
+        end: DateTime.add(now, 3600),
+        playlist_id: lunch.id
+      })
+
+      Devices.add_channel(device.id, own.id)
+      Devices.add_channel(device.id, shared.id)
+      Devices.add_channel(other_device.id, shared.id)
+
+      assert [own_result, shared_result] = Devices.list_channels_with_playback(device.id, now)
+
+      assert %{
+               id: own_id,
+               default_playlist_name: "Morning",
+               current_playlist_name: "Morning",
+               current_playlist_id: morning_id,
+               scheduled: false,
+               device_count: 1
+             } = own_result
+
+      assert own_id == own.id
+      assert morning_id == morning.id
+
+      assert %{
+               default_playlist_name: "Morning",
+               current_playlist_name: "Lunch menu",
+               current_playlist_id: lunch_id,
+               scheduled: true,
+               device_count: 2
+             } = shared_result
+
+      assert lunch_id == lunch.id
+    end
+
     test "remove_channel/2 removes channel from device" do
       network = network_fixture()
       organization = organization_fixture(%{network_id: network.id})
