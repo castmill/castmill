@@ -792,6 +792,24 @@ describe('Transition animations', () => {
     sweep.reset();
   });
 
+  it('promotes the fading layers during a crossfade and releases them', () => {
+    const { parent, src, dst } = layers();
+    const fade = new CrossFade({ duration: 1000 });
+    fade.init(src, dst);
+    // Over an opaque backdrop only the incoming layer fades.
+    expect(dst.el.style.willChange).to.equal('opacity');
+    expect(src.el.style.willChange).to.equal('');
+    fade.reset();
+    expect(dst.el.getAttribute('style')).to.equal('position: absolute;');
+
+    parent.style.backgroundImage = 'url(bg.png)';
+    fade.init(src, dst);
+    expect(src.el.style.willChange).to.equal('opacity');
+    expect(dst.el.style.willChange).to.equal('opacity');
+    fade.reset();
+    expect(src.el.getAttribute('style')).to.equal('position: absolute;');
+  });
+
   it('pushes the outgoing layer out to the left with side scroll', () => {
     const { parent, src, dst } = layers();
     const scroll = new SideScroll({ duration: 1000 });

@@ -43,6 +43,10 @@ re-rasterize the full photo when it becomes visible, causing a 50–170 ms hitch
 at each transition start. Carousel playback syncs once per animation frame
 (`startFrameLoop` in `src/utils/frame-loop.ts`), not on a 16 ms interval that
 drifts against vsync and makes tweens skip or repeat frames.
+Playlist crossfades set `will-change: opacity` on the fading layers in
+`CrossFade.init` (restored on `reset`): unpromoted full-screen opacity fades
+measured ~60% janky frames on an RK3568 Android WebView versus ~20% promoted.
+Transform transitions already use `force3D` and measured ~1–3%.
 If the next photo is not ready at its
 transition, hold the fully loaded current photo and extend the slot by the wait.
 Seeks must also wait for their selected visible photos before handoff.
