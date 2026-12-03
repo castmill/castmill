@@ -12,6 +12,7 @@ import {
 
 import {
   createdByColumn,
+  createdByMeta,
   Button,
   IconButton,
   Modal,
@@ -408,6 +409,7 @@ const LayoutsPage: Component<AddonComponentProps> = (props) => {
       item.aspect_ratio,
       t('layouts.zonesCount', { count: item.zones?.zones?.length || 0 }),
       item.updated_at && <Timestamp value={item.updated_at} mode="relative" />,
+      createdByMeta(item, t('common.createdBy')),
     ],
   });
 

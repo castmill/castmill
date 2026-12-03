@@ -11,6 +11,7 @@ import {
 
 import {
   createdByColumn,
+  createdByMeta,
   Button,
   IconButton,
   Column,
@@ -459,6 +460,7 @@ const ChannelsPage: Component = () => {
           {playlist}
         </EntityCardField>
       ),
+      meta: [createdByMeta(item, t('common.createdBy'))],
       footer: renderTags(item),
     };
   };

@@ -13,7 +13,8 @@ defmodule Castmill.Repo.Migrations.AddCreatedByToResources do
     * the foreign key is added `NOT VALID` and validated separately, which
       checks existing rows without blocking reads or writes;
     * the indexes, which keep clearing the creator of a deleted user from
-      scanning whole tables, are built concurrently.
+      scanning whole tables, are built concurrently (and an invalid one left
+      by a failed build is dropped concurrently before retrying).
   """
   use Ecto.Migration
 
@@ -41,21 +42,30 @@ defmodule Castmill.Repo.Migrations.AddCreatedByToResources do
       execute("RESET lock_timeout")
       execute("ALTER TABLE #{table} VALIDATE CONSTRAINT #{constraint}")
 
-      # A failed concurrent build leaves an invalid index behind; drop it so
-      # the rebuild isn't skipped.
-      index = "#{table}_created_by_id_index"
+      # A failed concurrent build leaves an invalid index behind, which
+      # create_if_not_exists would skip. Drop it concurrently (not in a DO
+      # block, where CONCURRENTLY isn't allowed) so reads and writes go on.
+      flush()
 
-      execute("""
-      DO $$ BEGIN
-        IF EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
-                   WHERE c.relname = '#{index}' AND NOT i.indisvalid) THEN
-          DROP INDEX #{index};
-        END IF;
-      END $$
-      """)
+      if invalid_index?("#{table}_created_by_id_index") do
+        execute("DROP INDEX CONCURRENTLY IF EXISTS #{table}_created_by_id_index")
+      end
 
       create_if_not_exists(index(table, [:created_by_id], concurrently: true))
     end
+  end
+
+  defp invalid_index?(name) do
+    %{rows: rows} =
+      repo().query!(
+        """
+        SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+        WHERE c.relname = $1 AND NOT i.indisvalid
+        """,
+        [name]
+      )
+
+    rows != []
   end
 
   def down do

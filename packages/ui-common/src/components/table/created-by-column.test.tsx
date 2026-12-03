@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render, screen } from '@solidjs/testing-library';
 import { Table } from './table';
-import { createdByColumn } from './created-by-column';
+import { createdByColumn, createdByMeta } from './created-by-column';
 
 describe('createdByColumn', () => {
   afterEach(() => cleanup());
@@ -25,5 +25,21 @@ describe('createdByColumn', () => {
     expect(screen.getByText('Created by')).toBeInTheDocument();
     expect(screen.getByText('Ada')).toHaveAttribute('data-created-by', 'u1');
     expect(screen.getAllByText('—')).toHaveLength(2);
+  });
+
+  it('shows the creator in cards, and nothing when unknown', () => {
+    expect(createdByMeta({ created_by: null }, 'Created by')).toBeUndefined();
+    expect(createdByMeta({}, 'Created by')).toBeUndefined();
+
+    render(() => (
+      <div>
+        {createdByMeta({ created_by: { id: 'u1', name: 'Ada' } }, 'Created by')}
+      </div>
+    ));
+
+    const creator = screen.getByTitle('Created by: Ada');
+    expect(creator).toHaveAttribute('data-created-by', 'u1');
+    expect(creator).toHaveTextContent('Ada');
+    expect(screen.getByRole('img', { name: 'Created by' })).toBeInTheDocument();
   });
 });

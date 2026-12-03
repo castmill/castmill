@@ -16,6 +16,7 @@ import {
 
 import {
   createdByColumn,
+  createdByMeta,
   Button,
   IconButton,
   Modal,
@@ -786,6 +787,7 @@ const PlaylistsPage: Component<AddonComponentProps> = (props) => {
         item.updated_at && (
           <Timestamp value={item.updated_at} mode="relative" />
         ),
+        createdByMeta(item, t('common.createdBy')),
       ],
       footer: renderTags(item),
     };

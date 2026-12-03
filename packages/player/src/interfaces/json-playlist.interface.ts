@@ -18,4 +18,6 @@ export interface JsonPlaylist {
   locale?: string;
   inserted_at?: string;
   updated_at?: string;
+  /** Only in dashboard resource lists: the user who created the playlist. */
+  created_by?: { id: string; name: string | null } | null;
 }

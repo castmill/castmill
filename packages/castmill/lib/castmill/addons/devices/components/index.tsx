@@ -11,6 +11,7 @@ import {
 
 import {
   createdByColumn,
+  createdByMeta,
   Button,
   IconButton,
   ConfirmDialog,
@@ -620,6 +621,7 @@ const DevicesPage: Component<AddonComponentProps> = (props) => {
           locale={props.store.i18n?.locale()}
         />
       ),
+      createdByMeta(item, t('common.createdBy')),
     ],
     footer: renderTags(item),
   });

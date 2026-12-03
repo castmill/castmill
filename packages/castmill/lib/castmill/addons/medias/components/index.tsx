@@ -13,6 +13,7 @@ import {
 
 import {
   createdByColumn,
+  createdByMeta,
   Button,
   IconButton,
   ConfirmDialog,
@@ -810,6 +811,7 @@ const MediasPage: Component<AddonComponentProps> = (props) => {
         item.updated_at && (
           <Timestamp value={item.updated_at} mode="relative" />
         ),
+        createdByMeta(item, t('common.createdBy')),
       ],
       footer: (
         <>
