@@ -164,7 +164,11 @@ defmodule Castmill.Notifications.EmailTest do
     refute_email_sent()
   end
 
-  test "recipients with no authorized items get no digest", %{org: org, admin: admin, admin2: admin2} do
+  test "recipients with no authorized items get no digest", %{
+    org: org,
+    admin: admin,
+    admin2: admin2
+  } do
     Repo.insert!(%Notification{
       organization_id: org.id,
       type: "device_registration",
@@ -254,6 +258,7 @@ defmodule Castmill.Notifications.EmailTest do
     end)
 
     Application.put_env(:castmill, Castmill.Mailer, adapter: ErrorMailerAdapter)
+
     inserted_at =
       DateTime.utc_now()
       |> DateTime.add(-30, :minute)
