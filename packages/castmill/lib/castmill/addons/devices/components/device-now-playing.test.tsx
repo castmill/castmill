@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DeviceNowPlaying } from './device-now-playing';
 import { Device } from '../interfaces/device.interface';
 import { DevicesService } from '../services/devices.service';
@@ -83,6 +83,10 @@ describe('Device now playing', () => {
     vi.clearAllMocks();
   });
 
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('shows the default playlist of its own channel and changes it', async () => {
     vi.mocked(DevicesService.fetchChannelByDeviceId)
       .mockResolvedValueOnce({ data: [channel()] } as any)
@@ -155,18 +159,24 @@ describe('Device now playing', () => {
 
   it('refreshes playback periodically and clears the poll on unmount', async () => {
     let refresh: (() => void) | undefined;
-    const setInterval = vi
-      .spyOn(window, 'setInterval')
-      .mockImplementation((handler, delay) => {
-        expect(delay).toBe(60_000);
-        refresh = () => {
-          if (typeof handler === 'function') handler();
-        };
-        return 123;
-      });
+    const realSetInterval = window.setInterval.bind(window);
+    const realClearInterval = window.clearInterval.bind(window);
+    // Only the 60-second poll is captured; waitFor's own timers keep working.
+    const setInterval = vi.spyOn(window, 'setInterval').mockImplementation(((
+      handler: TimerHandler,
+      delay?: number
+    ) => {
+      if (delay !== 60_000) return realSetInterval(handler, delay);
+      refresh = () => {
+        if (typeof handler === 'function') handler();
+      };
+      return 123;
+    }) as typeof window.setInterval);
     const clearInterval = vi
       .spyOn(window, 'clearInterval')
-      .mockImplementation(() => {});
+      .mockImplementation((id?: number) => {
+        if (id !== 123) realClearInterval(id);
+      });
     vi.mocked(DevicesService.fetchChannelByDeviceId)
       .mockResolvedValueOnce({ data: [channel()] } as any)
       .mockResolvedValueOnce({
@@ -194,8 +204,6 @@ describe('Device now playing', () => {
     unmount();
     expect(setInterval).toHaveBeenCalledWith(expect.any(Function), 60_000);
     expect(clearInterval).toHaveBeenCalledWith(123);
-    setInterval.mockRestore();
-    clearInterval.mockRestore();
   });
 
   it('only links to a channel that other screens share', async () => {
