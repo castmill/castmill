@@ -214,6 +214,47 @@ defmodule Castmill.Networks do
   end
 
   @doc """
+  The network's other domains besides `network.domain`, e.g. customers' own
+  custom domains, oldest first. They come from the
+  `:additional_domains_for_network` hook, a `{module, function}` called with
+  the network id that returns hostnames:
+
+      config :castmill, :additional_domains_for_network, {MyApp.Domains, :for_network}
+  """
+  @spec additional_domains(String.t() | nil) :: [String.t()]
+  def additional_domains(nil), do: []
+
+  def additional_domains(network_id) do
+    case Application.get_env(:castmill, :additional_domains_for_network) do
+      {mod, fun} -> safe_domains(fn -> apply(mod, fun, [network_id]) end)
+      {mod, fun, args} -> safe_domains(fn -> apply(mod, fun, [network_id | args]) end)
+      _ -> []
+    end
+  end
+
+  defp safe_domains(fun) do
+    case fun.() do
+      domains when is_list(domains) -> Enum.filter(domains, &is_binary/1)
+      _ -> []
+    end
+  rescue
+    e ->
+      Logger.warning("[Networks] additional_domains_for_network failed: #{inspect(e)}")
+      []
+  end
+
+  @doc """
+  The domain people know the network's dashboard by: its first additional
+  (custom) domain when it has one, else `network.domain`. Links in emails use
+  it. Passkey setup links keep `dashboard_url/1`, the primary domain that
+  passkeys belong to.
+  """
+  @spec public_domain(Network.t()) :: String.t() | nil
+  def public_domain(%Network{} = network) do
+    List.first(additional_domains(network.id)) || network.domain
+  end
+
+  @doc """
   The URL of the network's dashboard, e.g. `https://net-a7f3b2c1.example.com`
   (`http` for local `localhost` domains).
   """
