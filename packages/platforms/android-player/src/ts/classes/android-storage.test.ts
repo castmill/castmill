@@ -3,6 +3,7 @@ import { AndroidStorage } from './android-storage';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Device } from '@capacitor/device';
 import { Capacitor } from '@capacitor/core';
+import { Preferences } from '@capacitor/preferences';
 
 vi.mock('@capacitor/filesystem', () => ({
   Filesystem: {
@@ -14,9 +15,18 @@ vi.mock('@capacitor/filesystem', () => ({
     downloadFile: vi.fn(),
     rename: vi.fn(),
     getUri: vi.fn(),
+    rmdir: vi.fn(),
   },
   Directory: {
+    Data: 'DATA',
     Documents: 'DOCUMENTS',
+  },
+}));
+
+vi.mock('@capacitor/preferences', () => ({
+  Preferences: {
+    get: vi.fn(),
+    set: vi.fn(),
   },
 }));
 
@@ -37,6 +47,7 @@ describe('AndroidStorage', () => {
   let storage: AndroidStorage;
 
   beforeEach(async () => {
+    vi.mocked(Preferences.get).mockResolvedValue({ value: 'true' });
     storage = new AndroidStorage(testDir);
     await storage.init();
   });
@@ -118,9 +129,17 @@ describe('AndroidStorage', () => {
       uri: 'file://test/file1.txt',
     });
 
-    const filePath = await storage.retrieveFile(url);
-    expect(filePath).toContain(testDir);
-    expect(filePath).toContain(fileName);
+    vi.mocked(Filesystem.getUri).mockResolvedValueOnce({
+      uri: `file:///data/files/${testDir}/${fileName}`,
+    });
+    vi.mocked(Capacitor.convertFileSrc).mockReturnValue('local-url');
+
+    const localUrl = await storage.retrieveFile(url);
+    expect(localUrl).toBe('local-url');
+    expect(Filesystem.getUri).toHaveBeenCalledWith({
+      path: `${testDir}/${fileName}`,
+      directory: Directory.Data,
+    });
   });
 
   it('should return undefined if file does not exist', async () => {
@@ -146,7 +165,7 @@ describe('AndroidStorage', () => {
     await storage.deleteFile(url);
     expect(Filesystem.deleteFile).toHaveBeenCalledWith({
       path: `${testDir}/${fileName}`,
-      directory: Directory.Documents,
+      directory: Directory.Data,
     });
   });
 
@@ -187,11 +206,11 @@ describe('AndroidStorage', () => {
     expect(Filesystem.deleteFile).toHaveBeenCalledTimes(2);
     expect(Filesystem.deleteFile).toHaveBeenCalledWith({
       path: `${testDir}/file1.txt`,
-      directory: Directory.Documents,
+      directory: Directory.Data,
     });
     expect(Filesystem.deleteFile).toHaveBeenCalledWith({
       path: `${testDir}/file2.txt`,
-      directory: Directory.Documents,
+      directory: Directory.Data,
     });
   });
 
@@ -205,12 +224,12 @@ describe('AndroidStorage', () => {
     await storage.rename(oldPath, newPath);
     expect(Filesystem.deleteFile).toHaveBeenCalledWith({
       path: newPath,
-      directory: Directory.Documents,
+      directory: Directory.Data,
     });
     expect(Filesystem.rename).toHaveBeenCalledWith({
       from: oldPath,
       to: newPath,
-      directory: Directory.Documents,
+      directory: Directory.Data,
     });
   });
 
@@ -242,13 +261,13 @@ describe('AndroidStorage', () => {
     expect(Filesystem.downloadFile).toHaveBeenCalledWith({
       path: tempPath,
       url,
-      directory: Directory.Documents,
+      directory: Directory.Data,
       recursive: true,
     });
     expect(Filesystem.rename).toHaveBeenCalledWith({
       from: tempPath,
       to: `${testDir}/hashed-file.png`,
-      directory: Directory.Documents,
+      directory: Directory.Data,
     });
   });
 
@@ -262,11 +281,16 @@ describe('AndroidStorage', () => {
       new Error('Download error')
     );
 
+    vi.mocked(Filesystem.deleteFile).mockRejectedValueOnce(
+      new Error('File does not exist')
+    );
+
     const result = await storage.storeFile(url);
     expect(result.result.code).toBe('FAILURE');
+    expect(result.result.errMsg).toBe('Download error');
     expect(Filesystem.deleteFile).toHaveBeenCalledWith({
       path: tempPath,
-      directory: Directory.Documents,
+      directory: Directory.Data,
     });
   });
 
@@ -283,5 +307,139 @@ describe('AndroidStorage', () => {
       const fileName = await storage.getFileName(url);
       expect(fileName).toMatch(/^[a-f0-9]+\.png$/);
     });
+
+    it('keeps the extension of the last path segment only', async () => {
+      // oxlint-disable-next-line @typescript-eslint/no-explicit-any
+      const s = storage as any;
+      expect(s.getFileName('http://host/v1.2/file')).toMatch(/^[a-f0-9]+$/);
+      expect(s.getFileName('http://host/a/movie.final.mp4')).toMatch(
+        /^[a-f0-9]+\.mp4$/
+      );
+      expect(s.getFileName('http://host/a/.hidden')).toMatch(/^[a-f0-9]+$/);
+      expect(s.getFileName('http://host/a/file.not-an-ext')).toMatch(
+        /^[a-f0-9]+$/
+      );
+    });
+  });
+
+  describe('init', () => {
+    it('creates the cache directory in private storage', async () => {
+      vi.mocked(Filesystem.stat).mockRejectedValueOnce(new Error('missing'));
+
+      await storage.init();
+
+      expect(Filesystem.mkdir).toHaveBeenCalledWith({
+        path: testDir,
+        directory: Directory.Data,
+        recursive: true,
+      });
+    });
+
+    it('removes the public cache of older players once', async () => {
+      vi.mocked(Preferences.get).mockResolvedValueOnce({ value: null });
+
+      await storage.init();
+
+      expect(Preferences.set).toHaveBeenCalledWith({
+        key: 'castmill-legacy-cache-removed',
+        value: 'true',
+      });
+      expect(Filesystem.rmdir).toHaveBeenCalledWith({
+        path: testDir,
+        directory: Directory.Documents,
+        recursive: true,
+      });
+    });
+
+    it('does not remove the public cache again', async () => {
+      await storage.init();
+
+      expect(Filesystem.rmdir).not.toHaveBeenCalled();
+    });
+
+    it('ignores a missing public cache', async () => {
+      vi.mocked(Preferences.get).mockResolvedValueOnce({ value: null });
+      vi.mocked(Filesystem.rmdir).mockRejectedValueOnce(
+        new Error('Directory does not exist')
+      );
+
+      await expect(storage.init()).resolves.toBeUndefined();
+    });
+  });
+
+  describe('deleteFile with local URLs', () => {
+    it('deletes the file of a local URL from the cache', async () => {
+      await storage.deleteFile(
+        `https://localhost/_capacitor_file_/data/user/0/app/files/${testDir}/abc123.png`
+      );
+
+      expect(Filesystem.deleteFile).toHaveBeenCalledWith({
+        path: `${testDir}/abc123.png`,
+        directory: Directory.Data,
+      });
+    });
+
+    it('decodes escaped local URLs', async () => {
+      await storage.deleteFile(
+        `https://localhost/_capacitor_file_/data/files/${testDir}/a%20b.png`
+      );
+
+      expect(Filesystem.deleteFile).toHaveBeenCalledWith({
+        path: `${testDir}/a b.png`,
+        directory: Directory.Data,
+      });
+    });
+
+    it('ignores local URLs outside the cache directory', async () => {
+      await storage.deleteFile(
+        'https://localhost/_capacitor_file_/storage/emulated/0/Documents/other/x.png'
+      );
+      await storage.deleteFile(
+        `https://localhost/_capacitor_file_/data/files/${testDir}/nested/x.png`
+      );
+
+      expect(Filesystem.deleteFile).not.toHaveBeenCalled();
+    });
+
+    it('ignores files that are already gone', async () => {
+      vi.mocked(Filesystem.deleteFile).mockRejectedValueOnce(
+        new Error('File does not exist')
+      );
+
+      await expect(
+        storage.deleteFile(
+          `https://localhost/_capacitor_file_/data/files/${testDir}/x.png`
+        )
+      ).resolves.toBeUndefined();
+    });
+  });
+
+  it('lists the cached files by local URL, without partial downloads', async () => {
+    vi.mocked(Filesystem.readdir).mockResolvedValueOnce({
+      files: [
+        { name: 'a.png', size: 5, type: 'file', mtime: 0, uri: '' },
+        { name: 'b.png-1.tmp', size: 1, type: 'file', mtime: 0, uri: '' },
+      ],
+    });
+    vi.mocked(Filesystem.getUri).mockResolvedValueOnce({ uri: 'file:///a' });
+    vi.mocked(Capacitor.convertFileSrc).mockReturnValue('local-a');
+
+    expect(await storage.listFiles()).toEqual([{ url: 'local-a', size: 5 }]);
+  });
+
+  it('rethrows storage errors when listing, measuring or clearing', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.mocked(Filesystem.readdir).mockRejectedValue(new Error('io'));
+
+    await expect(storage.listFiles()).rejects.toThrow('io');
+    await expect(storage.info()).rejects.toThrow('io');
+    await expect(storage.deleteAllFiles()).rejects.toThrow('io');
+  });
+
+  it('uses a fixed size without free disk space information', async () => {
+    vi.mocked(Filesystem.readdir).mockResolvedValueOnce({ files: [] });
+    vi.mocked(Device.getInfo).mockResolvedValueOnce({} as never);
+
+    expect(await storage.info()).toEqual({ used: 0, total: 10e9 });
   });
 });

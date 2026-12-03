@@ -1,5 +1,4 @@
 import { Device } from '@capacitor/device';
-import { Toast } from '@capacitor/toast';
 import { App } from '@capacitor/app';
 import { Preferences } from '@capacitor/preferences';
 import {
@@ -9,11 +8,77 @@ import {
   TelemetryData,
   HardwareCapabilities,
   getBrowserLocation,
+  detectWebglGpu,
+  pickHardwareInfo,
 } from '@castmill/device';
 import { Castmill } from '../../plugins/castmill';
-import { delay } from '../utils';
+
+export interface AndroidMachineOptions {
+  /**
+   * The app can run privileged commands (root or a local adb shell). Reboot,
+   * shutdown and updates are only offered then.
+   */
+  privileged?: boolean;
+  /** Update manifest URL; app updates are only offered when it is set. */
+  updateUrl?: string;
+}
+
+/** The GL renderer (GPU) name, when the WebView exposes it. */
+export function getWebglRenderer(doc: Document = document): string | undefined {
+  try {
+    const canvas = doc.createElement('canvas');
+    const gl = (canvas.getContext('webgl') ||
+      canvas.getContext('experimental-webgl')) as WebGLRenderingContext | null;
+    if (!gl) return undefined;
+    const debug = gl.getExtension('WEBGL_debug_renderer_info');
+    const renderer = gl.getParameter(
+      debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER
+    );
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return typeof renderer === 'string' && renderer !== ''
+      ? renderer
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export class AndroidMachine implements Machine {
+  /**
+   * Creates the machine with the maintenance actions this device supports.
+   * The Device reports a capability for every method that is present.
+   */
+  static async create(
+    updateUrl: string | undefined = import.meta.env.VITE_ANDROID_UPDATE_URL
+  ): Promise<AndroidMachine> {
+    let privileged = false;
+    try {
+      ({ privileged } = await Castmill.getPrivileges());
+    } catch (error) {
+      console.error(`Unable to check device privileges: ${error}`);
+    }
+    return new AndroidMachine({ privileged, updateUrl });
+  }
+
+  reboot?: () => Promise<void>;
+  shutdown?: () => Promise<void>;
+  update?: () => Promise<void>;
+
+  constructor(options: AndroidMachineOptions = {}) {
+    if (options.privileged) {
+      this.reboot = () => Castmill.reboot();
+      this.shutdown = () => Castmill.shutdown();
+      const manifestUrl = options.updateUrl;
+      if (manifestUrl) {
+        // Resolves without restarting when the app is up to date; after an
+        // install Android kills the app and starts the new version.
+        this.update = async () => {
+          await Castmill.installUpdate({ manifestUrl });
+        };
+      }
+    }
+  }
+
   async setSetting(key: SettingKey, value: string): Promise<void> {
     await Preferences.set({
       key,
@@ -67,13 +132,23 @@ export class AndroidMachine implements Machine {
       appInfo = await App.getInfo();
     } catch (error) {
       console.error(
-        `Error getting app info. This is expoected when running in a browser: ${error}`
+        `Error getting app info. This is expected when running in a browser: ${error}`
       );
       // App plugin not available
       // This is the case when running in a browser
       appInfo = { version: 'N/A' };
     }
     const deviceInfo = await Device.getInfo();
+
+    let hardware: Partial<DeviceInfo> = {};
+    try {
+      hardware = pickHardwareInfo(await Castmill.getHardwareInfo());
+    } catch (error) {
+      console.error(`Error getting hardware info: ${error}`);
+    }
+
+    const gpu = getWebglRenderer();
+    const onGpu = detectWebglGpu();
 
     return {
       appType: deviceInfo.platform,
@@ -82,8 +157,11 @@ export class AndroidMachine implements Machine {
       hardware: deviceInfo.model,
       environmentVersion: deviceInfo.osVersion,
       chromiumVersion: deviceInfo.webViewVersion,
-      // v8Version: '1',
-      // nodeVersion: '1',
+      ...hardware,
+      ...(gpu ? { gpu } : {}),
+      ...(onGpu === undefined
+        ? {}
+        : { graphicsAcceleration: onGpu ? 'hardware' : 'software' }),
       userAgent: navigator.userAgent,
     };
   }
@@ -91,98 +169,36 @@ export class AndroidMachine implements Machine {
   /**
    * Restart the device application.
    */
-  async restart(): Promise<void> {
-    Toast.show({
-      text: 'About to restart',
-    });
-
-    await delay(3000);
-
+  restart(): Promise<void> {
     return Castmill.restart();
   }
 
   /**
    * Quit the device application.
    */
-  async quit(): Promise<void> {
-    Toast.show({
-      text: 'About to quit',
-    });
-
-    await delay(3000);
-
+  quit(): Promise<void> {
     return Castmill.quit();
   }
 
-  /**
-   * Reboot the device. This should perform a clean hardware reboot of the device.
-   *
-   */
-  async reboot(): Promise<void> {
-    Toast.show({
-      text: 'About to reboot',
-    });
-
-    await delay(3000);
-
-    return Castmill.reboot();
+  /** Clears the WebView's HTTP cache. */
+  clearCache(): Promise<void> {
+    return Castmill.clearCache();
   }
 
   /**
-   * Shutdown the device. This should perform a clean hardware shutdown of the device.
-   * i.e. after this method is called the device should be completely powered off.
-   */
-  async shutdown(): Promise<void> {
-    //TODO: Implement
-    console.log('Shutdown');
-  }
-
-  /**
-   * Updates the device's application.
-   */
-  async update(): Promise<void> {
-    //TODO: Implement
-    console.log('Update');
-  }
-
-  /**
-   * Returns telemetry data from the Android device.
-   * Uses Capacitor Device plugin for disk, memory, and battery info.
+   * Telemetry from the native plugin (memory, storage, CPU, temperatures,
+   * network, uptime) plus the battery. Without the plugin (a browser), the
+   * Capacitor device readings are used.
    */
   async getTelemetry(): Promise<TelemetryData> {
-    const telemetry: TelemetryData = {};
-
+    let telemetry: TelemetryData;
     try {
-      const info = await Device.getInfo();
-
-      // Storage info
-      if (info.realDiskTotal !== undefined && info.realDiskFree !== undefined) {
-        const totalBytes = info.realDiskTotal;
-        const freeBytes = info.realDiskFree;
-        telemetry.storage = {
-          totalBytes,
-          usedBytes: totalBytes - freeBytes,
-        };
-      } else if (info.diskTotal !== undefined && info.diskFree !== undefined) {
-        telemetry.storage = {
-          totalBytes: info.diskTotal,
-          usedBytes: info.diskTotal - info.diskFree,
-        };
-      }
-
-      // Memory info
-      if (info.memUsed !== undefined) {
-        // Capacitor only provides memUsed on Android, total memory isn't directly available
-        telemetry.memory = {
-          totalBytes: 0, // Not available via Capacitor
-          usedBytes: info.memUsed,
-        };
-      }
+      telemetry = await Castmill.getTelemetry();
     } catch (error) {
-      console.error('Error getting device info for telemetry:', error);
+      console.error('Error getting native telemetry:', error);
+      telemetry = await this.getFallbackTelemetry();
     }
 
-    // Battery info
     try {
       const batteryInfo = await Device.getBatteryInfo();
       if (batteryInfo.batteryLevel !== undefined) {
@@ -195,19 +211,39 @@ export class AndroidMachine implements Machine {
       console.error('Error getting battery info:', error);
     }
 
-    // Network info via Navigator API (Network Information API)
+    return telemetry;
+  }
+
+  private async getFallbackTelemetry(): Promise<TelemetryData> {
+    const telemetry: TelemetryData = {};
+
     try {
-      const nav = navigator as Navigator & {
-        connection?: { type?: string; effectiveType?: string };
-      };
-      const connection = nav.connection;
-      if (connection) {
-        telemetry.network = {
-          type: connection.type || connection.effectiveType || undefined,
+      const info = await Device.getInfo();
+
+      if (info.realDiskTotal !== undefined && info.realDiskFree !== undefined) {
+        telemetry.storage = {
+          totalBytes: info.realDiskTotal,
+          usedBytes: info.realDiskTotal - info.realDiskFree,
+        };
+      } else if (info.diskTotal !== undefined && info.diskFree !== undefined) {
+        telemetry.storage = {
+          totalBytes: info.diskTotal,
+          usedBytes: info.diskTotal - info.diskFree,
         };
       }
     } catch (error) {
-      console.error('Error getting network info:', error);
+      console.error('Error getting device info for telemetry:', error);
+    }
+
+    // Network Information API
+    const nav = navigator as Navigator & {
+      connection?: { type?: string; effectiveType?: string };
+    };
+    const connection = nav.connection;
+    if (connection) {
+      telemetry.network = {
+        type: connection.type || connection.effectiveType || undefined,
+      };
     }
 
     return telemetry;

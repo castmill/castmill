@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Device } from '@capacitor/device';
+import { Preferences } from '@capacitor/preferences';
 
 import {
   StorageIntegration,
@@ -12,7 +13,13 @@ import {
 import { simpleHash } from '../utils';
 
 const FALLBACK_MAX_DISK_SPACE = 10e9; // 10 GB
-const DIR = Directory.Documents;
+// App-private storage: needs no permissions and is removed with the app.
+const DIR = Directory.Data;
+// Older players cached in the public Documents directory.
+const LEGACY_DIR = Directory.Documents;
+const LEGACY_CLEANUP_KEY = 'castmill-legacy-cache-removed';
+// Capacitor serves local files under this path (see Capacitor.convertFileSrc).
+const LOCAL_FILE_PATH = '/_capacitor_file_/';
 
 function join(...parts: string[]): string {
   return parts.join('/');
@@ -26,6 +33,7 @@ export class AndroidStorage implements StorageIntegration {
   }
 
   async init(): Promise<void> {
+    await this.removeLegacyCache();
     try {
       await Filesystem.stat({
         path: this.storagePath,
@@ -36,7 +44,28 @@ export class AndroidStorage implements StorageIntegration {
       return Filesystem.mkdir({
         path: this.storagePath,
         directory: DIR,
+        recursive: true,
       });
+    }
+  }
+
+  /**
+   * Removes the cache of older players from the public Documents directory,
+   * once. The content cache drops entries whose files are missing and
+   * downloads them again into the private directory.
+   */
+  private async removeLegacyCache(): Promise<void> {
+    try {
+      const { value } = await Preferences.get({ key: LEGACY_CLEANUP_KEY });
+      if (value) return;
+      await Preferences.set({ key: LEGACY_CLEANUP_KEY, value: 'true' });
+      await Filesystem.rmdir({
+        path: this.storagePath,
+        directory: LEGACY_DIR,
+        recursive: true,
+      });
+    } catch {
+      // Nothing to remove, or no access to it.
     }
   }
 
@@ -127,10 +156,7 @@ export class AndroidStorage implements StorageIntegration {
         console.error('Failed to store file:', error);
 
         // Delete the temporary file if it exists
-        await Filesystem.deleteFile({
-          path: tempPath,
-          directory: DIR,
-        });
+        await this.deleteFileIfExists(tempPath).catch(() => undefined);
 
         throw error;
       }
@@ -162,15 +188,20 @@ export class AndroidStorage implements StorageIntegration {
     try {
       const filePath = join(this.storagePath, this.getFileName(url));
       await Filesystem.stat({ path: filePath, directory: DIR }); // Check if file exists
-      return filePath;
+      return await this.getLocalUrl(filePath);
     } catch {
       return undefined; // File does not exist
     }
   }
 
+  /**
+   * Deletes the file of a remote URL or of a local URL of this storage (the
+   * cache deletes evicted and replaced items by their local URL).
+   */
   async deleteFile(url: string): Promise<void> {
-    const filePath = join(this.storagePath, this.getFileName(url));
-    await this.deleteFileIfExists(filePath);
+    const filename = this.getStoredFileName(url);
+    if (!filename) return;
+    await this.deleteFileIfExists(join(this.storagePath, filename));
   }
 
   async deleteFileIfExists(filePath: string): Promise<void> {
@@ -219,13 +250,34 @@ export class AndroidStorage implements StorageIntegration {
    */
   private getFileName(url: string): string {
     const pathName = new URL(url).pathname;
-    // Get the extension of the file using regex. up to 4 characters after the last dot
-    const [, extension] = pathName.split('.');
+    // Keep a short alphanumeric extension of the last path segment, if any.
+    const lastSegment = pathName.slice(pathName.lastIndexOf('/') + 1);
+    const dot = lastSegment.lastIndexOf('.');
+    const extension = dot > 0 ? lastSegment.slice(dot + 1) : '';
 
     const hash = simpleHash(pathName);
 
-    // if extension is present, append it to the hash otherwise, just return the hash
-    return extension ? `${hash}.${extension}` : hash;
+    return /^[a-z0-9]{1,5}$/i.test(extension) ? `${hash}.${extension}` : hash;
+  }
+
+  /**
+   * The name of the stored file for a remote URL or for a local URL in this
+   * storage's directory; undefined for local URLs elsewhere (e.g. the cache
+   * of older players).
+   */
+  private getStoredFileName(url: string): string | undefined {
+    const { pathname } = new URL(url);
+    const local = pathname.indexOf(LOCAL_FILE_PATH);
+    if (local === -1) return this.getFileName(url);
+
+    const filePath = decodeURIComponent(
+      pathname.slice(local + LOCAL_FILE_PATH.length)
+    );
+    const dir = `/${this.storagePath}/`;
+    const index = filePath.lastIndexOf(dir);
+    if (index === -1) return undefined;
+    const filename = filePath.slice(index + dir.length);
+    return filename && !filename.includes('/') ? filename : undefined;
   }
 
   private getTempPath(path: string): string {

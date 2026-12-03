@@ -56,6 +56,13 @@ public class AdbRoot {
     return result;
   }
 
+  /** Whether commands run through a local adb shell (as shell or root). */
+  public static boolean canExec() {
+    if (!isRooted()) return false;
+    String result = sudo("id");
+    return result != null && result.contains("uid=");
+  }
+
   public static boolean isRooted() {
     Log.d(TAG, "isRooted");
     return RootUtils.findBinary("adb");

@@ -546,6 +546,67 @@ describe('Device', () => {
     expect(device['baseUrl']).toBe('https://prod.castmill.io');
     expect(mockIntegration.getSetting).toHaveBeenCalled();
   });
+
+  describe('with player-supplied servers', () => {
+    const servers = [
+      { name: 'Production', url: 'https://castmill.net', default: true },
+      { name: 'Development', url: 'https://castmill.dev' },
+    ];
+
+    beforeEach(() => {
+      vi.stubEnv('VITE_PRODUCTION_BASE_URL', 'https://prod.castmill.io');
+      vi.stubEnv('VITE_DEFAULT_BASE_URL', 'https://default.castmill.io');
+    });
+
+    it('offers only those servers', async () => {
+      const playerDevice = new Device(mockIntegration, mockStorageIntegration, {
+        servers,
+      });
+
+      await expect(playerDevice.getAvailableBaseUrls()).resolves.toEqual([
+        { name: 'Production', url: 'https://castmill.net' },
+        { name: 'Development', url: 'https://castmill.dev' },
+      ]);
+    });
+
+    it('uses the default server until another is selected', async () => {
+      mockIntegration.getSetting.mockResolvedValue(null);
+      const playerDevice = new Device(mockIntegration, mockStorageIntegration, {
+        servers: [...servers].reverse(),
+      });
+
+      await expect(playerDevice.getBaseUrl()).resolves.toBe(
+        'https://castmill.net'
+      );
+
+      mockIntegration.getSetting.mockResolvedValue('https://castmill.dev');
+      await expect(playerDevice.getBaseUrl()).resolves.toBe(
+        'https://castmill.dev'
+      );
+    });
+
+    it('ignores a saved server that is no longer offered', async () => {
+      mockIntegration.getSetting.mockResolvedValue('https://api.castmill.dev');
+      const playerDevice = new Device(mockIntegration, mockStorageIntegration, {
+        servers,
+      });
+
+      await expect(playerDevice.getBaseUrl()).resolves.toBe(
+        'https://castmill.net'
+      );
+    });
+
+    it('falls back to the first server without a default', async () => {
+      mockIntegration.getSetting.mockResolvedValue(null);
+      const playerDevice = new Device(mockIntegration, mockStorageIntegration, {
+        servers: servers.map(({ name, url }) => ({ name, url })),
+      });
+
+      await expect(playerDevice.getBaseUrl()).resolves.toBe(
+        'https://castmill.net'
+      );
+    });
+  });
 });
 
 describe('Device - Credentials', () => {

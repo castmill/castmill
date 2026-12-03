@@ -369,8 +369,24 @@ device-info report. The dashboard must use the reported values rather than
 inferring support from the player type or version; missing capabilities are
 unsupported. Runtime-level `refresh` and `clear_cache` commands do not require
 an optional machine capability. `clear_cache` additionally calls the optional
-`Machine.clearCache()` hook (WebOS: SCAP `Configuration.clearCache`) after
-cleaning the content cache; failures are logged and the player still reloads.
+`Machine.clearCache()` hook (WebOS: SCAP `Configuration.clearCache`; Android:
+`WebView.clearCache(true)`) after cleaning the content cache; failures are
+logged and the player still reloads.
+
+Because capabilities come from `!!integration.method`, a player that can only
+support an action on some devices must omit the method rather than stub it.
+The Capacitor Android player (`packages/platforms/android-player`) builds its
+`AndroidMachine` with the async `AndroidMachine.create()` factory: it asks the
+native plugin for root/adb privileges and only defines `reboot`, `shutdown`,
+and `update` (the latter also needs the build-time `VITE_ANDROID_UPDATE_URL`
+manifest) when privileged. `restart` is always present because the native side
+falls back to relaunching through a separate-process `RestartActivity`. Native
+code must not show its own toasts or delays. The Android player also passes its
+server list (`src/ts/servers.ts`) through the `Device` `servers` option
+instead of relying on `VITE_*_BASE_URL` values compiled into
+`@castmill/device`. With that option, `getBaseUrl()` ignores a saved server
+that is no longer offered and uses the `default` (or first) server. Android Java tests (Robolectric
+4.8) need JDK 17; see the package README.
 
 Every maintenance action shows an English on-device toast (for example
 "Rebooting") through `showDeviceToast` before it runs, whether it comes from

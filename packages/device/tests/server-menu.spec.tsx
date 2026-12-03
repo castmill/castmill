@@ -1,0 +1,281 @@
+import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { Device } from '../src/classes/device';
+import {
+  CASTMILL_SERVERS,
+  DEFAULT_SERVERS,
+  normalizeServerUrl,
+  withDefaultServer,
+} from '../src/classes/servers';
+import { MenuComponent } from '../src/components/menu.component';
+import { ServerDialog } from '../src/components/server-dialog.component';
+
+const key = (target: Element | Window, keyCode: number) =>
+  fireEvent.keyDown(target, { keyCode, key: String(keyCode) });
+
+function createDevice(savedUrl: string, canSelect = true) {
+  const setBaseUrl = vi.fn(async (_url: string) => {});
+  const overrides: Record<string, unknown> = {
+    id: 'device-1',
+    name: 'Lobby',
+    canSelectServer: () => canSelect,
+    getAvailableBaseUrls: () => [...DEFAULT_SERVERS],
+    getBaseUrl: async () => savedUrl,
+    setBaseUrl,
+    getCapabilities: () => ({}),
+    getDeviceInfo: async () => ({}),
+  };
+  const device = new Proxy(overrides, {
+    get: (target, prop: string) =>
+      prop in target ? target[prop] : vi.fn(async () => undefined),
+  }) as unknown as Device;
+  return { device, setBaseUrl };
+}
+
+async function openServerMenu(device: Device) {
+  render(() => <MenuComponent device={device} />);
+  fireEvent.click(window);
+  // Let the menu's async resources settle so rows are not re-rendered.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  fireEvent.click(await screen.findByText(/^\W*Settings$/));
+  fireEvent.click(await screen.findByText(/^\W*Server$/));
+}
+
+describe('normalizeServerUrl', () => {
+  it.each([
+    ['castmill.net', 'https://castmill.net'],
+    [' HTTP://Castmill.DEV/ ', 'http://castmill.dev'],
+    ['192.168.68.57:4000', 'https://192.168.68.57:4000'],
+    ['http://192.168.68.57:4000//', 'http://192.168.68.57:4000'],
+    ['https://example.com/castmill', 'https://example.com/castmill'],
+    ['http://[::1]:4000', 'http://[::1]:4000'],
+  ])('normalizes %s', (input, expected) => {
+    expect(normalizeServerUrl(input)).toBe(expected);
+  });
+
+  it.each([
+    '',
+    '   ',
+    'ftp://castmill.net',
+    'https://',
+    'https://castmill.net:99999',
+    'https://user@castmill.net',
+    'https://castmill.net?x=1',
+    'https://cast mill.net',
+    'https://-castmill.net',
+  ])('rejects %j', (input) => {
+    expect(normalizeServerUrl(input)).toBeUndefined();
+  });
+});
+
+describe('withDefaultServer', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it('keeps the Castmill servers without a default address', () => {
+    expect(withDefaultServer(CASTMILL_SERVERS)).toEqual(CASTMILL_SERVERS);
+    expect(DEFAULT_SERVERS).toEqual(CASTMILL_SERVERS);
+  });
+
+  it('marks a listed server as the default', () => {
+    expect(
+      withDefaultServer(CASTMILL_SERVERS, 'https://castmill.dev/')
+    ).toEqual([
+      { name: 'Production', url: 'https://castmill.net' },
+      { name: 'Development', url: 'https://castmill.dev', default: true },
+    ]);
+  });
+
+  it('adds another address first and makes it the default', () => {
+    expect(
+      withDefaultServer(CASTMILL_SERVERS, 'http://192.168.68.57:4000')
+    ).toEqual([
+      { name: 'Default', url: 'http://192.168.68.57:4000', default: true },
+      { name: 'Production', url: 'https://castmill.net' },
+      { name: 'Development', url: 'https://castmill.dev' },
+    ]);
+  });
+
+  it('ignores an invalid address', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(withDefaultServer(CASTMILL_SERVERS, 'ftp://x')).toEqual(
+      CASTMILL_SERVERS
+    );
+    expect(warn).toHaveBeenCalledOnce();
+  });
+
+  it('reads VITE_DEFAULT_BASE_URL at build time', async () => {
+    vi.stubEnv('VITE_DEFAULT_BASE_URL', 'https://signage.example.com');
+    vi.resetModules();
+    const servers = await import('../src/classes/servers');
+    expect(servers.getDefaultServer(servers.DEFAULT_SERVERS)).toEqual({
+      name: 'Default',
+      url: 'https://signage.example.com',
+      default: true,
+    });
+  });
+});
+
+describe('Server menu', () => {
+  afterEach(cleanup);
+
+  it('offers the shared servers and a custom one', async () => {
+    const { device, setBaseUrl } = createDevice('https://castmill.net');
+    await openServerMenu(device);
+
+    expect(await screen.findByText('Production')).toBeTruthy();
+    expect(screen.getByText('Development')).toBeTruthy();
+    const custom = screen.getByText('Custom…');
+    expect(custom.querySelector('input')?.checked).toBe(false);
+
+    fireEvent.click(screen.getByText('Development'));
+    expect(setBaseUrl).toHaveBeenCalledWith('https://castmill.dev');
+  });
+
+  it('marks a saved unlisted server as custom and edits it', async () => {
+    const { device, setBaseUrl } = createDevice('http://10.0.0.5:4000');
+    await openServerMenu(device);
+
+    const custom = (await screen.findByText('Custom…')).closest('div')!;
+    expect(custom.textContent).toContain('http://10.0.0.5:4000');
+    expect(custom.querySelector('input')?.checked).toBe(true);
+
+    fireEvent.click(custom);
+    const input = (await screen.findByLabelText(
+      'Server address'
+    )) as HTMLInputElement;
+    expect(input.value).toBe('http://10.0.0.5:4000');
+
+    fireEvent.input(input, { target: { value: '10.0.0.6:4000' } });
+    key(input, 13);
+    await vi.waitFor(() =>
+      expect(setBaseUrl).toHaveBeenCalledWith('https://10.0.0.6:4000')
+    );
+  });
+
+  it('closes the dialog on cancel without saving', async () => {
+    const { device, setBaseUrl } = createDevice('https://castmill.net');
+    await openServerMenu(device);
+    fireEvent.click(await screen.findByText('Custom…'));
+    const input = await screen.findByLabelText('Server address');
+    expect((input as HTMLInputElement).value).toBe('');
+
+    key(input, 461);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // The menu stayed open: the Back key never reached it.
+    expect(screen.getByText('Production')).toBeTruthy();
+    expect(setBaseUrl).not.toHaveBeenCalled();
+  });
+
+  it('selects a build default server as its own entry', async () => {
+    const { device } = createDevice('http://192.168.68.57:4000');
+    (device as any).getAvailableBaseUrls = () =>
+      withDefaultServer(CASTMILL_SERVERS, 'http://192.168.68.57:4000');
+    await openServerMenu(device);
+
+    const entry = (await screen.findByText('Default')).closest('div')!;
+    expect(entry.querySelector('input')?.checked).toBe(true);
+    const custom = screen.getByText('Custom…').closest('div')!;
+    expect(custom.querySelector('input')?.checked).toBe(false);
+  });
+
+  it('is hidden when the player fixes the server', async () => {
+    const { device } = createDevice('https://castmill.net', false);
+    render(() => <MenuComponent device={device} />);
+    fireEvent.click(window);
+    await screen.findByText(/Status/);
+    expect(screen.queryByText(/Settings/)).toBeNull();
+  });
+});
+
+describe('ServerDialog', () => {
+  afterEach(cleanup);
+
+  function setup(onSave = vi.fn(async (_url: string) => {})) {
+    const onCancel = vi.fn();
+    render(() => <ServerDialog onSave={onSave} onCancel={onCancel} />);
+    const input = screen.getByLabelText('Server address') as HTMLInputElement;
+    return { onSave, onCancel, input };
+  }
+
+  it('focuses the address field', async () => {
+    const { input } = setup();
+    await vi.waitFor(() => expect(document.activeElement).toBe(input));
+  });
+
+  it('shows an error for an invalid address', async () => {
+    const { onSave, input } = setup();
+    fireEvent.input(input, { target: { value: 'ftp://x' } });
+    fireEvent.click(screen.getByText('Connect'));
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Enter a server address'
+    );
+    expect(onSave).not.toHaveBeenCalled();
+
+    fireEvent.input(input, { target: { value: 'castmill.dev' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('saves when the keyboard submits the form', async () => {
+    const { onSave, input } = setup();
+    fireEvent.input(input, { target: { value: 'http://192.168.68.57:4000/' } });
+    fireEvent.submit(input.form!);
+    await vi.waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith('http://192.168.68.57:4000')
+    );
+  });
+
+  it('shows an error when saving fails', async () => {
+    const { input } = setup(vi.fn(async () => Promise.reject(new Error('x'))));
+    fireEvent.input(input, { target: { value: 'castmill.dev' } });
+    fireEvent.click(screen.getByText('Connect'));
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'could not be saved'
+    );
+  });
+
+  it('moves focus with the remote arrows', () => {
+    const { onCancel, onSave, input } = setup();
+    const cancel = screen.getByText('Cancel');
+    const connect = screen.getByText('Connect');
+
+    key(input, 40);
+    expect(document.activeElement).toBe(connect);
+    key(connect, 37);
+    expect(document.activeElement).toBe(cancel);
+    key(cancel, 39);
+    expect(document.activeElement).toBe(connect);
+    key(connect, 38);
+    expect(document.activeElement).toBe(input);
+
+    cancel.focus();
+    key(cancel, 13);
+    expect(onCancel).toHaveBeenCalledOnce();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('cancels with Escape and the Cancel button', () => {
+    const { onCancel, input } = setup();
+    key(input, 27);
+    fireEvent.click(screen.getByText('Cancel'));
+    expect(onCancel).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps clicks and keys from reaching the window', () => {
+    const { input } = setup();
+    const onWindow = vi.fn();
+    window.addEventListener('keydown', onWindow);
+    window.addEventListener('click', onWindow);
+    window.addEventListener('touchstart', onWindow);
+    key(input, 40);
+    fireEvent.click(input);
+    fireEvent.touchStart(input);
+    window.removeEventListener('keydown', onWindow);
+    window.removeEventListener('click', onWindow);
+    window.removeEventListener('touchstart', onWindow);
+    expect(onWindow).not.toHaveBeenCalled();
+  });
+});

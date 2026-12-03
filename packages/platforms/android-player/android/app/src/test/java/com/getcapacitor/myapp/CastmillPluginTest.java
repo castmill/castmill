@@ -65,32 +65,6 @@ public class CastmillPluginTest {
     }
 
     @Test
-    public void testRestart_Success() {
-        // Mock the static method RecoveryTools.restart() to return true
-        try (MockedStatic<RecoveryTools> mockedRecoveryTools = mockStatic(RecoveryTools.class)) {
-            mockedRecoveryTools.when(RecoveryTools::restart).thenReturn(true);
-
-            plugin.restart(mockCall);
-
-            verify(mockCall).resolve();
-            verify(mockCall, never()).reject(anyString());
-        }
-    }
-
-    @Test
-    public void testRestart_Failure() {
-        // Mock the static method RecoveryTools.restart() to return false
-        try (MockedStatic<RecoveryTools> mockedRecoveryTools = mockStatic(RecoveryTools.class)) {
-            mockedRecoveryTools.when(RecoveryTools::restart).thenReturn(false);
-
-            plugin.restart(mockCall);
-
-            verify(mockCall).reject("Restart failed");
-            verify(mockCall, never()).resolve();
-        }
-    }
-
-    @Test
     public void testReboot_Success() {
         // Mock the static method RecoveryTools.reboot() to return true
         try (MockedStatic<RecoveryTools> mockedRecoveryTools = mockStatic(RecoveryTools.class)) {

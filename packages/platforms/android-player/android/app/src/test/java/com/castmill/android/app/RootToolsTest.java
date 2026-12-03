@@ -1,5 +1,6 @@
 package com.castmill.android.app;
 
+import static org.mockito.Mockito.times;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
@@ -314,6 +315,85 @@ public class RootToolsTest {
             mockedAdb.when(() -> AdbRoot.sudo(anyString())).thenReturn(null);
 
             assertNull(RootTools.deleteFile("myfile.txt"));
+        }
+    }
+
+    // ── isPrivileged ─────────────────────────────────────────────────────────
+
+    @Test
+    public void testIsPrivileged_withSuRoot() {
+        RootTools.resetPrivileged();
+        try (MockedStatic<SuRoot> mockedSu = mockStatic(SuRoot.class);
+             MockedStatic<AdbRoot> mockedAdb = mockStatic(AdbRoot.class)) {
+            mockedSu.when(SuRoot::hasRoot).thenReturn(true);
+
+            assertTrue(RootTools.isPrivileged());
+            mockedAdb.verify(AdbRoot::canExec, never());
+        } finally {
+            RootTools.resetPrivileged();
+        }
+    }
+
+    @Test
+    public void testIsPrivileged_withAdbShell_checkedOnce() {
+        RootTools.resetPrivileged();
+        try (MockedStatic<SuRoot> mockedSu = mockStatic(SuRoot.class);
+             MockedStatic<AdbRoot> mockedAdb = mockStatic(AdbRoot.class)) {
+            mockedSu.when(SuRoot::hasRoot).thenReturn(false);
+            mockedAdb.when(AdbRoot::canExec).thenReturn(true);
+
+            assertTrue(RootTools.isPrivileged());
+            assertTrue(RootTools.isPrivileged());
+            mockedAdb.verify(AdbRoot::canExec, times(1));
+        } finally {
+            RootTools.resetPrivileged();
+        }
+    }
+
+    @Test
+    public void testIsPrivileged_falseWithoutRootOrAdb() {
+        RootTools.resetPrivileged();
+        try (MockedStatic<SuRoot> mockedSu = mockStatic(SuRoot.class);
+             MockedStatic<AdbRoot> mockedAdb = mockStatic(AdbRoot.class)) {
+            assertFalse(RootTools.isPrivileged());
+        } finally {
+            RootTools.resetPrivileged();
+        }
+    }
+
+    // ── shutdown / installPackage ────────────────────────────────────────────
+
+    @Test
+    public void testShutdown_powersOff() {
+        try (MockedStatic<SuRoot> mockedSu = mockStatic(SuRoot.class);
+             MockedStatic<AdbRoot> mockedAdb = mockStatic(AdbRoot.class)) {
+            mockedSu.when(() -> SuRoot.sudo("reboot -p")).thenReturn("");
+
+            assertTrue(RootTools.shutdown());
+        }
+    }
+
+    @Test
+    public void testInstallPackage_succeedsOnSuccessOutput() {
+        try (MockedStatic<SuRoot> mockedSu = mockStatic(SuRoot.class);
+             MockedStatic<AdbRoot> mockedAdb = mockStatic(AdbRoot.class)) {
+            mockedSu.when(() -> SuRoot.sudo("pm install -r \"/cache/a.apk\""))
+                .thenReturn("Performing Streamed Install\nSuccess");
+
+            assertTrue(RootTools.installPackage("/cache/a.apk"));
+        }
+    }
+
+    @Test
+    public void testInstallPackage_failsOnErrorOrNoShell() {
+        try (MockedStatic<SuRoot> mockedSu = mockStatic(SuRoot.class);
+             MockedStatic<AdbRoot> mockedAdb = mockStatic(AdbRoot.class)) {
+            mockedSu.when(() -> SuRoot.sudo(anyString()))
+                .thenReturn("Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]");
+            assertFalse(RootTools.installPackage("/cache/a.apk"));
+
+            mockedSu.when(() -> SuRoot.sudo(anyString())).thenReturn(null);
+            assertFalse(RootTools.installPackage("/cache/a.apk"));
         }
     }
 }

@@ -1,23 +1,22 @@
 import { vi, describe, it, beforeEach, afterEach, expect } from 'vitest';
-import { AndroidMachine } from './android-machine';
+import { AndroidMachine, getWebglRenderer } from './android-machine';
 import { Device } from '@capacitor/device';
-import { Toast } from '@capacitor/toast';
+import { detectWebglGpu } from '@castmill/device';
 import { App } from '@capacitor/app';
 import { Preferences } from '@capacitor/preferences';
 import { Castmill } from '../../plugins/castmill';
-import { delay } from '../utils';
 
 vi.mock('@capacitor/device', () => ({
   Device: {
     getId: vi.fn(),
     getInfo: vi.fn(),
+    getBatteryInfo: vi.fn(),
   },
 }));
 
-vi.mock('@capacitor/toast', () => ({
-  Toast: {
-    show: vi.fn(),
-  },
+vi.mock('@castmill/device', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@castmill/device')>()),
+  detectWebglGpu: vi.fn(),
 }));
 
 vi.mock('@capacitor/app', () => ({
@@ -39,12 +38,14 @@ vi.mock('../../plugins/castmill', () => ({
     restart: vi.fn(),
     quit: vi.fn(),
     reboot: vi.fn(),
+    shutdown: vi.fn(),
+    getPrivileges: vi.fn(),
+    installUpdate: vi.fn(),
+    clearCache: vi.fn(),
+    getTelemetry: vi.fn(),
+    getHardwareInfo: vi.fn(),
     getHardwareCapabilities: vi.fn(),
   },
-}));
-
-vi.mock('../utils', () => ({
-  delay: vi.fn(),
 }));
 
 describe('AndroidMachine', () => {
@@ -67,6 +68,15 @@ describe('AndroidMachine', () => {
     const guid = await machine.getMachineGUID();
     expect(guid).toBe('1234-5678-9012');
     expect(Device.getId).toHaveBeenCalled();
+  });
+
+  it('stores settings in the preferences', async () => {
+    vi.mocked(Preferences.get).mockResolvedValue({ value: 'v' });
+
+    await machine.setSetting('k' as never, 'v');
+
+    expect(Preferences.set).toHaveBeenCalledWith({ key: 'k', value: 'v' });
+    expect(await machine.getSetting('k' as never)).toBe('v');
   });
 
   it('should store credentials', async () => {
@@ -156,25 +166,28 @@ describe('AndroidMachine', () => {
     expect(timezone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
   });
 
+  const deviceInfo = {
+    platform: 'android' as const,
+    operatingSystem: 'android' as const,
+    model: 'Pixel',
+    osVersion: '12',
+    webViewVersion: '88.0',
+    manufacturer: 'Google',
+    isVirtual: false,
+  };
+
   it('should return device information', async () => {
-    vi.mocked(Device.getInfo).mockResolvedValue({
-      platform: 'android',
-      operatingSystem: 'android',
-      model: 'Pixel',
-      osVersion: '12',
-      webViewVersion: '88.0',
-      manufacturer: 'Google',
-      isVirtual: false,
-    });
+    vi.mocked(Device.getInfo).mockResolvedValue(deviceInfo);
     vi.mocked(App.getInfo).mockResolvedValue({
       version: '1.0.0',
       name: 'Test App',
       id: 'com.test.app',
       build: '1',
     });
+    vi.mocked(Castmill.getHardwareInfo).mockResolvedValue({});
 
-    const deviceInfo = await machine.getDeviceInfo();
-    expect(deviceInfo).toEqual({
+    const info = await machine.getDeviceInfo();
+    expect(info).toEqual({
       appType: 'android',
       appVersion: '1.0.0',
       os: 'android',
@@ -185,66 +198,202 @@ describe('AndroidMachine', () => {
     });
   });
 
-  it('should handle missing App plugin by using default app version', async () => {
-    vi.mocked(Device.getInfo).mockResolvedValue({
-      platform: 'android',
-      operatingSystem: 'android',
-      model: 'Pixel',
-      osVersion: '12',
-      webViewVersion: '88.0',
-      manufacturer: 'Google',
-      isVirtual: false,
+  it('adds the native hardware details and graphics acceleration', async () => {
+    vi.mocked(Device.getInfo).mockResolvedValue(deviceInfo);
+    vi.mocked(App.getInfo).mockResolvedValue({
+      version: '1.2.3',
+      name: 'Test App',
+      id: 'com.test.app',
+      build: '10203',
     });
+    vi.mocked(Castmill.getHardwareInfo).mockResolvedValue({
+      cpu: 'ARMv7 Processor (4 cores)',
+      memory: '2 GB',
+      display: 'Built-in Screen, 1920 × 1080, 60 Hz',
+      videoDecoding: ['H.264', 'VP9'],
+      // Unknown fields are dropped.
+      secret: 'x',
+    } as never);
+    vi.mocked(detectWebglGpu).mockReturnValue(true);
+
+    const info = await machine.getDeviceInfo();
+    expect(info).toMatchObject({
+      appVersion: '1.2.3',
+      cpu: 'ARMv7 Processor (4 cores)',
+      memory: '2 GB',
+      display: 'Built-in Screen, 1920 × 1080, 60 Hz',
+      videoDecoding: ['H.264', 'VP9'],
+      graphicsAcceleration: 'hardware',
+    });
+    expect(info).not.toHaveProperty('secret');
+  });
+
+  it('reports software rendering and survives a failing hardware query', async () => {
+    vi.mocked(Device.getInfo).mockResolvedValue(deviceInfo);
+    vi.mocked(App.getInfo).mockResolvedValue({
+      version: '1.0.0',
+      name: 'Test App',
+      id: 'com.test.app',
+      build: '1',
+    });
+    vi.mocked(Castmill.getHardwareInfo).mockRejectedValue(new Error('nope'));
+    vi.mocked(detectWebglGpu).mockReturnValue(false);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const info = await machine.getDeviceInfo();
+    expect(info.graphicsAcceleration).toBe('software');
+    expect(info.cpu).toBeUndefined();
+  });
+
+  it('should handle missing App plugin by using default app version', async () => {
+    vi.mocked(Device.getInfo).mockResolvedValue(deviceInfo);
     vi.mocked(App.getInfo).mockRejectedValueOnce(
       new Error('App plugin not available')
     );
+    vi.mocked(Castmill.getHardwareInfo).mockResolvedValue({});
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
-    const deviceInfo = await machine.getDeviceInfo();
-    expect(deviceInfo.appVersion).toBe('N/A');
+    const info = await machine.getDeviceInfo();
+    expect(info.appVersion).toBe('N/A');
   });
 
-  it('should restart the application', async () => {
+  it('restarts and quits through the native plugin without delay', async () => {
+    vi.mocked(Castmill.restart).mockResolvedValue();
+    vi.mocked(Castmill.quit).mockResolvedValue();
+
     await machine.restart();
-
-    expect(Toast.show).toHaveBeenCalledWith({
-      text: 'About to restart',
-    });
-    expect(delay).toHaveBeenCalledWith(3000);
-    expect(Castmill.restart).toHaveBeenCalled();
-  });
-
-  it('should quit the application', async () => {
     await machine.quit();
 
-    expect(Toast.show).toHaveBeenCalledWith({
-      text: 'About to quit',
-    });
-    expect(delay).toHaveBeenCalledWith(3000);
-    expect(Castmill.quit).toHaveBeenCalled();
+    expect(Castmill.restart).toHaveBeenCalledTimes(1);
+    expect(Castmill.quit).toHaveBeenCalledTimes(1);
   });
 
-  it('should reboot the device', async () => {
-    await machine.reboot();
+  it('clears the WebView cache', async () => {
+    await machine.clearCache();
+    expect(Castmill.clearCache).toHaveBeenCalled();
+  });
 
-    expect(Toast.show).toHaveBeenCalledWith({
-      text: 'About to reboot',
-    });
-    expect(delay).toHaveBeenCalledWith(3000);
+  it('offers no privileged actions without privileges', () => {
+    const plain = new AndroidMachine({ updateUrl: 'https://u/m.json' });
+
+    expect(plain.reboot).toBeUndefined();
+    expect(plain.shutdown).toBeUndefined();
+    expect(plain.update).toBeUndefined();
+    expect(plain.restart).toBeTypeOf('function');
+  });
+
+  it('reboots and shuts down when privileged', async () => {
+    const privileged = new AndroidMachine({ privileged: true });
+
+    await privileged.reboot!();
+    await privileged.shutdown!();
+
     expect(Castmill.reboot).toHaveBeenCalled();
+    expect(Castmill.shutdown).toHaveBeenCalled();
+    // Updates need a manifest URL.
+    expect(privileged.update).toBeUndefined();
   });
 
-  it('should log shutdown without implementation', async () => {
-    const consoleSpy = vi.spyOn(console, 'log');
-    await machine.shutdown();
+  it('installs updates from the manifest when privileged', async () => {
+    vi.mocked(Castmill.installUpdate).mockResolvedValue({ updated: false });
+    const privileged = new AndroidMachine({
+      privileged: true,
+      updateUrl: 'https://updates.example.com/android.json',
+    });
 
-    expect(consoleSpy).toHaveBeenCalledWith('Shutdown');
+    await expect(privileged.update!()).resolves.toBeUndefined();
+    expect(Castmill.installUpdate).toHaveBeenCalledWith({
+      manifestUrl: 'https://updates.example.com/android.json',
+    });
   });
 
-  it('should log update without implementation', async () => {
-    const consoleSpy = vi.spyOn(console, 'log');
-    await machine.update();
+  describe('create', () => {
+    it('checks the privileges of the device', async () => {
+      vi.mocked(Castmill.getPrivileges).mockResolvedValue({ privileged: true });
 
-    expect(consoleSpy).toHaveBeenCalledWith('Update');
+      const created = await AndroidMachine.create('https://u/m.json');
+
+      expect(created.reboot).toBeTypeOf('function');
+      expect(created.update).toBeTypeOf('function');
+    });
+
+    it('assumes no privileges when the check fails', async () => {
+      vi.mocked(Castmill.getPrivileges).mockRejectedValue(new Error('x'));
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const created = await AndroidMachine.create();
+
+      expect(created.reboot).toBeUndefined();
+    });
+  });
+
+  describe('getTelemetry', () => {
+    it('combines native telemetry with the battery', async () => {
+      vi.mocked(Castmill.getTelemetry).mockResolvedValue({
+        memory: { totalBytes: 2000, usedBytes: 1000 },
+        uptimeSeconds: 60,
+      });
+      vi.mocked(Device.getBatteryInfo).mockResolvedValue({
+        batteryLevel: 0.456,
+        isCharging: true,
+      });
+
+      expect(await machine.getTelemetry()).toEqual({
+        memory: { totalBytes: 2000, usedBytes: 1000 },
+        uptimeSeconds: 60,
+        battery: { levelPercent: 46, isCharging: true },
+      });
+    });
+
+    it('omits the battery when unknown or failing', async () => {
+      vi.mocked(Castmill.getTelemetry).mockResolvedValue({ uptimeSeconds: 1 });
+      vi.mocked(Device.getBatteryInfo).mockResolvedValueOnce({});
+      expect(await machine.getTelemetry()).toEqual({ uptimeSeconds: 1 });
+
+      vi.mocked(Castmill.getTelemetry).mockResolvedValue({ uptimeSeconds: 2 });
+      vi.mocked(Device.getBatteryInfo).mockRejectedValueOnce(new Error('x'));
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      expect(await machine.getTelemetry()).toEqual({ uptimeSeconds: 2 });
+    });
+
+    it('falls back to the Capacitor readings without the plugin', async () => {
+      vi.mocked(Castmill.getTelemetry).mockRejectedValue(new Error('web'));
+      vi.mocked(Device.getInfo).mockResolvedValue({
+        ...deviceInfo,
+        realDiskTotal: 1000,
+        realDiskFree: 400,
+      });
+      vi.mocked(Device.getBatteryInfo).mockResolvedValue({
+        batteryLevel: 1,
+      });
+      vi.stubGlobal('navigator', { connection: { effectiveType: '4g' } });
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      expect(await machine.getTelemetry()).toEqual({
+        storage: { totalBytes: 1000, usedBytes: 600 },
+        network: { type: '4g' },
+        battery: { levelPercent: 100, isCharging: false },
+      });
+    });
+
+    it('uses the app disk readings and tolerates failures in the fallback', async () => {
+      vi.mocked(Castmill.getTelemetry).mockRejectedValue(new Error('web'));
+      vi.mocked(Device.getInfo).mockResolvedValueOnce({
+        ...deviceInfo,
+        diskTotal: 500,
+        diskFree: 100,
+      });
+      vi.mocked(Device.getBatteryInfo).mockResolvedValue({});
+      vi.stubGlobal('navigator', {});
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      expect(await machine.getTelemetry()).toEqual({
+        storage: { totalBytes: 500, usedBytes: 400 },
+      });
+
+      vi.mocked(Device.getInfo).mockRejectedValueOnce(new Error('x'));
+      expect(await machine.getTelemetry()).toEqual({});
+    });
   });
 
   it('reports the hardware capabilities from the native plugin', async () => {
@@ -256,6 +405,54 @@ describe('AndroidMachine', () => {
     expect(await machine.getHardwareCapabilities()).toEqual({
       display_outputs: 1,
       max_videos: 8,
+    });
+  });
+
+  describe('getWebglRenderer', () => {
+    function docWith(gl: unknown): Document {
+      return {
+        createElement: () => ({ getContext: () => gl }),
+      } as unknown as Document;
+    }
+
+    it('returns the unmasked renderer and releases the context', () => {
+      const loseContext = vi.fn();
+      const gl = {
+        RENDERER: 1,
+        getExtension: (name: string) =>
+          name === 'WEBGL_debug_renderer_info'
+            ? { UNMASKED_RENDERER_WEBGL: 2 }
+            : { loseContext },
+        getParameter: (p: number) => (p === 2 ? 'Mali-T760' : 'WebKit'),
+      };
+
+      expect(getWebglRenderer(docWith(gl))).toBe('Mali-T760');
+      expect(loseContext).toHaveBeenCalled();
+    });
+
+    it('falls back to the plain renderer', () => {
+      const gl = {
+        RENDERER: 1,
+        getExtension: () => null,
+        getParameter: () => 'Adreno',
+      };
+      expect(getWebglRenderer(docWith(gl))).toBe('Adreno');
+    });
+
+    it('returns undefined without WebGL or a name', () => {
+      expect(getWebglRenderer(docWith(null))).toBeUndefined();
+      expect(
+        getWebglRenderer(
+          docWith({ getExtension: () => null, getParameter: () => '' })
+        )
+      ).toBeUndefined();
+      expect(
+        getWebglRenderer({
+          createElement: () => {
+            throw new Error('x');
+          },
+        } as unknown as Document)
+      ).toBeUndefined();
     });
   });
 });

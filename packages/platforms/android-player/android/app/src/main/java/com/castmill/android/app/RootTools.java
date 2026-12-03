@@ -22,6 +22,27 @@ public class RootTools {
         return SuRoot.hasRoot();
     }
 
+    private static volatile Boolean privileged;
+
+    /**
+     * Whether the app can run shell commands with privileges, through su (root)
+     * or a local adb connection (shell or root user). Reboot, shutdown and app
+     * updates need it. Computed once: su may ask the user for permission.
+     */
+    public static boolean isPrivileged() {
+        Boolean cached = privileged;
+        if (cached == null) {
+            cached = SuRoot.hasRoot() || AdbRoot.canExec();
+            privileged = cached;
+        }
+        return cached;
+    }
+
+    /** Forgets the cached privilege check. For tests. */
+    static void resetPrivileged() {
+        privileged = null;
+    }
+
     // request root access if required
     public static void requestRoot() {
         if (SuRoot.isRooted()) {
@@ -55,6 +76,19 @@ public class RootTools {
 
     public static boolean reboot(){
         return execCmdB("reboot");
+    }
+
+    public static boolean shutdown(){
+        return execCmdB("reboot -p");
+    }
+
+    /**
+     * Installs (replaces) the app from an APK file. The system kills the app
+     * when the installation succeeds, so this normally only returns on failure.
+     */
+    public static boolean installPackage(String apkPath){
+        String result = execCmd("pm install -r \"" + apkPath + "\"");
+        return result != null && result.contains("Success");
     }
 
     public static boolean restartApp(){

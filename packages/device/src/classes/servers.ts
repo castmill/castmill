@@ -1,0 +1,79 @@
+/** A Castmill server that the device can connect to. */
+export interface DeviceServer {
+  name: string;
+  url: string;
+  /** Used until another server is selected. */
+  default?: boolean;
+}
+
+/** The Castmill servers offered on every player. */
+export const CASTMILL_SERVERS: readonly DeviceServer[] = [
+  { name: 'Production', url: 'https://castmill.net', default: true },
+  { name: 'Development', url: 'https://castmill.dev' },
+];
+
+/**
+ * Makes `defaultBaseUrl` the default server: a listed server is marked as the
+ * default, any other address is added first as a "Default" entry. An empty or
+ * invalid address leaves the list unchanged.
+ */
+export function withDefaultServer(
+  servers: readonly DeviceServer[],
+  defaultBaseUrl?: string
+): DeviceServer[] {
+  const url = defaultBaseUrl ? normalizeServerUrl(defaultBaseUrl) : undefined;
+  if (!url) {
+    if (defaultBaseUrl) {
+      console.warn(`Ignoring invalid default server: ${defaultBaseUrl}`);
+    }
+    return [...servers];
+  }
+  const listed = servers.some((server) => server.url === url);
+  return [
+    ...(listed ? [] : [{ name: 'Default', url, default: true }]),
+    ...servers.map(({ name, url: serverUrl }) => ({
+      name,
+      url: serverUrl,
+      ...(serverUrl === url ? { default: true } : {}),
+    })),
+  ];
+}
+
+/**
+ * Servers offered in the device menu under Settings → Server on every player
+ * (except the legacy adapter, whose server is fixed by the embedding player).
+ * `VITE_DEFAULT_BASE_URL`, set when building `@castmill/device`, selects or
+ * adds the default server. Any other server can be typed in with Custom….
+ */
+export const DEFAULT_SERVERS: readonly DeviceServer[] = withDefaultServer(
+  CASTMILL_SERVERS,
+  import.meta.env.VITE_DEFAULT_BASE_URL
+);
+
+export const getDefaultServer = (servers: readonly DeviceServer[]) =>
+  servers.find((server) => server.default) ?? servers[0];
+
+/**
+ * Turns a typed server address into a base URL: `https://` is added when no
+ * scheme is given and trailing slashes are removed. Returns undefined for
+ * anything that is not an http(s) URL. A regular expression, not `URL`,
+ * because old WebOS players run Chrome 38.
+ */
+export function normalizeServerUrl(value: string): string | undefined {
+  let url = value.trim();
+  if (!url) return undefined;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) url = `https://${url}`;
+  url = url.replace(/\/+$/, '');
+  const match = /^(https?):\/\/([^\s/?#@]+)(\/[^\s?#]*)?$/i.exec(url);
+  if (!match) return undefined;
+  const [, scheme, host, path = ''] = match;
+  // host, optionally with :port; IPv6 literals in brackets
+  const hostMatch =
+    /^(\[[0-9a-f:.]+\]|[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*)(:(\d{1,5}))?$/i.exec(
+      host
+    );
+  if (!hostMatch || (hostMatch[6] && Number(hostMatch[6]) > 65535)) {
+    return undefined;
+  }
+  return `${scheme.toLowerCase()}://${host.toLowerCase()}${path}`;
+}

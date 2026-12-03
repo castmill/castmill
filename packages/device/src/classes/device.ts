@@ -311,6 +311,13 @@ const toChannels = (rawChannels: unknown): Channel[] | undefined => {
  * remotely.
  *
  */
+/** A Castmill server that the device can connect to. */
+export interface DeviceServer {
+  name: string;
+  url: string;
+  default?: boolean;
+}
+
 export class Device extends EventEmitter {
   private closing = false;
   private readonly startedAt = getMonotonicNow();
@@ -385,6 +392,12 @@ export class Device extends EventEmitter {
        * the clock source and the interrupt action.
        */
       automationRegistry?: AutomationRegistry;
+      /**
+       * Servers offered in the device menu. Replaces the `VITE_*_BASE_URL`
+       * servers compiled into this package. The server marked `default` (or
+       * the first one) is used until another is selected.
+       */
+      servers?: DeviceServer[];
     }
   ) {
     super();
@@ -2002,6 +2015,10 @@ export class Device extends EventEmitter {
   }
 
   async getAvailableBaseUrls(): Promise<{ name: string; url: string }[]> {
+    if (this.opts?.servers?.length) {
+      return this.opts.servers.map(({ name, url }) => ({ name, url }));
+    }
+
     // The prod and dev base urls are defined in the environment variables in the
     // .env file
     const productionBaseUrl = import.meta.env.VITE_PRODUCTION_BASE_URL;
@@ -2033,6 +2050,16 @@ export class Device extends EventEmitter {
   async getBaseUrl(): Promise<string> {
     // First we check if there is a base url set in the settings.
     const baseUrl = await this.integration.getSetting('BASE_URL');
+    const servers = this.opts?.servers;
+    if (servers?.length) {
+      // A saved server that is no longer offered cannot be reselected in the
+      // menu, so fall back to the default instead of keeping it.
+      if (baseUrl && servers.some((server) => server.url === baseUrl)) {
+        return baseUrl;
+      }
+      return (servers.find((server) => server.default) ?? servers[0]).url;
+    }
+
     if (baseUrl) {
       return baseUrl;
     }
