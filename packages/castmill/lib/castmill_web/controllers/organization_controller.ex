@@ -341,7 +341,9 @@ defmodule CastmillWeb.OrganizationController do
         "pincode" => pincode,
         "organization_id" => organization_id
       }) do
-    case Castmill.Devices.register_device(organization_id, pincode, %{name: name}, %{
+    attrs = %{name: name, created_by_id: CastmillWeb.CurrentUser.id(conn)}
+
+    case Castmill.Devices.register_device(organization_id, pincode, attrs, %{
            add_default_channel: true
          }) do
       {:ok, {device, _token}} ->

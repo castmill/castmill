@@ -104,7 +104,8 @@ defmodule CastmillWeb.UploadController do
                    status: :uploading,
                    name: name,
                    path: filename,
-                   mimetype: mime_type
+                   mimetype: mime_type,
+                   created_by_id: CastmillWeb.CurrentUser.id(conn)
                  }) do
               {:ok, media} ->
                 # Proceed with transcoding and job queuing

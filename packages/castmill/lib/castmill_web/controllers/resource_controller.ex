@@ -5,6 +5,7 @@ defmodule CastmillWeb.ResourceController do
   alias Castmill.Organizations
   alias Castmill.Plug.AuthorizeDash
 
+  alias Castmill.Resources.Creator
   alias Castmill.Resources.Media
   alias Castmill.Resources.Channel
   alias Castmill.Resources.Playlist
@@ -268,7 +269,11 @@ defmodule CastmillWeb.ResourceController do
   def index(conn, %{"resources" => "devices"} = params) do
     with {:ok, params} <- Tarams.cast(params, @index_params_schema) do
       response = %{
-        data: Devices.set_devices_online(Organizations.list_devices(params)),
+        data:
+          params
+          |> Organizations.list_devices()
+          |> Devices.set_devices_online()
+          |> Creator.preload(),
         count: Organizations.count_devices(params)
       }
 
@@ -287,7 +292,7 @@ defmodule CastmillWeb.ResourceController do
   def index(conn, params) do
     with {:ok, params} <- Tarams.cast(params, @index_params_schema) do
       response = %{
-        data: Organizations.list_resources(params),
+        data: params |> Organizations.list_resources() |> Creator.preload(),
         count: Organizations.count_resources(params)
       }
 
@@ -611,7 +616,11 @@ defmodule CastmillWeb.ResourceController do
         "organization_id" => organization_id,
         "media" => media
       }) do
-    create_attrs = Map.merge(media, %{"organization_id" => organization_id})
+    create_attrs =
+      Map.merge(media, %{
+        "organization_id" => organization_id,
+        "created_by_id" => CastmillWeb.CurrentUser.id(conn)
+      })
 
     case Castmill.Resources.create_media(create_attrs) do
       {:ok, %Media{} = media} ->
@@ -645,7 +654,10 @@ defmodule CastmillWeb.ResourceController do
     create_attrs =
       playlist_params
       |> Map.delete("team_id")
-      |> Map.merge(%{"organization_id" => organization_id})
+      |> Map.merge(%{
+        "organization_id" => organization_id,
+        "created_by_id" => CastmillWeb.CurrentUser.id(conn)
+      })
 
     case Castmill.Resources.create_playlist(create_attrs) do
       {:ok, %Playlist{} = playlist} ->
@@ -699,7 +711,10 @@ defmodule CastmillWeb.ResourceController do
     create_attrs =
       channel_params
       |> Map.delete("team_id")
-      |> Map.merge(%{"organization_id" => organization_id})
+      |> Map.merge(%{
+        "organization_id" => organization_id,
+        "created_by_id" => CastmillWeb.CurrentUser.id(conn)
+      })
 
     with {:ok, %Channel{} = channel} <- Castmill.Resources.create_channel(create_attrs) do
       # If team_id was provided, add the channel to the team
@@ -771,7 +786,10 @@ defmodule CastmillWeb.ResourceController do
     create_attrs =
       layout_params
       |> Map.delete("team_id")
-      |> Map.merge(%{"organization_id" => organization_id})
+      |> Map.merge(%{
+        "organization_id" => organization_id,
+        "created_by_id" => CastmillWeb.CurrentUser.id(conn)
+      })
       |> layout_attrs_for_actor(conn)
 
     case Castmill.Resources.create_layout(create_attrs) do

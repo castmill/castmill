@@ -17,6 +17,8 @@ defmodule Castmill.Resources.Media do
       type: Ecto.UUID
     )
 
+    belongs_to(:created_by, Castmill.Accounts.User, type: Ecto.UUID)
+
     has_many(:files_medias, Castmill.Files.FilesMedias)
 
     timestamps()
@@ -120,6 +122,8 @@ defimpl Jason.Encoder, for: Castmill.Resources.Media do
       updated_at: media.updated_at,
       size: Enum.reduce(files, 0, fn {_, file}, acc -> acc + file.size end)
     }
+
+    map = Castmill.Resources.Creator.put_json(map, media.created_by)
 
     Jason.Encode.map(map, opts)
   end

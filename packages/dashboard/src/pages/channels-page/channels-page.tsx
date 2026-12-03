@@ -10,6 +10,7 @@ import {
 } from 'solid-js';
 
 import {
+  createdByColumn,
   Button,
   IconButton,
   Column,
@@ -479,6 +480,7 @@ const ChannelsPage: Component = () => {
         render: (item: JsonChannel) =>
           item.current_playlist_name || t('common.notAvailable'),
       },
+      createdByColumn(t('common.createdBy')),
       {
         key: 'tags',
         title: t('tags.title'),

@@ -10,6 +10,7 @@ import {
 } from 'solid-js';
 
 import {
+  createdByColumn,
   Button,
   IconButton,
   ConfirmDialog,
@@ -645,6 +646,7 @@ const DevicesPage: Component<AddonComponentProps> = (props) => {
       { key: 'timezone', title: t('common.timezone'), sortable: true },
       { key: 'version', title: t('common.version'), sortable: true },
       { key: 'last_ip', title: t('common.ip'), sortable: true },
+      createdByColumn(t('common.createdBy')),
       {
         key: 'tags',
         title: t('tags.title'),

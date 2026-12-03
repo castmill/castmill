@@ -15,6 +15,7 @@ import {
 } from 'solid-js';
 
 import {
+  createdByColumn,
   Button,
   IconButton,
   Modal,
@@ -827,6 +828,7 @@ const PlaylistsPage: Component<AddonComponentProps> = (props) => {
           <Timestamp value={item.updated_at!} mode="relative" />
         ),
       },
+      createdByColumn(() => t('common.createdBy')),
       {
         key: 'tags',
         title: () => t('tags.title'),

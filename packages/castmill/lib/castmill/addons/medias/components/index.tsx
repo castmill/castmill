@@ -12,6 +12,7 @@ import {
 } from 'solid-js';
 
 import {
+  createdByColumn,
   Button,
   IconButton,
   ConfirmDialog,
@@ -895,6 +896,7 @@ const MediasPage: Component<AddonComponentProps> = (props) => {
           <Timestamp value={item.updated_at!} mode="relative" />
         ),
       },
+      createdByColumn<number, JsonMedia>(t('common.createdBy')),
       {
         key: 'tags',
         title: t('tags.title'),

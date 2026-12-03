@@ -11,6 +11,7 @@ import {
 } from 'solid-js';
 
 import {
+  createdByColumn,
   Button,
   IconButton,
   Modal,
@@ -444,6 +445,7 @@ const LayoutsPage: Component<AddonComponentProps> = (props) => {
             '-'
           ),
       },
+      createdByColumn(t('common.createdBy')),
     ] as Column<JsonLayout>[];
 
   // Use function to make actions reactive to i18n changes

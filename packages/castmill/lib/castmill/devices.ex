@@ -39,7 +39,10 @@ defmodule Castmill.Devices do
       # the network row, which also serializes the organization count below.
       with :ok <- check_network_device_limit(organization_id),
            :ok <- check_device_quota(organization_id) do
-        %Device{} |> Device.changeset(attrs) |> Repo.insert()
+        %Device{}
+        |> Device.changeset(attrs)
+        |> Castmill.Resources.Creator.put(attrs)
+        |> Repo.insert()
       end
     end
 
@@ -375,9 +378,9 @@ defmodule Castmill.Devices do
   # The default playlist is the playlist that is played when no other playlist is selected
   defp create_default_channel(device) do
     # Create default playlist and assign it as default playlist to the channel
-    {:ok, playlist} = create_default_playlist("#{device.name} Default", device.organization_id)
+    {:ok, playlist} = create_default_playlist(device)
 
-    %Castmill.Resources.Channel{}
+    %Castmill.Resources.Channel{created_by_id: device.created_by_id}
     |> Castmill.Resources.Channel.changeset(%{
       name: "#{device.name} Default",
       organization_id: device.organization_id,
@@ -387,11 +390,14 @@ defmodule Castmill.Devices do
     |> Castmill.Repo.insert()
   end
 
-  defp create_default_playlist(name, organization_id) do
+  # Created, like the channel, by whoever registered the device.
+  defp create_default_playlist(device) do
+    organization_id = device.organization_id
+
     {:ok, playlist} =
-      %Castmill.Resources.Playlist{}
+      %Castmill.Resources.Playlist{created_by_id: device.created_by_id}
       |> Castmill.Resources.Playlist.changeset(%{
-        name: name,
+        name: "#{device.name} Default",
         organization_id: organization_id
       })
       |> Castmill.Repo.insert()

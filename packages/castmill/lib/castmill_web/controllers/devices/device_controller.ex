@@ -753,7 +753,9 @@ defmodule CastmillWeb.DeviceController do
     Not used?
   """
   def create(conn, %{"name" => name, "pincode" => pincode, "organization_id" => organization_id}) do
-    case Castmill.Devices.register_device(organization_id, pincode, %{name: name}) do
+    attrs = %{name: name, created_by_id: CastmillWeb.CurrentUser.id(conn)}
+
+    case Castmill.Devices.register_device(organization_id, pincode, attrs) do
       {:ok, {device, _token}} ->
         conn
         |> put_status(:created)

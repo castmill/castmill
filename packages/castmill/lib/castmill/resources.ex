@@ -18,6 +18,7 @@ defmodule Castmill.Resources do
   alias Castmill.Resources.PlaylistItem
   alias Castmill.Resources.Channel
   alias Castmill.Resources.ChannelEntry
+  alias Castmill.Resources.Creator
 
   alias Castmill.Devices.Device
 
@@ -144,6 +145,7 @@ defmodule Castmill.Resources do
     with :ok <- check_resource_quota(organization_id, Playlist, :playlists) do
       %Playlist{}
       |> Playlist.changeset(attrs)
+      |> Creator.put(attrs)
       |> Repo.insert()
     else
       {:error, :quota_exceeded} -> {:error, :quota_exceeded}
@@ -1100,6 +1102,7 @@ defmodule Castmill.Resources do
     with :ok <- check_resource_quota(organization_id, Layout, :layouts) do
       %Layout{}
       |> Layout.changeset(attrs)
+      |> Creator.put(attrs)
       |> Repo.insert()
     else
       {:error, :quota_exceeded} -> {:error, :quota_exceeded}
@@ -1772,6 +1775,7 @@ defmodule Castmill.Resources do
     with :ok <- check_resource_quota(organization_id, Media, :medias) do
       %Media{}
       |> Media.changeset(attrs)
+      |> Creator.put(attrs)
       |> Repo.insert()
     else
       {:error, :quota_exceeded} -> {:error, :quota_exceeded}
@@ -1933,6 +1937,7 @@ defmodule Castmill.Resources do
   def create_channel(attrs \\ %{}) do
     %Channel{}
     |> Channel.changeset(attrs)
+    |> Creator.put(attrs)
     |> Repo.insert()
   end
 
