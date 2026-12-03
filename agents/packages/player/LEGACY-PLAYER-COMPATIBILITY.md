@@ -587,6 +587,12 @@ Auto-fit text must compare the rendered text bounds with the available parent bo
 Do not use the fixed text container's own width as a proxy for text width; it remains
 the same while its content overflows, causing clipping instead of font reduction.
 
+Android WebViews clamp computed font sizes to a minimum (e.g. 8 device px), so
+very long text may never fit at any size. `autoFitText`
+(`src/widgets/template/text-autofit.ts`) then keeps the smallest size tried;
+never fall back to `0em`. A collapsed shrink-to-fit container triggers a refit at
+full size and an endless flicker loop that desktop Chrome does not reproduce.
+
 ## Build and Verify
 
 `@castmill/device` bundles `@castmill/player`. After changing player source, rebuild
