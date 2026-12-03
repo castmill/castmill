@@ -18,6 +18,7 @@ defmodule Castmill.Resources do
   alias Castmill.Resources.PlaylistItem
   alias Castmill.Resources.Channel
   alias Castmill.Resources.ChannelEntry
+  alias Castmill.Resources.Creator
 
   alias Castmill.Devices.Device
 
@@ -137,13 +138,14 @@ defmodule Castmill.Resources do
   @doc """
   Creates a playlist
   """
-  def create_playlist(attrs \\ %{}) do
+  def create_playlist(attrs \\ %{}, opts \\ []) do
     organization_id = Map.get(attrs, "organization_id") || Map.get(attrs, :organization_id)
 
     # Check quota before creating the playlist
     with :ok <- check_resource_quota(organization_id, Playlist, :playlists) do
       %Playlist{}
       |> Playlist.changeset(attrs)
+      |> Creator.put(opts)
       |> Repo.insert()
     else
       {:error, :quota_exceeded} -> {:error, :quota_exceeded}
@@ -1093,13 +1095,14 @@ defmodule Castmill.Resources do
   @doc """
   Creates a layout.
   """
-  def create_layout(attrs \\ %{}) do
+  def create_layout(attrs \\ %{}, opts \\ []) do
     organization_id = Map.get(attrs, "organization_id") || Map.get(attrs, :organization_id)
 
     # Check quota before creating the layout
     with :ok <- check_resource_quota(organization_id, Layout, :layouts) do
       %Layout{}
       |> Layout.changeset(attrs)
+      |> Creator.put(opts)
       |> Repo.insert()
     else
       {:error, :quota_exceeded} -> {:error, :quota_exceeded}
@@ -1765,13 +1768,14 @@ defmodule Castmill.Resources do
       iex> create_media(%{field: bad_value})
       {:error, %Ecto.Changeset{}}
   """
-  def create_media(attrs \\ %{}) do
+  def create_media(attrs \\ %{}, opts \\ []) do
     organization_id = Map.get(attrs, "organization_id") || Map.get(attrs, :organization_id)
 
     # Check quota before creating the media
     with :ok <- check_resource_quota(organization_id, Media, :medias) do
       %Media{}
       |> Media.changeset(attrs)
+      |> Creator.put(opts)
       |> Repo.insert()
     else
       {:error, :quota_exceeded} -> {:error, :quota_exceeded}
@@ -1930,9 +1934,10 @@ defmodule Castmill.Resources do
       iex> create_channel(%{field: bad_value})
       {:error, %Ecto.Changeset{}}
   """
-  def create_channel(attrs \\ %{}) do
+  def create_channel(attrs \\ %{}, opts \\ []) do
     %Channel{}
     |> Channel.changeset(attrs)
+    |> Creator.put(opts)
     |> Repo.insert()
   end
 

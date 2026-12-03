@@ -10,6 +10,8 @@ import {
 } from 'solid-js';
 
 import {
+  createdByColumn,
+  createdByMeta,
   Button,
   IconButton,
   Column,
@@ -458,6 +460,7 @@ const ChannelsPage: Component = () => {
           {playlist}
         </EntityCardField>
       ),
+      meta: [createdByMeta(item, t('common.createdBy'))],
       footer: renderTags(item),
     };
   };
@@ -479,6 +482,7 @@ const ChannelsPage: Component = () => {
         render: (item: JsonChannel) =>
           item.current_playlist_name || t('common.notAvailable'),
       },
+      createdByColumn(t('common.createdBy')),
       {
         key: 'tags',
         title: t('tags.title'),

@@ -11,4 +11,6 @@ export interface JsonMedia {
   inserted_at: string;
   updated_at: string;
   size?: number;
+  /** Only in dashboard resource lists: the user who uploaded the media. */
+  created_by?: { id: string; name: string | null } | null;
 }

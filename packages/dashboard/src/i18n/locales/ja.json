@@ -36,6 +36,7 @@
     "view": "表示",
     "status": "ステータス",
     "created": "作成日時",
+    "createdBy": "作成者",
     "updated": "更新日時",
     "type": "タイプ",
     "unknown": "不明",

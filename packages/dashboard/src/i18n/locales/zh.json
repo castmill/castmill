@@ -36,6 +36,7 @@
     "view": "查看",
     "status": "状态",
     "created": "已创建",
+    "createdBy": "创建者",
     "updated": "已更新",
     "type": "类型",
     "unknown": "未知",

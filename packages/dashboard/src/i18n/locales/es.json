@@ -42,6 +42,7 @@
     "view": "Ver",
     "status": "Estado",
     "created": "Creado",
+    "createdBy": "Creado por",
     "updated": "Actualizado",
     "type": "Tipo",
     "unknown": "Desconocido",

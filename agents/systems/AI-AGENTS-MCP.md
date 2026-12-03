@@ -91,6 +91,9 @@ in the path.
 - A 403 hint must not claim a role problem: missing and foreign ids also
   return 403 so their existence is not disclosed.
 - An agent's org membership defines all access. Do not add bypasses in tools.
+- Resources an agent creates record the agent's own user as their creator
+  (`created_by`), not the person who prompted it; resource lists return each
+  item's creator `{id, name}`.
 
 ## Automation tools
 

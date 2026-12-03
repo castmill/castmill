@@ -36,6 +36,7 @@
     "view": "Visa",
     "status": "Status",
     "created": "Skapad",
+    "createdBy": "Skapad av",
     "updated": "Uppdaterad",
     "type": "Typ",
     "unknown": "Okänd",

@@ -1,9 +1,12 @@
 import type { DeviceInfo, Orientation, OsUpdateStatus } from '@castmill/device';
+import type { JsonCreator } from '@castmill/ui-common';
 
 type DeviceCapabilities = NonNullable<DeviceInfo['capabilities']>;
 
 export interface Device {
   id: string;
+  /** Only in resource lists: the user who registered the device. */
+  created_by?: JsonCreator | null;
   name: string;
   description: string;
   orientation?: Orientation;

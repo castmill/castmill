@@ -36,6 +36,7 @@
     "view": "Ansehen",
     "status": "Status",
     "created": "Erstellt",
+    "createdBy": "Erstellt von",
     "updated": "Aktualisiert",
     "type": "Typ",
     "unknown": "Unbekannt",

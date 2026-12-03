@@ -10,6 +10,8 @@ import {
 } from 'solid-js';
 
 import {
+  createdByColumn,
+  createdByMeta,
   Button,
   IconButton,
   ConfirmDialog,
@@ -619,6 +621,7 @@ const DevicesPage: Component<AddonComponentProps> = (props) => {
           locale={props.store.i18n?.locale()}
         />
       ),
+      createdByMeta(item, t('common.createdBy')),
     ],
     footer: renderTags(item),
   });
@@ -645,6 +648,7 @@ const DevicesPage: Component<AddonComponentProps> = (props) => {
       { key: 'timezone', title: t('common.timezone'), sortable: true },
       { key: 'version', title: t('common.version'), sortable: true },
       { key: 'last_ip', title: t('common.ip'), sortable: true },
+      createdByColumn(t('common.createdBy')),
       {
         key: 'tags',
         title: t('tags.title'),

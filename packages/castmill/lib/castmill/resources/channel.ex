@@ -25,6 +25,8 @@ defmodule Castmill.Resources.Channel do
       type: Ecto.UUID
     )
 
+    belongs_to(:created_by, Castmill.Accounts.User, type: Ecto.UUID)
+
     has_many(:entries, Castmill.Resources.ChannelEntry)
 
     timestamps()
@@ -117,6 +119,8 @@ defimpl Jason.Encoder, for: Castmill.Resources.Channel do
       organization_name: organization_name,
       network_name: network_name
     }
+
+    map = Castmill.Resources.Creator.put_json(map, channel.created_by)
 
     Jason.Encode.map(map, opts)
   end
