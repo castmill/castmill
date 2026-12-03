@@ -9,6 +9,7 @@ import {
   Status,
 } from '../src/classes/device';
 import { DEVICE_TOAST_ID } from '../src/classes/device-toast';
+import { DEFAULT_SERVERS } from '../src/classes/servers';
 import { Cache, ResourceManager } from '@castmill/cache';
 import { Socket } from 'phoenix';
 import { Layer, Player } from '@castmill/player';
@@ -528,44 +529,17 @@ describe('Device', () => {
     }
   });
 
-  it('should default to VITE_DEFAULT_BASE_URL if getBaseUrl returns null', async () => {
-    mockIntegration.getSetting.mockResolvedValue(null);
-    vi.stubEnv('VITE_DEV_BASE_URL', 'https://api.castmill.dev');
-    vi.stubEnv('VITE_DEFAULT_BASE_URL', 'https://default.castmill.io');
-    await device.init();
-    const defaultBaseUrl = 'https://default.castmill.io';
-    expect(device['baseUrl']).toBe(defaultBaseUrl);
-  });
-
-  it('should default to VITE_PRODUCTION_BASE_URL if default and dev env values are unset', async () => {
-    mockIntegration.getSetting.mockResolvedValue(null);
-    vi.stubEnv('VITE_DEV_BASE_URL', '');
-    vi.stubEnv('VITE_DEFAULT_BASE_URL', '');
-    vi.stubEnv('VITE_PRODUCTION_BASE_URL', 'https://prod.castmill.io');
-    await device.init();
-    expect(device['baseUrl']).toBe('https://prod.castmill.io');
-    expect(mockIntegration.getSetting).toHaveBeenCalled();
-  });
-
-  describe('with player-supplied servers', () => {
+  describe('server selection', () => {
     const servers = [
       { name: 'Production', url: 'https://castmill.net', default: true },
       { name: 'Development', url: 'https://castmill.dev' },
     ];
 
-    beforeEach(() => {
-      vi.stubEnv('VITE_PRODUCTION_BASE_URL', 'https://prod.castmill.io');
-      vi.stubEnv('VITE_DEFAULT_BASE_URL', 'https://default.castmill.io');
-    });
-
-    it('offers only those servers', async () => {
-      const playerDevice = new Device(mockIntegration, mockStorageIntegration, {
-        servers,
-      });
-
-      await expect(playerDevice.getAvailableBaseUrls()).resolves.toEqual([
-        { name: 'Production', url: 'https://castmill.net' },
-        { name: 'Development', url: 'https://castmill.dev' },
+    it('offers the shared servers by default', () => {
+      expect(device.getAvailableBaseUrls()).toEqual(DEFAULT_SERVERS);
+      expect(DEFAULT_SERVERS.map(({ url }) => url)).toEqual([
+        'https://castmill.net',
+        'https://castmill.dev',
       ]);
     });
 
@@ -575,6 +549,7 @@ describe('Device', () => {
         servers: [...servers].reverse(),
       });
 
+      expect(playerDevice.getAvailableBaseUrls()).toHaveLength(2);
       await expect(playerDevice.getBaseUrl()).resolves.toBe(
         'https://castmill.net'
       );
@@ -585,15 +560,11 @@ describe('Device', () => {
       );
     });
 
-    it('ignores a saved server that is no longer offered', async () => {
-      mockIntegration.getSetting.mockResolvedValue('https://api.castmill.dev');
-      const playerDevice = new Device(mockIntegration, mockStorageIntegration, {
-        servers,
-      });
-
-      await expect(playerDevice.getBaseUrl()).resolves.toBe(
-        'https://castmill.net'
-      );
+    it('keeps a saved custom server', async () => {
+      mockIntegration.getSetting.mockResolvedValue('http://10.0.0.5:4000');
+      await device.init();
+      expect(device['baseUrl']).toBe('http://10.0.0.5:4000');
+      expect(device.canSelectServer()).toBe(true);
     });
 
     it('falls back to the first server without a default', async () => {
@@ -605,6 +576,48 @@ describe('Device', () => {
       await expect(playerDevice.getBaseUrl()).resolves.toBe(
         'https://castmill.net'
       );
+    });
+
+    it('cannot select a server when the player fixes it', async () => {
+      await device.init('https://castmill.example');
+      expect(device.canSelectServer()).toBe(false);
+    });
+
+    it('cannot select a server when the player disables it', () => {
+      const legacyDevice = new Device(mockIntegration, mockStorageIntegration, {
+        serverSelection: false,
+      });
+      expect(legacyDevice.canSelectServer()).toBe(false);
+    });
+
+    describe('setBaseUrl', () => {
+      const originalLocation = window.location;
+
+      beforeEach(() => {
+        delete (window as any).location;
+        window.location = { reload: vi.fn() } as any;
+      });
+
+      afterEach(() => {
+        window.location = originalLocation;
+      });
+
+      it('saves the normalized address and reloads', async () => {
+        await device.setBaseUrl(' 192.168.1.10:4000/ ');
+        expect(mockIntegration.setSetting).toHaveBeenCalledWith(
+          'BASE_URL',
+          'https://192.168.1.10:4000'
+        );
+        expect(window.location.reload).toHaveBeenCalledOnce();
+      });
+
+      it('rejects an invalid address without saving', async () => {
+        await expect(device.setBaseUrl('ftp://castmill.net')).rejects.toThrow(
+          'Invalid server URL'
+        );
+        expect(mockIntegration.setSetting).not.toHaveBeenCalled();
+        expect(window.location.reload).not.toHaveBeenCalled();
+      });
     });
   });
 });

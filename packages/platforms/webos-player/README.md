@@ -144,30 +144,32 @@ versions in release packages when supporting both display generations.
 
 ### Castmill server URLs
 
-The server options and default server are compiled into `@castmill/device`,
-which this app consumes from its prebuilt `dist/`. Setting
-`VITE_*_BASE_URL` in this package has no effect. Configure them for the device
-package instead, then rebuild it before building this player:
+The player offers these servers in its menu under **Settings → Server**:
+
+| Name        | URL                    |
+| ----------- | ---------------------- |
+| Production  | `https://castmill.net` |
+| Development | `https://castmill.dev` |
+| Custom…     | Any address you type   |
+
+Production is used until another server is selected. **Custom…** opens a
+dialog for any other http(s) server, such as a self-hosted or local
+development server (for example `http://192.168.1.10:4000`). `https://` is
+added when no scheme is typed. The list and the dialog are shared by all
+players through `@castmill/device` (`DEFAULT_SERVERS`). Selecting a server
+saves it and reloads the player.
+
+To build with another default server, set `VITE_DEFAULT_BASE_URL` when
+building `@castmill/device`, then rebuild the player:
 
 ```dotenv
 # packages/device/.env.local
-VITE_PRODUCTION_BASE_URL=https://api.example.com
-VITE_DEV_BASE_URL=https://api.stage.example.com
-VITE_LOCAL_BASE_URL=http://192.168.1.10:4000
-VITE_DEFAULT_BASE_URL=https://api.example.com
+VITE_DEFAULT_BASE_URL=http://192.168.1.10:4000
 ```
 
-```bash
-yarn workspace @castmill/device build
-yarn workspace @castmill/webos-player build
-```
-
-| Variable (in `packages/device`) | Purpose                                                              |
-| ------------------------------- | -------------------------------------------------------------------- |
-| `VITE_PRODUCTION_BASE_URL`      | Adds a **Production** server option to the player                    |
-| `VITE_DEV_BASE_URL`             | Adds a **Stage** server option to the player                         |
-| `VITE_LOCAL_BASE_URL`           | Adds a **Local** server option for development                       |
-| `VITE_DEFAULT_BASE_URL`         | Server used initially when the display has no saved server selection |
+If the address is Production or Development, that entry becomes the default.
+Any other address is added as a **Default** entry at the top of the list and
+is used until another server is selected.
 
 This player's own build settings go in `.env.local`, created from the tracked
 template (files ending in `.local` are ignored by Git):
@@ -187,18 +189,9 @@ the Castmill backend returns URLs containing `localhost`: on the display,
 `localhost` means the display itself, so use the hostname or LAN IP address of
 the development computer instead.
 
-The effective Castmill server URL is selected in this order:
-
-1. The server previously selected in the player's settings
-2. `VITE_DEFAULT_BASE_URL`
-3. `VITE_DEV_BASE_URL`
-4. `VITE_PRODUCTION_BASE_URL`
-5. The first configured server option
-
 The player persists its selected server in
-`file://internal/castmill-BASE_URL.txt`. Changing a build-time default does not
-replace an existing selection. Remove that internal file or clear the
-application's data when a test display must return to the build default. This
+`file://internal/castmill-BASE_URL.txt`. Remove that internal file or clear the
+application's data when a test display must return to the default server. This
 also requires the display to be registered with Castmill again if all
 application data is cleared.
 
@@ -758,14 +751,17 @@ Developer Mode key with `ares-novacom --getkey` when that mode is in use.
 
 Use the development computer's LAN address rather than `localhost`, ensure the
 server listens on a non-loopback interface, and allow the port through the host
-firewall. Configure `VITE_LOCAL_BASE_URL` and, when returned media URLs contain
-`localhost`, `VITE_FILE_HOST`.
+firewall. Enter that address with **Settings → Server → Custom…** and, when
+returned media URLs contain `localhost`, configure `VITE_FILE_HOST`.
 
 ### A changed Castmill server URL is not being used
 
-Vite variables are embedded at build time, so rebuild, repackage, and reinstall
-the IPK. If the display previously selected another server, remove its saved
-setting or clear the application's internal data.
+The server is chosen on the display: select it again in
+**Settings → Server**, or remove the saved setting or clear the application's
+internal data to return to the default server. Vite variables such as
+`VITE_FILE_HOST` and `@castmill/device`'s `VITE_DEFAULT_BASE_URL` are embedded
+at build time, so rebuild, repackage, and reinstall the IPK after changing
+them.
 
 ### An update downloads the wrong package
 

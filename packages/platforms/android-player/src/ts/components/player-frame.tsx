@@ -2,7 +2,6 @@ import { type Component, onCleanup, onMount } from 'solid-js';
 import { mountDevice, Device } from '@castmill/device';
 import { enableDebugOverlayFromEnv } from '@castmill/player';
 import { AndroidMachine, AndroidStorage } from '../classes';
-import { getServers } from '../servers';
 
 // Reload the app after a startup failure, e.g. when storage is not ready yet.
 export const STARTUP_RETRY_MS = 30_000;
@@ -25,10 +24,7 @@ export const PlayerFrame: Component = () => {
       const storage = new AndroidStorage('file-cache');
       await storage.init();
       const machine = await AndroidMachine.create();
-      device = new Device(machine, storage, {
-        reportUnexpectedExit: true,
-        servers: getServers(),
-      });
+      device = new Device(machine, storage, { reportUnexpectedExit: true });
       await device.init();
       mountDevice(ref, device);
     } catch (error) {

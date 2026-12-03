@@ -11,6 +11,7 @@ import {
 
 import { Device } from '../classes/device';
 import { BaseMenu, type MenuEntry } from './basemenu.component';
+import { ServerDialog } from './server-dialog.component';
 import { createWifiMenu } from './wifi-menu';
 
 interface MenuProps {
@@ -21,16 +22,9 @@ const fetchDeviceInfo = (device: Device) => {
   return device.getDeviceInfo();
 };
 
-const fetchAvailableUrls = async (device: Device) => {
-  const urls = await device.getAvailableBaseUrls();
-  return urls;
-};
+const fetchSelectedUrl = (device: Device) => device.getBaseUrl();
 
-const fetchSelectedUrl = async (device: Device) => {
-  const baseUrl = await device.getBaseUrl();
-  // Fallback to origin if no baseUrl is set
-  return baseUrl;
-};
+export const CUSTOM_SERVER_ID = 'custom-server';
 
 const fetchOrganizationName = async (device: Device) => {
   return (await device.getOrganizationName()) || 'N/A';
@@ -93,13 +87,8 @@ const shortDeviceId = (deviceId?: string) => deviceId?.split('-').shift();
 export const MenuComponent: Component<MenuProps> = (props) => {
   const [deviceInfo] = createResource(() => props.device, fetchDeviceInfo);
 
-  const [availableUrls] = createResource(
-    () => props.device,
-    fetchAvailableUrls,
-    {
-      initialValue: [],
-    }
-  );
+  const availableUrls = props.device.getAvailableBaseUrls();
+  const [customServerOpen, setCustomServerOpen] = createSignal(false);
 
   const [selectedUrl] = createResource(() => props.device, fetchSelectedUrl, {
     initialValue: '',
@@ -182,7 +171,38 @@ export const MenuComponent: Component<MenuProps> = (props) => {
   const capabilities = props.device.getCapabilities();
   const wifi = createWifiMenu(props.device);
 
-  // Memoized entries that reactively update when availableUrls or selectedUrl change
+  // Settings → Server: the shared servers plus a custom address, which is
+  // typed in the ServerDialog.
+  const serverMenu = (): MenuEntry => {
+    const selected = selectedUrl();
+    const isCustom =
+      !!selected && !availableUrls.some(({ url }) => url === selected);
+    return createSubmenu('Server', [
+      ...createRadioButtons(
+        availableUrls.map(({ name, url }) => ({
+          name,
+          id: url,
+          description: url,
+        })),
+        'base-url-group',
+        selected,
+        (url: string) => {
+          void props.device.setBaseUrl(url);
+        }
+      ),
+      {
+        name: 'Custom…',
+        description: isCustom ? selected : undefined,
+        groupId: 'base-url-group',
+        id: CUSTOM_SERVER_ID,
+        type: 'radiobutton',
+        state: isCustom,
+        action: () => setCustomServerOpen(true),
+      },
+    ]);
+  };
+
+  // Memoized entries that reactively update when selectedUrl changes
   const entries = createMemo((): MenuEntry[] => {
     return [
       // optional actions
@@ -207,22 +227,9 @@ export const MenuComponent: Component<MenuProps> = (props) => {
       // Castmill OS: Wi-Fi, for example for a device playing from its cache
       // at a venue whose network changed.
       ...(wifi.entry() ? [wifi.entry()!] : []),
-      createSubmenu('Settings', [
-        createSubmenu('Server', [
-          ...createRadioButtons(
-            availableUrls().map(({ name, url }) => ({
-              name,
-              id: url,
-              description: url,
-            })),
-            'base-url-group',
-            selectedUrl(),
-            (state: string) => {
-              props.device.setBaseUrl(state);
-            }
-          ),
-        ]),
-      ]),
+      ...(props.device.canSelectServer()
+        ? [createSubmenu('Settings', [serverMenu()])]
+        : []),
       createSubmenu(
         'Status',
         [
@@ -276,16 +283,29 @@ export const MenuComponent: Component<MenuProps> = (props) => {
   });
 
   return (
-    <BaseMenu
-      header={header}
-      entries={entries()}
-      footer={footer}
-      onShow={() => {
-        refreshTimerStatus();
-        wifi.refresh();
-        refetchOrganizationName();
-        refetchCastmillNetworkName();
-      }}
-    />
+    <>
+      <BaseMenu
+        header={header}
+        entries={entries()}
+        footer={footer}
+        onShow={() => {
+          refreshTimerStatus();
+          wifi.refresh();
+          refetchOrganizationName();
+          refetchCastmillNetworkName();
+        }}
+      />
+      <Show when={customServerOpen()}>
+        <ServerDialog
+          initialValue={
+            availableUrls.some(({ url }) => url === selectedUrl())
+              ? ''
+              : selectedUrl()
+          }
+          onSave={(url) => props.device.setBaseUrl(url)}
+          onCancel={() => setCustomServerOpen(false)}
+        />
+      </Show>
+    </>
   );
 };

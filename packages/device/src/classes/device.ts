@@ -1,4 +1,10 @@
 import { EventEmitter } from 'eventemitter3';
+import {
+  DEFAULT_SERVERS,
+  getDefaultServer,
+  normalizeServerUrl,
+  type DeviceServer,
+} from './servers';
 import { Channel as PhoenixChannel, Socket } from 'phoenix';
 import {
   Player,
@@ -311,13 +317,6 @@ const toChannels = (rawChannels: unknown): Channel[] | undefined => {
  * remotely.
  *
  */
-/** A Castmill server that the device can connect to. */
-export interface DeviceServer {
-  name: string;
-  url: string;
-  default?: boolean;
-}
-
 export class Device extends EventEmitter {
   private closing = false;
   private readonly startedAt = getMonotonicNow();
@@ -368,6 +367,7 @@ export class Device extends EventEmitter {
   // hosted at the same domain as this device and accessible through a relative path.
   // Hence, the default value is an empty string.
   private baseUrl = '';
+  private fixedServer = false;
 
   public id?: string;
   public name?: string;
@@ -393,11 +393,16 @@ export class Device extends EventEmitter {
        */
       automationRegistry?: AutomationRegistry;
       /**
-       * Servers offered in the device menu. Replaces the `VITE_*_BASE_URL`
-       * servers compiled into this package. The server marked `default` (or
-       * the first one) is used until another is selected.
+       * Servers offered in the device menu. Defaults to `DEFAULT_SERVERS`;
+       * the server marked `default` (or the first one) is used until another
+       * is selected.
        */
-      servers?: DeviceServer[];
+      servers?: readonly DeviceServer[];
+      /**
+       * Set to false when the player decides the server itself (legacy
+       * adapter), so the device menu does not offer server selection.
+       */
+      serverSelection?: boolean;
     }
   ) {
     super();
@@ -439,7 +444,12 @@ export class Device extends EventEmitter {
     //this.contentQueue.add(intro);
   }
 
+  /**
+   * @param baseUrl - A fixed server (the legacy adapter's embedding player
+   * decides it). The menu then does not offer server selection.
+   */
   async init(baseUrl?: string) {
+    this.fixedServer = baseUrl !== undefined;
     this.baseUrl = baseUrl ?? (await this.getBaseUrl());
     try {
       await this.orientationManager.restore();
@@ -2014,74 +2024,43 @@ export class Device extends EventEmitter {
     }
   }
 
-  async getAvailableBaseUrls(): Promise<{ name: string; url: string }[]> {
-    if (this.opts?.servers?.length) {
-      return this.opts.servers.map(({ name, url }) => ({ name, url }));
-    }
+  /** Servers offered in the menu; any other URL is a custom server. */
+  getAvailableBaseUrls(): DeviceServer[] {
+    const servers = this.opts?.servers;
+    return [...(servers?.length ? servers : DEFAULT_SERVERS)];
+  }
 
-    // The prod and dev base urls are defined in the environment variables in the
-    // .env file
-    const productionBaseUrl = import.meta.env.VITE_PRODUCTION_BASE_URL;
-    const devBaseUrl = import.meta.env.VITE_DEV_BASE_URL;
-
-    // The local base url is only used for development purposes. Defined on the
-    // command line or in a .env.local file.
-    const localBaseUrl = import.meta.env.VITE_LOCAL_BASE_URL;
-
-    return [
-      ...(productionBaseUrl
-        ? [{ name: 'Production', url: productionBaseUrl }]
-        : []),
-      ...(devBaseUrl ? [{ name: 'Stage', url: devBaseUrl }] : []),
-      ...(localBaseUrl ? [{ name: 'Local', url: localBaseUrl }] : []),
-    ];
+  /**
+   * False when the player disabled server selection or passed the server to
+   * `init()`.
+   */
+  canSelectServer(): boolean {
+    return this.opts?.serverSelection !== false && !this.fixedServer;
   }
 
   //
   // APIs for the device to interact with the machine specific integration.
   //
 
+  /**
+   * Saves the server (a listed one or a custom address) and reloads the
+   * player to connect to it.
+   * @throws when the address is not an http(s) URL.
+   */
   async setBaseUrl(url: string) {
-    await this.integration.setSetting('BASE_URL', url);
+    const baseUrl = normalizeServerUrl(url);
+    if (!baseUrl) {
+      throw new Error(`Invalid server URL: ${url}`);
+    }
+    await this.integration.setSetting('BASE_URL', baseUrl);
     // Refresh the page to reinitialize the player with the new base url.
     location.reload();
   }
 
+  /** The saved server, or the default one. */
   async getBaseUrl(): Promise<string> {
-    // First we check if there is a base url set in the settings.
     const baseUrl = await this.integration.getSetting('BASE_URL');
-    const servers = this.opts?.servers;
-    if (servers?.length) {
-      // A saved server that is no longer offered cannot be reselected in the
-      // menu, so fall back to the default instead of keeping it.
-      if (baseUrl && servers.some((server) => server.url === baseUrl)) {
-        return baseUrl;
-      }
-      return (servers.find((server) => server.default) ?? servers[0]).url;
-    }
-
-    if (baseUrl) {
-      return baseUrl;
-    }
-
-    // If there is no base URL set in settings, use default first, then dev,
-    // then production for backward compatibility.
-    const defaultBaseUrl =
-      import.meta.env.VITE_DEFAULT_BASE_URL ||
-      import.meta.env.VITE_DEV_BASE_URL ||
-      import.meta.env.VITE_PRODUCTION_BASE_URL;
-
-    if (defaultBaseUrl) {
-      return defaultBaseUrl;
-    }
-
-    // Otherwise, we use the first available base url, if any.
-    const availableBaseUrls = await this.getAvailableBaseUrls();
-    if (availableBaseUrls.length > 0 && availableBaseUrls[0]?.url) {
-      return availableBaseUrls[0].url;
-    }
-    // Fallback: return empty string or a sensible default
-    return '';
+    return baseUrl || getDefaultServer(this.getAvailableBaseUrls()).url;
   }
 
   getDeviceInfo() {

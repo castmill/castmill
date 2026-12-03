@@ -381,11 +381,7 @@ native plugin for root/adb privileges and only defines `reboot`, `shutdown`,
 and `update` (the latter also needs the build-time `VITE_ANDROID_UPDATE_URL`
 manifest) when privileged. `restart` is always present because the native side
 falls back to relaunching through a separate-process `RestartActivity`. Native
-code must not show its own toasts or delays. The Android player also passes its
-server list (`src/ts/servers.ts`) through the `Device` `servers` option
-instead of relying on `VITE_*_BASE_URL` values compiled into
-`@castmill/device`. With that option, `getBaseUrl()` ignores a saved server
-that is no longer offered and uses the `default` (or first) server. Android Java tests (Robolectric
+code must not show its own toasts or delays. Android Java tests (Robolectric
 4.8) need JDK 17; see the package README.
 
 Every maintenance action shows an English on-device toast (for example
@@ -395,6 +391,26 @@ the device menu or a dashboard command. `Device.runMaintenanceAction` waits
 then catches failures, reports them, and shows a failure toast. Unsupported
 actions show nothing. The toast uses direct DOM updates because old WebOS can
 miss Solid updates after mount. Add new actions to `MAINTENANCE_TOASTS`.
+
+### Server selection
+
+All players except the legacy adapter share **Settings → Server** in the
+device menu (`packages/device/src/components/menu.component.tsx`). The options
+come from `DEFAULT_SERVERS` in `packages/device/src/classes/servers.ts`
+(Production `https://castmill.net`, the default, and Development
+`https://castmill.dev`) plus **Custom…**, which opens `ServerDialog`
+(`server-dialog.component.tsx`). Its key handler stops propagation so remote
+keys never reach BaseMenu's window listeners. `normalizeServerUrl` validates
+typed addresses with regexes (no `URL`, for Chrome 38) and `Device.setBaseUrl`
+rejects invalid ones, saves `BASE_URL`, and reloads. A saved address that is not
+in the list is treated as the custom server. Players must not add their own
+server lists. A build-time default comes from `VITE_DEFAULT_BASE_URL` in the
+`@castmill/device` build (`withDefaultServer`): a listed address becomes the
+default, and any other address is prepended as a **Default** entry. The legacy
+adapter passes the
+`serverSelection: false` Device option (its embedding player decides the
+server), and `Device.init(baseUrl)` with an explicit URL also fixes the server;
+`canSelectServer()` then hides the Settings menu.
 
 ### Auto-Duration Widgets
 

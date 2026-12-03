@@ -72,9 +72,6 @@ describe('PlayerFrame', () => {
     expect(AndroidStorage).toHaveBeenCalledWith('file-cache');
     expect(Device).toHaveBeenCalledWith(machine, expect.anything(), {
       reportUnexpectedExit: true,
-      servers: expect.arrayContaining([
-        { name: 'Production', url: 'https://castmill.net', default: true },
-      ]),
     });
   });
 

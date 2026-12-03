@@ -28,18 +28,7 @@ The player does not add itself to the system's startup items. Configure your ope
 
 ### Server address
 
-The server options are compiled into the shared `@castmill/device` package. Set them in `packages/device/.env.local` and rebuild that package before you build the Electron player:
-
-```dotenv
-VITE_PRODUCTION_BASE_URL=https://castmill.example.com
-VITE_DEFAULT_BASE_URL=https://castmill.example.com
-```
-
-```bash
-yarn workspace @castmill/device build
-```
-
-The variables and the selection order are the same as for the [Android player](android.md#configure-the-server-address). You can switch between the compiled server options from **Settings** > **Server** in the [on-screen menu](on-screen-menu-and-debugging.md).
+Choose the server on the device in **Settings** > **Server** in the [on-screen menu](on-screen-menu-and-debugging.md): **Production** (`https://castmill.net`, the default), **Development** (`https://castmill.dev`), or **Custom…** to type any other address. The choices, and the optional build-time `VITE_DEFAULT_BASE_URL` default, are the same as for the [Android player](android.md#configure-the-server-address).
 
 ### Application settings
 

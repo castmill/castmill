@@ -67,16 +67,30 @@ cd packages/platforms/android-player
 
 The player offers these servers in its menu under **Settings → Server**:
 
-| Name        | URL                         |
-| ----------- | --------------------------- |
-| Production  | `https://castmill.net`      |
-| Development | `https://castmill.dev`      |
-| Local       | `http://192.168.68.57:4000` |
+| Name        | URL                    |
+| ----------- | ---------------------- |
+| Production  | `https://castmill.net` |
+| Development | `https://castmill.dev` |
+| Custom…     | Any address you type   |
 
-Production is used until another server is selected. The list is defined in
-`src/ts/servers.ts` and passed to `Device` with its `servers` option, so the
-`VITE_*_BASE_URL` values compiled into `@castmill/device` are not used by this
-player.
+Production is used until another server is selected. **Custom…** opens a
+dialog for any other http(s) server, such as a self-hosted or local
+development server (for example `http://192.168.1.10:4000`). `https://` is
+added when no scheme is typed. The list and the dialog are shared by all
+players through `@castmill/device` (`DEFAULT_SERVERS`). Selecting a server
+saves it and reloads the player.
+
+To build with another default server, set `VITE_DEFAULT_BASE_URL` when
+building `@castmill/device`, then rebuild the player:
+
+```dotenv
+# packages/device/.env.local
+VITE_DEFAULT_BASE_URL=http://192.168.1.10:4000
+```
+
+If the address is Production or Development, that entry becomes the default.
+Any other address is added as a **Default** entry at the top of the list and
+is used until another server is selected.
 
 Other build settings are Vite environment variables, embedded in the web
 bundle at build time. Set them in the shell that runs Vite, or place them in
@@ -84,23 +98,20 @@ bundle at build time. Set them in the shell that runs Vite, or place them in
 project root. Files ending in `.local` are ignored by Git.
 
 ```dotenv
-VITE_LOCAL_BASE_URL=http://192.168.1.10:4000
 VITE_FILE_HOST=192.168.1.10
 ```
 
-| Variable              | Purpose                                                                    |
-| --------------------- | -------------------------------------------------------------------------- |
-| `VITE_LOCAL_BASE_URL` | Replaces the URL of the **Local** server option                            |
-| `VITE_FILE_HOST`      | Replaces `localhost` in media URLs before the Android cache downloads them |
+| Variable         | Purpose                                                                    |
+| ---------------- | -------------------------------------------------------------------------- |
+| `VITE_FILE_HOST` | Replaces `localhost` in media URLs before the Android cache downloads them |
 
-Use complete origins without a trailing slash. `VITE_FILE_HOST` is useful when
+`VITE_FILE_HOST` is useful when
 the Castmill backend returns URLs containing `localhost`: on an Android device,
 `localhost` means the device itself, so this value should be the hostname or
 LAN IP address of the development computer.
 
 The selected server is persisted with Capacitor Preferences and survives
-application restarts and upgrades. A saved server that is no longer in the list
-is replaced by Production. Switching servers reloads the player. To reset all application data during
+application restarts and upgrades. To reset all application data during
 development, use Android's **Clear storage** action or:
 
 ```bash
@@ -435,14 +446,15 @@ USB mode and vendor driver where applicable.
 
 Use the development computer's LAN address rather than `localhost`, ensure the
 server listens on a non-loopback interface, and allow the port through the host
-firewall. Configure `VITE_LOCAL_BASE_URL` and, when returned media URLs contain
-`localhost`, `VITE_FILE_HOST`.
+firewall. Enter that address with **Settings → Server → Custom…** and, when
+returned media URLs contain `localhost`, configure `VITE_FILE_HOST`.
 
 ### A changed URL is not being used
 
-Vite variables are embedded at build time, so rebuild and reinstall the APK.
-If the device previously selected another server, clear the selection in the
-player or clear the application data.
+The server is chosen on the device: select it again in **Settings → Server**.
+Vite variables such as `VITE_FILE_HOST` and `@castmill/device`'s
+`VITE_DEFAULT_BASE_URL` are embedded at build time, so rebuild and reinstall
+the APK after changing them.
 
 ### Release and debug APKs cannot replace each other
 
