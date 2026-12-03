@@ -47,6 +47,7 @@ defmodule Castmill.Application do
           Process.sleep(5_000)
           Castmill.Workers.JobRecovery.recover_all()
           Castmill.Workers.FeedMediaCleanup.ensure_scheduled()
+          Castmill.Notifications.Email.ensure_scheduled()
         end)
       end
 
