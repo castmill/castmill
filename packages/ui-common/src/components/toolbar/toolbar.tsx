@@ -2,14 +2,14 @@
 import {
   createSignal,
   createUniqueId,
-  For,
+  Index,
   Show,
   JSX,
   onCleanup,
 } from 'solid-js';
 import { FaSolidMagnifyingGlass, FaSolidSliders } from 'solid-icons/fa';
 
-import { Switch } from '../switch/switch';
+import { FilterChip } from '../filter-chip/filter-chip';
 import { IconWrapper } from '../icon-wrapper';
 import { usePhoneLayout } from '../../hooks/useMediaQuery';
 
@@ -176,22 +176,25 @@ export function ToolBar(props: ToolBarProps) {
               data-testid="toolbar-filters"
             >
               <Show when={hasFilters()}>
-                <div class="filter-container">
-                  <For each={filters()}>
+                <div
+                  class="filter-container"
+                  role="group"
+                  aria-label={getFiltersLabel()}
+                >
+                  <Index each={filters()}>
                     {(filter) => (
-                      <Switch
-                        name={filter.name}
-                        key={filter.key}
-                        isActive={filter.isActive}
+                      <FilterChip
+                        name={filter().name}
+                        isActive={filter().isActive}
                         disabled={
                           (props.requireOneActiveFilter ?? true) &&
-                          filter.isActive &&
+                          filter().isActive &&
                           filters().filter((f) => f.isActive).length === 1
                         }
-                        onToggle={() => toggleFilter(filter.key)}
+                        onToggle={() => toggleFilter(filter().key)}
                       />
                     )}
-                  </For>
+                  </Index>
                 </div>
               </Show>
 
