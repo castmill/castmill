@@ -8,8 +8,6 @@ defmodule CastmillWeb.DeviceUpdatesChannelTest do
   import Castmill.OrganizationsFixtures
   import Castmill.DevicesFixtures
 
-  require Logger
-
   setup do
     # Create a network, organization, user, and device
     network = network_fixture()

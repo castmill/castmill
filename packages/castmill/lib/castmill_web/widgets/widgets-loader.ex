@@ -5,7 +5,11 @@ defmodule CastmillWeb.Widgets.WidgetsLoader do
 
   @json_dir Application.compile_env(:castmill, CastmillWeb.Widgets.WidgetsLoader)[:json_dir]
 
-  def load_and_insert_json_data(json_dir \\ @json_dir) do
+  defp default_json_dir do
+    @json_dir || raise "Set :json_dir in the CastmillWeb.Widgets.WidgetsLoader config"
+  end
+
+  def load_and_insert_json_data(json_dir \\ default_json_dir()) do
     normalize_stringified_translations()
 
     json_dir

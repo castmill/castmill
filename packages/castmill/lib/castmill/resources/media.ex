@@ -21,6 +21,9 @@ defmodule Castmill.Resources.Media do
 
     has_many(:files_medias, Castmill.Files.FilesMedias)
 
+    # Files by context, set by `Castmill.Resources.get_media/1`.
+    field(:files, :map, virtual: true)
+
     timestamps()
   end
 

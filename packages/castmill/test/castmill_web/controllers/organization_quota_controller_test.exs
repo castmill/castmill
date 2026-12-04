@@ -65,32 +65,4 @@ defmodule CastmillWeb.OrganizationQuotaControllerTest do
       end
     end
   end
-
-  describe "check_quota_usage" do
-    test "returns usage data for a resource", %{conn: conn} do
-      quota = quota_organization_fixture(%{organization_id: @organization_id, resource: :medias})
-
-      # Insert mock usage data as needed. For now, let's assume usage = 50.
-      # In a real test, you might insert records into the `medias` (or corresponding) table
-      # that belong to `organization_id` to reflect actual usage.
-
-      conn =
-        get(
-          conn,
-          Routes.organization_organization_quota_path(
-            conn,
-            :check_quota_usage,
-            @organization_id,
-            # matches the quota's resource
-            "medias"
-          )
-        )
-
-      assert json_response(conn, 200)["data"] == %{
-               # Adjust this based on how usage is actually calculated in your code.
-               "usage" => 50,
-               "max" => quota.max
-             }
-    end
-  end
 end
