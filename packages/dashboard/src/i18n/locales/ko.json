@@ -1669,7 +1669,8 @@
       "noPermission": "현재 역할로는 기기에 원격으로 액세스할 수 없습니다.",
       "offlineHint": "Andromote가 오프라인입니다. 다시 연결되면 원격 세션을 사용할 수 있습니다.",
       "approveFirst": "원격 세션을 사용하려면 설치를 승인하세요.",
-      "recentActivity": "최근 활동",
+      "auditLog": "감사 로그",
+      "auditLogHint": "승인, 파일 전송, 클립보드 사용을 포함하여 Andromote로 수행한 모든 작업입니다.",
       "eventsFailed": "최근 활동을 불러올 수 없습니다.",
       "noEvents": "아직 활동이 없습니다.",
       "events": {
@@ -1687,7 +1688,9 @@
         "file_mkdir": "폴더 생성됨",
         "clipboard_to_device": "클립보드를 기기로 보냄",
         "clipboard_from_device": "기기에서 클립보드 읽음",
-        "other": "이벤트: {{type}}"
+        "other": "이벤트: {{type}}",
+        "device_removed": "Castmill에서 기기가 제거됨",
+        "device_reregistered": "기기가 다시 등록됨"
       },
       "renamedTo": "→ {{path}}(으)로",
       "reason": "사유: {{reason}}",
@@ -1707,6 +1710,7 @@
       "removed": "설치가 제거되었습니다.",
       "removeFailed": "설치를 제거할 수 없습니다.",
       "recentConnections": "최근 연결",
+      "connectionsHint": "이 기기에 대한 원격 세션: 누가, 언제, 얼마나 오래 연결했는지 표시합니다.",
       "noConnections": "아직 원격 연결이 없습니다.",
       "connectionsFailed": "최근 연결을 불러올 수 없습니다.",
       "connectionInProgress": "진행 중",
@@ -1720,6 +1724,16 @@
         "revoked": "액세스 취소됨",
         "device_ended": "장치에서 종료함",
         "error": "오류로 종료됨"
+      },
+      "unregistered": {
+        "title": "원격 액세스가 가능한 제거된 기기",
+        "description": "이 Android 기기는 Castmill에서 제거되었지만 Andromote가 계속 실행 중입니다. 연결하여 문제를 해결하거나 다시 등록하세요.",
+        "unnamed": "이름 없는 기기",
+        "removedAt": "제거됨",
+        "lastIp": "마지막 IP 주소",
+        "sessionActive": "원격 세션이 진행 중입니다.",
+        "connect": "연결",
+        "register": "다시 등록"
       }
     }
   },
@@ -2708,6 +2722,7 @@
         "disconnected": "기기와의 연결이 끊어졌습니다.",
         "unknown": "파일 작업에 실패했습니다."
       }
-    }
+    },
+    "unregisteredNotice": "이 기기는 Castmill에서 제거되었습니다. 정상적으로 관리하려면 다시 등록하세요."
   }
 }

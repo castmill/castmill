@@ -60,6 +60,7 @@ import styles from './devices.module.scss';
 import './devices.scss';
 
 import RegisterDevice from './register-device';
+import { UnregisteredAndromote } from './unregistered-andromote';
 import { DevicesService } from '../services/devices.service';
 import { AddonComponentProps } from '../../common/interfaces/addon-store';
 import { useTeamFilter } from '../../common/hooks';
@@ -948,6 +949,19 @@ const DevicesPage: Component<AddonComponentProps> = (props) => {
           })}
         </div>
       </ConfirmDialog>
+
+      <UnregisteredAndromote
+        baseUrl={props.store.env.baseUrl}
+        organizationId={props.store.organizations.selectedId}
+        role={props.store.permissions?.role}
+        t={t}
+        formatDate={props.store.i18n?.formatDate}
+        onRegister={
+          canPerformAction('devices', 'create') && !isQuotaReached()
+            ? openRegisterModal
+            : undefined
+        }
+      />
 
       <Show when={viewMode() === 'list'}>
         <TableView

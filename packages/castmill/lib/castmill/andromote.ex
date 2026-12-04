@@ -76,10 +76,15 @@ defmodule Castmill.Andromote do
         zero_touch_device = zero_touch_device(params, hardware_id)
         device = zero_touch_device || find_device_by_hardware_id(hardware_id)
 
-        if device do
-          do_enroll(device, secret, not is_nil(zero_touch_device), params, ip)
-        else
-          {:error, :unknown_device}
+        cond do
+          device ->
+            do_enroll(device, secret, not is_nil(zero_touch_device), params, ip)
+
+          installation = unregistered_installation(hardware_id, secret) ->
+            reenroll_unregistered(installation, params, ip)
+
+          true ->
+            {:error, :unknown_device}
         end
     end
   end
@@ -105,13 +110,45 @@ defmodule Castmill.Andromote do
     |> Repo.one()
   end
 
+  # The agent of a removed device lost its token (e.g. its data was cleared):
+  # only the agent that enrolled before (same secret) gets a new one.
+  defp unregistered_installation(hardware_id, secret) do
+    secret_hash = hash_secret(secret)
+
+    from(i in Installation,
+      where: is_nil(i.device_id) and i.hardware_id == ^hardware_id and i.status == "active",
+      order_by: [desc: i.last_seen_at]
+    )
+    |> Repo.all()
+    |> Enum.find(&secure_equal?(&1.enrollment_secret_hash, secret_hash))
+  end
+
+  defp reenroll_unregistered(installation, params, ip) do
+    token = generate_token()
+
+    attrs =
+      params
+      |> sanitize_metadata()
+      |> Map.merge(%{last_ip: ip, last_seen_at: now(), token_hash: hash_secret(token)})
+
+    {:ok, inst} = update_installation(installation, attrs)
+    {:active, inst, token}
+  end
+
   defp do_enroll(device, secret, zero_touch?, params, ip) do
     secret_hash = hash_secret(secret)
     metadata = sanitize_metadata(params)
     now = now()
-    installation = get_installation(device.id)
+    installation = get_installation(device.id) || relink_device(device)
 
-    base = Map.merge(metadata, %{last_ip: ip, last_seen_at: now})
+    base =
+      Map.merge(metadata, %{
+        last_ip: ip,
+        last_seen_at: now,
+        organization_id: device.organization_id,
+        hardware_id: device.hardware_id,
+        device_name: device.name
+      })
 
     result =
       cond do
@@ -138,7 +175,7 @@ defmodule Castmill.Andromote do
           {:ok, inst} = upsert_installation(installation, attrs)
 
           if is_nil(installation) or installation.status != "active" do
-            log_event(%{device_id: device.id, event_type: "enrolled", ip: ip})
+            log_event(Map.merge(audit_ids(inst), %{event_type: "enrolled", ip: ip}))
           end
 
           {:active, inst, token}
@@ -173,7 +210,7 @@ defmodule Castmill.Andromote do
           {:ok, inst} = upsert_installation(installation, attrs)
 
           if is_nil(installation) do
-            log_event(%{device_id: device.id, event_type: "enrollment_pending", ip: ip})
+            log_event(Map.merge(audit_ids(inst), %{event_type: "enrollment_pending", ip: ip}))
           end
 
           {:pending, inst}
@@ -243,7 +280,10 @@ defmodule Castmill.Andromote do
             token_hash: nil
           })
 
-        log_event(%{device_id: device_id, user_id: user_id, event_type: "enrollment_approved"})
+        log_event(
+          Map.merge(audit_ids(inst), %{user_id: user_id, event_type: "enrollment_approved"})
+        )
+
         broadcast_status(device_id)
         {:ok, inst}
 
@@ -266,15 +306,20 @@ defmodule Castmill.Andromote do
         {:error, :not_found}
 
       %Installation{status: status} = inst when status in ["pending", "revoked"] ->
+        ids = audit_ids(inst)
         {:ok, _} = Repo.delete(inst)
-        log_event(%{device_id: device_id, user_id: user_id, event_type: "revoked"})
+
+        log_event(
+          Map.merge(ids, %{installation_id: nil, user_id: user_id, event_type: "revoked"})
+        )
+
         broadcast_status(device_id)
         {:ok, nil}
 
       inst ->
         {:ok, inst} = update_installation(inst, %{status: "revoked", token_hash: nil})
-        if session = get_open_session(device_id), do: end_session(session, "revoked")
-        log_event(%{device_id: device_id, user_id: user_id, event_type: "revoked"})
+        if session = open_session(inst.id), do: end_session(session, "revoked")
+        log_event(Map.merge(audit_ids(inst), %{user_id: user_id, event_type: "revoked"}))
         broadcast_status(device_id)
         {:ok, inst}
     end
@@ -335,14 +380,26 @@ defmodule Castmill.Andromote do
     end
   end
 
+  @doc "The open (requested/active) session of a device's installation, or nil."
   def get_open_session(device_id) do
+    case get_installation(device_id) do
+      %Installation{id: id} -> open_session(id)
+      nil -> nil
+    end
+  end
+
+  @doc "The open (requested/active) session of an installation, or nil."
+  def open_session(installation_id) do
     from(s in Session,
-      where: s.device_id == ^device_id and s.status in ["requested", "active"],
+      where: s.installation_id == ^installation_id and s.status in ["requested", "active"],
       order_by: [desc: s.inserted_at],
       limit: 1
     )
     |> Repo.one()
   end
+
+  @doc "PubSub topic on which the installation's long poll waits for session requests."
+  def installation_topic(installation_id), do: "andromote:installation:#{installation_id}"
 
   @doc """
   Creates a session for `user_id` on a device whose installation is active.
@@ -350,44 +407,51 @@ defmodule Castmill.Andromote do
   """
   def create_session(device_id, user_id, opts \\ []) do
     case get_installation(device_id) do
-      %Installation{status: "active"} ->
-        if old = get_open_session(device_id), do: end_session(old, "replaced")
-
-        attrs = %{
-          device_id: device_id,
-          user_id: user_id,
-          status: "requested",
-          client_ip: opts[:ip],
-          video: sanitize_video(opts[:video] || %{}, @default_video)
-        }
-
-        case %Session{} |> Session.changeset(attrs) |> Repo.insert() do
-          {:ok, session} ->
-            log_event(%{
-              device_id: device_id,
-              session_id: session.id,
-              user_id: user_id,
-              event_type: "session_requested",
-              ip: opts[:ip]
-            })
-
-            Notifier.broadcast("andromote:device:#{device_id}", "session_requested", %{
-              "session_id" => session.id
-            })
-
-            broadcast_status(device_id)
-            {:ok, session}
-
-          {:error, %Ecto.Changeset{errors: errors} = changeset} ->
-            if Keyword.has_key?(errors, :device_id) and not Keyword.get(opts, :retried, false),
-              do: create_session(device_id, user_id, Keyword.put(opts, :retried, true)),
-              else: {:error, changeset}
-        end
-
-      _ ->
-        {:error, :not_enrolled}
+      %Installation{} = installation -> create_installation_session(installation, user_id, opts)
+      nil -> {:error, :not_enrolled}
     end
   end
+
+  @doc "Like `create_session/3`, for an installation (also one of a removed device)."
+  def create_installation_session(installation, user_id, opts \\ [])
+
+  def create_installation_session(%Installation{status: "active"} = inst, user_id, opts) do
+    if old = open_session(inst.id), do: end_session(old, "replaced")
+
+    attrs =
+      Map.merge(audit_ids(inst), %{
+        user_id: user_id,
+        status: "requested",
+        client_ip: opts[:ip],
+        video: sanitize_video(opts[:video] || %{}, @default_video)
+      })
+
+    case %Session{} |> Session.changeset(attrs) |> Repo.insert() do
+      {:ok, session} ->
+        log_event(
+          Map.merge(audit_ids(session), %{
+            session_id: session.id,
+            user_id: user_id,
+            event_type: "session_requested",
+            ip: opts[:ip]
+          })
+        )
+
+        Notifier.broadcast(installation_topic(inst.id), "session_requested", %{
+          "session_id" => session.id
+        })
+
+        broadcast_status(inst.device_id)
+        {:ok, session}
+
+      {:error, %Ecto.Changeset{errors: errors} = changeset} ->
+        if Keyword.has_key?(errors, :installation_id) and not Keyword.get(opts, :retried, false),
+          do: create_installation_session(inst, user_id, Keyword.put(opts, :retried, true)),
+          else: {:error, changeset}
+    end
+  end
+
+  def create_installation_session(_installation, _user_id, _opts), do: {:error, :not_enrolled}
 
   def sanitize_video(params, base \\ %{}) when is_map(params) do
     Enum.reduce(params, base, fn
@@ -419,12 +483,13 @@ defmodule Castmill.Andromote do
     if count == 1 do
       session = Repo.get!(Session, session_id)
 
-      log_event(%{
-        device_id: session.device_id,
-        session_id: session.id,
-        user_id: session.user_id,
-        event_type: "session_started"
-      })
+      log_event(
+        Map.merge(audit_ids(session), %{
+          session_id: session.id,
+          user_id: session.user_id,
+          event_type: "session_started"
+        })
+      )
 
       broadcast_status(session.device_id)
     end
@@ -451,13 +516,14 @@ defmodule Castmill.Andromote do
       {1, [session]} ->
         duration = if session.started_at, do: DateTime.diff(now, session.started_at), else: 0
 
-        log_event(%{
-          device_id: session.device_id,
-          session_id: session.id,
-          user_id: opts[:user_id] || session.user_id,
-          event_type: "session_ended",
-          metadata: %{"reason" => reason, "duration_s" => duration}
-        })
+        log_event(
+          Map.merge(audit_ids(session), %{
+            session_id: session.id,
+            user_id: opts[:user_id] || session.user_id,
+            event_type: "session_ended",
+            metadata: %{"reason" => reason, "duration_s" => duration}
+          })
+        )
 
         Notifier.broadcast("andromote:session:#{session.id}", "ended", %{"reason" => reason})
         broadcast_status(session.device_id)
@@ -580,7 +646,7 @@ defmodule Castmill.Andromote do
   @doc "Status payload for the dashboard (also pushed as `andromote:status`)."
   def status(device_id) do
     installation = get_installation(device_id)
-    session = installation && get_open_session(device_id) |> Repo.preload(:user)
+    session = installation && installation.id |> open_session() |> Repo.preload(:user)
 
     %{
       installation:
@@ -613,11 +679,166 @@ defmodule Castmill.Andromote do
     }
   end
 
+  def broadcast_status(nil), do: :ok
   def broadcast_status(device_id), do: Notifier.broadcast_status(device_id)
+
+  # ---------------------------------------------------------------------------
+  # Removed and re-registered devices
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  Called before `device` is removed. An active installation is kept as
+  *unregistered* for the device's organization (its token keeps working, so
+  the device stays reachable); pending and revoked ones are deleted. Sessions
+  and audit events are kept (their `device_id` is cleared by the database).
+  """
+  def detach_device(%Device{} = device) do
+    case get_installation(device.id) do
+      %Installation{status: "active"} = inst ->
+        {:ok, inst} =
+          update_installation(inst, %{
+            organization_id: device.organization_id,
+            hardware_id: device.hardware_id,
+            device_name: device.name,
+            unregistered_at: now()
+          })
+
+        log_event(Map.merge(audit_ids(inst), %{event_type: "device_removed"}))
+        {:ok, inst}
+
+      %Installation{} = inst ->
+        {:ok, _} = Repo.delete(inst)
+        {:ok, nil}
+
+      nil ->
+        {:ok, nil}
+    end
+  end
+
+  @doc """
+  Links the unregistered installation with `device`'s hardware id in the
+  device's organization (if any) to the newly registered `device`, together
+  with its sessions and audit events. Returns the installation or nil.
+
+  Registrations are unauthenticated and report their own hardware id, so an
+  installation is never moved to another organization this way.
+  """
+  def relink_device(%Device{hardware_id: hardware_id, organization_id: org_id} = device)
+      when is_binary(hardware_id) and is_binary(org_id) do
+    inst =
+      from(i in Installation,
+        where:
+          is_nil(i.device_id) and i.hardware_id == ^hardware_id and
+            i.organization_id == ^org_id and i.status == "active",
+        order_by: [desc: i.last_seen_at],
+        limit: 1
+      )
+      |> Repo.one()
+
+    if inst do
+      Repo.transaction(fn ->
+        inst =
+          case update_installation(inst, %{
+                 device_id: device.id,
+                 device_name: device.name,
+                 unregistered_at: nil
+               }) do
+            {:ok, inst} -> inst
+            # Another installation was linked to this device first.
+            {:error, _} -> Repo.rollback(:conflict)
+          end
+
+        for schema <- [Session, Event] do
+          from(r in schema,
+            where:
+              r.installation_id == ^inst.id and r.organization_id == ^org_id and
+                is_nil(r.device_id)
+          )
+          |> Repo.update_all(set: [device_id: device.id])
+        end
+
+        inst
+      end)
+      |> case do
+        {:ok, inst} ->
+          log_event(Map.merge(audit_ids(inst), %{event_type: "device_reregistered"}))
+          broadcast_status(device.id)
+          inst
+
+        _ ->
+          nil
+      end
+    end
+  end
+
+  def relink_device(_device), do: nil
+
+  @doc "Unregistered (removed device) installations of an organization, newest first."
+  def list_unregistered(organization_id) do
+    from(i in Installation,
+      where:
+        i.organization_id == ^organization_id and is_nil(i.device_id) and i.status == "active",
+      order_by: [desc: i.last_seen_at, desc: i.id]
+    )
+    |> Repo.all()
+    |> Enum.map(fn inst ->
+      session = open_session(inst.id)
+
+      %{
+        id: inst.id,
+        device_name: inst.device_name,
+        hardware_id: inst.hardware_id,
+        online: online?(inst),
+        last_seen_at: inst.last_seen_at,
+        last_ip: inst.last_ip,
+        unregistered_at: inst.unregistered_at,
+        model: inst.model,
+        android_version: inst.android_version,
+        app_version: inst.app_version,
+        session: session && %{id: session.id, status: session.status, user_id: session.user_id}
+      }
+    end)
+  end
+
+  @doc "An installation of `organization_id` by id (also after it was linked again), or nil."
+  def get_organization_installation(organization_id, id) do
+    with {:ok, uuid} <- Ecto.UUID.cast(id),
+         {:ok, org} <- Ecto.UUID.cast(organization_id) do
+      Repo.get_by(Installation, id: uuid, organization_id: org)
+    else
+      _ -> nil
+    end
+  end
+
+  @doc """
+  Only organization admins and device managers may reach a removed device:
+  team-based device access no longer applies once the device is gone.
+  """
+  def can_access_unregistered?(organization_id, user_id) do
+    Castmill.Organizations.get_user_role(organization_id, user_id) in [:admin, :device_manager]
+  end
 
   # ---------------------------------------------------------------------------
   # Audit
   # ---------------------------------------------------------------------------
+
+  # Keys that tie a session or audit event to its installation, organization and device.
+  defp audit_ids(%Installation{} = inst),
+    do: %{
+      installation_id: inst.id,
+      organization_id: inst.organization_id,
+      device_id: inst.device_id
+    }
+
+  defp audit_ids(%Session{} = s),
+    do: %{
+      installation_id: s.installation_id,
+      organization_id: s.organization_id,
+      device_id: s.device_id
+    }
+
+  @doc "Audit keys of a session (for `log_event/1` callers such as the relay)."
+  def session_audit_ids(%Session{} = s), do: audit_ids(s)
 
   def log_event(attrs) do
     case %Event{} |> Event.changeset(attrs) |> Repo.insert() do

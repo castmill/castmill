@@ -307,4 +307,96 @@ defmodule CastmillWeb.AndromoteControllerTest do
                |> json_response(403)
     end
   end
+
+  describe "unregistered devices API" do
+    setup %{device: device, device_token: token} do
+      %{"token" => agent_token} = enroll_active(device, token)
+      inst = Andromote.get_installation(device.id)
+      {:ok, _} = Castmill.Devices.delete_device(device)
+      %{installation: inst, agent_token: agent_token, org_id: device.organization_id}
+    end
+
+    defp upath(org_id, suffix \\ ""),
+      do: "/dashboard/organizations/#{org_id}/andromote/unregistered#{suffix}"
+
+    test "admins and device managers list and connect", %{
+      users: users,
+      installation: inst,
+      org_id: org_id,
+      agent_token: agent_token
+    } do
+      for role <- [:admin, :device_manager] do
+        assert %{"data" => [%{"id" => id, "online" => true, "session" => nil}]} =
+                 build_conn() |> as(users[role]) |> get(upath(org_id)) |> json_response(200)
+
+        assert id == inst.id
+      end
+
+      assert %{"session" => %{"id" => sid}, "token" => t} =
+               build_conn()
+               |> as(users.device_manager)
+               |> post(upath(org_id, "/#{inst.id}/sessions"))
+               |> json_response(201)
+
+      assert is_binary(t)
+
+      # The agent's poll still delivers the session.
+      assert %{"session" => %{"id" => ^sid}} =
+               build_conn()
+               |> put_req_header("authorization", "Bearer #{agent_token}")
+               |> post("/andromote/poll", %{"wait" => 0})
+               |> json_response(200)
+
+      # Only the owner may refresh its token.
+      assert build_conn()
+             |> as(users.admin)
+             |> post(upath(org_id, "/#{inst.id}/sessions/#{sid}/token"))
+             |> json_response(403)
+
+      assert %{"token" => _} =
+               build_conn()
+               |> as(users.device_manager)
+               |> post(upath(org_id, "/#{inst.id}/sessions/#{sid}/token"))
+               |> json_response(200)
+
+      assert build_conn()
+             |> as(users.admin)
+             |> delete(upath(org_id, "/#{inst.id}/sessions/#{sid}"))
+             |> response(204)
+
+      assert Andromote.get_session(sid).status == "ended"
+    end
+
+    test "other roles and organizations are denied", %{
+      users: users,
+      outsider: outsider,
+      installation: inst,
+      org_id: org_id
+    } do
+      manager = user_fixture()
+      {:ok, _} = Organizations.set_user_role(org_id, manager.id, :manager)
+
+      for user <- [users.member, manager, outsider] do
+        assert build_conn() |> as(user) |> get(upath(org_id)) |> json_response(403)
+
+        assert build_conn()
+               |> as(user)
+               |> post(upath(org_id, "/#{inst.id}/sessions"))
+               |> json_response(403)
+      end
+
+      other_org =
+        organization_fixture(%{network_id: network_fixture().id, name: "Other org"})
+
+      {:ok, _} = Organizations.set_user_role(other_org.id, outsider.id, :admin)
+
+      assert %{"data" => []} =
+               build_conn() |> as(outsider) |> get(upath(other_org.id)) |> json_response(200)
+
+      assert build_conn()
+             |> as(outsider)
+             |> post(upath(other_org.id, "/#{inst.id}/sessions"))
+             |> json_response(404)
+    end
+  end
 end

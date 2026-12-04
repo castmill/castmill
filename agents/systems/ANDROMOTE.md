@@ -168,8 +168,11 @@ States: `requested` → `active` (device peer connected) → `ended`.
 (not active within 90 s), `viewer_gone` (no viewer for 120 s), `max_duration`
 (4 h), `revoked`, `device_ended` or `error`.
 
-Only one session per device can be open (`requested` or `active`); creating a
-new one ends the previous one with `replaced`. A session belongs to the user who
+Only one session per installation can be open (`requested` or `active`,
+unique index `andromote_sessions_one_open_per_installation`); creating a new
+one ends the previous one with `replaced`. Sessions and audit events carry
+`installation_id` and `organization_id`; `device_id` is cleared when the device
+is removed. The poll waits on `andromote:installation:<installation_id>`. A session belongs to the user who
 created it. Only that user can obtain viewer tokens for it, and any user with
 `remote_access` can end it.
 
@@ -332,7 +335,8 @@ The relay JSON-decodes only CONTROL frames that contain `"fs_` or
 `clipboard_to_device`, `clipboard_from_device` (counted, not stored
 per change). Other events: `enrollment_pending`, `enrollment_approved`,
 `enrolled` (zero-touch), `revoked`, `session_requested`, `session_started`,
-`session_ended` (with `reason` and `duration_s`). Each event has the device,
+`session_ended` (with `reason` and `duration_s`), `device_removed` and
+`device_reregistered`. Each event has the installation, organization, device,
 session, user and IP where known.
 
 ## Dashboard REST API (authenticated user)
@@ -371,8 +375,50 @@ Players report the `remote_management` capability in `/devices/:id/info`
 management** panel is shown when the capability is `true`, or when the device
 already has an Andromote installation (older player builds that do not report
 the capability). Users with `remote_access` see **Recent connections** (from
-`/connections`, reloaded on every status poll or push) and an expandable
-**Recent activity** audit log.
+`/connections`, reloaded on every status poll or push): one row per remote
+session with who, when, IP, duration and end reason. The expandable **Audit
+log** (`/events`) lists every Andromote event (approvals, revocations, session
+lifecycle, file transfers, clipboard use, device removal). Both sections show a
+one-line hint explaining their purpose.
+
+## Removed devices (unregistered installations)
+
+Removing a device from Castmill (`Devices.delete_device/2`) calls
+`Andromote.detach_device/1` in the same transaction:
+
+- An **active** installation is kept as *unregistered*: `device_id` becomes
+  `nil` and it stores the device's `organization_id`, `hardware_id`,
+  `device_name` and `unregistered_at`. Its token keeps working, so the agent
+  keeps polling and stays reachable (no agent change needed). An agent that
+  lost its token re-enrolls into it only with the same enrollment secret.
+- Pending and revoked installations are deleted.
+- Sessions and audit events are kept (`device_id` nilified by the database,
+  `installation_id`/`organization_id` remain). Deleting the organization
+  deletes everything.
+
+**Access**: only `admin` and `device_manager` of the device's last
+organization (`Andromote.can_access_unregistered?/2`). Team-based device access
+no longer applies once the device is gone. The devices page shows a
+**Removed devices with remote access** section (`UnregisteredAndromote`, polls
+every 15 s, hidden for other roles or when empty) with **Connect** (opens
+`/org/:orgId/andromote/unregistered/:installationId`, the same viewer with an
+organization-scoped API) and **Register again** (pincode dialog).
+
+| Method | Path | Result |
+| --- | --- | --- |
+| GET | `/dashboard/organizations/:organization_id/andromote/unregistered` | `{data: [{id, device_name, hardware_id, online, last_seen_at, last_ip, unregistered_at, model, android_version, app_version, session}]}` |
+| POST | `/dashboard/organizations/:organization_id/andromote/unregistered/:installation_id/sessions` | like the device route; `404` once the installation is linked again |
+| POST | `.../unregistered/:installation_id/sessions/:id/token` | fresh viewer token for the session owner |
+| DELETE | `.../unregistered/:installation_id/sessions/:id` | ends the session |
+
+**Registering again**: `Devices.register_device/4` (and enrollment of a device
+without an installation) calls `Andromote.relink_device/1`. The unregistered
+installation with the same `hardware_id` **in the same organization** is linked
+to the new device, together with its sessions and audit events, and logs
+`device_reregistered`. Registration is unauthenticated and the player reports
+its own hardware id, so an installation is never moved to another
+organization: registering the device elsewhere leaves it unregistered in the
+old organization, where its admins can still connect to it.
 
 ## Configuration (backend)
 

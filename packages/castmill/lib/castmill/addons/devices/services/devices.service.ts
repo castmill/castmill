@@ -15,6 +15,7 @@ import { DeviceCommand } from '../types/device-command.type';
 import { DeviceEvent } from '../interfaces/device-event.interface';
 import {
   AndromoteConnection,
+  AndromoteUnregistered,
   AndromoteEventsPage,
   AndromoteSessionGrant,
   AndromoteStatus,
@@ -841,6 +842,26 @@ export const DevicesService = {
     }
     const data = result?.data ?? [];
     return { data, count: result?.count ?? data.length };
+  },
+
+  /**
+   * Andromote installations of removed devices (admins and device managers).
+   */
+  async listUnregisteredAndromote(
+    baseUrl: string,
+    organizationId: string
+  ): Promise<AndromoteUnregistered[]> {
+    const response = await authFetch(
+      `${baseUrl}/dashboard/organizations/${encodeURIComponent(
+        organizationId
+      )}/andromote/unregistered`,
+      { method: 'GET', headers: { 'Content-Type': 'application/json' } }
+    );
+    const result = await handleResponse<{ data: AndromoteUnregistered[] }>(
+      response,
+      { parse: true }
+    );
+    return result?.data ?? [];
   },
 };
 

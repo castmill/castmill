@@ -1697,7 +1697,8 @@
       "noPermission": "Tu rol no permite el acceso remoto a dispositivos.",
       "offlineHint": "Andromote está sin conexión. Las sesiones remotas estarán disponibles cuando vuelva a conectarse.",
       "approveFirst": "Aprueba la instalación para habilitar las sesiones remotas.",
-      "recentActivity": "Actividad reciente",
+      "auditLog": "Registro de auditoría",
+      "auditLogHint": "Todo lo realizado con Andromote, incluidas aprobaciones, transferencias de archivos y uso del portapapeles.",
       "eventsFailed": "No se pudo cargar la actividad reciente.",
       "noEvents": "Todavía no hay actividad.",
       "events": {
@@ -1715,7 +1716,9 @@
         "file_mkdir": "Carpeta creada",
         "clipboard_to_device": "Portapapeles enviado al dispositivo",
         "clipboard_from_device": "Portapapeles leído del dispositivo",
-        "other": "Evento: {{type}}"
+        "other": "Evento: {{type}}",
+        "device_removed": "Dispositivo eliminado de Castmill",
+        "device_reregistered": "Dispositivo registrado de nuevo"
       },
       "renamedTo": "a {{path}}",
       "reason": "motivo: {{reason}}",
@@ -1735,6 +1738,7 @@
       "removed": "Instalación eliminada.",
       "removeFailed": "No se pudo eliminar la instalación.",
       "recentConnections": "Conexiones recientes",
+      "connectionsHint": "Sesiones remotas a este dispositivo: quién se conectó, cuándo y durante cuánto tiempo.",
       "noConnections": "Aún no hay conexiones remotas.",
       "connectionsFailed": "No se pudieron cargar las conexiones recientes.",
       "connectionInProgress": "En curso",
@@ -1748,6 +1752,16 @@
         "revoked": "Acceso revocado",
         "device_ended": "Finalizada por el dispositivo",
         "error": "Finalizada por un error"
+      },
+      "unregistered": {
+        "title": "Dispositivos eliminados con acceso remoto",
+        "description": "Estos dispositivos Android se eliminaron de Castmill, pero Andromote sigue ejecutándose en ellos. Conéctate para repararlos o vuelve a registrarlos.",
+        "unnamed": "Dispositivo sin nombre",
+        "removedAt": "Eliminado",
+        "lastIp": "Última dirección IP",
+        "sessionActive": "Hay una sesión remota en curso.",
+        "connect": "Conectar",
+        "register": "Registrar de nuevo"
       }
     }
   },
@@ -2709,6 +2723,7 @@
         "disconnected": "Se perdió la conexión con el dispositivo.",
         "unknown": "La operación con el archivo falló."
       }
-    }
+    },
+    "unregisteredNotice": "Este dispositivo se eliminó de Castmill. Vuelve a registrarlo para gestionarlo con normalidad."
   }
 }

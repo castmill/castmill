@@ -1681,7 +1681,8 @@
       "noPermission": "Votre rôle ne permet pas l'accès à distance aux appareils.",
       "offlineHint": "Andromote est hors ligne. Les sessions à distance seront disponibles dès sa reconnexion.",
       "approveFirst": "Approuvez l'installation pour activer les sessions à distance.",
-      "recentActivity": "Activité récente",
+      "auditLog": "Journal d'audit",
+      "auditLogHint": "Tout ce qui a été fait via Andromote, y compris les approbations, les transferts de fichiers et l'utilisation du presse-papiers.",
       "eventsFailed": "Impossible de charger l'activité récente.",
       "noEvents": "Aucune activité pour le moment.",
       "events": {
@@ -1699,7 +1700,9 @@
         "file_mkdir": "Dossier créé",
         "clipboard_to_device": "Presse-papiers envoyé à l'appareil",
         "clipboard_from_device": "Presse-papiers lu depuis l'appareil",
-        "other": "Événement : {{type}}"
+        "other": "Événement : {{type}}",
+        "device_removed": "Appareil supprimé de Castmill",
+        "device_reregistered": "Appareil enregistré à nouveau"
       },
       "renamedTo": "vers {{path}}",
       "reason": "motif : {{reason}}",
@@ -1719,6 +1722,7 @@
       "removed": "Installation supprimée.",
       "removeFailed": "Impossible de supprimer l’installation.",
       "recentConnections": "Connexions récentes",
+      "connectionsHint": "Sessions à distance vers cet appareil : qui s'est connecté, quand et pendant combien de temps.",
       "noConnections": "Aucune connexion à distance pour le moment.",
       "connectionsFailed": "Impossible de charger les connexions récentes.",
       "connectionInProgress": "En cours",
@@ -1732,6 +1736,16 @@
         "revoked": "Accès révoqué",
         "device_ended": "Terminée par l'appareil",
         "error": "Terminée par une erreur"
+      },
+      "unregistered": {
+        "title": "Appareils supprimés avec accès à distance",
+        "description": "Ces appareils Android ont été supprimés de Castmill, mais Andromote y fonctionne toujours. Connectez-vous pour les réparer ou enregistrez-les à nouveau.",
+        "unnamed": "Appareil sans nom",
+        "removedAt": "Supprimé",
+        "lastIp": "Dernière adresse IP",
+        "sessionActive": "Une session à distance est en cours.",
+        "connect": "Se connecter",
+        "register": "Enregistrer à nouveau"
       }
     }
   },
@@ -2720,6 +2734,7 @@
         "disconnected": "La connexion à l'appareil a été perdue.",
         "unknown": "L'opération sur le fichier a échoué."
       }
-    }
+    },
+    "unregisteredNotice": "Cet appareil a été supprimé de Castmill. Enregistrez-le à nouveau pour le gérer normalement."
   }
 }

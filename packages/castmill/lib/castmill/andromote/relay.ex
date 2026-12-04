@@ -89,7 +89,7 @@ defmodule Castmill.Andromote.Relay do
 
     state = %{
       session_id: session.id,
-      device_id: session.device_id,
+      audit: Andromote.session_audit_ids(session),
       user_id: session.user_id,
       node_id: node_id,
       peers: %{"device" => nil, "viewer" => nil},
@@ -186,13 +186,14 @@ defmodule Castmill.Andromote.Relay do
   @impl true
   def terminate(_reason, state) do
     if state.clipboard_from_device > 0 do
-      Andromote.log_event(%{
-        device_id: state.device_id,
-        session_id: state.session_id,
-        user_id: state.user_id,
-        event_type: "clipboard_from_device",
-        metadata: %{"count" => state.clipboard_from_device}
-      })
+      Andromote.log_event(
+        Map.merge(state.audit, %{
+          session_id: state.session_id,
+          user_id: state.user_id,
+          event_type: "clipboard_from_device",
+          metadata: %{"count" => state.clipboard_from_device}
+        })
+      )
     end
 
     :ok
@@ -345,14 +346,15 @@ defmodule Castmill.Andromote.Relay do
         {:ok, %{"t" => t} = msg} when t in @audited ->
           ip = get_in(state, [:peer_meta, "viewer", :ip])
 
-          Andromote.log_event(%{
-            device_id: state.device_id,
-            session_id: state.session_id,
-            user_id: get_in(state, [:peer_meta, "viewer", :user_id]) || state.user_id,
-            event_type: audit_type(t),
-            metadata: audit_metadata(t, msg),
-            ip: ip
-          })
+          Andromote.log_event(
+            Map.merge(state.audit, %{
+              session_id: state.session_id,
+              user_id: get_in(state, [:peer_meta, "viewer", :user_id]) || state.user_id,
+              event_type: audit_type(t),
+              metadata: audit_metadata(t, msg),
+              ip: ip
+            })
+          )
 
         _ ->
           :ok

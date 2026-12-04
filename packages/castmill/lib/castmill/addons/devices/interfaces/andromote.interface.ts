@@ -74,3 +74,18 @@ export interface AndromoteEventsPage {
   data: AndromoteEvent[];
   count: number;
 }
+
+/** Andromote on a device that was removed from Castmill. */
+export interface AndromoteUnregistered {
+  id: string;
+  device_name: string | null;
+  hardware_id: string | null;
+  online: boolean;
+  last_seen_at: string | null;
+  last_ip: string | null;
+  unregistered_at: string | null;
+  model?: string | null;
+  android_version?: string | null;
+  app_version?: string | null;
+  session: { id: string; status: string; user_id: string | null } | null;
+}

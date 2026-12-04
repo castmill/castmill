@@ -1706,7 +1706,8 @@
       "noPermission": "Your role does not allow remote access to devices.",
       "offlineHint": "Andromote is offline. Remote sessions are available when it reconnects.",
       "approveFirst": "Approve the installation to enable remote sessions.",
-      "recentActivity": "Recent activity",
+      "auditLog": "Audit log",
+      "auditLogHint": "Everything done through Andromote, including approvals, file transfers and clipboard use.",
       "eventsFailed": "Could not load recent activity.",
       "noEvents": "No activity yet.",
       "events": {
@@ -1724,7 +1725,9 @@
         "file_mkdir": "Folder created",
         "clipboard_to_device": "Clipboard sent to device",
         "clipboard_from_device": "Clipboard read from device",
-        "other": "Event: {{type}}"
+        "other": "Event: {{type}}",
+        "device_removed": "Device removed from Castmill",
+        "device_reregistered": "Device registered again"
       },
       "renamedTo": "to {{path}}",
       "reason": "reason: {{reason}}",
@@ -1744,6 +1747,7 @@
       "removed": "Installation removed.",
       "removeFailed": "Could not remove the installation.",
       "recentConnections": "Recent connections",
+      "connectionsHint": "Remote sessions to this device: who connected, when and for how long.",
       "noConnections": "No remote connections yet.",
       "connectionsFailed": "Could not load recent connections.",
       "connectionInProgress": "In progress",
@@ -1757,6 +1761,16 @@
         "revoked": "Access revoked",
         "device_ended": "Ended by device",
         "error": "Ended by an error"
+      },
+      "unregistered": {
+        "title": "Removed devices with remote access",
+        "description": "These Android devices were removed from Castmill, but Andromote still runs on them. Connect to fix them, or register them again.",
+        "unnamed": "Unnamed device",
+        "removedAt": "Removed",
+        "lastIp": "Last IP address",
+        "sessionActive": "A remote session is in progress.",
+        "connect": "Connect",
+        "register": "Register again"
       }
     }
   },
@@ -2703,6 +2717,7 @@
         "disconnected": "The connection to the device was lost.",
         "unknown": "The file operation failed."
       }
-    }
+    },
+    "unregisteredNotice": "This device was removed from Castmill. Register it again to manage it normally."
   }
 }

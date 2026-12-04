@@ -12,6 +12,8 @@ defmodule Castmill.Andromote.Event do
     field(:ip, :string)
 
     belongs_to(:device, Castmill.Devices.Device)
+    belongs_to(:installation, Castmill.Andromote.Installation)
+    belongs_to(:organization, Castmill.Organizations.Organization)
     belongs_to(:session, Castmill.Andromote.Session)
     belongs_to(:user, Castmill.Accounts.User)
 
@@ -20,8 +22,17 @@ defmodule Castmill.Andromote.Event do
 
   def changeset(event, attrs) do
     event
-    |> cast(attrs, [:device_id, :session_id, :user_id, :event_type, :metadata, :ip])
-    |> validate_required([:device_id, :event_type])
+    |> cast(attrs, [
+      :device_id,
+      :installation_id,
+      :organization_id,
+      :session_id,
+      :user_id,
+      :event_type,
+      :metadata,
+      :ip
+    ])
+    |> validate_required([:event_type])
     |> validate_length(:event_type, max: 64)
   end
 end

@@ -21,7 +21,11 @@ import {
 import { useI18n } from '../../i18n';
 import { usePermissions } from '../../hooks/usePermissions';
 import { baseUrl as defaultBaseUrl } from '../../env';
-import { AndromoteService } from '../../services/andromote.service';
+import {
+  AndromoteService,
+  unregisteredAndromoteApi,
+} from '../../services/andromote.service';
+import type { Role } from '../../services/permissions.service';
 import {
   AndromoteApi,
   AndromoteSession,
@@ -103,6 +107,8 @@ export interface AndromoteViewerProps {
   baseUrl?: string;
   WebSocketImpl?: typeof WebSocket;
   videoEnvironment?: VideoEnvironment;
+  /** Shown below the header, e.g. for devices removed from Castmill. */
+  notice?: string;
 }
 
 export const AndromoteViewer: Component<AndromoteViewerProps> = (props) => {
@@ -415,6 +421,11 @@ export const AndromoteViewer: Component<AndromoteViewerProps> = (props) => {
           </p>
         </Show>
       </header>
+      <Show when={props.notice}>
+        <p class="andromote-notice" role="note">
+          {props.notice}
+        </p>
+      </Show>
 
       <main class="andromote-main">
         <RemoteScreen
@@ -523,6 +534,47 @@ const AndromotePage: Component = () => {
       >
         <Show when={params.deviceId} keyed>
           {(deviceId) => <AndromoteViewer deviceId={deviceId} />}
+        </Show>
+      </Show>
+    </Show>
+  );
+};
+
+/** Roles that may reach devices that were removed from Castmill. */
+const UNREGISTERED_ROLES: Role[] = ['admin', 'device_manager'];
+
+/**
+ * Route component for `/org/:orgId/andromote/unregistered/:installationId`:
+ * a device that was removed from Castmill but still runs Andromote.
+ */
+export const UnregisteredAndromotePage: Component = () => {
+  const params = useParams();
+  const { t } = useI18n();
+  const permissions = usePermissions();
+
+  return (
+    <Show
+      when={permissions.isLoaded()}
+      fallback={
+        <div class="andromote-page andromote-centered" role="status">
+          {t('common.loading')}
+        </div>
+      }
+    >
+      <Show
+        when={permissions.hasAnyRole(UNREGISTERED_ROLES)}
+        fallback={
+          <div class="andromote-page andromote-centered" role="alert">
+            {t('andromote.noPermission')}
+          </div>
+        }
+      >
+        <Show when={params.orgId && params.installationId} keyed>
+          <AndromoteViewer
+            deviceId={params.installationId}
+            api={unregisteredAndromoteApi(params.orgId)}
+            notice={t('andromote.unregisteredNotice')}
+          />
         </Show>
       </Show>
     </Show>

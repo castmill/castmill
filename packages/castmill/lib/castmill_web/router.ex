@@ -814,6 +814,27 @@ defmodule CastmillWeb.Router do
       put("/:resource_type/:resource_id/tags", TagController, :set_resource_tags)
       delete("/:resource_type/:resource_id/tags/:tag_id", TagController, :untag_resource)
 
+      # Andromote on removed devices (organization admins and device managers only)
+      get("/andromote/unregistered", AndromoteUnregisteredController, :index)
+
+      post(
+        "/andromote/unregistered/:installation_id/sessions",
+        AndromoteUnregisteredController,
+        :create_session
+      )
+
+      post(
+        "/andromote/unregistered/:installation_id/sessions/:id/token",
+        AndromoteUnregisteredController,
+        :session_token
+      )
+
+      delete(
+        "/andromote/unregistered/:installation_id/sessions/:id",
+        AndromoteUnregisteredController,
+        :end_session
+      )
+
       # Fall back route for all other resources
       resources "/:resources", ResourceController, except: [:new, :edit] do
       end
@@ -858,6 +879,7 @@ defmodule CastmillWeb.Router do
     )
 
     delete("/devices/:device_id/andromote/sessions/:id", AndromoteController, :end_session)
+
     get("/devices/:device_id/events", DeviceController, :list_events)
     delete("/devices/:device_id/events", DeviceController, :delete_events)
     get("/devices/:device_id/cache", DeviceController, :get_cache)

@@ -19,6 +19,7 @@ import { I18nProvider } from '../../i18n';
 import AndromotePage, {
   AndromoteViewer,
   QUALITY_PRESETS,
+  UnregisteredAndromotePage,
 } from './andromote-page';
 import { FrameType, encodeVideoFrame } from './protocol';
 import { asWebSocket, MockWebSocket } from './test-helpers';
@@ -26,6 +27,13 @@ import { asWebSocket, MockWebSocket } from './test-helpers';
 const permissions = vi.hoisted(() => ({
   isLoaded: vi.fn(() => true),
   canPerformAction: vi.fn(() => true),
+  hasAnyRole: vi.fn((_roles: string[]) => true),
+}));
+
+const unregisteredApi = vi.hoisted(() => ({
+  createSession: vi.fn(() => new Promise(() => undefined)),
+  refreshToken: vi.fn(),
+  endSession: vi.fn(),
 }));
 
 vi.mock('../../hooks/usePermissions', () => ({
@@ -34,7 +42,11 @@ vi.mock('../../hooks/usePermissions', () => ({
 
 vi.mock('@solidjs/router', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@solidjs/router')>()),
-  useParams: () => ({ orgId: 'o1', deviceId: 'page-device' }),
+  useParams: () => ({
+    orgId: 'o1',
+    deviceId: 'page-device',
+    installationId: 'inst-1',
+  }),
 }));
 
 vi.mock('../../services/andromote.service', () => ({
@@ -43,6 +55,7 @@ vi.mock('../../services/andromote.service', () => ({
     refreshToken: vi.fn(),
     endSession: vi.fn(),
   },
+  unregisteredAndromoteApi: vi.fn(() => unregisteredApi),
 }));
 
 const grant = {
@@ -443,5 +456,48 @@ describe('AndromotePage', () => {
       expect(AndromoteService.createSession).toHaveBeenCalledWith('page-device')
     );
     expect(screen.getByLabelText('Remote device screen')).toBeInTheDocument();
+  });
+});
+
+describe('UnregisteredAndromotePage', () => {
+  beforeEach(() => {
+    permissions.isLoaded.mockReturnValue(true);
+    permissions.hasAnyRole.mockReturnValue(true);
+  });
+
+  afterEach(() => cleanup());
+
+  const renderPage = () =>
+    render(() => (
+      <I18nProvider>
+        <ToastProvider>
+          <UnregisteredAndromotePage />
+        </ToastProvider>
+      </I18nProvider>
+    ));
+
+  it('only allows organization admins and device managers', () => {
+    permissions.hasAnyRole.mockReturnValue(false);
+    renderPage();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      "You don't have permission to control devices remotely with Andromote."
+    );
+    expect(permissions.hasAnyRole).toHaveBeenCalledWith([
+      'admin',
+      'device_manager',
+    ]);
+  });
+
+  it('connects to the installation through the organization API', async () => {
+    const { unregisteredAndromoteApi } =
+      await import('../../services/andromote.service');
+    renderPage();
+    await waitFor(() =>
+      expect(unregisteredApi.createSession).toHaveBeenCalledWith('inst-1')
+    );
+    expect(unregisteredAndromoteApi).toHaveBeenCalledWith('o1');
+    expect(screen.getByRole('note')).toHaveTextContent(
+      'This device was removed from Castmill.'
+    );
   });
 });

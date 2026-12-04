@@ -17,6 +17,17 @@
   text-align: center;
 }
 
+.andromote-notice {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0.5em 1em;
+  border-bottom: 1px solid var(--cm-border-color);
+  background: var(--cm-warning-bg);
+  color: var(--cm-warning-color);
+  font-size: 0.875em;
+  overflow-wrap: anywhere;
+}
+
 .andromote-header {
   flex: 0 0 auto;
   padding: 0.5em 1em;

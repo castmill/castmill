@@ -243,7 +243,7 @@ defmodule Castmill.AndromoteTest do
       device: device,
       user: user
     } do
-      Notifier.subscribe("andromote:device:#{device.id}")
+      Notifier.subscribe(Andromote.installation_topic(Andromote.get_installation(device.id).id))
 
       {:ok, first} =
         Andromote.create_session(device.id, user.id,
@@ -401,6 +401,148 @@ defmodule Castmill.AndromoteTest do
       assert_receive {:andromote, "e", %{"a" => 1}}
 
       assert :ok = Notifier.handle_notification("not json")
+    end
+  end
+
+  describe "removed devices" do
+    setup %{device: device, device_token: token, user: user} do
+      {inst, raw} = activate(device, token)
+      {:ok, session} = Andromote.create_session(device.id, user.id)
+      {:ok, _} = Andromote.end_session(session.id, "stopped")
+      %{installation: inst, agent_token: raw, session: session}
+    end
+
+    defp register_again(organization, hardware_id) do
+      {:ok, registration} = device_registration_fixture(%{hardware_id: hardware_id})
+
+      {:ok, {device, _token}} =
+        Castmill.Devices.register_device(organization.id, registration.pincode, %{
+          name: "Again"
+        })
+
+      device
+    end
+
+    test "keeps an active installation, its history and token", %{
+      device: device,
+      organization: organization,
+      installation: inst,
+      agent_token: raw,
+      session: session,
+      user: user
+    } do
+      assert {:ok, _} = Castmill.Devices.delete_device(device)
+
+      unregistered = Repo.get!(Installation, inst.id)
+      assert unregistered.device_id == nil
+      assert unregistered.organization_id == organization.id
+      assert unregistered.hardware_id == device.hardware_id
+      assert unregistered.device_name == device.name
+      assert unregistered.unregistered_at
+
+      # The agent keeps polling with its token.
+      assert Andromote.authenticate_token(raw).id == inst.id
+
+      kept = Repo.get!(Session, session.id)
+      assert kept.device_id == nil and kept.installation_id == inst.id
+
+      types =
+        Repo.all(
+          from(e in Event,
+            where: e.installation_id == ^inst.id,
+            order_by: [e.inserted_at, e.id],
+            select: e.event_type
+          )
+        )
+
+      assert "session_ended" in types and "device_removed" in types
+
+      assert [%{id: id, online: true, session: nil}] =
+               Andromote.list_unregistered(organization.id)
+
+      assert id == inst.id
+
+      # Sessions can still be created and reach the agent.
+      Notifier.subscribe(Andromote.installation_topic(inst.id))
+      assert {:ok, new} = Andromote.create_installation_session(unregistered, user.id)
+      assert new.device_id == nil and new.organization_id == organization.id
+      assert_receive {:andromote, "session_requested", _}
+      assert Andromote.open_session(inst.id).id == new.id
+    end
+
+    test "deletes pending installations", %{organization: organization} do
+      other = device_fixture(%{organization_id: organization.id})
+      {:pending, pending} = enroll(other)
+
+      assert {:ok, _} = Castmill.Devices.delete_device(other)
+      refute Repo.get(Installation, pending.id)
+    end
+
+    test "agent with lost token re-enrolls with the same secret only", %{
+      device: device,
+      installation: inst
+    } do
+      {:ok, _} = Castmill.Devices.delete_device(device)
+
+      assert {:error, :unknown_device} =
+               Andromote.enroll(
+                 %{
+                   "hardware_id" => device.hardware_id,
+                   "enrollment_secret" => String.duplicate("x", 32)
+                 },
+                 nil
+               )
+
+      assert {:active, %{id: id}, raw} = enroll(device)
+      assert id == inst.id
+      assert Andromote.authenticate_token(raw).id == inst.id
+    end
+
+    test "registering again in the same organization relinks history", %{
+      device: device,
+      organization: organization,
+      installation: inst,
+      session: session
+    } do
+      {:ok, _} = Castmill.Devices.delete_device(device)
+      new_device = register_again(organization, device.hardware_id)
+
+      linked = Repo.get!(Installation, inst.id)
+      assert linked.device_id == new_device.id
+      assert linked.unregistered_at == nil
+      assert linked.device_name == "Again"
+      assert Andromote.get_installation(new_device.id).id == inst.id
+      assert Repo.get!(Session, session.id).device_id == new_device.id
+      assert "device_reregistered" in event_types(new_device.id)
+      assert "session_ended" in event_types(new_device.id)
+      assert Andromote.list_unregistered(organization.id) == []
+    end
+
+    test "registering in another organization does not move the installation", %{
+      device: device,
+      organization: organization,
+      installation: inst
+    } do
+      {:ok, _} = Castmill.Devices.delete_device(device)
+      other_org = organization_fixture(%{network_id: organization.network_id, name: "Other org"})
+      new_device = register_again(other_org, device.hardware_id)
+
+      assert Repo.get!(Installation, inst.id).device_id == nil
+      assert Andromote.get_installation(new_device.id) == nil
+      assert [%{id: id}] = Andromote.list_unregistered(organization.id)
+      assert id == inst.id
+      assert Andromote.list_unregistered(other_org.id) == []
+    end
+
+    test "only admins and device managers have access", %{organization: organization} do
+      for {role, allowed} <- [admin: true, device_manager: true, manager: false, member: false] do
+        user = user_fixture(%{network_id: organization.network_id})
+        {:ok, _} = Castmill.Organizations.set_user_role(organization.id, user.id, role)
+        assert Andromote.can_access_unregistered?(organization.id, user.id) == allowed
+      end
+
+      outsider = user_fixture(%{network_id: organization.network_id})
+      refute Andromote.can_access_unregistered?(organization.id, outsider.id)
     end
   end
 end

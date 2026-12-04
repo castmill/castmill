@@ -1669,7 +1669,8 @@
       "noPermission": "您的角色不允许远程访问设备。",
       "offlineHint": "Andromote 已离线。重新连接后即可使用远程会话。",
       "approveFirst": "请批准安装以启用远程会话。",
-      "recentActivity": "最近活动",
+      "auditLog": "审计日志",
+      "auditLogHint": "通过 Andromote 执行的所有操作，包括批准、文件传输和剪贴板使用。",
       "eventsFailed": "无法加载最近活动。",
       "noEvents": "暂无活动。",
       "events": {
@@ -1687,7 +1688,9 @@
         "file_mkdir": "文件夹已创建",
         "clipboard_to_device": "剪贴板已发送到设备",
         "clipboard_from_device": "已从设备读取剪贴板",
-        "other": "事件：{{type}}"
+        "other": "事件：{{type}}",
+        "device_removed": "设备已从 Castmill 中移除",
+        "device_reregistered": "设备已重新注册"
       },
       "renamedTo": "改为 {{path}}",
       "reason": "原因：{{reason}}",
@@ -1707,6 +1710,7 @@
       "removed": "安装已移除。",
       "removeFailed": "无法移除安装。",
       "recentConnections": "最近的连接",
+      "connectionsHint": "此设备的远程会话：谁在何时连接以及连接了多长时间。",
       "noConnections": "尚无远程连接。",
       "connectionsFailed": "无法加载最近的连接。",
       "connectionInProgress": "进行中",
@@ -1720,6 +1724,16 @@
         "revoked": "访问已撤销",
         "device_ended": "由设备结束",
         "error": "因错误结束"
+      },
+      "unregistered": {
+        "title": "具有远程访问权限的已移除设备",
+        "description": "这些 Android 设备已从 Castmill 中移除，但 Andromote 仍在其上运行。连接以修复它们，或重新注册。",
+        "unnamed": "未命名设备",
+        "removedAt": "移除时间",
+        "lastIp": "最后 IP 地址",
+        "sessionActive": "远程会话正在进行中。",
+        "connect": "连接",
+        "register": "重新注册"
       }
     }
   },
@@ -2708,6 +2722,7 @@
         "disconnected": "与设备的连接已中断。",
         "unknown": "文件操作失败。"
       }
-    }
+    },
+    "unregisteredNotice": "此设备已从 Castmill 中移除。重新注册后即可正常管理。"
   }
 }

@@ -20,6 +20,8 @@ defmodule Castmill.Andromote.Session do
     field(:ended_at, :utc_datetime)
 
     belongs_to(:device, Castmill.Devices.Device)
+    belongs_to(:installation, Castmill.Andromote.Installation)
+    belongs_to(:organization, Castmill.Organizations.Organization)
     belongs_to(:user, Castmill.Accounts.User)
 
     timestamps()
@@ -31,6 +33,8 @@ defmodule Castmill.Andromote.Session do
     session
     |> cast(attrs, [
       :device_id,
+      :installation_id,
+      :organization_id,
       :user_id,
       :status,
       :end_reason,
@@ -41,9 +45,9 @@ defmodule Castmill.Andromote.Session do
       :started_at,
       :ended_at
     ])
-    |> validate_required([:device_id, :status])
+    |> validate_required([:installation_id, :status])
     |> validate_inclusion(:status, @statuses)
     |> validate_inclusion(:end_reason, @end_reasons)
-    |> unique_constraint(:device_id, name: :andromote_sessions_one_open_per_device)
+    |> unique_constraint(:installation_id, name: :andromote_sessions_one_open_per_installation)
   end
 end

@@ -72,6 +72,14 @@ const AndromotePage = lazy(
   () => import('./pages/andromote-page/andromote-page')
 );
 const OrganizationAndromotePage = organizationRoute(AndromotePage);
+const UnregisteredAndromotePage = lazy(() =>
+  import('./pages/andromote-page/andromote-page').then((m) => ({
+    default: m.UnregisteredAndromotePage,
+  }))
+);
+const OrganizationUnregisteredAndromotePage = organizationRoute(
+  UnregisteredAndromotePage
+);
 
 const root = document.getElementById('root');
 
@@ -279,6 +287,20 @@ render(() => {
                   <Suspense fallback={<LoadingFallback />}>
                     <ProtectedRoute>
                       {() => <OrganizationAndromotePage {...props} />}
+                    </ProtectedRoute>
+                  </Suspense>
+                )}
+              />
+
+              {/* Andromote on a device removed from Castmill */}
+              <Route
+                path="/org/:orgId/andromote/unregistered/:installationId"
+                component={(props: any) => (
+                  <Suspense fallback={<LoadingFallback />}>
+                    <ProtectedRoute>
+                      {() => (
+                        <OrganizationUnregisteredAndromotePage {...props} />
+                      )}
                     </ProtectedRoute>
                   </Suspense>
                 )}

@@ -57,6 +57,8 @@ const KNOWN_EVENTS = new Set([
   'file_mkdir',
   'clipboard_to_device',
   'clipboard_from_device',
+  'device_removed',
+  'device_reregistered',
 ]);
 
 export type AndromoteDisplayStatus =
@@ -574,6 +576,9 @@ export const AndromotePanel: Component<AndromotePanelProps> = (props) => {
               <h4 id={`andromote-connections-${props.deviceId}`}>
                 {t('devices.andromote.recentConnections')}
               </h4>
+              <p class="andromote-panel-muted">
+                {t('devices.andromote.connectionsHint')}
+              </p>
               <Show
                 when={connections()}
                 fallback={
@@ -637,8 +642,11 @@ export const AndromotePanel: Component<AndromotePanelProps> = (props) => {
                   class="andromote-panel-chevron"
                   aria-hidden="true"
                 />
-                {t('devices.andromote.recentActivity')}
+                {t('devices.andromote.auditLog')}
               </summary>
+              <p class="andromote-panel-muted">
+                {t('devices.andromote.auditLogHint')}
+              </p>
               <Show
                 when={events()}
                 fallback={

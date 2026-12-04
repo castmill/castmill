@@ -2,7 +2,10 @@ defmodule Castmill.Andromote.Installation do
   @moduledoc """
   An Andromote app installed on a Castmill Android device.
 
-  The device-side token is only stored as a SHA-256 hash.
+  The device-side token is only stored as a SHA-256 hash. When the device is
+  removed, the installation is kept as *unregistered* (`device_id` nil,
+  `unregistered_at` set) for its last organization, so it can still be reached
+  and is linked to the device again when the player registers once more.
   """
   use Ecto.Schema
   import Ecto.Changeset
@@ -30,8 +33,12 @@ defmodule Castmill.Andromote.Installation do
     field(:screen, :map, default: %{})
     field(:last_seen_at, :utc_datetime)
     field(:last_ip, :string)
+    field(:hardware_id, :string)
+    field(:device_name, :string)
+    field(:unregistered_at, :utc_datetime)
 
     belongs_to(:device, Castmill.Devices.Device)
+    belongs_to(:organization, Castmill.Organizations.Organization)
     belongs_to(:approved_by, Castmill.Accounts.User, foreign_key: :approved_by_user_id)
 
     timestamps()
@@ -52,11 +59,15 @@ defmodule Castmill.Andromote.Installation do
         :approved_by_user_id,
         :approved_at,
         :last_seen_at,
-        :last_ip
+        :last_ip,
+        :organization_id,
+        :hardware_id,
+        :device_name,
+        :unregistered_at
         | @metadata_fields
       ]
     )
-    |> validate_required([:device_id, :status])
+    |> validate_required([:status])
     |> validate_inclusion(:status, @statuses)
     |> validate_length(:app_version, max: 64)
     |> validate_length(:agent_version, max: 64)
@@ -64,6 +75,8 @@ defmodule Castmill.Andromote.Installation do
     |> validate_length(:model, max: 255)
     |> validate_length(:root_mode, max: 32)
     |> validate_length(:id_source, max: 32)
+    |> validate_length(:hardware_id, max: 255)
+    |> validate_length(:device_name, max: 255)
     |> unique_constraint(:device_id)
   end
 end

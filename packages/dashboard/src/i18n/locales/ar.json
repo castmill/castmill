@@ -1669,7 +1669,8 @@
       "noPermission": "لا يسمح دورك بالوصول إلى الأجهزة عن بُعد.",
       "offlineHint": "Andromote غير متصل. ستتوفر الجلسات عن بُعد عند إعادة اتصاله.",
       "approveFirst": "وافق على التثبيت لتمكين الجلسات عن بُعد.",
-      "recentActivity": "النشاط الأخير",
+      "auditLog": "سجل التدقيق",
+      "auditLogHint": "كل ما تم عبر Andromote، بما في ذلك الموافقات ونقل الملفات واستخدام الحافظة.",
       "eventsFailed": "تعذّر تحميل النشاط الأخير.",
       "noEvents": "لا يوجد نشاط بعد.",
       "events": {
@@ -1687,7 +1688,9 @@
         "file_mkdir": "تم إنشاء مجلد",
         "clipboard_to_device": "تم إرسال الحافظة إلى الجهاز",
         "clipboard_from_device": "تمت قراءة الحافظة من الجهاز",
-        "other": "حدث: {{type}}"
+        "other": "حدث: {{type}}",
+        "device_removed": "تمت إزالة الجهاز من Castmill",
+        "device_reregistered": "تمت إعادة تسجيل الجهاز"
       },
       "renamedTo": "إلى {{path}}",
       "reason": "السبب: {{reason}}",
@@ -1707,6 +1710,7 @@
       "removed": "تمت إزالة التثبيت.",
       "removeFailed": "تعذرت إزالة التثبيت.",
       "recentConnections": "الاتصالات الأخيرة",
+      "connectionsHint": "الجلسات عن بُعد إلى هذا الجهاز: من اتصل، ومتى، ولأي مدة.",
       "noConnections": "لا توجد اتصالات عن بُعد بعد.",
       "connectionsFailed": "تعذّر تحميل الاتصالات الأخيرة.",
       "connectionInProgress": "قيد التقدم",
@@ -1720,6 +1724,16 @@
         "revoked": "تم إلغاء الوصول",
         "device_ended": "أنهاها الجهاز",
         "error": "انتهت بسبب خطأ"
+      },
+      "unregistered": {
+        "title": "الأجهزة المحذوفة ذات الوصول عن بُعد",
+        "description": "تمت إزالة أجهزة Android هذه من Castmill، لكن Andromote لا يزال يعمل عليها. اتصل لإصلاحها أو أعد تسجيلها.",
+        "unnamed": "جهاز بدون اسم",
+        "removedAt": "تاريخ الإزالة",
+        "lastIp": "آخر عنوان IP",
+        "sessionActive": "توجد جلسة عن بُعد قيد التقدم.",
+        "connect": "اتصال",
+        "register": "إعادة التسجيل"
       }
     }
   },
@@ -2708,6 +2722,7 @@
         "disconnected": "انقطع الاتصال بالجهاز.",
         "unknown": "فشلت عملية الملف."
       }
-    }
+    },
+    "unregisteredNotice": "تمت إزالة هذا الجهاز من Castmill. أعد تسجيله لإدارته بشكل طبيعي."
   }
 }

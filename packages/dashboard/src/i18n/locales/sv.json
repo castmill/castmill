@@ -1664,7 +1664,8 @@
       "noPermission": "Din roll tillåter inte fjärråtkomst till enheter.",
       "offlineHint": "Andromote är offline. Fjärrsessioner blir tillgängliga när den ansluter igen.",
       "approveFirst": "Godkänn installationen för att aktivera fjärrsessioner.",
-      "recentActivity": "Senaste aktivitet",
+      "auditLog": "Granskningslogg",
+      "auditLogHint": "Allt som gjorts via Andromote, inklusive godkännanden, filöverföringar och användning av urklipp.",
       "eventsFailed": "Kunde inte läsa in senaste aktivitet.",
       "noEvents": "Ingen aktivitet ännu.",
       "events": {
@@ -1682,7 +1683,9 @@
         "file_mkdir": "Mapp skapad",
         "clipboard_to_device": "Urklipp skickat till enheten",
         "clipboard_from_device": "Urklipp läst från enheten",
-        "other": "Händelse: {{type}}"
+        "other": "Händelse: {{type}}",
+        "device_removed": "Enheten togs bort från Castmill",
+        "device_reregistered": "Enheten registrerades igen"
       },
       "renamedTo": "till {{path}}",
       "reason": "orsak: {{reason}}",
@@ -1702,6 +1705,7 @@
       "removed": "Installationen togs bort.",
       "removeFailed": "Det gick inte att ta bort installationen.",
       "recentConnections": "Senaste anslutningar",
+      "connectionsHint": "Fjärrsessioner till den här enheten: vem som anslöt, när och hur länge.",
       "noConnections": "Inga fjärranslutningar ännu.",
       "connectionsFailed": "Det gick inte att läsa in de senaste anslutningarna.",
       "connectionInProgress": "Pågår",
@@ -1715,6 +1719,16 @@
         "revoked": "Åtkomst återkallad",
         "device_ended": "Avslutad av enheten",
         "error": "Avslutad av ett fel"
+      },
+      "unregistered": {
+        "title": "Borttagna enheter med fjärråtkomst",
+        "description": "Dessa Android-enheter har tagits bort från Castmill, men Andromote körs fortfarande på dem. Anslut för att åtgärda dem eller registrera dem igen.",
+        "unnamed": "Namnlös enhet",
+        "removedAt": "Borttagen",
+        "lastIp": "Senaste IP-adress",
+        "sessionActive": "En fjärrsession pågår.",
+        "connect": "Anslut",
+        "register": "Registrera igen"
       }
     }
   },
@@ -2703,6 +2717,7 @@
         "disconnected": "Anslutningen till enheten bröts.",
         "unknown": "Filåtgärden misslyckades."
       }
-    }
+    },
+    "unregisteredNotice": "Den här enheten har tagits bort från Castmill. Registrera den igen för att hantera den som vanligt."
   }
 }

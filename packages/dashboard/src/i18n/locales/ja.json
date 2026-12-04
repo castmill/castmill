@@ -1670,7 +1670,8 @@
       "noPermission": "現在のロールではデバイスへのリモートアクセスは許可されていません。",
       "offlineHint": "Andromote はオフラインです。再接続するとリモートセッションを利用できます。",
       "approveFirst": "リモートセッションを有効にするにはインストールを承認してください。",
-      "recentActivity": "最近のアクティビティ",
+      "auditLog": "監査ログ",
+      "auditLogHint": "承認、ファイル転送、クリップボードの使用を含む、Andromote で行われたすべての操作です。",
       "eventsFailed": "最近のアクティビティを読み込めませんでした。",
       "noEvents": "まだアクティビティはありません。",
       "events": {
@@ -1688,7 +1689,9 @@
         "file_mkdir": "フォルダーを作成しました",
         "clipboard_to_device": "クリップボードをデバイスに送信しました",
         "clipboard_from_device": "デバイスのクリップボードを読み取りました",
-        "other": "イベント: {{type}}"
+        "other": "イベント: {{type}}",
+        "device_removed": "デバイスが Castmill から削除されました",
+        "device_reregistered": "デバイスが再登録されました"
       },
       "renamedTo": "→ {{path}} へ",
       "reason": "理由: {{reason}}",
@@ -1708,6 +1711,7 @@
       "removed": "インストールを削除しました。",
       "removeFailed": "インストールを削除できませんでした。",
       "recentConnections": "最近の接続",
+      "connectionsHint": "このデバイスへのリモートセッション：誰が、いつ、どのくらい接続したかを表示します。",
       "noConnections": "リモート接続はまだありません。",
       "connectionsFailed": "最近の接続を読み込めませんでした。",
       "connectionInProgress": "接続中",
@@ -1721,6 +1725,16 @@
         "revoked": "アクセスが取り消されました",
         "device_ended": "デバイスが終了",
         "error": "エラーで終了"
+      },
+      "unregistered": {
+        "title": "リモートアクセス可能な削除済みデバイス",
+        "description": "これらの Android デバイスは Castmill から削除されましたが、Andromote はまだ動作しています。接続して修復するか、再登録してください。",
+        "unnamed": "名前のないデバイス",
+        "removedAt": "削除日時",
+        "lastIp": "最後の IP アドレス",
+        "sessionActive": "リモートセッションが進行中です。",
+        "connect": "接続",
+        "register": "再登録"
       }
     }
   },
@@ -2709,6 +2723,7 @@
         "disconnected": "デバイスとの接続が失われました。",
         "unknown": "ファイル操作に失敗しました。"
       }
-    }
+    },
+    "unregisteredNotice": "このデバイスは Castmill から削除されました。通常どおり管理するには再登録してください。"
   }
 }

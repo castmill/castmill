@@ -48,15 +48,16 @@ defmodule CastmillWeb.AndromoteDeviceController do
       installation ->
         ip = Andromote.client_ip(conn)
         installation = Andromote.heartbeat(installation, params, ip)
-        device_id = installation.device_id
-        topic = "andromote:device:#{device_id}"
+        # Keyed by installation: a removed device's installation is still polled.
+        installation_id = installation.id
+        topic = Andromote.installation_topic(installation_id)
 
         # Subscribe before checking so a request in between is not missed.
         :ok = Notifier.subscribe(topic)
 
         session =
-          case Andromote.get_open_session(device_id) do
-            nil -> wait_for_session(device_id, wait_ms(params))
+          case Andromote.open_session(installation_id) do
+            nil -> wait_for_session(installation_id, wait_ms(params))
             session -> session
           end
 
@@ -70,11 +71,11 @@ defmodule CastmillWeb.AndromoteDeviceController do
     end
   end
 
-  defp wait_for_session(_device_id, 0), do: nil
+  defp wait_for_session(_installation_id, 0), do: nil
 
-  defp wait_for_session(device_id, ms) do
+  defp wait_for_session(installation_id, ms) do
     receive do
-      {:andromote, "session_requested", _} -> Andromote.get_open_session(device_id)
+      {:andromote, "session_requested", _} -> Andromote.open_session(installation_id)
     after
       ms -> nil
     end

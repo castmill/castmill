@@ -1691,7 +1691,8 @@
       "noPermission": "Ihre Rolle erlaubt keinen Fernzugriff auf Geräte.",
       "offlineHint": "Andromote ist offline. Fernsitzungen sind verfügbar, sobald es sich wieder verbindet.",
       "approveFirst": "Genehmigen Sie die Installation, um Fernsitzungen zu aktivieren.",
-      "recentActivity": "Letzte Aktivitäten",
+      "auditLog": "Prüfprotokoll",
+      "auditLogHint": "Alles, was über Andromote erledigt wurde, einschließlich Freigaben, Dateiübertragungen und Zwischenablage.",
       "eventsFailed": "Die letzten Aktivitäten konnten nicht geladen werden.",
       "noEvents": "Noch keine Aktivitäten.",
       "events": {
@@ -1709,7 +1710,9 @@
         "file_mkdir": "Ordner erstellt",
         "clipboard_to_device": "Zwischenablage an Gerät gesendet",
         "clipboard_from_device": "Zwischenablage vom Gerät gelesen",
-        "other": "Ereignis: {{type}}"
+        "other": "Ereignis: {{type}}",
+        "device_removed": "Gerät aus Castmill entfernt",
+        "device_reregistered": "Gerät erneut registriert"
       },
       "renamedTo": "nach {{path}}",
       "reason": "Grund: {{reason}}",
@@ -1729,6 +1732,7 @@
       "removed": "Installation entfernt.",
       "removeFailed": "Die Installation konnte nicht entfernt werden.",
       "recentConnections": "Letzte Verbindungen",
+      "connectionsHint": "Fernsitzungen zu diesem Gerät: wer sich wann und wie lange verbunden hat.",
       "noConnections": "Noch keine Fernverbindungen.",
       "connectionsFailed": "Die letzten Verbindungen konnten nicht geladen werden.",
       "connectionInProgress": "Läuft",
@@ -1742,6 +1746,16 @@
         "revoked": "Zugriff widerrufen",
         "device_ended": "Vom Gerät beendet",
         "error": "Durch einen Fehler beendet"
+      },
+      "unregistered": {
+        "title": "Entfernte Geräte mit Fernzugriff",
+        "description": "Diese Android-Geräte wurden aus Castmill entfernt, aber Andromote läuft noch darauf. Verbinden Sie sich, um sie zu reparieren, oder registrieren Sie sie erneut.",
+        "unnamed": "Unbenanntes Gerät",
+        "removedAt": "Entfernt",
+        "lastIp": "Letzte IP-Adresse",
+        "sessionActive": "Eine Fernsitzung läuft.",
+        "connect": "Verbinden",
+        "register": "Erneut registrieren"
       }
     }
   },
@@ -2703,6 +2717,7 @@
         "disconnected": "Die Verbindung zum Gerät wurde unterbrochen.",
         "unknown": "Der Dateivorgang ist fehlgeschlagen."
       }
-    }
+    },
+    "unregisteredNotice": "Dieses Gerät wurde aus Castmill entfernt. Registrieren Sie es erneut, um es normal zu verwalten."
   }
 }

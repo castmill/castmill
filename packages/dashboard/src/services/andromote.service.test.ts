@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { AndromoteService } from './andromote.service';
+import {
+  AndromoteService,
+  unregisteredAndromoteApi,
+} from './andromote.service';
 
 vi.mock('../components/auth', () => ({
   authFetch: vi.fn((...args: any[]) => (global.fetch as any)(...args)),
@@ -71,5 +74,33 @@ describe('AndromoteService', () => {
       `${BASE}/sessions/s1`,
       expect.objectContaining({ keepalive: true })
     );
+  });
+});
+
+describe('unregisteredAndromoteApi', () => {
+  const UNREG =
+    'https://api.example.com/dashboard/organizations/o%2F1/andromote/unregistered/i1/sessions';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('uses the organization-scoped session endpoints', async () => {
+    const api = unregisteredAndromoteApi('o/1');
+    (global.fetch as any)
+      .mockResolvedValueOnce(response({ token: 't' }, 201))
+      .mockResolvedValueOnce(response({ token: 't2' }))
+      .mockResolvedValueOnce(response(null, 204));
+
+    await api.createSession('i1');
+    await api.refreshToken('i1', 's1');
+    await api.endSession('i1', 's1', true);
+
+    const calls = (global.fetch as any).mock.calls;
+    expect(calls[0][0]).toBe(UNREG);
+    expect(calls[0][1]).toMatchObject({ method: 'POST' });
+    expect(calls[1][0]).toBe(`${UNREG}/s1/token`);
+    expect(calls[2][0]).toBe(`${UNREG}/s1`);
+    expect(calls[2][1]).toMatchObject({ method: 'DELETE', keepalive: true });
   });
 });
