@@ -10,6 +10,13 @@ It supports API 19 (Android 4.4) through API 30+. It is written in Java 8 with
 no Kotlin and no AndroidX. The only runtime dependency is OkHttp 3.12.13, the
 last version that supports API 19.
 
+## Android version compatibility
+
+One APK supports Android 4.4.4 (API 19), 5.1.1 (API 22) and 11 (API 30). Read
+[`agents/packages/andromote/ANDROID-COMPATIBILITY.md`](../../../agents/packages/andromote/ANDROID-COMPATIBILITY.md)
+before changing dependencies, hidden-API calls, launch scripts or video
+encoding, and run its release checklist on a 5.1 and an Android 11 device.
+
 ## Architecture
 
 ```

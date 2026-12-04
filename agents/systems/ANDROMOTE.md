@@ -17,6 +17,9 @@ without anyone at the device and keeps working after reboots.
 Supported Android versions: 4.4.4 (API 19), 5.1.1 (API 22) and 11 (API 30), all
 rooted.
 
+Per-version requirements (Android 4.4 / 5.1 / 11) and the release checklist are in
+[`agents/packages/andromote/ANDROID-COMPATIBILITY.md`](../packages/andromote/ANDROID-COMPATIBILITY.md).
+
 ## Architecture
 
 ```
