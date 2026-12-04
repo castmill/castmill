@@ -1345,7 +1345,7 @@ defmodule Castmill.Organizations do
         network.name,
         email,
         token,
-        network.domain,
+        brand.dashboard_url || network.domain,
         brand
       )
 
