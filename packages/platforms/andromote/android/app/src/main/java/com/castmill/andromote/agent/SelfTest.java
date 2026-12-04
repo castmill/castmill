@@ -64,6 +64,11 @@ final class SelfTest {
     }
 
     @Override
+    public boolean slow() {
+      return false;
+    }
+
+    @Override
     public void error(String code, String message) {
       lastError = code + ": " + message;
     }

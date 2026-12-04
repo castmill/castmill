@@ -11,6 +11,7 @@ import {
 import type { ControlMessage, NavAction } from './protocol';
 import {
   fitContain,
+  MoveCoalescer,
   normalizePoint,
   PointerSlots,
   Rect,
@@ -97,12 +98,15 @@ export const RemoteScreen: Component<RemoteScreenProps> = (props) => {
     props.send({ t: 'touch', action, id, x, y });
   };
 
+  const moves = new MoveCoalescer<{ x: number; y: number }>((id, { x, y }) =>
+    props.send({ t: 'touch', action: 'move', id, x, y })
+  );
+
   const cancelPointers = () => {
-    slots
-      .releaseAll()
-      .forEach((id) =>
-        props.send({ t: 'touch', action: 'cancel', id, x: 0, y: 0 })
-      );
+    slots.releaseAll().forEach((id) => {
+      moves.flush(id);
+      props.send({ t: 'touch', action: 'cancel', id, x: 0, y: 0 });
+    });
   };
 
   const onPointerDown = (event: PointerEvent) => {
@@ -133,12 +137,13 @@ export const RemoteScreen: Component<RemoteScreenProps> = (props) => {
     const id = slots.get(event.pointerId);
     if (id === undefined) return;
     event.preventDefault();
-    sendTouch('move', id, event);
+    moves.move(id, point(event.clientX, event.clientY));
   };
 
   const onPointerEnd = (event: PointerEvent) => {
     const id = slots.release(event.pointerId);
     if (id === undefined) return;
+    moves.flush(id);
     sendTouch(event.type === 'pointercancel' ? 'cancel' : 'up', id, event);
   };
 
@@ -262,6 +267,7 @@ export const RemoteScreen: Component<RemoteScreenProps> = (props) => {
     window.addEventListener('resize', layout);
     window.addEventListener('blur', cancelPointers);
     onCleanup(() => {
+      moves.dispose();
       container.removeEventListener('wheel', onWheel);
       observer?.disconnect();
       window.removeEventListener('resize', layout);

@@ -129,6 +129,8 @@ describe('AndromoteSession', () => {
 
     expect(configs).toEqual([{ codec: 'h264', width: 10, height: 20 }]);
     expect(frames).toHaveLength(1);
+    // Every video frame is acknowledged: the device paces video by it.
+    expect(ws.controls()).toEqual([{ t: 'ack', pts: 5 }]);
     expect(events).toEqual([{ t: 'clipboard', text: 'hi' }]);
     expect(files[0].transferId).toBe(3);
     expect(systems).toEqual([{ t: 'hello' }]);

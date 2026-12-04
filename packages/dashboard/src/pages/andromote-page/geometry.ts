@@ -131,3 +131,54 @@ export class WheelAccumulator {
     return { dx, dy };
   }
 }
+
+export const MOVE_INTERVAL_MS = 40;
+
+/**
+ * Rate-limits pointer moves to one per pointer every `intervalMs` (latest
+ * position wins), so fast mouse movement does not flood a slow link.
+ * Pending moves are flushed before a pointer's up/cancel.
+ */
+export class MoveCoalescer<T> {
+  private pending = new Map<number, T>();
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(
+    private readonly send: (id: number, value: T) => void,
+    private readonly intervalMs = MOVE_INTERVAL_MS
+  ) {}
+
+  move(id: number, value: T) {
+    if (this.timer === undefined) {
+      this.send(id, value);
+      this.arm();
+    } else {
+      this.pending.set(id, value);
+    }
+  }
+
+  /** Sends the pending move of `id` (call before its up/cancel). */
+  flush(id: number) {
+    const value = this.pending.get(id);
+    if (value === undefined) return;
+    this.pending.delete(id);
+    this.send(id, value);
+  }
+
+  dispose() {
+    if (this.timer !== undefined) clearTimeout(this.timer);
+    this.timer = undefined;
+    this.pending.clear();
+  }
+
+  private arm() {
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      if (this.pending.size === 0) return;
+      const pending = this.pending;
+      this.pending = new Map();
+      pending.forEach((value, id) => this.send(id, value));
+      this.arm();
+    }, this.intervalMs);
+  }
+}

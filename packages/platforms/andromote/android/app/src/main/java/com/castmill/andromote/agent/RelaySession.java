@@ -11,6 +11,7 @@ import com.castmill.andromote.agent.net.Urls;
 import com.castmill.andromote.agent.sys.ClipboardCompat;
 import com.castmill.andromote.agent.sys.DisplayInfo;
 import com.castmill.andromote.agent.sys.Displays;
+import com.castmill.andromote.agent.video.FlowWindow;
 import com.castmill.andromote.agent.video.FrameSink;
 import com.castmill.andromote.agent.video.ScreenStreamer;
 import com.castmill.andromote.agent.video.VideoSettings;
@@ -26,8 +27,8 @@ import org.json.JSONObject;
 
 /** One relay WebSocket connection for a session (device role). */
 public final class RelaySession implements FrameSink, FileService.Sink, InputController.DisplaySource {
-  // Beyond this many unsent bytes video is dropped: on a 256 kbps uplink it is ~4 s of lag.
-  // The kernel send buffer is capped too (ApiClient), so OkHttp's queue reflects the backlog.
+  // Video is paced end to end by viewer acknowledgements (FlowWindow). This also caps OkHttp's
+  // queue, which file transfers share: beyond it video is dropped.
   static final long CONGESTED_BYTES = 128L * 1024;
   private static final long CLIPBOARD_POLL_MS = 1000;
   private static final long BADGE_REFRESH_MS = 30_000;
@@ -49,6 +50,7 @@ public final class RelaySession implements FrameSink, FileService.Sink, InputCon
   private final ExecutorService control = Executors.newSingleThreadExecutor();
   private final CountDownLatch done = new CountDownLatch(1);
   private final FileService files = new FileService(this);
+  private final FlowWindow window = new FlowWindow();
   private volatile WebSocket ws;
   private volatile ScreenStreamer streamer;
   private volatile boolean ended;
@@ -140,6 +142,8 @@ public final class RelaySession implements FrameSink, FileService.Sink, InputCon
         onSystem(Frames.text(frame));
       } else if (type == Frames.CONTROL) {
         final String text = Frames.text(frame);
+        // Acknowledgements are handled here, not behind slow file/input work.
+        if (onAck(text)) return;
         submit(
             new Runnable() {
               @Override
@@ -213,9 +217,28 @@ public final class RelaySession implements FrameSink, FileService.Sink, InputCon
     }
   }
 
+  /** Handles a video acknowledgement ({@code {"t":"ack","pts":N}}); false for other messages. */
+  boolean onAck(String text) {
+    if (text.indexOf("\"ack\"") < 0) return false;
+    try {
+      JSONObject m = new JSONObject(text);
+      if (!"ack".equals(m.optString("t"))) return false;
+      if (m.has("pts")) window.onAck(m.getLong("pts"), now());
+    } catch (Throwable e) {
+      // malformed: ignore
+    }
+    return true;
+  }
+
+  private static long now() {
+    return android.os.SystemClock.elapsedRealtime();
+  }
+
   private void setViewer(boolean connected) {
     if (viewer == connected) return;
     viewer = connected;
+    // Frames in flight to the previous viewer will never be acknowledged.
+    window.reset();
     state.viewerConnected = connected;
     AppBridge.broadcastSessionState(connected);
     if (connected) {
@@ -389,12 +412,19 @@ public final class RelaySession implements FrameSink, FileService.Sink, InputCon
 
   @Override
   public void videoFrame(int flags, long ptsUs, byte[] data, int offset, int length) {
-    binary(Frames.videoFrame(flags, ptsUs, data, offset, length));
+    if (binary(Frames.videoFrame(flags, ptsUs, data, offset, length))) {
+      window.onSent(ptsUs, length + 10, now());
+    }
   }
 
   @Override
   public boolean congested() {
-    return queuedBytes() > CONGESTED_BYTES;
+    return !window.canSend(now()) || queuedBytes() > CONGESTED_BYTES;
+  }
+
+  @Override
+  public boolean slow() {
+    return window.slow(now());
   }
 
   @Override

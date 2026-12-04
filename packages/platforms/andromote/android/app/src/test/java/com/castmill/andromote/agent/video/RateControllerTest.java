@@ -9,11 +9,11 @@ import org.junit.Test;
 public class RateControllerTest {
   @Test
   public void halvesOnCongestionAtMostOncePerSecondDownToTheMinimum() {
-    RateController r = new RateController(2_000_000);
+    RateController r = new RateController(1_000_000);
     assertTrue(r.congestion(0));
-    assertEquals(1_000_000, r.bitrate());
+    assertEquals(500_000, r.bitrate());
     assertFalse(r.congestion(500));
-    assertEquals(1_000_000, r.bitrate());
+    assertEquals(500_000, r.bitrate());
     long t = 1_000;
     while (r.congestion(t)) t += 1_000;
     assertEquals(RateController.MIN_BITRATE, r.bitrate());
@@ -35,13 +35,32 @@ public class RateControllerTest {
   @Test
   public void targetChangesApplyImmediatelyUnlessRecentlyCongested() {
     RateController r = new RateController(1_000_000);
-    r.setTarget(4_000_000, 0);
+    r.congestion(0);
+    r.setTarget(4_000_000, 10_000);
     assertEquals(4_000_000, r.bitrate());
-    r.congestion(10_000);
-    r.setTarget(8_000_000, 11_000);
+    r.congestion(20_000);
+    r.setTarget(8_000_000, 21_000);
     assertEquals(2_000_000, r.bitrate());
-    r.setTarget(500_000, 12_000);
+    r.setTarget(500_000, 22_000);
     assertEquals(500_000, r.bitrate());
+  }
+
+  @Test
+  public void startsLowAndDoublesEverySecondUntilTheFirstCongestion() {
+    RateController r = new RateController(4_000_000);
+    assertEquals(RateController.START_BITRATE, r.bitrate());
+    assertFalse(r.tick(500));
+    assertTrue(r.tick(1_000));
+    assertEquals(2_000_000, r.bitrate());
+    assertFalse(r.tick(1_500));
+    assertTrue(r.tick(2_000));
+    assertEquals(4_000_000, r.bitrate());
+    assertFalse(r.tick(3_000));
+    // A higher target is reached by doubling too.
+    r.setTarget(8_000_000, 3_000);
+    assertEquals(4_000_000, r.bitrate());
+    assertTrue(r.tick(4_000));
+    assertEquals(8_000_000, r.bitrate());
   }
 
   @Test

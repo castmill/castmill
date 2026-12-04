@@ -236,9 +236,14 @@ public final class ScreenStreamer implements Runnable {
       remoteCongestion = false;
       boolean changed = bitrateChanged;
       bitrateChanged = false;
-      if (lower) changed |= rate.congestion(now);
+      if (lower || sink.slow()) changed |= rate.congestion(now);
       else if (!sink.congested()) changed |= rate.tick(now);
       if (changed) setBitrate(codec, rate.bitrate());
+      if (dropping && now - lastKeyRequest > 1000 && !sink.congested()) {
+        // The backlog was acknowledged: resume with a key frame.
+        lastKeyRequest = now;
+        requestSync(codec);
+      }
       if (now - lastCheck >= DISPLAY_CHECK_MS) {
         lastCheck = now;
         DisplayInfo n = Displays.get();
@@ -278,8 +283,8 @@ public final class ScreenStreamer implements Runnable {
         gotFrame = true;
         boolean key = (bi.flags & MediaCodec.BUFFER_FLAG_SYNC_FRAME) != 0;
         if (sink.congested()) {
-          // Drop everything (key frames are the largest) until the queue drains,
-          // then resume with a fresh key frame at the lowered bitrate.
+          // Drop everything (key frames are the largest) until the frames in flight
+          // are acknowledged, then resume with a fresh key frame at the lowered bitrate.
           dropping = true;
           if (rate.congestion(now)) setBitrate(codec, rate.bitrate());
         } else if (key) {
@@ -293,10 +298,7 @@ public final class ScreenStreamer implements Runnable {
             sink.videoFrame(Frames.FLAG_KEY, bi.presentationTimeUs, data, 0, data.length);
           }
         } else if (dropping) {
-          if (now - lastKeyRequest > 1000) {
-            lastKeyRequest = now;
-            requestSync(codec);
-          }
+          // Deltas cannot be decoded until the requested key frame arrives.
         } else {
           sink.videoFrame(0, bi.presentationTimeUs, data, 0, data.length);
         }
@@ -391,7 +393,7 @@ public final class ScreenStreamer implements Runnable {
         long frameStart = System.currentTimeMillis();
         boolean lower = remoteCongestion;
         remoteCongestion = false;
-        if (lower) rate.congestion(frameStart);
+        if (lower || sink.slow()) rate.congestion(frameStart);
         long interval = rate.jpegIntervalMs(settings.fps);
         if (frameStart - lastCheck >= DISPLAY_CHECK_MS) {
           lastCheck = frameStart;
@@ -401,7 +403,7 @@ public final class ScreenStreamer implements Runnable {
             return;
           }
         }
-        // While congested, leave frames in the reader; the latest one is sent once it drains.
+        // While congested, leave frames in the reader; the latest one is sent once acknowledged.
         if (sink.congested()) {
           rate.congestion(frameStart);
         } else {

@@ -27,7 +27,7 @@ defmodule Castmill.Andromote.Relay do
   @device_grace_ms 90_000
   @viewer_grace_ms 120_000
   @touch_ms 30_000
-  # Pending messages in the viewer process before non-key frames are dropped.
+  # Pending messages in the viewer process before video is dropped.
   @viewer_queue_limit 8
   # Minimum interval between congestion signals / keyframe requests to the device.
   @signal_interval_ms 1_000
@@ -97,7 +97,6 @@ defmodule Castmill.Andromote.Relay do
       config: nil,
       hello: nil,
       csd: nil,
-      key: nil,
       dropping: false,
       last_congestion: nil,
       last_keyframe_request: nil,
@@ -207,12 +206,14 @@ defmodule Castmill.Andromote.Relay do
     Andromote.activate_session(state.session_id)
     if state.peers["viewer"], do: send_to(state, "device", control(%{t: "keyframe"}))
     # A new device connection starts a new encoder: drop the stale cache.
-    %{state | config: nil, hello: nil, csd: nil, key: nil, dropping: false}
+    %{state | config: nil, hello: nil, csd: nil, dropping: false}
   end
 
   defp on_join("viewer", state) do
     # The device sends its hello once per connection, possibly before the viewer joins.
-    for frame <- [state.hello, state.config, state.csd, state.key], frame != nil do
+    # A cached key frame is not replayed: it is stale and, on a slow link, large. The
+    # device sends a fresh one on request.
+    for frame <- [state.hello, state.config, state.csd], frame != nil do
       send_to(state, "viewer", frame)
     end
 
@@ -222,10 +223,10 @@ defmodule Castmill.Andromote.Relay do
 
   defp route("device", <<@video_config, _::binary>> = frame, state) do
     send_to(state, "viewer", frame)
-    %{state | config: frame, csd: nil, key: nil}
+    %{state | config: frame, csd: nil}
   end
 
-  defp route("device", <<@video_frame, flags, _pts::64, _::binary>> = frame, state) do
+  defp route("device", <<@video_frame, flags, pts::64, _::binary>> = frame, state) do
     key? = Bitwise.band(flags, 1) == 1
     csd? = Bitwise.band(flags, 2) == 2
 
@@ -235,17 +236,18 @@ defmodule Castmill.Andromote.Relay do
         %{state | csd: frame}
 
       # On a slow viewer link a keyframe (the largest frame) would only deepen
-      # the backlog: drop it too, keep it for late joiners and ask the device
-      # to lower its bitrate. A fresh keyframe is requested once it drained.
+      # the backlog: drop it too and ask the device to lower its bitrate. A
+      # fresh keyframe is requested once it drained.
       viewer_congested?(state) ->
-        state = if key?, do: %{state | key: frame}, else: state
+        ack_dropped(state, pts)
         signal_congestion(%{state | dropping: true})
 
       key? ->
         send_to(state, "viewer", frame)
-        %{state | key: frame, dropping: false}
+        %{state | dropping: false}
 
       state.dropping ->
+        ack_dropped(state, pts)
         request_keyframe(state)
 
       true ->
@@ -281,6 +283,12 @@ defmodule Castmill.Andromote.Relay do
   end
 
   defp route(_role, _frame, state), do: state
+
+  # The device paces video by viewer acknowledgements (`{"t":"ack","pts":n}`);
+  # frames dropped here are acknowledged on the viewer's behalf.
+  defp ack_dropped(state, pts) do
+    if state.peers["viewer"], do: send_to(state, "device", control(%{t: "ack", pts: pts}))
+  end
 
   defp signal_congestion(state) do
     if due?(state.last_congestion) do

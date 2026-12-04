@@ -243,6 +243,9 @@ export class AndromoteSession {
         break;
       case FrameType.VideoFrame:
         this.markDevice();
+        // The device paces video by these acknowledgements, which keeps lag
+        // bounded on slow links (see FlowWindow in the agent).
+        this.send({ t: 'ack', pts: frame.frame.ptsUs });
         this.emit('videoFrame', frame.frame);
         break;
       case FrameType.Event:

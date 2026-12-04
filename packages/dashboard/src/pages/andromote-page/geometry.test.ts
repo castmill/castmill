@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  MOVE_INTERVAL_MS,
+  MoveCoalescer,
   PointerSlots,
   WheelAccumulator,
   fitContain,
@@ -101,5 +103,46 @@ describe('WheelAccumulator', () => {
     const wheel = new WheelAccumulator();
     expect(wheel.add(0, 3, 1)).toEqual({ dx: 0, dy: 1 });
     expect(wheel.add(0, 2, 2)).toEqual({ dx: 0, dy: 2 });
+  });
+});
+
+describe('MoveCoalescer', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('sends the first move at once and only the latest per interval', () => {
+    vi.useFakeTimers();
+    const sent: [number, number][] = [];
+    const moves = new MoveCoalescer<number>((id, v) => sent.push([id, v]));
+    moves.move(0, 1);
+    moves.move(0, 2);
+    moves.move(0, 3);
+    moves.move(1, 9);
+    expect(sent).toEqual([[0, 1]]);
+    vi.advanceTimersByTime(MOVE_INTERVAL_MS);
+    expect(sent).toEqual([
+      [0, 1],
+      [0, 3],
+      [1, 9],
+    ]);
+    vi.advanceTimersByTime(MOVE_INTERVAL_MS * 2);
+    moves.move(0, 4);
+    expect(sent.at(-1)).toEqual([0, 4]);
+    moves.dispose();
+  });
+
+  it('flushes a pending move before the pointer is released', () => {
+    vi.useFakeTimers();
+    const sent: number[] = [];
+    const moves = new MoveCoalescer<number>((_, v) => sent.push(v));
+    moves.move(0, 1);
+    moves.move(0, 2);
+    moves.flush(0);
+    moves.flush(0);
+    expect(sent).toEqual([1, 2]);
+    moves.dispose();
+    vi.advanceTimersByTime(MOVE_INTERVAL_MS);
+    expect(sent).toEqual([1, 2]);
   });
 });

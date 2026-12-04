@@ -108,7 +108,7 @@ defmodule Castmill.Andromote.RelayTest do
     refute_receive {:device, :frame, <<0x02, _::binary>>}, 50
   end
 
-  test "a late viewer gets the cached hello, config, codec config and key frame", %{
+  test "a late viewer gets the cached hello and configs and a fresh key frame", %{
     session: session
   } do
     device = peer(:device)
@@ -129,8 +129,10 @@ defmodule Castmill.Andromote.RelayTest do
     assert_receive {:viewer, :frame, ^hello}
     assert_receive {:viewer, :frame, ^config}
     assert_receive {:viewer, :frame, ^csd}
-    assert_receive {:viewer, :frame, ^key}
+    # Cached key frames are stale (and large): a fresh one is requested instead.
+    refute_receive {:viewer, :frame, ^key}, 50
     refute_receive {:viewer, :frame, <<0x02, 0, _::binary>>}, 50
+    assert_receive {:device, :frame, <<0x10, ~s({"t":"keyframe"})>>}
   end
 
   test "a congested viewer gets no video until it drains, then a fresh key frame", %{
@@ -148,6 +150,9 @@ defmodule Castmill.Andromote.RelayTest do
     # Rate-limited: one congestion signal for the whole burst.
     assert_receive {:device, :frame, <<0x10, ~s({"t":"congestion"})>>}
     refute_receive {:device, :frame, <<0x10, ~s({"t":"congestion"})>>}, 50
+    # Dropped frames are acknowledged for the viewer so the device's flow window advances.
+    assert_receive {:device, :frame, <<0x10, _::binary>> = ack}
+    assert json(ack) == %{"t" => "ack", "pts" => 1}
 
     # Key frames are also held back while the link is congested.
     send(relay, {:peer_in, "device", device, frame(1, "key")})

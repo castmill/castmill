@@ -194,29 +194,49 @@ replaces the first, which is closed with a `system` `{"t":"replaced"}`.
 | `0x20` | FILE_DATA | both | `transfer_id:u32 BE`, `offset:u64 BE`, chunk (≤ 64 KiB) |
 | `0x40` | SYSTEM | relay→peer | UTF-8 JSON from the relay |
 
-The relay keeps the device's `hello` EVENT, the last VIDEO_CONFIG and the last key frame (with SPS/PPS
-prepended) and sends them to a viewer that joins or rejoins, so the picture
-appears straight away. CONTROL, EVENT, FILE_DATA and SYSTEM frames are never
-dropped. A viewer that joins also triggers a key frame request.
+The relay keeps the device's `hello` EVENT, the last VIDEO_CONFIG and the
+SPS/PPS and replays them to a viewer that joins or rejoins. It does not replay a
+cached key frame (it could be stale and large on a slow link); a joining viewer
+triggers a key frame request instead, so the first picture is current. CONTROL,
+EVENT, FILE_DATA and SYSTEM frames are never dropped.
 
 ### Slow networks
 
 Sessions are designed to stay usable (if not pretty) on very slow links:
 
+- **End-to-end video window:** the viewer acks every VIDEO_FRAME it receives
+  with `{"t":"ack","pts":N}`; an ack also covers every earlier frame. The agent
+  (`FlowWindow`) sends a frame only if nothing is in flight, or if the oldest
+  unacked frame's age minus the base RTT is under 500 ms and fewer than 1 MiB
+  are in flight. Frames the encoder produces while the window is closed are
+  dropped and playback resumes with a key frame (requested proactively at most
+  once a second when the window reopens). This bounds the lag on *both* legs,
+  including kernel/proxy buffers the agent cannot see, so the picture drops
+  frames and catches up instead of falling minutes behind. The base RTT is a
+  windowed minimum over 10–20 s, capped at 1 s; unacked frames expire after
+  10 s, so with no viewer the device sends at most one frame per 10 s. The
+  window resets when a viewer connects or disconnects. Acks are handled on the
+  socket reader thread, not behind file I/O.
 - **Relay → viewer:** while the viewer's outbound queue is over its limit, the
-  relay drops *all* VIDEO_FRAMEs, key frames included (the largest frames would
-  only deepen the backlog; the latest one is still kept for rejoining viewers),
-  and sends the device `{"t":"congestion"}` at most once a second. Once the
-  queue drains it asks for a key frame (`{"t":"keyframe"}`, at most once a
-  second) and forwards again from that key frame.
+  relay drops *all* VIDEO_FRAMEs, key frames included, acks them to the device
+  on the viewer's behalf (so the window cannot stall), and sends the device
+  `{"t":"congestion"}` at most once a second. Once the queue drains it asks for
+  a key frame (`{"t":"keyframe"}`, at most once a second) and forwards again
+  from that key frame.
 - **Device uplink:** the WebSocket's kernel send buffer is capped (32 KiB
-  requested, ~64 KiB effective) so OkHttp's queue reflects the backlog. Above
-  128 KiB queued the agent drops all video and resumes with a key frame.
-- **Adaptive bitrate (AIMD):** congestion (local or signalled by the relay)
-  halves the H.264 bitrate at most once a second, down to 100 kbps. After 5 s
-  without congestion it grows by 25 % every 2 s up to the viewer's setting.
-  JPEG quality (25–60) and frame rate follow the same level. A static screen
-  sends nothing.
+  requested, ~64 KiB effective). Above 128 KiB queued in OkHttp the agent also
+  treats the link as congested.
+- **Adaptive bitrate (AIMD):** a session starts at min(setting, 1 Mbps) and
+  doubles every second until the first congestion (slow start). Congestion
+  (local, a closed window, ≥250 ms of queueing delay in the window, or
+  signalled by the relay) halves the H.264 bitrate at most once a second, down
+  to 100 kbps. After 5 s without congestion it grows by 25 % every 2 s up to
+  the viewer's setting. JPEG quality (25–60) and frame rate follow the same
+  level. A static screen sends nothing.
+- **Input:** pointer moves are coalesced in the dashboard to one every 40 ms
+  (latest position wins, flushed before `up`/`cancel`), so dragging cannot
+  flood a slow link; downs, ups, keys and nav are sent immediately and never
+  dropped.
 - **Files:** downloads use 16 KiB chunks and keep at most 32 KiB queued, so
   video and control frames interleave; a transfer fails only after 180 s
   without any progress. The dashboard waits 90 s for file replies.
@@ -252,6 +272,7 @@ the whole display in its current rotation.
 - `{"t":"clipboard_set","text":"…"}` sets the device clipboard; `{"t":"clipboard_get"}` asks for it
 - `{"t":"video","codec":"h264"|"jpeg","max_size":1280,"bitrate":2000000,"fps":24}` (any subset)
 - `{"t":"keyframe"}`
+- `{"t":"ack","pts":123}`: video flow control; acks the frame with this `pts` and all earlier ones (also sent by the relay for frames it drops)
 - `{"t":"congestion"}` (sent by the relay: lower the bitrate)
 - `{"t":"ping","ts":123}`
 - Files (every request has a client-chosen `req` id; paths are absolute):

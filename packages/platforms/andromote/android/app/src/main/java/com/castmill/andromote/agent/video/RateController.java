@@ -1,12 +1,16 @@
 package com.castmill.andromote.agent.video;
 
 /**
- * AIMD rate control for slow links: halves the bitrate on congestion (at most once per second)
- * and grows it by 25 % every 2 s once the link has been clear for 5 s, up to the requested
- * target. JPEG quality and frame rate follow the same level.
+ * AIMD rate control for slow links. A session starts at no more than {@link #START_BITRATE} and
+ * doubles every second until the first congestion (so the first key frame is not huge on a slow
+ * link). Congestion halves the bitrate (at most once per second); afterwards it grows by 25 % every
+ * 2 s once the link has been clear for 5 s, up to the requested target. JPEG quality and frame
+ * rate follow the same level.
  */
 public final class RateController {
   public static final int MIN_BITRATE = 100_000;
+  static final int START_BITRATE = 1_000_000;
+  static final long SLOW_START_INTERVAL_MS = 1_000;
   static final long DECREASE_INTERVAL_MS = 1_000;
   static final long CLEAR_BEFORE_INCREASE_MS = 5_000;
   static final long INCREASE_INTERVAL_MS = 2_000;
@@ -22,13 +26,14 @@ public final class RateController {
 
   public RateController(int target) {
     this.target = Math.max(MIN_BITRATE, target);
-    this.current = this.target;
+    this.current = Math.min(this.target, START_BITRATE);
   }
 
   /** New requested bitrate; applied immediately unless the link was recently congested. */
   public synchronized void setTarget(int bitrate, long now) {
     target = Math.max(MIN_BITRATE, bitrate);
-    current = recentlyCongested(now) ? Math.min(current, target) : target;
+    // In slow start a higher target is reached by doubling.
+    current = recentlyCongested(now) || !congestedOnce ? Math.min(current, target) : target;
   }
 
   /** Records congestion; returns true if the bitrate was lowered. */
@@ -47,6 +52,12 @@ public final class RateController {
 
   /** Call while the link is clear; returns true if the bitrate was raised. */
   public synchronized boolean tick(long now) {
+    if (!congestedOnce) {
+      if (current >= target || now - lastIncrease < SLOW_START_INTERVAL_MS) return false;
+      current = (int) Math.min(target, current * 2L);
+      lastIncrease = now;
+      return true;
+    }
     if (current >= target || recentlyCongested(now) || now - lastIncrease < INCREASE_INTERVAL_MS) {
       return false;
     }
