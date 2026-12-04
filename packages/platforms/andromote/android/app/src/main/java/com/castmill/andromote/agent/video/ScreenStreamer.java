@@ -23,8 +23,8 @@ import org.json.JSONObject;
 
 /**
  * Captures display 0 through a hidden SurfaceControl virtual display and encodes it as H.264
- * (MediaCodec, surface input) or JPEG (ImageReader). Restarts on rotation/size changes and falls
- * back to JPEG if the H.264 encoder fails.
+ * (MediaCodec, surface input) or JPEG (ImageReader). Restarts on rotation/size changes, retries a
+ * failing H.264 encoder and falls back to JPEG if it keeps failing (see {@link EncoderHealth}).
  */
 public final class ScreenStreamer implements Runnable {
   private static final String MIME = "video/avc";
@@ -45,6 +45,15 @@ public final class ScreenStreamer implements Runnable {
   private volatile boolean remoteCongestion;
   private final RateController rate;
   private volatile boolean h264Failed;
+  private final EncoderHealth health = new EncoderHealth();
+  /** Learned for the process: runtime encoder parameter changes break the encoder. */
+  private static volatile boolean paramsUnsafe;
+  /** When a runtime parameter change was last applied (0 = none since the encoder started). */
+  private volatile long paramsChangedAt;
+  /** Whether the current or last H.264 run produced frames. */
+  private volatile boolean h264Produced;
+  /** Bitrate the current encoder was configured with or last set to. */
+  private int codecBitrate;
   private volatile DisplayInfo current;
   private Thread thread;
 
@@ -173,9 +182,20 @@ public final class ScreenStreamer implements Runnable {
       } catch (Throwable t) {
         String msg = t.getClass().getSimpleName() + ": " + t.getMessage();
         if (h264) {
-          AgentLog.e("H.264 capture failed, falling back to JPEG", t);
-          h264Failed = true;
-          sink.error("capture_fallback", msg);
+          long now = System.currentTimeMillis();
+          if (!paramsUnsafe && EncoderHealth.blameParams(now, paramsChangedAt)) {
+            paramsUnsafe = true;
+            AgentLog.w("encoder failed after a parameter change; applying changes by restarting it");
+          }
+          // Retry an encoder that worked (transient hardware errors); fall back if it never did.
+          if (h264Produced && health.failure(now)) {
+            AgentLog.e("H.264 capture failed, restarting the encoder", t);
+            sleep(500);
+          } else {
+            AgentLog.e("H.264 capture failed, falling back to JPEG", t);
+            h264Failed = true;
+            sink.error("capture_fallback", msg);
+          }
         } else {
           AgentLog.e("capture failed", t);
           if (!msg.equals(lastError)) sink.error("capture_failed", msg);
@@ -191,7 +211,8 @@ public final class ScreenStreamer implements Runnable {
   private MediaFormat format(int w, int h, VideoSettings s) {
     MediaFormat f = MediaFormat.createVideoFormat(MIME, w, h);
     f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-    f.setInteger(MediaFormat.KEY_BIT_RATE, rate.bitrate());
+    codecBitrate = rate.bitrate();
+    f.setInteger(MediaFormat.KEY_BIT_RATE, codecBitrate);
     f.setInteger(MediaFormat.KEY_FRAME_RATE, s.fps);
     f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 10);
     f.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000);
@@ -201,6 +222,8 @@ public final class ScreenStreamer implements Runnable {
 
   private void runH264(DisplayInfo info) throws Exception {
     VideoSettings s = settings;
+    h264Produced = false;
+    paramsChangedAt = 0;
     MediaCodec codec = null;
     Surface surface = null;
     int w = 0;
@@ -267,8 +290,14 @@ public final class ScreenStreamer implements Runnable {
     while (running && !restart) {
       long now = System.currentTimeMillis();
       if (keyframe) {
-        keyframe = false;
-        requestSync(codec);
+        if (!paramsUnsafe) {
+          keyframe = false;
+          requestSync(codec);
+        } else if (now - started >= EncoderHealth.MIN_RESTART_KEY_MS) {
+          // A restarted encoder starts with a key frame.
+          keyframe = false;
+          return;
+        }
       }
       boolean lower = remoteCongestion;
       remoteCongestion = false;
@@ -277,12 +306,24 @@ public final class ScreenStreamer implements Runnable {
       boolean slow = sink.slow(rate.bitrate());
       if (lower || slow) changed |= rate.congestion(now);
       else if (!sink.congested()) changed |= rate.tick(now);
-      if (changed) setBitrate(codec, rate.bitrate());
+      if (paramsUnsafe) {
+        if (EncoderHealth.restartForBitrate(codecBitrate, rate.bitrate(), now - started)) {
+          AgentLog.i("restarting encoder for " + (rate.bitrate() / 1000) + " kbps");
+          return;
+        }
+      } else if (changed) {
+        setBitrate(codec, rate.bitrate());
+      }
       autoTick(now);
       if (dropping && now - lastKeyRequest > 1000 && !sink.congested()) {
-        // The backlog was acknowledged: resume with a key frame.
-        lastKeyRequest = now;
-        requestSync(codec);
+        // The backlog was acknowledged: resume with a key frame (a restarted encoder starts
+        // with one; rate-limited so a congested link does not restart it continuously).
+        if (!paramsUnsafe) {
+          lastKeyRequest = now;
+          requestSync(codec);
+        } else if (now - started >= EncoderHealth.MIN_RESTART_KEY_MS) {
+          return;
+        }
       }
       if (now - lastCheck >= DISPLAY_CHECK_MS) {
         lastCheck = now;
@@ -321,6 +362,7 @@ public final class ScreenStreamer implements Runnable {
           continue;
         }
         gotFrame = true;
+        h264Produced = true;
         boolean key = (bi.flags & MediaCodec.BUFFER_FLAG_SYNC_FRAME) != 0;
         if (sink.congested()) {
           // Drop everything (key frames are the largest) until the frames in flight
@@ -348,21 +390,24 @@ public final class ScreenStreamer implements Runnable {
     }
   }
 
-  private static void setBitrate(MediaCodec codec, int bitrate) {
+  private void setBitrate(MediaCodec codec, int bitrate) {
     AgentLog.i("video bitrate " + (bitrate / 1000) + " kbps");
     try {
       Bundle b = new Bundle();
       b.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitrate);
+      paramsChangedAt = System.currentTimeMillis();
+      codecBitrate = bitrate;
       codec.setParameters(b);
     } catch (Throwable t) {
       AgentLog.w("bitrate change failed: " + t);
     }
   }
 
-  private static void requestSync(MediaCodec codec) {
+  private void requestSync(MediaCodec codec) {
     try {
       Bundle b = new Bundle();
       b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
+      paramsChangedAt = System.currentTimeMillis();
       codec.setParameters(b);
     } catch (Throwable t) {
       AgentLog.w("sync frame request failed: " + t);

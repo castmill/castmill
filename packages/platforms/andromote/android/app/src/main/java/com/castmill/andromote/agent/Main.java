@@ -3,6 +3,7 @@ package com.castmill.andromote.agent;
 import android.os.Build;
 import android.os.Looper;
 import android.util.Base64;
+import com.castmill.andromote.AgentLauncher;
 import com.castmill.andromote.BuildConfig;
 import com.castmill.andromote.agent.net.ApiClient;
 import com.castmill.andromote.agent.net.Backoff;
@@ -38,6 +39,8 @@ public final class Main {
   private String token;
   private final PollMetadata pollMetadata = new PollMetadata();
   private static volatile Boolean h264Available;
+  private ApkWatcher apk;
+  private int missingApkChecks;
 
   private Main(Args args, File stateDir) {
     this.args = args;
@@ -167,6 +170,9 @@ public final class Main {
     secret = loadOrCreateSecret();
     token = loadToken();
     if (token != null) state.enrollment = "active";
+    apk = ApkWatcher.current();
+    // Resolve the restart path's classes now: after an update they may no longer be loadable.
+    AgentLauncher.startScript(launchParams(""), 0);
     loop();
   }
 
@@ -303,6 +309,7 @@ public final class Main {
     Backoff pollBackoff = new Backoff(1_000, 60_000);
     while (true) {
       try {
+        restartIfUpdated();
         if (state.baseUrl == null || state.hardwareId == null) {
           state.enrollment = "error";
           if (state.baseUrl == null) state.lastError = "no server url";
@@ -374,6 +381,49 @@ public final class Main {
         sleep(enrollBackoff.next());
       }
     }
+  }
+
+  // ---------------------------------------------------------------- self update
+
+  private AgentLauncher.Params launchParams(String apkPath) {
+    AgentLauncher.Params p = new AgentLauncher.Params();
+    p.apkPath = apkPath;
+    p.stateDir = args.stateDir;
+    p.hardwareId = args.hardwareId;
+    p.appUid = args.appUid;
+    p.rootMode = state.rootMode;
+    p.baseUrl = args.baseUrl;
+    return p;
+  }
+
+  /**
+   * Restarts the agent from the new APK after an app update (called between polls, so never
+   * during a remote session). Exits when the app has been uninstalled.
+   */
+  private void restartIfUpdated() {
+    if (apk == null || !apk.changed()) return;
+    ApkWatcher.Lookup l = ApkWatcher.installedPath(Constants.PACKAGE);
+    if (!l.ran) return;
+    if (l.path == null) {
+      if (++missingApkChecks < 3) return;
+      AgentLog.i("app uninstalled, agent exiting");
+      System.exit(0);
+      return;
+    }
+    missingApkChecks = 0;
+    if (!new java.io.File(l.path).isFile()) return;
+    AgentLog.i("app updated, restarting agent from " + l.path);
+    String script = AgentLauncher.startScript(launchParams(l.path), android.os.Process.myPid());
+    try {
+      Runtime.getRuntime().exec(new String[] {"/system/bin/sh", "-c", script});
+    } catch (Throwable t) {
+      AgentLog.e("agent restart failed", t);
+      apk = ApkWatcher.current();
+      return;
+    }
+    // The script kills this process before starting the new agent; exit if it did not.
+    sleep(10_000);
+    System.exit(0);
   }
 
   private EnrollResult enroll() throws Exception {

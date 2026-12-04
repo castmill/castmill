@@ -110,8 +110,30 @@ final class SelfTest {
       boolean h264 = ScreenStreamer.hasH264Encoder();
       r.put("h264_encoder", h264);
       FileSink hs = new FileSink(new File(out, "capture.h264"), false);
-      ScreenStreamer s = new ScreenStreamer(hs, new VideoSettings("h264", 1280, 2_000_000, 24));
-      s.captureForSelfTest(2500);
+      final ScreenStreamer s =
+          new ScreenStreamer(hs, new VideoSettings("h264", 1280, 2_000_000, 24));
+      // Exercise the encoder's runtime parameter changes, as a live session does.
+      Thread tweaks =
+          new Thread(
+              new Runnable() {
+                @Override
+                public void run() {
+                  try {
+                    Thread.sleep(1500);
+                    AgentLog.i("selftest: requesting key frame");
+                    s.requestKeyframe();
+                    Thread.sleep(1000);
+                    AgentLog.i("selftest: lowering bitrate");
+                    s.update(new VideoSettings("h264", 1280, 1_000_000, 24));
+                  } catch (InterruptedException ignored) {
+                    // capture ended
+                  }
+                }
+              },
+              "andromote-selftest-tweaks");
+      tweaks.start();
+      s.captureForSelfTest(4500);
+      tweaks.interrupt();
       hs.close();
       JSONObject h = new JSONObject();
       h.put("frames", hs.frames);
@@ -123,7 +145,8 @@ final class SelfTest {
       String codecString = hs.config != null ? new JSONObject(hs.config).optString("codec_string") : "";
       System.out.println("h264: " + hs.frames + " frames (" + hs.keyFrames + " key), " + hs.bytes
           + " bytes, codec_string " + codecString + ", config " + hs.config);
-      allOk &= hs.frames > 0 && hs.keyFrames > 0 && codecString.startsWith("avc1.");
+      allOk &= hs.frames > 0 && hs.keyFrames > 0 && codecString.startsWith("avc1.")
+          && hs.lastError == null;
 
       // JPEG
       FileSink js = new FileSink(new File(out, "frame.jpg"), true);

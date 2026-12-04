@@ -143,12 +143,16 @@ Use a `google_apis` image where `adb root` works, for example `Pixel_C_API_30`:
 $ANDROID_HOME/emulator/emulator -avd Pixel_C_API_30 -no-window -no-audio -no-snapshot &
 yarn workspace @castmill/andromote build && yarn workspace @castmill/andromote install:debug
 
-# Offline self-test: display info, ~2.5 s H.264 (capture.h264), one JPEG (frame.jpg),
-# tap + key injection, clipboard round trip, fs_list /sdcard. Results in selftest-out/.
+# Offline self-test: display info, ~4.5 s H.264 with a mid-capture key frame request and
+# bitrate change (capture.h264), one JPEG (frame.jpg), tap + key injection, clipboard
+# round trip, fs_list /sdcard. Results in selftest-out/. Run it with no remote session
+# active: a live capture holds the encoder and the H.264 stage then reports 0 frames.
 bash scripts/selftest-adb.sh selftest-out
 
 # End-to-end against the bundled mock server (enroll 202 → active, poll → session,
-# scripted viewer exercising input, clipboard, files and codec switches).
+# scripted viewer exercising input, clipboard, files and codec switches; it acks frames).
+# run-agent-adb.sh stops a running agent (including the production one) — relaunch the
+# production agent afterwards (see "Agent not updated" below).
 node scripts/mock-server.cjs --port 4100 --out mock-out &
 bash scripts/run-agent-adb.sh --base-url http://10.0.2.2:4100
 
@@ -195,8 +199,23 @@ adb shell am broadcast --user 0 -a com.castmill.andromote.SESSION_STATE \
 - **Black or no video.** The agent creates the virtual display as secure, so
   FLAG_SECURE windows are captured. If that fails, it retries with a
   non-secure display, and secure windows then show black. If the H.264
-  encoder fails, the agent switches to JPEG and sends
-  `EVENT error capture_fallback`.
+  encoder fails before producing any frame, or fails 3 times within 60 s, the
+  agent switches to JPEG and sends `EVENT error capture_fallback`. A failure
+  within 3 s of a runtime parameter change (`MediaCodec.setParameters`) marks
+  runtime changes as unsafe for the agent process: bitrate changes and key
+  frames are then applied by restarting the encoder, rate-limited
+  (`EncoderHealth`). This is needed for the Intel `OMX.Intel.hw_ve.h264`
+  encoder on 5.1.1, which aborts the next encode after a bitrate change
+  (`MFX_ERR_ABORTED` in logcat).
+- **Agent not updated after installing a new APK.** The agent checks its APK
+  between sessions (never during one). When the file changed, it resolves the
+  new path with `pm path` and relaunches itself through `launch.sh`
+  ("app updated, restarting agent" in `agent.log`); after three consecutive
+  "not installed" results it exits. Agents older than 1.0.1 lack this and keep
+  running from the deleted APK; relaunch them once (from a host adb shell the
+  job must keep the shell open, for example
+  `adb shell "nohup sh <state-dir>/launch.sh </dev/null >/dev/null 2>&1 & sleep 5"`,
+  after fixing `CLASSPATH` in `launch.sh` to the current `pm path`).
 - **Clipboard errors.** `IClipboard` checks the calling package against the
   calling uid (uid 0 fails with `Unknown package root` on 5.1), and API 29+
   blocks background access. Root agents therefore use a helper process that

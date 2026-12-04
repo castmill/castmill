@@ -480,6 +480,19 @@ they never appear in request logs.
    `appops set com.castmill.andromote SYSTEM_ALERT_WINDOW allow` (API 23+).
 6. While a viewer is connected, the agent broadcasts
    `com.castmill.andromote.SESSION_STATE` to the app, which shows the overlay.
+7. **App updates.** The service only relaunches a stale agent, so the agent
+   updates itself: between sessions it compares its APK (`CLASSPATH` path,
+   mtime, size; `ApkWatcher`) and, when it changed, resolves the new path with
+   `pm path` and execs `AgentLauncher.startScript` with its own pid, which
+   rewrites `launch.sh`, kills the old agent and starts the new one. Three
+   consecutive "not installed" results (uninstall) make it exit.
+
+H.264 encoder resilience (`EncoderHealth`): an encoder that produced frames is
+restarted after a failure, up to 3 failures per 60 s, before falling back to
+JPEG. A failure within 3 s of `MediaCodec.setParameters` marks runtime changes
+unsafe for the process; bitrate changes (≥ 20 %, after 2 s for decreases and
+10 s for increases) and key frames (after 1 s) are then applied by restarting
+the encoder. Needed for the Intel MFX encoder on 5.1.1.
 
 TLS on Android 4.4 and 5.1: the agent turns on TLS 1.2 itself and trusts the
 system certificates **plus** the bundled ISRG Root X1/X2 (Let's Encrypt), which

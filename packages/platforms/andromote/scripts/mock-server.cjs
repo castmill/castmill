@@ -166,6 +166,8 @@ function viewer(ws) {
     } else if (type === 0x02) {
       const flags = buf[1];
       const data = buf.subarray(10);
+      // The agent paces video by viewer acknowledgements, as the dashboard sends them.
+      ws.send(CONTROL({ t: 'ack', pts: Number(buf.readBigInt64BE(2)) }));
       s.frames.bytes += data.length;
       if (codec === 'jpeg') {
         s.frames.jpeg++;

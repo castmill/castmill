@@ -24,9 +24,9 @@ if [[ -z "$APK" ]]; then
 fi
 UID_APP=$("$ADB" shell dumpsys package "$PKG" | tr -d '\r' | sed -n 's/.*userId=\([0-9]*\).*/\1/p' | head -n1)
 HWID=$("$ADB" shell settings get secure android_id | tr -d '\r')
-SHELL_UID=$("$ADB" shell id -u | tr -d '\r')
-MODE=adb
-[[ "$SHELL_UID" == "0" ]] || MODE=shell
+# Old toolbox `id` has no -u; match uid=0 in its full output.
+MODE=shell
+"$ADB" shell id | grep -q 'uid=0(' && MODE=adb
 
 # Stop a previous agent (single instance is enforced by the agent's abstract socket). The agent
 # renames itself to castmill-andromote-agent; the bracket pattern doesn't match this shell itself.
@@ -38,7 +38,9 @@ CMD="umask 077 && mkdir -p $STATE_DIR && CLASSPATH=$APK exec app_process /system
 if [[ $FOREGROUND == 1 ]]; then
   exec "$ADB" shell "$CMD"
 fi
-"$ADB" shell "nohup sh -c '$CMD' </dev/null >>$STATE_DIR.out 2>&1 &"
+# Keep the adb shell open until the agent has called setsid(): some adbd versions kill the
+# shell's process group when the shell exits.
+"$ADB" shell "nohup sh -c '$CMD' </dev/null >>$STATE_DIR.out 2>&1 & sleep 5"
 sleep 3
 echo "agent started (mode $MODE, hardware id $HWID); status:"
 "$ADB" shell cat "$STATE_DIR/status.json" 2>/dev/null || echo "(status.json not written yet)"
