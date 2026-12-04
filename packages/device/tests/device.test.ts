@@ -1485,6 +1485,33 @@ describe('Device - Programming queue', () => {
     expect(play).not.toHaveBeenCalled();
   });
 
+  it('reports the playlist and channel at the queue position', () => {
+    const previous = layer(20000);
+    const next = layer(24000);
+    const { queue } = setup(previous, next);
+    device['playbackSources'].set(previous, {
+      playlist: 'Old',
+      channel: 'Lobby',
+    });
+    device['playbackSources'].set(next, { playlist: 'New', channel: 'Lobby' });
+
+    queue.time = 5000;
+    expect(device.getPlaybackInfo()).toEqual({
+      playlist: 'Old',
+      channel: 'Lobby',
+    });
+    queue.time = 21000;
+    expect(device.getPlaybackInfo()).toEqual({
+      playlist: 'New',
+      channel: 'Lobby',
+    });
+  });
+
+  it('reports nothing while the queue is empty', () => {
+    setup();
+    expect(device.getPlaybackInfo()).toBeUndefined();
+  });
+
   it('leaves automation content alone', () => {
     const interruption = layer(20000);
     const { queue, play } = setup(layer(24000));

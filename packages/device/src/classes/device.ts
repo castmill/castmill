@@ -169,6 +169,13 @@ export type ServerConnectionStatus =
   | 'connected'
   | 'disconnected';
 
+/** The playlist the device is playing, and the channel scheduling it. */
+export interface PlaybackInfo {
+  playlist: string;
+  /** Missing for automation content, which no channel schedules. */
+  channel?: string;
+}
+
 export interface DeviceIdentity {
   id: string;
   name: string;
@@ -327,6 +334,10 @@ export class Device extends EventEmitter {
   private contentQueue?: Playlist;
   /** Fingerprint of the JSON playlist each programming layer plays. */
   private programmingPlaylists = new WeakMap<Layer, string>();
+  /** What each queued layer plays, for the menu's status. */
+  private playbackSources = new WeakMap<Layer, PlaybackInfo>();
+  /** The channel each programming playlist was last scheduled from. */
+  private playlistChannels = new Map<string, string>();
   private player?: Player;
   private channels: Channel[] = [];
   private channelIndex = 0;
@@ -631,6 +642,10 @@ export class Device extends EventEmitter {
           const calendar = this.channels[this.channelIndex];
           const entry = calendar.getPlaylistAt(Date.now());
           if (entry) {
+            this.playlistChannels.set(
+              String(entry.playlist),
+              calendar.attrs.name
+            );
             const jsonPlaylist: JsonPlaylist | void =
               await this.resourceManager.getData(
                 `${this.baseUrl}/devices/${device.id}/playlists/${entry.playlist}`,
@@ -748,6 +763,10 @@ export class Device extends EventEmitter {
 
     this.contentQueue.add(layer);
     this.programmingPlaylists.set(layer, JSON.stringify(jsonPlaylist));
+    this.playbackSources.set(layer, {
+      playlist: jsonPlaylist.name,
+      channel: this.playlistChannels.get(String(jsonPlaylist.id)),
+    });
     this.updateIdleEffect();
 
     this.player.play({ loop: true });
@@ -773,13 +792,7 @@ export class Device extends EventEmitter {
       return;
     }
     const time = queue.time;
-    let start = 0;
-    let index = 0;
-    for (; index < queue.length - 1; index++) {
-      const end = start + queue.layers[index].duration();
-      if (!(time >= end)) break;
-      start = end;
-    }
+    const { index, start } = this.queuePosition(queue);
     if (index === 0) return;
     const retired = queue.layers.slice(0, index);
     if (!retired.every((layer) => this.programmingPlaylists.has(layer))) {
@@ -795,6 +808,26 @@ export class Device extends EventEmitter {
     this.wakeProgramming?.();
   }
 
+  /** The queued layer playing at the queue's time, and where it starts. */
+  private queuePosition(queue: Playlist): { index: number; start: number } {
+    let start = 0;
+    let index = 0;
+    for (; index < queue.length - 1; index++) {
+      const end = start + queue.layers[index].duration();
+      if (!(queue.time >= end)) break;
+      start = end;
+    }
+    return { index, start };
+  }
+
+  /** The playlist being played and its channel, if anything plays. */
+  getPlaybackInfo(): PlaybackInfo | undefined {
+    const queue = this.contentQueue;
+    if (!queue || queue.length === 0) return undefined;
+    const layer = queue.layers[this.queuePosition(queue).index];
+    return this.playbackSources.get(layer) ?? { playlist: layer.name };
+  }
+
   /** Whether the only queued layer plays exactly this JSON playlist. */
   private isOnlyQueuedContent(jsonPlaylist: JsonPlaylist): boolean {
     const queue = this.contentQueue;
@@ -808,8 +841,15 @@ export class Device extends EventEmitter {
       player: () => this.player,
       queue: () => this.contentQueue,
       loadPlaylist: (playlistId) => this.loadAutomationPlaylist(playlistId),
-      createLayer: async (json, globals) =>
-        Layer.fromPlaylist(json, this.resourceManager!, globals),
+      createLayer: async (json, globals) => {
+        const layer = await Layer.fromPlaylist(
+          json,
+          this.resourceManager!,
+          globals
+        );
+        this.playbackSources.set(layer, { playlist: json.name });
+        return layer;
+      },
       playerGlobals: () => this.getPlayerGlobals(),
       clearPlayback: () => this.clearPlayback(),
       enqueueProgramming: (json) => this.enqueueProgramming(json),

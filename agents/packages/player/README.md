@@ -400,6 +400,18 @@ then catches failures, reports them, and shows a failure toast. Unsupported
 actions show nothing. The toast uses direct DOM updates because old WebOS can
 miss Solid updates after mount. Add new actions to `MAINTENANCE_TOASTS`.
 
+### Status menu
+
+The device menu's **Status** entry (`components/status-menu.tsx`) shows a dot:
+black while the on/off timer turns playback off, otherwise green (server
+connected, `Device.getServerConnectionStatus`), orange (network but no server)
+or red (`navigator.onLine === false`). Opened, it has a Network section and a
+Playback section with the channel and playlist from `Device.getPlaybackInfo`
+(the queued layer at the content queue's time). Connection and playback are
+polled every 2 s; timer state is read when the menu opens, because it may go
+through the platform. Texts are English only. Use margins rather than flexbox
+`gap`, which Chrome 38 and Chrome 83 WebViews lack.
+
 ### Server selection
 
 All players except the legacy adapter share **Settings → Server** in the

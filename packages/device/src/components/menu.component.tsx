@@ -6,12 +6,12 @@ import {
   createMemo,
   Show,
   type Component,
-  type JSX,
 } from 'solid-js';
 
 import { Device } from '../classes/device';
 import { BaseMenu, type MenuEntry } from './basemenu.component';
 import { ServerDialog } from './server-dialog.component';
+import { createStatusMenu } from './status-menu';
 import { createWifiMenu } from './wifi-menu';
 
 interface MenuProps {
@@ -55,11 +55,6 @@ const createSubmenu = (
     badge,
     action: () => {},
   };
-};
-
-// Helper function to create a menu entry for an info item
-const createInfo = (id: string, content: JSX.Element): MenuEntry => {
-  return { id, type: 'info', content };
 };
 
 // Helper function to create a menu entry for radio buttons
@@ -110,38 +105,14 @@ export const MenuComponent: Component<MenuProps> = (props) => {
   const [deviceId, setDeviceId] = createSignal<string>(
     props.device?.id || 'N/A'
   );
-  const [timerOff, setTimerOff] = createSignal(false);
-  const [nextOnTime, setNextOnTime] = createSignal<string>('');
-  const [nextOffTime, setNextOffTime] = createSignal<string>('');
-  const [playing, setPlaying] = createSignal(false);
 
   const deviceStartedHandler = ({ id, name }: { id: string; name: string }) => {
     setDeviceName(name);
     setDeviceId(id);
   };
 
-  const refreshTimerStatus = async () => {
-    const isOff = await props.device.isTimerOff();
-    if (isOff) {
-      setTimerOff(true);
-      setPlaying(false);
-      const nextOn = await props.device.getNextOnTime();
-      setNextOnTime(nextOn ? nextOn.toLocaleString() : '');
-      setNextOffTime('');
-    } else {
-      setTimerOff(false);
-      setPlaying(true);
-      const nextOff = await props.device.getNextOffTime();
-      setNextOffTime(nextOff ? nextOff.toLocaleString() : '');
-      setNextOnTime('');
-    }
-  };
-
   onMount(() => {
     props.device.once('ready', deviceStartedHandler);
-
-    // Check timer-off status for menu display
-    refreshTimerStatus();
   });
 
   onCleanup(() => {
@@ -170,6 +141,7 @@ export const MenuComponent: Component<MenuProps> = (props) => {
 
   const capabilities = props.device.getCapabilities();
   const wifi = createWifiMenu(props.device);
+  const status = createStatusMenu(props.device);
 
   // Settings → Server: the shared servers plus a custom address, which is
   // typed in the ServerDialog.
@@ -230,55 +202,7 @@ export const MenuComponent: Component<MenuProps> = (props) => {
       ...(props.device.canSelectServer()
         ? [createSubmenu('Settings', [serverMenu()])]
         : []),
-      createSubmenu(
-        'Status',
-        [
-          createInfo(
-            'timer-status',
-            <>
-              <div style={{ display: 'flex', 'flex-direction': 'column' }}>
-                <Show
-                  when={playing()}
-                  fallback={
-                    <>
-                      <span style={{ color: '#ff9900', 'font-weight': 'bold' }}>
-                        Playback turned off by timer
-                      </span>
-                      <Show when={nextOnTime()}>
-                        <span
-                          style={{
-                            color: '#ccc',
-                            'font-size': '0.9em',
-                            'margin-top': '0.3em',
-                          }}
-                        >
-                          Next on: {nextOnTime()}
-                        </span>
-                      </Show>
-                    </>
-                  }
-                >
-                  <span style={{ color: '#4caf50', 'font-weight': 'bold' }}>
-                    Playing
-                  </span>
-                  <Show when={nextOffTime()}>
-                    <span
-                      style={{
-                        color: '#ccc',
-                        'font-size': '0.9em',
-                        'margin-top': '0.3em',
-                      }}
-                    >
-                      Next off: {nextOffTime()}
-                    </span>
-                  </Show>
-                </Show>
-              </div>
-            </>
-          ),
-        ],
-        timerOff() ? '#ff9900' : '#4caf50'
-      ),
+      status.entry(),
     ];
   });
 
@@ -289,7 +213,7 @@ export const MenuComponent: Component<MenuProps> = (props) => {
         entries={entries()}
         footer={footer}
         onShow={() => {
-          refreshTimerStatus();
+          status.refresh();
           wifi.refresh();
           refetchOrganizationName();
           refetchCastmillNetworkName();

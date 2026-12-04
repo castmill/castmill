@@ -23,7 +23,9 @@ The menu shows:
 - **Header:** the player's application type and version, and the operating system.
 - **Actions** that the platform supports: **Restart App**, **Quit App**, **Reboot Device**, **Shutdown Device**, **Update App**, and **Update Firmware**. Actions the platform does not support are not listed. See the [platform comparison](overview.md#platform-comparison).
 - **Settings** > **Server:** **Production** (`https://castmill.net`, the default), **Development** (`https://castmill.dev`), and **Custom…**, which opens a dialog where you type another server address. A build can add its own **Default** server at the top of the list. Selecting a server saves it and reloads the player. Players that get their server from elsewhere, such as the legacy adapter, do not show this setting.
-- **Status:** **Playing** with the next scheduled off time, or **Playback turned off by timer** with the next on time, based on the device's power schedule.
+- **Status:** the dot next to the entry shows the player's state at a glance: green when it is connected to the Castmill server, orange when it has a network but cannot reach the server, red when it has no network, and black while the device's power schedule turns playback off. Opened, it shows two sections:
+  - **Network:** the connection state with a short explanation. Without a server connection, the player keeps using its cached content.
+  - **Playback:** **Playing** with the current channel, playlist and the next scheduled off time (automation content shows **Source: Automation** instead of a channel), or **Playback turned off by timer** with the next on time.
 - **Footer:** the first part of the device ID, the device name, the organization, and the network the device belongs to.
 
 <Screenshot src="player-menu" alt="The on-screen menu of the browser player with Restart App, Settings, Status and the device, organization and network names" />
