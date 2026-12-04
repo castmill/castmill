@@ -119,7 +119,7 @@ and the long poll for session requests.
   // Metadata below is only sent on the first poll, when it changes, after a
   // failed poll and every 30 min; the server only updates fields that are present.
   "app_version": "1.0.0", "agent_version": "1.0.0", "root_mode": "su", "id_source": "android_id",
-  "capabilities": { "h264": true, "jpeg": true, "input": true, "clipboard": true, "files": true },
+  "capabilities": { "h264": true, "jpeg": true, "input": true, "clipboard": true, "files": true, "auto_quality": true },
   "screen": { "width": 1920, "height": 1080, "rotation": 0, "density": 160 } }
 // 200
 { "session": null, "poll_interval": 1 }
@@ -187,7 +187,7 @@ replaces the first, which is closed with a `system` `{"t":"replaced"}`.
 
 | Type | Name | Direction | Payload |
 | --- | --- | --- | --- |
-| `0x01` | VIDEO_CONFIG | device→viewer | UTF-8 JSON `{"codec":"h264"\|"jpeg","codec_string":"avc1.42C01F","width":1280,"height":720,"rotation":0,"screen_width":1920,"screen_height":1080}` |
+| `0x01` | VIDEO_CONFIG | device→viewer | UTF-8 JSON `{"codec":"h264"\|"jpeg","codec_string":"avc1.42C01F","width":1280,"height":720,"rotation":0,"screen_width":1920,"screen_height":1080,"auto_quality":"medium"}` (`auto_quality` only while automatic quality is on: `veryLow`\|`low`\|`medium`\|`high`) |
 | `0x02` | VIDEO_FRAME | device→viewer | `flags:u8` (bit0 = key frame, bit1 = codec config), `pts_us:u64 BE`, data (H.264 Annex B access unit, or a JPEG image) |
 | `0x10` | CONTROL | viewer→device | UTF-8 JSON (see below) |
 | `0x11` | EVENT | device→viewer | UTF-8 JSON (see below) |
@@ -224,13 +224,18 @@ Sessions are designed to stay usable (if not pretty) on very slow links:
   a key frame (`{"t":"keyframe"}`, at most once a second) and forwards again
   from that key frame.
 - **Device uplink:** the WebSocket's kernel send buffer is capped (32 KiB
-  requested, ~64 KiB effective). Above 128 KiB queued in OkHttp the agent also
-  treats the link as congested.
+  requested, ~64 KiB effective) and TCP_NODELAY is set, so small frames and
+  acks-driven sends are not held back by Nagle's algorithm. Above 128 KiB
+  queued in OkHttp the agent also treats the link as congested.
 - **Adaptive bitrate (AIMD):** a session starts at min(setting, 1 Mbps) and
   doubles every second until the first congestion (slow start). Congestion
-  (local, a closed window, ≥250 ms of queueing delay in the window, or
-  signalled by the relay) halves the H.264 bitrate at most once a second, down
-  to 100 kbps. After 5 s without congestion it grows by 25 % every 2 s up to
+  halves the H.264 bitrate at most once a second, down to 100 kbps. It is
+  signalled by the relay, or detected in the window: ≥250 ms of queueing
+  delay over the base RTT, with at least ~100 ms of the current bitrate
+  (≥1500 bytes) in flight, *persisting for 1 s*. WiFi links regularly stall
+  for up to ~0.8 s (power save, retransmissions) with only a few bytes in
+  flight; such stalls close the window briefly (frames are dropped) but do not
+  lower the bitrate. After 5 s without congestion it grows by 25 % every 2 s up to
   the viewer's setting. JPEG quality (25–60) and frame rate follow the same
   level. A static screen sends nothing.
 - **Input:** pointer moves are coalesced in the dashboard to one every 40 ms
@@ -244,7 +249,25 @@ Sessions are designed to stay usable (if not pretty) on very slow links:
   pong is missing by the next ping). The dashboard pings every 2 s and, while
   the device is connected, replaces a connection that received nothing for
   45 s (e.g. half-open after a network change), reconnecting with backoff.
-- The viewer offers a **Very low** preset (480 px, 250 kbps, 8 fps) for very
+- **Automatic quality** (the default): the viewer sends `{"t":"video","auto":true}`
+  and the agent (`AutoQuality`) picks the resolution/frame rate/bitrate
+  ceiling from the bitrate the AIMD controller sustains:
+
+  | Level | Max size | fps | Bitrate ceiling | Downgrade below |
+  | --- | --- | --- | --- | --- |
+  | `veryLow` | 480 | 8 | 250 kbps | – |
+  | `low` | 720 | 15 | 1 Mbps | 200 kbps |
+  | `medium` (start) | 1280 | 24 | 2 Mbps | 500 kbps |
+  | `high` | 1920 | 30 | 4 Mbps | 1.2 Mbps |
+
+  It downgrades straight to the fitting level after 4 s below the current
+  level's floor, and upgrades one level after 10 s at the ceiling. An upgrade
+  followed by a downgrade within 30 s doubles the upgrade delay (up to 120 s);
+  it resets once an upgrade has held for 30 s. The ceiling is applied
+  gradually, so an upgrade probes the link instead of flooding it. The chosen
+  level is reported as `auto_quality` in VIDEO_CONFIG and shown in the quality
+  selector ("Automatic: Low"). Choosing a manual preset sends `"auto":false`
+  with its values; the **Very low** preset (480 px, 250 kbps, 8 fps) suits very
   slow links.
 
 H.264 is sent as Annex B with SPS/PPS in front of every key frame. The
@@ -270,7 +293,7 @@ the whole display in its current rotation.
 - `{"t":"text","text":"hello"}`: types text; characters the virtual key map can't produce are pasted from the clipboard
 - `{"t":"nav","action":"back"|"home"|"recents"|"power"|"volume_up"|"volume_down"|"menu"|"notifications"|"wake"}`
 - `{"t":"clipboard_set","text":"…"}` sets the device clipboard; `{"t":"clipboard_get"}` asks for it
-- `{"t":"video","codec":"h264"|"jpeg","max_size":1280,"bitrate":2000000,"fps":24}` (any subset)
+- `{"t":"video","auto":true|false,"codec":"h264"|"jpeg","max_size":1280,"bitrate":2000000,"fps":24}` (any subset; `auto` enables automatic quality, which overrides `max_size`/`bitrate`/`fps`)
 - `{"t":"keyframe"}`
 - `{"t":"ack","pts":123}`: video flow control; acks the frame with this `pts` and all earlier ones (also sent by the relay for frames it drops)
 - `{"t":"congestion"}` (sent by the relay: lower the bitrate)

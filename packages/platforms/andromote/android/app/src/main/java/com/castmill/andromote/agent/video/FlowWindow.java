@@ -16,6 +16,18 @@ public final class FlowWindow {
   static final long QUEUE_BUDGET_MS = 500;
   /** Queueing delay at which the bitrate is lowered, before frames have to be dropped. */
   static final long SLOW_DELAY_MS = 250;
+  /**
+   * Delay with less than this much of the current bitrate in flight is not caused by our data
+   * (e.g. WiFi power save holding packets), so lowering the bitrate would not help.
+   */
+  static final long SLOW_MIN_DATA_MS = 100;
+  /** Lower bound for the in-flight data that can count as queueing (one full packet). */
+  static final long SLOW_MIN_BYTES = 1500;
+  /**
+   * Queueing must persist this long to count: WiFi links stall for up to ~0.8 s now and then
+   * (power save, retransmissions) without any lack of capacity. Real congestion keeps the delay up.
+   */
+  static final long SLOW_PERSIST_MS = 1_000;
   /** Hard cap on unacknowledged video bytes. */
   static final long MAX_BYTES = 1024L * 1024;
   /** Frames unacknowledged for this long are presumed lost (no viewer, reconnect). */
@@ -47,6 +59,7 @@ public final class FlowWindow {
   private long curMin = -1;
   private long bucketStart = Long.MIN_VALUE;
   private long lastRtt = -1;
+  private long slowSince = -1;
 
   public synchronized void onSent(long pts, int size, long now) {
     inFlight.addLast(new Entry(pts, size, now));
@@ -77,6 +90,7 @@ public final class FlowWindow {
   public synchronized void reset() {
     inFlight.clear();
     bytes = 0;
+    slowSince = -1;
   }
 
   /** True if a new frame may be sent now. */
@@ -86,10 +100,21 @@ public final class FlowWindow {
     return bytes < MAX_BYTES && oldestAge(now) - baseRtt() < QUEUE_BUDGET_MS;
   }
 
-  /** True if frames are queueing up: time to lower the bitrate. */
-  public synchronized boolean slow(long now) {
+  /**
+   * True if frames have kept queueing up for {@link #SLOW_PERSIST_MS} at {@code bitrate} bits/s:
+   * time to lower the bitrate. Must be polled regularly, as it tracks how long the delay lasted.
+   */
+  public synchronized boolean slow(long now, int bitrate) {
     expire(now);
-    return !inFlight.isEmpty() && oldestAge(now) - baseRtt() >= SLOW_DELAY_MS;
+    long minBytes = Math.max(SLOW_MIN_BYTES, (long) bitrate / 8 * SLOW_MIN_DATA_MS / 1000);
+    boolean queueing =
+        bytes >= minBytes && !inFlight.isEmpty() && oldestAge(now) - baseRtt() >= SLOW_DELAY_MS;
+    if (!queueing) {
+      slowSince = -1;
+      return false;
+    }
+    if (slowSince < 0) slowSince = now;
+    return now - slowSince >= SLOW_PERSIST_MS;
   }
 
   public synchronized int framesInFlight() {

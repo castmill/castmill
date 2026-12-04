@@ -30,6 +30,8 @@ export interface VideoConfig {
   rotation?: number;
   screen_width?: number;
   screen_height?: number;
+  /** Level picked by automatic quality ('veryLow' | 'low' | 'medium' | 'high'). */
+  auto_quality?: string;
 }
 
 export interface VideoFrame {

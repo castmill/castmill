@@ -2597,10 +2597,18 @@
     },
     "quality": {
       "label": "화질",
+      "auto": "자동(권장)",
+      "autoWithLevel": "자동: {{level}}",
       "veryLow": "매우 낮음(480p, 느린 네트워크)",
       "low": "낮음(720p)",
       "medium": "보통(1280p)",
-      "high": "높음(1920p)"
+      "high": "높음(1920p)",
+      "short": {
+        "veryLow": "매우 낮음(480p)",
+        "low": "낮음(720p)",
+        "medium": "보통(1280p)",
+        "high": "높음(1920p)"
+      }
     },
     "toolbar": {
       "controls": "컨트롤",

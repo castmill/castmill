@@ -33,7 +33,11 @@ public final class ScreenStreamer implements Runnable {
   private static final long FIRST_FRAME_TIMEOUT_MS = 10_000;
 
   private final FrameSink sink;
+  /** What the viewer asked for. */
+  private volatile VideoSettings requested;
+  /** What is encoded: {@link #requested}, or the current level in automatic mode. */
   private volatile VideoSettings settings;
+  private volatile AutoQuality auto;
   private volatile boolean running;
   private volatile boolean restart;
   private volatile boolean keyframe;
@@ -46,6 +50,11 @@ public final class ScreenStreamer implements Runnable {
 
   public ScreenStreamer(FrameSink sink, VideoSettings settings) {
     this.sink = sink;
+    this.requested = settings;
+    if (settings.auto) {
+      auto = new AutoQuality();
+      settings = settings.withLevel(auto.level());
+    }
     this.settings = settings;
     this.rate = new RateController(settings.bitrate);
   }
@@ -103,11 +112,33 @@ public final class ScreenStreamer implements Runnable {
     return current;
   }
 
+  /** The settings the viewer requested (merge CONTROL "video" into these). */
   public VideoSettings settings() {
-    return settings;
+    return requested;
   }
 
-  public void update(VideoSettings next) {
+  public synchronized void update(VideoSettings next) {
+    requested = next;
+    if (!next.auto) {
+      auto = null;
+      apply(next, false);
+      return;
+    }
+    if (auto == null) auto = new AutoQuality();
+    apply(next.withLevel(auto.level()), false);
+  }
+
+  /** Automatic quality: switches level when the bitrate the link carries calls for it. */
+  private synchronized void autoTick(long now) {
+    AutoQuality a = auto;
+    if (a == null) return;
+    AutoQuality.Level level = a.update(now, rate.bitrate());
+    if (level == null) return;
+    AgentLog.i("auto quality " + level.name + " at " + (rate.bitrate() / 1000) + " kbps");
+    apply(requested.withLevel(level), true);
+  }
+
+  private void apply(VideoSettings next, boolean gradual) {
     VideoSettings prev = settings;
     settings = next;
     if ("h264".equals(next.codec) && !"h264".equals(prev.codec)) h264Failed = false;
@@ -115,9 +146,16 @@ public final class ScreenStreamer implements Runnable {
       restart = true;
     }
     if (prev.bitrate != next.bitrate) {
-      rate.setTarget(next.bitrate, System.currentTimeMillis());
+      if (gradual) rate.setCeiling(next.bitrate);
+      else rate.setTarget(next.bitrate, System.currentTimeMillis());
       bitrateChanged = true;
     }
+  }
+
+  /** Name of the automatic level in use, or null for manual settings. */
+  private String autoLevel() {
+    AutoQuality a = auto;
+    return a != null ? a.level().name : null;
   }
 
   @Override
@@ -236,9 +274,11 @@ public final class ScreenStreamer implements Runnable {
       remoteCongestion = false;
       boolean changed = bitrateChanged;
       bitrateChanged = false;
-      if (lower || sink.slow()) changed |= rate.congestion(now);
+      boolean slow = sink.slow(rate.bitrate());
+      if (lower || slow) changed |= rate.congestion(now);
       else if (!sink.congested()) changed |= rate.tick(now);
       if (changed) setBitrate(codec, rate.bitrate());
+      autoTick(now);
       if (dropping && now - lastKeyRequest > 1000 && !sink.congested()) {
         // The backlog was acknowledged: resume with a key frame.
         lastKeyRequest = now;
@@ -284,9 +324,9 @@ public final class ScreenStreamer implements Runnable {
         boolean key = (bi.flags & MediaCodec.BUFFER_FLAG_SYNC_FRAME) != 0;
         if (sink.congested()) {
           // Drop everything (key frames are the largest) until the frames in flight
-          // are acknowledged, then resume with a fresh key frame at the lowered bitrate.
+          // are acknowledged, then resume with a fresh key frame. The bitrate is lowered
+          // above only if the queueing persists, not for a short stall of the link.
           dropping = true;
-          if (rate.congestion(now)) setBitrate(codec, rate.bitrate());
         } else if (key) {
           dropping = false;
           if (config != null) {
@@ -350,13 +390,14 @@ public final class ScreenStreamer implements Runnable {
   private void sendH264Config(byte[] config, DisplayInfo info, int w, int h) {
     String codecString = VideoUtil.codecString(config, 0, config.length);
     if (codecString == null) codecString = "avc1.42C01F";
-    String json = configJson("h264", codecString, w, h, info);
+    String json = configJson("h264", codecString, w, h, info, autoLevel());
     if (json.equals(sentConfig)) return;
     sentConfig = json;
     sink.videoConfig(json);
   }
 
-  public static String configJson(String codec, String codecString, int w, int h, DisplayInfo info) {
+  public static String configJson(
+      String codec, String codecString, int w, int h, DisplayInfo info, String autoLevel) {
     try {
       JSONObject o = new JSONObject();
       o.put("codec", codec);
@@ -366,6 +407,7 @@ public final class ScreenStreamer implements Runnable {
       o.put("rotation", info.rotation);
       o.put("screen_width", info.width);
       o.put("screen_height", info.height);
+      if (autoLevel != null) o.put("auto_quality", autoLevel);
       return o.toString();
     } catch (Exception e) {
       throw new IllegalStateException(e);
@@ -385,7 +427,7 @@ public final class ScreenStreamer implements Runnable {
     try {
       display = SurfaceControlCompat.mirror(reader.getSurface(), info, w, h);
       AgentLog.i("JPEG capture " + w + "x" + h + " of " + info);
-      sink.videoConfig(configJson("jpeg", null, w, h, info));
+      sink.videoConfig(configJson("jpeg", null, w, h, info, autoLevel()));
       byte[] last = null;
       long started = System.currentTimeMillis();
       long lastCheck = started;
@@ -393,7 +435,8 @@ public final class ScreenStreamer implements Runnable {
         long frameStart = System.currentTimeMillis();
         boolean lower = remoteCongestion;
         remoteCongestion = false;
-        if (lower || sink.slow()) rate.congestion(frameStart);
+        if (sink.slow(rate.bitrate()) || lower) rate.congestion(frameStart);
+        autoTick(frameStart);
         long interval = rate.jpegIntervalMs(settings.fps);
         if (frameStart - lastCheck >= DISPLAY_CHECK_MS) {
           lastCheck = frameStart;
@@ -405,7 +448,7 @@ public final class ScreenStreamer implements Runnable {
         }
         // While congested, leave frames in the reader; the latest one is sent once acknowledged.
         if (sink.congested()) {
-          rate.congestion(frameStart);
+          // Wait for acknowledgements; slow() lowers the bitrate if this persists.
         } else {
           rate.tick(frameStart);
           Image img = reader.acquireLatestImage();

@@ -424,6 +424,7 @@ public final class Main {
       c.put("input", true);
       c.put("clipboard", true);
       c.put("files", true);
+      c.put("auto_quality", true);
     } catch (Exception ignored) {
       // cannot happen
     }

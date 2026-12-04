@@ -25,11 +25,67 @@ public class FlowWindowTest {
     w.onSent(1, 1000, 0);
     w.onAck(1, 200);
     assertEquals(200, w.baseRtt());
-    w.onSent(2, 1000, 1000);
+    w.onSent(2, 10_000, 1000);
     assertTrue(w.canSend(1000 + 200 + FlowWindow.QUEUE_BUDGET_MS - 1));
-    assertFalse(w.slow(1000 + 200 + FlowWindow.SLOW_DELAY_MS - 1));
-    assertTrue(w.slow(1000 + 200 + FlowWindow.SLOW_DELAY_MS));
     assertFalse(w.canSend(1000 + 200 + FlowWindow.QUEUE_BUDGET_MS));
+  }
+
+  @Test
+  public void slowOnlyOnceQueueingPersists() {
+    FlowWindow w = new FlowWindow();
+    w.onSent(1, 1000, 0);
+    w.onAck(1, 200);
+    w.onSent(2, 10_000, 1000);
+    long start = 1000 + 200 + FlowWindow.SLOW_DELAY_MS;
+    assertFalse(w.slow(start - 1, 500_000));
+    assertFalse(w.slow(start, 500_000));
+    assertFalse(w.slow(start + FlowWindow.SLOW_PERSIST_MS - 1, 500_000));
+    assertTrue(w.slow(start + FlowWindow.SLOW_PERSIST_MS, 500_000));
+  }
+
+  @Test
+  public void shortStallIsNotSlow() {
+    FlowWindow w = new FlowWindow();
+    w.onSent(1, 1000, 0);
+    w.onAck(1, 10);
+    // WiFi stalls for 800 ms, then everything is acknowledged at once.
+    w.onSent(2, 20_000, 1000);
+    assertFalse(w.slow(1300, 1_000_000));
+    assertFalse(w.slow(1700, 1_000_000));
+    w.onAck(2, 1800);
+    assertFalse(w.slow(1800, 1_000_000));
+    // A new stall starts the timer again.
+    w.onSent(3, 20_000, 2000);
+    assertFalse(w.slow(2300, 1_000_000));
+    assertFalse(w.slow(3200, 1_000_000));
+    assertTrue(w.slow(3300, 1_000_000));
+  }
+
+  @Test
+  public void delayWithLittleDataInFlightIsNotSlow() {
+    FlowWindow w = new FlowWindow();
+    w.onSent(1, 100, 0);
+    w.onAck(1, 10);
+    // Tiny frames held back (e.g. WiFi power save): lowering the bitrate would not help.
+    w.onSent(2, 200, 1000);
+    w.onSent(3, 200, 1040);
+    assertFalse(w.slow(1400, 2_000_000));
+    assertFalse(w.slow(2500, 2_000_000));
+    // About 100 ms of data at the current bitrate does count.
+    w.onSent(4, 25_000, 1080);
+    assertFalse(w.slow(2600, 2_000_000));
+    assertTrue(w.slow(3600, 2_000_000));
+  }
+
+  @Test
+  public void verySlowLinksStillCountAsSlow() {
+    FlowWindow w = new FlowWindow();
+    w.onSent(1, 100, 0);
+    w.onAck(1, 10);
+    // At 50 kbit/s a few kB in flight is already a long queue.
+    w.onSent(2, 2_000, 1000);
+    assertFalse(w.slow(1300, 50_000));
+    assertTrue(w.slow(2300, 50_000));
   }
 
   @Test

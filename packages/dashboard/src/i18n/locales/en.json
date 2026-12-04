@@ -2592,10 +2592,18 @@
     },
     "quality": {
       "label": "Quality",
+      "auto": "Automatic (recommended)",
+      "autoWithLevel": "Automatic: {{level}}",
       "veryLow": "Very low (480p, slow networks)",
       "low": "Low (720p)",
       "medium": "Medium (1280p)",
-      "high": "High (1920p)"
+      "high": "High (1920p)",
+      "short": {
+        "veryLow": "Very low (480p)",
+        "low": "Low (720p)",
+        "medium": "Medium (1280p)",
+        "high": "High (1920p)"
+      }
     },
     "toolbar": {
       "controls": "Controls",

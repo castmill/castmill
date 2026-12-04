@@ -64,7 +64,7 @@ final class SelfTest {
     }
 
     @Override
-    public boolean slow() {
+    public boolean slow(int bitrate) {
       return false;
     }
 

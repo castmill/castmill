@@ -6,7 +6,10 @@ import java.net.Socket;
 import java.net.SocketException;
 import javax.net.SocketFactory;
 
-/** Creates sockets with a capped send buffer (Linux auto-tunes it up to several MB). */
+/**
+ * Creates sockets with a capped send buffer (Linux auto-tunes it up to several MB) and Nagle
+ * disabled, so small frames and acks are not held back waiting for the peer's delayed ACK.
+ */
 final class SendBufferSocketFactory extends SocketFactory {
   private final SocketFactory delegate = SocketFactory.getDefault();
   private final int sendBuffer;
@@ -18,6 +21,11 @@ final class SendBufferSocketFactory extends SocketFactory {
   private Socket configure(Socket s) {
     try {
       s.setSendBufferSize(sendBuffer);
+    } catch (SocketException ignored) {
+      // keep the default
+    }
+    try {
+      s.setTcpNoDelay(true);
     } catch (SocketException ignored) {
       // keep the default
     }

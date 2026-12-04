@@ -2592,10 +2592,18 @@
     },
     "quality": {
       "label": "Kvalitet",
+      "auto": "Automatisk (rekommenderas)",
+      "autoWithLevel": "Automatisk: {{level}}",
       "veryLow": "Mycket låg (480p, långsamma nätverk)",
       "low": "Låg (720p)",
       "medium": "Medel (1280p)",
-      "high": "Hög (1920p)"
+      "high": "Hög (1920p)",
+      "short": {
+        "veryLow": "Mycket låg (480p)",
+        "low": "Låg (720p)",
+        "medium": "Medel (1280p)",
+        "high": "Hög (1920p)"
+      }
     },
     "toolbar": {
       "controls": "Kontroller",

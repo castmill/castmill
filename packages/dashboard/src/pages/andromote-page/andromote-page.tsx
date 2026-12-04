@@ -1,6 +1,7 @@
 import {
   Component,
   createSignal,
+  For,
   Match,
   onCleanup,
   onMount,
@@ -37,10 +38,11 @@ import type { NavAction } from './protocol';
 
 import './andromote-page.scss';
 
-export type Quality = 'veryLow' | 'low' | 'medium' | 'high';
+export type Preset = 'veryLow' | 'low' | 'medium' | 'high';
+export type Quality = 'auto' | Preset;
 
 export const QUALITY_PRESETS: Record<
-  Quality,
+  Preset,
   { max_size: number; bitrate: number; fps: number }
 > = {
   // For very slow links; the device lowers the bitrate further when congested.
@@ -51,6 +53,27 @@ export const QUALITY_PRESETS: Record<
 };
 
 const QUALITY_STORAGE_KEY = 'castmill.andromote.quality';
+const QUALITIES: readonly Quality[] = [
+  'auto',
+  'veryLow',
+  'low',
+  'medium',
+  'high',
+];
+
+const isPreset = (value: unknown): value is Preset =>
+  typeof value === 'string' &&
+  Object.prototype.hasOwnProperty.call(QUALITY_PRESETS, value);
+
+/**
+ * CONTROL "video" for a quality. In automatic mode the device picks the
+ * level from what the link carries; agents without automatic quality ignore
+ * `auto` and use the medium preset sent along.
+ */
+export const qualityMessage = (quality: Quality) =>
+  quality === 'auto'
+    ? { t: 'video' as const, auto: true, ...QUALITY_PRESETS.medium }
+    : { t: 'video' as const, auto: false, ...QUALITY_PRESETS[quality] };
 
 const KNOWN_END_REASONS = new Set([
   'stopped',
@@ -67,12 +90,11 @@ const KNOWN_END_REASONS = new Set([
 const loadQuality = (): Quality => {
   try {
     const value = localStorage.getItem(QUALITY_STORAGE_KEY);
-    if (value && Object.prototype.hasOwnProperty.call(QUALITY_PRESETS, value))
-      return value as Quality;
+    if (value === 'auto' || isPreset(value)) return value;
   } catch {
     // Storage unavailable.
   }
-  return 'medium';
+  return 'auto';
 };
 
 export interface AndromoteViewerProps {
@@ -113,6 +135,7 @@ export const AndromoteViewer: Component<AndromoteViewerProps> = (props) => {
   const [panel, setPanel] = createSignal<'files' | 'clipboard' | null>(null);
   const [confirmEnd, setConfirmEnd] = createSignal(false);
   const [quality, setQuality] = createSignal<Quality>(loadQuality());
+  const [autoLevel, setAutoLevel] = createSignal<Preset | null>(null);
   const [captured, setCaptured] = createSignal(false);
   const [fullscreen, setFullscreen] = createSignal(false);
   let renderer: VideoRenderer | null = null;
@@ -136,7 +159,8 @@ export const AndromoteViewer: Component<AndromoteViewerProps> = (props) => {
     } catch {
       // Storage unavailable.
     }
-    send({ t: 'video', ...QUALITY_PRESETS[value] });
+    if (value !== 'auto') setAutoLevel(null);
+    send(qualityMessage(value));
   };
 
   const unsubscribers = [
@@ -144,9 +168,7 @@ export const AndromoteViewer: Component<AndromoteViewerProps> = (props) => {
       const previous = state();
       setState(value);
       if (value === 'connected' && previous !== 'connected') {
-        if (quality() !== 'medium') {
-          send({ t: 'video', ...QUALITY_PRESETS[quality()] });
-        }
+        send(qualityMessage(quality()));
       }
       if (value !== 'connected') setLatency(null);
     }),
@@ -159,6 +181,7 @@ export const AndromoteViewer: Component<AndromoteViewerProps> = (props) => {
     session.on('latency', (value) => setLatency(Math.round(value))),
     session.on('videoConfig', (config) => {
       setVideoSize({ width: config.width, height: config.height });
+      setAutoLevel(isPreset(config.auto_quality) ? config.auto_quality : null);
       void renderer?.configure(config);
     }),
     session.on('videoFrame', (frame) => renderer?.handleFrame(frame)),
@@ -267,6 +290,16 @@ export const AndromoteViewer: Component<AndromoteViewerProps> = (props) => {
     );
   };
 
+  const qualityLabel = (value: Quality) => {
+    if (value !== 'auto') return t(`andromote.quality.${value}`);
+    const level = autoLevel();
+    return level
+      ? t('andromote.quality.autoWithLevel', {
+          level: t(`andromote.quality.short.${level}`),
+        })
+      : t('andromote.quality.auto');
+  };
+
   const togglePanel = (value: 'files' | 'clipboard') =>
     setPanel(panel() === value ? null : value);
 
@@ -318,14 +351,11 @@ export const AndromoteViewer: Component<AndromoteViewerProps> = (props) => {
                     applyQuality(event.currentTarget.value as Quality)
                   }
                 >
-                  <option value="veryLow">
-                    {t('andromote.quality.veryLow')}
-                  </option>
-                  <option value="low">{t('andromote.quality.low')}</option>
-                  <option value="medium">
-                    {t('andromote.quality.medium')}
-                  </option>
-                  <option value="high">{t('andromote.quality.high')}</option>
+                  <For each={QUALITIES}>
+                    {(value) => (
+                      <option value={value}>{qualityLabel(value)}</option>
+                    )}
+                  </For>
                 </select>
               </label>
               <Button

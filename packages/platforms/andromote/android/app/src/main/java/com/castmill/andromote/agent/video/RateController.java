@@ -23,6 +23,7 @@ public final class RateController {
   private long lastDecrease;
   private long lastIncrease;
   private boolean congestedOnce;
+  private boolean ticked;
 
   public RateController(int target) {
     this.target = Math.max(MIN_BITRATE, target);
@@ -34,6 +35,15 @@ public final class RateController {
     target = Math.max(MIN_BITRATE, bitrate);
     // In slow start a higher target is reached by doubling.
     current = recentlyCongested(now) || !congestedOnce ? Math.min(current, target) : target;
+  }
+
+  /**
+   * New ceiling that keeps the current bitrate (clamped down), so it is approached gradually. Used
+   * when automatic quality changes level.
+   */
+  public synchronized void setCeiling(int bitrate) {
+    target = Math.max(MIN_BITRATE, bitrate);
+    current = Math.min(current, target);
   }
 
   /** Records congestion; returns true if the bitrate was lowered. */
@@ -53,6 +63,11 @@ public final class RateController {
   /** Call while the link is clear; returns true if the bitrate was raised. */
   public synchronized boolean tick(long now) {
     if (!congestedOnce) {
+      if (!ticked) {
+        // The first interval starts at the first tick, not at time 0.
+        ticked = true;
+        lastIncrease = now;
+      }
       if (current >= target || now - lastIncrease < SLOW_START_INTERVAL_MS) return false;
       current = (int) Math.min(target, current * 2L);
       lastIncrease = now;

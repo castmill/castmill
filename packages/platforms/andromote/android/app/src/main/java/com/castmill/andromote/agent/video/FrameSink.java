@@ -9,8 +9,11 @@ public interface FrameSink {
   /** True if no frame may be sent now: the link is backed up (frames are dropped). */
   boolean congested();
 
-  /** True if frames are starting to queue up: the bitrate should be lowered. */
-  boolean slow();
+  /**
+   * True if frames have kept queueing up at {@code bitrate} bits/s: the bitrate should be lowered.
+   * Polled on every loop iteration.
+   */
+  boolean slow(int bitrate);
 
   void error(String code, String message);
 }

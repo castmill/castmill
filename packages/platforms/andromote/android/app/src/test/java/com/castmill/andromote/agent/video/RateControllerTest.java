@@ -49,17 +49,19 @@ public class RateControllerTest {
   public void startsLowAndDoublesEverySecondUntilTheFirstCongestion() {
     RateController r = new RateController(4_000_000);
     assertEquals(RateController.START_BITRATE, r.bitrate());
-    assertFalse(r.tick(500));
-    assertTrue(r.tick(1_000));
+    long t = 50_000; // a real clock: the first interval starts at the first tick
+    assertFalse(r.tick(t));
+    assertFalse(r.tick(t + 500));
+    assertTrue(r.tick(t + 1_000));
     assertEquals(2_000_000, r.bitrate());
-    assertFalse(r.tick(1_500));
-    assertTrue(r.tick(2_000));
+    assertFalse(r.tick(t + 1_500));
+    assertTrue(r.tick(t + 2_000));
     assertEquals(4_000_000, r.bitrate());
-    assertFalse(r.tick(3_000));
+    assertFalse(r.tick(t + 3_000));
     // A higher target is reached by doubling too.
-    r.setTarget(8_000_000, 3_000);
+    r.setTarget(8_000_000, t + 3_000);
     assertEquals(4_000_000, r.bitrate());
-    assertTrue(r.tick(4_000));
+    assertTrue(r.tick(t + 4_000));
     assertEquals(8_000_000, r.bitrate());
   }
 

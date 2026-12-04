@@ -423,8 +423,8 @@ public final class RelaySession implements FrameSink, FileService.Sink, InputCon
   }
 
   @Override
-  public boolean slow() {
-    return window.slow(now());
+  public boolean slow(int bitrate) {
+    return window.slow(now(), bitrate);
   }
 
   @Override

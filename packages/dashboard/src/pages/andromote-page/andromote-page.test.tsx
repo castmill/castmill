@@ -163,6 +163,7 @@ describe('AndromoteViewer', () => {
     });
     expect(ws.controls()).toContainEqual({
       t: 'video',
+      auto: false,
       ...QUALITY_PRESETS.high,
     });
     expect(localStorage.getItem('castmill.andromote.quality')).toBe('high');
@@ -173,6 +174,7 @@ describe('AndromoteViewer', () => {
     const ws = await connect();
     expect(ws.controls()).toContainEqual({
       t: 'video',
+      auto: false,
       ...QUALITY_PRESETS.low,
     });
   });
@@ -182,14 +184,57 @@ describe('AndromoteViewer', () => {
     const ws = await connect();
     expect(ws.controls()).toContainEqual({
       t: 'video',
+      auto: false,
       ...QUALITY_PRESETS.veryLow,
     });
   });
 
-  it('falls back to medium for unknown stored qualities', async () => {
+  it('uses automatic quality by default and for unknown stored values', async () => {
     localStorage.setItem('castmill.andromote.quality', 'constructor');
     const ws = await connect();
-    expect(ws.controls().some((c) => c.t === 'video')).toBe(false);
+    expect(ws.controls()).toContainEqual({
+      t: 'video',
+      auto: true,
+      ...QUALITY_PRESETS.medium,
+    });
+    const select = screen.getByLabelText('Quality') as HTMLSelectElement;
+    expect(select.value).toBe('auto');
+    expect(select.selectedOptions[0].textContent).toBe(
+      'Automatic (recommended)'
+    );
+  });
+
+  it('shows the level picked by automatic quality', async () => {
+    const ws = await connect();
+    ws.receiveJson(FrameType.VideoConfig, {
+      codec: 'jpeg',
+      width: 405,
+      height: 720,
+      auto_quality: 'low',
+    });
+    const select = screen.getByLabelText('Quality') as HTMLSelectElement;
+    await waitFor(() =>
+      expect(select.selectedOptions[0].textContent).toBe(
+        'Automatic: Low (720p)'
+      )
+    );
+
+    fireEvent.change(select, { target: { value: 'high' } });
+    fireEvent.change(select, { target: { value: 'auto' } });
+    expect(select.selectedOptions[0].textContent).toBe(
+      'Automatic (recommended)'
+    );
+    expect(
+      ws
+        .controls()
+        .filter((c) => c.t === 'video')
+        .pop()
+    ).toEqual({
+      t: 'video',
+      auto: true,
+      ...QUALITY_PRESETS.medium,
+    });
+    expect(localStorage.getItem('castmill.andromote.quality')).toBe('auto');
   });
 
   it('shows the device clipboard, errors and toggles panels', async () => {

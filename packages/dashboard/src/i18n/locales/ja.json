@@ -2598,10 +2598,18 @@
     },
     "quality": {
       "label": "画質",
+      "auto": "自動（推奨）",
+      "autoWithLevel": "自動：{{level}}",
       "veryLow": "最低（480p、低速ネットワーク）",
       "low": "低（720p）",
       "medium": "中（1280p）",
-      "high": "高（1920p）"
+      "high": "高（1920p）",
+      "short": {
+        "veryLow": "最低（480p）",
+        "low": "低（720p）",
+        "medium": "中（1280p）",
+        "high": "高（1920p）"
+      }
     },
     "toolbar": {
       "controls": "コントロール",
