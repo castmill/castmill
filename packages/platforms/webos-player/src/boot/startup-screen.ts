@@ -12,6 +12,22 @@ export function setStartupStep(
   if (element) element.textContent = label;
 }
 
+/** SCAP rejects with plain `{ errorCode, errorText }` objects. */
+function describeError(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === 'object') {
+    const { errorText, errorCode } = error as {
+      errorText?: unknown;
+      errorCode?: unknown;
+    };
+    const text = [errorText, errorCode].find(
+      (value) => typeof value === 'string' && value !== ''
+    );
+    if (text) return text as string;
+  }
+  return String(error);
+}
+
 /** Replaces the progress with the error message. */
 export function showStartupFailure(
   screen: HTMLElement | null | undefined,
@@ -20,5 +36,5 @@ export function showStartupFailure(
   if (!screen) return;
   screen.style.display = 'flex';
   screen.setAttribute('role', 'alert');
-  screen.textContent = error instanceof Error ? error.message : String(error);
+  screen.textContent = describeError(error);
 }

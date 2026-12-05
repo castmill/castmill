@@ -156,4 +156,16 @@ describe('bootstrap', () => {
     document.getElementById('webos-boot')!.remove();
     expect(() => showBootError(new Error('x'))).not.toThrow();
   });
+
+  it.each([
+    [
+      { errorCode: 'ERROR', errorText: 'Storage unavailable' },
+      'Storage unavailable',
+    ],
+    [{ errorCode: 'NOT_READY' }, 'NOT_READY'],
+    [{}, '[object Object]'],
+  ])('shows SCAP failure objects readably %#', (failure, message) => {
+    showBootError(failure);
+    expect(document.getElementById('webos-boot')!.textContent).toBe(message);
+  });
 });

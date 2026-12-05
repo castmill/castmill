@@ -415,8 +415,8 @@ Signage generations use old Chromium versions. Do not remove this compatibility
 configuration without testing every supported display generation.
 Source maps are emitted as separate `.map` files. Do not make them inline: an
 inline map made the app chunk about 12 MB, which old displays need many
-seconds to parse at startup. The code stays unminified so device error stacks
-remain readable.
+seconds to parse at startup. `yarn build` is unminified so device error stacks
+remain readable; use the release build below for production.
 
 ## Build the web application
 
@@ -464,6 +464,28 @@ The complete unsigned build flow is:
 yarn build
 yarn package
 ```
+
+## Production (release) build
+
+Build and package the IPK that is deployed to displays with:
+
+```bash
+yarn package:release
+```
+
+This runs `yarn build:release` (`vite build --mode release`) and then
+`yarn package`. A release build:
+
+- is minified with terser and emits only ES5 syntax, for Chrome 38;
+- leaves out the `development` export condition, so Solid's development runtime
+  is not bundled;
+- writes external `.map` files next to the chunks for `ares-inspect`.
+
+The app chunk is about 1.3 MB instead of 2.6 MB, so old displays start faster.
+`yarn build` stays an unminified debug build for development. `ares-package`
+still runs with `--no-minify`, because its own minifier must not process the
+Vite output again. Validate release IPKs on old Signage hardware before
+deploying them.
 
 ## Configure a target display
 
