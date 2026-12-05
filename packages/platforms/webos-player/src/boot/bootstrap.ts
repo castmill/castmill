@@ -1,17 +1,11 @@
 import { waitForScap } from './scap-ready';
 import { scheduleStartupRetry } from './startup-retry';
+import { setStartupStep, showStartupFailure } from './startup-screen';
 
 type AppModule = { start(root: HTMLElement): void };
 
 export function showBootError(error: unknown): void {
-  const element = document.getElementById('webos-boot');
-  if (!element) return;
-  element.setAttribute('role', 'alert');
-  element.style.color = '#d9d9d9';
-  element.style.fontFamily = 'sans-serif';
-  element.style.padding = '2em';
-  element.style.textAlign = 'center';
-  element.textContent = error instanceof Error ? error.message : String(error);
+  showStartupFailure(document.getElementById('webos-boot'), error);
 }
 
 /**
@@ -26,7 +20,10 @@ export async function bootstrap(
     if (!(root instanceof HTMLElement)) {
       throw new Error('Root element not found.');
     }
+    const boot = document.getElementById('webos-boot');
+    setStartupStep(boot, 'Loading system libraries');
     await waitForScap();
+    setStartupStep(boot, 'Loading player');
     (await loadApp()).start(root);
   } catch (error) {
     console.error('WebOS player boot failed', error);

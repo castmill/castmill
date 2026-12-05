@@ -14,7 +14,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   sessionStorage.clear();
   document.body.innerHTML =
-    '<div id="webos-boot"><div></div></div><div id="root"></div>';
+    '<div id="webos-boot" class="webos-startup"><div class="webos-startup__track"><div></div></div>' +
+    '<div class="webos-startup__label">Starting player</div></div><div id="root"></div>';
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -107,12 +108,22 @@ describe('bootstrap', () => {
     const start = vi.fn();
     const loadApp = vi.fn(async () => ({ start }));
 
+    const label = () =>
+      document.querySelector('.webos-startup__label')!.textContent;
+    let labelWhileLoading: string | null = null;
+    loadApp.mockImplementation(async () => {
+      labelWhileLoading = label();
+      return { start };
+    });
+
     const boot = bootstrap(loadApp);
     await vi.advanceTimersByTimeAsync(0);
     expect(loadApp).not.toHaveBeenCalled();
+    expect(label()).toBe('Loading system libraries');
 
     scapLoaded();
     await boot;
+    expect(labelWhileLoading).toBe('Loading player');
     expect(start).toHaveBeenCalledWith(document.getElementById('root'));
   });
 

@@ -205,6 +205,12 @@ application data is cleared.
   order and exposes `window.castmillScapReady`. `src/index.tsx` only imports
   the app chunk (which constructs SCAP objects) after that promise resolves,
   with a 30 s timeout.
+- **Startup screen:** until `@castmill/device` shows its own progress, the
+  boot placeholder in `index.html` and `PlayerFrame` share one indeterminate
+  progress bar (styled in `index.html`, Chrome 38 compatible) whose English
+  label names the current step: "Loading system libraries", "Loading player",
+  "Loading settings", and "Preparing media cache". The player menu becomes
+  available when the device UI mounts.
 - **Startup retry:** when SCAP loading or player initialization fails, the
   error is shown and the app reloads after a back-off of one minute per
   consecutive failure, up to nine minutes. The counter resets after a
@@ -407,6 +413,10 @@ native behavior must be tested on a Signage display or compatible emulator.
 The Vite build targets Chrome 38 and emits legacy polyfills because older webOS
 Signage generations use old Chromium versions. Do not remove this compatibility
 configuration without testing every supported display generation.
+Source maps are emitted as separate `.map` files. Do not make them inline: an
+inline map made the app chunk about 12 MB, which old displays need many
+seconds to parse at startup. The code stays unminified so device error stacks
+remain readable.
 
 ## Build the web application
 
