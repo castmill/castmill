@@ -157,7 +157,9 @@ ANDROID_ID on API 26+:
 | `CM_ANDROID_KEY_PASSWORD`      | key password         |
 
 If these variables are missing, the release build is signed with the debug key.
-Never deploy that build to production players.
+Never deploy that build to production players. See
+[Android release signing](../../../agents/infrastructure/ANDROID-SIGNING.md)
+for obtaining the key, building, verifying and installing both apps.
 
 ## Emulator / adb testing
 

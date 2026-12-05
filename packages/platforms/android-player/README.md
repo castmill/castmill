@@ -282,6 +282,10 @@ provided, Gradle signs the release build with the Android debug key so it can
 be installed for testing. A debug-signed release must not be distributed as an
 official production build.
 
+Andromote must be signed with the same key as this player. See
+[Android release signing](../../../agents/infrastructure/ANDROID-SIGNING.md)
+for the full production signing procedure for both apps.
+
 ### Generate a local signing key
 
 To exercise the release-signing flow locally, generate a private test keystore

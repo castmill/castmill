@@ -77,6 +77,7 @@ agents/
 - *Coming soon: Authentication, media pipeline, real-time synchronization*
 
 #### Infrastructure (`infrastructure/`)
+- **[ANDROID-SIGNING.md](./infrastructure/ANDROID-SIGNING.md)** - Signing the Capacitor Android player and Andromote with one release key
 - *Coming soon: Deployment, monitoring, Docker architecture*
 
 ## 🎯 Documentation Standards

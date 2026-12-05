@@ -66,7 +66,8 @@ registered with:
   CI-built debug APKs with different keys), the agent reads the player's value
   as root from `/data/system/users/0/settings_ssaid.xml` (the `<setting>` whose
   `package="com.castmill.android.app"`) and uses it. It also reports
-  `id_source: "ssaid_player"` so the mismatch is visible.
+  `id_source: "ssaid_player"` so the mismatch is visible. See
+  [Android release signing](../infrastructure/ANDROID-SIGNING.md).
 - The legacy wrapper (`com.optimalbits`) also uses `ANDROID_ID`, adding
   `_<mac>` on Minix X68-i. Andromote follows `Device.getId()` and does not add
   that suffix.
