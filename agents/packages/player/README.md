@@ -101,6 +101,10 @@ up front, keeping them assigned across transitions so the browser can load
 incoming images early. Both regular images and carousel photos wait up to five
 seconds for cache resolution before trying the original URL. The cache can
 finish in the background; a late result does not replace the displayed image.
+A photo that fails to load or decode (including the 30-second load timeout)
+blocks the widget, so multi-item playlists skip it, and is retried after 5
+seconds, doubling up to 60 seconds. The block clears when a retry succeeds.
+Without the retry a single-item playlist would stay blank indefinitely.
 `opts.transition` is `"slide"` (default) or `"fade"`. The playlist editor sets
 `PlayerGlobals.freezePreviewDuringLoad` to wait up to five seconds for image
 loads and keep a paused preview at its requested position. Playlist previews

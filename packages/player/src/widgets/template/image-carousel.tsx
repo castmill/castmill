@@ -28,6 +28,9 @@ export interface ImageCarouselComponentOptions {
 }
 
 const TRANSITION_SECONDS = 1;
+/** Delay before retrying a photo that could not be prepared; doubles per failure. */
+const IMAGE_RETRY_MS = 5000;
+const IMAGE_RETRY_MAX_MS = 60000;
 
 interface CarouselImageUrl {
   url: string;
@@ -361,11 +364,22 @@ export const ImageCarousel: Component<ImageCarouselProps> = (props) => {
   const prepare = (index: number) => {
     if (prepared.has(index)) return;
     const image: PreparedImage = { ready: false, stage: 'cache lookup' };
-    const generation = buildId;
     prepared.set(index, image);
+    loadPrepared(index, image, buildId, 0);
+  };
+
+  const loadPrepared = (
+    index: number,
+    image: PreparedImage,
+    generation: number,
+    attempt: number
+  ) => {
+    const current = () =>
+      !disposed && generation === buildId && prepared.get(index) === image;
+    image.stage = 'cache lookup';
     void resolveCarouselImageUrls(props.resourceManager, [sources[index]])
       .then(async ([source]) => {
-        if (generation !== buildId || prepared.get(index) !== image) return;
+        if (!current()) return;
         const url = displayImageUrl(source);
         image.stage = 'load/decode';
         images[index].style.display = '';
@@ -373,14 +387,29 @@ export const ImageCarousel: Component<ImageCarouselProps> = (props) => {
         const loading = prepareImage(url);
         image.release = loading.release;
         await loading.ready;
-        if (generation !== buildId || prepared.get(index) !== image) return;
+        if (!current()) return;
         image.ready = true;
+        if (attempt > 0) props.globals.setPlaybackBlocked?.(image);
         syncImages();
       })
       .catch((error) => {
-        if (generation === buildId && prepared.get(index) === image) {
-          reportLoadError(error, image);
-        }
+        if (!current()) return;
+        reportLoadError(error, image, attempt === 0);
+        // A photo that failed once (e.g. a load that timed out on a busy
+        // player) may load later. Without a retry a single-item playlist
+        // stays blank, as it waits for the block to clear.
+        image.release?.();
+        const retry = setTimeout(
+          () => {
+            image.release = undefined;
+            if (current()) loadPrepared(index, image, generation, attempt + 1);
+          },
+          Math.min(
+            IMAGE_RETRY_MAX_MS,
+            IMAGE_RETRY_MS * Math.pow(2, Math.min(attempt, 8))
+          )
+        );
+        image.release = () => clearTimeout(retry);
       });
   };
 
@@ -580,10 +609,14 @@ export const ImageCarousel: Component<ImageCarouselProps> = (props) => {
     syncImages();
   };
 
-  const reportLoadError = (error: unknown, source: object = loadBlock) => {
+  const reportLoadError = (
+    error: unknown,
+    source: object = loadBlock,
+    report = true
+  ) => {
     if (disposed) return;
     console.warn('Carousel images could not be prepared', error);
-    props.globals.reportError?.({ category: 'media-load', error });
+    if (report) props.globals.reportError?.({ category: 'media-load', error });
     props.globals.setPlaybackBlocked?.(source, {
       category: 'media-load',
       error,

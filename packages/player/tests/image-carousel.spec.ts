@@ -738,6 +738,80 @@ describe('ImageCarousel', () => {
       }
     });
 
+    it('retries a photo that failed while showing, so the widget does not stay blocked', async () => {
+      const preloads: Array<{
+        src: string;
+        onload: (() => void) | null;
+        onerror: (() => void) | null;
+      }> = [];
+      globals.Image = class {
+        complete = false;
+        naturalWidth = 0;
+        src = '';
+        onload = null;
+        onerror = null;
+        constructor() {
+          preloads.push(this);
+        }
+      };
+      const errors: unknown[] = [];
+      const widget = new TemplateWidget(
+        { getMedia: async (url: string) => url } as any,
+        {
+          widget: {
+            name: 'retried-photo',
+            template: {
+              type: 'image-carousel',
+              name: 'carousel',
+              opts: { images: ['/one'], imageDuration: 5, transition: 'fade' },
+            },
+          } as any,
+          config: { options: {}, data: {} } as any,
+          globals: {
+            target: 'preview',
+            freezePreviewDuringLoad: true,
+            reportError: (error: unknown) => errors.push(error),
+          },
+        }
+      );
+      let blocked: unknown;
+      const blocking = widget.blocked$().subscribe((value) => {
+        blocked = value;
+      });
+      const clock = useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      let shown = false;
+      const showing = firstValueFrom(
+        widget.show(dom.window.document.getElementById('root'), 0)
+      ).then(() => {
+        shown = true;
+      });
+      try {
+        await clock.tickAsync(0);
+        expect(preloads).to.have.length(1);
+        await silenceWarnings(async () => {
+          preloads[0].onerror?.();
+          await clock.tickAsync(0);
+        });
+        expect(blocked).not.to.equal(undefined);
+        expect(preloads[0].src).to.equal('');
+
+        await silenceWarnings(() => clock.tickAsync(5000));
+        expect(preloads).to.have.length(2);
+        expect(blocked).not.to.equal(undefined);
+        preloads[1].onload?.();
+        await clock.tickAsync(0);
+        await showing;
+        expect(shown).to.equal(true);
+        expect(blocked).to.equal(undefined);
+        expect(errors).to.have.length(1);
+      } finally {
+        blocking.unsubscribe();
+        clock.restore();
+        await widget.stop();
+        await widget.unload();
+      }
+    });
+
     it('waits for a distant seek and cancels evicted and unloaded image preparations', async () => {
       const preloads: Array<{ src: string; onload: (() => void) | null }> = [];
       globals.Image = class {
