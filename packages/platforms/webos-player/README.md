@@ -218,6 +218,14 @@ application data is cleared.
 - **Power saving:** every start disables automatic standby, DPM and 15-minute
   off, which would otherwise turn the display off (for example after four
   hours without remote-control input).
+- **Boot logo:** at startup the player sets the display's power-on logo to
+  `public/boot-logo.jpg` (Castmill logo on black, 1920×1080 JPEG; LG requires
+  a JPEG of at most 1 MB and the panel resolution). SCAP's `changeLogoImage`
+  rejects app `file:///` paths, so the image is read with XHR, written to
+  `file://internal/castmill-boot-logo.jpg`, and applied from there. Its SHA-256
+  is stored in `localStorage` (`castmill-webos-boot-logo`), so the logo is only
+  rewritten when the image changes; replace the file to change the logo.
+  Failures are logged and retried at the next start without affecting playback.
 - **Network watchdog:** every 10 minutes the player checks SCAP's
   `isInternetConnectionAvailable`. After two consecutive failed checks it
   disables the wired and Wi-Fi adapters, waits 10 s, and re-enables them.

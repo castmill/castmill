@@ -618,6 +618,15 @@ The final command writes the adapter served by Phoenix to
 `packages/castmill/priv/static/legacy/`. Rebuilding only `@castmill/player` leaves
 the stale player implementation embedded in `@castmill/device/dist`.
 
+`build:server`, the webOS player's `build:release`/`package:release`, and the
+adapter's `build:release` are release builds (`vite build --mode release`):
+minified by terser with `ecma: 5` output, without the `development` export
+condition (which would bundle Solid's dev runtime), and with external source
+maps. Plain `yarn build` stays unminified for readable device stack traces.
+Never use inline source maps: they multiply the chunk that old displays must
+parse at startup. After changing build settings, parse the output as ES5 (for
+example with `acorn`, `ecmaVersion: 5`) and test on old hardware.
+
 The legacy adapter build also generates `/legacy/sw.js` from the final Vite
 output. The worker precaches one complete, content-addressed adapter release and
 activates it only after every required file is available. It controls both

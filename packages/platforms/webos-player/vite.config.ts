@@ -167,6 +167,7 @@ export default defineConfig(({ mode }) => {
           'src/shared/**/*.ts',
           'src/native/orientation.ts',
           'src/boot/**/*.ts',
+          'src/classes/boot-logo.ts',
           'src/classes/display-maintenance.ts',
           'src/classes/file-storage.ts',
           'src/classes/webos-machine.ts',
