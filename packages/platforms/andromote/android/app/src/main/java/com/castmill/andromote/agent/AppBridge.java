@@ -3,7 +3,6 @@ package com.castmill.andromote.agent;
 import android.os.Build;
 import com.castmill.andromote.common.Constants;
 import com.castmill.andromote.root.ProcessRunner;
-import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -63,20 +62,20 @@ public final class AppBridge {
 
   /** True if any process command line starts with the app package (main or :sub processes). */
   public static boolean appProcessRunning() {
-    File[] procs = new File("/proc").listFiles();
-    if (procs == null) return true; // cannot tell: don't restart
-    for (File p : procs) {
-      String name = p.getName();
-      if (name.length() == 0 || !Character.isDigit(name.charAt(0))) continue;
-      String cmdline = FileModes.readText(new File(p, "cmdline"), 4096);
-      if (cmdline != null && isAppCmdline(cmdline)) return true;
-    }
-    return false;
+    return Procs.any(
+        new Procs.Argv0Filter() {
+          @Override
+          public boolean matches(String argv0) {
+            return isAppArgv0(argv0);
+          }
+        });
   }
 
   static boolean isAppCmdline(String cmdline) {
-    int nul = cmdline.indexOf('\0');
-    String argv0 = nul >= 0 ? cmdline.substring(0, nul) : cmdline;
+    return isAppArgv0(Procs.argv0(cmdline));
+  }
+
+  private static boolean isAppArgv0(String argv0) {
     return argv0.equals(Constants.PACKAGE) || argv0.startsWith(Constants.PACKAGE + ":");
   }
 

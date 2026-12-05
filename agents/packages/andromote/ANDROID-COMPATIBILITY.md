@@ -88,6 +88,12 @@ See also: `agents/systems/ANDROMOTE.md` (architecture, protocol, lifecycle) and
   `tail`, `head`, `tr`, `timeout`, `setsid`, `which` or `busybox`, and
   `id -u` fails: detect root with `id | grep 'uid=0('`. Android 11 has toybox,
   but do not rely on it.
+- **Stopped state**: a force-stopped package (Settings, `am force-stop`,
+  `am start -S`) gets no `BOOT_COMPLETED` until something starts it
+  explicitly, and the state survives reboots. The player keep-alive starts the
+  player with a plain `am start` (never `-S`), which also clears that state.
+  Validated on 5.1: force-stop + quit flag + reboot, player started ~2.5 min
+  after boot by the agent.
 - **Host adb jobs die with the shell** on 5.1 (even with `nohup`/`trap '' HUP`).
   Keep the shell open (`… & sleep 5`) when launching the agent from a host.
 
@@ -103,6 +109,7 @@ internals by reflection.
 | Input | `InputManager.getInstance().injectInputEvent(InputEvent, int)`; `InputEvent.setDisplayId` only on API 29+ | `InputCompat` |
 | Keys | `KEYCODE_WAKEUP` from API 20 (19: POWER if the screen is off); shade via `service call statusbar 1` (< 26) or `cmd statusbar expand-notifications` (26+) | `InputController` |
 | Screen state | `PowerManager.isInteractive` (20+) vs `isScreenOn` (19) | `SystemServices` |
+| Top task (keep-alive) | `ActivityTaskManager.getService()` (29+), `ActivityManager.getService()` (26–28), `ActivityManagerNative.getDefault()` (≤ 25); `getTasks(int)` / `getTasks(int, int)` / `getTasks(int, int, IThumbnailReceiver)` (19). The overload with the fewest parameters is chosen and filled by type; `topActivity.getPackageName()` of task 0. After 3 failures: `dumpsys activity activities` (`mResumedActivity` / `ResumedActivity` / `topResumedActivity`). | `ForegroundApp` |
 | Clipboard | `IClipboard` signatures change per level (package, attribution tag, user id), so methods are chosen by parameter count. The service rejects uid 0 ("Unknown package root" on 5.1) and API 29+ blocks background reads, so a helper process drops to uid 2000 and calls as `com.android.shell` **on every level**. | `ClipboardCompat`, `ClipboardHelper` |
 
 ## Video encoding

@@ -167,6 +167,7 @@ public final class Main {
         + ", root " + state.rootMode + ", id source " + state.idSource + ", server " + state.baseUrl);
     AppBridge.applyExemptions();
     if (args.appUid >= 0) AppBridge.startWatchdog();
+    PlayerKeeper.start(state, stateDir);
     secret = loadOrCreateSecret();
     token = loadToken();
     if (token != null) state.enrollment = "active";
@@ -407,6 +408,7 @@ public final class Main {
     if (l.path == null) {
       if (++missingApkChecks < 3) return;
       AgentLog.i("app uninstalled, agent exiting");
+      PlayerKeeper.onUninstall();
       System.exit(0);
       return;
     }

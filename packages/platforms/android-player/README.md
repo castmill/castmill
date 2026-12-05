@@ -239,12 +239,17 @@ The Android integration also:
 
 - receives `BOOT_COMPLETED` and starts the player after the device boots;
 - collects Android device, storage, memory, battery, and network telemetry;
-- attempts to launch and enable a separate Castmill watchdog application; and
-- exposes restart, quit, and reboot actions to the shared device package.
+- attempts to launch and enable a separate Castmill watchdog application;
+- exposes restart, quit, and reboot actions to the shared device package; and
+- on Quit, writes `castmill-user-quit.json` to its external files dir
+  (`Android/data/com.castmill.android.app/files/`) and deletes it whenever the
+  activity resumes (`LifecycleMarker`).
 
 The watchdog application is not included in this package. The player still
 starts without it, but logs watchdog errors and cannot rely on the watchdog to
-recover from a stopped process.
+recover from a stopped process. On devices with Andromote, the Andromote agent
+keeps the player running and in front instead, honours the quit marker, and
+disables the old watchdog apps (see `packages/platforms/andromote/README.md`).
 
 Restart and reboot use root commands. They are intended for managed or rooted
 signage hardware and are not expected to work on a standard, unprivileged

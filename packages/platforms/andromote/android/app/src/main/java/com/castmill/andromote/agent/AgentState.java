@@ -15,6 +15,8 @@ public final class AgentState {
   public volatile String baseUrl;
   public volatile String deviceId;
   public volatile String appVersion;
+  /** Player keep-alive status (PlayerKeeper); null until its first tick. */
+  public volatile JSONObject playerKeepAlive;
   public final long startedAt = System.currentTimeMillis();
 
   /** Never contains tokens, secrets or credentials. */
@@ -38,6 +40,7 @@ public final class AgentState {
       o.put("agent_version", agentVersion);
       o.put("app_version", appVersion);
       o.put("sdk_int", sdkInt);
+      o.put("player_keepalive", playerKeepAlive != null ? playerKeepAlive : JSONObject.NULL);
     } catch (Exception ignored) {
       // cannot happen for these values
     }

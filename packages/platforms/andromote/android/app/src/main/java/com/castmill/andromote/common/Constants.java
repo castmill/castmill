@@ -19,6 +19,19 @@ public final class Constants {
       "/data/data/com.castmill.android.app/shared_prefs/CapacitorStorage.xml";
   public static final String LEGACY_PLAYER_PREFS =
       "/data/data/com.optimalbits/shared_prefs/CASTMILL_preferences.xml";
+  public static final String PLAYER_ACTIVITY = PLAYER_PACKAGE + "/.MainActivity";
+  public static final String LEGACY_PLAYER_PACKAGE = "com.optimalbits";
+  public static final String LEGACY_PLAYER_ACTIVITY = LEGACY_PLAYER_PACKAGE + "/.CastmillPlayer";
+  /** Written by the Capacitor player when the user quits it (in its external files dir). */
+  public static final String PLAYER_QUIT_MARKER = "castmill-user-quit.json";
+  /** Created by the legacy player on quit (and while its Wi-Fi picker is open). */
+  public static final String LEGACY_STOP_FLAG = "castmill/_castmill_stop.flag";
+  /** Old standalone watchdog apps replaced by the agent's player keep-alive. */
+  public static final String[] WATCHDOG_PACKAGES = {
+    "com.optimalbits.watchdog", "com.castmill.android.watchdog", "com.castmill.android.app.watchdog"
+  };
+  public static final String KEEPALIVE_FILE = "keepalive.json";
+  public static final String WATCHDOGS_FILE = "watchdogs.json";
   public static final String SSAID_FILE = "/data/system/users/0/settings_ssaid.xml";
   public static final String PROVISIONING_FILE = "/sdcard/castmill-andromote.json";
 

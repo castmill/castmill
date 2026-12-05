@@ -41,6 +41,8 @@ encoding, and run its release checklist on a 5.1 and an Android 11 device.
 │   ClipboardCompat: IClipboard via uid-2000 helper process         │
 │   FileService: fs_* + FILE_DATA transfers                         │
 │ AppBridge: am broadcast SESSION_STATE, restarts the app service   │
+│ PlayerKeeper: keeps the Castmill player running and in front,     │
+│   disables the old watchdog apps (WatchdogRetirer)                │
 └───────────────────────────────────────────────────────────────────┘
 ```
 
@@ -101,6 +103,19 @@ The service detects root, grants itself the `deviceidle` whitelist and
 Magisk/SuperSU must allow `com.castmill.andromote`. Set the superuser prompt to
 auto-grant, or grant it once by hand.
 
+### Player keep-alive
+
+The agent replaces the old watchdog apps: it starts the Castmill player when it
+is not running and brings it to the front after 60 s in the background,
+preferring the Capacitor player (`com.castmill.android.app`) over the legacy
+wrapper (`com.optimalbits`). After an in-app or dashboard Quit it leaves the
+player alone until the user starts it again or the device reboots. After 10
+healthy minutes it disables (does not uninstall) `com.optimalbits.watchdog`
+and `com.castmill.android(.app).watchdog`, and re-enables them if the
+keep-alive stops working or Andromote is uninstalled. Check
+`player_keepalive` in `status.json`. Details: `agents/systems/ANDROMOTE.md`
+("Player keep-alive").
+
 ### State files
 
 | Path (su mode)                                              | Contents                                 | Mode |
@@ -110,6 +125,8 @@ auto-grant, or grant it once by hand.
 | `…/token.json`                                              | device id + agent token                  | 0600 |
 | `…/config.json`                                             | provisioned base URL                     | 0600 |
 | `…/agent.log`, `…/agent.out`                                | logs, truncated at 1 MiB                 | 0600 |
+| `…/keepalive.json`                                          | player keep-alive "armed" flag + boot id | 0600 |
+| `…/watchdogs.json`                                          | old watchdogs disabled by Andromote      | 0600 |
 
 In `adb` shell mode (uid 2000) the state directory is
 `/data/local/tmp/castmill-andromote`.

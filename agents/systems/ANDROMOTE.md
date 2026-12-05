@@ -490,6 +490,64 @@ they never appear in request logs.
    rewrites `launch.sh`, kills the old agent and starts the new one. Three
    consecutive "not installed" results (uninstall) make it exit.
 
+8. **Player keep-alive** (`PlayerKeeper`, see below) starts with the agent,
+   independent of enrollment and network.
+
+## Player keep-alive
+
+The agent keeps the Castmill player running and in the foreground, replacing
+the old standalone watchdog apps. It runs in the agent because the agent
+survives app kills and force-stops, starts at boot without the player, and as
+root or shell can start activities from the background (Android 10+ blocks
+the Capacitor player's own `BOOT_COMPLETED` activity start, and a force-stopped
+package gets no `BOOT_COMPLETED` at all until it is started explicitly).
+
+- **Target**: `com.castmill.android.app/.MainActivity` (Capacitor) if it is
+  installed and enabled, otherwise `com.optimalbits/.CastmillPlayer` (legacy
+  wrapper). Re-checked every 5 min (`pm list packages -e`) and after a failed
+  start. Only one player is managed.
+- **Every 30 s** (`PlayerKeeper`, decisions in the pure, unit-tested
+  `KeepAlivePolicy`): the main process is found by scanning `/proc/*/cmdline`
+  for an argv0 equal to the package (`:hyper` etc. do not count). The top task
+  comes from reflected `getTasks` (`ForegroundApp`), falling back to
+  `dumpsys activity activities` after 3 reflection failures. A dead player is
+  started, and a player in the background for 60 s is brought to the front,
+  with `am start --user 0 -a MAIN -c LAUNCHER -f 0x10200000 -n <component>`
+  (launcher flags; never `-S`, never force-stop). Nothing happens during the
+  first 90 s of uptime (the player's own boot start goes first), during a
+  remote session and 2 min after it, or within the launch backoff (1, 2, then
+  5 min between starts; reset after 10 min of stable running).
+- **Explicit quit**: the player is left alone until the user starts it again.
+  The Capacitor player writes `castmill-user-quit.json` to its external files
+  dir (`/sdcard/Android/data/com.castmill.android.app/files/`) on Quit and
+  deletes it in `onResume`; the dir is created on every start, so a missing
+  dir means an old build or unreadable storage (`quit: unknown`). The legacy
+  wrapper (unchanged) has `QUIT=YES` in its prefs (root only) or
+  `/sdcard/castmill/_castmill_stop.flag`; the flag also exists while its
+  Wi-Fi picker is open, so the player is not brought forward then.
+  Quit signals survive reboots, so they only count once the agent has seen the
+  player running in the current boot ("armed", kept in `keepalive.json` with
+  the kernel `boot_id`, so agent restarts keep it). After a reboot the player
+  is always started; it then clears the signal. An unknown quit state stops
+  management once armed, so the agent never overrides a quit it cannot see.
+- **Old watchdogs** (`WatchdogRetirer`): `com.optimalbits.watchdog`,
+  `com.castmill.android.watchdog` and `com.castmill.android.app.watchdog` are
+  **disabled** (`pm disable`, or `pm disable-user --user 0` as shell), not
+  uninstalled, after the keep-alive has been healthy (target present, quit
+  state readable, foreground known) for 10 min. Disabling matters: both
+  players launch the watchdog on every start, which fails harmlessly for a
+  disabled package. Disabled packages are listed in `watchdogs.json` and
+  re-enabled when the keep-alive is unhealthy for 10 min or before the agent
+  exits because Andromote was uninstalled.
+- **Status**: `status.json` has `player_keepalive` (`target`, `state`,
+  `running`, `foreground`, `quit`, `armed`, `launches`, `last_action`,
+  `last_action_at`, and `watchdogs` per package: `active`,
+  `disabled_by_andromote`, `absent`). Actions are logged to `agent.log`.
+- **Limits**: needs a root or shell agent; hung players (process alive, not
+  rendering) are not detected. The legacy player's own `:hyper` service also
+  restarts it and brings it forward; with both players installed it can still
+  compete with the Capacitor player.
+
 H.264 encoder resilience (`EncoderHealth`): an encoder that produced frames is
 restarted after a failure, up to 3 failures per 60 s, before falling back to
 JPEG. A failure within 3 s of `MediaCodec.setParameters` marks runtime changes
