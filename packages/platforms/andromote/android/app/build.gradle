@@ -10,7 +10,7 @@ def releaseKeyAlias = System.getenv('CM_ANDROID_KEY_ALIAS')
 def releaseKeyPassword = System.getenv('CM_ANDROID_KEY_PASSWORD')
 def hasReleaseSigning = releaseStoreFile && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
 
-def defaultBaseUrl = project.findProperty('andromoteDefaultBaseUrl') ?: 'https://api.castmill.io'
+def defaultBaseUrl = project.findProperty('andromoteDefaultBaseUrl') ?: 'https://castmill.net'
 
 android {
     namespace 'com.castmill.andromote'

@@ -96,7 +96,7 @@ yarn workspace @castmill/andromote build:release
 Before each release, increase `versionCode` (and `versionName`) in that app's
 `android/app/build.gradle`; Android refuses to update an app to the same or a
 lower `versionCode`. For Andromote, also update `AGENT_VERSION`. Andromote's
-default server is `https://api.castmill.io`; override it with
+default server is `https://castmill.net`; override it with
 `-PandromoteDefaultBaseUrl=…` if needed.
 
 ## 4. Verify

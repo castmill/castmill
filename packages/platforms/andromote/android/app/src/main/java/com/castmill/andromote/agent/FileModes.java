@@ -20,11 +20,22 @@ public final class FileModes {
     }
   }
 
-  private static void call(String name, Class<?>[] types, Object... args) throws Exception {
+  private static Object call(String name, Class<?>[] types, Object... args) throws Exception {
     Object os = os();
     Class<?> c = os instanceof Class ? (Class<?>) os : os.getClass();
     Method m = c.getMethod(name, types);
-    m.invoke(os instanceof Class ? null : os, args);
+    return m.invoke(os instanceof Class ? null : os, args);
+  }
+
+  /** {@code {st_uid, st_mode}} of {@code f} without following symlinks, or null. */
+  public static int[] lstat(File f) {
+    try {
+      Object st = call("lstat", new Class<?>[] {String.class}, f.getAbsolutePath());
+      Class<?> c = st.getClass();
+      return new int[] {c.getField("st_uid").getInt(st), c.getField("st_mode").getInt(st)};
+    } catch (Throwable t) {
+      return null;
+    }
   }
 
   public static boolean chmod(File f, int mode) {

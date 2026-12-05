@@ -29,7 +29,7 @@ Andromote is a separate app that runs next to the [Android player](/docs/players
 
 3. Let the superuser app (Magisk or SuperSU) grant root to `com.castmill.andromote` automatically.
 
-Andromote reads the server address and credentials of the Castmill player that is installed on the device. When the player is registered, Andromote enrolls itself. Otherwise the device appears in the dashboard as **Waiting for approval**. To use a different server, place `/sdcard/castmill-andromote.json` with `{"base_url": "https://your-server"}` on the device before you start the app.
+Andromote reads the server address and credentials of the Castmill player that is installed on the device. When the player is registered, Andromote enrolls itself. Otherwise the device appears in the dashboard as **Waiting for approval**. To use a different server, push a file with `{"base_url": "https://your-server"}` to the device with `adb push castmill-andromote.json /data/local/tmp/` before you start the app. Production builds accept only `https://` server addresses.
 
 ## Start a remote session
 

@@ -8,15 +8,34 @@ public final class Config {
 
   /**
    * Server URL order: provisioning file (persisted once read), the player's BASE_URL, the
-   * {@code --base-url} argument, then the build-time default.
+   * {@code --base-url} argument, then the build-time default. {@code http://} URLs are skipped
+   * unless {@code allowHttp} (debug builds only).
    */
-  public static String resolveBaseUrl(String provisioned, String player, String arg, String buildDefault) {
+  public static String resolveBaseUrl(
+      String provisioned, String player, String arg, String buildDefault, boolean allowHttp) {
     String[] candidates = {provisioned, player, arg, buildDefault};
     for (String c : candidates) {
-      String n = Urls.normalizeBase(c);
+      String n = Urls.normalizeBase(c, allowHttp);
       if (n != null) return n;
     }
     return null;
+  }
+
+  private static final int S_IFMT = 0170000;
+  private static final int S_IFREG = 0100000;
+  private static final int SHELL_UID = 2000;
+
+  /**
+   * Whether the provisioning file may be trusted, given its {@code {st_uid, st_mode}} from lstat:
+   * a regular file (not a symlink) owned by root or shell and not writable by others.
+   */
+  public static boolean isTrustedProvisioningFile(int[] stat) {
+    if (stat == null || stat.length < 2) return false;
+    int uid = stat[0];
+    int mode = stat[1];
+    if (uid != 0 && uid != SHELL_UID) return false;
+    if ((mode & S_IFMT) != S_IFREG) return false;
+    return (mode & 0002) == 0;
   }
 
   /** Result of {@link #resolveHardwareId}. */

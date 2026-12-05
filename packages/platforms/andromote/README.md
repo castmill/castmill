@@ -71,14 +71,24 @@ match even without root access to that file.
 
 Base URL resolution, first match wins:
 
-1. `/sdcard/castmill-andromote.json`, e.g. `{"base_url": "https://api.example.com"}`.
-   The agent copies it into its state (`config.json`) and then deletes the file.
+1. `/data/local/tmp/castmill-andromote.json`, e.g.
+   `{"base_url": "https://api.example.com"}`, pushed with
+   `adb push castmill-andromote.json /data/local/tmp/`. The agent copies it into
+   its state (`config.json`) and then deletes the file. It ignores the file
+   unless it is a regular file owned by root or shell that is not
+   world-writable. Shared storage (`/sdcard`) is not used, because any app with
+   storage permission could redirect the agent to another server.
 2. A previously provisioned `config.json` in the state directory.
 3. The player's `BASE_URL` in
    `/data/data/com.castmill.android.app/shared_prefs/CapacitorStorage.xml`.
 4. `--base-url` passed to the agent.
 5. The build default, set with the Gradle property `andromoteDefaultBaseUrl`
    (`android/gradle.properties`, or `-PandromoteDefaultBaseUrl=…`).
+
+Release builds skip `http://` URLs from every source and accept only
+`https://`; if no HTTPS URL is left, the agent reports
+`http server url not allowed in release builds`. Debug builds also accept
+`http://`, for local development servers.
 
 Enrollment is zero-touch when the player is registered. The agent reads the
 player credentials from `CapacitorStorage.xml` (`credentials`) or from the

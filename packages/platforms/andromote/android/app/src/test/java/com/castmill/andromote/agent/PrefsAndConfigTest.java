@@ -91,11 +91,29 @@ public class PrefsAndConfigTest {
 
   @Test
   public void baseUrlOrder() {
-    assertEquals("https://p", Config.resolveBaseUrl("https://p/", "https://player", "https://arg", "https://def"));
-    assertEquals("https://player", Config.resolveBaseUrl(null, "https://player", "https://arg", "https://def"));
-    assertEquals("https://arg", Config.resolveBaseUrl("junk", "", "https://arg", "https://def"));
-    assertEquals("https://def", Config.resolveBaseUrl(null, null, null, "https://def"));
-    assertNull(Config.resolveBaseUrl(null, null, null, null));
+    assertEquals("https://p", Config.resolveBaseUrl("https://p/", "https://player", "https://arg", "https://def", false));
+    assertEquals("https://player", Config.resolveBaseUrl(null, "https://player", "https://arg", "https://def", false));
+    assertEquals("https://arg", Config.resolveBaseUrl("junk", "", "https://arg", "https://def", false));
+    assertEquals("https://def", Config.resolveBaseUrl(null, null, null, "https://def", false));
+    assertNull(Config.resolveBaseUrl(null, null, null, null, true));
+  }
+
+  @Test
+  public void baseUrlHttpOnlyInDebug() {
+    assertEquals("http://p", Config.resolveBaseUrl("http://p", "https://player", null, null, true));
+    assertEquals("https://player", Config.resolveBaseUrl("http://p", "https://player", null, null, false));
+    assertNull(Config.resolveBaseUrl("http://p", "http://player", "http://arg", "http://def", false));
+  }
+
+  @Test
+  public void provisioningFileTrust() {
+    int reg = 0100000;
+    assertTrue(Config.isTrustedProvisioningFile(new int[] {2000, reg | 0644}));
+    assertTrue(Config.isTrustedProvisioningFile(new int[] {0, reg | 0600}));
+    assertFalse(Config.isTrustedProvisioningFile(new int[] {10123, reg | 0644}));
+    assertFalse(Config.isTrustedProvisioningFile(new int[] {2000, reg | 0666}));
+    assertFalse(Config.isTrustedProvisioningFile(new int[] {2000, 0120000 | 0777}));
+    assertFalse(Config.isTrustedProvisioningFile(null));
   }
 
   @Test

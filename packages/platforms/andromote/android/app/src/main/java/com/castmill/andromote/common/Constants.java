@@ -33,7 +33,8 @@ public final class Constants {
   public static final String KEEPALIVE_FILE = "keepalive.json";
   public static final String WATCHDOGS_FILE = "watchdogs.json";
   public static final String SSAID_FILE = "/data/system/users/0/settings_ssaid.xml";
-  public static final String PROVISIONING_FILE = "/sdcard/castmill-andromote.json";
+  /** Only shell (adb) and root can write here; never use shared storage, which any app can write. */
+  public static final String PROVISIONING_FILE = "/data/local/tmp/castmill-andromote.json";
 
   /** State dir used when the agent runs as the adb shell user (cannot write app data). */
   public static final String SHELL_STATE_DIR = "/data/local/tmp/castmill-andromote";

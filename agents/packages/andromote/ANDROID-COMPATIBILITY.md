@@ -138,9 +138,11 @@ internals by reflection.
   (Let's Encrypt is not trusted before Android 7.1.1). Check the device clock
   when TLS fails.
 - All network traffic is made by the agent (app_process), where the app's
-  targetSdk 28+ cleartext block does not apply, so LAN `http://` dev servers
-  work. If networking ever moves into the app process, add a network security
-  config for cleartext dev hosts.
+  targetSdk 28+ cleartext block does not apply. The agent itself accepts
+  `http://` server URLs only in debug builds (`BuildConfig.DEBUG`), so LAN dev
+  servers need a debug APK; release builds require `https://`. If networking
+  ever moves into the app process, add a network security config for
+  cleartext dev hosts.
 - The agent may start before Wi-Fi is up; polls and the relay reconnect with
   backoff (up to 60 s), so allow 1–2 minutes after boot.
 

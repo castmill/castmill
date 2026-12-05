@@ -111,8 +111,11 @@ Player credentials are read as root from:
   `CREDENTIALS`.
 
 The server URL is resolved in this order: provisioning file
-`/sdcard/castmill-andromote.json` (`{"base_url": "https://…"}`, deleted once
-read), then the player's `BASE_URL`, then the build-time default.
+`/data/local/tmp/castmill-andromote.json` (`{"base_url": "https://…"}`, deleted
+once read; only trusted when it is a regular file owned by root or shell and not
+world-writable, never from shared storage), then the player's `BASE_URL`, then
+the build-time default. Release builds accept only `https://` URLs; debug
+builds also accept `http://`.
 
 `POST /andromote/poll` (`Authorization: Bearer <token>`) is both the heartbeat
 and the long poll for session requests.

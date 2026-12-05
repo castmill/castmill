@@ -108,5 +108,8 @@ public class ResponsesTest {
     assertNull(Urls.normalizeBase("ftp://h"));
     assertNull(Urls.normalizeBase("https://"));
     assertNull(Urls.normalizeBase(null));
+    assertNull(Urls.normalizeBase("http://h", false));
+    assertEquals("http://h", Urls.normalizeBase("http://h", true));
+    assertEquals("https://h", Urls.normalizeBase("https://h", false));
   }
 }

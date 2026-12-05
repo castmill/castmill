@@ -8,11 +8,17 @@ public final class Urls {
 
   /** Trims whitespace and trailing slashes; null unless http(s). */
   public static String normalizeBase(String url) {
+    return normalizeBase(url, true);
+  }
+
+  /** Like {@link #normalizeBase(String)}, but null for {@code http://} unless {@code allowHttp}. */
+  public static String normalizeBase(String url, boolean allowHttp) {
     if (url == null) return null;
     String u = url.trim();
     while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
     String lower = u.toLowerCase(java.util.Locale.US);
-    if (!lower.startsWith("http://") && !lower.startsWith("https://")) return null;
+    boolean http = lower.startsWith("http://");
+    if (!lower.startsWith("https://") && !(http && allowHttp)) return null;
     if (u.indexOf("://") + 3 >= u.length()) return null;
     return u;
   }

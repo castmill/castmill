@@ -214,17 +214,30 @@ public final class Main {
     return PrefsXml.parseSharedPrefs(xml);
   }
 
+  private static final String INSECURE_URL_ERROR = "http server url not allowed in release builds";
+
   private String resolveBaseUrl() {
+    boolean allowHttp = BuildConfig.DEBUG;
     File cfg = new File(stateDir, CONFIG_FILE);
     File prov = new File(Constants.PROVISIONING_FILE);
     String provisioned = null;
-    String text = FileModes.readText(prov, 64 * 1024);
+    String text = null;
+    if (prov.exists()) {
+      if (Config.isTrustedProvisioningFile(FileModes.lstat(prov))) {
+        text = FileModes.readText(prov, 64 * 1024);
+      } else {
+        AgentLog.w("ignoring provisioning file: must be a regular file owned by root or shell, not world-writable");
+      }
+    }
     if (text != null) {
+      String raw = null;
       try {
-        provisioned = Urls.normalizeBase(new JSONObject(text).optString("base_url", null));
+        raw = new JSONObject(text).optString("base_url", null);
       } catch (Throwable t) {
         AgentLog.w("invalid provisioning file");
       }
+      provisioned = Urls.normalizeBase(raw, allowHttp);
+      if (provisioned == null && raw != null) AgentLog.w("ignoring provisioning base_url: " + urlProblem(raw));
       if (provisioned != null) {
         JSONObject o = new JSONObject();
         try {
@@ -247,8 +260,16 @@ public final class Main {
         }
       }
     }
-    return Config.resolveBaseUrl(
-        provisioned, playerPrefs().get("BASE_URL"), args.baseUrl, BuildConfig.DEFAULT_BASE_URL);
+    String player = playerPrefs().get("BASE_URL");
+    String url = Config.resolveBaseUrl(provisioned, player, args.baseUrl, BuildConfig.DEFAULT_BASE_URL, allowHttp);
+    if (url == null && Config.resolveBaseUrl(provisioned, player, args.baseUrl, BuildConfig.DEFAULT_BASE_URL, true) != null) {
+      state.lastError = INSECURE_URL_ERROR;
+    }
+    return url;
+  }
+
+  private static String urlProblem(String raw) {
+    return Urls.normalizeBase(raw, true) != null ? INSECURE_URL_ERROR : "not an http(s) url";
   }
 
   private static String appVersion() {
@@ -313,7 +334,7 @@ public final class Main {
         restartIfUpdated();
         if (state.baseUrl == null || state.hardwareId == null) {
           state.enrollment = "error";
-          if (state.baseUrl == null) state.lastError = "no server url";
+          if (state.baseUrl == null && !INSECURE_URL_ERROR.equals(state.lastError)) state.lastError = "no server url";
           sleep(60_000);
           resolveIdentity();
           state.baseUrl = resolveBaseUrl();
