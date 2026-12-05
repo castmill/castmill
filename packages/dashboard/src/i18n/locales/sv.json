@@ -2575,8 +2575,10 @@
   },
   "andromote": {
     "title": "Andromote-fjärrsession",
+    "titleWithName": "Fjärrsession till {{name}}",
     "titleWithModel": "Andromote på {{model}}",
     "documentTitle": "Andromote-fjärrsession",
+    "documentTitleWithName": "{{name}} - fjärrsession",
     "noPermission": "Du har inte behörighet att fjärrstyra enheter med Andromote.",
     "screenLabel": "Fjärrenhetens skärm",
     "keyboardLabel": "Tangentbordsinmatning till fjärrenheten",
@@ -2620,6 +2622,8 @@
       }
     },
     "toolbar": {
+      "showControls": "Visa kontroller",
+      "hideControls": "Dölj kontroller",
       "controls": "Kontroller",
       "keyboard": "Tangentbord",
       "files": "Filer",

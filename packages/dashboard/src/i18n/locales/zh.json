@@ -2580,8 +2580,10 @@
   },
   "andromote": {
     "title": "Andromote 远程会话",
+    "titleWithName": "与 {{name}} 的远程会话",
     "titleWithModel": "{{model}} 上的 Andromote",
     "documentTitle": "Andromote 远程会话",
+    "documentTitleWithName": "{{name}} - 远程会话",
     "noPermission": "您没有使用 Andromote 远程控制设备的权限。",
     "screenLabel": "远程设备屏幕",
     "keyboardLabel": "远程设备的键盘输入",
@@ -2625,6 +2627,8 @@
       }
     },
     "toolbar": {
+      "showControls": "显示控件",
+      "hideControls": "隐藏控件",
       "controls": "控制",
       "keyboard": "键盘",
       "files": "文件",

@@ -2580,8 +2580,10 @@
   },
   "andromote": {
     "title": "Andromote 원격 세션",
+    "titleWithName": "{{name}}에 대한 원격 세션",
     "titleWithModel": "{{model}}의 Andromote",
     "documentTitle": "Andromote 원격 세션",
+    "documentTitleWithName": "{{name}} - 원격 세션",
     "noPermission": "Andromote로 기기를 원격 제어할 권한이 없습니다.",
     "screenLabel": "원격 기기 화면",
     "keyboardLabel": "원격 기기용 키보드 입력",
@@ -2625,6 +2627,8 @@
       }
     },
     "toolbar": {
+      "showControls": "컨트롤 표시",
+      "hideControls": "컨트롤 숨기기",
       "controls": "컨트롤",
       "keyboard": "키보드",
       "files": "파일",

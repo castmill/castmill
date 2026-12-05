@@ -2592,8 +2592,10 @@
   },
   "andromote": {
     "title": "Session à distance Andromote",
+    "titleWithName": "Session à distance vers {{name}}",
     "titleWithModel": "Andromote sur {{model}}",
     "documentTitle": "Session à distance Andromote",
+    "documentTitleWithName": "{{name}} - session à distance",
     "noPermission": "Vous n'avez pas l'autorisation de contrôler des appareils à distance avec Andromote.",
     "screenLabel": "Écran de l'appareil distant",
     "keyboardLabel": "Saisie clavier pour l'appareil distant",
@@ -2637,6 +2639,8 @@
       }
     },
     "toolbar": {
+      "showControls": "Afficher les commandes",
+      "hideControls": "Masquer les commandes",
       "controls": "Commandes",
       "keyboard": "Clavier",
       "files": "Fichiers",

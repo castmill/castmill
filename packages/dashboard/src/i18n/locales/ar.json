@@ -2580,8 +2580,10 @@
   },
   "andromote": {
     "title": "جلسة Andromote عن بُعد",
+    "titleWithName": "جلسة عن بُعد مع {{name}}",
     "titleWithModel": "Andromote على {{model}}",
     "documentTitle": "جلسة Andromote عن بُعد",
+    "documentTitleWithName": "{{name}} - جلسة عن بُعد",
     "noPermission": "ليس لديك إذن للتحكم في الأجهزة عن بُعد باستخدام Andromote.",
     "screenLabel": "شاشة الجهاز البعيد",
     "keyboardLabel": "إدخال لوحة المفاتيح للجهاز البعيد",
@@ -2625,6 +2627,8 @@
       }
     },
     "toolbar": {
+      "showControls": "إظهار عناصر التحكم",
+      "hideControls": "إخفاء عناصر التحكم",
       "controls": "عناصر التحكم",
       "keyboard": "لوحة المفاتيح",
       "files": "الملفات",

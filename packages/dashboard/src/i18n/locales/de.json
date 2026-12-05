@@ -2575,8 +2575,10 @@
   },
   "andromote": {
     "title": "Andromote-Fernsitzung",
+    "titleWithName": "Fernsitzung mit {{name}}",
     "titleWithModel": "Andromote auf {{model}}",
     "documentTitle": "Andromote-Fernsitzung",
+    "documentTitleWithName": "{{name}} - Fernsitzung",
     "noPermission": "Sie haben keine Berechtigung, Geräte mit Andromote fernzusteuern.",
     "screenLabel": "Bildschirm des entfernten Geräts",
     "keyboardLabel": "Tastatureingabe für das entfernte Gerät",
@@ -2620,6 +2622,8 @@
       }
     },
     "toolbar": {
+      "showControls": "Steuerelemente anzeigen",
+      "hideControls": "Steuerelemente ausblenden",
       "controls": "Steuerung",
       "keyboard": "Tastatur",
       "files": "Dateien",

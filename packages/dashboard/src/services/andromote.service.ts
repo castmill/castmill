@@ -6,6 +6,8 @@ export interface AndromoteSessionGrant {
   session: { id: string; status: string };
   token: string;
   relay_path: string;
+  /** The device's name in Castmill, if it has one. */
+  device_name?: string | null;
 }
 
 export interface AndromoteTokenGrant {

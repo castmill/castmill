@@ -212,13 +212,15 @@ defmodule CastmillWeb.AndromoteControllerTest do
       assert %{
                "session" => %{"id" => id, "status" => "requested"},
                "token" => viewer_token,
-               "relay_path" => _
+               "relay_path" => _,
+               "device_name" => device_name
              } =
                build_conn()
                |> as(users.admin)
                |> post(apath(device, "/sessions"), %{"video" => %{"fps" => 10}})
                |> json_response(201)
 
+      assert device_name == device.name
       admin_id = users.admin.id
 
       assert {:ok, %{video: %{"fps" => 10}}, "viewer", ^admin_id} =
@@ -332,13 +334,14 @@ defmodule CastmillWeb.AndromoteControllerTest do
         assert id == inst.id
       end
 
-      assert %{"session" => %{"id" => sid}, "token" => t} =
+      assert %{"session" => %{"id" => sid}, "token" => t, "device_name" => inst_name} =
                build_conn()
                |> as(users.device_manager)
                |> post(upath(org_id, "/#{inst.id}/sessions"))
                |> json_response(201)
 
       assert is_binary(t)
+      assert inst_name == inst.device_name
 
       # The agent's poll still delivers the session.
       assert %{"session" => %{"id" => ^sid}} =

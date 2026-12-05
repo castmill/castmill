@@ -55,6 +55,8 @@ interface SessionEvents {
   fileData: FileData;
   system: SystemMessage;
   latency: number;
+  /** The device's name in Castmill, from the session grant. */
+  deviceName: string;
   /** The socket closed; in-flight file transfers are lost. */
   disconnected: void;
 }
@@ -187,6 +189,9 @@ export class AndromoteSession {
     }
     this.sessionId = grant.session.id;
     this.relayPath = grant.relay_path;
+    if (typeof grant.device_name === 'string' && grant.device_name.trim()) {
+      this.emit('deviceName', grant.device_name.trim());
+    }
     this.openSocket(grant.token);
   }
 

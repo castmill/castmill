@@ -357,7 +357,7 @@ which only `admin`, `manager` and `device_manager` have.
 | GET | `/dashboard/devices/:device_id/andromote` | `{installation: null \| {status, online, last_seen_at, enrollment_method, app_version, agent_version, android_version, sdk_int, model, root_mode, id_source, capabilities, screen}, session: null \| {id, status, user_id, user_name, user_email, inserted_at}}` |
 | POST | `/dashboard/devices/:device_id/andromote/approve` | approves a `pending` installation |
 | DELETE | `/dashboard/devices/:device_id/andromote` | revokes the installation (ends its session) |
-| POST | `/dashboard/devices/:device_id/andromote/sessions` | `{session:{id,status}, token, relay_path}`; ends earlier sessions with `replaced` |
+| POST | `/dashboard/devices/:device_id/andromote/sessions` | `{session:{id,status}, token, relay_path, device_name}` (`device_name` names the viewer window); ends earlier sessions with `replaced` |
 | POST | `/dashboard/devices/:device_id/andromote/sessions/:id/token` | fresh viewer token for the session owner (for reconnects) |
 | DELETE | `/dashboard/devices/:device_id/andromote/sessions/:id` | ends the session (`stopped`) |
 | GET | `/dashboard/devices/:device_id/andromote/events?page=1&page_size=20` | audit events, newest first |

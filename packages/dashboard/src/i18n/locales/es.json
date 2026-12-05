@@ -2581,8 +2581,10 @@
   },
   "andromote": {
     "title": "Sesión remota de Andromote",
+    "titleWithName": "Sesión remota con {{name}}",
     "titleWithModel": "Andromote en {{model}}",
     "documentTitle": "Sesión remota de Andromote",
+    "documentTitleWithName": "{{name}} - sesión remota",
     "noPermission": "No tienes permiso para controlar dispositivos de forma remota con Andromote.",
     "screenLabel": "Pantalla del dispositivo remoto",
     "keyboardLabel": "Entrada de teclado para el dispositivo remoto",
@@ -2626,6 +2628,8 @@
       }
     },
     "toolbar": {
+      "showControls": "Mostrar controles",
+      "hideControls": "Ocultar controles",
       "controls": "Controles",
       "keyboard": "Teclado",
       "files": "Archivos",

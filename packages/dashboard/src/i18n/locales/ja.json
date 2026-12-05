@@ -2581,8 +2581,10 @@
   },
   "andromote": {
     "title": "Andromote リモートセッション",
+    "titleWithName": "{{name}} へのリモートセッション",
     "titleWithModel": "{{model}} の Andromote",
     "documentTitle": "Andromote リモートセッション",
+    "documentTitleWithName": "{{name}} - リモートセッション",
     "noPermission": "Andromote でデバイスをリモート操作する権限がありません。",
     "screenLabel": "リモートデバイスの画面",
     "keyboardLabel": "リモートデバイスへのキーボード入力",
@@ -2626,6 +2628,8 @@
       }
     },
     "toolbar": {
+      "showControls": "コントロールを表示",
+      "hideControls": "コントロールを非表示",
       "controls": "コントロール",
       "keyboard": "キーボード",
       "files": "ファイル",

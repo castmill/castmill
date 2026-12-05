@@ -1,5 +1,6 @@
 import {
   Component,
+  createEffect,
   createSignal,
   For,
   Match,
@@ -9,14 +10,23 @@ import {
   Switch,
 } from 'solid-js';
 import { useParams } from '@solidjs/router';
-import { Button, ConfirmDialog, ToolBar, useToast } from '@castmill/ui-common';
+import {
+  Button,
+  ConfirmDialog,
+  PHONE_LANDSCAPE_QUERY,
+  ToolBar,
+  useMediaQuery,
+  useToast,
+} from '@castmill/ui-common';
 import {
   BsArrowsFullscreen,
   BsClipboard,
   BsFolder2Open,
   BsFullscreenExit,
   BsKeyboard,
+  BsSliders,
   BsStopCircle,
+  BsXLg,
 } from 'solid-icons/bs';
 import { useI18n } from '../../i18n';
 import { usePermissions } from '../../hooks/usePermissions';
@@ -39,6 +49,8 @@ import { ClipboardPanel } from './clipboard-panel';
 import { FilesPanel } from './files-panel';
 import { NavBar } from './nav-bar';
 import type { NavAction } from './protocol';
+import { replaceFavicon } from './favicon';
+import andromoteFavicon from '../../assets/andromote_favicon.png';
 
 import './andromote-page.scss';
 
@@ -135,6 +147,7 @@ export const AndromoteViewer: Component<AndromoteViewerProps> = (props) => {
     height: number;
   } | null>(null);
   const [model, setModel] = createSignal<string | null>(null);
+  const [deviceName, setDeviceName] = createSignal<string | null>(null);
   const [deviceClipboard, setDeviceClipboard] = createSignal<string | null>(
     null
   );
@@ -144,6 +157,10 @@ export const AndromoteViewer: Component<AndromoteViewerProps> = (props) => {
   const [autoLevel, setAutoLevel] = createSignal<Preset | null>(null);
   const [captured, setCaptured] = createSignal(false);
   const [fullscreen, setFullscreen] = createSignal(false);
+  // Phones in landscape hide the controls so the screen gets the full height.
+  const compact = useMediaQuery(PHONE_LANDSCAPE_QUERY, false);
+  const [controlsOpen, setControlsOpen] = createSignal(false);
+  const controlsHidden = () => compact() && !controlsOpen();
   let renderer: VideoRenderer | null = null;
   let screen: RemoteScreenHandle | undefined;
   let root!: HTMLDivElement;
@@ -184,6 +201,7 @@ export const AndromoteViewer: Component<AndromoteViewerProps> = (props) => {
       setPanel(null);
       setConfirmEnd(false);
     }),
+    session.on('deviceName', (name) => setDeviceName(name)),
     session.on('latency', (value) => setLatency(Math.round(value))),
     session.on('videoConfig', (config) => {
       setVideoSize({ width: config.width, height: config.height });
@@ -227,14 +245,34 @@ export const AndromoteViewer: Component<AndromoteViewerProps> = (props) => {
   const onPageHide = () => session.dispose();
   const onFullscreenChange = () => setFullscreen(!!document.fullscreenElement);
 
+  const previousTitle = document.title;
+  let restoreFavicon: (() => void) | undefined;
+
+  createEffect(() => {
+    const name = deviceName();
+    document.title = name
+      ? t('andromote.documentTitleWithName', { name })
+      : t('andromote.documentTitle');
+  });
+
+  const headerTitle = () => {
+    const name = deviceName();
+    if (name) return t('andromote.titleWithName', { name });
+    return model()
+      ? t('andromote.titleWithModel', { model: model()! })
+      : t('andromote.title');
+  };
+
   onMount(() => {
-    document.title = t('andromote.documentTitle');
+    restoreFavicon = replaceFavicon(andromoteFavicon);
     window.addEventListener('pagehide', onPageHide);
     document.addEventListener('fullscreenchange', onFullscreenChange);
     start();
   });
 
   onCleanup(() => {
+    restoreFavicon?.();
+    document.title = previousTitle;
     clearInterval(statsTimer);
     unsubscribers.forEach((unsubscribe) => unsubscribe());
     window.removeEventListener('pagehide', onPageHide);
@@ -312,14 +350,39 @@ export const AndromoteViewer: Component<AndromoteViewerProps> = (props) => {
   const overlayVisible = () => !connected() || !videoSize();
 
   return (
-    <div class="andromote-page" ref={root}>
-      <header class="andromote-header">
-        <ToolBar
-          title={
-            model()
-              ? t('andromote.titleWithModel', { model: model()! })
-              : t('andromote.title')
+    <div
+      class="andromote-page"
+      classList={{ 'andromote-page--compact': compact() }}
+      ref={root}
+    >
+      <Show when={compact()}>
+        <button
+          type="button"
+          class="andromote-controls-toggle"
+          aria-controls="andromote-controls"
+          aria-expanded={controlsOpen()}
+          aria-label={
+            controlsOpen()
+              ? t('andromote.toolbar.hideControls')
+              : t('andromote.toolbar.showControls')
           }
+          title={
+            controlsOpen()
+              ? t('andromote.toolbar.hideControls')
+              : t('andromote.toolbar.showControls')
+          }
+          onClick={() => setControlsOpen(!controlsOpen())}
+        >
+          {controlsOpen() ? <BsXLg /> : <BsSliders />}
+        </button>
+      </Show>
+      <header
+        id="andromote-controls"
+        class="andromote-header"
+        hidden={controlsHidden()}
+      >
+        <ToolBar
+          title={headerTitle()}
           hideSearch
           filtersLabel={t('andromote.toolbar.controls')}
           titleActions={
@@ -420,8 +483,13 @@ export const AndromoteViewer: Component<AndromoteViewerProps> = (props) => {
             {t('andromote.keyboardCaptured')}
           </p>
         </Show>
+        <Show when={compact() && props.notice}>
+          <p class="andromote-notice" role="note">
+            {props.notice}
+          </p>
+        </Show>
       </header>
-      <Show when={props.notice}>
+      <Show when={props.notice && !compact()}>
         <p class="andromote-notice" role="note">
           {props.notice}
         </p>

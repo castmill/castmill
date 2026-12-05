@@ -14,7 +14,8 @@ import {
   screen,
   waitFor,
 } from '@solidjs/testing-library';
-import { ToastProvider } from '@castmill/ui-common';
+import { PHONE_LANDSCAPE_QUERY, ToastProvider } from '@castmill/ui-common';
+import { mockMatchMedia } from '@castmill/ui-common/testing';
 import { I18nProvider } from '../../i18n';
 import AndromotePage, {
   AndromoteViewer,
@@ -162,6 +163,69 @@ describe('AndromoteViewer', () => {
     await waitFor(() =>
       expect(screen.getByText(/\d+ fps/)).toBeInTheDocument()
     );
+  });
+
+  it('names the window after the device and uses the Andromote favicon', async () => {
+    const icon = document.createElement('link');
+    icon.rel = 'shortcut icon';
+    icon.setAttribute('href', '/castmill.png');
+    document.head.appendChild(icon);
+    document.title = 'Castmill';
+    api.createSession.mockResolvedValue({ ...grant, device_name: ' Lobby ' });
+
+    const ws = await connect();
+    expect(icon.getAttribute('href')).toMatch(/andromote_favicon/);
+    expect(document.title).toBe('Lobby - remote session');
+    expect(screen.getByText('Remote session to Lobby')).toBeInTheDocument();
+
+    ws.event({ t: 'hello', model: 'Pixel 8' });
+    await waitFor(() =>
+      expect(screen.getByText('Remote session to Lobby')).toBeInTheDocument()
+    );
+    expect(screen.queryByText('Andromote on Pixel 8')).toBeNull();
+
+    cleanup();
+    expect(icon.getAttribute('href')).toBe('/castmill.png');
+    expect(document.title).toBe('Castmill');
+    icon.remove();
+  });
+
+  it('adds a favicon when the document has none', async () => {
+    await connect();
+    const icon = document.head.querySelector('link[rel="icon"]');
+    expect(icon?.getAttribute('href')).toMatch(/andromote_favicon/);
+    cleanup();
+    expect(document.head.querySelector('link[rel="icon"]')).toBeNull();
+  });
+
+  it('hides the controls behind a toggle on phones in landscape', async () => {
+    const media = mockMatchMedia((query) => query === PHONE_LANDSCAPE_QUERY);
+    try {
+      await connect();
+      const header = document.getElementById('andromote-controls')!;
+      expect(header).toHaveAttribute('hidden');
+
+      const toggle = screen.getByRole('button', { name: 'Show controls' });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(toggle);
+      expect(header).not.toHaveAttribute('hidden');
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(toggle).toHaveAccessibleName('Hide controls');
+
+      fireEvent.click(toggle);
+      expect(header).toHaveAttribute('hidden');
+
+      // Rotating back to portrait shows the controls without the toggle.
+      media.set(false);
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('button', { name: 'Show controls' })
+        ).toBeNull()
+      );
+      expect(header).not.toHaveAttribute('hidden');
+    } finally {
+      media.restore();
+    }
   });
 
   it('sends navigation buttons and quality changes', async () => {

@@ -1389,6 +1389,9 @@ Contract: `agents/systems/ANDROMOTE.md`.
   - `file-client.ts` + `files-panel.tsx`: file browser and transfers with
     the protocol's flow control; `clipboard-panel.tsx`, `nav-bar.tsx`.
   - REST client: `src/services/andromote.service.ts`.
+- **Phone landscape**: when `PHONE_LANDSCAPE_QUERY` (ui-common) matches,
+  the header is hidden so the screen uses the full height; a corner toggle
+  (`aria-controls="andromote-controls"`) opens it as an overlay.
 - **i18n**: page strings live in `andromote.*`, panel strings in
   `devices.andromote.*` (all 9 locales).
 - **Tests**: `npx vitest run src/pages/andromote-page`; panel tests run

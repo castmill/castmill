@@ -30,6 +30,11 @@
 
 .andromote-header {
   flex: 0 0 auto;
+
+  &[hidden] {
+    display: none;
+  }
+
   padding: 0.5em 1em;
   border-bottom: 1px solid var(--cm-border-color);
   background: var(--cm-bg-secondary);
@@ -108,11 +113,23 @@
   gap: 0.4em;
 }
 
-.andromote-actions button,
-.andromote-nav button {
-  min-height: 2.75em;
-  min-width: 2.75em;
+// Compact header buttons; touch screens keep 2.75em targets.
+.andromote-header button {
+  font-size: 0.875em;
+  padding: 0.35em 0.7em;
+  gap: 0.4em;
+  min-height: 2.25em;
+  min-width: 2.25em;
   justify-content: center;
+
+  @media (pointer: coarse) {
+    min-height: 2.75em;
+    min-width: 2.75em;
+  }
+}
+
+.andromote-nav button {
+  padding-inline: 0.45em;
 }
 
 .andromote-actions button[aria-pressed='true'] {
@@ -129,7 +146,12 @@
   color: var(--cm-text-secondary);
 
   select {
-    min-height: 2.75em;
+    min-height: 2.25em;
+
+    @media (pointer: coarse) {
+      min-height: 2.75em;
+    }
+
     padding: 0 0.6em;
     border-radius: 0.4em;
     border: 1px solid var(--cm-border-color);
@@ -482,5 +504,64 @@
     select {
       flex: 1 1 auto;
     }
+  }
+}
+
+// Phones in landscape: the screen takes the full height and the controls
+// open as an overlay from the toggle in the top corner.
+.andromote-page--compact {
+  position: relative;
+
+  .andromote-header {
+    position: absolute;
+    top: 0;
+    inset-inline: 0;
+    z-index: 5;
+    max-height: 100%;
+    overflow-y: auto;
+    padding-inline-end: 4em;
+    box-shadow: var(--cm-shadow-md);
+  }
+
+  .andromote-header .andromote-notice {
+    margin: 0.5em 0 0;
+    border-bottom: 0;
+    border-radius: 0.4em;
+  }
+}
+
+.andromote-controls-toggle {
+  position: absolute;
+  top: calc(0.5em + env(safe-area-inset-top, 0px));
+  inset-inline-end: calc(0.5em + env(safe-area-inset-right, 0px));
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75em;
+  height: 2.75em;
+  padding: 0;
+  border: 1px solid var(--cm-border-color);
+  border-radius: 50%;
+  background: var(--cm-bg-elevated);
+  color: var(--cm-text-primary);
+  box-shadow: var(--cm-shadow-md);
+  opacity: 0.85;
+  cursor: pointer;
+  font-size: 1em;
+
+  &[aria-expanded='true'],
+  &:focus-visible {
+    opacity: 1;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--cm-focus-ring);
+    outline-offset: 2px;
+  }
+
+  svg {
+    width: 1.25em;
+    height: 1.25em;
   }
 }

@@ -23,6 +23,13 @@ defmodule CastmillWeb.AndromoteController do
 
   def check_access(_actor_id, _action, _params), do: {:ok, false}
 
+  defp device_name(device_id) do
+    case Devices.get_device(device_id) do
+      %{name: name} -> name
+      _ -> nil
+    end
+  end
+
   plug(AuthorizeDash)
 
   def show(conn, %{"device_id" => device_id}) do
@@ -58,7 +65,8 @@ defmodule CastmillWeb.AndromoteController do
         |> json(%{
           session: %{id: session.id, status: session.status},
           token: Andromote.sign_relay_token(session.id, "viewer", user_id),
-          relay_path: Andromote.relay_path()
+          relay_path: Andromote.relay_path(),
+          device_name: device_name(device_id)
         })
 
       {:error, :not_enrolled} ->

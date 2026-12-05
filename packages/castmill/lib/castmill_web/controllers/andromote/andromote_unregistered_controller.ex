@@ -44,7 +44,8 @@ defmodule CastmillWeb.AndromoteUnregisteredController do
       |> json(%{
         session: %{id: session.id, status: session.status},
         token: Andromote.sign_relay_token(session.id, "viewer", user_id),
-        relay_path: Andromote.relay_path()
+        relay_path: Andromote.relay_path(),
+        device_name: installation.device_name
       })
     else
       {:error, :not_enrolled} -> error(conn, :conflict, "not_enrolled")
