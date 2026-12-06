@@ -266,6 +266,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
 
       # Step 3: Install workspace dependencies
       - name: Install workspace dependencies
@@ -312,4 +313,20 @@ jobs:
           yarn build
           npx cap sync android
           cd android
-          ./gradlew test --no-daemon
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          for attempt in 1 2 3; do
+            if ./gradlew test --no-daemon 2>&1 | tee "$log"; then
+              break
+            else
+              status=${PIPESTATUS[0]}
+            fi
+            if [ "$status" -eq 0 ]; then
+              exit 1
+            fi
+            if [ "$attempt" -eq 3 ] || ! grep -Fq 'Received status code 429 from server: Too Many Requests' "$log"; then
+              exit "$status"
+            fi
+            echo "Maven rate limited dependency downloads; retrying Gradle (attempt $((attempt + 1))/3)."
+            sleep $((attempt * 30))
+          done
