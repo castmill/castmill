@@ -18,6 +18,7 @@ defmodule Castmill.Resources do
   alias Castmill.Resources.PlaylistItem
   alias Castmill.Resources.Channel
   alias Castmill.Resources.ChannelEntry
+  alias Castmill.Resources.Creator
 
   alias Castmill.Devices.Device
 
@@ -137,13 +138,14 @@ defmodule Castmill.Resources do
   @doc """
   Creates a playlist
   """
-  def create_playlist(attrs \\ %{}) do
+  def create_playlist(attrs \\ %{}, opts \\ []) do
     organization_id = Map.get(attrs, "organization_id") || Map.get(attrs, :organization_id)
 
     # Check quota before creating the playlist
     with :ok <- check_resource_quota(organization_id, Playlist, :playlists) do
       %Playlist{}
       |> Playlist.changeset(attrs)
+      |> Creator.put(opts)
       |> Repo.insert()
     else
       {:error, :quota_exceeded} -> {:error, :quota_exceeded}
@@ -1093,13 +1095,14 @@ defmodule Castmill.Resources do
   @doc """
   Creates a layout.
   """
-  def create_layout(attrs \\ %{}) do
+  def create_layout(attrs \\ %{}, opts \\ []) do
     organization_id = Map.get(attrs, "organization_id") || Map.get(attrs, :organization_id)
 
     # Check quota before creating the layout
     with :ok <- check_resource_quota(organization_id, Layout, :layouts) do
       %Layout{}
       |> Layout.changeset(attrs)
+      |> Creator.put(opts)
       |> Repo.insert()
     else
       {:error, :quota_exceeded} -> {:error, :quota_exceeded}
@@ -1765,13 +1768,14 @@ defmodule Castmill.Resources do
       iex> create_media(%{field: bad_value})
       {:error, %Ecto.Changeset{}}
   """
-  def create_media(attrs \\ %{}) do
+  def create_media(attrs \\ %{}, opts \\ []) do
     organization_id = Map.get(attrs, "organization_id") || Map.get(attrs, :organization_id)
 
     # Check quota before creating the media
     with :ok <- check_resource_quota(organization_id, Media, :medias) do
       %Media{}
       |> Media.changeset(attrs)
+      |> Creator.put(opts)
       |> Repo.insert()
     else
       {:error, :quota_exceeded} -> {:error, :quota_exceeded}
@@ -1930,9 +1934,10 @@ defmodule Castmill.Resources do
       iex> create_channel(%{field: bad_value})
       {:error, %Ecto.Changeset{}}
   """
-  def create_channel(attrs \\ %{}) do
+  def create_channel(attrs \\ %{}, opts \\ []) do
     %Channel{}
     |> Channel.changeset(attrs)
+    |> Creator.put(opts)
     |> Repo.insert()
   end
 
@@ -1954,7 +1959,7 @@ defmodule Castmill.Resources do
     channel_ids = Enum.map(channels, & &1.id)
     today = DateTime.to_date(now)
 
-    current_playlist_names =
+    current_playlists =
       from(entry in ChannelEntry,
         join: playlist in assoc(entry, :playlist),
         where:
@@ -1968,7 +1973,7 @@ defmodule Castmill.Resources do
       |> Repo.all()
       |> Enum.reduce(%{}, fn {entry, playlist_name}, names ->
         if channel_entry_active_at?(entry, now) do
-          Map.put(names, entry.channel_id, playlist_name)
+          Map.put(names, entry.channel_id, {entry.playlist_id, playlist_name})
         else
           names
         end
@@ -1977,12 +1982,17 @@ defmodule Castmill.Resources do
     Enum.map(channels, fn channel ->
       default_playlist_name = channel.playlist && channel.playlist.name
 
+      {current_id, current_name, scheduled} =
+        case Map.fetch(current_playlists, channel.id) do
+          {:ok, {id, name}} -> {id, name, true}
+          :error -> {channel.default_playlist_id, default_playlist_name, false}
+        end
+
       channel
       |> Map.put(:default_playlist_name, default_playlist_name)
-      |> Map.put(
-        :current_playlist_name,
-        Map.get(current_playlist_names, channel.id, default_playlist_name)
-      )
+      |> Map.put(:current_playlist_name, current_name)
+      |> Map.put(:current_playlist_id, current_id)
+      |> Map.put(:scheduled, scheduled)
     end)
   end
 

@@ -10,6 +10,8 @@ import {
 } from 'solid-js';
 
 import {
+  createdByColumn,
+  createdByMeta,
   Button,
   IconButton,
   Column,
@@ -409,8 +411,19 @@ const ChannelsPage: Component = () => {
     getItemIdFromUrl: () => searchParams.itemId,
     isModalOpen: () => showDrawer(),
     closeModal: () => setShowDrawer(false),
-    openModal: (itemId: string) => {
-      const channel = data().find((c) => String(c.id) === String(itemId));
+    openModal: async (itemId: string) => {
+      let channel = data().find((c) => String(c.id) === String(itemId));
+      if (!channel) {
+        const channelId = Number(itemId);
+        if (!Number.isSafeInteger(channelId) || channelId < 1) return;
+        try {
+          channel = await channelsService.getChannel(channelId);
+        } catch (error) {
+          console.error('Failed to fetch channel from URL:', error);
+          return;
+        }
+      }
+      if (searchParams.itemId !== itemId) return;
       if (channel) {
         setCurrentChannel(channel);
         setShowDrawer(true);
@@ -447,6 +460,7 @@ const ChannelsPage: Component = () => {
           {playlist}
         </EntityCardField>
       ),
+      meta: [createdByMeta(item, t('common.createdBy'))],
       footer: renderTags(item),
     };
   };
@@ -468,6 +482,7 @@ const ChannelsPage: Component = () => {
         render: (item: JsonChannel) =>
           item.current_playlist_name || t('common.notAvailable'),
       },
+      createdByColumn(t('common.createdBy')),
       {
         key: 'tags',
         title: t('tags.title'),

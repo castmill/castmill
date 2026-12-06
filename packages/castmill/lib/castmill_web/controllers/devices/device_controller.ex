@@ -637,10 +637,14 @@ defmodule CastmillWeb.DeviceController do
   end
 
   @doc """
-    Returns channels associated to this player
+    Returns channels associated to this player. The dashboard also gets the
+    playlists they play (see `Devices.list_channels_with_playback/1`).
   """
   def get_channels(conn, %{"device_id" => device_id}) do
-    channels = Devices.list_channels(device_id)
+    channels =
+      if conn.assigns[:with_playback],
+        do: Devices.list_channels_with_playback(device_id),
+        else: Devices.list_channels(device_id)
 
     conn
     |> put_status(:ok)
@@ -750,7 +754,9 @@ defmodule CastmillWeb.DeviceController do
     Not used?
   """
   def create(conn, %{"name" => name, "pincode" => pincode, "organization_id" => organization_id}) do
-    case Castmill.Devices.register_device(organization_id, pincode, %{name: name}) do
+    case Castmill.Devices.register_device(organization_id, pincode, %{name: name}, %{
+           created_by_id: CastmillWeb.CurrentUser.id(conn)
+         }) do
       {:ok, {device, _token}} ->
         conn
         |> put_status(:created)

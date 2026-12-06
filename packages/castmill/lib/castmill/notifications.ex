@@ -40,11 +40,34 @@ defmodule Castmill.Notifications do
 
   @doc """
   Creates a notification for all users in an organization.
+  Important types are also emailed (`Castmill.Notifications.Email`).
   """
   def create_organization_notification(attrs) do
     %Notification{}
     |> Notification.changeset(attrs)
+    |> then(fn changeset ->
+      if Castmill.Notifications.Email.level(Ecto.Changeset.get_field(changeset, :type)) == :info do
+        changeset
+      else
+        Ecto.Changeset.put_change(changeset, :email_scheduling_enabled, true)
+      end
+    end)
     |> Repo.insert()
+    |> then(fn
+      {:ok, notification} = result ->
+        case Castmill.Notifications.Email.schedule(notification) do
+          :ok ->
+            result
+
+          {:error, reason} ->
+            require Logger
+            Logger.warning("Could not schedule notification email: #{inspect(reason)}")
+            result
+        end
+
+      error ->
+        error
+    end)
     |> broadcast_notification()
   end
 

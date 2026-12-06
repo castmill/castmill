@@ -12,6 +12,8 @@ import {
 } from 'solid-js';
 
 import {
+  createdByColumn,
+  createdByMeta,
   Button,
   IconButton,
   ConfirmDialog,
@@ -809,6 +811,7 @@ const MediasPage: Component<AddonComponentProps> = (props) => {
         item.updated_at && (
           <Timestamp value={item.updated_at} mode="relative" />
         ),
+        createdByMeta(item, t('common.createdBy')),
       ],
       footer: (
         <>
@@ -895,6 +898,7 @@ const MediasPage: Component<AddonComponentProps> = (props) => {
           <Timestamp value={item.updated_at!} mode="relative" />
         ),
       },
+      createdByColumn<number, JsonMedia>(t('common.createdBy')),
       {
         key: 'tags',
         title: t('tags.title'),

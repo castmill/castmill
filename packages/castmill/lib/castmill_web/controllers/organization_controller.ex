@@ -342,7 +342,8 @@ defmodule CastmillWeb.OrganizationController do
         "organization_id" => organization_id
       }) do
     case Castmill.Devices.register_device(organization_id, pincode, %{name: name}, %{
-           add_default_channel: true
+           add_default_channel: true,
+           created_by_id: CastmillWeb.CurrentUser.id(conn)
          }) do
       {:ok, {device, _token}} ->
         # Send notification to organization members about new device

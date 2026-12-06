@@ -22,6 +22,8 @@ defmodule Castmill.Resources.Playlist do
       type: Ecto.UUID
     )
 
+    belongs_to(:created_by, Castmill.Accounts.User, type: Ecto.UUID)
+
     many_to_many(
       :items,
       Castmill.Widgets.WidgetConfig,
@@ -175,6 +177,7 @@ defimpl Jason.Encoder, for: Castmill.Resources.Playlist do
     }
 
     map = if playlist.locale, do: Map.put(map, :locale, playlist.locale), else: map
+    map = Castmill.Resources.Creator.put_json(map, playlist.created_by)
 
     Jason.Encode.map(map, opts)
   end

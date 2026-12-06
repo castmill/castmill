@@ -1,6 +1,7 @@
 import { JsonPlaylist } from '@castmill/player';
 import {
   FetchDataOptions,
+  JsonCreator,
   fetchOptionsToQueryString,
   HttpError,
 } from '@castmill/ui-common';
@@ -28,6 +29,8 @@ export interface JsonChannelEntry {
 
 export interface JsonChannel {
   id: number;
+  /** Only in resource lists: the user who created the channel. */
+  created_by?: JsonCreator | null;
   organization_id: string;
   name: string;
   timezone: string;

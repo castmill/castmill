@@ -127,7 +127,7 @@ The player caches images on the device and displays them from the cache. To show
 
 ### Image motion
 
-`motion` animates the image slowly, with a smooth start and stop, during its whole display time, like a screensaver (the Ken Burns effect). The value is an effect name or an object:
+`motion` slowly zooms or pans the image while it is shown, like a screensaver (the Ken Burns effect). The value is `true` (a random effect for each image), an effect name, or an object:
 
 ```json
 { "effect": "ken-burns", "scale": 1.3 }
@@ -138,7 +138,9 @@ The player caches images on the device and displays them from the cache. To show
 | `effect` | `"none"`, `"zoom-in"`, `"zoom-out"`, `"pan-left"`, `"pan-right"`, `"pan-up"`, `"pan-down"`, `"ken-burns"` (zoom in while drifting diagonally) or `"random"` (one of the other effects, picked when the widget is rendered). |
 | `scale` | Largest zoom, from `1.05` to `2`. Default `1.2`. Pans move the image within this zoom so its edges never show. |
 
-Each field can be a binding, so a widget option can choose the effect, for example `"motion": { "key": "options.motion" }`. The component clips the moving image to its own box. Motion works best with `"size": "cover"` (or `autozoom`); with `"contain"` the letterbox bars move too. The system Image widget shows its **Motion** option only while **Autozoom** is on.
+Each field can be a binding, so a widget option can turn motion on or choose the effect, for example `"motion": { "key": "options.motion" }`. The component clips the moving image to its own box. Motion works best with `"size": "cover"` (or `autozoom`); with `"contain"` the letterbox bars move too. The system Image widget has a **Motion** switch, shown only while **Autozoom** is on, that gives each image a random effect.
+
+Motion is made for slideshows: it moves at a constant speed and keeps moving while the item transitions to the next one, so images never stop between items. It lasts the display time plus half of it, because a playlist transition takes at most half of an item's time.
 
 Motion uses only CSS transforms, so it also runs on legacy players. Other components can reuse it with `applyMotion` from the player's template `motion.ts`.
 

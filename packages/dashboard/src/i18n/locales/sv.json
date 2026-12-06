@@ -36,6 +36,7 @@
     "view": "Visa",
     "status": "Status",
     "created": "Skapad",
+    "createdBy": "Skapad av",
     "updated": "Uppdaterad",
     "type": "Typ",
     "unknown": "Okänd",
@@ -1733,6 +1734,23 @@
       "tabTitle": "Fjärr",
       "manage": "Hantera fjärråtkomst",
       "inUseBy": "Används av {{user}}"
+    },
+    "nowPlaying": {
+      "title": "Spelas nu",
+      "description": "Det som visas på skärmen. Ändra det här utan att öppna kanalen.",
+      "nothing": "Inget att spela",
+      "none": "ingen",
+      "default": "Standardspellista för {{channel}}",
+      "scheduled": "Schemalagd nu · standardspellista: {{name}}",
+      "scheduledNote": "En schemalagd spellista spelas nu. En ny standardspellista spelas när den är slut.",
+      "change": "Standardspellista",
+      "choose": "Välj en spellista",
+      "changed": "Spelar nu \"{{name}}\"",
+      "changeError": "Det gick inte att byta spellista: {{error}}",
+      "shared": "Kanalen spelas även på andra skärmar ({{count}}). Ändra den från kanalen.",
+      "multiple": "Skärmen spelar {{count}} kanaler i tur och ordning.",
+      "noChannels": "Ingen kanal har tilldelats än. Lägg till en på fliken Kanaler.",
+      "openChannel": "Öppna kanal"
     }
   },
   "validation": {

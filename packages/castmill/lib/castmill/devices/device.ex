@@ -8,31 +8,34 @@ defmodule Castmill.Devices.Device do
 
   @primary_key {:id, :binary_id, autogenerate: true}
 
-  @derive {Jason.Encoder,
-           only: [
-             :id,
-             :name,
-             :description,
-             :orientation,
-             :autorecover_until,
-             :last_ip,
-             :last_online,
-             :online,
-             :loc_lat,
-             :loc_long,
-             :info,
-             :meta,
-             :settings,
-             :timezone,
-             :user_agent,
-             :version,
-             :volume,
-             :schedule,
-             :os_update,
-             :os_status,
-             :inserted_at,
-             :updated_at
-           ]}
+  # JSON: these fields, and the creator where it was preloaded (see the
+  # Jason.Encoder below).
+  @json_fields [
+    :id,
+    :name,
+    :description,
+    :orientation,
+    :autorecover_until,
+    :last_ip,
+    :last_online,
+    :online,
+    :loc_lat,
+    :loc_long,
+    :info,
+    :meta,
+    :settings,
+    :timezone,
+    :user_agent,
+    :version,
+    :volume,
+    :schedule,
+    :os_update,
+    :os_status,
+    :inserted_at,
+    :updated_at
+  ]
+
+  def json_fields, do: @json_fields
 
   schema "devices" do
     field(:info, :map)
@@ -66,6 +69,8 @@ defmodule Castmill.Devices.Device do
       foreign_key: :organization_id,
       type: Ecto.UUID
     )
+
+    belongs_to(:created_by, Castmill.Accounts.User, type: Ecto.UUID)
 
     many_to_many(:channels, Castmill.Devices.DevicesChannels,
       join_through: "devices_channels",
@@ -204,5 +209,14 @@ defmodule Castmill.Devices.Device do
   def apply_filter(_) do
     # Return the query unchanged for unrecognized filters
     nil
+  end
+end
+
+defimpl Jason.Encoder, for: Castmill.Devices.Device do
+  def encode(value, opts) do
+    value
+    |> Map.take(Castmill.Devices.Device.json_fields())
+    |> Castmill.Resources.Creator.put_json(value.created_by)
+    |> Jason.Encode.map(opts)
   end
 end

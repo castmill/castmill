@@ -64,6 +64,26 @@ The `TableView` component is a comprehensive data table with built-in pagination
 type ItemBase<IdType = string> = Record<string, any> & { id: IdType };
 ```
 
+#### Created by column
+
+Resource lists (medias, playlists, channels, layouts, devices) return
+`created_by: { id, name } | null`, the user who created the item (`null` for
+items created before this was recorded or whose user was deleted). Show it
+with the shared column instead of a custom one:
+
+```tsx
+columns={[..., createdByColumn(t('common.createdBy')), ...]}
+```
+
+The backend sets it once on create from the signed-in user, passed to the
+`create_*` functions as the `created_by_id:` option and never read from
+params (`Castmill.Resources.Creator`). Only the resource list endpoint
+(`ResourceController.index`, also used by `/api` tokens and MCP agents)
+includes it, so it is visible to anyone who can list the organization's
+resources; device and player payloads are unchanged. Resources an AI agent
+creates record the agent's own user. Devices registered from the admin
+LiveView have no creator.
+
 **Common Issue**: If your data type has `id?: number` (optional), you must create a type alias with a required ID:
 
 ```typescript
@@ -148,9 +168,12 @@ components:
 
 - **ToolBar**: wraps; search, a "Filters" toggle (`filtersLabel`, also
   `TableView` `toolbar.filtersLabel`) and the primary `mainAction` stay on the
-  first row, while filter switches and `actions` move into a collapsible panel
+  first row, while filter chips and `actions` move into a collapsible panel
   (`aria-expanded`/`aria-controls`). The panel stays mounted so filter state
-  is kept. Pass `filtersLabel: filtersLabel(t)`.
+  is kept. Pass `filtersLabel: filtersLabel(t)`; it also names the chips'
+  `role="group"`. Filters render as `FilterChip` pills (a checkbox inside a
+  label, with a check mark when on). Use `FilterChip` for any other on/off
+  list filter; keep `Switch` for settings.
 - **Pagination**: page numbers collapse to a "current / total" summary; buttons
   are ≥ 2.75em on phones and coarse pointers.
 - **SelectionActionBar**: fixed to the bottom with safe-area padding; actions
@@ -176,7 +199,10 @@ components:
   `<button>` whose `::after` covers the card, calling `onRowClick`); the
   checkbox, meta controls and the actions menu sit above it, so nothing is
   nested inside another interactive element. Selected cards get a subtle
-  tinted border; `disabled`/`busy` dim the card or mark it `aria-busy`.
+  tinted border; `active` gives the same highlight without a checkbox (with
+  `aria-current`) for the current item among others, e.g. the playlist a
+  screen plays; `disabled`/`busy` dim the card or mark it `aria-busy`.
+  `EntityListCard` also works outside tables for short lists of entities.
   Provide content per entity with the Table/TableView `card` prop, an adapter
   `(item) => TableCardContent` (`visual`, `title`, `titleText`, `subtitle`,
   `meta[]`, `footer`, `actions`, `disabled`, `busy`). Without it, the first
@@ -325,6 +351,15 @@ as signal strength), `usagePercent(used, total)` and `USAGE_THRESHOLDS`
 (warning 70, critical 90) instead of re-implementing thresholds. Cells use
 `--metric-cell-bg` (default `--cm-bg-elevated`) so they contrast inside a
 `SectionCard`.
+
+### Notice
+
+`Notice` (`components/notice/`) is a tinted message inside a card or form:
+`tone` `info | warning | error` picks the colour and icon (`icon` replaces
+the icon, e.g. `BsWifiOff` for an offline device). Errors use
+`role="alert"`, others `role="status"`. The root has `data-notice` for
+sibling spacing rules. Use it instead of hand-made callouts;
+`EntityCardNotice` is only for problems inside an `EntityListCard`.
 
 ### TableViewRef Interface
 

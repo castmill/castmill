@@ -12,16 +12,18 @@ import {
   BsLightningFill,
   BsActivity,
   BsArrowClockwise,
+  BsWifiOff,
 } from 'solid-icons/bs';
 import {
   LoadingOverlay,
   SectionCardHeader,
   formatBytes,
+  Notice,
 } from '@castmill/ui-common';
 import { Device } from '../interfaces/device.interface';
 import { DevicesService } from '../services/devices.service';
 import styles from './device-telemetry.module.scss';
-import { DeviceIconButton, DeviceNotice } from './device-section';
+import { DeviceIconButton } from './device-section';
 import { formatUptime } from './format-uptime';
 
 interface TelemetryData {
@@ -181,9 +183,9 @@ export const DeviceTelemetry: Component<{
       <Show
         when={props.device.online}
         fallback={
-          <DeviceNotice tone="offline">
+          <Notice tone="warning" icon={BsWifiOff}>
             <p>{t('devices.telemetry.offlineWarning')}</p>
-          </DeviceNotice>
+          </Notice>
         }
       >
         <SectionCardHeader
@@ -201,9 +203,9 @@ export const DeviceTelemetry: Component<{
         />
 
         <Show when={error()}>
-          <DeviceNotice tone="error">
+          <Notice tone="error">
             <p>{error()}</p>
-          </DeviceNotice>
+          </Notice>
         </Show>
 
         <Show

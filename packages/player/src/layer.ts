@@ -408,7 +408,28 @@ export class Layer extends EventEmitter {
       map(() => 'end')
     );
 
-    return this.widget.play(timer$).pipe(takeUntil(end$));
+    const widget = this.widget;
+    return new Observable((subscriber) => {
+      let completed = false;
+      const subscription = widget
+        .play(timer$)
+        .pipe(takeUntil(end$))
+        .subscribe({
+          next: (value) => subscriber.next(value),
+          error: (error) => subscriber.error(error),
+          complete: () => {
+            completed = true;
+            subscriber.complete();
+          },
+        });
+
+      return () => {
+        subscription.unsubscribe();
+        if (!completed) {
+          widget.stop();
+        }
+      };
+    });
   }
 
   public async stop(): Promise<any> {

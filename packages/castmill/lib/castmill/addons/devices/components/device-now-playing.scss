@@ -1,0 +1,18 @@
+.device-now-playing-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75em;
+  min-width: 0;
+}
+
+.device-now-playing-actions {
+  margin-block-start: 0.6em;
+}
+
+.device-now-playing .combo-box {
+  width: 100%;
+}
+
+.device-now-playing-option {
+  padding: 0.5em 0 0.5em 1em;
+}

@@ -18,6 +18,7 @@ import {
   BsPlayCircle,
   BsThermometerHalf,
   BsWifi,
+  BsWifiOff,
 } from 'solid-icons/bs';
 import type { DeviceTelemetryData } from '@castmill/device';
 import {
@@ -29,10 +30,11 @@ import {
   formatBytes,
   metricTone,
   usagePercent,
+  Notice,
 } from '@castmill/ui-common';
 import { Device } from '../interfaces/device.interface';
 import { DevicesService } from '../services/devices.service';
-import { DeviceIconButton, DeviceNotice } from './device-section';
+import { DeviceIconButton } from './device-section';
 import { formatUptime } from './format-uptime';
 import './device-health.scss';
 
@@ -274,15 +276,15 @@ export const DeviceHealth: Component<{
       <Show
         when={props.device.online}
         fallback={
-          <DeviceNotice tone="offline">
+          <Notice tone="warning" icon={BsWifiOff}>
             <p>{t('devices.health.offline')}</p>
-          </DeviceNotice>
+          </Notice>
         }
       >
         <Show when={error()}>
-          <DeviceNotice tone="error">
+          <Notice tone="error">
             <p>{t('devices.health.loadError')}</p>
-          </DeviceNotice>
+          </Notice>
         </Show>
 
         <Show

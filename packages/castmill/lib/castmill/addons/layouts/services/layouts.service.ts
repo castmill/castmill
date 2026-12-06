@@ -1,4 +1,4 @@
-import { SortOptions, HttpError } from '@castmill/ui-common';
+import { SortOptions, HttpError, JsonCreator } from '@castmill/ui-common';
 import { authFetch } from '../../common/services/auth-fetch';
 
 /**
@@ -21,6 +21,8 @@ export interface JsonLayoutZone {
  */
 export interface JsonLayout {
   id: string;
+  /** Only in resource lists: the user who created the layout. */
+  created_by?: JsonCreator | null;
   name: string;
   description: string | null;
   aspect_ratio: string;

@@ -11,6 +11,12 @@ defmodule Castmill.Resources.Channel do
     field(:timezone, :string)
     field(:default_playlist_name, :string, virtual: true)
     field(:current_playlist_name, :string, virtual: true)
+    # Set by `Resources.add_channel_playlist_names/2`: the playlist playing now
+    # and whether a schedule entry (not the default playlist) chose it.
+    field(:current_playlist_id, :integer, virtual: true)
+    field(:scheduled, :boolean, virtual: true)
+    # Set by `Devices.list_channels/1`: how many devices use the channel.
+    field(:device_count, :integer, virtual: true)
 
     belongs_to(:playlist, Castmill.Resources.Playlist, foreign_key: :default_playlist_id)
 
@@ -18,6 +24,8 @@ defmodule Castmill.Resources.Channel do
       foreign_key: :organization_id,
       type: Ecto.UUID
     )
+
+    belongs_to(:created_by, Castmill.Accounts.User, type: Ecto.UUID)
 
     has_many(:entries, Castmill.Resources.ChannelEntry)
 
@@ -104,10 +112,15 @@ defimpl Jason.Encoder, for: Castmill.Resources.Channel do
       default_playlist_id: channel.default_playlist_id,
       default_playlist_name: channel.default_playlist_name,
       current_playlist_name: channel.current_playlist_name,
+      current_playlist_id: channel.current_playlist_id,
+      scheduled: channel.scheduled,
+      device_count: channel.device_count,
       entries: entries,
       organization_name: organization_name,
       network_name: network_name
     }
+
+    map = Castmill.Resources.Creator.put_json(map, channel.created_by)
 
     Jason.Encode.map(map, opts)
   end

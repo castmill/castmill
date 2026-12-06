@@ -1,8 +1,11 @@
 defmodule Castmill.Repo.Migrations.CreateAndromote do
   use Ecto.Migration
 
+  # Originally versioned 20261202120000, which collided with
+  # add_emailed_at_to_notifications. Databases that ran it under the old
+  # version already have these tables, so every step is idempotent.
   def change do
-    create table(:andromote_installations, primary_key: false) do
+    create_if_not_exists table(:andromote_installations, primary_key: false) do
       add(:id, :binary_id, primary_key: true)
 
       add(:device_id, references(:devices, type: :binary_id, on_delete: :delete_all), null: false)
@@ -31,10 +34,10 @@ defmodule Castmill.Repo.Migrations.CreateAndromote do
       timestamps()
     end
 
-    create(unique_index(:andromote_installations, [:device_id]))
-    create(unique_index(:andromote_installations, [:token_hash]))
+    create_if_not_exists(unique_index(:andromote_installations, [:device_id]))
+    create_if_not_exists(unique_index(:andromote_installations, [:token_hash]))
 
-    create table(:andromote_sessions, primary_key: false) do
+    create_if_not_exists table(:andromote_sessions, primary_key: false) do
       add(:id, :binary_id, primary_key: true)
 
       add(:device_id, references(:devices, type: :binary_id, on_delete: :delete_all), null: false)
@@ -54,18 +57,18 @@ defmodule Castmill.Repo.Migrations.CreateAndromote do
       timestamps()
     end
 
-    create(index(:andromote_sessions, [:device_id, :status]))
-    create(index(:andromote_sessions, [:status, :inserted_at]))
+    create_if_not_exists(index(:andromote_sessions, [:device_id, :status]))
+    create_if_not_exists(index(:andromote_sessions, [:status, :inserted_at]))
 
     # At most one open (requested/active) session per device.
-    create(
+    create_if_not_exists(
       unique_index(:andromote_sessions, [:device_id],
         where: "status IN ('requested', 'active')",
         name: :andromote_sessions_one_open_per_device
       )
     )
 
-    create table(:andromote_events, primary_key: false) do
+    create_if_not_exists table(:andromote_events, primary_key: false) do
       add(:id, :binary_id, primary_key: true)
 
       add(:device_id, references(:devices, type: :binary_id, on_delete: :delete_all), null: false)
@@ -79,7 +82,7 @@ defmodule Castmill.Repo.Migrations.CreateAndromote do
       timestamps(type: :utc_datetime_usec, updated_at: false)
     end
 
-    create(index(:andromote_events, [:device_id, :inserted_at]))
-    create(index(:andromote_events, [:session_id]))
+    create_if_not_exists(index(:andromote_events, [:device_id, :inserted_at]))
+    create_if_not_exists(index(:andromote_events, [:session_id]))
   end
 end

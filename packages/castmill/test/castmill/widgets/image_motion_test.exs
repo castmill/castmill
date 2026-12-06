@@ -1,9 +1,11 @@
 defmodule Castmill.Widgets.ImageMotionTest do
   # The AddMotionToImageWidget migration adds the `motion` option (slow
-  # zoom/pan, see the player's template motion.ts) to the system Image widget.
+  # zoom/pan, see the player's template motion.ts) to the system Image widget;
+  # MakeImageMotionASwitch turns it into an on/off switch.
   use Castmill.DataCase, async: true
 
   alias Castmill.Repo.Migrations.AddMotionToImageWidget
+  alias Castmill.Repo.Migrations.MakeImageMotionASwitch
   alias Castmill.Widgets.Schema
   alias Castmill.Widgets.Widget
 
@@ -14,15 +16,21 @@ defmodule Castmill.Widgets.ImageMotionTest do
     )
   end
 
+  unless Code.ensure_loaded?(MakeImageMotionASwitch) do
+    Code.require_file(
+      "../../../priv/repo/migrations/20261202100000_make_image_motion_a_switch.exs",
+      __DIR__
+    )
+  end
+
   @effects ~w(none zoom-in zoom-out pan-left pan-right pan-up pan-down ken-burns random)
 
-  test "the image widget has a motion option shown with autozoom" do
+  test "the image widget has a motion switch shown with autozoom" do
     widget = Repo.get_by!(Widget, slug: "image")
     motion = widget.options_schema["motion"]
 
-    assert motion["type"] == "string"
-    assert motion["enum"] == @effects
-    assert motion["default"] == "none"
+    assert motion["type"] == "boolean"
+    assert motion["default"] == false
     assert motion["visible_when"] == %{"autozoom" => [true]}
     assert widget.template["opts"]["motion"] == %{"key" => "options.motion"}
 
@@ -40,8 +48,8 @@ defmodule Castmill.Widgets.ImageMotionTest do
     for locale <- ~w(en es sv de fr zh ar ko ja) do
       motion = widget.translations[locale]["options"]["motion"]
       assert is_binary(motion["label"]), locale
-      assert is_binary(motion["description"]), locale
-      assert Enum.sort(Map.keys(motion["values"])) == Enum.sort(@effects), locale
+      assert motion["description"] =~ ~r/\S/, locale
+      refute Map.has_key?(motion, "values"), locale
     end
 
     # Existing option labels are kept.
@@ -53,6 +61,13 @@ defmodule Castmill.Widgets.ImageMotionTest do
     data = %{"image" => %{"id" => 1}, "duration" => 10}
 
     assert Schema.visible?(schema, schema["motion"], Map.put(data, "autozoom", true))
+
+    assert {:ok, _} =
+             Schema.validate_data(Map.take(schema, ~w(autozoom motion)), %{
+               "autozoom" => true,
+               "motion" => true
+             })
+
     refute Schema.visible?(schema, schema["motion"], Map.put(data, "autozoom", false))
     refute Schema.visible?(schema, schema["motion"], data)
   end
@@ -79,5 +94,32 @@ defmodule Castmill.Widgets.ImageMotionTest do
            |> AddMotionToImageWidget.add_translations()
            |> AddMotionToImageWidget.remove_translations()
            |> Map.take(["en"]) == translations
+  end
+
+  test "saved items keep their motion as a switch, and back" do
+    for effect <- @effects -- ["none"] do
+      assert MakeImageMotionASwitch.to_switch(effect)
+    end
+
+    for off <- ["none", nil, "", false] do
+      refute MakeImageMotionASwitch.to_switch(off)
+    end
+
+    assert MakeImageMotionASwitch.to_effect(true) == "random"
+    assert MakeImageMotionASwitch.to_effect(false) == "none"
+  end
+
+  test "the switch keeps the labels and drops the effect names" do
+    translations =
+      AddMotionToImageWidget.add_translations(%{"en" => %{"options" => %{"autozoom" => %{}}}})
+
+    switched = MakeImageMotionASwitch.switch_translations(translations)
+
+    assert %{"label" => "Motion", "description" => description} =
+             switched["en"]["options"]["motion"]
+
+    assert description =~ "screensaver"
+    refute Map.has_key?(switched["en"]["options"]["motion"], "values")
+    assert switched["en"]["options"]["autozoom"] == %{}
   end
 end

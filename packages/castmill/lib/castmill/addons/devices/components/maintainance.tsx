@@ -1,7 +1,7 @@
 import { Component, createEffect, createSignal, For, Show } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import type { IconTypes } from 'solid-icons';
-import { useToast, SectionCard } from '@castmill/ui-common';
+import { Notice, useToast, SectionCard } from '@castmill/ui-common';
 import {
   BsArrowClockwise,
   BsArrowRepeat,
@@ -11,10 +11,10 @@ import {
   BsPower,
   BsShieldCheck,
   BsTools,
+  BsWifiOff,
 } from 'solid-icons/bs';
 import { Device } from '../interfaces/device.interface';
 import { DevicesService } from '../services/devices.service';
-import { DeviceNotice } from './device-section';
 import { AndromoteShortcut } from './andromote-shortcut';
 import type { AndromoteController } from './andromote-controller';
 
@@ -259,9 +259,9 @@ export const Maintainance: Component<{
   return (
     <div class="maintainance device-panel-stack">
       <Show when={!props.device.online}>
-        <DeviceNotice tone="offline">
+        <Notice tone="warning" icon={BsWifiOff}>
           <p>{t('devices.maintenance.offlineMessage')}</p>
-        </DeviceNotice>
+        </Notice>
       </Show>
 
       <SectionCard

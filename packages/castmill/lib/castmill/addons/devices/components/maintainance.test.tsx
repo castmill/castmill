@@ -15,6 +15,7 @@ vi.mock('@castmill/ui-common', async (importOriginal) => {
   return {
     SectionCard: actual.SectionCard,
     ConfirmDialog: actual.ConfirmDialog,
+    Notice: actual.Notice,
     formatBytes: actual.formatBytes,
     useToast: () => ({ error: vi.fn(), success: vi.fn() }),
   };

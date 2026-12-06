@@ -36,6 +36,7 @@
     "view": "View",
     "status": "Status",
     "created": "Created",
+    "createdBy": "Created by",
     "updated": "Updated",
     "type": "Type",
     "unknown": "Unknown",
@@ -1775,6 +1776,23 @@
       "tabTitle": "Remote",
       "manage": "Manage remote access",
       "inUseBy": "In use by {{user}}"
+    },
+    "nowPlaying": {
+      "title": "Now playing",
+      "description": "What this screen shows. Change it here without opening the channel.",
+      "nothing": "Nothing to play",
+      "none": "none",
+      "default": "Default playlist of {{channel}}",
+      "scheduled": "Scheduled now · default playlist: {{name}}",
+      "scheduledNote": "A scheduled playlist is playing now. A new default playlist plays when it ends.",
+      "change": "Default playlist",
+      "choose": "Choose a playlist",
+      "changed": "Now playing \"{{name}}\"",
+      "changeError": "Could not change the playlist: {{error}}",
+      "shared": "This channel also plays on other screens ({{count}}). Change it from the channel.",
+      "multiple": "This screen plays {{count}} channels in turn.",
+      "noChannels": "No channel assigned yet. Add one in the Channels tab.",
+      "openChannel": "Open channel"
     }
   },
   "validation": {

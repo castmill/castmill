@@ -10,6 +10,7 @@ vi.mock('@castmill/ui-common', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@castmill/ui-common')>();
   return {
     SectionCard: actual.SectionCard,
+    Notice: actual.Notice,
     tableCardLabels: actual.tableCardLabels,
     filtersLabel: actual.filtersLabel,
     revealTab: actual.revealTab,

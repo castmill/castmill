@@ -2,10 +2,11 @@ import { expect } from 'chai';
 import { describe, it } from 'mocha';
 // @ts-ignore jsdom is hoisted from other workspaces without type declarations.
 import { JSDOM } from 'jsdom';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, NEVER, Observable, Subject } from 'rxjs';
 import { useFakeTimers } from 'sinon';
+import { gsap } from 'gsap';
 
-import { TemplateWidget } from '../dist/index.js';
+import { Layer, TemplateWidget } from '../dist/index.js';
 import {
   applyMotion,
   motionAnimation,
@@ -59,6 +60,13 @@ const withDom = async (run: (dom: any) => Promise<void> | void) => {
 
 describe('Motion', () => {
   describe('resolveMotion', () => {
+    it('turns on a random effect per item with true', () => {
+      expect(resolveMotion(true)).to.deep.equal({ effect: 'random' });
+      expect(resolveMotion('true')).to.deep.equal({ effect: 'random' });
+      expect(resolveMotion(false)).to.equal(undefined);
+      expect(resolveMotion('false')).to.equal(undefined);
+    });
+
     it('accepts an effect name', () => {
       expect(resolveMotion('zoom-in')).to.deep.equal({ effect: 'zoom-in' });
     });
@@ -182,7 +190,7 @@ describe('Motion', () => {
   });
 
   describe('motionAnimation', () => {
-    it('lasts the given duration with a smooth ease', () => {
+    it('moves at a constant speed for the duration and the overrun', () => {
       expect(motionAnimation({ effect: 'zoom-in' }, 8000)).to.deep.equal({
         keyframes: [
           { set: { scale: 1, xPercent: 0, yPercent: 0 } },
@@ -191,8 +199,8 @@ describe('Motion', () => {
               scale: 1.2,
               xPercent: 0,
               yPercent: 0,
-              duration: 8,
-              ease: 'sine.inOut',
+              duration: 12,
+              ease: 'none',
             },
           },
         ],
@@ -219,21 +227,88 @@ describe('Motion', () => {
         );
         expect(timeline.items).to.have.length(1);
         expect(timeline.items[0].start).to.equal(0);
-        expect(timeline.items[0].duration).to.equal(10000);
+        // It keeps moving while the item transitions out.
+        expect(timeline.items[0].duration).to.equal(15000);
         expect(timeline.items[0].decorative).to.equal(true);
+        expect(timeline.items[0].coast).to.equal(true);
         // Decorative: the motion never sets the timeline's duration.
         expect(timeline.duration()).to.equal(0);
         // The first frame (scale 1) is set before playback.
         expect(target.style.transform).to.not.equal('');
         expect(target.style.transform).to.not.contain('scale(');
 
-        timeline.seek(10000);
+        timeline.seek(15000);
         expect(target.style.transform).to.contain('scale(1.2');
 
         cleanUp();
         timeline.pause();
         expect(timeline.items).to.have.length(0);
         expect(target.style.transform).to.equal('');
+      }));
+
+    it('keeps moving after playback ends, until the next seek', () =>
+      withDom((dom) => {
+        const clock = useFakeTimers();
+        const timeline = new Timeline('motion');
+        const target = dom.window.document.createElement('div');
+        const cleanUp = applyMotion(
+          timeline,
+          target,
+          { effect: 'zoom-in' },
+          10000
+        );
+        const motion = timeline.items[0].child as gsap.core.Timeline;
+        try {
+          timeline.play(0);
+          clock.tick(1000);
+          expect(motion.paused()).to.equal(false);
+
+          // Playback ends (e.g. the item transitions out): it carries on.
+          timeline.pause({ coast: true });
+          expect(motion.paused()).to.equal(false);
+          expect(timeline.isPlaying(timeline.items[0])).to.equal(false);
+
+          // Unloading the item seeks it, which stops the motion.
+          timeline.seek(0);
+          expect(motion.paused()).to.equal(true);
+
+          timeline.play(0);
+          timeline.pause();
+          expect(motion.paused()).to.equal(true);
+        } finally {
+          cleanUp();
+          clock.restore();
+        }
+      }));
+
+    it('carries on when the timeline loops instead of jumping back', () =>
+      withDom((dom) => {
+        const clock = useFakeTimers();
+        const timeline = new Timeline('motion', {
+          loop: true,
+          duration: 10000,
+        });
+        const target = dom.window.document.createElement('div');
+        const cleanUp = applyMotion(
+          timeline,
+          target,
+          { effect: 'zoom-in' },
+          10000
+        );
+        const motion = timeline.items[0].child as gsap.core.Timeline;
+        try {
+          timeline.play(9900);
+          motion.seek(9.9);
+          clock.tick(200);
+          // Wrapped to the start, but the motion was not sent back.
+          expect(timeline.time).to.be.below(1000);
+          expect(motion.paused()).to.equal(false);
+          expect(motion.time()).to.be.above(9);
+        } finally {
+          timeline.pause();
+          cleanUp();
+          clock.restore();
+        }
       }));
 
     it('starts pans zoomed in', () =>
@@ -274,6 +349,37 @@ describe('Motion', () => {
         const target = dom.window.document.createElement('div');
         applyMotion(timeline, target, undefined, 10000)();
         expect(timeline.items).to.have.length(0);
+      }));
+
+    it('stops the widget on cancellation, but not when its slot ends', () =>
+      withDom(() => {
+        let playbackTornDown = false;
+        let stopped = false;
+        let stoppedAfterTeardown = false;
+        const widget = {
+          play: () =>
+            new Observable<string>(() => () => {
+              playbackTornDown = true;
+            }),
+          stop: () => {
+            stopped = true;
+            stoppedAfterTeardown = playbackTornDown;
+          },
+        };
+        const layer = new Layer('test', { widget: widget as any });
+        const timer$ = new Subject<number>();
+        const completed = layer.play(timer$).subscribe();
+
+        timer$.next(0);
+        timer$.complete();
+        expect(completed.closed).to.equal(true);
+        expect(stopped).to.equal(false);
+
+        playbackTornDown = false;
+        const cancelled = layer.play(NEVER).subscribe();
+        cancelled.unsubscribe();
+        expect(stopped).to.equal(true);
+        expect(stoppedAfterTeardown).to.equal(true);
       }));
   });
 
@@ -328,8 +434,8 @@ describe('Motion', () => {
 
           const timeline = (widget as any).timeline;
           expect(timeline.items).to.have.length(1);
-          expect(timeline.items[0].duration).to.equal(6000);
-          timeline.seek(6000);
+          expect(timeline.items[0].duration).to.equal(9000);
+          timeline.seek(9000);
           expect(layer.style.transform).to.contain('scale(1.2');
           timeline.pause();
         }
@@ -342,7 +448,7 @@ describe('Motion', () => {
         (_root, widget) => {
           const timeline = (widget as any).timeline as Timeline;
           expect(timeline.items).to.have.length(1);
-          expect(timeline.items[0].duration).to.equal(20000);
+          expect(timeline.items[0].duration).to.equal(30000);
           expect(widget.duration()).to.equal(20000);
         }
       ));
@@ -353,7 +459,7 @@ describe('Motion', () => {
         { url: 'photo.jpg' },
         (_root, widget) => {
           const timeline = (widget as any).timeline as Timeline;
-          expect(timeline.items[0].duration).to.equal(10000);
+          expect(timeline.items[0].duration).to.equal(15000);
           expect(widget.duration()).to.equal(10000);
         }
       ));
@@ -399,7 +505,7 @@ describe('Motion', () => {
           (widget) => {
             const timeline = (widget as any).timeline as Timeline;
             expect(timeline.items).to.have.length(1);
-            expect(timeline.items[0].duration).to.equal(10000);
+            expect(timeline.items[0].duration).to.equal(15000);
             expect(widget.duration()).to.equal(20000);
 
             const clock = useFakeTimers();
@@ -425,7 +531,7 @@ describe('Motion', () => {
             const durations = timeline.items
               .map((item) => item.duration)
               .sort((a, b) => a! - b!);
-            expect(durations).to.deep.equal([10000, 20000]);
+            expect(durations).to.deep.equal([15000, 30000]);
             expect(widget.duration()).to.equal(20000);
           }
         ));
