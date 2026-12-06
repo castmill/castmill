@@ -29,7 +29,17 @@ Displays that still run the older Castmill webOS wrapper can use the [legacy ada
   - Every start disables automatic standby and other power-saving modes that would turn the display off.
   - Every 10 minutes the player checks the internet connection. After two failed checks it turns the network adapters off and on again (requires a SCAP version with `DeviceInfo.setNetworkInfo`).
   - The app reloads if startup takes longer than 3 minutes or the page stops responding for 60 seconds. After repeated startup failures it waits one more minute after each failure, up to nine minutes, before retrying.
-- **Video decoder limit.** webOS displays can only load two videos at a time. When a layout needs more, the extra video waits or is skipped after one second, and the player reports a `video-decoder-limit` event. Reduce the number of simultaneous videos if you see this event.
+- **Video decoder limit.** webOS displays can only load two videos at a time. See [Video playback limitations](#video-playback-limitations) when planning layouts.
+
+## Video playback limitations
+
+The native player and the legacy webOS adapter share a limit of two loaded videos across the whole screen, including all layout zones. A transition can use a second video slot to prepare the next video:
+
+- With one video playing at a time, the player can use the second slot for smooth transitions between videos.
+- With two videos playing simultaneously, both slots are occupied, so transitions between videos may not be smooth.
+- More than two videos playing simultaneously in a layout is not supported. An extra video waits or is skipped after one second, and the player reports a `video-decoder-limit` event in the device's **Events** tab.
+
+For smoother transitions, use only one video at a time across the screen. If you see decoder limit events, reduce the number of simultaneous videos or combine them into one video. Test layouts on the displays you plan to use and check that video frames appear.
 
 ## Prerequisites
 

@@ -43,7 +43,7 @@ A legacy webOS display and the [native webOS player](webos.md) use the same hard
 Legacy players run old browser engines. The adapter is built for Chrome 38, and so are the core widgets (image, video, text, and layout). Keep this in mind when you create content for these screens:
 
 - Custom widgets and web content that use modern CSS, such as CSS Grid or `aspect-ratio`, or recent browser APIs may not render.
-- webOS displays can load at most two videos at a time. Layouts with more simultaneous videos cause videos to wait or be skipped, and the player reports a `video-decoder-limit` event in the dashboard.
+- webOS displays can load at most two videos at a time. This also affects transitions between videos; see [Video playback limitations](webos.md#video-playback-limitations).
 - Test new layouts on the oldest hardware you need to support, and check that the content actually appears on screen.
 
 ## Offline behavior
