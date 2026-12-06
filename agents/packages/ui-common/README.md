@@ -167,9 +167,12 @@ components:
 
 - **ToolBar**: wraps; search, a "Filters" toggle (`filtersLabel`, also
   `TableView` `toolbar.filtersLabel`) and the primary `mainAction` stay on the
-  first row, while filter switches and `actions` move into a collapsible panel
+  first row, while filter chips and `actions` move into a collapsible panel
   (`aria-expanded`/`aria-controls`). The panel stays mounted so filter state
-  is kept. Pass `filtersLabel: filtersLabel(t)`.
+  is kept. Pass `filtersLabel: filtersLabel(t)`; it also names the chips'
+  `role="group"`. Filters render as `FilterChip` pills (a checkbox inside a
+  label, with a check mark when on). Use `FilterChip` for any other on/off
+  list filter; keep `Switch` for settings.
 - **Pagination**: page numbers collapse to a "current / total" summary; buttons
   are ≥ 2.75em on phones and coarse pointers.
 - **SelectionActionBar**: fixed to the bottom with safe-area padding; actions

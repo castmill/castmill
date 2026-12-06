@@ -130,13 +130,14 @@ describe('ToolBar Filter Functionality', () => {
     expect(screen.getByText('Inactive')).toBeInTheDocument();
   });
 
-  it('renders filter switches and toggles them correctly', async () => {
+  it('renders filter chips and toggles them correctly', async () => {
     const activeFilterCheckbox = screen.getByLabelText('Active', {
       selector: 'input',
     });
     expect(activeFilterCheckbox).toBeChecked();
+    // The only active filter can't be turned off.
     await fireEvent.click(activeFilterCheckbox);
-    expect(activeFilterCheckbox).not.toBeChecked();
+    expect(activeFilterCheckbox).toBeChecked();
 
     const inactiveFilterCheckbox = screen.getByLabelText('Inactive', {
       selector: 'input',
@@ -285,5 +286,32 @@ describe('ToolBar responsive layout', () => {
     ));
     expect(screen.queryByRole('button', { name: 'Filters' })).toBeNull();
     expect(screen.queryByTestId('toolbar-filters')).toBeNull();
+  });
+});
+
+describe('ToolBar filter chips', () => {
+  afterEach(() => cleanup());
+
+  it('groups the filters as chips under the filters label', () => {
+    render(() => (
+      <ToolBar
+        filters={initialFilters}
+        onFilterChange={() => {}}
+        filtersLabel="Filtros"
+      />
+    ));
+    const group = screen.getByRole('group', { name: 'Filtros' });
+    const chips = group.querySelectorAll('.castmill-filter-chip');
+    expect(chips).toHaveLength(2);
+    expect(chips[0]).toHaveClass('active');
+    expect(chips[1]).not.toHaveClass('active');
+  });
+
+  it('disables only the last active chip', () => {
+    render(() => (
+      <ToolBar filters={initialFilters} onFilterChange={() => {}} />
+    ));
+    expect(screen.getByRole('checkbox', { name: 'Active' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'Inactive' })).toBeEnabled();
   });
 });
