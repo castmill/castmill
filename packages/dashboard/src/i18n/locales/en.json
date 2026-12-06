@@ -1771,7 +1771,10 @@
         "sessionActive": "A remote session is in progress.",
         "connect": "Connect",
         "register": "Register again"
-      }
+      },
+      "tabTitle": "Remote",
+      "manage": "Manage remote access",
+      "inUseBy": "In use by {{user}}"
     }
   },
   "validation": {

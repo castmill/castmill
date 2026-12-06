@@ -1729,7 +1729,10 @@
         "sessionActive": "En fjärrsession pågår.",
         "connect": "Anslut",
         "register": "Registrera igen"
-      }
+      },
+      "tabTitle": "Fjärr",
+      "manage": "Hantera fjärråtkomst",
+      "inUseBy": "Används av {{user}}"
     }
   },
   "validation": {

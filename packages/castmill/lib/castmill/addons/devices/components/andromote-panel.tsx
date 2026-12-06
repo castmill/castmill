@@ -1,17 +1,14 @@
 import {
   Component,
+  createEffect,
   createSignal,
   For,
+  on,
   onCleanup,
-  onMount,
   Show,
+  untrack,
 } from 'solid-js';
-import {
-  ConfirmDialog,
-  formatBytes,
-  SectionCard,
-  useToast,
-} from '@castmill/ui-common';
+import { ConfirmDialog, formatBytes, SectionCard } from '@castmill/ui-common';
 import {
   BsBoxArrowUpRight,
   BsCheckCircle,
@@ -24,12 +21,20 @@ import { DevicesService } from '../services/devices.service';
 import type {
   AndromoteConnection,
   AndromoteEvent,
-  AndromoteStatus,
 } from '../interfaces/andromote.interface';
+import {
+  AndromoteController,
+  createAndromoteController,
+  type StatusChannel,
+} from './andromote-controller';
 
 import './andromote-panel.scss';
 
-export const ANDROMOTE_POLL_MS = 15_000;
+export {
+  ANDROMOTE_POLL_MS,
+  andromoteDisplayStatus,
+  type AndromoteDisplayStatus,
+} from './andromote-controller';
 
 const KNOWN_END_REASONS = new Set([
   'stopped',
@@ -61,31 +66,6 @@ const KNOWN_EVENTS = new Set([
   'device_reregistered',
 ]);
 
-export type AndromoteDisplayStatus =
-  | 'not_installed'
-  | 'pending'
-  | 'online'
-  | 'offline'
-  | 'revoked';
-
-export const andromoteDisplayStatus = (
-  status: AndromoteStatus | null | undefined
-): AndromoteDisplayStatus => {
-  const installation = status?.installation;
-  if (!installation) return 'not_installed';
-  if (installation.status === 'pending') return 'pending';
-  if (installation.status === 'revoked') return 'revoked';
-  return installation.online ? 'online' : 'offline';
-};
-
-/** Minimal Phoenix channel surface used to receive status pushes. */
-interface StatusChannel {
-  topic: string;
-  state?: string;
-  on: (event: string, callback: (payload: any) => void) => number;
-  off: (event: string, ref?: number) => void;
-}
-
 export interface AndromotePanelProps {
   baseUrl: string;
   organizationId: string;
@@ -98,6 +78,11 @@ export interface AndromotePanelProps {
   supported?: boolean;
   /** Dashboard socket; the panel listens on an already joined device channel. */
   socket?: { channels?: StatusChannel[] } | null;
+  /**
+   * Shared status and actions. Without one the panel creates its own (and
+   * then also needs `openWindow`/`socket` for it).
+   */
+  controller?: AndromoteController;
   formatDate?: (date: Date, format?: string) => string;
   /** Opens the remote session window (injectable for tests). */
   openWindow?: (url: string) => void;
@@ -106,11 +91,24 @@ export interface AndromotePanelProps {
 
 export const AndromotePanel: Component<AndromotePanelProps> = (props) => {
   const t = props.t || ((key: string) => key);
-  const toast = useToast();
-  const [status, setStatus] = createSignal<AndromoteStatus | null>(null);
-  const [loaded, setLoaded] = createSignal(false);
-  const [loadFailed, setLoadFailed] = createSignal(false);
-  const [busy, setBusy] = createSignal(false);
+  const andromote = props.controller ?? createAndromoteController(props);
+  const {
+    status,
+    loaded,
+    loadFailed,
+    busy,
+    refresh,
+    displayStatus,
+    installation,
+    session,
+    removing,
+    approve,
+    openRemote,
+    canOpen,
+    canApprove,
+    sessionUser,
+    endSession,
+  } = andromote;
   const [confirmRevoke, setConfirmRevoke] = createSignal(false);
   const [events, setEvents] = createSignal<AndromoteEvent[] | null>(null);
   const [eventsFailed, setEventsFailed] = createSignal(false);
@@ -128,25 +126,6 @@ export const AndromotePanel: Component<AndromotePanelProps> = (props) => {
     return props.formatDate
       ? props.formatDate(date, 'PPp')
       : date.toLocaleString();
-  };
-
-  const refresh = async () => {
-    try {
-      const next = await DevicesService.getAndromote(
-        props.baseUrl,
-        props.deviceId
-      );
-      if (disposed) return;
-      setStatus(next);
-      setLoadFailed(false);
-      if (next?.installation) void loadConnections();
-    } catch (error) {
-      if (disposed) return;
-      console.error('Failed to load Andromote status', error);
-      setLoadFailed(true);
-    } finally {
-      if (!disposed) setLoaded(true);
-    }
   };
 
   const loadConnections = async () => {
@@ -184,132 +163,26 @@ export const AndromotePanel: Component<AndromotePanelProps> = (props) => {
     }
   };
 
-  onMount(() => {
-    void refresh();
-    const timer = setInterval(() => void refresh(), ANDROMOTE_POLL_MS);
-    onCleanup(() => clearInterval(timer));
-
-    // Live updates when the device list already joined this device's
-    // channel; joining it again would replace that subscription.
-    const topic = `device_updates:${props.deviceId}`;
-    const channel = props.socket?.channels?.find(
-      (candidate) => candidate.topic === topic
-    );
-    if (channel) {
-      const ref = channel.on('andromote:status', (payload: AndromoteStatus) => {
-        if (disposed || !payload || !('installation' in payload)) return;
-        setStatus(payload);
-        setLoaded(true);
-        if (payload.installation) void loadConnections();
-        if (eventsOpen()) void loadEvents();
-      });
-      onCleanup(() => channel.off('andromote:status', ref));
-    }
-  });
+  // Every status update (poll, push or action) refreshes the lists.
+  createEffect(
+    on(status, (current) => {
+      if (!current?.installation) return;
+      void loadConnections();
+      if (untrack(eventsOpen)) void loadEvents();
+    })
+  );
 
   onCleanup(() => {
     disposed = true;
   });
 
-  const displayStatus = () => andromoteDisplayStatus(status());
-  const installation = () => status()?.installation ?? null;
   // Devices without the capability (older players, other platforms) only
   // show the panel once an Andromote installation exists.
   const visible = () => props.supported === true || !!installation();
-  const session = () => {
-    const current = status()?.session;
-    return current && current.status !== 'ended' ? current : null;
-  };
-
-  const run = async (
-    action: () => Promise<unknown>,
-    success: string,
-    failure: string
-  ) => {
-    setBusy(true);
-    try {
-      await action();
-      toast.success(t(success));
-      await refresh();
-      if (eventsOpen()) void loadEvents();
-    } catch (error) {
-      console.error(error);
-      toast.error(t(failure));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const approve = () =>
-    run(
-      () => DevicesService.approveAndromote(props.baseUrl, props.deviceId),
-      'devices.andromote.approved',
-      'devices.andromote.approveFailed'
-    );
-
-  // Revoking an already revoked installation removes it, so a reinstalled
-  // app (with a new enrollment secret) can request approval again.
-  const removing = () => displayStatus() === 'revoked';
 
   const revoke = () => {
-    const remove = removing();
     setConfirmRevoke(false);
-    return run(
-      () => DevicesService.revokeAndromote(props.baseUrl, props.deviceId),
-      remove ? 'devices.andromote.removed' : 'devices.andromote.revoked',
-      remove
-        ? 'devices.andromote.removeFailed'
-        : 'devices.andromote.revokeFailed'
-    );
-  };
-
-  const endSession = () => {
-    const current = session();
-    if (!current) return;
-    return run(
-      () =>
-        DevicesService.endAndromoteSession(
-          props.baseUrl,
-          props.deviceId,
-          current.id
-        ),
-      'devices.andromote.sessionEnded',
-      'devices.andromote.endSessionFailed'
-    );
-  };
-
-  const remoteUrl = () =>
-    `${window.location.origin}/org/${encodeURIComponent(
-      props.organizationId
-    )}/devices/${encodeURIComponent(props.deviceId)}/andromote`;
-
-  // Must run synchronously inside the click handler to avoid popup blockers;
-  // the opened page creates the session itself.
-  const openRemote = () => {
-    const url = remoteUrl();
-    if (props.openWindow) {
-      props.openWindow(url);
-      return;
-    }
-    const opened = window.open(url, '_blank');
-    if (opened) {
-      opened.opener = null;
-    } else {
-      toast.error(t('devices.andromote.popupBlocked'));
-    }
-  };
-
-  const canOpen = () =>
-    props.canRemoteAccess && displayStatus() === 'online' && !busy();
-
-  const sessionUser = () => {
-    const current = session();
-    if (!current) return '';
-    return (
-      current.user_name ||
-      current.user_email ||
-      t('devices.andromote.unknownUser')
-    );
+    return andromote.revoke();
   };
 
   const eventLabel = (type: string) =>
@@ -517,13 +390,7 @@ export const AndromotePanel: Component<AndromotePanelProps> = (props) => {
                 <BsBoxArrowUpRight aria-hidden="true" />
                 {t('devices.andromote.open')}
               </button>
-              <Show
-                when={
-                  props.canRemoteAccess &&
-                  (displayStatus() === 'pending' ||
-                    displayStatus() === 'revoked')
-                }
-              >
+              <Show when={canApprove()}>
                 <button
                   type="button"
                   class="device-text-button"

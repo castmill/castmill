@@ -1734,7 +1734,10 @@
         "sessionActive": "远程会话正在进行中。",
         "connect": "连接",
         "register": "重新注册"
-      }
+      },
+      "tabTitle": "远程",
+      "manage": "管理远程访问",
+      "inUseBy": "{{user}} 正在使用"
     }
   },
   "validation": {

@@ -11,7 +11,7 @@ without anyone at the device and keeps working after reboots.
 | Android app + privileged agent | `packages/platforms/andromote/` |
 | Backend context, relay, bridge | `packages/castmill/lib/castmill/andromote/`, `lib/castmill/andromote.ex` |
 | Backend web layer | `packages/castmill/lib/castmill_web/controllers/andromote/`, `lib/castmill_web/channels/andromote_relay_socket.ex`, routes in `router.ex`, socket in `endpoint.ex` |
-| Dashboard Maintenance entry | `packages/castmill/lib/castmill/addons/devices/components/andromote-panel.tsx` |
+| Dashboard device drawer | Remote tab `andromote-panel.tsx`, Maintenance shortcut `andromote-shortcut.tsx`, shared state `andromote-controller.ts` (in `packages/castmill/lib/castmill/addons/devices/components/`) |
 | Dashboard remote view | `packages/dashboard/src/pages/andromote-page/` (route `/org/:orgId/devices/:deviceId/andromote`) |
 
 Supported Android versions: 4.4.4 (API 19), 5.1.1 (API 22) and 11 (API 30), all
@@ -567,7 +567,7 @@ older trust stores lack.
 
 - Backend: `cd packages/castmill && mix test test/castmill/andromote test/castmill/andromote_test.exs test/castmill_web/controllers/andromote`
 - Dashboard: `cd packages/dashboard && npx vitest run src/pages/andromote-page`
-- Addon: `cd packages/castmill/assets && npx vitest run ../lib/castmill/addons/devices/components/andromote-panel.test.tsx`
+- Addon: `cd packages/castmill/assets && npx vitest run ../lib/castmill/addons/devices/components/andromote`
 - Android unit tests: `cd packages/platforms/andromote/android && ./gradlew testDebugUnitTest`
 - Emulator (API 30 `google_apis` image): `adb root`, install the APK, then
   start the agent with `scripts/run-agent-adb.sh` and point it at the dev

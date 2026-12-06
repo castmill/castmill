@@ -1762,7 +1762,10 @@
         "sessionActive": "Hay una sesión remota en curso.",
         "connect": "Conectar",
         "register": "Registrar de nuevo"
-      }
+      },
+      "tabTitle": "Remoto",
+      "manage": "Gestionar acceso remoto",
+      "inUseBy": "En uso por {{user}}"
     }
   },
   "validation": {

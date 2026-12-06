@@ -7,6 +7,7 @@ import {
 } from '@solidjs/testing-library';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Maintainance } from './maintainance';
+import { createAndromoteController } from './andromote-controller';
 import { DevicesService } from '../services/devices.service';
 
 vi.mock('@castmill/ui-common', async (importOriginal) => {
@@ -58,38 +59,64 @@ const t = (key: string) =>
     } as Record<string, string>
   )[key] || key;
 
-const renderMaintenance = (capabilities?: {
-  restart?: boolean;
-  reboot?: boolean;
-  update?: boolean;
-  updateFirmware?: boolean;
-  remote_management?: boolean;
-}) =>
-  render(() => (
-    <Maintainance
-      baseUrl="/api"
-      organizationId="organization-1"
-      device={
-        {
-          id: 'device-1',
-          online: true,
-          info: capabilities ? { capabilities } : undefined,
-        } as any
-      }
-      t={t}
-    />
-  ));
+const renderMaintenance = (
+  capabilities?: {
+    restart?: boolean;
+    reboot?: boolean;
+    update?: boolean;
+    updateFirmware?: boolean;
+    remote_management?: boolean;
+  },
+  onManageRemote?: () => void
+) =>
+  render(() => {
+    const andromote = createAndromoteController({
+      baseUrl: '/api',
+      organizationId: 'organization-1',
+      deviceId: 'device-1',
+      canRemoteAccess: true,
+      t,
+    });
+    return (
+      <Maintainance
+        baseUrl="/api"
+        organizationId="organization-1"
+        device={
+          {
+            id: 'device-1',
+            online: true,
+            info: capabilities ? { capabilities } : undefined,
+          } as any
+        }
+        andromote={andromote}
+        onManageRemote={onManageRemote}
+        t={t}
+      />
+    );
+  });
 
 describe('Maintainance', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it('shows remote management only on devices that support it', async () => {
-    renderMaintenance({ remote_management: true });
-    expect(
-      await screen.findByText('devices.andromote.notInstalledHint')
-    ).toBeInTheDocument();
+  it('shows a remote management shortcut after the action groups', async () => {
+    const onManageRemote = vi.fn();
+    renderMaintenance({ remote_management: true }, onManageRemote);
+    expect(await screen.findByTestId('andromote-status')).toHaveTextContent(
+      'devices.andromote.status.not_installed'
+    );
+    expect(screen.queryByText('devices.andromote.notInstalledHint')).toBeNull();
+    const titles = screen
+      .getAllByRole('heading', { level: 3 })
+      .map((heading) => heading.textContent);
+    expect(titles.indexOf('devices.andromote.title')).toBeGreaterThan(
+      titles.indexOf('devices.maintenance.systemGroup')
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'devices.andromote.manage' })
+    );
+    expect(onManageRemote).toHaveBeenCalledTimes(1);
     cleanup();
 
     renderMaintenance({ reboot: true });

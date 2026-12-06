@@ -213,3 +213,16 @@
   color: var(--cm-text-secondary);
   overflow-wrap: anywhere;
 }
+
+// Maintenance tab shortcut.
+.andromote-shortcut-manage {
+  margin-inline-start: auto;
+}
+
+.andromote-shortcut-chevron {
+  flex-shrink: 0;
+
+  [dir='rtl'] & {
+    transform: scaleX(-1);
+  }
+}

@@ -1746,7 +1746,10 @@
         "sessionActive": "Une session à distance est en cours.",
         "connect": "Se connecter",
         "register": "Enregistrer à nouveau"
-      }
+      },
+      "tabTitle": "À distance",
+      "manage": "Gérer l’accès à distance",
+      "inUseBy": "Utilisé par {{user}}"
     }
   },
   "validation": {

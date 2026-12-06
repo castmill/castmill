@@ -24,7 +24,14 @@ vi.mock('./channels', () => ({
     return <p>Channels panel</p>;
   },
 }));
-vi.mock('./maintainance', () => ({ Maintainance: () => null }));
+vi.mock('./maintainance', () => ({
+  Maintainance: (props: { onManageRemote?: () => void }) => (
+    <button onClick={() => props.onManageRemote?.()}>Manage remote</button>
+  ),
+}));
+vi.mock('./andromote-panel', () => ({
+  AndromotePanel: () => <p>Remote panel</p>,
+}));
 vi.mock('./device-telemetry', () => ({ DeviceTelemetry: () => null }));
 vi.mock('./device-events', () => ({ DeviceLogs: () => null }));
 vi.mock('./device-cache', () => ({ DeviceCache: () => null }));
@@ -49,7 +56,7 @@ vi.mock('./device-os-update', () => ({
   DeviceOsUpdate: () => <p>OS update panel</p>,
 }));
 vi.mock('../services/devices.service', () => ({
-  DevicesService: { updateDevice: vi.fn() },
+  DevicesService: { updateDevice: vi.fn(), getAndromote: vi.fn() },
 }));
 
 afterEach(() => {
@@ -58,6 +65,10 @@ afterEach(() => {
 });
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(DevicesService.getAndromote).mockResolvedValue({
+    installation: null,
+    session: null,
+  });
 });
 
 describe('Details save results', () => {
@@ -308,5 +319,71 @@ describe('Castmill OS tab', () => {
     const tabs = screen.getAllByRole('tab');
     expect(document.activeElement).toBe(tabs[tabs.length - 1]);
     expect(tabs[tabs.length - 1]).toHaveAttribute('aria-selected', 'true');
+  });
+});
+
+describe('Remote tab', () => {
+  const renderView = (device: Partial<Device>) =>
+    render(() => (
+      <DeviceView
+        baseUrl="/api"
+        organization_id="org-1"
+        device={{ id: 'device-1', ...device } as Device}
+        t={(key) => key}
+      />
+    ));
+
+  it('is shown for supported devices and opened from Maintenance', async () => {
+    renderView({
+      info: { capabilities: { remote_management: true } },
+    } as Partial<Device>);
+    fireEvent.click(screen.getByRole('tab', { name: 'common.maintainance' }));
+    fireEvent.click(screen.getByText('Manage remote'));
+    const tab = screen.getByRole('tab', { name: 'devices.andromote.tabTitle' });
+    expect(tab).toHaveAttribute('aria-selected', 'true');
+    expect(tab).toHaveFocus();
+    expect(screen.getByText('Remote panel')).toBeInTheDocument();
+  });
+
+  it('appears on unsupported devices once Andromote is installed', async () => {
+    vi.mocked(DevicesService.getAndromote).mockResolvedValue({
+      installation: { status: 'active', online: true },
+      session: null,
+    } as any);
+    renderView({});
+    expect(
+      await screen.findByRole('tab', { name: 'devices.andromote.tabTitle' })
+    ).toBeInTheDocument();
+  });
+
+  it('is hidden on unsupported devices without an installation', async () => {
+    renderView({});
+    await vi.waitFor(() =>
+      expect(DevicesService.getAndromote).toHaveBeenCalledWith(
+        '/api',
+        'device-1'
+      )
+    );
+    expect(
+      screen.queryByRole('tab', { name: 'devices.andromote.tabTitle' })
+    ).toBeNull();
+  });
+
+  it('polls only while Maintenance or Remote is shown', async () => {
+    vi.useFakeTimers();
+    renderView({
+      info: { capabilities: { remote_management: true } },
+    } as Partial<Device>);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(DevicesService.getAndromote).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(DevicesService.getAndromote).toHaveBeenCalledTimes(1);
+    fireEvent.click(
+      screen.getByRole('tab', { name: 'devices.andromote.tabTitle' })
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(DevicesService.getAndromote).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(DevicesService.getAndromote).toHaveBeenCalledTimes(3);
   });
 });

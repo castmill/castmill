@@ -1756,7 +1756,10 @@
         "sessionActive": "Eine Fernsitzung läuft.",
         "connect": "Verbinden",
         "register": "Erneut registrieren"
-      }
+      },
+      "tabTitle": "Fernzugriff",
+      "manage": "Fernzugriff verwalten",
+      "inUseBy": "Wird von {{user}} verwendet"
     }
   },
   "validation": {

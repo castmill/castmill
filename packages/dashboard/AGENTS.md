@@ -1373,10 +1373,17 @@ Contract: `agents/systems/ANDROMOTE.md`.
   Topbar/Footer) but inside `ProtectedRoute`/`organizationRoute`. It is
   declared before the `/org/:orgId/*` addon routes so they don't shadow it.
   The page requires `canPerformAction('devices', 'remote_access')`.
-- **Entry point**: the devices addon Maintenance tab renders
-  `addons/devices/components/andromote-panel.tsx` ("Remote management").
-  It opens the page with a synchronous `window.open` (no popup blocker);
-  the page creates the session itself.
+- **Entry points** (devices addon drawer): the "Remote" tab renders the full
+  `addons/devices/components/andromote-panel.tsx` (installation info,
+  revoke, connections, audit log). It is shown when the player reports the
+  `remote_management` capability or an installation exists. The Maintenance
+  tab shows a compact `andromote-shortcut.tsx` row after the action groups
+  (status, Open / Approve / End session, "Manage remote access" link to the
+  Remote tab). Both share one `createAndromoteController` created by
+  `device-view.tsx`, which polls only while either tab is shown. Pass the
+  controller as a variable: a call inside JSX props becomes a getter and
+  would create a new controller on every read. Open uses a synchronous
+  `window.open` (no popup blocker); the page creates the session itself.
 - **Files** (`src/pages/andromote-page/`):
   - `protocol.ts`: pure binary frame encode/decode (VIDEO_CONFIG,
     VIDEO_FRAME, CONTROL, EVENT, FILE_DATA, SYSTEM).

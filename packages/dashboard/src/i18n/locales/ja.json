@@ -1735,7 +1735,10 @@
         "sessionActive": "リモートセッションが進行中です。",
         "connect": "接続",
         "register": "再登録"
-      }
+      },
+      "tabTitle": "リモート",
+      "manage": "リモートアクセスを管理",
+      "inUseBy": "{{user}} が使用中"
     }
   },
   "validation": {
