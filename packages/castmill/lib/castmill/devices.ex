@@ -1036,10 +1036,12 @@ defmodule Castmill.Devices do
         _ -> :timestamp
       end
 
+    # Timestamps have second precision, so ties are common; the id tie-breaker
+    # keeps offset pagination stable.
     order =
       if sort_field == :timestamp,
-        do: [{sort_dir, sort_field}],
-        else: [{sort_dir, sort_field}, {:desc, :timestamp}]
+        do: [{sort_dir, sort_field}, {sort_dir, :id}],
+        else: [{sort_dir, sort_field}, {:desc, :timestamp}, {:desc, :id}]
 
     Ecto.Query.order_by(query, ^order)
   end

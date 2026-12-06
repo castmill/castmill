@@ -217,6 +217,8 @@ describe('ImageCarousel', () => {
       'HTMLElement',
       'Element',
       'Image',
+      'requestAnimationFrame',
+      'cancelAnimationFrame',
     ];
     let dom: any;
 
@@ -226,6 +228,10 @@ describe('ImageCarousel', () => {
         saved[key] = globals[key];
         globals[key] = key === 'window' ? dom.window : dom.window[key];
       });
+      // Other specs leave a global requestAnimationFrame behind; force the
+      // setInterval frame loop so fake timers drive carousel playback.
+      globals.requestAnimationFrame = undefined;
+      globals.cancelAnimationFrame = undefined;
       // gsap reads computed styles; it may still tick after the test ends.
       globals.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
       globals.Image = class {
