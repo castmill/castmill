@@ -29,11 +29,23 @@ Andromote is a separate app that runs next to the [Android player](/docs/players
 
 3. Let the superuser app (Magisk or SuperSU) grant root to `com.castmill.andromote` automatically.
 
-Andromote reads the server address and credentials of the Castmill player that is installed on the device. When the player is registered, Andromote enrolls itself. Otherwise the device appears in the dashboard as **Waiting for approval**. To use a different server, push a file with `{"base_url": "https://your-server"}` to the device with `adb push castmill-andromote.json /data/local/tmp/` before you start the app. Production builds accept only `https://` server addresses.
+Register the Castmill player with your organization first. Andromote looks the device up by the player's ID, and the server ignores it until the player is registered.
+
+Andromote reads the player's credentials, so it usually enrolls itself without approval. When it cannot use them, the device shows **Waiting for approval** in the dashboard.
+
+Andromote takes the server address from the Android player app (`com.castmill.android.app`) and otherwise connects to `https://castmill.net`. The older Castmill player app does not share its server address. If you host your own server and use the older player, or want to use a different server, provision the address before you start Andromote:
+
+```bash
+echo '{"base_url": "https://your-server"}' > castmill-andromote.json
+chmod 644 castmill-andromote.json
+adb push castmill-andromote.json /data/local/tmp/
+```
+
+Andromote only trusts this file when only its owner can write to it. Production builds accept only `https://` server addresses.
 
 ## Start a remote session
 
-1. Open **Devices**, select the device and go to **Maintenance**.
+1. Open **Devices**, select the device and go to the **Remote** tab. The **Maintenance** tab also has a shortcut.
 2. The **Remote management** panel shows whether Andromote is online. If the installation waits for approval, check the model and versions and select **Approve**.
 3. Select **Open Andromote**. The remote session opens in a new tab.
 
@@ -56,7 +68,7 @@ The device shows a small "Remote session active" badge while someone is connecte
 
 ## Self-hosting notes
 
-Your reverse proxy must allow WebSocket upgrades on `/andromote/relay/websocket`, and requests of at least 35 seconds on `/andromote/poll`. With several web servers, set `ANDROMOTE_BRIDGE_PORT` (and optionally `ANDROMOTE_BRIDGE_HOST` and `ANDROMOTE_BRIDGE_SECRET`) so servers can forward sessions to each other over your private network.
+Your reverse proxy must allow WebSocket upgrades on `/andromote/relay/websocket`, and requests of at least 60 seconds on `/andromote/poll`. The device waits up to 45 seconds for a session, and the server allows up to 50. With several web servers, set `ANDROMOTE_BRIDGE_PORT` (and optionally `ANDROMOTE_BRIDGE_HOST` and `ANDROMOTE_BRIDGE_SECRET`) so servers can forward sessions to each other over your private network.
 
 ## Troubleshooting
 

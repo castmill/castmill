@@ -5,6 +5,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import com.castmill.andromote.root.ProcessRunner;
 import java.io.File;
 import java.io.FileOutputStream;
 import org.junit.Rule;
@@ -51,5 +52,26 @@ public class ApkWatcherTest {
     assertNull(ApkWatcher.parsePmPath(""));
     assertNull(ApkWatcher.parsePmPath(null));
     assertNull(ApkWatcher.parsePmPath("package:\n"));
+  }
+
+  private static ApkWatcher.Lookup pm(int exit, String out, String err, boolean timedOut) {
+    return ApkWatcher.interpret(new ProcessRunner.Result(exit, out, err, timedOut, null));
+  }
+
+  @Test
+  public void treatsOnlyCleanEmptyPmOutputAsMissing() {
+    ApkWatcher.Lookup found = pm(0, "package:/data/app/x/base.apk\n", "", false);
+    assertTrue(found.ran);
+    assertFalse(found.missing);
+    assertEquals("/data/app/x/base.apk", found.path);
+
+    assertTrue(pm(0, "", "", false).missing);
+    assertTrue(pm(1, "", "", false).missing);
+
+    assertFalse(pm(1, "", "Failure calling service package\n", false).ran);
+    assertFalse(pm(0, "Error: Could not access the Package Manager.\n", "", false).ran);
+    assertFalse(pm(-1, "", "", true).ran);
+    assertFalse(pm(255, "", "", false).missing);
+    assertFalse(ApkWatcher.interpret(new ProcessRunner.Result(-1, "", "", false, "spawn failed")).ran);
   }
 }

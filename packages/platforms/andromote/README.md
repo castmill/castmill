@@ -75,8 +75,8 @@ Base URL resolution, first match wins:
    `{"base_url": "https://api.example.com"}`, pushed with
    `adb push castmill-andromote.json /data/local/tmp/`. The agent copies it into
    its state (`config.json`) and then deletes the file. It ignores the file
-   unless it is a regular file owned by root or shell that is not
-   world-writable. Shared storage (`/sdcard`) is not used, because any app with
+   unless it is a regular file owned by root or shell that only its owner can
+   write (for example mode 644). Shared storage (`/sdcard`) is not used, because any app with
    storage permission could redirect the agent to another server.
 2. A previously provisioned `config.json` in the state directory.
 3. The player's `BASE_URL` in

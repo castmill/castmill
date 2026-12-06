@@ -1,8 +1,7 @@
 package com.castmill.andromote.agent;
 
-import java.io.BufferedReader;
+import com.castmill.andromote.root.ProcessRunner;
 import java.io.File;
-import java.io.InputStreamReader;
 
 /**
  * Detects that the APK the agent was started from has been replaced (app update) or removed, so
@@ -56,39 +55,40 @@ final class ApkWatcher {
     return first;
   }
 
-  /** Result of {@code pm path <pkg>}: {@code ran} is false when pm could not be executed. */
+  /**
+   * Result of {@code pm path <pkg>}: {@code ran} is false when pm failed or timed out, {@code
+   * missing} is true only when pm ran cleanly and did not list the package.
+   */
   static final class Lookup {
     final boolean ran;
     final String path;
+    final boolean missing;
 
-    Lookup(boolean ran, String path) {
+    Lookup(boolean ran, String path, boolean missing) {
       this.ran = ran;
       this.path = path;
+      this.missing = missing;
     }
   }
 
+  static final long PM_TIMEOUT_MS = 15_000;
+
   static Lookup installedPath(String pkg) {
-    Process proc = null;
-    try {
-      proc = Runtime.getRuntime().exec(new String[] {"pm", "path", pkg});
-      proc.getOutputStream().close();
-      StringBuilder out = new StringBuilder();
-      BufferedReader r = new BufferedReader(new InputStreamReader(proc.getInputStream(), "UTF-8"));
-      try {
-        String line;
-        while ((line = r.readLine()) != null) out.append(line).append('\n');
-      } finally {
-        r.close();
-      }
-      proc.waitFor();
-      String text = out.toString();
-      // pm prints an "Error:"/exception when the package manager service is not reachable.
-      boolean ran = text.indexOf("Exception") < 0 && text.indexOf("Error") < 0;
-      return new Lookup(ran, parsePmPath(text));
-    } catch (Throwable t) {
-      return new Lookup(false, null);
-    } finally {
-      if (proc != null) proc.destroy();
-    }
+    ProcessRunner.Result r = ProcessRunner.exec(new String[] {"pm", "path", pkg}, PM_TIMEOUT_MS);
+    return interpret(r);
+  }
+
+  /** Classifies a {@code pm path} result; only a clean, empty answer counts as missing. */
+  static Lookup interpret(ProcessRunner.Result r) {
+    if (r == null || r.timedOut || r.error != null) return new Lookup(false, null, false);
+    String out = r.stdout == null ? "" : r.stdout;
+    String err = r.stderr == null ? "" : r.stderr.trim();
+    // pm prints an "Error:"/exception when the package manager service is not reachable.
+    if (out.indexOf("Exception") >= 0 || out.indexOf("Error") >= 0) return new Lookup(false, null, false);
+    String path = parsePmPath(out);
+    if (path != null) return new Lookup(true, path, false);
+    // Newer pm exits 1 with no output for an unknown package; anything on stderr is a failure.
+    boolean clean = err.length() == 0 && (r.exitCode == 0 || r.exitCode == 1);
+    return new Lookup(clean, null, clean);
   }
 }

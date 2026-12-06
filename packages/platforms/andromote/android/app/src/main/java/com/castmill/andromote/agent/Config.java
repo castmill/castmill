@@ -27,7 +27,7 @@ public final class Config {
 
   /**
    * Whether the provisioning file may be trusted, given its {@code {st_uid, st_mode}} from lstat:
-   * a regular file (not a symlink) owned by root or shell and not writable by others.
+   * a regular file (not a symlink) owned by root or shell and writable only by its owner.
    */
   public static boolean isTrustedProvisioningFile(int[] stat) {
     if (stat == null || stat.length < 2) return false;
@@ -35,7 +35,7 @@ public final class Config {
     int mode = stat[1];
     if (uid != 0 && uid != SHELL_UID) return false;
     if ((mode & S_IFMT) != S_IFREG) return false;
-    return (mode & 0002) == 0;
+    return (mode & 0022) == 0;
   }
 
   /** Result of {@link #resolveHardwareId}. */

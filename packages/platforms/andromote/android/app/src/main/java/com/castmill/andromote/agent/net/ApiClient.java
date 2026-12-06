@@ -1,5 +1,6 @@
 package com.castmill.andromote.agent.net;
 
+import com.castmill.andromote.BuildConfig;
 import com.castmill.andromote.agent.AgentLog;
 import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
@@ -32,6 +33,8 @@ public final class ApiClient {
             .readTimeout(75, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
+            // Release builds require HTTPS, so never follow a redirect to http://.
+            .followSslRedirects(BuildConfig.DEBUG)
             .connectionSpecs(
                 Arrays.asList(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS, ConnectionSpec.CLEARTEXT));
     try {

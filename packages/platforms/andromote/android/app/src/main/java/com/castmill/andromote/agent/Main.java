@@ -226,7 +226,7 @@ public final class Main {
       if (Config.isTrustedProvisioningFile(FileModes.lstat(prov))) {
         text = FileModes.readText(prov, 64 * 1024);
       } else {
-        AgentLog.w("ignoring provisioning file: must be a regular file owned by root or shell, not world-writable");
+        AgentLog.w("ignoring provisioning file: must be a regular file owned by root or shell, writable only by its owner");
       }
     }
     if (text != null) {
@@ -427,6 +427,11 @@ public final class Main {
     ApkWatcher.Lookup l = ApkWatcher.installedPath(Constants.PACKAGE);
     if (!l.ran) return;
     if (l.path == null) {
+      // Uninstall needs a clean "not listed" answer and our own APK gone, three times in a row.
+      if (!l.missing || new java.io.File(apk.path()).exists()) {
+        missingApkChecks = 0;
+        return;
+      }
       if (++missingApkChecks < 3) return;
       AgentLog.i("app uninstalled, agent exiting");
       PlayerKeeper.onUninstall();

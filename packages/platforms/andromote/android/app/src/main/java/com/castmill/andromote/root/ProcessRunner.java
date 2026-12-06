@@ -30,7 +30,7 @@ public final class ProcessRunner {
     public final boolean timedOut;
     public final String error;
 
-    Result(int exitCode, String stdout, String stderr, boolean timedOut, String error) {
+    public Result(int exitCode, String stdout, String stderr, boolean timedOut, String error) {
       this.exitCode = exitCode;
       this.stdout = stdout;
       this.stderr = stderr;

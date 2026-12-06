@@ -112,8 +112,8 @@ Player credentials are read as root from:
 
 The server URL is resolved in this order: provisioning file
 `/data/local/tmp/castmill-andromote.json` (`{"base_url": "https://…"}`, deleted
-once read; only trusted when it is a regular file owned by root or shell and not
-world-writable, never from shared storage), then the player's `BASE_URL`, then
+once read; only trusted when it is a regular file owned by root or shell and
+writable only by its owner, never from shared storage), then the player's `BASE_URL`, then
 the build-time default. Release builds accept only `https://` URLs; debug
 builds also accept `http://`.
 

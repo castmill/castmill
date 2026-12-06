@@ -112,6 +112,7 @@ public class PrefsAndConfigTest {
     assertTrue(Config.isTrustedProvisioningFile(new int[] {0, reg | 0600}));
     assertFalse(Config.isTrustedProvisioningFile(new int[] {10123, reg | 0644}));
     assertFalse(Config.isTrustedProvisioningFile(new int[] {2000, reg | 0666}));
+    assertFalse(Config.isTrustedProvisioningFile(new int[] {0, reg | 0660}));
     assertFalse(Config.isTrustedProvisioningFile(new int[] {2000, 0120000 | 0777}));
     assertFalse(Config.isTrustedProvisioningFile(null));
   }
