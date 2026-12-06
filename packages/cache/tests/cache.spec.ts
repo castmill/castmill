@@ -459,6 +459,38 @@ describe('Cache', () => {
     expect(storage.deleteFile).toHaveBeenCalledWith(files[1].url);
   });
 
+  it('should keep items whose files the integration moved', async () => {
+    const url = 'https://example.com/movie.mp4';
+    const oldCachedUrl = 'https://localhost/_capacitor_file_/Documents/a.mp4';
+    const newCachedUrl = 'https://localhost/_capacitor_file_/files/a.mp4';
+    const storage = {
+      init: vi.fn(),
+      listFiles: vi.fn().mockResolvedValue([{ url: newCachedUrl, size: 12 }]),
+      retrieveFile: vi.fn().mockResolvedValue(newCachedUrl),
+      deleteFile: vi.fn().mockResolvedValue(undefined),
+    } as unknown as StorageIntegration;
+    const cache = new Cache(storage, 'test-relocated-files', 10);
+    try {
+      await cache.items.put({
+        url,
+        cachedUrl: oldCachedUrl,
+        size: 12,
+        timestamp: Date.now(),
+        accessed: 0,
+        type: ItemType.Media,
+        mimeType: 'video/mp4',
+      });
+
+      await cache.init();
+
+      expect(storage.retrieveFile).toHaveBeenCalledWith(url);
+      expect(storage.deleteFile).not.toHaveBeenCalled();
+      expect((await cache.items.get(url))?.cachedUrl).toBe(newCachedUrl);
+    } finally {
+      cache.close();
+    }
+  });
+
   it('should start when an unreferenced native file cannot be deleted', async () => {
     const orphan = { url: 'content://cache/already-gone', size: 12 };
     const storage = {

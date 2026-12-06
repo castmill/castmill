@@ -65,8 +65,10 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Only to remove the public cache of older players on Android 5.1. -->
+    <!-- Only to move the public cache of older players into private
+         storage. Kept up to Android 9 so upgraded players keep the grant;
+         scoped storage applies from Android 10. -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="22" />
+        android:maxSdkVersion="28" />
 </manifest>

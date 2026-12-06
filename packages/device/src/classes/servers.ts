@@ -43,11 +43,15 @@ export function withDefaultServer(
  * Servers offered in the device menu under Settings → Server on every player
  * (except the legacy adapter, whose server is fixed by the embedding player).
  * `VITE_DEFAULT_BASE_URL`, set when building `@castmill/device`, selects or
- * adds the default server. Any other server can be typed in with Custom….
+ * adds the default server. The older `VITE_DEV_BASE_URL` and
+ * `VITE_PRODUCTION_BASE_URL` remain fallbacks, so existing builds keep their
+ * server. Any other server can be typed in with Custom….
  */
 export const DEFAULT_SERVERS: readonly DeviceServer[] = withDefaultServer(
   CASTMILL_SERVERS,
-  import.meta.env.VITE_DEFAULT_BASE_URL
+  import.meta.env.VITE_DEFAULT_BASE_URL ||
+    import.meta.env.VITE_DEV_BASE_URL ||
+    import.meta.env.VITE_PRODUCTION_BASE_URL
 );
 
 export const getDefaultServer = (servers: readonly DeviceServer[]) =>

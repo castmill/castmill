@@ -21,6 +21,11 @@ const LEGACY_CLEANUP_KEY = 'castmill-legacy-cache-removed';
 // Capacitor serves local files under this path (see Capacitor.convertFileSrc).
 const LOCAL_FILE_PATH = '/_capacitor_file_/';
 
+function isMissing(error: unknown): boolean {
+  const message = (error as { message?: unknown } | null)?.message;
+  return typeof message === 'string' && /does not exist/i.test(message);
+}
+
 function join(...parts: string[]): string {
   return parts.join('/');
 }
@@ -33,39 +38,76 @@ export class AndroidStorage implements StorageIntegration {
   }
 
   async init(): Promise<void> {
-    await this.removeLegacyCache();
     try {
       await Filesystem.stat({
         path: this.storagePath,
         directory: DIR,
       });
-      return;
     } catch {
-      return Filesystem.mkdir({
+      await Filesystem.mkdir({
         path: this.storagePath,
         directory: DIR,
         recursive: true,
       });
     }
+    await this.migrateLegacyCache();
   }
 
   /**
-   * Removes the cache of older players from the public Documents directory,
-   * once. The content cache drops entries whose files are missing and
-   * downloads them again into the private directory.
+   * Moves the cache of older players from the public Documents directory
+   * into private storage, so an upgraded player keeps its content even when
+   * it starts offline. The content cache finds moved files by their source
+   * URL. Retried on every start until the old directory is gone (e.g. when
+   * the storage permission is still missing).
    */
-  private async removeLegacyCache(): Promise<void> {
+  private async migrateLegacyCache(): Promise<void> {
     try {
       const { value } = await Preferences.get({ key: LEGACY_CLEANUP_KEY });
       if (value) return;
-      await Preferences.set({ key: LEGACY_CLEANUP_KEY, value: 'true' });
+      let names: string[];
+      try {
+        const { files } = await Filesystem.readdir({
+          path: this.storagePath,
+          directory: LEGACY_DIR,
+        });
+        names = files
+          .filter(({ type }) => type !== 'directory')
+          .map(({ name }) => name)
+          .filter((name) => !name.endsWith('.tmp'));
+      } catch (error) {
+        if (!isMissing(error)) throw error;
+        await Preferences.set({ key: LEGACY_CLEANUP_KEY, value: 'true' });
+        return;
+      }
+      for (const name of names) {
+        const path = join(this.storagePath, name);
+        try {
+          await Filesystem.stat({ path, directory: DIR });
+          continue;
+        } catch {
+          // Not migrated yet.
+        }
+        try {
+          await Filesystem.copy({
+            from: path,
+            to: path,
+            directory: LEGACY_DIR,
+            toDirectory: DIR,
+          });
+        } catch (error) {
+          // E.g. a full disk: the cache downloads the file again.
+          console.error('Failed to migrate a cached file:', error);
+        }
+      }
       await Filesystem.rmdir({
         path: this.storagePath,
         directory: LEGACY_DIR,
         recursive: true,
       });
-    } catch {
-      // Nothing to remove, or no access to it.
+      await Preferences.set({ key: LEGACY_CLEANUP_KEY, value: 'true' });
+    } catch (error) {
+      // No access to the old cache yet; try again on the next start.
+      console.error('Failed to migrate the legacy cache:', error);
     }
   }
 

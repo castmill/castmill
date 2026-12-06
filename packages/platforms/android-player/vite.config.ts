@@ -2,7 +2,7 @@
 import { defineConfig } from 'vite';
 import solidPlugin from 'vite-plugin-solid';
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
     /*
     Uncomment the following line to enable solid-devtools.
@@ -30,6 +30,7 @@ export default defineConfig({
     },
   },
   resolve: {
-    conditions: ['development', 'browser'],
+    // Tests load Solid's development build; app builds use browser exports.
+    conditions: mode === 'test' ? ['development', 'browser'] : ['browser'],
   },
-});
+}));

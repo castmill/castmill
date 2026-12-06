@@ -40,4 +40,9 @@ public class SuRoot {
 
     return RootUtils.exec("su", strings);
   }
+
+  /** Runs commands as root; the shell exits with the last command's status. */
+  public static RootUtils.Result run(String...strings) {
+    return RootUtils.run("su", strings);
+  }
 }

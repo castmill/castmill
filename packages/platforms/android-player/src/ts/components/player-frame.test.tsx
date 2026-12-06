@@ -29,6 +29,8 @@ describe('PlayerFrame', () => {
       calls.push('device.init');
     }),
     reportStartupError: vi.fn(),
+    on: vi.fn(),
+    off: vi.fn(),
   };
 
   beforeEach(() => {
@@ -91,6 +93,29 @@ describe('PlayerFrame', () => {
     expect(reload).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(STARTUP_RETRY_MS);
     expect(reload).toHaveBeenCalled();
+  });
+
+  it('reloads later when the mounted device fails to start', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const reload = vi.fn();
+    vi.stubGlobal('location', { reload });
+
+    const { unmount } = render(() => <PlayerFrame />);
+    await vi.advanceTimersByTimeAsync(0);
+    const [event, listener] = device.on.mock.calls[0] as unknown as [
+      string,
+      () => void,
+    ];
+    expect(event).toBe('startup-error');
+    expect(calls.indexOf('device.init')).toBeGreaterThan(-1);
+
+    listener();
+    listener();
+    await vi.advanceTimersByTimeAsync(STARTUP_RETRY_MS);
+    expect(reload).toHaveBeenCalledOnce();
+
+    unmount();
+    expect(device.off).toHaveBeenCalledWith('startup-error', listener);
   });
 
   it('retries when the storage cannot be prepared', async () => {

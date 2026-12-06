@@ -1,5 +1,6 @@
 package com.castmill.android.app.root;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 
@@ -29,5 +30,13 @@ public class RootUtilsTest {
         // returned.
         String result = RootUtils.exec("this_command_does_not_exist_xyz123");
         assertNull(result);
+    }
+
+    @Test
+    public void testRun_returnsTheCompleteOutputAndExitStatus() {
+        RootUtils.Result result = RootUtils.run("sh", "echo first", "echo second", "false");
+        assertEquals("first\nsecond", result.output);
+        assertEquals(1, result.exitCode);
+        assertFalse(result.succeeded());
     }
 }

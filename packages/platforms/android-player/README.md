@@ -247,8 +247,11 @@ Castmill server and guides the user through device registration. Credentials,
 the selected server, and other player settings are stored with Capacitor
 Preferences. Downloaded media is cached in the app's private storage
 (`Directory.Data`), so no storage permission is needed and the cache is removed
-with the app. A one-time cleanup deletes the cache directory that older
-versions created in the shared `Documents` folder.
+with the app. On startup, files that older versions cached in the shared
+`Documents` folder are copied into private storage and the old folder is then
+deleted; if that fails (for example without storage access) it is retried on
+the next start. App updates are rejected when the downloaded APK belongs to
+another package.
 
 If the player fails to start (for example because the server cannot be
 reached), it reports the error and reloads after 30 seconds. Unexpected exits

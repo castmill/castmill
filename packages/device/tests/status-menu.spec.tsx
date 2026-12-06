@@ -109,6 +109,12 @@ describe('Status menu', () => {
     expect(screen.queryByText('Playing')).toBeNull();
   });
 
+  it('shows no network before the connection times out', async () => {
+    const { device } = createDevice({ online: false });
+    expect(await openStatus(device)).toBe('rgb(244, 67, 54)');
+    expect(screen.getByText('No network')).toBeTruthy();
+  });
+
   it('follows network changes while the menu is open', async () => {
     const { device } = createDevice({});
     await openStatus(device);

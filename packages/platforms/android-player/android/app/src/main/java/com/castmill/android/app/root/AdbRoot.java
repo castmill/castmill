@@ -2,6 +2,8 @@ package com.castmill.android.app.root;
 
 import android.util.Log;
 
+import java.util.Arrays;
+
 public class AdbRoot {
 
   private static final String TAG = "AdbRoot";
@@ -54,6 +56,36 @@ public class AdbRoot {
     }
 
     return result;
+  }
+
+  private static final String EXIT_MARKER = "castmill-exit:";
+
+  /**
+   * Runs commands through the local adb shell. Older adb versions do not
+   * pass on the exit status, so the shell prints it after the commands.
+   * Returns null when adb is unavailable.
+   */
+  public static RootUtils.Result run(String...cmds) {
+    String[] input = Arrays.copyOf(cmds, cmds.length + 1);
+    input[cmds.length] = "echo " + EXIT_MARKER + "$?";
+    return parseResult(sudo(input));
+  }
+
+  static RootUtils.Result parseResult(String output) {
+    if (output == null) return null;
+    int marker = output.lastIndexOf(EXIT_MARKER);
+    if (marker < 0) return new RootUtils.Result(-1, output);
+    int exitCode;
+    try {
+      exitCode = Integer.parseInt(output.substring(marker + EXIT_MARKER.length()).trim());
+    } catch (NumberFormatException e) {
+      exitCode = -1;
+    }
+    String commandOutput = output.substring(0, marker);
+    if (commandOutput.endsWith("\n")) {
+      commandOutput = commandOutput.substring(0, commandOutput.length() - 1);
+    }
+    return new RootUtils.Result(exitCode, commandOutput);
   }
 
   /** Whether commands run through a local adb shell (as shell or root). */

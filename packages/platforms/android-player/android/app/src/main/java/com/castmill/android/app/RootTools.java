@@ -5,6 +5,7 @@ import android.util.Log;
 import java.io.*;
 import com.castmill.android.app.root.SuRoot;
 import com.castmill.android.app.root.AdbRoot;
+import com.castmill.android.app.root.RootUtils;
 import android.os.Environment;
 
 public class RootTools {
@@ -22,7 +23,10 @@ public class RootTools {
         return SuRoot.hasRoot();
     }
 
-    private static volatile Boolean privileged;
+    /** How privileged commands run. */
+    enum Backend { SU, ADB, NONE }
+
+    private static volatile Backend backend;
 
     /**
      * Whether the app can run shell commands with privileges, through su (root)
@@ -30,17 +34,24 @@ public class RootTools {
      * updates need it. Computed once: su may ask the user for permission.
      */
     public static boolean isPrivileged() {
-        Boolean cached = privileged;
+        return backend() != Backend.NONE;
+    }
+
+    /** The backend that passed discovery; privileged commands only use it. */
+    static synchronized Backend backend() {
+        Backend cached = backend;
         if (cached == null) {
-            cached = SuRoot.hasRoot() || AdbRoot.canExec();
-            privileged = cached;
+            if (SuRoot.hasRoot()) cached = Backend.SU;
+            else if (AdbRoot.canExec()) cached = Backend.ADB;
+            else cached = Backend.NONE;
+            backend = cached;
         }
         return cached;
     }
 
     /** Forgets the cached privilege check. For tests. */
     static void resetPrivileged() {
-        privileged = null;
+        backend = null;
     }
 
     // request root access if required
@@ -50,28 +61,29 @@ public class RootTools {
         }
     }
 
+    /**
+     * Runs cmd through the discovered backend. Returns null when the app has
+     * no privileges or the command could not run.
+     */
+    static RootUtils.Result run(String cmd) {
+        switch (backend()) {
+            case SU:
+                return SuRoot.run(cmd);
+            case ADB:
+                return AdbRoot.run(cmd);
+            default:
+                return null;
+        }
+    }
+
+    /** The output of cmd, or null when it failed or could not run. */
     public static String execCmd(String cmd) {
-        String result = SuRoot.sudo(cmd);
-
-        if(result == null) {
-            result = AdbRoot.sudo(cmd);
-        }
-
-        if(result == null) {
-            return null;
-        }
-
-        return result;
+        RootUtils.Result result = run(cmd);
+        return result != null && result.succeeded() ? result.output : null;
     }
 
     public static boolean execCmdB(String cmd) {
-        String result = execCmd(cmd);
-
-        if(result == null) {
-            return false;
-        } else {
-            return true;
-        }
+        return execCmd(cmd) != null;
     }
 
     public static boolean reboot(){
@@ -87,6 +99,7 @@ public class RootTools {
      * when the installation succeeds, so this normally only returns on failure.
      */
     public static boolean installPackage(String apkPath){
+        // Older pm versions exit with 0 even when the install fails.
         String result = execCmd("pm install -r \"" + apkPath + "\"");
         return result != null && result.contains("Success");
     }
@@ -124,7 +137,7 @@ public class RootTools {
         String result = execCmd("date -r "+path+" \"+%s\"");
 
         try {
-            return Long.parseLong(result, 10);
+            return Long.parseLong(result.trim(), 10);
         } catch(Exception e) {
             return 0;
         }

@@ -429,8 +429,12 @@ typed addresses with regexes (no `URL`, for Chrome 38) and `Device.setBaseUrl`
 rejects invalid ones, saves `BASE_URL`, and reloads. A saved address that is not
 in the list is treated as the custom server. Players must not add their own
 server lists. A build-time default comes from `VITE_DEFAULT_BASE_URL` in the
-`@castmill/device` build (`withDefaultServer`): a listed address becomes the
-default, and any other address is prepended as a **Default** entry. The legacy
+`@castmill/device` build (`withDefaultServer`; the older `VITE_DEV_BASE_URL`
+and `VITE_PRODUCTION_BASE_URL` are fallbacks): a listed address becomes the
+default, and any other address is prepended as a **Default** entry. The
+server-hosted web player (`packages/castmill/assets/js/device.js`) adds its own
+origin the same way. Switching to another server clears the stored device
+credentials. The legacy
 adapter passes the
 `serverSelection: false` Device option (its embedding player decides the
 server), and `Device.init(baseUrl)` with an explicit URL also fixes the server;

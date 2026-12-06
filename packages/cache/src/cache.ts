@@ -119,12 +119,46 @@ export class Cache extends Dexie {
 
   private async syncCache() {
     const files = await this.integration.listFiles();
+    const fileUrls = new Set(files.map((file) => file.url));
     const items = await this.items.toArray();
 
+    // Remove items from cache that are not in the integration
+    for (const item of items) {
+      if (fileUrls.has(item.cachedUrl)) continue;
+
+      // The integration may have moved its files (e.g. to another
+      // directory after an app upgrade); keep items found at a new URL.
+      let relocatedUrl: string | void = undefined;
+      try {
+        relocatedUrl = await this.integration.retrieveFile(item.url);
+      } catch {
+        // Treated as missing below.
+      }
+      if (relocatedUrl && fileUrls.has(relocatedUrl)) {
+        item.cachedUrl = relocatedUrl;
+        await this.items.update(item.url, { cachedUrl: relocatedUrl });
+        continue;
+      }
+
+      // The integration may have lost only its index (for example a corrupt
+      // FILE_MAP) while the native file still exists. Delete by cached URL
+      // before dropping the last metadata reference.
+      try {
+        await this.integration.deleteFile(item.cachedUrl);
+      } catch (error) {
+        console.error(
+          'Cache: Failed to delete file with missing integration metadata',
+          redactDataUrl(item.cachedUrl),
+          error
+        );
+      }
+      await this.items.delete(item.url);
+    }
+
     // Remove items from integration that are not cached anymore
+    const cachedUrls = new Set(items.map((item) => item.cachedUrl));
     for (const file of files) {
-      const existsInCache = items.some((item) => item.cachedUrl === file.url);
-      if (!existsInCache) {
+      if (!cachedUrls.has(file.url)) {
         try {
           await this.integration.deleteFile(file.url);
         } catch (error) {
@@ -134,28 +168,6 @@ export class Cache extends Dexie {
             error
           );
         }
-      }
-    }
-
-    // Remove items from cache that are not in the integration
-    for (const item of items) {
-      const existsInIntegration = files.some(
-        (file) => file.url === item.cachedUrl
-      );
-      if (!existsInIntegration) {
-        // The integration may have lost only its index (for example a corrupt
-        // FILE_MAP) while the native file still exists. Delete by cached URL
-        // before dropping the last metadata reference.
-        try {
-          await this.integration.deleteFile(item.cachedUrl);
-        } catch (error) {
-          console.error(
-            'Cache: Failed to delete file with missing integration metadata',
-            redactDataUrl(item.cachedUrl),
-            error
-          );
-        }
-        await this.items.delete(item.url);
       }
     }
 

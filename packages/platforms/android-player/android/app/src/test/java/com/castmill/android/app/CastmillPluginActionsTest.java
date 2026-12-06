@@ -50,6 +50,7 @@ public class CastmillPluginActionsTest {
         plugin = spy(new CastmillPlugin());
         plugin.setBridge(bridge);
         doNothing().when(plugin).relaunch();
+        doReturn((java.util.concurrent.Executor) Runnable::run).when(plugin).updateExecutor();
     }
 
     private JSObject resolved() {
@@ -139,6 +140,35 @@ public class CastmillPluginActionsTest {
         doReturn(false).when(plugin).isPrivileged();
         plugin.installUpdate(unprivileged);
         verify(unprivileged).reject("Updates need root or adb access");
+    }
+
+    @Test
+    public void installUpdate_runsOnTheUpdateExecutor() {
+        java.util.List<Runnable> queued = new java.util.ArrayList<>();
+        doReturn((java.util.concurrent.Executor) queued::add).when(plugin).updateExecutor();
+        when(call.getString("manifestUrl")).thenReturn("https://u/m.json");
+
+        plugin.installUpdate(call);
+
+        assertEquals(1, queued.size());
+        verify(plugin, never()).isPrivileged();
+    }
+
+    @Test
+    public void isPrivileged_isFalseUntilTheCheckFinishes() throws Exception {
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        doReturn(20L).when(plugin).privilegeTimeoutMs();
+        doAnswer(invocation -> {
+            release.await();
+            return true;
+        }).when(plugin).checkPrivileges();
+        plugin.startPrivilegeCheck();
+
+        assertFalse(plugin.isPrivileged());
+
+        release.countDown();
+        doReturn(5_000L).when(plugin).privilegeTimeoutMs();
+        assertTrue(plugin.isPrivileged());
     }
 
     @Test

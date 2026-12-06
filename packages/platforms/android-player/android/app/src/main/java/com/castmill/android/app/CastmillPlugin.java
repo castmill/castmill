@@ -16,11 +16,26 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 @CapacitorPlugin(name = "Castmill")
 public class CastmillPlugin extends Plugin {
     private static final String TAG = "CastmillPlugin";
+
+    /** How long a caller waits for the privilege check (su may prompt). */
+    static final long PRIVILEGE_TIMEOUT_MS = 15_000;
+
+    // Updates run one at a time, off the thread shared by all plugin calls.
+    private static final ExecutorService UPDATES = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "castmill-updates");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     // Started when the plugin loads: su may wait for the user to grant root.
     private FutureTask<Boolean> privileged;
@@ -31,21 +46,38 @@ public class CastmillPlugin extends Plugin {
     }
 
     void startPrivilegeCheck() {
-        privileged = new FutureTask<>(RootTools::isPrivileged);
+        privileged = new FutureTask<>(this::checkPrivileges);
         Thread thread = new Thread(privileged, "castmill-privileges");
         thread.setDaemon(true);
         thread.start();
     }
 
+    /** Runs the (possibly slow) privilege check. Overridden in tests. */
+    boolean checkPrivileges() {
+        return RootTools.isPrivileged();
+    }
+
+    /** Overridden in tests. */
+    long privilegeTimeoutMs() {
+        return PRIVILEGE_TIMEOUT_MS;
+    }
+
+    /**
+     * Whether the app has privileges. Unprivileged while the check has not
+     * finished within PRIVILEGE_TIMEOUT_MS; later calls wait for it again.
+     */
     boolean isPrivileged() {
         if (privileged == null) startPrivilegeCheck();
         try {
-            return privileged.get();
+            return privileged.get(privilegeTimeoutMs(), TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;
         } catch (ExecutionException e) {
             Log.e(TAG, "Privilege check failed", e.getCause());
+            return false;
+        } catch (TimeoutException e) {
+            Log.w(TAG, "Privilege check timed out");
             return false;
         }
     }
@@ -128,18 +160,25 @@ public class CastmillPlugin extends Plugin {
             call.reject("Missing manifestUrl");
             return;
         }
-        if (!isPrivileged()) {
-            call.reject("Updates need root or adb access");
-            return;
-        }
-        try {
-            JSObject result = new JSObject();
-            result.put("updated", updater().update(manifestUrl));
-            call.resolve(result);
-        } catch (AppUpdater.UpdateException e) {
-            Log.e(TAG, "update failed: " + e.getMessage());
-            call.reject(e.getMessage());
-        }
+        updateExecutor().execute(() -> {
+            if (!isPrivileged()) {
+                call.reject("Updates need root or adb access");
+                return;
+            }
+            try {
+                JSObject result = new JSObject();
+                result.put("updated", updater().update(manifestUrl));
+                call.resolve(result);
+            } catch (AppUpdater.UpdateException e) {
+                Log.e(TAG, "update failed: " + e.getMessage());
+                call.reject(e.getMessage());
+            }
+        });
+    }
+
+    /** Runs updates serially in the background. Overridden in tests. */
+    Executor updateExecutor() {
+        return UPDATES;
     }
 
     AppUpdater updater() {

@@ -55,8 +55,12 @@ const sameTimer = (a: TimerState, b: TimerState) =>
   a.off === b.off && a.nextOn === b.nextOn && a.nextOff === b.nextOff;
 
 export const networkState = (device: Device): NetworkState => {
-  if (device.getServerConnectionStatus() === 'connected') return 'connected';
-  return navigator.onLine === false ? 'offline' : 'server-unreachable';
+  // The server connection is only noticed as lost after a heartbeat
+  // timeout, so a lost network wins over a still-healthy connection.
+  if (navigator.onLine === false) return 'offline';
+  return device.getServerConnectionStatus() === 'connected'
+    ? 'connected'
+    : 'server-unreachable';
 };
 
 const Section = (props: {

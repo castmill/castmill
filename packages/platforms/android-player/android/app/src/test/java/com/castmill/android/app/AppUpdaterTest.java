@@ -47,6 +47,8 @@ public class AppUpdaterTest {
         updater = spy(new AppUpdater(RuntimeEnvironment.getApplication()));
         doReturn(folder.getRoot()).when(updater).downloadDir();
         doReturn(100L).when(updater).currentVersionCode();
+        doReturn(RuntimeEnvironment.getApplication().getPackageName())
+            .when(updater).archivePackageName(any(File.class));
         doAnswer(invocation -> {
             write(invocation.getArgument(1), "apk");
             return null;
@@ -132,6 +134,18 @@ public class AppUpdaterTest {
     }
 
     @Test
+    public void refusesAnApkOfAnotherApp() throws Exception {
+        serveManifest(101, apkSha);
+        doReturn("com.example.other").when(updater).archivePackageName(any(File.class));
+
+        AppUpdater.UpdateException error =
+            assertThrows(AppUpdater.UpdateException.class, () -> updater.update(MANIFEST_URL));
+
+        assertEquals("Update is not for this app", error.getMessage());
+        verify(updater, never()).install(any(File.class));
+    }
+
+    @Test
     public void reportsFailedInstallsAndDownloads() throws Exception {
         serveManifest(101, apkSha);
         doReturn(false).when(updater).install(any(File.class));
@@ -159,5 +173,6 @@ public class AppUpdaterTest {
         AppUpdater real = new AppUpdater(RuntimeEnvironment.getApplication());
         assertTrue(real.downloadDir().exists());
         assertTrue(real.currentVersionCode() >= 0);
+        assertEquals(null, real.archivePackageName(new File(folder.getRoot(), "missing.apk")));
     }
 }

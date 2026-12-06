@@ -278,6 +278,23 @@ describe('Player loop duration refresh', () => {
     }
   });
 
+  it('reads the item durations only at loop boundaries', () => {
+    const clock = useFakeTimers({ now: 1_000_000 });
+    const { player, playlist } = setup(() => [500, 500]);
+    const layerDurations = spy(playlist, 'layerDurations');
+    try {
+      player.play({ loop: true });
+      clock.tick(900);
+      // Only the snapshot taken when playback starts.
+      expect(layerDurations.callCount).to.equal(1);
+      clock.tick(200);
+      expect(layerDurations.callCount).to.equal(2);
+    } finally {
+      player.stop();
+      clock.restore();
+    }
+  });
+
   it('keeps looping when item offsets change but the total does not', () => {
     const clock = useFakeTimers({ now: 1_000_000 });
     let durations = [500, 500];

@@ -3,6 +3,7 @@ import { normalizeServerUrl } from '../classes/servers';
 import styles from './server-dialog.module.css';
 
 enum Key {
+  Tab = 9,
   Enter = 13,
   Escape = 27,
   Left = 37,
@@ -63,6 +64,22 @@ export const ServerDialog: Component<ServerDialogProps> = (props) => {
     e.stopPropagation();
     const target = e.target;
     switch (e.keyCode) {
+      case Key.Tab: {
+        // Keep focus inside the modal dialog.
+        const focusable = [input, cancelButton, saveButton].filter(
+          (element): element is HTMLInputElement | HTMLButtonElement =>
+            !!element && !element.disabled
+        );
+        const index = focusable.indexOf(target as HTMLButtonElement);
+        const next = e.shiftKey
+          ? index <= 0
+            ? focusable.length - 1
+            : index - 1
+          : (index + 1) % focusable.length;
+        e.preventDefault();
+        focusable[next]?.focus();
+        break;
+      }
       case Key.Escape:
       case Key.WebosBack:
         e.preventDefault();

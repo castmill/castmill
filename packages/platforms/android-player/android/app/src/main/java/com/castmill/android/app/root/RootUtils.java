@@ -25,16 +25,42 @@ public class RootUtils {
     return found;
   }
 
+  /** The exit status and complete standard output of a command. */
+  public static final class Result {
+    public final int exitCode;
+    public final String output;
+
+    public Result(int exitCode, String output) {
+      this.exitCode = exitCode;
+      this.output = output;
+    }
+
+    public boolean succeeded() {
+      return exitCode == 0;
+    }
+  }
+
+  /** The output of a command, or null if it could not run. */
   public static String exec(String cmd, String... input){
+    Result result = run(cmd, input);
+    return result == null ? null : result.output;
+  }
+
+  /**
+   * Runs cmd, writes each input line to its standard input followed by
+   * "exit", and returns its exit status and complete standard output
+   * (without the final line break), or null if it could not run.
+   */
+  public static Result run(String cmd, String... input){
     Log.d(TAG, "exec " + cmd + Arrays.toString(input));
 
-    String result = null;
+    Result result = null;
     Process process = null;
 
     try{
       process = Runtime.getRuntime().exec(cmd);
       DataOutputStream os = new DataOutputStream(process.getOutputStream());
-      DataInputStream is = new DataInputStream(process.getInputStream());
+      BufferedReader is = new BufferedReader(new InputStreamReader(process.getInputStream()));
 
       if(input.length > 0){
         for (String s : input) {
@@ -45,13 +71,13 @@ public class RootUtils {
         os.flush();
       }
 
-      if(null != is){
-        result = is.readLine();
-        if(result == null) {
-          result = "";
-        }
+      StringBuilder output = new StringBuilder();
+      String line;
+      while ((line = is.readLine()) != null) {
+        if (output.length() > 0) output.append('\n');
+        output.append(line);
       }
-      process.waitFor();
+      result = new Result(process.waitFor(), output.toString());
     }catch(Exception e){
       Log.d(TAG, "exec failed");
       e.printStackTrace();
@@ -65,7 +91,7 @@ public class RootUtils {
       }
     }
 
-    Log.d(TAG, "exec result: " + result);
-    return result; 
+    Log.d(TAG, "exec result: " + (result == null ? null : result.exitCode));
+    return result;
   }
 }

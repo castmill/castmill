@@ -119,6 +119,27 @@ describe('withDefaultServer', () => {
   });
 });
 
+describe('legacy server variables', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each(['VITE_DEV_BASE_URL', 'VITE_PRODUCTION_BASE_URL'])(
+    'falls back to %s',
+    async (name) => {
+      vi.stubEnv('VITE_DEFAULT_BASE_URL', '');
+      vi.stubEnv('VITE_DEV_BASE_URL', '');
+      vi.stubEnv('VITE_PRODUCTION_BASE_URL', '');
+      vi.stubEnv(name, 'https://legacy.example.com');
+      vi.resetModules();
+      const servers = await import('../src/classes/servers');
+      expect(servers.getDefaultServer(servers.DEFAULT_SERVERS).url).toBe(
+        'https://legacy.example.com'
+      );
+    }
+  );
+});
+
 describe('Server menu', () => {
   afterEach(cleanup);
 
@@ -255,6 +276,21 @@ describe('ServerDialog', () => {
     key(cancel, 13);
     expect(onCancel).toHaveBeenCalledOnce();
     expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('keeps Tab focus inside the dialog', () => {
+    const { input } = setup();
+    const cancel = screen.getByText('Cancel');
+    const connect = screen.getByText('Connect');
+
+    key(input, 9);
+    expect(document.activeElement).toBe(cancel);
+    key(cancel, 9);
+    expect(document.activeElement).toBe(connect);
+    key(connect, 9);
+    expect(document.activeElement).toBe(input);
+    fireEvent.keyDown(input, { keyCode: 9, key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(connect);
   });
 
   it('cancels with Escape and the Cancel button', () => {

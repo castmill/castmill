@@ -80,6 +80,10 @@ public class AppUpdater {
             if (!actual.equals(manifest.sha256)) {
                 throw new UpdateException("Update checksum mismatch");
             }
+            // pm install -r would install another app next to the player.
+            if (!context.getPackageName().equals(archivePackageName(apk))) {
+                throw new UpdateException("Update is not for this app");
+            }
             // The installer runs as another user (root or shell).
             apk.setReadable(true, false);
             Log.i(TAG, "Installing version " + manifest.versionCode);
@@ -140,6 +144,13 @@ public class AppUpdater {
         } catch (Exception e) {
             return 0;
         }
+    }
+
+    /** The package name of an APK file, or null if it cannot be read. */
+    String archivePackageName(File apk) {
+        PackageInfo info =
+            context.getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(), 0);
+        return info == null ? null : info.packageName;
     }
 
     /** External app cache when available, so that an adb shell user can read the APK. */

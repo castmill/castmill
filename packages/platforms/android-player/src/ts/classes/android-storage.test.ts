@@ -16,6 +16,7 @@ vi.mock('@capacitor/filesystem', () => ({
     rename: vi.fn(),
     getUri: vi.fn(),
     rmdir: vi.fn(),
+    copy: vi.fn(),
   },
   Directory: {
     Data: 'DATA',
@@ -335,35 +336,107 @@ describe('AndroidStorage', () => {
       });
     });
 
-    it('removes the public cache of older players once', async () => {
+    it('moves the public cache of older players into private storage', async () => {
       vi.mocked(Preferences.get).mockResolvedValueOnce({ value: null });
+      vi.mocked(Filesystem.readdir).mockResolvedValueOnce({
+        files: [
+          { name: 'a.png', type: 'file' },
+          { name: 'b.mp4', type: 'file' },
+          { name: 'c.png-1.tmp', type: 'file' },
+        ] as any,
+      });
+      // The cache directory exists; a.png was moved on an earlier start.
+      vi.mocked(Filesystem.stat)
+        .mockResolvedValueOnce({} as any)
+        .mockResolvedValueOnce({} as any)
+        .mockRejectedValueOnce(new Error('File does not exist'));
 
       await storage.init();
 
-      expect(Preferences.set).toHaveBeenCalledWith({
-        key: 'castmill-legacy-cache-removed',
-        value: 'true',
+      expect(Filesystem.readdir).toHaveBeenCalledWith({
+        path: testDir,
+        directory: Directory.Documents,
+      });
+      expect(Filesystem.copy).toHaveBeenCalledOnce();
+      expect(Filesystem.copy).toHaveBeenCalledWith({
+        from: `${testDir}/b.mp4`,
+        to: `${testDir}/b.mp4`,
+        directory: Directory.Documents,
+        toDirectory: Directory.Data,
       });
       expect(Filesystem.rmdir).toHaveBeenCalledWith({
         path: testDir,
         directory: Directory.Documents,
         recursive: true,
       });
+      expect(Preferences.set).toHaveBeenCalledWith({
+        key: 'castmill-legacy-cache-removed',
+        value: 'true',
+      });
+      expect(
+        vi.mocked(Filesystem.rmdir).mock.invocationCallOrder[0]
+      ).toBeLessThan(vi.mocked(Preferences.set).mock.invocationCallOrder[0]);
     });
 
-    it('does not remove the public cache again', async () => {
+    it('still removes the public cache when a file cannot be moved', async () => {
+      vi.mocked(Preferences.get).mockResolvedValueOnce({ value: null });
+      vi.mocked(Filesystem.readdir).mockResolvedValueOnce({
+        files: [{ name: 'a.png', type: 'file' }] as any,
+      });
+      vi.mocked(Filesystem.stat)
+        .mockResolvedValueOnce({} as any)
+        .mockRejectedValueOnce(new Error('File does not exist'));
+      vi.mocked(Filesystem.copy).mockRejectedValueOnce(new Error('disk full'));
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
       await storage.init();
 
+      expect(Filesystem.rmdir).toHaveBeenCalled();
+      expect(Preferences.set).toHaveBeenCalled();
+    });
+
+    it('does not migrate the public cache again', async () => {
+      await storage.init();
+
+      expect(Filesystem.readdir).not.toHaveBeenCalled();
       expect(Filesystem.rmdir).not.toHaveBeenCalled();
     });
 
-    it('ignores a missing public cache', async () => {
+    it('marks a missing public cache as done', async () => {
       vi.mocked(Preferences.get).mockResolvedValueOnce({ value: null });
-      vi.mocked(Filesystem.rmdir).mockRejectedValueOnce(
+      vi.mocked(Filesystem.readdir).mockRejectedValueOnce(
         new Error('Directory does not exist')
       );
 
       await expect(storage.init()).resolves.toBeUndefined();
+      expect(Filesystem.rmdir).not.toHaveBeenCalled();
+      expect(Preferences.set).toHaveBeenCalledWith({
+        key: 'castmill-legacy-cache-removed',
+        value: 'true',
+      });
+    });
+
+    it('retries later when the public cache cannot be read', async () => {
+      vi.mocked(Preferences.get).mockResolvedValueOnce({ value: null });
+      vi.mocked(Filesystem.readdir).mockRejectedValueOnce(
+        new Error('Permission denied')
+      );
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      await expect(storage.init()).resolves.toBeUndefined();
+      expect(Preferences.set).not.toHaveBeenCalled();
+    });
+
+    it('retries later when the public cache cannot be removed', async () => {
+      vi.mocked(Preferences.get).mockResolvedValueOnce({ value: null });
+      vi.mocked(Filesystem.readdir).mockResolvedValueOnce({ files: [] });
+      vi.mocked(Filesystem.rmdir).mockRejectedValueOnce(
+        new Error('Permission denied')
+      );
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      await expect(storage.init()).resolves.toBeUndefined();
+      expect(Preferences.set).not.toHaveBeenCalled();
     });
   });
 

@@ -336,6 +336,20 @@ describe('Device', () => {
     expect(listener).toHaveBeenCalledWith(failure);
   });
 
+  it('keeps the text and code of plain platform rejections', () => {
+    vi.spyOn(device['logger'], 'error').mockImplementation(() => {});
+    vi.spyOn(device['errorReporter'], 'report').mockImplementation(() => {});
+    const listener = vi.fn();
+    device.on('startup-error', listener);
+    const rejection = { errorCode: 'FILE_ERROR', errorText: 'Disk full' };
+
+    device.reportStartupError(rejection);
+
+    const failure = listener.mock.calls[0][0];
+    expect(failure.message).toBe('Disk full FILE_ERROR');
+    expect(failure.cause).toBe(rejection);
+  });
+
   it('forwards the video controller factory into scheduled playlist globals', async () => {
     vi.useFakeTimers();
     const factory = vi.fn(() => ({
@@ -609,6 +623,18 @@ describe('Device', () => {
           'https://192.168.1.10:4000'
         );
         expect(window.location.reload).toHaveBeenCalledOnce();
+      });
+
+      it('removes the credentials when switching servers', async () => {
+        await device.init('https://castmill.net');
+        await device.setBaseUrl('https://castmill.dev');
+        expect(mockIntegration.removeCredentials).toHaveBeenCalledOnce();
+      });
+
+      it('keeps the credentials when the server is unchanged', async () => {
+        await device.init('https://castmill.net');
+        await device.setBaseUrl('castmill.net/');
+        expect(mockIntegration.removeCredentials).not.toHaveBeenCalled();
       });
 
       it('rejects an invalid address without saving', async () => {
@@ -1428,11 +1454,12 @@ describe('Device - Programming queue', () => {
       device['programmingPlaylists'].set(entry, '{}');
     });
     const play = vi.fn();
+    const stop = vi.fn();
     const discard = vi.fn();
     device['contentQueue'] = queue;
-    device['player'] = { play } as any;
+    device['player'] = { play, stop } as any;
     device['renderer'] = { discard } as any;
-    return { queue, play, discard };
+    return { queue, play, stop, discard };
   };
 
   beforeEach(() => {
@@ -1450,7 +1477,7 @@ describe('Device - Programming queue', () => {
   it('drops programming that finished its pass and keeps the position', () => {
     const previous = layer(20000);
     const next = layer(24000);
-    const { queue, play, discard } = setup(previous, next);
+    const { queue, play, stop, discard } = setup(previous, next);
     const wake = vi.fn();
     device['wakeProgramming'] = wake;
     queue.time = 20500;
@@ -1460,6 +1487,10 @@ describe('Device - Programming queue', () => {
     expect(queue.layers).toEqual([next]);
     expect(queue.time).toBe(500);
     expect(discard).toHaveBeenCalledWith(previous);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(stop.mock.invocationCallOrder[0]).toBeLessThan(
+      play.mock.invocationCallOrder[0]
+    );
     expect(play).toHaveBeenCalledWith({ loop: true });
     expect(wake).toHaveBeenCalledOnce();
   });

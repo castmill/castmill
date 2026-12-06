@@ -188,6 +188,30 @@ class RecoveryBlockedError extends Error {
   }
 }
 
+/**
+ * Wraps a rejection value in an Error. Platform APIs such as SCAP reject with
+ * plain `{ errorCode, errorText }` objects, so their text and code form the
+ * message and the original value is kept as `cause`.
+ */
+export function toError(error: unknown): Error {
+  if (error instanceof Error) return error;
+  let message = String(error);
+  if (error && typeof error === 'object') {
+    const { errorText, errorCode } = error as {
+      errorText?: unknown;
+      errorCode?: unknown;
+    };
+    const parts = [errorText, errorCode].filter(
+      (value) =>
+        (typeof value === 'string' && value !== '') || typeof value === 'number'
+    );
+    if (parts.length) message = parts.join(' ');
+  }
+  const failure = new Error(message);
+  (failure as Error & { cause?: unknown }).cause = error;
+  return failure;
+}
+
 export interface DeviceMessage {
   resource: 'device' | 'channel' | 'playlist' | 'widget';
   action: 'update' | 'delete';
@@ -798,6 +822,9 @@ export class Device extends EventEmitter {
     if (!retired.every((layer) => this.programmingPlaylists.has(layer))) {
       return;
     }
+    // Player.play() is ignored while playback runs, so stop first; the old
+    // timer would otherwise overwrite the rebased time.
+    player.stop();
     retired.forEach((layer) => {
       queue.remove(layer);
       this.programmingPlaylists.delete(layer);
@@ -1084,7 +1111,7 @@ export class Device extends EventEmitter {
   }
 
   reportStartupError(error: unknown): void {
-    const failure = error instanceof Error ? error : new Error(String(error));
+    const failure = toError(error);
     this.logger.error(
       `Device player failed to start: ${failure.stack || failure.message}`
     );
@@ -2130,13 +2157,19 @@ export class Device extends EventEmitter {
 
   /**
    * Saves the server (a listed one or a custom address) and reloads the
-   * player to connect to it.
+   * player to connect to it. Switching servers removes the device
+   * credentials so they are never sent to another host; the player then
+   * registers with the new server.
    * @throws when the address is not an http(s) URL.
    */
   async setBaseUrl(url: string) {
     const baseUrl = normalizeServerUrl(url);
     if (!baseUrl) {
       throw new Error(`Invalid server URL: ${url}`);
+    }
+    const currentBaseUrl = this.baseUrl || (await this.getBaseUrl());
+    if (normalizeServerUrl(currentBaseUrl) !== baseUrl) {
+      await this.integration.removeCredentials();
     }
     await this.integration.setSetting('BASE_URL', baseUrl);
     // Refresh the page to reinitialize the player with the new base url.

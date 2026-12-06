@@ -10,7 +10,9 @@ import {
   Device,
   BrowserMachine,
   CastmillOSMachine,
+  DEFAULT_SERVERS,
   getCastmillOSBridge,
+  withDefaultServer,
 } from '@castmill/device';
 import { enableDebugOverlayFromEnv } from '@castmill/player';
 
@@ -34,7 +36,10 @@ enableDebugOverlayFromEnv(import.meta.env?.VITE_DEBUG_OVERLAY);
     true,
     '/'
   );
-  const device = new Device(machine, browserCache);
+  // Served by a Castmill server: connect to it unless another is selected.
+  const device = new Device(machine, browserCache, {
+    servers: withDefaultServer(DEFAULT_SERVERS, window.location.origin),
+  });
 
   await device.init();
   await browserCache.init();

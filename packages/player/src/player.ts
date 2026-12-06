@@ -117,16 +117,14 @@ export class Player extends EventEmitter {
             // restarts at a loop boundary when layers were added or removed:
             // restarting re-seeks the layers, which would cut the transition
             // from the last item to the first.
-            const current = refreshOffsets
-              ? this.playlist.layerDurations()
-              : [];
+            // Only read the durations when they matter, not on every tick.
+            if (!refreshOffsets || (opts.loop && !wrapped)) return true;
+            const current = this.playlist.layerDurations();
             if (
-              refreshOffsets &&
-              (opts.loop
-                ? wrapped &&
-                  current.length !== layerDurations.length &&
+              opts.loop
+                ? current.length !== layerDurations.length &&
                   timingChanged(layerDurations, current)
-                : timingChanged(layerDurations, current))
+                : timingChanged(layerDurations, current)
             ) {
               restartScheduled = true;
               // Restart outside of the timer callback that is emitting.
