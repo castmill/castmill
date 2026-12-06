@@ -58,6 +58,13 @@ Cache URL resolution or CSS background assignment alone is not readiness.
 Old Crosswalk uses image load events without requiring `Image.decode`.
 Image errors or a 30-second load/decode timeout report a media-load failure and
 block the item for the playlist's existing skip mechanism; never mark it ready.
+Failed image components and carousel photos retry through the cache with
+backoff (5 s doubling to 60 s), so a blocked single-item playlist recovers once
+the asset is reachable instead of staying blank. The device pre-caches each
+playlist widget's fonts and literal template image/video URLs (for example a
+widget-asset logo) with its option media, so content fetched online can
+cold-start offline before it has been shown. Data-bound URLs are only cached
+when rendered.
 All declared fonts must finish loading and join `document.fonts` before rendering
 the template. The renderer keeps the outgoing layer until the incoming layer
 emits readiness; cancellation must not commit an unfinished handoff.

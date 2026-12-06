@@ -61,6 +61,7 @@ import { TimerManager } from './timer-manager';
 import { OrientationManager } from './orientation';
 import { ControlConnection, reconnectDelay } from './control-connection';
 import { showDeviceToast } from './device-toast';
+import { getWidgetTemplateMedias } from './template-medias';
 import {
   AutomationDebugOverlay,
   AutomationEngine,
@@ -1210,16 +1211,11 @@ export class Device extends EventEmitter {
       (acc: string[], item: JsonPlaylistItem) => {
         const widget = item.widget;
         const config = item.config;
-
-        if (widget.options_schema) {
-          const widgetMedias = this.getWidgetMedias(
-            widget.options_schema,
-            config.options
-          );
-          return [...acc, ...widgetMedias];
-        } else {
-          return acc;
-        }
+        const optionMedias = widget.options_schema
+          ? this.getWidgetMedias(widget.options_schema, config.options)
+          : [];
+        const medias = [...optionMedias, ...getWidgetTemplateMedias(widget)];
+        return [...acc, ...medias.filter((url) => acc.indexOf(url) === -1)];
       },
       []
     );
