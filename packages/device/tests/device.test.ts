@@ -2099,16 +2099,51 @@ describe('Device - loginOrRegister (non-blocking login)', () => {
       .spyOn(device as any, 'updateDeviceInfo')
       .mockResolvedValue(undefined);
 
+    const onCapabilities = vi.fn();
+    device.on('capabilities', onCapabilities);
+
     await device.loginOrRegister();
-    await vi.waitFor(() => expect(changed).toBeDefined());
+    await vi.waitFor(() => expect(updateDeviceInfoSpy).toHaveBeenCalled());
     mockIntegration.reboot = vi.fn();
     changed!();
 
     expect(updateDeviceInfoSpy).toHaveBeenCalledTimes(2);
-    expect(device.getCapabilities().reboot).toBe(true);
+    expect(onCapabilities).toHaveBeenCalledWith(
+      expect.objectContaining({ reboot: true })
+    );
 
     await device.stop();
     expect(unsubscribe).toHaveBeenCalled();
+  });
+
+  it('tells the menu about new actions before logging in', async () => {
+    mockIntegration.getCredentials.mockResolvedValue(
+      JSON.stringify({
+        device: { id: 'device1', token: 'token123', name: 'Device 1' },
+      })
+    );
+    let changed: (() => void) | undefined;
+    mockIntegration.onCapabilitiesChange = vi.fn((listener) => {
+      changed = listener;
+      return vi.fn();
+    });
+    // The server cannot be reached yet.
+    vi.spyOn(device as any, 'login').mockReturnValue(new Promise(() => {}));
+    const updateDeviceInfoSpy = vi
+      .spyOn(device as any, 'updateDeviceInfo')
+      .mockResolvedValue(undefined);
+    const onCapabilities = vi.fn();
+    device.on('capabilities', onCapabilities);
+
+    await device.loginOrRegister();
+    await device.loginOrRegister();
+    mockIntegration.reboot = vi.fn();
+    changed!();
+
+    expect(mockIntegration.onCapabilitiesChange).toHaveBeenCalledOnce();
+    expect(onCapabilities).toHaveBeenCalledOnce();
+    expect(updateDeviceInfoSpy).not.toHaveBeenCalled();
+    await device.stop();
   });
 
   it('should post device metadata after connecting', async () => {

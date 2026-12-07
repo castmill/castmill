@@ -25,7 +25,8 @@ interface ServerDialogProps {
 /**
  * Lets the user type the address of a custom Castmill server. Works with a
  * keyboard or TV remote (arrows move between the field and the buttons,
- * Enter confirms, Escape/Back cancels) and with touch. Its key presses never
+ * Enter confirms, Escape/Back cancels unless a save is pending) and with
+ * touch. Its key presses never
  * reach the device menu. Device UI is English only.
  */
 export const ServerDialog: Component<ServerDialogProps> = (props) => {
@@ -60,6 +61,11 @@ export const ServerDialog: Component<ServerDialogProps> = (props) => {
     }
   };
 
+  // A pending save cannot be undone: it changes the server and reloads.
+  const cancel = () => {
+    if (!saving()) props.onCancel();
+  };
+
   const onKeyDown = (e: KeyboardEvent) => {
     e.stopPropagation();
     const target = e.target;
@@ -83,11 +89,11 @@ export const ServerDialog: Component<ServerDialogProps> = (props) => {
       case Key.Escape:
       case Key.WebosBack:
         e.preventDefault();
-        props.onCancel();
+        cancel();
         break;
       case Key.Enter:
         e.preventDefault();
-        if (target === cancelButton) props.onCancel();
+        if (target === cancelButton) cancel();
         else void save();
         break;
       case Key.Down:
@@ -163,7 +169,8 @@ export const ServerDialog: Component<ServerDialogProps> = (props) => {
             ref={cancelButton}
             type="button"
             class={styles.button}
-            onClick={() => props.onCancel()}
+            onClick={cancel}
+            disabled={saving()}
           >
             Cancel
           </button>

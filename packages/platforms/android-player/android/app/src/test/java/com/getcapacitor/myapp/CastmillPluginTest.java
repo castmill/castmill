@@ -14,7 +14,6 @@ import android.view.Display;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.castmill.android.app.CastmillPlugin;
-import com.castmill.android.app.RecoveryTools;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PluginCall;
@@ -24,7 +23,6 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
-import org.mockito.MockedStatic;
 import org.mockito.MockitoAnnotations;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
@@ -62,32 +60,6 @@ public class CastmillPluginTest {
         // Set the mocked bridge
         doReturn(mockContext).when(mockBridge).getContext();  // Mock getContext() on the bridge
         plugin.setBridge(mockBridge);  // Set the mocked bridge in the plugin
-    }
-
-    @Test
-    public void testReboot_Success() {
-        // Mock the static method RecoveryTools.reboot() to return true
-        try (MockedStatic<RecoveryTools> mockedRecoveryTools = mockStatic(RecoveryTools.class)) {
-            mockedRecoveryTools.when(RecoveryTools::reboot).thenReturn(true);
-
-            plugin.reboot(mockCall);
-
-            verify(mockCall).resolve();
-            verify(mockCall, never()).reject(anyString());
-        }
-    }
-
-    @Test
-    public void testReboot_Failure() {
-        // Mock the static method RecoveryTools.reboot() to return false
-        try (MockedStatic<RecoveryTools> mockedRecoveryTools = mockStatic(RecoveryTools.class)) {
-            mockedRecoveryTools.when(RecoveryTools::reboot).thenReturn(false);
-
-            plugin.reboot(mockCall);
-
-            verify(mockCall).reject("Reboot failed");
-            verify(mockCall, never()).resolve();
-        }
     }
 
     @Test

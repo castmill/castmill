@@ -2,14 +2,15 @@ import type { JsonWidget } from '@castmill/player';
 
 const MEDIA_COMPONENTS = ['image', 'video'];
 const URL_OPTIONS = ['url', 'src', 'fallbackUrl', 'fallback'];
+const CAROUSEL_COMPONENT = 'image-carousel';
 
 const isRemoteUrl = (value: unknown): value is string =>
   typeof value === 'string' && /^https?:\/\//i.test(value.trim());
 
 /**
  * Returns the fixed media URLs of a widget: its fonts and the literal URLs of
- * the image and video components in its template (e.g. a logo bundled as a
- * widget asset). Bound URLs depend on data and are cached when rendered.
+ * the image, video and image carousel components in its template (e.g. a logo
+ * bundled as a widget asset). Bound URLs depend on data and are cached when rendered.
  *
  * Template components only cache their media once they are shown, so without
  * this a player that goes offline before showing new widget content cannot
@@ -36,14 +37,22 @@ export function getWidgetTemplateMedias(widget: JsonWidget): string[] {
     const opts = component.opts as Record<string, unknown> | undefined;
     if (
       typeof component.type === 'string' &&
-      MEDIA_COMPONENTS.indexOf(component.type) !== -1 &&
       opts &&
       typeof opts === 'object'
     ) {
-      URL_OPTIONS.forEach((key) => {
-        const value = opts[key];
-        if (isRemoteUrl(value)) add(value);
-      });
+      if (MEDIA_COMPONENTS.indexOf(component.type) !== -1) {
+        URL_OPTIONS.forEach((key) => {
+          const value = opts[key];
+          if (isRemoteUrl(value)) add(value);
+        });
+      } else if (
+        component.type === CAROUSEL_COMPONENT &&
+        Array.isArray(opts.images)
+      ) {
+        opts.images.forEach((image) => {
+          if (isRemoteUrl(image)) add(image);
+        });
+      }
     }
     Object.keys(component).forEach((key) => visit(component[key]));
   };

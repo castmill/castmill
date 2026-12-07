@@ -37,12 +37,19 @@ enableDebugOverlayFromEnv(import.meta.env?.VITE_DEBUG_OVERLAY);
     '/'
   );
   // Served by a Castmill server: connect to it unless another is selected.
+  // The server renders its dashboard (DASHBOARD_URL) for the registration QR
+  // code; without it only the pincode is shown.
+  const element = document.getElementById('device');
   const device = new Device(machine, browserCache, {
-    servers: withDefaultServer(DEFAULT_SERVERS, window.location.origin),
+    servers: withDefaultServer(
+      DEFAULT_SERVERS,
+      window.location.origin,
+      element.dataset.dashboardUrl
+    ),
   });
 
   await device.init();
   await browserCache.init();
 
-  mountDevice(document.getElementById('device'), device);
+  mountDevice(element, device);
 })();

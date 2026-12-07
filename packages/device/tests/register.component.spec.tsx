@@ -119,6 +119,22 @@ describe('Device.getRegistrationDashboardUrl', () => {
     ).toBeUndefined();
   });
 
+  it('does not use the build dashboard for a runtime default server', () => {
+    vi.stubEnv('VITE_DASHBOARD_URL', 'https://app.example.com');
+    const servers = [{ name: 'Default', url: 'https://hosted.example.com' }];
+    expect(
+      create(
+        'https://hosted.example.com',
+        servers
+      ).getRegistrationDashboardUrl()
+    ).toBeUndefined();
+    expect(
+      create('https://hosted.example.com', [
+        { ...servers[0], dashboardUrl: 'https://app.hosted.example.com' },
+      ]).getRegistrationDashboardUrl()
+    ).toBe('https://app.hosted.example.com');
+  });
+
   it('uses the player origin for a fixed server', async () => {
     vi.stubEnv('VITE_DASHBOARD_URL', '');
     const device = create('');

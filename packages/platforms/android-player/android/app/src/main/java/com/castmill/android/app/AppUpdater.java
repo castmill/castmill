@@ -36,6 +36,9 @@ public class AppUpdater {
     private static final String TAG = "AppUpdater";
     private static final int TIMEOUT_MS = 30_000;
     private static final int MAX_MANIFEST_BYTES = 64 * 1024;
+    // Far above the player's size; bounds a wrong or endless response so it
+    // cannot fill the storage that cached content needs.
+    static final long MAX_APK_BYTES = 100L * 1024 * 1024;
     static final String APK_NAME = "castmill-update.apk";
 
     public static final class Manifest {
@@ -87,6 +90,11 @@ public class AppUpdater {
             // pm install -r would install another app next to the player.
             if (!context.getPackageName().equals(archivePackageName(apk))) {
                 throw new UpdateException("Update is not for this app");
+            }
+            // A stale manifest may point at the installed APK: reinstalling it
+            // would only restart the player.
+            if (archiveVersionCode(apk) != manifest.versionCode) {
+                throw new UpdateException("Update version does not match the manifest");
             }
             Log.i(TAG, "Installing version " + manifest.versionCode);
             if (!install(apk)) {
@@ -150,9 +158,22 @@ public class AppUpdater {
 
     /** The package name of an APK file, or null if it cannot be read. */
     String archivePackageName(File apk) {
-        PackageInfo info =
-            context.getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(), 0);
+        PackageInfo info = archiveInfo(apk);
         return info == null ? null : info.packageName;
+    }
+
+    /** The version code of an APK file, or -1 if it cannot be read. */
+    @SuppressWarnings("deprecation")
+    long archiveVersionCode(File apk) {
+        PackageInfo info = archiveInfo(apk);
+        if (info == null) return -1;
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+            ? info.getLongVersionCode()
+            : info.versionCode;
+    }
+
+    private PackageInfo archiveInfo(File apk) {
+        return context.getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(), 0);
     }
 
     /** App-private: other apps cannot replace the APK after it is verified. */
@@ -201,13 +222,37 @@ public class AppUpdater {
 
     void download(String url, File dest) throws IOException {
         HttpURLConnection connection = open(url);
-        try (InputStream in = connection.getInputStream();
-             OutputStream out = new FileOutputStream(dest)) {
-            byte[] buffer = new byte[64 * 1024];
-            int read;
-            while ((read = in.read(buffer)) != -1) out.write(buffer, 0, read);
+        try {
+            if (contentLength(connection) > MAX_APK_BYTES) {
+                throw new IOException("Update too large");
+            }
+            try (InputStream in = connection.getInputStream();
+                 OutputStream out = new FileOutputStream(dest)) {
+                copy(in, out, MAX_APK_BYTES);
+            }
         } finally {
             connection.disconnect();
+        }
+    }
+
+    /** The declared length of a response, or -1 if unknown. */
+    static long contentLength(URLConnection connection) {
+        try {
+            return Long.parseLong(connection.getHeaderField("Content-Length").trim());
+        } catch (RuntimeException e) {
+            return -1;
+        }
+    }
+
+    /** Copies at most max bytes; longer input fails before exceeding it. */
+    static void copy(InputStream in, OutputStream out, long max) throws IOException {
+        byte[] buffer = new byte[64 * 1024];
+        long total = 0;
+        int read;
+        while ((read = in.read(buffer)) != -1) {
+            total += read;
+            if (total > max) throw new IOException("Update too large");
+            out.write(buffer, 0, read);
         }
     }
 

@@ -312,8 +312,9 @@ enable the dashboard's **Update** action on privileged devices:
 
 `url` may be relative to the manifest and must use HTTP or HTTPS. When the
 manifest's `versionCode` is higher than the installed one, the player downloads
-the APK to its private cache, verifies the SHA-256 checksum, and rejects APKs
-for another package. With `su`, root copies the verified APK to
+the APK (at most 100 MiB) to its private cache, verifies the SHA-256 checksum,
+and rejects APKs for another package or whose own `versionCode` differs from
+the manifest's. With `su`, root copies the verified APK to
 `/data/local/tmp` (readable by the system installer) and runs `pm install -r`;
 with a local adb shell, it runs `adb install -r`. The APK must be signed with
 the same key as the installed app. The player restarts automatically after the

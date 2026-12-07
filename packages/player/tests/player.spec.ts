@@ -156,6 +156,17 @@ describe('Playlist.layerDurations', () => {
     videoDuration = 8000;
     expect(playlist.layerDurations()).to.eql([5000, 8000]);
   });
+
+  it('changes the revision when layers are added or removed', () => {
+    const playlist = new Playlist('test', {} as any);
+    const layer = { duration: () => 5000 } as any;
+    const start = playlist.revision;
+    playlist.add(layer);
+    playlist.remove(layer);
+    playlist.remove(layer);
+
+    expect(playlist.revision).to.equal(start + 2);
+  });
 });
 
 describe('Player.play', () => {
@@ -338,6 +349,28 @@ describe('Player loop duration refresh', () => {
       durations = [500, 500];
       playlist.time = 900;
       clock.tick(1100);
+
+      expect(play.calledTwice).to.equal(true);
+    } finally {
+      player.stop();
+      clock.restore();
+    }
+  });
+
+  it('restarts at the loop boundary when a layer is replaced', () => {
+    const clock = useFakeTimers({ now: 1_000_000 });
+    let durations = [500, 500];
+    const { player, playlist, play } = setup(() => durations);
+    playlist.revision = 1;
+    try {
+      player.play({ loop: true });
+      clock.tick(500);
+      // One layer removed and another added before the next wrap.
+      playlist.revision = 3;
+      durations = [500, 700];
+      clock.tick(400);
+      expect(play.calledOnce).to.equal(true);
+      clock.tick(800);
 
       expect(play.calledTwice).to.equal(true);
     } finally {

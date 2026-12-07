@@ -49,6 +49,7 @@ public class AppUpdaterTest {
         doReturn(100L).when(updater).currentVersionCode();
         doReturn(RuntimeEnvironment.getApplication().getPackageName())
             .when(updater).archivePackageName(any(File.class));
+        doReturn(101L).when(updater).archiveVersionCode(any(File.class));
         doAnswer(invocation -> {
             write(invocation.getArgument(1), "apk");
             return null;
@@ -153,6 +154,43 @@ public class AppUpdaterTest {
     }
 
     @Test
+    public void refusesAnApkWhoseVersionDiffersFromTheManifest() throws Exception {
+        // A stale manifest pointing at the installed APK.
+        serveManifest(101, apkSha);
+        doReturn(100L).when(updater).archiveVersionCode(any(File.class));
+
+        AppUpdater.UpdateException error =
+            assertThrows(AppUpdater.UpdateException.class, () -> updater.update(MANIFEST_URL));
+
+        assertEquals("Update version does not match the manifest", error.getMessage());
+        verify(updater, never()).install(any(File.class));
+        assertFalse(new File(folder.getRoot(), AppUpdater.APK_NAME).exists());
+    }
+
+    @Test
+    public void limitsTheDownloadSize() throws Exception {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        AppUpdater.copy(new java.io.ByteArrayInputStream(new byte[10]), out, 10);
+        assertEquals(10, out.size());
+
+        java.io.ByteArrayOutputStream bounded = new java.io.ByteArrayOutputStream();
+        IOException error = assertThrows(IOException.class, () -> AppUpdater.copy(
+            new java.io.ByteArrayInputStream(new byte[11]), bounded, 10));
+        assertEquals("Update too large", error.getMessage());
+        assertEquals(0, bounded.size());
+    }
+
+    @Test
+    public void readsTheDeclaredLength() throws Exception {
+        java.net.URLConnection declared = org.mockito.Mockito.mock(java.net.URLConnection.class);
+        doReturn(" 2048 ").when(declared).getHeaderField("Content-Length");
+        assertEquals(2048L, AppUpdater.contentLength(declared));
+
+        java.net.URLConnection unknown = org.mockito.Mockito.mock(java.net.URLConnection.class);
+        assertEquals(-1L, AppUpdater.contentLength(unknown));
+    }
+
+    @Test
     public void reportsFailedInstallsAndDownloads() throws Exception {
         serveManifest(101, apkSha);
         doReturn(false).when(updater).install(any(File.class));
@@ -183,6 +221,7 @@ public class AppUpdaterTest {
         assertTrue(real.downloadDir().exists());
         assertTrue(real.currentVersionCode() >= 0);
         assertEquals(null, real.archivePackageName(new File(folder.getRoot(), "missing.apk")));
+        assertEquals(-1L, real.archiveVersionCode(new File(folder.getRoot(), "missing.apk")));
     }
 
     @Test

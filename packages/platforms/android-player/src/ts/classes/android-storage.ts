@@ -33,7 +33,8 @@ function join(...parts: string[]): string {
 export class AndroidStorage implements StorageIntegration {
   storagePath: string;
   // Files of the old public cache that could not be moved yet.
-  private legacyCachePending = false;
+  // Files of the old public cache that could not be moved yet.
+  private pendingLegacyFiles: { name: string; size: number }[] = [];
 
   constructor(storagePath: string) {
     this.storagePath = storagePath;
@@ -73,24 +74,24 @@ export class AndroidStorage implements StorageIntegration {
       // there is no old cache to read.
       const { publicStorage } = await Filesystem.checkPermissions();
       if (publicStorage !== 'granted') return;
-      let names: string[];
+      let legacyFiles: { name: string; size: number }[];
       try {
         const { files } = await Filesystem.readdir({
           path: this.storagePath,
           directory: LEGACY_DIR,
         });
-        names = files
+        legacyFiles = files
           .filter(({ type }) => type !== 'directory')
-          .map(({ name }) => name)
-          .filter((name) => !name.endsWith('.tmp'));
+          .filter(({ name }) => !name.endsWith('.tmp'))
+          .map(({ name, size }) => ({ name, size }));
       } catch (error) {
         if (!isMissing(error)) throw error;
         await Preferences.set({ key: LEGACY_CLEANUP_KEY, value: 'true' });
         return;
       }
-      let moved = true;
-      for (const name of names) {
-        const path = join(this.storagePath, name);
+      const pending: { name: string; size: number }[] = [];
+      for (const file of legacyFiles) {
+        const path = join(this.storagePath, file.name);
         if (await this.exists(path, DIR)) continue;
         const tempPath = this.getTempPath(path);
         try {
@@ -103,13 +104,13 @@ export class AndroidStorage implements StorageIntegration {
           await Filesystem.rename({ from: tempPath, to: path, directory: DIR });
         } catch (error) {
           // E.g. a full disk: keep the original and retry on the next start.
-          moved = false;
+          pending.push(file);
           console.error('Failed to migrate a cached file:', error);
           await this.deleteFileIfExists(tempPath).catch(() => undefined);
         }
       }
-      if (!moved) {
-        this.legacyCachePending = true;
+      if (pending.length) {
+        this.pendingLegacyFiles = pending;
         return;
       }
       await Filesystem.rmdir({
@@ -162,18 +163,21 @@ export class AndroidStorage implements StorageIntegration {
         path: this.storagePath,
         directory: DIR,
       });
+      const listed = files
+        .filter(({ name }) => !name.endsWith('.tmp')) // Exclude temporary files
+        .map(({ name, size }) => ({ name, size, directory: DIR }));
+      // Files not moved from the old public cache yet are served from there,
+      // so the content cache must keep them.
+      const names = new Set(listed.map(({ name }) => name));
+      for (const { name, size } of this.pendingLegacyFiles) {
+        if (!names.has(name))
+          listed.push({ name, size, directory: LEGACY_DIR });
+      }
       return Promise.all(
-        files
-          .filter(({ name }) => !name.endsWith('.tmp')) // Exclude temporary files
-          .map(async ({ name, size }) => {
-            const filePath = join(this.storagePath, name);
-
-            const localUrl = await this.getLocalUrl(filePath);
-            return {
-              url: localUrl,
-              size,
-            };
-          })
+        listed.map(async ({ name, size, directory }) => ({
+          url: await this.getLocalUrl(join(this.storagePath, name), directory),
+          size,
+        }))
       );
     } catch (error) {
       console.error('Failed to list files:', error);
@@ -266,7 +270,7 @@ export class AndroidStorage implements StorageIntegration {
           return await this.getLocalUrl(filePath);
         }
       }
-      if (this.legacyCachePending) {
+      if (this.pendingLegacyFiles.length) {
         for (const name of names) {
           const filePath = join(this.storagePath, name);
           if (await this.exists(filePath, LEGACY_DIR)) {

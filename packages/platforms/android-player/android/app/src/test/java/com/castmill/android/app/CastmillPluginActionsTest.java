@@ -158,6 +158,34 @@ public class CastmillPluginActionsTest {
     }
 
     @Test
+    public void restartRebootAndShutdown_runOnThePrivilegeExecutor() {
+        java.util.List<Runnable> queued = new java.util.ArrayList<>();
+        doReturn((java.util.concurrent.Executor) queued::add).when(plugin).privilegeExecutor();
+        try (MockedStatic<RecoveryTools> recovery = mockStatic(RecoveryTools.class)) {
+            plugin.restart(call);
+            plugin.reboot(call);
+            plugin.shutdown(call);
+
+            assertEquals(3, queued.size());
+            verify(plugin, never()).isPrivileged();
+            recovery.verifyNoInteractions();
+        }
+    }
+
+    @Test
+    public void reboot_resolvesOrRejects() {
+        try (MockedStatic<RecoveryTools> recovery = mockStatic(RecoveryTools.class)) {
+            recovery.when(RecoveryTools::reboot).thenReturn(true);
+            plugin.reboot(call);
+            verify(call).resolve();
+
+            recovery.when(RecoveryTools::reboot).thenReturn(false);
+            plugin.reboot(call);
+            verify(call).reject("Reboot failed");
+        }
+    }
+
+    @Test
     public void shutdown_resolvesOrRejects() {
         try (MockedStatic<RecoveryTools> recovery = mockStatic(RecoveryTools.class)) {
             recovery.when(RecoveryTools::shutdown).thenReturn(true);

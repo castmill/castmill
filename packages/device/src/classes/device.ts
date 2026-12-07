@@ -396,6 +396,8 @@ export class Device extends EventEmitter {
   private osUpdateRetry?: ReturnType<typeof setTimeout>;
   private stopOsUpdateReports?: () => void;
   private stopCapabilityUpdates?: () => void;
+  // The credentials whose device info was reported after logging in.
+  private reportedCredentials?: Credentials;
   private automationsLoad?: Promise<void>;
   private automationsLoadQueued = false;
   private wakeProgramming?: () => void;
@@ -1129,6 +1131,7 @@ export class Device extends EventEmitter {
     this.stopOsUpdateReports?.();
     this.stopCapabilityUpdates?.();
     this.stopCapabilityUpdates = undefined;
+    this.reportedCredentials = undefined;
     this.stopAutomations(true);
     if (this.orientationChannel && this.orientationListenerRef !== undefined) {
       this.orientationChannel.off(
@@ -1322,6 +1325,21 @@ export class Device extends EventEmitter {
     throw new Error('Pincode request cancelled: device is closing');
   }
 
+  /**
+   * Follows the machine's maintenance actions that become available after
+   * startup (e.g. once root is granted): the on-device menu is told with a
+   * "capabilities" event, and a logged-in device reports them to the server.
+   */
+  private watchCapabilities() {
+    if (this.stopCapabilityUpdates) return;
+    this.stopCapabilityUpdates = this.integration.onCapabilitiesChange?.(() => {
+      this.emit('capabilities', this.getCapabilities());
+      if (this.reportedCredentials) {
+        void this.updateDeviceInfo(this.reportedCredentials);
+      }
+    });
+  }
+
   private emitProgress(step: number, totalSteps: number, label: string) {
     const percent = Math.round((step / totalSteps) * 100);
     this.emit('progress', {
@@ -1333,6 +1351,8 @@ export class Device extends EventEmitter {
   }
 
   async loginOrRegister(): Promise<{ status: Status; pincode?: string }> {
+    this.watchCapabilities();
+
     // Get the hardware id of this device.
     const hardwareId = await this.integration.getMachineGUID();
 
@@ -1351,13 +1371,8 @@ export class Device extends EventEmitter {
       // content immediately, even when the device is offline.
       this.login(credentials, hardwareId)
         .then(() => {
+          this.reportedCredentials = credentials;
           void this.updateDeviceInfo(credentials);
-          this.stopCapabilityUpdates?.();
-          this.stopCapabilityUpdates = this.integration.onCapabilitiesChange?.(
-            () => {
-              void this.updateDeviceInfo(credentials);
-            }
-          );
         })
         .catch((error) => this.handleLoginError(error));
 
@@ -2191,7 +2206,13 @@ export class Device extends EventEmitter {
     const current = normalizeServerUrl(this.baseUrl);
     const server = servers.find(({ url }) => url === current);
     if (server?.dashboardUrl) return server.dashboardUrl;
-    if (this.fixedServer || current === getDefaultServer(servers).url) {
+    // VITE_DASHBOARD_URL belongs to the server this build was made for, not to
+    // a default server chosen at runtime (e.g. the origin of a hosted player).
+    if (
+      this.fixedServer ||
+      (current === getDefaultServer(servers).url &&
+        current === getDefaultServer(DEFAULT_SERVERS).url)
+    ) {
       return import.meta.env.VITE_DASHBOARD_URL || window.location.origin;
     }
     return undefined;

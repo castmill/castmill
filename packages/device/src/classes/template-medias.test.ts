@@ -49,4 +49,29 @@ describe('getWidgetTemplateMedias', () => {
       'https://cdn/clip.mp4',
     ]);
   });
+
+  it('returns the literal URLs of image carousels', () => {
+    const medias = getWidgetTemplateMedias({
+      name: 'gallery',
+      template: {
+        type: 'group',
+        components: [
+          {
+            type: 'image-carousel',
+            name: 'photos',
+            opts: {
+              images: ['https://cdn/a.jpg', '/local.jpg', 'https://cdn/b.jpg'],
+            },
+          },
+          {
+            type: 'image-carousel',
+            name: 'bound',
+            opts: { images: { key: 'data.photos' } },
+          },
+        ],
+      } as any,
+    });
+
+    expect(medias).toEqual(['https://cdn/a.jpg', 'https://cdn/b.jpg']);
+  });
 });

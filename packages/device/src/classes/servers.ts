@@ -6,7 +6,7 @@ export interface DeviceServer {
   default?: boolean;
   /**
    * The dashboard of this server, opened by the registration QR code. The
-   * default server uses `VITE_DASHBOARD_URL` (or the player's origin).
+   * build's default server uses `VITE_DASHBOARD_URL` (or the player's origin).
    */
   dashboardUrl?: string;
 }
@@ -20,11 +20,13 @@ export const CASTMILL_SERVERS: readonly DeviceServer[] = [
 /**
  * Makes `defaultBaseUrl` the default server: a listed server is marked as the
  * default, any other address is added first as a "Default" entry. An empty or
- * invalid address leaves the list unchanged.
+ * invalid address leaves the list unchanged. `dashboardUrl`, if given, becomes
+ * the default server's dashboard.
  */
 export function withDefaultServer(
   servers: readonly DeviceServer[],
-  defaultBaseUrl?: string
+  defaultBaseUrl?: string,
+  dashboardUrl?: string
 ): DeviceServer[] {
   const url = defaultBaseUrl ? normalizeServerUrl(defaultBaseUrl) : undefined;
   if (!url) {
@@ -34,13 +36,16 @@ export function withDefaultServer(
     return [...servers];
   }
   const listed = servers.some((server) => server.url === url);
+  const defaultDashboard = dashboardUrl ? { dashboardUrl } : {};
   return [
-    ...(listed ? [] : [{ name: 'Default', url, default: true }]),
-    ...servers.map(({ name, url: serverUrl, dashboardUrl }) => ({
-      name,
-      url: serverUrl,
-      ...(dashboardUrl ? { dashboardUrl } : {}),
-      ...(serverUrl === url ? { default: true } : {}),
+    ...(listed
+      ? []
+      : [{ name: 'Default', url, default: true, ...defaultDashboard }]),
+    ...servers.map((server) => ({
+      name: server.name,
+      url: server.url,
+      ...(server.dashboardUrl ? { dashboardUrl: server.dashboardUrl } : {}),
+      ...(server.url === url ? { default: true, ...defaultDashboard } : {}),
     })),
   ];
 }

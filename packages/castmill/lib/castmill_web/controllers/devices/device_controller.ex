@@ -166,7 +166,15 @@ defmodule CastmillWeb.DeviceController do
   )
 
   def home(conn, _params) do
-    render(conn, :device, layout: false)
+    # The dashboard of this server, for the player's registration QR code.
+    render(conn, :device, layout: false, dashboard_url: dashboard_url())
+  end
+
+  defp dashboard_url do
+    case System.get_env("DASHBOARD_URL") do
+      url when url in [nil, ""] -> nil
+      url -> url
+    end
   end
 
   def show(conn, _params) do

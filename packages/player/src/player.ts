@@ -6,9 +6,13 @@ import { Renderer, Viewport } from './renderer';
 
 const TIMER_RESOLUTION = 50;
 
+function playable(durations: number[]): boolean {
+  const total = durations.reduce((acc, duration) => acc + duration, 0);
+  return Number.isFinite(total) && total > 0;
+}
+
 function timingChanged(previous: number[], current: number[]): boolean {
-  const total = current.reduce((acc, duration) => acc + duration, 0);
-  if (!Number.isFinite(total) || total <= 0) return false;
+  if (!playable(current)) return false;
   if (previous.length !== current.length) return true;
   return current.some(
     (duration, index) => Math.abs(duration - previous[index]) >= 1
@@ -86,6 +90,7 @@ export class Player extends EventEmitter {
     // total is unchanged.
     const refreshOffsets = !opts.synced;
     const layerDurations = refreshOffsets ? this.playlist.layerDurations() : [];
+    const revision = this.playlist.revision;
     let restartScheduled = false;
     const timer$ = this.playlist.seek(startTime).pipe(
       first(),
@@ -114,17 +119,20 @@ export class Player extends EventEmitter {
             // fallback until their media has loaded. Finite playback
             // restarts to refresh its offsets when durations change. Looping
             // playback reads offsets and the loop length live, so it only
-            // restarts at a loop boundary when layers were added or removed:
-            // restarting re-seeks the layers, which would cut the transition
-            // from the last item to the first.
+            // restarts at a loop boundary when layers were added, removed or
+            // replaced: restarting re-seeks the layers, which would cut the
+            // transition from the last item to the first.
             // Only read the durations when they matter, not on every tick.
             if (!refreshOffsets || (opts.loop && !wrapped)) return true;
             const current = this.playlist.layerDurations();
+            const layersChanged =
+              this.playlist.revision !== revision ||
+              current.length !== layerDurations.length;
             if (
               opts.loop
-                ? current.length !== layerDurations.length &&
-                  timingChanged(layerDurations, current)
-                : timingChanged(layerDurations, current)
+                ? layersChanged && playable(current)
+                : timingChanged(layerDurations, current) ||
+                  (layersChanged && playable(current))
             ) {
               restartScheduled = true;
               // Restart outside of the timer callback that is emitting.

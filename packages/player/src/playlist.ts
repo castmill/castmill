@@ -170,6 +170,7 @@ function debugItem({ layer, duration }: LayerWithOffsets): DebugItemInfo {
 
 export class Playlist extends EventEmitter {
   public layers: Layer[] = [];
+  private _revision = 0;
 
   time: number = 0;
 
@@ -990,7 +991,16 @@ export class Playlist extends EventEmitter {
     return this.time;
   }
 
+  /**
+   * Increases when layers are added or removed, so that players notice a
+   * replaced layer even when the number of layers is unchanged.
+   */
+  public get revision(): number {
+    return this._revision;
+  }
+
   add(entry: Layer, index?: number): Playlist {
+    this._revision++;
     if (index) {
       this.layers.splice(index, 0, entry);
     } else {
@@ -1003,6 +1013,7 @@ export class Playlist extends EventEmitter {
     const index = this.layers.indexOf(entry);
     if (index > -1) {
       this.layers.splice(index, 1);
+      this._revision++;
     }
     return this;
   }

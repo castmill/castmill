@@ -1,3 +1,4 @@
+import { EventEmitter } from 'eventemitter3';
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -97,6 +98,29 @@ describe('withDefaultServer', () => {
       { name: 'Production', url: 'https://castmill.net' },
       { name: 'Development', url: 'https://castmill.dev' },
     ]);
+  });
+
+  it('sets the dashboard of the default server', () => {
+    expect(
+      withDefaultServer(
+        CASTMILL_SERVERS,
+        'https://castmill.dev',
+        'https://app.castmill.dev'
+      )[1]
+    ).toEqual({
+      name: 'Development',
+      url: 'https://castmill.dev',
+      default: true,
+      dashboardUrl: 'https://app.castmill.dev',
+    });
+    expect(
+      withDefaultServer(CASTMILL_SERVERS, 'http://host:4000', 'http://app')[0]
+    ).toEqual({
+      name: 'Default',
+      url: 'http://host:4000',
+      default: true,
+      dashboardUrl: 'http://app',
+    });
   });
 
   it('ignores an invalid address', () => {
@@ -203,6 +227,28 @@ describe('Server menu', () => {
     expect(custom.querySelector('input')?.checked).toBe(false);
   });
 
+  it('shows actions that become available after startup', async () => {
+    const { device } = createDevice('https://castmill.net');
+    const events = new EventEmitter();
+    let capabilities: Record<string, boolean> = {};
+    Object.assign(device, {
+      getCapabilities: () => capabilities,
+      on: events.on.bind(events),
+      off: events.off.bind(events),
+    });
+    render(() => <MenuComponent device={device} />);
+    fireEvent.click(window);
+    await screen.findByText(/Status/);
+    expect(screen.queryByText(/Reboot Device/)).toBeNull();
+
+    capabilities = { reboot: true };
+    events.emit('capabilities');
+
+    expect(await screen.findByText(/Reboot Device/)).toBeTruthy();
+    cleanup();
+    expect(events.listenerCount('capabilities')).toBe(0);
+  });
+
   it('is hidden when the player fixes the server', async () => {
     const { device } = createDevice('https://castmill.net', false);
     render(() => <MenuComponent device={device} />);
@@ -298,6 +344,27 @@ describe('ServerDialog', () => {
     key(input, 27);
     fireEvent.click(screen.getByText('Cancel'));
     expect(onCancel).toHaveBeenCalledTimes(2);
+  });
+
+  it('cannot be cancelled while saving', async () => {
+    let finish!: () => void;
+    const { onCancel, input } = setup(
+      vi.fn(() => new Promise<void>((resolve) => (finish = resolve)))
+    );
+    const cancel = screen.getByText('Cancel') as HTMLButtonElement;
+    fireEvent.input(input, { target: { value: 'castmill.dev' } });
+    fireEvent.click(screen.getByText('Connect'));
+
+    await vi.waitFor(() => expect(cancel.disabled).toBe(true));
+    key(input, 27);
+    key(input, 461);
+    fireEvent.click(cancel);
+    expect(onCancel).not.toHaveBeenCalled();
+
+    finish();
+    await vi.waitFor(() => expect(cancel.disabled).toBe(false));
+    key(input, 27);
+    expect(onCancel).toHaveBeenCalledOnce();
   });
 
   it('keeps clicks and keys from reaching the window', () => {

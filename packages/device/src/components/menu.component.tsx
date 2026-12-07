@@ -139,7 +139,13 @@ export const MenuComponent: Component<MenuProps> = (props) => {
     </>
   );
 
-  const capabilities = props.device.getCapabilities();
+  // Actions may become available after startup, e.g. once root is granted.
+  const [capabilities, setCapabilities] = createSignal(
+    props.device.getCapabilities()
+  );
+  const onCapabilities = () => setCapabilities(props.device.getCapabilities());
+  props.device.on('capabilities', onCapabilities);
+  onCleanup(() => props.device.off('capabilities', onCapabilities));
   const wifi = createWifiMenu(props.device);
   const status = createStatusMenu(props.device);
 
@@ -176,24 +182,25 @@ export const MenuComponent: Component<MenuProps> = (props) => {
 
   // Memoized entries that reactively update when selectedUrl changes
   const entries = createMemo((): MenuEntry[] => {
+    const actions = capabilities();
     return [
       // optional actions
-      ...(capabilities.restart
+      ...(actions.restart
         ? [createAction('Restart App', () => props.device.restart())]
         : []),
-      ...(capabilities.quit
+      ...(actions.quit
         ? [createAction('Quit App', () => props.device.quit())]
         : []),
-      ...(capabilities.reboot
+      ...(actions.reboot
         ? [createAction('Reboot Device', () => props.device.reboot())]
         : []),
-      ...(capabilities.shutdown
+      ...(actions.shutdown
         ? [createAction('Shutdown Device', () => props.device.shutdown())]
         : []),
-      ...(capabilities.update
+      ...(actions.update
         ? [createAction('Update App', () => props.device.update())]
         : []),
-      ...(capabilities.updateFirmware
+      ...(actions.updateFirmware
         ? [createAction('Update Firmware', () => props.device.updateFirmware())]
         : []),
       // Castmill OS: Wi-Fi, for example for a device playing from its cache

@@ -127,21 +127,24 @@ public class CastmillPlugin extends Plugin {
     @PluginMethod()
     public void restart(PluginCall call) {
         Log.d(TAG, "restart");
+        // The privilege check may still wait for root: wait off the thread
+        // shared by all plugin calls.
+        privilegeExecutor().execute(() -> {
+            if (isPrivileged() && RecoveryTools.restart()) {
+                call.resolve();
+                return;
+            }
 
-        if (isPrivileged() && RecoveryTools.restart()) {
-            call.resolve();
-            return;
-        }
-
-        Log.d(TAG, "restarting without privileges");
-        try {
-            // The helper process kills this one once it has started.
-            relaunch();
-            call.resolve();
-        } catch (Exception e) {
-            Log.e(TAG, "restart failed", e);
-            call.reject("Restart failed");
-        }
+            Log.d(TAG, "restarting without privileges");
+            try {
+                // The helper process kills this one once it has started.
+                relaunch();
+                call.resolve();
+            } catch (Exception e) {
+                Log.e(TAG, "restart failed", e);
+                call.reject("Restart failed");
+            }
+        });
     }
 
     /** Relaunches the app from a separate process. Overridden in tests. */
@@ -152,27 +155,30 @@ public class CastmillPlugin extends Plugin {
     @PluginMethod()
     public void reboot(PluginCall call) {
         Log.d(TAG, "reboot");
-
-        boolean result = RecoveryTools.reboot();
-
-        if(result) {
-            // not likely that we ever get here
-            call.resolve();
-        } else {
-            Log.e(TAG, "reboot failed");
-            call.reject("Reboot failed");
-        }
+        // Root commands wait for the privilege check; keep them off the
+        // thread shared by all plugin calls.
+        privilegeExecutor().execute(() -> {
+            if (RecoveryTools.reboot()) {
+                // not likely that we ever get here
+                call.resolve();
+            } else {
+                Log.e(TAG, "reboot failed");
+                call.reject("Reboot failed");
+            }
+        });
     }
+
     @PluginMethod()
     public void shutdown(PluginCall call) {
         Log.d(TAG, "shutdown");
-
-        if (RecoveryTools.shutdown()) {
-            call.resolve();
-        } else {
-            Log.e(TAG, "shutdown failed");
-            call.reject("Shutdown failed");
-        }
+        privilegeExecutor().execute(() -> {
+            if (RecoveryTools.shutdown()) {
+                call.resolve();
+            } else {
+                Log.e(TAG, "shutdown failed");
+                call.reject("Shutdown failed");
+            }
+        });
     }
 
     /**
