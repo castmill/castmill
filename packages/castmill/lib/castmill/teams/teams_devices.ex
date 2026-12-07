@@ -14,6 +14,7 @@ defmodule Castmill.Teams.TeamsDevices do
 
     belongs_to :device, Castmill.Devices.Device,
       foreign_key: :device_id,
+      type: :binary_id,
       primary_key: true
 
     timestamps()

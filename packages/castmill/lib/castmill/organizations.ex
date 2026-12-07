@@ -1863,7 +1863,6 @@ defmodule Castmill.Organizations do
 
   defp normalize_role_value(role, default) do
     case normalize_role_input(role) do
-      nil -> default
       value when is_atom(value) -> value
       value when is_binary(value) -> string_to_role_atom(value, default)
       _ -> default

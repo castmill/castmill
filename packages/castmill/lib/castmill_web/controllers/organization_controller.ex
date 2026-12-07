@@ -884,11 +884,6 @@ defmodule CastmillWeb.OrganizationController do
         conn
         |> put_status(:bad_request)
         |> json(%{error: message})
-
-      {:error, _} ->
-        conn
-        |> put_status(:bad_request)
-        |> json(%{})
     end
   end
 

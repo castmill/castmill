@@ -72,6 +72,14 @@ defmodule Castmill.Resources.Channel do
   def base_query() do
     from(channel in Castmill.Resources.Channel, as: :channel)
   end
+
+  @doc """
+  A bare query with no named binding, used where you need a pinned query
+  or want to avoid compile-time binding conflicts.
+  """
+  def bare_query do
+    from(r in __MODULE__)
+  end
 end
 
 defimpl Jason.Encoder, for: Castmill.Resources.Channel do
