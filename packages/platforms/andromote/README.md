@@ -85,15 +85,20 @@ Base URL resolution, first match wins:
 5. The build default, set with the Gradle property `andromoteDefaultBaseUrl`
    (`android/gradle.properties`, or `-PandromoteDefaultBaseUrl=…`).
 
-Release builds skip `http://` URLs from every source and accept only
-`https://`; if no HTTPS URL is left, the agent reports
+Release builds accept only `https://`. Blank or malformed values are skipped,
+but an `http://` URL from the provisioning file or the player's `BASE_URL`
+stops resolution instead of falling back to a later source (for example the
+build default), and the agent reports
 `http server url not allowed in release builds`. Debug builds also accept
 `http://`, for local development servers.
 
 Enrollment is zero-touch when the player is registered. The agent reads the
 player credentials from `CapacitorStorage.xml` (`credentials`) or from the
 legacy `com.optimalbits` `CASTMILL_preferences.xml` (`CREDENTIALS`) and sends
-them with the hardware ID and a persistent random `enrollment_secret`.
+them with the hardware ID and a persistent random `enrollment_secret`. The
+credentials are only sent when the player's server (`BASE_URL`, or `url` in
+the legacy wrapper's `assets/config.json`) has the same host and port as the
+agent's server; otherwise the agent enrolls by hardware ID without them.
 
 Otherwise the device stays `pending` or `unknown_device` until it is approved
 in the dashboard. It retries every 30 s or 60 s respectively. Network errors

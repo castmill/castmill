@@ -101,8 +101,35 @@ public class PrefsAndConfigTest {
   @Test
   public void baseUrlHttpOnlyInDebug() {
     assertEquals("http://p", Config.resolveBaseUrl("http://p", "https://player", null, null, true));
-    assertEquals("https://player", Config.resolveBaseUrl("http://p", "https://player", null, null, false));
     assertNull(Config.resolveBaseUrl("http://p", "http://player", "http://arg", "http://def", false));
+  }
+
+  @Test
+  public void explicitHttpServerInReleaseStopsInsteadOfFallingBack() {
+    assertNull(Config.resolveBaseUrl("http://p", "https://player", "https://arg", "https://def", false));
+    assertNull(Config.resolveBaseUrl(null, "http://self-hosted", "https://castmill.net", "https://def", false));
+    assertEquals("https://castmill.net", Config.resolveBaseUrl(null, " ", "https://castmill.net", null, false));
+  }
+
+  @Test
+  public void sameServerComparesHostAndPort() {
+    assertTrue(Config.sameServer("https://castmill.net", "https://CASTMILL.net/"));
+    assertTrue(Config.sameServer("http://castmill.net/legacy", "https://castmill.net"));
+    assertTrue(Config.sameServer("https://castmill.net:443", "https://castmill.net"));
+    assertTrue(Config.sameServer("http://192.168.68.57:4000/legacy", "http://192.168.68.57:4000"));
+    assertFalse(Config.sameServer("http://192.168.68.57:4000", "http://192.168.68.57:4001"));
+    assertFalse(Config.sameServer("https://self-hosted.example", "https://castmill.net"));
+    assertFalse(Config.sameServer(null, "https://castmill.net"));
+    assertFalse(Config.sameServer("junk", "https://castmill.net"));
+  }
+
+  @Test
+  public void legacyServerUrlFromWrapperConfig() {
+    assertEquals("http://192.168.68.57:4000/legacy",
+        Config.legacyServerUrl("{\"url\": \"http://192.168.68.57:4000/legacy\", \"debug\": false}"));
+    assertNull(Config.legacyServerUrl("{\"debug\": false}"));
+    assertNull(Config.legacyServerUrl("not json"));
+    assertNull(Config.legacyServerUrl(null));
   }
 
   @Test

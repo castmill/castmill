@@ -221,6 +221,7 @@ public final class Main {
     File cfg = new File(stateDir, CONFIG_FILE);
     File prov = new File(Constants.PROVISIONING_FILE);
     String provisioned = null;
+    String rejected = null;
     String text = null;
     if (prov.exists()) {
       if (Config.isTrustedProvisioningFile(FileModes.lstat(prov))) {
@@ -237,7 +238,11 @@ public final class Main {
         AgentLog.w("invalid provisioning file");
       }
       provisioned = Urls.normalizeBase(raw, allowHttp);
-      if (provisioned == null && raw != null) AgentLog.w("ignoring provisioning base_url: " + urlProblem(raw));
+      if (provisioned == null && raw != null) {
+        AgentLog.w("ignoring provisioning base_url: " + urlProblem(raw));
+        // An explicitly provisioned http server must stop enrollment, not fall back to another one.
+        if (Urls.normalizeBase(raw, true) != null) rejected = raw;
+      }
       if (provisioned != null) {
         JSONObject o = new JSONObject();
         try {
@@ -250,7 +255,9 @@ public final class Main {
         }
       }
     }
-    if (provisioned == null) {
+    if (rejected != null) {
+      provisioned = rejected;
+    } else if (provisioned == null) {
       String saved = FileModes.readText(cfg, 64 * 1024);
       if (saved != null) {
         try {
@@ -458,10 +465,13 @@ public final class Main {
     JSONObject b = new JSONObject();
     b.put("hardware_id", state.hardwareId);
     b.put("enrollment_secret", secret);
-    Credentials c = playerCredentials();
-    if (c != null) {
-      b.put("device_id", c.deviceId);
-      b.put("device_token", c.token);
+    PlayerCredentials pc = playerCredentials();
+    if (pc != null && Config.sameServer(pc.server, state.baseUrl)) {
+      b.put("device_id", pc.credentials.deviceId);
+      b.put("device_token", pc.credentials.token);
+    } else if (pc != null && !credentialsSkipLogged) {
+      credentialsSkipLogged = true;
+      AgentLog.w("player credentials are for another server; enrolling without them");
     }
     b.put("app_version", state.appVersion);
     b.put("android_version", Build.VERSION.RELEASE);
@@ -471,11 +481,57 @@ public final class Main {
     return api.enroll(state.baseUrl, b);
   }
 
-  static Credentials playerCredentials() {
-    Credentials c = Credentials.parse(playerPrefs().get("credentials"));
-    if (c != null) return c;
+  private boolean credentialsSkipLogged;
+  private static String legacyServer;
+
+  /** The player's device credentials and the server they were issued by. */
+  static final class PlayerCredentials {
+    final Credentials credentials;
+    final String server;
+
+    PlayerCredentials(Credentials credentials, String server) {
+      this.credentials = credentials;
+      this.server = server;
+    }
+  }
+
+  static PlayerCredentials playerCredentials() {
+    Map<String, String> prefs = playerPrefs();
+    Credentials c = Credentials.parse(prefs.get("credentials"));
+    if (c != null) return new PlayerCredentials(c, prefs.get("BASE_URL"));
     String legacy = FileModes.readText(new File(Constants.LEGACY_PLAYER_PREFS), 1024 * 1024);
-    return Credentials.parse(PrefsXml.parseSharedPrefs(legacy).get("CREDENTIALS"));
+    c = Credentials.parse(PrefsXml.parseSharedPrefs(legacy).get("CREDENTIALS"));
+    return c == null ? null : new PlayerCredentials(c, legacyPlayerServer());
+  }
+
+  /** The legacy wrapper's server comes from its APK's assets/config.json. */
+  private static synchronized String legacyPlayerServer() {
+    if (legacyServer != null) return legacyServer;
+    ApkWatcher.Lookup l = ApkWatcher.installedPath(Constants.LEGACY_PLAYER_PACKAGE);
+    if (l.path == null) return null;
+    java.util.zip.ZipFile zip = null;
+    try {
+      zip = new java.util.zip.ZipFile(l.path);
+      java.util.zip.ZipEntry e = zip.getEntry("assets/config.json");
+      if (e == null || e.getSize() > 64 * 1024) return null;
+      java.io.InputStream in = zip.getInputStream(e);
+      java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+      byte[] buf = new byte[4096];
+      int n;
+      while ((n = in.read(buf)) > 0 && out.size() <= 64 * 1024) out.write(buf, 0, n);
+      legacyServer = Config.legacyServerUrl(out.toString("UTF-8"));
+    } catch (Throwable t) {
+      AgentLog.w("cannot read legacy player config: " + t.getClass().getSimpleName());
+    } finally {
+      if (zip != null) {
+        try {
+          zip.close();
+        } catch (Throwable ignored) {
+          // ignore
+        }
+      }
+    }
+    return legacyServer;
   }
 
   private JSONObject pollBody() throws Exception {

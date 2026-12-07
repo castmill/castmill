@@ -114,8 +114,18 @@ The server URL is resolved in this order: provisioning file
 `/data/local/tmp/castmill-andromote.json` (`{"base_url": "https://…"}`, deleted
 once read; only trusted when it is a regular file owned by root or shell and
 writable only by its owner, never from shared storage), then the player's `BASE_URL`, then
-the build-time default. Release builds accept only `https://` URLs; debug
-builds also accept `http://`.
+`--base-url`, then the build-time default. Release builds accept only
+`https://` URLs; debug builds also accept `http://`. Blank or malformed values
+are skipped, but an explicit `http://` URL from the provisioning file or the
+player's `BASE_URL` stops resolution in release builds (`lastError`
+`http server url not allowed in release builds`) instead of falling back to
+another server.
+
+Player credentials are only sent with enrollment when the player's server
+(Capacitor `BASE_URL`, or `url` in the legacy wrapper's APK
+`assets/config.json`) has the same host and port as the agent's server; the
+scheme is ignored. Otherwise the agent enrolls by hardware ID only, so a
+device token never leaks to another server.
 
 `POST /andromote/poll` (`Authorization: Bearer <token>`) is both the heartbeat
 and the long poll for session requests.
@@ -485,6 +495,9 @@ they never appear in request logs.
    an abstract socket name, so the app only trusts the socket when its peer is
    uid 0 or 2000 (otherwise it reads `status.json`), and an agent that finds
    the name held by another uid keeps running with `status.json` only.
+   `LocalSocket.connect()` has no timeout and blocks while a squatter keeps
+   its backlog full, so the app reads the socket on a helper thread with a 4 s
+   deadline (one read in flight at most) and falls back to `status.json`.
    `AndromoteService` is exported with `android.permission.DUMP` so the
    shell-mode agent (uid 2000) can restart it; normal apps cannot start it. The service checks that file every 30 s and
    restarts a stale agent. An `AlarmManager` alarm restarts the service every

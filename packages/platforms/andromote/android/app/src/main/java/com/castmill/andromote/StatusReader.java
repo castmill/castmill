@@ -7,6 +7,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
+import java.util.concurrent.Callable;
 import org.json.JSONObject;
 
 /**
@@ -22,7 +23,63 @@ final class StatusReader {
     return readFile(statusFile);
   }
 
+  static final long SOCKET_DEADLINE_MS = 4000;
+  private static Thread inFlight;
+
+  /**
+   * Reads the socket on a helper thread with an overall deadline: {@code connect()} has no timeout
+   * (LocalSocket rejects one) and blocks while another app that took the name leaves its backlog
+   * full. At most one read runs; while a stuck one is pending the caller uses status.json.
+   */
   static JSONObject readSocket() {
+    return readWithDeadline(
+        new Callable<JSONObject>() {
+          @Override
+          public JSONObject call() {
+            return readSocketBlocking();
+          }
+        },
+        SOCKET_DEADLINE_MS);
+  }
+
+  static JSONObject readWithDeadline(final Callable<JSONObject> read, long deadlineMs) {
+    final JSONObject[] result = new JSONObject[1];
+    Thread t;
+    synchronized (StatusReader.class) {
+      if (inFlight != null && inFlight.isAlive()) return null;
+      t =
+          new Thread("andromote-status-read") {
+            @Override
+            public void run() {
+              try {
+                JSONObject o = read.call();
+                synchronized (result) {
+                  result[0] = o;
+                }
+              } catch (Throwable ignored) {
+                // falls back to status.json
+              }
+            }
+          };
+      t.setDaemon(true);
+      inFlight = t;
+    }
+    t.start();
+    try {
+      t.join(deadlineMs);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+    if (t.isAlive()) {
+      t.interrupt();
+      return null;
+    }
+    synchronized (result) {
+      return result[0];
+    }
+  }
+
+  private static JSONObject readSocketBlocking() {
     LocalSocket socket = new LocalSocket();
     try {
       socket.connect(

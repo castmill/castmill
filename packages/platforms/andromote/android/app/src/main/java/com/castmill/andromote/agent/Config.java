@@ -8,8 +8,10 @@ public final class Config {
 
   /**
    * Server URL order: provisioning file (persisted once read), the player's BASE_URL, the
-   * {@code --base-url} argument, then the build-time default. {@code http://} URLs are skipped
-   * unless {@code allowHttp} (debug builds only).
+   * {@code --base-url} argument, then the build-time default. Blank and malformed values are
+   * skipped. An {@code http://} URL (allowed only when {@code allowHttp}, i.e. debug builds) stops
+   * the search with null: that server was chosen explicitly, so the agent must not enroll with
+   * another deployment instead.
    */
   public static String resolveBaseUrl(
       String provisioned, String player, String arg, String buildDefault, boolean allowHttp) {
@@ -17,8 +19,45 @@ public final class Config {
     for (String c : candidates) {
       String n = Urls.normalizeBase(c, allowHttp);
       if (n != null) return n;
+      if (Urls.normalizeBase(c, true) != null) return null;
     }
     return null;
+  }
+
+  /**
+   * Whether two server URLs belong to the same deployment: same host and port (default ports and
+   * the scheme are ignored, as older players may use http for the same server).
+   */
+  public static boolean sameServer(String a, String b) {
+    String[] x = hostPort(a);
+    String[] y = hostPort(b);
+    return x != null && y != null && x[0].equals(y[0]) && x[1].equals(y[1]);
+  }
+
+  private static String[] hostPort(String url) {
+    String n = Urls.normalizeBase(url, true);
+    if (n == null) return null;
+    try {
+      java.net.URI u = new java.net.URI(n);
+      String host = u.getHost();
+      if (host == null || host.length() == 0) return null;
+      int port = u.getPort();
+      if (port == 80 || port == 443) port = -1;
+      return new String[] {host.toLowerCase(java.util.Locale.US), String.valueOf(port)};
+    } catch (Exception e) {
+      return null;
+    }
+  }
+
+  /** The server URL ({@code url}) from the legacy wrapper's {@code assets/config.json}. */
+  public static String legacyServerUrl(String configJson) {
+    if (configJson == null) return null;
+    try {
+      String url = new org.json.JSONObject(configJson).optString("url", "").trim();
+      return url.length() == 0 ? null : url;
+    } catch (Exception e) {
+      return null;
+    }
   }
 
   private static final int S_IFMT = 0170000;
