@@ -19,7 +19,13 @@ public class StatusReaderTest {
           @Override
           public JSONObject call() throws Exception {
             // Like connect() on a squatted socket: ignores interrupts until released.
-            while (!release.await(10, TimeUnit.SECONDS)) {}
+            while (true) {
+              try {
+                if (release.await(10, TimeUnit.SECONDS)) break;
+              } catch (InterruptedException ignored) {
+                // stays stuck like a blocked connect()
+              }
+            }
             return new JSONObject("{\"pid\":1}");
           }
         };
