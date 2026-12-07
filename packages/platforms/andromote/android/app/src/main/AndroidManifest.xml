@@ -24,9 +24,13 @@
             </intent-filter>
         </activity>
 
+        <!-- Exported for the agent's watchdog, which may run as shell (adb mode); only
+             root/shell (which hold DUMP) can start it. -->
         <service
             android:name=".AndromoteService"
-            android:exported="false" />
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            tools:ignore="ExportedService" />
 
         <receiver
             android:name=".BootReceiver"

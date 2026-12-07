@@ -9,7 +9,10 @@ import java.io.FileInputStream;
 import java.io.InputStream;
 import org.json.JSONObject;
 
-/** Reads the agent status, from its abstract socket or from status.json. */
+/**
+ * Reads the agent status, from its abstract socket (when held by root or shell) or from
+ * status.json.
+ */
 final class StatusReader {
   private StatusReader() {}
 
@@ -25,6 +28,8 @@ final class StatusReader {
       socket.connect(
           new LocalSocketAddress(Constants.AGENT_SOCKET, LocalSocketAddress.Namespace.ABSTRACT));
       socket.setSoTimeout(3000);
+      // Another app may have taken the name; its status (and pid) must not be trusted.
+      if (!Constants.isAgentUid(socket.getPeerCredentials().getUid())) return null;
       return parse(readAll(socket.getInputStream(), 64 * 1024));
     } catch (Throwable t) {
       return null;

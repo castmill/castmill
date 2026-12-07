@@ -144,6 +144,31 @@ defmodule CastmillWeb.AndromoteControllerTest do
       assert %{"session" => %{"id" => ^session_id}} = Task.await(task, 5_000)
       assert System.monotonic_time(:millisecond) - started < 3_000
     end
+
+    test "long poll rejects a token rotated while waiting", %{
+      device: device,
+      device_token: token,
+      users: users
+    } do
+      %{"token" => old_token} = enroll_active(device, token)
+      parent = self()
+
+      task =
+        Task.async(fn ->
+          Ecto.Adapters.SQL.Sandbox.allow(Castmill.Repo, parent, self())
+
+          build_conn()
+          |> put_req_header("authorization", "Bearer #{old_token}")
+          |> post("/andromote/poll", %{"wait" => 10})
+        end)
+
+      Process.sleep(200)
+      %{"token" => new_token} = enroll_active(device, token)
+      assert new_token != old_token
+      {:ok, _session} = Andromote.create_session(device.id, users.admin.id)
+
+      assert %{"status" => "unauthorized"} = task |> Task.await(5_000) |> json_response(401)
+    end
   end
 
   describe "dashboard API" do

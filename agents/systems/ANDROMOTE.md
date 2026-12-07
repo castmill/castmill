@@ -478,8 +478,14 @@ they never appear in request logs.
    `nsenter` exists and its mount namespace differs from init's, the script
    re-runs itself with `nsenter -t 1 -m` (guarded by a trial
    `nsenter -t 1 -m true`, so devices without it keep the old behaviour).
-4. The agent holds the abstract socket `@castmill_andromote` (one instance) and
-   writes `status.json` every 10 s. The service checks that file every 30 s and
+4. The agent holds an exclusive file lock on `agent.lock` in its state
+   directory (one instance), serves its status on the abstract socket
+   `@castmill_andromote` and writes `status.json` every 10 s. Any app can bind
+   an abstract socket name, so the app only trusts the socket when its peer is
+   uid 0 or 2000 (otherwise it reads `status.json`), and an agent that finds
+   the name held by another uid keeps running with `status.json` only.
+   `AndromoteService` is exported with `android.permission.DUMP` so the
+   shell-mode agent (uid 2000) can restart it; normal apps cannot start it. The service checks that file every 30 s and
    restarts a stale agent. An `AlarmManager` alarm restarts the service every
    5 min, and the agent restarts the service when its process disappears.
 5. On first start, root runs these one-time exemptions:

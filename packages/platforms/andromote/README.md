@@ -32,8 +32,8 @@ encoding, and run its release checklist on a 5.1 and an Android 11 device.
                  │ su / adb shell: sh launch.sh &
                  ▼
 ┌──── app_process … com.castmill.andromote.agent.Main (uid 0/2000) ─┐
-│ StatusServer (abstract socket "castmill_andromote" = single      │
-│   instance, status.json every 10 s)                               │
+│ StatusServer (agent.lock = single instance, status on abstract   │
+│   socket "castmill_andromote" + status.json every 10 s)           │
 │ Enroll ► long poll ► RelaySession (OkHttp WebSocket)              │
 │   ScreenStreamer: SurfaceControl virtual display ► MediaCodec AVC │
 │                   (or ImageReader ► JPEG fallback)                │

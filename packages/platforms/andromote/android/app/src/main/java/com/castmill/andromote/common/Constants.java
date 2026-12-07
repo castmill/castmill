@@ -8,6 +8,17 @@ public final class Constants {
   public static final String AGENT_MAIN = "com.castmill.andromote.agent.Main";
   public static final String AGENT_SOCKET = "castmill_andromote";
   public static final String AGENT_PROCESS_NAME = "castmill-andromote-agent";
+  /** Single-instance lock in the agent's state dir (only the agent and the app can reach it). */
+  public static final String AGENT_LOCK = "agent.lock";
+  public static final int SHELL_UID = 2000;
+
+  /**
+   * Whether a peer on the agent's abstract socket can be the agent. Any app can bind an abstract
+   * name, so only root and shell (the agent's two run modes) are trusted.
+   */
+  public static boolean isAgentUid(int uid) {
+    return uid == 0 || uid == SHELL_UID;
+  }
 
   public static final String ACTION_SESSION_STATE = "com.castmill.andromote.SESSION_STATE";
   public static final String EXTRA_ACTIVE = "active";

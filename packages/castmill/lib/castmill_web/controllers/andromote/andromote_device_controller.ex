@@ -63,10 +63,17 @@ defmodule CastmillWeb.AndromoteDeviceController do
 
         Notifier.unsubscribe(topic)
 
-        if session do
-          json(conn, %{session: Andromote.device_session_payload(session)})
-        else
-          json(conn, %{session: nil, poll_interval: 1})
+        cond do
+          # The token may have been rotated or revoked while waiting; do not hand out a
+          # relay grant for a session to a request with a stale token.
+          session && not still_authenticated?(conn, installation_id) ->
+            conn |> put_status(:unauthorized) |> json(%{status: "unauthorized"})
+
+          session ->
+            json(conn, %{session: Andromote.device_session_payload(session)})
+
+          true ->
+            json(conn, %{session: nil, poll_interval: 1})
         end
     end
   end
@@ -85,6 +92,10 @@ defmodule CastmillWeb.AndromoteDeviceController do
     do: (wait |> max(0) |> min(@max_wait_s)) * 1000
 
   defp wait_ms(_), do: 0
+
+  defp still_authenticated?(conn, installation_id) do
+    match?(%{id: ^installation_id}, authenticate(conn))
+  end
 
   defp authenticate(conn) do
     case get_req_header(conn, "authorization") do

@@ -596,7 +596,8 @@ defmodule Castmill.Devices do
     # installation is kept as unregistered so the device stays reachable.
     result =
       Repo.transaction(fn ->
-        Castmill.Andromote.detach_device(device)
+        # Callers may pass a struct with only the id; detaching needs the stored fields.
+        Castmill.Andromote.detach_device(Repo.get(Device, device.id) || device)
 
         case Repo.delete(device) do
           {:ok, deleted} -> deleted

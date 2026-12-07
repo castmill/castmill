@@ -2,16 +2,24 @@ package com.castmill.andromote.agent;
 
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
+import android.net.LocalSocketAddress;
 import android.os.Build;
 import com.castmill.andromote.BuildConfig;
 import com.castmill.andromote.common.Constants;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 
 /**
- * Holds the abstract socket {@code @castmill_andromote} (single instance lock), answers each
- * connection with the status JSON and writes status.json every 10 s.
+ * Holds the single-instance lock ({@code agent.lock} in the state dir), serves the status JSON on
+ * the abstract socket {@code @castmill_andromote} and writes status.json every 10 s.
+ *
+ * <p>Any app can bind an abstract socket name, so the name is not the lock: when another app holds
+ * it, the agent runs without the socket and the app reads status.json instead. An agent in the
+ * other run mode (root or shell, different state dir) holding the name still stops this one.
  */
 public final class StatusServer {
   private static final long WRITE_EVERY_MS = 10_000;
@@ -32,12 +40,83 @@ public final class StatusServer {
     this.uid = android.os.Process.myUid();
   }
 
-  /** Returns null when another agent already holds the socket. */
+  // Kept for the life of the process; the lock is released when the agent exits or is killed.
+  private static RandomAccessFile lockFile;
+  private static FileLock lock;
+
+  /** Returns null when another agent is already running. */
   public static StatusServer bind(AgentState state, File stateDir, int appUid) {
+    if (!lockInstance(new File(stateDir, Constants.AGENT_LOCK))) return null;
+    LocalServerSocket server = null;
     try {
-      return new StatusServer(new LocalServerSocket(Constants.AGENT_SOCKET), state, stateDir, appUid);
+      server = new LocalServerSocket(Constants.AGENT_SOCKET);
     } catch (Throwable t) {
-      return null;
+      int holder = socketHolderUid();
+      if (holder < 0 || Constants.isAgentUid(holder)) return null;
+      AgentLog.w("status socket name held by uid " + holder + "; serving status.json only");
+    }
+    return new StatusServer(server, state, stateDir, appUid);
+  }
+
+  /** Takes the exclusive lock on {@code file}; false when another process (or caller) holds it. */
+  static synchronized boolean lockInstance(File file) {
+    if (lock != null) return false;
+    RandomAccessFile raf = null;
+    try {
+      raf = new RandomAccessFile(file, "rw");
+      FileLock l = raf.getChannel().tryLock();
+      if (l == null) {
+        raf.close();
+        return false;
+      }
+      lockFile = raf;
+      lock = l;
+      return true;
+    } catch (OverlappingFileLockException e) {
+      closeQuietly(raf);
+      return false;
+    } catch (Throwable t) {
+      AgentLog.w("instance lock failed: " + t.getClass().getSimpleName());
+      closeQuietly(raf);
+      return false;
+    }
+  }
+
+  /** Releases {@link #lockInstance} (tests). */
+  static synchronized void unlockInstance() {
+    try {
+      if (lock != null) lock.release();
+    } catch (Throwable ignored) {
+      // ignore
+    }
+    closeQuietly(lockFile);
+    lock = null;
+    lockFile = null;
+  }
+
+  private static void closeQuietly(RandomAccessFile f) {
+    if (f == null) return;
+    try {
+      f.close();
+    } catch (Throwable ignored) {
+      // ignore
+    }
+  }
+
+  /** UID of the process holding the abstract socket name, or -1 when it does not answer. */
+  private static int socketHolderUid() {
+    LocalSocket s = new LocalSocket();
+    try {
+      s.connect(new LocalSocketAddress(Constants.AGENT_SOCKET, LocalSocketAddress.Namespace.ABSTRACT));
+      return s.getPeerCredentials().getUid();
+    } catch (Throwable t) {
+      return -1;
+    } finally {
+      try {
+        s.close();
+      } catch (Throwable ignored) {
+        // ignore
+      }
     }
   }
 
@@ -46,6 +125,29 @@ public final class StatusServer {
   }
 
   public void start() {
+    if (server != null) startSocket();
+
+    Thread writer =
+        new Thread("andromote-status-writer") {
+          @Override
+          public void run() {
+            prepareDir();
+            while (true) {
+              try {
+                write();
+                AgentLog.trimStdout();
+              } catch (Throwable t) {
+                AgentLog.w("status write failed", t);
+              }
+              sleepQuietly(WRITE_EVERY_MS);
+            }
+          }
+        };
+    writer.setDaemon(true);
+    writer.start();
+  }
+
+  private void startSocket() {
     Thread accept =
         new Thread("andromote-status-socket") {
           @Override
@@ -74,25 +176,6 @@ public final class StatusServer {
         };
     accept.setDaemon(true);
     accept.start();
-
-    Thread writer =
-        new Thread("andromote-status-writer") {
-          @Override
-          public void run() {
-            prepareDir();
-            while (true) {
-              try {
-                write();
-                AgentLog.trimStdout();
-              } catch (Throwable t) {
-                AgentLog.w("status write failed", t);
-              }
-              sleepQuietly(WRITE_EVERY_MS);
-            }
-          }
-        };
-    writer.setDaemon(true);
-    writer.start();
   }
 
   private void prepareDir() {

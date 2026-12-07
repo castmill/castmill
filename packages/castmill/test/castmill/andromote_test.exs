@@ -478,6 +478,20 @@ defmodule Castmill.AndromoteTest do
       refute Repo.get(Installation, pending.id)
     end
 
+    test "keeps the installation when called with an id-only struct", %{
+      device: device,
+      organization: organization,
+      installation: inst
+    } do
+      # The admin LiveViews delete with `%Device{id: id}`.
+      assert {:ok, _} = Castmill.Devices.delete_device(%Castmill.Devices.Device{id: device.id})
+
+      unregistered = Repo.get!(Installation, inst.id)
+      assert unregistered.organization_id == organization.id
+      assert unregistered.hardware_id == device.hardware_id
+      assert unregistered.device_name == device.name
+    end
+
     test "agent with lost token re-enrolls with the same secret only", %{
       device: device,
       installation: inst
