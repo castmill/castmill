@@ -435,7 +435,8 @@ old organization, where its admins can still connect to it.
 | `ANDROMOTE_BRIDGE_HOST` | node hostname | address other nodes use to reach this node's bridge |
 | `ANDROMOTE_BRIDGE_SECRET` | derived from `SECRET_KEY_BASE` | HMAC key for bridge handshakes |
 
-The bridge carries session traffic between web nodes. Run it only on a private
+The bridge carries session traffic between web nodes unencrypted (only the
+handshake is HMAC-authenticated). Run it only on a private
 network, or keep a single web node. When the bridge is off and the two peers
 land on different nodes, the relay closes the second peer with
 `{"t":"ended","reason":"error"}`.
@@ -537,8 +538,11 @@ package gets no `BOOT_COMPLETED` at all until it is started explicitly).
   Wi-Fi picker is open, so the player is not brought forward then.
   Quit signals survive reboots, so they only count once the agent has seen the
   player running in the current boot ("armed", kept in `keepalive.json` with
-  the kernel `boot_id`, so agent restarts keep it). After a reboot the player
-  is always started; it then clears the signal. An unknown quit state stops
+  the kernel `boot_id`, so agent restarts keep it). The Capacitor marker also
+  carries the `boot_id` at quit time; a marker from the current boot counts
+  immediately (`quit: yes_this_boot`), so a quit before the agent's first
+  check is honoured too. After a reboot the player is always started; it then
+  clears the signal. An unknown quit state stops
   management once armed, so the agent never overrides a quit it cannot see.
 - **Old watchdogs** (`WatchdogRetirer`): `com.optimalbits.watchdog`,
   `com.castmill.android.watchdog` and `com.castmill.android.app.watchdog` are

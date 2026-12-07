@@ -15,8 +15,6 @@ defmodule Castmill.Andromote.Relay do
   alias Castmill.Andromote
   alias Castmill.Andromote.Notifier
 
-  require Logger
-
   @video_config 0x01
   @video_frame 0x02
   @control 0x10

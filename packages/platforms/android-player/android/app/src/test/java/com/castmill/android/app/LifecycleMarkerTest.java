@@ -1,5 +1,6 @@
 package com.castmill.android.app;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -30,5 +31,14 @@ public class LifecycleMarkerTest {
         LifecycleMarker.clear(context);
         assertFalse(marker.exists());
         assertTrue(marker.getParentFile().isDirectory());
+    }
+
+    @Test
+    public void markerCarriesOnlyAValidBootId() {
+        assertEquals(
+                "{\"user_quit\":true,\"at\":5,\"boot_id\":\"fd02a640-553d-47cf-8257-b2dfa11a7a42\"}",
+                LifecycleMarker.markerJson("fd02a640-553d-47cf-8257-b2dfa11a7a42", 5));
+        assertEquals("{\"user_quit\":true,\"at\":5}", LifecycleMarker.markerJson(null, 5));
+        assertEquals("{\"user_quit\":true,\"at\":5}", LifecycleMarker.markerJson("x\",\"y", 5));
     }
 }

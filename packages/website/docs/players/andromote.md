@@ -62,13 +62,13 @@ The device shows a small "Remote session active" badge while someone is connecte
 
 ## Security and activity log
 
-- All traffic uses TLS. Session tokens are short-lived and tied to the user who started the session.
+- Traffic between the device, the server and your browser uses TLS (HTTPS and WSS). Session tokens are short-lived and tied to the user who started the session.
 - Each Andromote installation has its own revocable token. Select **Revoke access** to disconnect the device and end its session.
 - **Recent activity** in the panel lists enrollments, sessions (who, when, duration) and file transfers. Clipboard contents and file data are never stored.
 
 ## Self-hosting notes
 
-Your reverse proxy must allow WebSocket upgrades on `/andromote/relay/websocket`, and requests of at least 60 seconds on `/andromote/poll`. The device waits up to 45 seconds for a session, and the server allows up to 50. With several web servers, set `ANDROMOTE_BRIDGE_PORT` (and optionally `ANDROMOTE_BRIDGE_HOST` and `ANDROMOTE_BRIDGE_SECRET`) so servers can forward sessions to each other over your private network.
+Your reverse proxy must allow WebSocket upgrades on `/andromote/relay/websocket`, and requests of at least 60 seconds on `/andromote/poll`. The device waits up to 45 seconds for a session, and the server allows up to 50. With several web servers, set `ANDROMOTE_BRIDGE_PORT` (and optionally `ANDROMOTE_BRIDGE_HOST` and `ANDROMOTE_BRIDGE_SECRET`) so servers can forward sessions to each other. The bridge authenticates servers with an HMAC handshake but does **not** encrypt session data (screen, input, clipboard and files). Run it only on a private network you trust, or protect that link yourself, for example with a VPN or WireGuard tunnel between the servers.
 
 ## Troubleshooting
 

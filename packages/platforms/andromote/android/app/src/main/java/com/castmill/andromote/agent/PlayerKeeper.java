@@ -83,7 +83,7 @@ final class PlayerKeeper {
         String top = ForegroundApp.topPackage();
         o.foreground = top == null ? null : Boolean.valueOf(top.equals(target.pkg));
       }
-      o.quit = QuitSignals.read(target);
+      o.quit = QuitSignals.read(target, bootId);
     }
     KeepAlivePolicy.Decision d = policy.decide(o);
     if (policy.armed != savedArmed) saveArmed();

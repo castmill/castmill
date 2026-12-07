@@ -6,7 +6,8 @@ package com.castmill.andromote.agent;
  * <p>Times are {@code SystemClock.elapsedRealtime()} values, so they are the uptime of the current
  * boot and unaffected by wall clock changes. Quit signals (user quit, legacy Wi-Fi picker) only
  * count once the player has been seen running in this boot ("armed"): they survive reboots, and
- * the player must start again after one.
+ * the player must start again after one. A quit known to be from this boot (Capacitor marker with
+ * the current kernel boot id) counts immediately.
  */
 final class KeepAlivePolicy {
   static final long BOOT_GRACE_MS = 90_000;
@@ -26,6 +27,8 @@ final class KeepAlivePolicy {
     NO,
     /** The user quit the player (or, legacy, opened its Wi-Fi picker). */
     YES,
+    /** The user quit the player in the current boot. */
+    YES_THIS_BOOT,
     /** The quit signal cannot be read. */
     UNKNOWN
   }
@@ -88,7 +91,7 @@ final class KeepAlivePolicy {
       backgroundSince = -1;
     }
 
-    if (armed && o.quit == Quit.YES) return new Decision(Action.NONE, "user_quit");
+    if (o.quit == Quit.YES_THIS_BOOT || (armed && o.quit == Quit.YES)) return new Decision(Action.NONE, "user_quit");
     if (armed && o.quit == Quit.UNKNOWN) return new Decision(Action.NONE, "quit_state_unknown");
     if (o.now < BOOT_GRACE_MS) return new Decision(Action.NONE, "boot_grace");
     if (o.now - lastSessionAt < SESSION_GRACE_MS) return new Decision(Action.NONE, "session");

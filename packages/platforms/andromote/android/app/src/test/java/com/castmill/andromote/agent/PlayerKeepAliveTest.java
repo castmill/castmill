@@ -49,12 +49,20 @@ public class PlayerKeepAliveTest {
   @Test
   public void capacitorQuitMarker() throws Exception {
     String[] roots = {tmp.getRoot().getPath() + "/missing", tmp.getRoot().getPath()};
-    assertEquals(KeepAlivePolicy.Quit.UNKNOWN, QuitSignals.capacitor(roots));
+    assertEquals(KeepAlivePolicy.Quit.UNKNOWN, QuitSignals.capacitor(roots, "b1"));
     File files = new File(tmp.getRoot(), "Android/data/com.castmill.android.app/files");
     assertTrue(files.mkdirs());
-    assertEquals(KeepAlivePolicy.Quit.NO, QuitSignals.capacitor(roots));
-    write(new File(files, "castmill-user-quit.json"), "{\"user_quit\":true}");
-    assertEquals(KeepAlivePolicy.Quit.YES, QuitSignals.capacitor(roots));
+    assertEquals(KeepAlivePolicy.Quit.NO, QuitSignals.capacitor(roots, "b1"));
+    File marker = new File(files, "castmill-user-quit.json");
+    write(marker, "{\"user_quit\":true}");
+    assertEquals(KeepAlivePolicy.Quit.YES, QuitSignals.capacitor(roots, "b1"));
+    write(marker, "{\"user_quit\":true,\"boot_id\":\"b0\"}");
+    assertEquals(KeepAlivePolicy.Quit.YES, QuitSignals.capacitor(roots, "b1"));
+    write(marker, "{\"user_quit\":true,\"boot_id\":\"b1\"}");
+    assertEquals(KeepAlivePolicy.Quit.YES_THIS_BOOT, QuitSignals.capacitor(roots, "b1"));
+    assertEquals(KeepAlivePolicy.Quit.YES, QuitSignals.capacitor(roots, null));
+    write(marker, "not json");
+    assertEquals(KeepAlivePolicy.Quit.YES, QuitSignals.capacitor(roots, "b1"));
   }
 
   @Test

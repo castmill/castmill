@@ -107,6 +107,15 @@ public class KeepAlivePolicyTest {
   }
 
   @Test
+  public void quitFromThisBootIsHonouredBeforeThePlayerWasSeen() {
+    KeepAlivePolicy.Decision d =
+        tick(T0, PlayerTarget.CAPACITOR, false, null, KeepAlivePolicy.Quit.YES_THIS_BOOT);
+    assertDecision(KeepAlivePolicy.Action.NONE, "user_quit", d);
+    assertDecision(KeepAlivePolicy.Action.LAUNCH, "launching",
+        tick(T0 + 30_000, PlayerTarget.CAPACITOR, false, null, KeepAlivePolicy.Quit.NO));
+  }
+
+  @Test
   public void unreadableQuitSignalStopsManagementOnceArmed() {
     KeepAlivePolicy.Decision d =
         tick(T0, PlayerTarget.CAPACITOR, false, null, KeepAlivePolicy.Quit.UNKNOWN);
