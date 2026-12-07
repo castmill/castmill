@@ -35,6 +35,8 @@ agents/
 | Automations (event-driven actions)   | `agents/systems/AUTOMATIONS.md`         |
 | White-label email branding           | `agents/systems/EMAIL-BRANDING.md`      |
 | Castmill OS platform (Linux OS)      | `agents/systems/CASTMILL-OS.md`         |
+| Andromote (Android remote control)   | `agents/systems/ANDROMOTE.md`           |
+| Andromote Android 4.4/5.1/11 support | `agents/packages/andromote/ANDROID-COMPATIBILITY.md` |
 | Post-quantum cryptography            | `agents/systems/POST-QUANTUM.md`        |
 
 ## 🏗️ Project Structure
@@ -152,6 +154,16 @@ widgets or shared player-rendering code.
 See `packages/platforms/webos-player/README.md` and
 `agents/packages/player/LEGACY-PLAYER-COMPATIBILITY.md` for storage, startup,
 decoder-blocking behavior, and test details.
+
+### Andromote Android Compatibility
+
+- One Andromote APK must keep working on Android 4.4.4 (API 19), 5.1.1
+  (API 22) and 11 (API 30): keep minSdk 19 / targetSdk 30, OkHttp 3.12.x,
+  no API 24+ Java library calls, SDK-gated new APIs (lint `NewApi` stays an
+  error), reflected hidden APIs for every signature, toolbox-only device
+  shell scripts, and the Intel encoder and Android 11 mount-namespace
+  workarounds. Validate on a 5.1 and an Android 11 device. See
+  `agents/packages/andromote/ANDROID-COMPATIBILITY.md`.
 
 ### Device Orientation
 

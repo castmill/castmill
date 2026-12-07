@@ -67,6 +67,8 @@ agents/
 - **[WIDGET-SCOPES.md](./systems/WIDGET-SCOPES.md)** - Widget availability per system, network and organization
 - **[LAYOUT-WIDGETS.md](./systems/LAYOUT-WIDGETS.md)** - Layout widgets with circular reference prevention
 - **[AUTOMATIONS.md](./systems/AUTOMATIONS.md)** - Automations: pluggable event sources and actions (clock → interrupt)
+- **[ANDROMOTE.md](./systems/ANDROMOTE.md)** - Unattended remote control, file transfer and clipboard for rooted Android players
+  - **[Android compatibility](./packages/andromote/ANDROID-COMPATIBILITY.md)** - Keeping one APK working on Android 4.4, 5.1 and 11
 - **[EMAIL-BRANDING.md](./systems/EMAIL-BRANDING.md)** - White-label emails: sending network emails as the network, not Castmill
 - **[DEVICE-ERROR-REPORTING.md](./systems/DEVICE-ERROR-REPORTING.md)** - Bounded offline-capable player error diagnostics
 - **[SPOTIFY-WIDGET-POC.md](./systems/SPOTIFY-WIDGET-POC.md)** - Spotify "Now Playing" widget proof of concept
@@ -75,6 +77,7 @@ agents/
 - *Coming soon: Authentication, media pipeline, real-time synchronization*
 
 #### Infrastructure (`infrastructure/`)
+- **[ANDROID-SIGNING.md](./infrastructure/ANDROID-SIGNING.md)** - Signing the Capacitor Android player and Andromote with one release key
 - *Coming soon: Deployment, monitoring, Docker architecture*
 
 ## 🎯 Documentation Standards

@@ -41,6 +41,8 @@ export interface DeviceCapabilities extends HardwareCapabilities {
   update: boolean;
   updateFirmware: boolean;
   orientation?: boolean;
+  /** Remote management (screen, input, files) is available, e.g. Andromote. */
+  remote_management?: boolean;
   /** Automation event sources this player can evaluate, e.g. `clock`. */
   automation_sources?: string[];
   /** Automation actions this player can run, e.g. `interrupt`. */
@@ -183,6 +185,12 @@ export interface DeviceTelemetryData extends TelemetryData {
 export type SettingKey = 'BASE_URL' | 'TIMERS' | 'TIMER_OFF' | 'ORIENTATION';
 
 export interface Machine {
+  /**
+   * Whether the platform supports remote management of the whole device
+   * (Andromote on Android). Omitted means unsupported.
+   */
+  supportsRemoteManagement?(): boolean;
+
   /**
    * Apply native content rotation, or explicitly select the device CSS path
    * when native rotation is unsupported. Unexpected native failures reject.

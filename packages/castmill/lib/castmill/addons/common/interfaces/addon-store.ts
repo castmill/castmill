@@ -28,7 +28,13 @@ export type ResourceType =
   | 'devices'
   | 'teams'
   | 'widgets';
-export type Action = 'list' | 'show' | 'create' | 'update' | 'delete';
+export type Action =
+  | 'list'
+  | 'show'
+  | 'create'
+  | 'update'
+  | 'delete'
+  | 'remote_access';
 
 // Keyboard shortcut types
 export type ShortcutCategory = 'global' | 'navigation' | 'actions';

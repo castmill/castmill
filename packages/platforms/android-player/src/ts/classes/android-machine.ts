@@ -14,6 +14,10 @@ import { Castmill } from '../../plugins/castmill';
 import { delay } from '../utils';
 
 export class AndroidMachine implements Machine {
+  supportsRemoteManagement(): boolean {
+    return true;
+  }
+
   async setSetting(key: SettingKey, value: string): Promise<void> {
     await Preferences.set({
       key,

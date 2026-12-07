@@ -142,6 +142,7 @@ public class CastmillPlugin extends Plugin {
         Toast.makeText(getContext(), "About to quit", Toast.LENGTH_SHORT).show();
 
         stopWatchdogApp();
+        LifecycleMarker.markUserQuit(getContext());
         //System.exit(0);
 
         getActivity().finishAffinity();

@@ -39,6 +39,7 @@ defmodule CastmillWeb.DeviceController do
     update
     updateFirmware
     orientation
+    remote_management
     gpu
     css_hardware
   )

@@ -53,7 +53,7 @@ defmodule Castmill.Authorization.Permissions do
           | :feeds
           | :automations
           | :organizations
-  @type action :: :list | :show | :create | :update | :delete | :publish
+  @type action :: :list | :show | :create | :update | :delete | :publish | :remote_access
 
   # Permission Matrix
   # Format: %{role => %{resource_type => [allowed_actions]}}
@@ -63,7 +63,7 @@ defmodule Castmill.Authorization.Permissions do
       playlists: [:list, :show, :create, :update, :delete, :publish],
       medias: [:list, :show, :create, :update, :delete],
       channels: [:list, :show, :create, :update, :delete, :publish],
-      devices: [:list, :show, :create, :update, :delete],
+      devices: [:list, :show, :create, :update, :delete, :remote_access],
       teams: [:list, :show, :create, :update, :delete],
       widgets: [:list, :show, :create, :update, :delete],
       layouts: [:list, :show, :create, :update, :delete],
@@ -79,7 +79,7 @@ defmodule Castmill.Authorization.Permissions do
       playlists: [:list, :show, :create, :update, :delete, :publish],
       medias: [:list, :show, :create, :update, :delete],
       channels: [:list, :show, :create, :update, :delete, :publish],
-      devices: [:list, :show, :create, :update, :delete],
+      devices: [:list, :show, :create, :update, :delete, :remote_access],
       # Managers can manage teams
       teams: [:list, :show, :create, :update, :delete],
       widgets: [:list, :show, :create, :update, :delete],
@@ -158,7 +158,7 @@ defmodule Castmill.Authorization.Permissions do
       # Full channel access
       channels: [:list, :show, :create, :update, :delete, :publish],
       # Full device access
-      devices: [:list, :show, :create, :update, :delete],
+      devices: [:list, :show, :create, :update, :delete, :remote_access],
       teams: [:list, :show],
       widgets: [:list, :show],
       # Read-only layouts

@@ -15,6 +15,8 @@ import {
 } from 'solid-icons/bs';
 import { Device } from '../interfaces/device.interface';
 import { DevicesService } from '../services/devices.service';
+import { AndromoteShortcut } from './andromote-shortcut';
+import type { AndromoteController } from './andromote-controller';
 
 import './maintainance.scss';
 import { DeviceCommand } from '../types/device-command.type';
@@ -32,6 +34,10 @@ export const Maintainance: Component<{
   device: Device;
   onDeviceUpdated?: (device: Partial<Device>) => void;
   t?: (key: string, params?: Record<string, any>) => string;
+  /** Andromote status shared with the Remote tab; shows a shortcut row. */
+  andromote?: AndromoteController;
+  /** Opens the Remote tab. */
+  onManageRemote?: () => void;
 }> = (props) => {
   const t = props.t || ((key: string) => key);
   const toast = useToast();
@@ -273,6 +279,19 @@ export const Maintainance: Component<{
       >
         <ActionList actions={systemActions()} />
       </SectionCard>
+
+      <Show when={props.andromote}>
+        {(controller) => (
+          <AndromoteShortcut
+            controller={controller()}
+            supported={
+              props.device.info?.capabilities?.remote_management === true
+            }
+            onManage={props.onManageRemote}
+            t={props.t}
+          />
+        )}
+      </Show>
 
       <SectionCard
         class="maintenance-autorecovery"

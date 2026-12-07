@@ -35,6 +35,14 @@ defmodule Castmill.Authorization.PermissionsTest do
       assert Permissions.can?(:member, :medias, :delete)
     end
 
+    test "only admins, managers and device managers have Andromote remote access" do
+      for role <- [:admin, :manager, :device_manager],
+          do: assert(Permissions.can?(role, :devices, :remote_access))
+
+      for role <- [:member, :editor, :publisher, :guest],
+          do: refute(Permissions.can?(role, :devices, :remote_access))
+    end
+
     test "member has limited access to channels and devices" do
       assert Permissions.can?(:member, :channels, :list)
       assert Permissions.can?(:member, :channels, :show)

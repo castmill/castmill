@@ -22,6 +22,12 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        LifecycleMarker.clear(this);
+    }
+
+    @Override
     public void onStart() {
         super.onStart();
 

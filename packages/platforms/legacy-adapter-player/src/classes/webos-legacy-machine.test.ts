@@ -85,6 +85,7 @@ describe('WebosLegacyMachine', () => {
       update: true,
       updateFirmware: false,
       orientation: true,
+      remote_management: false,
       automation_sources: ['clock'],
       automation_actions: ['interrupt'],
     });
