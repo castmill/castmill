@@ -1659,16 +1659,6 @@ defmodule Castmill.Resources do
     })
   end
 
-  def list_resources(resource, %{organization_id: organization_id, filters: filters}) do
-    list_resources(resource, %{
-      organization_id: organization_id,
-      page: 1,
-      page_size: nil,
-      search: nil,
-      filters: filters
-    })
-  end
-
   def count_resources(
         resource,
         %{
@@ -1728,10 +1718,6 @@ defmodule Castmill.Resources do
 
   def count_resources(resource, %{organization_id: organization_id}) do
     count_resources(resource, %{organization_id: organization_id, search: nil, filters: nil})
-  end
-
-  def count_resources(resource, %{organization_id: organization_id, filters: filters}) do
-    count_resources(resource, %{organization_id: organization_id, search: nil, filters: filters})
   end
 
   # Helper function to get the team join module and foreign key for a resource type
@@ -2163,16 +2149,6 @@ defmodule Castmill.Resources do
       page_size: nil,
       search: nil,
       filters: nil
-    })
-  end
-
-  def list_layouts(%{organization_id: organization_id, filters: filters}) do
-    list_layouts(%{
-      organization_id: organization_id,
-      page: 1,
-      page_size: nil,
-      search: nil,
-      filters: filters
     })
   end
 

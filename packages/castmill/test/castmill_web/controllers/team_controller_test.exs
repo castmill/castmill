@@ -64,8 +64,6 @@ defmodule CastmillWeb.TeamControllerTest do
     access_token = create_access_token(username, email)
 
     build_conn()
-    # needed so route helpers work
-    |> Map.put(:endpoint, CastmillWeb.Endpoint)
     |> put_req_header("accept", "application/json")
     |> put_req_header("authorization", "Bearer #{access_token.secret}")
   end
@@ -656,7 +654,6 @@ defmodule CastmillWeb.TeamControllerTest do
 
       member_conn =
         build_conn()
-        |> Map.put(:endpoint, CastmillWeb.Endpoint)
         |> put_req_header("accept", "application/json")
         |> put_req_header("authorization", "Bearer #{member_token.secret}")
 
@@ -698,7 +695,6 @@ defmodule CastmillWeb.TeamControllerTest do
 
       acting_conn =
         build_conn()
-        |> Map.put(:endpoint, CastmillWeb.Endpoint)
         |> put_req_header("accept", "application/json")
         |> put_req_header("authorization", "Bearer #{acting_token.secret}")
 

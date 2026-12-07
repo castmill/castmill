@@ -13,8 +13,6 @@ defmodule Castmill.Workers.EmailWorker do
   same process, so `Swoosh.Adapters.Test` mailbox assertions still work.
   """
 
-  require Logger
-
   alias Castmill.EmailDelivery
 
   @doc """

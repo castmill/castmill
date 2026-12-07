@@ -48,13 +48,20 @@ The brand carries what the layout shows:
 | --- | --- | --- |
 | `logo_url`, `logo_dark_url` | `logo_light` and `logo` (light and dark backgrounds), as in the dashboard | `/images/email/castmill-logo-{light,dark}.png` on the backend |
 | `logo_backdrop` | `:dark` when only `logo` is set, `:light` when only `logo_light` is: the logo is shown on a backdrop of that colour in both modes | `nil` |
-| `dashboard_url` | `https://` + the network domain | `nil` |
+| `dashboard_url` | `https://` + the network's public domain (its first custom domain, else `network.domain`) | `nil` |
 | `accent` | `nil`: a neutral dark button that suits any logo | Castmill blue |
 
 Only http(s) logo URLs are used. Castmill's logo URLs are built from the
 endpoint's configured host (`CASTMILL_HOST`), so they work in background jobs.
 `EmailBrand.dashboard_url/1` adds `https://` to a domain without a scheme; use
 it for links built from a network domain.
+
+Links in emails (notifications, invitations, onboarding) use the brand's
+`dashboard_url`, so they point to the domain the network's users know.
+`Castmill.Networks.public_domain/1` picks it from the
+`:additional_domains_for_network` hook (custom domains, oldest first). Passkey
+setup links keep `Networks.dashboard_url/1`, the primary domain that passkeys
+belong to (see `Castmill.Networks.PasskeyDomains`).
 
 ## Rules for new emails
 

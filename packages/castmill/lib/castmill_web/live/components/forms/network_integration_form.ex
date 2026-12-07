@@ -300,8 +300,6 @@ defmodule CastmillWeb.Live.Admin.NetworkIntegrationForm do
     end)
   end
 
-  defp parse_credential_schema(nil), do: default_oauth_fields()
-
   defp parse_credential_schema(schema) when is_map(schema) do
     fields = Map.get(schema, "fields", %{})
 

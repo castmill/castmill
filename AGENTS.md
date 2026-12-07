@@ -37,6 +37,7 @@ agents/
 | Castmill OS platform (Linux OS)      | `agents/systems/CASTMILL-OS.md`         |
 | Andromote (Android remote control)   | `agents/systems/ANDROMOTE.md`           |
 | Andromote Android 4.4/5.1/11 support | `agents/packages/andromote/ANDROID-COMPATIBILITY.md` |
+| Post-quantum cryptography            | `agents/systems/POST-QUANTUM.md`        |
 
 ## 🏗️ Project Structure
 
