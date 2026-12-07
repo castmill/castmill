@@ -13,7 +13,9 @@ displays running webOS Signage. It combines:
 
 This package targets **webOS Signage**, not the consumer LG webOS TV platform.
 The application ID is `com.lg.app.signage`, the launcher title is
-**Castmill Player**, and the current application version is `2.0.0`.
+**Castmill Player**, and the current release is `2.0.0-alpha`. webOS only
+accepts numeric `major.minor.patch` app versions, so the IPK's `appinfo.json`
+version is `2.0.0`.
 
 ## Project layout
 
@@ -421,9 +423,9 @@ native behavior must be tested on a Signage display or compatible emulator.
 The Vite build targets Chrome 38 and emits legacy polyfills because older webOS
 Signage generations use old Chromium versions. Do not remove this compatibility
 configuration without testing every supported display generation.
-Source maps are emitted as separate `.map` files. Do not make them inline: an
-inline map made the app chunk about 12 MB, which old displays need many
-seconds to parse at startup. `yarn build` is unminified so device error stacks
+Debug builds emit source maps as separate `.map` files; release builds have
+none. Do not make them inline: an inline map made the app chunk about 12 MB,
+which old displays need many seconds to parse at startup. `yarn build` is unminified so device error stacks
 remain readable; use the release build below for production.
 
 ## Build the web application
@@ -487,7 +489,9 @@ This runs `yarn build:release` (`vite build --mode release`) and then
 - is minified with terser and emits only ES5 syntax, for Chrome 38;
 - leaves out the `development` export condition, so Solid's development runtime
   is not bundled;
-- writes external `.map` files next to the chunks for `ares-inspect`.
+- has no source maps, which keeps the IPK under 1 MB of compressed app code
+  (the maps were about 2.3 MB of it). Debug a display with a `yarn build`
+  IPK when you need readable stacks.
 
 The app chunk is about 1.3 MB instead of 2.6 MB, so old displays start faster.
 `yarn build` stays an unminified debug build for development. `ares-package`

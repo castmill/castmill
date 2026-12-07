@@ -150,7 +150,9 @@ package's `package.json`: `versionCode = major * 10000 + minor * 100 + patch`
 (for example `1.2.3` becomes `10203`). Bump the package version before
 publishing a release; Android and the in-app updater require each update to
 have a higher `versionCode`. Set `CM_ANDROID_VERSION_CODE` to override the
-code for a single build.
+code for a single build. A prerelease suffix only changes `versionName`:
+`2.0.0-alpha` and `2.0.0` both get `20000`, so the final release needs a higher
+code (for example through `CM_ANDROID_VERSION_CODE`) to update an alpha.
 
 ## Web development
 

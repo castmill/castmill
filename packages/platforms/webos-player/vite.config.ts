@@ -184,7 +184,8 @@ export default defineConfig(({ mode }) => {
       // External maps: inline ones made the app chunk ~12 MB, which old
       // displays must read and parse before the first frame. DevTools
       // (ares-inspect) still loads the .map files shipped next to the chunks.
-      sourcemap: true,
+      // Release IPKs leave them out: they were most of the package size.
+      sourcemap: !release,
       rollupOptions: {
         input: {
           main: 'index.html',
