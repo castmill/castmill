@@ -11,10 +11,7 @@ defmodule Castmill.Networks.PasskeyDomains do
   lists the network's other origins (`related_origins/1`). Adding a custom
   domain later therefore keeps existing passkeys working.
 
-  Additional domains come from the `:additional_domains_for_network` hook, a
-  `{module, function}` called with the network id that returns hostnames:
-
-      config :castmill, :additional_domains_for_network, {MyApp.Domains, :for_network}
+  Additional domains come from `Castmill.Networks.additional_domains/1`.
   """
 
   import Ecto.Query, only: [from: 2]
@@ -82,7 +79,7 @@ defmodule Castmill.Networks.PasskeyDomains do
       network ->
         origins =
           network.id
-          |> additional_domains()
+          |> Networks.additional_domains()
           |> Enum.map(&related_origin/1)
           |> Enum.reject(&(&1 in [nil, "", related_origin(network.domain)]))
           |> Enum.uniq()
@@ -132,26 +129,6 @@ defmodule Castmill.Networks.PasskeyDomains do
       )
       |> Repo.one()
     end
-  end
-
-  defp additional_domains(network_id) do
-    case Application.get_env(:castmill, :additional_domains_for_network) do
-      {mod, fun} -> safe_domains(fn -> apply(mod, fun, [network_id]) end)
-      {mod, fun, args} -> safe_domains(fn -> apply(mod, fun, [network_id | args]) end)
-      _ -> []
-    end
-  end
-
-  defp safe_domains(fun) do
-    case fun.() do
-      domains when is_list(domains) -> Enum.filter(domains, &is_binary/1)
-      _ -> []
-    end
-  rescue
-    e ->
-      require Logger
-      Logger.warning("[PasskeyDomains] additional_domains_for_network failed: #{inspect(e)}")
-      []
   end
 
   # "https://app.example.com:4000/" -> "app.example.com"

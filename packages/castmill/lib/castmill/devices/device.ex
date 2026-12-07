@@ -188,6 +188,14 @@ defmodule Castmill.Devices.Device do
     from(device in Castmill.Devices.Device, as: :device)
   end
 
+  @doc """
+  A bare query with no named binding, used where you need a pinned query
+  or want to avoid compile-time binding conflicts.
+  """
+  def bare_query do
+    from(r in __MODULE__)
+  end
+
   defp add_hash(password, opts) do
     hash_key = opts[:hash_key] || :password_hash
     %{hash_key => Argon2.hash_pwd_salt(password, opts)}

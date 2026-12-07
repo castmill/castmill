@@ -66,7 +66,7 @@ defmodule Castmill.EmailBrand do
       logo_url: logo_url,
       logo_dark_url: logo_dark_url,
       logo_backdrop: logo_backdrop,
-      dashboard_url: dashboard_url(network.domain),
+      dashboard_url: dashboard_url(Castmill.Networks.public_domain(network)),
       accent: nil
     }
   end

@@ -197,7 +197,7 @@ defmodule CastmillWeb.UploadController do
   end
 
   defp upload_to_s3(path, filename, bucket_name) do
-    case File.stream!(path, [], @chunk_size)
+    case File.stream!(path, @chunk_size)
          |> S3.upload(bucket_name, filename)
          |> ExAws.request() do
       {:ok, _response} ->
