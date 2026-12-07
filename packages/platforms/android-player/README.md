@@ -248,10 +248,12 @@ the selected server, and other player settings are stored with Capacitor
 Preferences. Downloaded media is cached in the app's private storage
 (`Directory.Data`), so no storage permission is needed and the cache is removed
 with the app. On startup, files that older versions cached in the shared
-`Documents` folder are copied into private storage and the old folder is then
-deleted; if that fails (for example without storage access) it is retried on
-the next start. App updates are rejected when the downloaded APK belongs to
-another package.
+`Documents` folder are moved into private storage. The player never asks for
+storage access for this: without it, the migration waits for a later start.
+Each file is copied to a temporary name and then renamed, and the old folder is
+removed only after every file has moved. Until then, cached content that has not
+moved yet (including files with the older naming scheme) is still played from
+`Documents`, so an interrupted migration does not lose content offline.
 
 If the player fails to start (for example because the server cannot be
 reached), it reports the error and reloads after 30 seconds. Unexpected exits
@@ -281,7 +283,9 @@ process.
 On start, the player checks whether it can run privileged commands through
 `su` (rooted devices) or a local adb shell. Reboot, shutdown (`reboot -p`), and
 app updates are only offered to the dashboard when that check succeeds, so
-unprivileged devices do not show actions that cannot work.
+unprivileged devices do not show actions that cannot work. If `su` is still
+waiting for the user to grant root, the player keeps waiting in the background
+and reports the extra capabilities to the server once root is granted.
 
 Restart works on every device. Privileged devices restart the app process with
 a root command; other devices, or a failed root restart, relaunch the player
@@ -308,9 +312,17 @@ enable the dashboard's **Update** action on privileged devices:
 
 `url` may be relative to the manifest and must use HTTP or HTTPS. When the
 manifest's `versionCode` is higher than the installed one, the player downloads
-the APK to its cache, verifies the SHA-256 checksum, and installs it with
-`pm install -r`. The APK must be signed with the same key as the installed
-app. The player restarts automatically after the update.
+the APK to its private cache, verifies the SHA-256 checksum, and rejects APKs
+for another package. With `su`, root copies the verified APK to
+`/data/local/tmp` (readable by the system installer) and runs `pm install -r`;
+with a local adb shell, it runs `adb install -r`. The APK must be signed with
+the same key as the installed app. The player restarts automatically after the
+update. Android stops the player during the installation, so the next start
+removes the downloaded and staged APKs.
+
+The player can also be updated by any other app or tool that can install
+packages (`adb install -r`, an MDM, or a store), as long as the APK has the
+same signature and a higher `versionCode`.
 
 ## Build a release
 

@@ -12,10 +12,15 @@ import type { Device, PlaybackInfo } from '../classes/device';
 import type { MenuEntry } from './basemenu.component';
 import styles from './status-menu.module.css';
 
-export type NetworkState = 'connected' | 'server-unreachable' | 'offline';
+export type NetworkState =
+  | 'connected'
+  | 'connecting'
+  | 'server-unreachable'
+  | 'offline';
 
 export const STATUS_COLORS = {
   connected: '#4caf50',
+  connecting: '#9e9e9e',
   'server-unreachable': '#ff9800',
   offline: '#f44336',
   timerOff: '#000000',
@@ -29,6 +34,11 @@ const NETWORK_TEXT: Record<NetworkState, { label: string; detail: string }> = {
     label: 'Connected',
     detail:
       'Connected to the Castmill server. Content and settings stay up to date.',
+  },
+  connecting: {
+    label: 'Connecting',
+    detail:
+      'The player is starting or registering with the Castmill server and has not opened its server connection yet.',
   },
   'server-unreachable': {
     label: 'Server unreachable',
@@ -58,9 +68,10 @@ export const networkState = (device: Device): NetworkState => {
   // The server connection is only noticed as lost after a heartbeat
   // timeout, so a lost network wins over a still-healthy connection.
   if (navigator.onLine === false) return 'offline';
-  return device.getServerConnectionStatus() === 'connected'
-    ? 'connected'
-    : 'server-unreachable';
+  const status = device.getServerConnectionStatus();
+  if (status === 'connected') return 'connected';
+  // Before login (e.g. while registering) there is no connection to judge.
+  return status === 'not-initialized' ? 'connecting' : 'server-unreachable';
 };
 
 const Section = (props: {

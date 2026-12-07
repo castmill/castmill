@@ -79,6 +79,14 @@ describe('Status menu', () => {
     expect(screen.getByText('Nothing to play')).toBeTruthy();
   });
 
+  it('shows a neutral state before the server connection opens', async () => {
+    const { device } = createDevice({ connection: 'not-initialized' });
+
+    expect(await openStatus(device)).toBe('rgb(158, 158, 158)');
+    expect(screen.getByText('Connecting')).toBeTruthy();
+    expect(screen.queryByText('Server unreachable')).toBeNull();
+  });
+
   it('shows a missing network', async () => {
     const { device } = createDevice({
       connection: 'disconnected',

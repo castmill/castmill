@@ -52,13 +52,30 @@ public class RootUtils {
    * (without the final line break), or null if it could not run.
    */
   public static Result run(String cmd, String... input){
+    return run(false, cmd, input);
+  }
+
+  /** The output of a result, or null when the command could not run. */
+  public static String runOutput(Result result) {
+    return result == null ? null : result.output;
+  }
+
+  /** Like {@link #run(String, String...)}, with standard error in the output. */
+  public static Result runWithErrors(String cmd, String... input){
+    return run(true, cmd, input);
+  }
+
+  private static Result run(boolean withErrors, String cmd, String... input){
     Log.d(TAG, "exec " + cmd + Arrays.toString(input));
 
     Result result = null;
     Process process = null;
 
     try{
-      process = Runtime.getRuntime().exec(cmd);
+      // adb reports connection errors on standard error.
+      process = new ProcessBuilder(cmd.trim().split("\\s+"))
+        .redirectErrorStream(withErrors)
+        .start();
       DataOutputStream os = new DataOutputStream(process.getOutputStream());
       BufferedReader is = new BufferedReader(new InputStreamReader(process.getInputStream()));
 

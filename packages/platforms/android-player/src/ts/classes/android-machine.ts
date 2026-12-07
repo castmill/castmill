@@ -8,7 +8,6 @@ import {
   TelemetryData,
   HardwareCapabilities,
   getBrowserLocation,
-  detectWebglGpu,
   pickHardwareInfo,
 } from '@castmill/device';
 import { Castmill } from '../../plugins/castmill';
@@ -52,31 +51,73 @@ export class AndroidMachine implements Machine {
     updateUrl: string | undefined = import.meta.env.VITE_ANDROID_UPDATE_URL
   ): Promise<AndroidMachine> {
     let privileged = false;
+    let pending = false;
     try {
-      ({ privileged } = await Castmill.getPrivileges());
+      ({ privileged, pending = false } = await Castmill.getPrivileges());
     } catch (error) {
       console.error(`Unable to check device privileges: ${error}`);
     }
-    return new AndroidMachine({ privileged, updateUrl });
+    const machine = new AndroidMachine({ privileged, updateUrl });
+    if (pending) void machine.awaitPrivileges();
+    return machine;
   }
 
   reboot?: () => Promise<void>;
   shutdown?: () => Promise<void>;
   update?: () => Promise<void>;
 
+  private updateUrl?: string;
+  private capabilityListeners: Array<() => void> = [];
+
   constructor(options: AndroidMachineOptions = {}) {
-    if (options.privileged) {
-      this.reboot = () => Castmill.reboot();
-      this.shutdown = () => Castmill.shutdown();
-      const manifestUrl = options.updateUrl;
-      if (manifestUrl) {
-        // Resolves without restarting when the app is up to date; after an
-        // install Android kills the app and starts the new version.
-        this.update = async () => {
-          await Castmill.installUpdate({ manifestUrl });
-        };
-      }
+    this.updateUrl = options.updateUrl;
+    if (options.privileged) this.enablePrivilegedActions();
+  }
+
+  private enablePrivilegedActions() {
+    this.reboot = () => Castmill.reboot();
+    this.shutdown = () => Castmill.shutdown();
+    const manifestUrl = this.updateUrl;
+    if (manifestUrl) {
+      // Resolves without restarting when the app is up to date; after an
+      // install Android kills the app and starts the new version.
+      this.update = async () => {
+        await Castmill.installUpdate({ manifestUrl });
+      };
     }
+  }
+
+  /**
+   * Keeps waiting for a privilege check that outlived the startup deadline,
+   * e.g. while someone grants root on the screen, and then offers the
+   * privileged actions. Each native call waits for the check up to its
+   * deadline.
+   */
+  private async awaitPrivileges(retryDelayMs = 1000): Promise<void> {
+    for (;;) {
+      let result: { privileged: boolean; pending?: boolean };
+      try {
+        result = await Castmill.getPrivileges();
+      } catch (error) {
+        console.error(`Unable to check device privileges: ${error}`);
+        return;
+      }
+      if (result.privileged) {
+        this.enablePrivilegedActions();
+        for (const listener of this.capabilityListeners.slice()) listener();
+        return;
+      }
+      if (!result.pending) return;
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+    }
+  }
+
+  onCapabilitiesChange(listener: () => void): () => void {
+    this.capabilityListeners.push(listener);
+    return () => {
+      const index = this.capabilityListeners.indexOf(listener);
+      if (index !== -1) this.capabilityListeners.splice(index, 1);
+    };
   }
 
   async setSetting(key: SettingKey, value: string): Promise<void> {
@@ -148,7 +189,6 @@ export class AndroidMachine implements Machine {
     }
 
     const gpu = getWebglRenderer();
-    const onGpu = detectWebglGpu();
 
     return {
       appType: deviceInfo.platform,
@@ -159,9 +199,6 @@ export class AndroidMachine implements Machine {
       chromiumVersion: deviceInfo.webViewVersion,
       ...hardware,
       ...(gpu ? { gpu } : {}),
-      ...(onGpu === undefined
-        ? {}
-        : { graphicsAcceleration: onGpu ? 'hardware' : 'software' }),
       userAgent: navigator.userAgent,
     };
   }

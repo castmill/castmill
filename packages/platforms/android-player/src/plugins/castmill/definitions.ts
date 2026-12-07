@@ -14,7 +14,7 @@ export interface CastmillPlugin {
    * Whether the app can run privileged commands (root or a local adb shell),
    * which reboot, shutdown and updates need.
    */
-  getPrivileges(): Promise<{ privileged: boolean }>;
+  getPrivileges(): Promise<{ privileged: boolean; pending?: boolean }>;
 
   /**
    * Restart the Castmill application. Works without privileges.

@@ -4,6 +4,11 @@ export interface DeviceServer {
   url: string;
   /** Used until another server is selected. */
   default?: boolean;
+  /**
+   * The dashboard of this server, opened by the registration QR code. The
+   * default server uses `VITE_DASHBOARD_URL` (or the player's origin).
+   */
+  dashboardUrl?: string;
 }
 
 /** The Castmill servers offered on every player. */
@@ -31,9 +36,10 @@ export function withDefaultServer(
   const listed = servers.some((server) => server.url === url);
   return [
     ...(listed ? [] : [{ name: 'Default', url, default: true }]),
-    ...servers.map(({ name, url: serverUrl }) => ({
+    ...servers.map(({ name, url: serverUrl, dashboardUrl }) => ({
       name,
       url: serverUrl,
+      ...(dashboardUrl ? { dashboardUrl } : {}),
       ...(serverUrl === url ? { default: true } : {}),
     })),
   ];

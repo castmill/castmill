@@ -818,6 +818,70 @@ describe('ImageCarousel', () => {
       }
     });
 
+    it('shows the original photo and caches it again when the cached copy is broken', async () => {
+      const preloads: Array<{
+        src: string;
+        onload: (() => void) | null;
+        onerror: (() => void) | null;
+      }> = [];
+      globals.Image = class {
+        complete = false;
+        naturalWidth = 0;
+        src = '';
+        onload = null;
+        onerror = null;
+        constructor() {
+          preloads.push(this);
+        }
+      };
+      const refreshed: string[] = [];
+      const widget = new TemplateWidget(
+        {
+          getMedia: async (url: string) => `cached:${url}`,
+          refreshMedia: async (url: string) => {
+            refreshed.push(url);
+          },
+        } as any,
+        {
+          widget: {
+            name: 'broken-cache',
+            template: {
+              type: 'image-carousel',
+              name: 'carousel',
+              opts: { images: ['/one'], imageDuration: 5, transition: 'fade' },
+            },
+          } as any,
+          config: { options: {}, data: {} } as any,
+          globals: { target: 'preview', freezePreviewDuringLoad: true },
+        }
+      );
+      const clock = useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const showing = firstValueFrom(
+        widget.show(dom.window.document.getElementById('root'), 0)
+      );
+      try {
+        await clock.tickAsync(0);
+        expect(preloads[0].src).to.equal('cached:/one');
+        preloads[0].onerror?.();
+        await clock.tickAsync(0);
+
+        // No retry delay: the original is loaded right away.
+        expect(preloads).to.have.length(2);
+        expect(preloads[1].src).to.equal('/one');
+        expect(refreshed).to.deep.equal(['/one']);
+        preloads[1].onload?.();
+        await clock.tickAsync(0);
+        await showing;
+        const html = dom.window.document.getElementById('root').innerHTML;
+        expect(html).to.contain('/one');
+        expect(html).not.to.contain('cached:');
+      } finally {
+        clock.restore();
+        await widget.stop();
+        await widget.unload();
+      }
+    });
+
     it('waits for a distant seek and cancels evicted and unloaded image preparations', async () => {
       const preloads: Array<{ src: string; onload: (() => void) | null }> = [];
       globals.Image = class {

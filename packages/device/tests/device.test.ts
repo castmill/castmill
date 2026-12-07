@@ -2082,6 +2082,35 @@ describe('Device - loginOrRegister (non-blocking login)', () => {
     });
   });
 
+  it('reports the capabilities again when the machine gains actions', async () => {
+    mockIntegration.getCredentials.mockResolvedValue(
+      JSON.stringify({
+        device: { id: 'device1', token: 'token123', name: 'Device 1' },
+      })
+    );
+    let changed: (() => void) | undefined;
+    const unsubscribe = vi.fn();
+    mockIntegration.onCapabilitiesChange = vi.fn((listener) => {
+      changed = listener;
+      return unsubscribe;
+    });
+    vi.spyOn(device as any, 'login').mockResolvedValue({});
+    const updateDeviceInfoSpy = vi
+      .spyOn(device as any, 'updateDeviceInfo')
+      .mockResolvedValue(undefined);
+
+    await device.loginOrRegister();
+    await vi.waitFor(() => expect(changed).toBeDefined());
+    mockIntegration.reboot = vi.fn();
+    changed!();
+
+    expect(updateDeviceInfoSpy).toHaveBeenCalledTimes(2);
+    expect(device.getCapabilities().reboot).toBe(true);
+
+    await device.stop();
+    expect(unsubscribe).toHaveBeenCalled();
+  });
+
   it('should post device metadata after connecting', async () => {
     const credentials = {
       device: { id: 'device1', token: 'token123', name: 'Device 1' },

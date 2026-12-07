@@ -37,6 +37,12 @@ public class CastmillPlugin extends Plugin {
         return thread;
     });
 
+    private static final ExecutorService PRIVILEGE_WAITS = Executors.newCachedThreadPool(runnable -> {
+        Thread thread = new Thread(runnable, "castmill-privilege-wait");
+        thread.setDaemon(true);
+        return thread;
+    });
+
     // Started when the plugin loads: su may wait for the user to grant root.
     private FutureTask<Boolean> privileged;
 
@@ -54,6 +60,11 @@ public class CastmillPlugin extends Plugin {
 
     /** Runs the (possibly slow) privilege check. Overridden in tests. */
     boolean checkPrivileges() {
+        try {
+            updater().removeDownloads();
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Unable to remove old update downloads", e);
+        }
         return RootTools.isPrivileged();
     }
 
@@ -67,9 +78,8 @@ public class CastmillPlugin extends Plugin {
      * finished within PRIVILEGE_TIMEOUT_MS; later calls wait for it again.
      */
     boolean isPrivileged() {
-        if (privileged == null) startPrivilegeCheck();
         try {
-            return privileged.get(privilegeTimeoutMs(), TimeUnit.MILLISECONDS);
+            return privileged().get(privilegeTimeoutMs(), TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;
@@ -88,9 +98,26 @@ public class CastmillPlugin extends Plugin {
      */
     @PluginMethod()
     public void getPrivileges(PluginCall call) {
-        JSObject result = new JSObject();
-        result.put("privileged", isPrivileged());
-        call.resolve(result);
+        // Waits off the thread shared by all plugin calls.
+        privilegeExecutor().execute(() -> {
+            JSObject result = new JSObject();
+            boolean privileged = isPrivileged();
+            result.put("privileged", privileged);
+            // Still waiting for the check, e.g. for the user to grant root:
+            // asking again later may return privileged.
+            result.put("pending", !privileged && !privileged().isDone());
+            call.resolve(result);
+        });
+    }
+
+    private FutureTask<Boolean> privileged() {
+        if (privileged == null) startPrivilegeCheck();
+        return privileged;
+    }
+
+    /** Runs privilege waits. Overridden in tests. */
+    Executor privilegeExecutor() {
+        return PRIVILEGE_WAITS;
     }
 
     /**
@@ -172,6 +199,10 @@ public class CastmillPlugin extends Plugin {
             } catch (AppUpdater.UpdateException e) {
                 Log.e(TAG, "update failed: " + e.getMessage());
                 call.reject(e.getMessage());
+            } catch (RuntimeException e) {
+                // Settle the call: an unresolved one would wait forever.
+                Log.e(TAG, "update failed", e);
+                call.reject("Update failed");
             }
         });
     }

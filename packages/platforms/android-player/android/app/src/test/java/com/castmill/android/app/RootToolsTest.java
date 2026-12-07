@@ -124,7 +124,7 @@ public class RootToolsTest {
     public void testExecCmd_usesSu_whenSuHasRoot() {
         try (MockedStatic<SuRoot> mockedSu = mockStatic(SuRoot.class);
              MockedStatic<AdbRoot> mockedAdb = mockStatic(AdbRoot.class)) {
-            mockedSu.when(SuRoot::hasRoot).thenReturn(true);
+            mockedSu.when(() -> SuRoot.hasRootAfter(RootTools.REMOVE_STAGED_APK)).thenReturn(true);
             mockedSu.when(() -> SuRoot.run("echo hello")).thenReturn(ok("hello\nworld"));
 
             assertEquals("hello\nworld", RootTools.execCmd("echo hello"));
@@ -136,7 +136,7 @@ public class RootToolsTest {
     public void testExecCmd_usesOnlyAdb_whenAdbPassedDiscovery() {
         try (MockedStatic<SuRoot> mockedSu = mockStatic(SuRoot.class);
              MockedStatic<AdbRoot> mockedAdb = mockStatic(AdbRoot.class)) {
-            mockedAdb.when(AdbRoot::canExec).thenReturn(true);
+            mockedAdb.when(() -> AdbRoot.canExecAfter(RootTools.REMOVE_STAGED_APK)).thenReturn(true);
             mockedAdb.when(() -> AdbRoot.run("echo hello")).thenReturn(ok("hello"));
 
             assertEquals("hello", RootTools.execCmd("echo hello"));
@@ -159,7 +159,7 @@ public class RootToolsTest {
     public void testExecCmd_returnsNull_whenTheCommandFails() {
         try (MockedStatic<SuRoot> mockedSu = mockStatic(SuRoot.class);
              MockedStatic<AdbRoot> mockedAdb = mockStatic(AdbRoot.class)) {
-            mockedSu.when(SuRoot::hasRoot).thenReturn(true);
+            mockedSu.when(() -> SuRoot.hasRootAfter(RootTools.REMOVE_STAGED_APK)).thenReturn(true);
             mockedSu.when(() -> SuRoot.run(anyString())).thenReturn(failed("denied"));
 
             assertNull(RootTools.execCmd("some cmd"));
@@ -178,7 +178,7 @@ public class RootToolsTest {
     public void testCommands_succeedWithExitStatusZero() {
         try (MockedStatic<SuRoot> mockedSu = mockStatic(SuRoot.class);
              MockedStatic<AdbRoot> mockedAdb = mockStatic(AdbRoot.class)) {
-            mockedSu.when(SuRoot::hasRoot).thenReturn(true);
+            mockedSu.when(() -> SuRoot.hasRootAfter(RootTools.REMOVE_STAGED_APK)).thenReturn(true);
             mockedSu.when(() -> SuRoot.run(anyString())).thenReturn(ok(""));
 
             assertTrue(RootTools.reboot());
@@ -197,7 +197,7 @@ public class RootToolsTest {
     public void testGetLastModified_parsesTheTimestamp() {
         try (MockedStatic<SuRoot> mockedSu = mockStatic(SuRoot.class);
              MockedStatic<AdbRoot> mockedAdb = mockStatic(AdbRoot.class)) {
-            mockedSu.when(SuRoot::hasRoot).thenReturn(true);
+            mockedSu.when(() -> SuRoot.hasRootAfter(RootTools.REMOVE_STAGED_APK)).thenReturn(true);
             mockedSu.when(() -> SuRoot.run(anyString())).thenReturn(ok("1700000000"));
             assertEquals(1700000000L, RootTools.getLastModified("testfile.txt"));
 
@@ -213,7 +213,7 @@ public class RootToolsTest {
     public void testTouchAndDeleteFile_returnTheOutputOrNull() {
         try (MockedStatic<SuRoot> mockedSu = mockStatic(SuRoot.class);
              MockedStatic<AdbRoot> mockedAdb = mockStatic(AdbRoot.class)) {
-            mockedSu.when(SuRoot::hasRoot).thenReturn(true);
+            mockedSu.when(() -> SuRoot.hasRootAfter(RootTools.REMOVE_STAGED_APK)).thenReturn(true);
             mockedSu.when(() -> SuRoot.run(anyString())).thenReturn(ok("result"));
             assertEquals("result", RootTools.touchFile("myfile.txt"));
             assertEquals("result", RootTools.deleteFile("myfile.txt"));
@@ -230,10 +230,10 @@ public class RootToolsTest {
     public void testIsPrivileged_withSuRoot() {
         try (MockedStatic<SuRoot> mockedSu = mockStatic(SuRoot.class);
              MockedStatic<AdbRoot> mockedAdb = mockStatic(AdbRoot.class)) {
-            mockedSu.when(SuRoot::hasRoot).thenReturn(true);
+            mockedSu.when(() -> SuRoot.hasRootAfter(RootTools.REMOVE_STAGED_APK)).thenReturn(true);
 
             assertTrue(RootTools.isPrivileged());
-            mockedAdb.verify(AdbRoot::canExec, never());
+            mockedAdb.verify(() -> AdbRoot.canExecAfter(RootTools.REMOVE_STAGED_APK), never());
         }
     }
 
@@ -241,11 +241,11 @@ public class RootToolsTest {
     public void testIsPrivileged_withAdbShell_checkedOnce() {
         try (MockedStatic<SuRoot> mockedSu = mockStatic(SuRoot.class);
              MockedStatic<AdbRoot> mockedAdb = mockStatic(AdbRoot.class)) {
-            mockedAdb.when(AdbRoot::canExec).thenReturn(true);
+            mockedAdb.when(() -> AdbRoot.canExecAfter(RootTools.REMOVE_STAGED_APK)).thenReturn(true);
 
             assertTrue(RootTools.isPrivileged());
             assertTrue(RootTools.isPrivileged());
-            mockedAdb.verify(AdbRoot::canExec, times(1));
+            mockedAdb.verify(() -> AdbRoot.canExecAfter(RootTools.REMOVE_STAGED_APK), times(1));
         }
     }
 
@@ -260,14 +260,18 @@ public class RootToolsTest {
     // ── installPackage ───────────────────────────────────────────────────────
 
     @Test
-    public void testInstallPackage_succeedsOnSuccessOutput() {
+    public void testInstallPackage_stagesThePrivateApkForTheInstallerWithRoot() {
         try (MockedStatic<SuRoot> mockedSu = mockStatic(SuRoot.class);
              MockedStatic<AdbRoot> mockedAdb = mockStatic(AdbRoot.class)) {
-            mockedSu.when(SuRoot::hasRoot).thenReturn(true);
-            mockedSu.when(() -> SuRoot.run("pm install -r \"/cache/a.apk\""))
+            mockedSu.when(() -> SuRoot.hasRootAfter(RootTools.REMOVE_STAGED_APK)).thenReturn(true);
+            String staged = RootTools.STAGED_APK;
+            mockedSu.when(() -> SuRoot.run("cat \"/data/cache/a.apk\" > " + staged
+                    + " && chmod 644 " + staged + " && pm install -r " + staged
+                    + "; status=$?; rm -f " + staged + "; exit $status"))
                 .thenReturn(ok("Performing Streamed Install\nSuccess"));
 
-            assertTrue(RootTools.installPackage("/cache/a.apk"));
+            assertTrue(RootTools.installPackage("/data/cache/a.apk"));
+            mockedAdb.verify(() -> AdbRoot.install(anyString()), never());
         }
     }
 
@@ -275,7 +279,7 @@ public class RootToolsTest {
     public void testInstallPackage_failsOnErrorOrNoShell() {
         try (MockedStatic<SuRoot> mockedSu = mockStatic(SuRoot.class);
              MockedStatic<AdbRoot> mockedAdb = mockStatic(AdbRoot.class)) {
-            mockedSu.when(SuRoot::hasRoot).thenReturn(true);
+            mockedSu.when(() -> SuRoot.hasRootAfter(RootTools.REMOVE_STAGED_APK)).thenReturn(true);
             // Old pm versions exit with 0 on failure.
             mockedSu.when(() -> SuRoot.run(anyString()))
                 .thenReturn(ok("Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]"));
@@ -286,6 +290,34 @@ public class RootToolsTest {
 
             mockedSu.when(() -> SuRoot.run(anyString())).thenReturn(null);
             assertFalse(RootTools.installPackage("/cache/a.apk"));
+        }
+    }
+
+    @Test
+    public void testInstallPackage_usesAdbInstallThroughAdb() {
+        try (MockedStatic<SuRoot> mockedSu = mockStatic(SuRoot.class);
+             MockedStatic<AdbRoot> mockedAdb = mockStatic(AdbRoot.class)) {
+            mockedSu.when(() -> SuRoot.hasRootAfter(RootTools.REMOVE_STAGED_APK)).thenReturn(false);
+            mockedAdb.when(() -> AdbRoot.canExecAfter(RootTools.REMOVE_STAGED_APK)).thenReturn(true);
+            mockedAdb.when(() -> AdbRoot.install("/data/cache/a.apk"))
+                .thenReturn("Performing Streamed Install\nSuccess");
+            assertTrue(RootTools.installPackage("/data/cache/a.apk"));
+
+            mockedAdb.when(() -> AdbRoot.install(anyString()))
+                .thenReturn("adb: failed to install a.apk: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]");
+            assertFalse(RootTools.installPackage("/data/cache/a.apk"));
+            mockedSu.verify(() -> SuRoot.run(anyString()), never());
+        }
+    }
+
+    @Test
+    public void testInstallPackage_failsWithoutPrivileges() {
+        try (MockedStatic<SuRoot> mockedSu = mockStatic(SuRoot.class);
+             MockedStatic<AdbRoot> mockedAdb = mockStatic(AdbRoot.class)) {
+            mockedSu.when(() -> SuRoot.hasRootAfter(RootTools.REMOVE_STAGED_APK)).thenReturn(false);
+            mockedAdb.when(() -> AdbRoot.canExecAfter(RootTools.REMOVE_STAGED_APK)).thenReturn(false);
+
+            assertFalse(RootTools.installPackage("/data/cache/a.apk"));
         }
     }
 }

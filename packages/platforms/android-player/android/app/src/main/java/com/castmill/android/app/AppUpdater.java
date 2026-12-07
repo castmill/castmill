@@ -18,6 +18,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.net.URLConnection;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Locale;
@@ -25,9 +26,11 @@ import java.util.Locale;
 /**
  * Updates the player from an update manifest:
  * {@code {"versionCode": 10100, "url": "castmill-player-1.1.0.apk", "sha256": "…"}}.
- * The APK url may be relative to the manifest. A newer APK is downloaded,
- * verified and installed with privileged {@code pm install -r}; the system
- * then kills the player and {@link BootReceiver} starts the new version.
+ * The APK url may be relative to the manifest. A newer APK is downloaded to
+ * app-private storage, where other apps cannot replace it, verified, and
+ * installed with privileged {@code pm install -r} (see
+ * {@link RootTools#installPackage}); the system then kills the player and
+ * {@link BootReceiver} starts the new version.
  */
 public class AppUpdater {
     private static final String TAG = "AppUpdater";
@@ -73,6 +76,7 @@ public class AppUpdater {
             return false;
         }
 
+        removeLegacyDownload();
         File apk = new File(downloadDir(), APK_NAME);
         try {
             download(manifest.url, apk);
@@ -84,8 +88,6 @@ public class AppUpdater {
             if (!context.getPackageName().equals(archivePackageName(apk))) {
                 throw new UpdateException("Update is not for this app");
             }
-            // The installer runs as another user (root or shell).
-            apk.setReadable(true, false);
             Log.i(TAG, "Installing version " + manifest.versionCode);
             if (!install(apk)) {
                 throw new UpdateException("Update installation failed");
@@ -153,10 +155,28 @@ public class AppUpdater {
         return info == null ? null : info.packageName;
     }
 
-    /** External app cache when available, so that an adb shell user can read the APK. */
+    /** App-private: other apps cannot replace the APK after it is verified. */
     File downloadDir() {
-        File dir = context.getExternalCacheDir();
-        return dir != null ? dir : context.getCacheDir();
+        return context.getCacheDir();
+    }
+
+    /**
+     * Removes update downloads left behind: installing an update kills the
+     * app before it can delete the APK.
+     */
+    public void removeDownloads() {
+        new File(downloadDir(), APK_NAME).delete();
+        removeLegacyDownload();
+    }
+
+    /** Older versions downloaded to the shared external cache. */
+    private void removeLegacyDownload() {
+        try {
+            File dir = context.getExternalCacheDir();
+            if (dir != null) new File(dir, APK_NAME).delete();
+        } catch (Exception e) {
+            Log.w(TAG, "Unable to remove an old update download", e);
+        }
     }
 
     boolean install(File apk) {
@@ -192,7 +212,12 @@ public class AppUpdater {
     }
 
     private static HttpURLConnection open(String url) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+        URLConnection opened = new URL(url).openConnection();
+        // E.g. a file: manifest URL; only HTTP(S) has a status code.
+        if (!(opened instanceof HttpURLConnection)) {
+            throw new IOException("Unsupported URL scheme");
+        }
+        HttpURLConnection connection = (HttpURLConnection) opened;
         connection.setConnectTimeout(TIMEOUT_MS);
         connection.setReadTimeout(TIMEOUT_MS);
         connection.setUseCaches(false);

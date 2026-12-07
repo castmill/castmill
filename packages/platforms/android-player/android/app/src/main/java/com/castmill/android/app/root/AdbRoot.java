@@ -21,10 +21,19 @@ public class AdbRoot {
   private static String adbShell(String...strings) {
     Log.d(TAG, "adbShell");
 
-    String result = RootUtils.exec("adb shell", strings);
+    String result = RootUtils.runOutput(RootUtils.runWithErrors("adb shell", strings));
 
     Log.d(TAG, "adbShell result: "+result);
     return result;
+  }
+
+  /**
+   * Whether adb failed because it has no connection to the local device.
+   * Old adb versions report "device not found", newer ones "no devices".
+   */
+  static boolean isDisconnected(String output) {
+    return output != null
+      && (output.contains("device not found") || output.contains("no devices"));
   }
 
   public static String sudo(String...cmds) {
@@ -36,7 +45,7 @@ public class AdbRoot {
 
     // check whether command failed due to missing device connection
     // this happens when an adb connection was present at an earlier point in time
-    if (result != null && result.contains("device not found")) {
+    if (isDisconnected(result)) {
       Log.d(TAG, "command failed due to missing adb connection. Connecting...");
 
       // connect to adb
@@ -55,6 +64,21 @@ public class AdbRoot {
       return null;
     }
 
+    return result;
+  }
+
+  /**
+   * Installs (replaces) an app with {@code adb install -r}. The adb client
+   * runs as this app, so it can read an APK in app-private storage, and
+   * transfers it to the device's installer itself. Returns the output.
+   */
+  public static String install(String apkPath) {
+    String cmd = "adb install -r " + apkPath;
+    String result = RootUtils.runOutput(RootUtils.runWithErrors(cmd));
+    if (isDisconnected(result)) {
+      connectAdb();
+      result = RootUtils.runOutput(RootUtils.runWithErrors(cmd));
+    }
     return result;
   }
 
@@ -90,9 +114,25 @@ public class AdbRoot {
 
   /** Whether commands run through a local adb shell (as shell or root). */
   public static boolean canExec() {
+    return canExecAfter();
+  }
+
+  /**
+   * Like {@link #canExec()}, first running commands in the same adb shell.
+   */
+  public static boolean canExecAfter(String... commands) {
     if (!isRooted()) return false;
-    String result = sudo("id");
-    return result != null && result.contains("uid=");
+    String[] input = Arrays.copyOf(commands, commands.length + 1);
+    input[commands.length] = "id";
+    if (hasShell(sudo(input))) return true;
+    // An adb server that lost its connection may not report why; connect
+    // explicitly before giving up on adb.
+    connectAdb();
+    return hasShell(sudo(input));
+  }
+
+  private static boolean hasShell(String idOutput) {
+    return idOutput != null && idOutput.contains("uid=");
   }
 
   public static boolean isRooted() {

@@ -17,6 +17,7 @@ vi.mock('@capacitor/filesystem', () => ({
     getUri: vi.fn(),
     rmdir: vi.fn(),
     copy: vi.fn(),
+    checkPermissions: vi.fn(),
   },
   Directory: {
     Data: 'DATA',
@@ -49,6 +50,9 @@ describe('AndroidStorage', () => {
 
   beforeEach(async () => {
     vi.mocked(Preferences.get).mockResolvedValue({ value: 'true' });
+    vi.mocked(Filesystem.checkPermissions).mockResolvedValue({
+      publicStorage: 'granted',
+    });
     storage = new AndroidStorage(testDir);
     await storage.init();
   });
@@ -148,9 +152,7 @@ describe('AndroidStorage', () => {
     const fileName = 'hashed-filename.png';
 
     vi.spyOn(storage, 'getFileName').mockReturnValue(fileName);
-    vi.mocked(Filesystem.stat).mockRejectedValueOnce(
-      new Error('File not found')
-    );
+    vi.mocked(Filesystem.stat).mockRejectedValue(new Error('File not found'));
 
     const filePath = await storage.retrieveFile(url);
     expect(filePath).toBeUndefined();
@@ -351,6 +353,8 @@ describe('AndroidStorage', () => {
         .mockResolvedValueOnce({} as any)
         .mockRejectedValueOnce(new Error('File does not exist'));
 
+      vi.spyOn(storage, 'getTempPath').mockReturnValue(`${testDir}/b.tmp`);
+
       await storage.init();
 
       expect(Filesystem.readdir).toHaveBeenCalledWith({
@@ -360,9 +364,14 @@ describe('AndroidStorage', () => {
       expect(Filesystem.copy).toHaveBeenCalledOnce();
       expect(Filesystem.copy).toHaveBeenCalledWith({
         from: `${testDir}/b.mp4`,
-        to: `${testDir}/b.mp4`,
+        to: `${testDir}/b.tmp`,
         directory: Directory.Documents,
         toDirectory: Directory.Data,
+      });
+      expect(Filesystem.rename).toHaveBeenCalledWith({
+        from: `${testDir}/b.tmp`,
+        to: `${testDir}/b.mp4`,
+        directory: Directory.Data,
       });
       expect(Filesystem.rmdir).toHaveBeenCalledWith({
         path: testDir,
@@ -378,7 +387,7 @@ describe('AndroidStorage', () => {
       ).toBeLessThan(vi.mocked(Preferences.set).mock.invocationCallOrder[0]);
     });
 
-    it('still removes the public cache when a file cannot be moved', async () => {
+    it('keeps and serves the public cache when a file cannot be moved', async () => {
       vi.mocked(Preferences.get).mockResolvedValueOnce({ value: null });
       vi.mocked(Filesystem.readdir).mockResolvedValueOnce({
         files: [{ name: 'a.png', type: 'file' }] as any,
@@ -387,12 +396,47 @@ describe('AndroidStorage', () => {
         .mockResolvedValueOnce({} as any)
         .mockRejectedValueOnce(new Error('File does not exist'));
       vi.mocked(Filesystem.copy).mockRejectedValueOnce(new Error('disk full'));
+      vi.spyOn(storage, 'getTempPath').mockReturnValue(`${testDir}/a.tmp`);
       vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
       await storage.init();
 
-      expect(Filesystem.rmdir).toHaveBeenCalled();
-      expect(Preferences.set).toHaveBeenCalled();
+      expect(Filesystem.deleteFile).toHaveBeenCalledWith({
+        path: `${testDir}/a.tmp`,
+        directory: Directory.Data,
+      });
+      expect(Filesystem.rmdir).not.toHaveBeenCalled();
+      expect(Preferences.set).not.toHaveBeenCalled();
+
+      // The file is not in private storage but still in the old cache.
+      vi.spyOn(storage, 'getFileName').mockReturnValue('a.png');
+      vi.mocked(Filesystem.stat).mockImplementation(async ({ directory }) => {
+        if (directory === Directory.Data)
+          throw new Error('File does not exist');
+        return {} as any;
+      });
+      vi.mocked(Filesystem.getUri).mockResolvedValueOnce({ uri: 'file:///d' });
+      vi.mocked(Capacitor.convertFileSrc).mockReturnValue('legacy-url');
+
+      expect(await storage.retrieveFile('http://host/a.png')).toBe(
+        'legacy-url'
+      );
+      expect(Filesystem.getUri).toHaveBeenCalledWith({
+        path: `${testDir}/a.png`,
+        directory: Directory.Documents,
+      });
+    });
+
+    it('never prompts for the storage permission', async () => {
+      vi.mocked(Preferences.get).mockResolvedValueOnce({ value: null });
+      vi.mocked(Filesystem.checkPermissions).mockResolvedValueOnce({
+        publicStorage: 'prompt',
+      });
+
+      await storage.init();
+
+      expect(Filesystem.readdir).not.toHaveBeenCalled();
+      expect(Preferences.set).not.toHaveBeenCalled();
     });
 
     it('does not migrate the public cache again', async () => {
@@ -485,6 +529,23 @@ describe('AndroidStorage', () => {
         )
       ).resolves.toBeUndefined();
     });
+  });
+
+  it('finds files cached with the naming rule of older players', async () => {
+    // Older players kept everything after the first dot: "<hash>.final".
+    const url = 'http://host/movie.final.mp4';
+    vi.mocked(Filesystem.stat).mockClear();
+    vi.mocked(Filesystem.stat)
+      .mockRejectedValueOnce(new Error('File does not exist'))
+      .mockResolvedValueOnce({} as any);
+    vi.mocked(Filesystem.getUri).mockResolvedValueOnce({ uri: 'file:///x' });
+    vi.mocked(Capacitor.convertFileSrc).mockReturnValue('old-name-url');
+
+    expect(await storage.retrieveFile(url)).toBe('old-name-url');
+    const [, [{ path }]] = vi.mocked(Filesystem.stat).mock.calls;
+    expect(path).toMatch(new RegExp(`^${testDir}/[a-f0-9]+\\.final$`));
+    // Files of the old public cache are only read while a move is pending.
+    expect(Filesystem.stat).toHaveBeenCalledTimes(2);
   });
 
   it('lists the cached files by local URL, without partial downloads', async () => {

@@ -15,7 +15,11 @@ import { ComponentAnimation, applyAnimations } from './animation';
 import { BaseComponentProps } from './interfaces/base-component-props';
 import { ResourceManager } from '@castmill/cache';
 import { PlayerGlobals } from '../../interfaces/player-globals.interface';
-import { getImageMediaWithTimeout, prepareImage } from './image-loading';
+import {
+  getImageMediaWithTimeout,
+  prepareImage,
+  recacheImage,
+} from './image-loading';
 import {
   applyMotion,
   MotionOptions,
@@ -32,20 +36,6 @@ export interface ImageComponentOptions {
   /** Slow zoom/pan during the display time. See motion.ts. */
   motion?: MotionOptions;
 }
-
-const recaching = new Set<string>();
-
-// Replaces a broken cache entry in the background so later plays use a
-// fresh cached copy instead of failing over to the network every time.
-const recacheImage = (resourceManager: ResourceManager, url: string) => {
-  if (typeof resourceManager?.refreshMedia !== 'function') return;
-  if (recaching.has(url)) return;
-  recaching.add(url);
-  void Promise.resolve()
-    .then(() => resourceManager.refreshMedia(url))
-    .catch((error) => console.warn('Image could not be cached again', error))
-    .then(() => recaching.delete(url));
-};
 
 const DEFAULT_IMAGE_DURATION = 10000;
 const IMAGE_RETRY_MS = 5000;

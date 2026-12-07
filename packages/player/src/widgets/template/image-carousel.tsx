@@ -14,7 +14,11 @@ import { ComponentAnimation } from './animation';
 import { BaseComponentProps } from './interfaces/base-component-props';
 import { ResourceManager } from '@castmill/cache';
 import { PlayerGlobals } from '../../interfaces/player-globals.interface';
-import { getImageMediaWithTimeout, prepareImage } from './image-loading';
+import {
+  getImageMediaWithTimeout,
+  prepareImage,
+  recacheImage,
+} from './image-loading';
 import { TimelineBasic } from './timeline';
 import { startFrameLoop } from '../../utils/frame-loop';
 export { preloadImages as preloadCarouselImages } from './image-loading';
@@ -378,15 +382,28 @@ export const ImageCarousel: Component<ImageCarouselProps> = (props) => {
       !disposed && generation === buildId && prepared.get(index) === image;
     image.stage = 'cache lookup';
     void resolveCarouselImageUrls(props.resourceManager, [sources[index]])
-      .then(async ([source]) => {
+      .then(async ([cached]) => {
         if (!current()) return;
-        const url = displayImageUrl(source);
-        image.stage = 'load/decode';
-        images[index].style.display = '';
-        images[index].style.backgroundImage = backgroundImageUrl(url);
-        const loading = prepareImage(url);
-        image.release = loading.release;
-        await loading.ready;
+        const show = async (source: string) => {
+          const url = displayImageUrl(source);
+          image.stage = 'load/decode';
+          images[index].style.display = '';
+          images[index].style.backgroundImage = backgroundImageUrl(url);
+          const loading = prepareImage(url);
+          image.release = loading.release;
+          await loading.ready;
+        };
+        const original = sources[index];
+        try {
+          await show(cached);
+        } catch (error) {
+          if (!current() || cached === original) throw error;
+          // A broken cached copy (e.g. a truncated file) would fail on every
+          // retry: show the original and replace the cached copy.
+          image.release?.();
+          recacheImage(props.resourceManager, original);
+          await show(original);
+        }
         if (!current()) return;
         image.ready = true;
         if (attempt > 0) props.globals.setPlaybackBlocked?.(image);

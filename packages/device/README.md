@@ -12,7 +12,9 @@ interface for different platforms.
 The registration QR code opens the dashboard and carries the pincode through login
 to the device registration form. Set `VITE_DASHBOARD_URL` when building the device
 package to use a custom dashboard URL (for example, `http://localhost:3000`).
-When unset, it uses the current origin.
+When unset, it uses the current origin. This URL belongs to the default (or
+fixed) server; a server selected from the server list shows its own
+`dashboardUrl`, or only the pincode when it has none.
 
 ## Playback orientation
 

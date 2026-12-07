@@ -298,6 +298,13 @@ export interface Machine {
   update?(): Promise<void>;
 
   /**
+   * Calls the listener when the optional maintenance methods change after
+   * startup, e.g. once root is granted, so the device reports its new
+   * capabilities. Returns a function that removes the listener.
+   */
+  onCapabilitiesChange?(listener: () => void): () => void;
+
+  /**
    * Updates the device's firmware.
    */
   updateFirmware?(): Promise<void>;

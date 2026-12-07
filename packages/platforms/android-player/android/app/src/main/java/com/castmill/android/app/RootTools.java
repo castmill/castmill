@@ -41,8 +41,8 @@ public class RootTools {
     static synchronized Backend backend() {
         Backend cached = backend;
         if (cached == null) {
-            if (SuRoot.hasRoot()) cached = Backend.SU;
-            else if (AdbRoot.canExec()) cached = Backend.ADB;
+            if (SuRoot.hasRootAfter(REMOVE_STAGED_APK)) cached = Backend.SU;
+            else if (AdbRoot.canExecAfter(REMOVE_STAGED_APK)) cached = Backend.ADB;
             else cached = Backend.NONE;
             backend = cached;
         }
@@ -99,10 +99,39 @@ public class RootTools {
      * when the installation succeeds, so this normally only returns on failure.
      */
     public static boolean installPackage(String apkPath){
+        String output;
+        switch (backend()) {
+            case SU: {
+                // The system installer may not be allowed to read app-private
+                // files (SELinux), so root stages a copy where adb installs
+                // from; only shell and root can write there.
+                RootUtils.Result result = SuRoot.run(
+                    "cat \"" + apkPath + "\" > " + STAGED_APK
+                        + " && chmod 644 " + STAGED_APK
+                        + " && pm install -r " + STAGED_APK
+                        + "; status=$?; rm -f " + STAGED_APK + "; exit $status");
+                output = result != null && result.succeeded() ? result.output : null;
+                break;
+            }
+            case ADB:
+                // Old adb versions do not pass on the exit status.
+                output = AdbRoot.install(apkPath);
+                break;
+            default:
+                return false;
+        }
         // Older pm versions exit with 0 even when the install fails.
-        String result = execCmd("pm install -r \"" + apkPath + "\"");
-        return result != null && result.contains("Success");
+        return output != null && output.contains("Success");
     }
+
+    /** Where root stages an update for the installer. */
+    static final String STAGED_APK = "/data/local/tmp/castmill-update.apk";
+
+    /**
+     * Installing an update kills the app, and the root shell with it, before
+     * the staged APK is removed, so the privilege check removes it.
+     */
+    static final String REMOVE_STAGED_APK = "rm -f " + STAGED_APK;
 
     public static boolean restartApp(){
         // this dosn't always (LOLLIPOP) work as expected. Sometimes the app is just

@@ -51,6 +51,7 @@ public class CastmillPluginActionsTest {
         plugin.setBridge(bridge);
         doNothing().when(plugin).relaunch();
         doReturn((java.util.concurrent.Executor) Runnable::run).when(plugin).updateExecutor();
+        doReturn((java.util.concurrent.Executor) Runnable::run).when(plugin).privilegeExecutor();
     }
 
     private JSObject resolved() {
@@ -66,6 +67,45 @@ public class CastmillPluginActionsTest {
         plugin.getPrivileges(call);
 
         assertTrue(resolved().getBool("privileged"));
+    }
+
+    @Test
+    public void getPrivileges_reportsAPendingCheckUntilRootIsGranted() throws Exception {
+        java.util.concurrent.CountDownLatch granted = new java.util.concurrent.CountDownLatch(1);
+        doAnswer(invocation -> {
+            granted.await();
+            return true;
+        }).when(plugin).checkPrivileges();
+        doReturn(10L).when(plugin).privilegeTimeoutMs();
+
+        plugin.getPrivileges(call);
+
+        JSObject first = resolved();
+        assertFalse(first.getBool("privileged"));
+        assertTrue(first.getBool("pending"));
+
+        granted.countDown();
+        PluginCall later = mock(PluginCall.class);
+        doReturn(1000L).when(plugin).privilegeTimeoutMs();
+        plugin.getPrivileges(later);
+
+        ArgumentCaptor<JSObject> result = ArgumentCaptor.forClass(JSObject.class);
+        verify(later).resolve(result.capture());
+        assertTrue(result.getValue().getBool("privileged"));
+        assertFalse(result.getValue().getBool("pending"));
+    }
+
+    @Test
+    public void installUpdate_rejectsUnexpectedErrors() throws Exception {
+        when(call.getString("manifestUrl")).thenReturn("https://u/m.json");
+        doReturn(true).when(plugin).isPrivileged();
+        AppUpdater updater = mock(AppUpdater.class);
+        when(updater.update(anyString())).thenThrow(new IllegalStateException("boom"));
+        doReturn(updater).when(plugin).updater();
+
+        plugin.installUpdate(call);
+
+        verify(call).reject("Update failed");
     }
 
     @Test

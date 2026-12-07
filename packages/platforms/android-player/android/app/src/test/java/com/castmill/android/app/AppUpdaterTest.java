@@ -71,6 +71,13 @@ public class AppUpdaterTest {
     }
 
     @Test
+    public void removesLeftoverDownloads() throws IOException {
+        File leftover = folder.newFile(AppUpdater.APK_NAME);
+        updater.removeDownloads();
+        assertFalse(leftover.exists());
+    }
+
+    @Test
     public void hashesFiles() {
         assertEquals(64, apkSha.length());
         assertTrue(apkSha.matches("[0-9a-f]+"));
@@ -171,8 +178,21 @@ public class AppUpdaterTest {
     @Test
     public void downloadsIntoTheAppCache() {
         AppUpdater real = new AppUpdater(RuntimeEnvironment.getApplication());
+        // App-private: other apps cannot replace a verified APK.
+        assertEquals(RuntimeEnvironment.getApplication().getCacheDir(), real.downloadDir());
         assertTrue(real.downloadDir().exists());
         assertTrue(real.currentVersionCode() >= 0);
         assertEquals(null, real.archivePackageName(new File(folder.getRoot(), "missing.apk")));
+    }
+
+    @Test
+    public void rejectsManifestUrlsThatAreNotHttp() throws Exception {
+        AppUpdater real = new AppUpdater(RuntimeEnvironment.getApplication());
+        File manifest = folder.newFile("latest.json");
+
+        AppUpdater.UpdateException error = assertThrows(AppUpdater.UpdateException.class,
+            () -> real.update(manifest.toURI().toString()));
+        assertEquals("Unable to read the update manifest: Unsupported URL scheme",
+            error.getMessage());
     }
 }

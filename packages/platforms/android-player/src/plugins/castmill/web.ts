@@ -11,7 +11,7 @@ export class CastmillWeb extends WebPlugin implements CastmillPlugin {
     super();
   }
 
-  getPrivileges(): Promise<{ privileged: boolean }> {
+  getPrivileges(): Promise<{ privileged: boolean; pending?: boolean }> {
     return Promise.resolve({ privileged: false });
   }
 

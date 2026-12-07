@@ -1,7 +1,6 @@
 import { vi, describe, it, beforeEach, afterEach, expect } from 'vitest';
 import { AndroidMachine, getWebglRenderer } from './android-machine';
 import { Device } from '@capacitor/device';
-import { detectWebglGpu } from '@castmill/device';
 import { App } from '@capacitor/app';
 import { Preferences } from '@capacitor/preferences';
 import { Castmill } from '../../plugins/castmill';
@@ -12,11 +11,6 @@ vi.mock('@capacitor/device', () => ({
     getInfo: vi.fn(),
     getBatteryInfo: vi.fn(),
   },
-}));
-
-vi.mock('@castmill/device', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@castmill/device')>()),
-  detectWebglGpu: vi.fn(),
 }));
 
 vi.mock('@capacitor/app', () => ({
@@ -198,7 +192,7 @@ describe('AndroidMachine', () => {
     });
   });
 
-  it('adds the native hardware details and graphics acceleration', async () => {
+  it('adds the native hardware details', async () => {
     vi.mocked(Device.getInfo).mockResolvedValue(deviceInfo);
     vi.mocked(App.getInfo).mockResolvedValue({
       version: '1.2.3',
@@ -214,7 +208,6 @@ describe('AndroidMachine', () => {
       // Unknown fields are dropped.
       secret: 'x',
     } as never);
-    vi.mocked(detectWebglGpu).mockReturnValue(true);
 
     const info = await machine.getDeviceInfo();
     expect(info).toMatchObject({
@@ -223,12 +216,13 @@ describe('AndroidMachine', () => {
       memory: '2 GB',
       display: 'Built-in Screen, 1920 × 1080, 60 Hz',
       videoDecoding: ['H.264', 'VP9'],
-      graphicsAcceleration: 'hardware',
     });
     expect(info).not.toHaveProperty('secret');
+    // WebGL support says nothing about how the WebView composites.
+    expect(info).not.toHaveProperty('graphicsAcceleration');
   });
 
-  it('reports software rendering and survives a failing hardware query', async () => {
+  it('survives a failing hardware query', async () => {
     vi.mocked(Device.getInfo).mockResolvedValue(deviceInfo);
     vi.mocked(App.getInfo).mockResolvedValue({
       version: '1.0.0',
@@ -237,11 +231,9 @@ describe('AndroidMachine', () => {
       build: '1',
     });
     vi.mocked(Castmill.getHardwareInfo).mockRejectedValue(new Error('nope'));
-    vi.mocked(detectWebglGpu).mockReturnValue(false);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     const info = await machine.getDeviceInfo();
-    expect(info.graphicsAcceleration).toBe('software');
     expect(info.cpu).toBeUndefined();
   });
 
@@ -324,6 +316,46 @@ describe('AndroidMachine', () => {
       const created = await AndroidMachine.create();
 
       expect(created.reboot).toBeUndefined();
+    });
+
+    it('offers the privileged actions once root is granted late', async () => {
+      vi.mocked(Castmill.getPrivileges)
+        .mockResolvedValueOnce({ privileged: false, pending: true })
+        .mockResolvedValueOnce({ privileged: true, pending: false });
+
+      const created = await AndroidMachine.create('https://u/m.json');
+      expect(created.reboot).toBeUndefined();
+
+      const changed = await new Promise<void>((resolve) =>
+        created.onCapabilitiesChange(resolve)
+      );
+
+      expect(changed).toBeUndefined();
+      expect(created.reboot).toBeTypeOf('function');
+      expect(created.shutdown).toBeTypeOf('function');
+      expect(created.update).toBeTypeOf('function');
+    });
+
+    it('stops waiting when the late check fails or is denied', async () => {
+      vi.useFakeTimers();
+      try {
+        vi.mocked(Castmill.getPrivileges)
+          .mockResolvedValueOnce({ privileged: false, pending: true })
+          .mockResolvedValueOnce({ privileged: false, pending: true })
+          .mockResolvedValueOnce({ privileged: false, pending: false });
+        const listener = vi.fn();
+
+        const created = await AndroidMachine.create();
+        const unsubscribe = created.onCapabilitiesChange(listener);
+        await vi.runAllTimersAsync();
+
+        expect(Castmill.getPrivileges).toHaveBeenCalledTimes(3);
+        expect(listener).not.toHaveBeenCalled();
+        expect(created.reboot).toBeUndefined();
+        unsubscribe();
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

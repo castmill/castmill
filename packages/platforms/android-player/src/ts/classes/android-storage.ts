@@ -32,6 +32,8 @@ function join(...parts: string[]): string {
 
 export class AndroidStorage implements StorageIntegration {
   storagePath: string;
+  // Files of the old public cache that could not be moved yet.
+  private legacyCachePending = false;
 
   constructor(storagePath: string) {
     this.storagePath = storagePath;
@@ -57,13 +59,20 @@ export class AndroidStorage implements StorageIntegration {
    * Moves the cache of older players from the public Documents directory
    * into private storage, so an upgraded player keeps its content even when
    * it starts offline. The content cache finds moved files by their source
-   * URL. Retried on every start until the old directory is gone (e.g. when
-   * the storage permission is still missing).
+   * URL. Each file is copied under a temporary name and renamed, so an
+   * interrupted move never leaves a truncated file. The old directory is only
+   * removed once every file has been moved; until then the remaining files are
+   * served from it and the move is retried on the next start.
    */
   private async migrateLegacyCache(): Promise<void> {
     try {
       const { value } = await Preferences.get({ key: LEGACY_CLEANUP_KEY });
       if (value) return;
+      // Never prompt: reading Documents on Android 6-9 needs the storage
+      // permission, which upgraded players were granted already. Without it
+      // there is no old cache to read.
+      const { publicStorage } = await Filesystem.checkPermissions();
+      if (publicStorage !== 'granted') return;
       let names: string[];
       try {
         const { files } = await Filesystem.readdir({
@@ -79,25 +88,29 @@ export class AndroidStorage implements StorageIntegration {
         await Preferences.set({ key: LEGACY_CLEANUP_KEY, value: 'true' });
         return;
       }
+      let moved = true;
       for (const name of names) {
         const path = join(this.storagePath, name);
-        try {
-          await Filesystem.stat({ path, directory: DIR });
-          continue;
-        } catch {
-          // Not migrated yet.
-        }
+        if (await this.exists(path, DIR)) continue;
+        const tempPath = this.getTempPath(path);
         try {
           await Filesystem.copy({
             from: path,
-            to: path,
+            to: tempPath,
             directory: LEGACY_DIR,
             toDirectory: DIR,
           });
+          await Filesystem.rename({ from: tempPath, to: path, directory: DIR });
         } catch (error) {
-          // E.g. a full disk: the cache downloads the file again.
+          // E.g. a full disk: keep the original and retry on the next start.
+          moved = false;
           console.error('Failed to migrate a cached file:', error);
+          await this.deleteFileIfExists(tempPath).catch(() => undefined);
         }
+      }
+      if (!moved) {
+        this.legacyCachePending = true;
+        return;
       }
       await Filesystem.rmdir({
         path: this.storagePath,
@@ -108,6 +121,15 @@ export class AndroidStorage implements StorageIntegration {
     } catch (error) {
       // No access to the old cache yet; try again on the next start.
       console.error('Failed to migrate the legacy cache:', error);
+    }
+  }
+
+  private async exists(path: string, directory: Directory): Promise<boolean> {
+    try {
+      await Filesystem.stat({ path, directory });
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -226,14 +248,36 @@ export class AndroidStorage implements StorageIntegration {
     }
   }
 
+  /**
+   * The local URL of the cached file of a URL. Files cached by older players
+   * may still use their naming rule or, until they are moved, live in the
+   * old public cache.
+   */
   async retrieveFile(url: string): Promise<string | void> {
     try {
-      const filePath = join(this.storagePath, this.getFileName(url));
-      await Filesystem.stat({ path: filePath, directory: DIR }); // Check if file exists
-      return await this.getLocalUrl(filePath);
+      const names = [this.getFileName(url)];
+      const legacyName = getLegacyFileName(url);
+      if (legacyName !== names[0] && !legacyName.includes('/')) {
+        names.push(legacyName);
+      }
+      for (const name of names) {
+        const filePath = join(this.storagePath, name);
+        if (await this.exists(filePath, DIR)) {
+          return await this.getLocalUrl(filePath);
+        }
+      }
+      if (this.legacyCachePending) {
+        for (const name of names) {
+          const filePath = join(this.storagePath, name);
+          if (await this.exists(filePath, LEGACY_DIR)) {
+            return await this.getLocalUrl(filePath, LEGACY_DIR);
+          }
+        }
+      }
     } catch {
-      return undefined; // File does not exist
+      // Not a valid URL.
     }
+    return undefined;
   }
 
   /**
@@ -332,13 +376,25 @@ export class AndroidStorage implements StorageIntegration {
    *  getLocalUrl('test/file1.txt') =>
    *    'https://localhost/_capacitor_file_/test/file1.txt'
    */
-  private async getLocalUrl(filePath: string): Promise<string> {
-    const { uri } = await Filesystem.getUri({
-      path: filePath,
-      directory: DIR,
-    });
+  private async getLocalUrl(
+    filePath: string,
+    directory: Directory = DIR
+  ): Promise<string> {
+    const { uri } = await Filesystem.getUri({ path: filePath, directory });
     return Capacitor.convertFileSrc(uri);
   }
+}
+
+/**
+ * The file name older players used for a URL: the hash plus everything
+ * between the first and second dot of the path, which differs from the
+ * current rule for paths with several dots.
+ */
+function getLegacyFileName(url: string): string {
+  const pathName = new URL(url).pathname;
+  const [, extension] = pathName.split('.');
+  const hash = simpleHash(pathName);
+  return extension ? `${hash}.${extension}` : hash;
 }
 
 /**

@@ -395,6 +395,7 @@ export class Device extends EventEmitter {
   private osUpdateTarget?: OsUpdateTarget;
   private osUpdateRetry?: ReturnType<typeof setTimeout>;
   private stopOsUpdateReports?: () => void;
+  private stopCapabilityUpdates?: () => void;
   private automationsLoad?: Promise<void>;
   private automationsLoadQueued = false;
   private wakeProgramming?: () => void;
@@ -1126,6 +1127,8 @@ export class Device extends EventEmitter {
     this.cancelLogin?.();
     clearTimeout(this.osUpdateRetry);
     this.stopOsUpdateReports?.();
+    this.stopCapabilityUpdates?.();
+    this.stopCapabilityUpdates = undefined;
     this.stopAutomations(true);
     if (this.orientationChannel && this.orientationListenerRef !== undefined) {
       this.orientationChannel.off(
@@ -1349,6 +1352,12 @@ export class Device extends EventEmitter {
       this.login(credentials, hardwareId)
         .then(() => {
           void this.updateDeviceInfo(credentials);
+          this.stopCapabilityUpdates?.();
+          this.stopCapabilityUpdates = this.integration.onCapabilitiesChange?.(
+            () => {
+              void this.updateDeviceInfo(credentials);
+            }
+          );
         })
         .catch((error) => this.handleLoginError(error));
 
@@ -2170,6 +2179,22 @@ export class Device extends EventEmitter {
     await this.integration.setSetting('BASE_URL', baseUrl);
     // Refresh the page to reinitialize the player with the new base url.
     location.reload();
+  }
+
+  /**
+   * The dashboard that registers devices of the current server, for the
+   * registration QR code. Undefined when it is unknown, e.g. for a custom
+   * server: dashboards are served on their own domains.
+   */
+  getRegistrationDashboardUrl(): string | undefined {
+    const servers = this.getAvailableBaseUrls();
+    const current = normalizeServerUrl(this.baseUrl);
+    const server = servers.find(({ url }) => url === current);
+    if (server?.dashboardUrl) return server.dashboardUrl;
+    if (this.fixedServer || current === getDefaultServer(servers).url) {
+      return import.meta.env.VITE_DASHBOARD_URL || window.location.origin;
+    }
+    return undefined;
   }
 
   /** The saved server, or the default one. */
