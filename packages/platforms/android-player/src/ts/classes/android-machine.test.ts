@@ -337,7 +337,9 @@ describe('AndroidMachine', () => {
     });
 
     it('stops waiting when the late check fails or is denied', async () => {
-      vi.useFakeTimers();
+      // Only the retry delay: faking every timer API also catches runtime
+      // timers that re-arm forever.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       try {
         vi.mocked(Castmill.getPrivileges)
           .mockResolvedValueOnce({ privileged: false, pending: true })
@@ -347,7 +349,8 @@ describe('AndroidMachine', () => {
 
         const created = await AndroidMachine.create();
         const unsubscribe = created.onCapabilitiesChange(listener);
-        await vi.runAllTimersAsync();
+        // Two retries, then a few more delays to show the waiting stopped.
+        await vi.advanceTimersByTimeAsync(5000);
 
         expect(Castmill.getPrivileges).toHaveBeenCalledTimes(3);
         expect(listener).not.toHaveBeenCalled();
