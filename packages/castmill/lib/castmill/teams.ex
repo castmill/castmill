@@ -750,7 +750,7 @@ defmodule Castmill.Teams do
         team_name,
         email,
         token,
-        network.domain,
+        brand.dashboard_url || network.domain,
         brand
       )
 
