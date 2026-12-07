@@ -85,4 +85,17 @@ defmodule Castmill.EmailCustomDomainTest do
       true
     end)
   end
+
+  test "team invitations link to the custom domain", %{network: network} do
+    org = organization_fixture(%{name: "Lobby Org", network_id: network.id})
+    team = Castmill.TeamsFixtures.team_fixture(%{organization_id: org.id})
+
+    {:ok, _} = Castmill.Teams.add_invitation_to_team(org.id, team.id, "new@tpd.test")
+
+    assert_email_sent(fn email ->
+      assert email.text_body =~ "https://app.tpd.test/invite/?token="
+      refute email.text_body =~ "net-tpd.castmill.test"
+      true
+    end)
+  end
 end
