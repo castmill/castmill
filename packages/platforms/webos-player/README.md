@@ -13,9 +13,8 @@ displays running webOS Signage. It combines:
 
 This package targets **webOS Signage**, not the consumer LG webOS TV platform.
 The application ID is `com.lg.app.signage`, the launcher title is
-**Castmill Player**, and the current release is `1.0.0-a`. webOS only
-accepts numeric `major.minor.patch` app versions, so the IPK's `appinfo.json`
-version is `1.0.0`.
+**Castmill Player**, and the current application version is `1.0.0`. webOS
+only accepts numeric `major.minor.patch` app versions in `appinfo.json`.
 
 ## Project layout
 

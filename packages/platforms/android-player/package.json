@@ -1,6 +1,6 @@
 {
   "name": "@castmill/android-player",
-  "version": "1.0.0-a",
+  "version": "1.0.0",
   "description": "Castmill Player Android App",
   "license": "AGPL-3.0-or-later",
   "author": "Castmill AB",
