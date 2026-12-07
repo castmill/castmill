@@ -310,6 +310,7 @@ jobs:
       - name: Run Android Java unit tests
         if: matrix.platform.name == 'android-player'
         run: |
+          set -o pipefail
           yarn build
           npx cap sync android
           cd android
