@@ -1,0 +1,149 @@
+.unregistered-andromote {
+  margin-block-end: 1em;
+  min-width: 0;
+}
+
+.unregistered-andromote-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+
+  > li {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5em;
+    padding: 0.75em 0.9em;
+    border: 1px solid var(--cm-border-color);
+    border-radius: 0.5em;
+    background: var(--cm-bg-secondary);
+    min-width: 0;
+  }
+}
+
+.unregistered-andromote-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4em 0.8em;
+}
+
+.unregistered-andromote-name {
+  font-weight: 600;
+  color: var(--cm-text-primary);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.unregistered-andromote-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.2em 0.7em;
+  border-radius: 999em;
+  font-size: 0.8em;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--cm-error-bg);
+  color: var(--cm-error-color);
+
+  &::before {
+    content: '';
+    width: 0.5em;
+    height: 0.5em;
+    border-radius: 50%;
+    background: currentColor;
+  }
+
+  &[data-status='online'] {
+    background: var(--cm-success-bg);
+    color: var(--cm-success-color);
+  }
+}
+
+.unregistered-andromote-muted {
+  margin: 0;
+  color: var(--cm-text-secondary);
+  font-size: 0.875em;
+  overflow-wrap: anywhere;
+}
+
+.unregistered-andromote-info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4em 1.5em;
+  margin: 0;
+  font-size: 0.875em;
+
+  div {
+    min-width: 0;
+  }
+
+  dt {
+    color: var(--cm-text-secondary);
+  }
+
+  dd {
+    margin: 0;
+    color: var(--cm-text-primary);
+    overflow-wrap: anywhere;
+  }
+}
+
+.unregistered-andromote-session {
+  margin: 0;
+  padding: 0.4em 0.7em;
+  border-radius: 0.4em;
+  background: rgba(var(--cm-success-rgb), 0.1);
+  color: var(--cm-text-primary);
+  font-size: 0.875em;
+}
+
+.unregistered-andromote-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6em;
+}
+
+.unregistered-andromote-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45em;
+  min-height: 2.75em;
+  padding: 0.4em 1em;
+  border: 1px solid var(--cm-border-color);
+  border-radius: 0.45em;
+  background: var(--cm-bg-primary);
+  color: var(--cm-text-primary);
+  font: inherit;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--cm-bg-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--cm-focus-ring);
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  &.primary {
+    border-color: var(--cm-primary);
+    background: var(--cm-primary);
+    color: var(--cm-text-on-primary);
+
+    &:hover:not(:disabled) {
+      background: var(--cm-primary-hover);
+    }
+  }
+}

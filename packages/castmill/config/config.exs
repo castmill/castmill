@@ -74,6 +74,9 @@ config :phoenix, :json_library, Jason
 
 config :phoenix, :filter_parameters, [
   "password",
+  # Substring match: also covers device_token and enrollment_secret.
+  "token",
+  "secret",
   "signature",
   "client_data",
   "attestation_object",

@@ -286,6 +286,20 @@ defmodule Castmill.Devices do
   def register_device(organization_id, pincode, attrs \\ %{}, opts \\ %{})
 
   def register_device(organization_id, pincode, attrs, opts) when is_binary(pincode) do
+    organization_id
+    |> do_register_device(pincode, attrs, opts)
+    |> tap(fn
+      # A removed device registered again: link its Andromote installation.
+      {:ok, {%Device{} = device, _token}} -> Castmill.Andromote.relink_device(device)
+      _ -> :ok
+    end)
+  end
+
+  def register_device(_organization_id, _pincode, _attrs, _opts) do
+    {:error, :invalid_pincode}
+  end
+
+  defp do_register_device(organization_id, pincode, attrs, opts) do
     Repo.transaction(fn ->
       # Make pincode comparison case-insensitive
       normalized_pincode = String.upcase(pincode)
@@ -308,10 +322,6 @@ defmodule Castmill.Devices do
         Repo.rollback(:invalid_pincode)
       end
     end)
-  end
-
-  def register_device(_organization_id, _pincode, _attrs, _opts) do
-    {:error, :invalid_pincode}
   end
 
   defp handle_non_expired_device(devices_registration, organization_id, opts, attrs) do
@@ -582,8 +592,18 @@ defmodule Castmill.Devices do
   `actor_id:` in `opts` is the user who removed it, shown in the notification.
   """
   def delete_device(%Device{} = device, opts \\ []) do
-    # Delete the device from the database first
-    result = Repo.delete(device)
+    # Delete the device from the database first. An active Andromote
+    # installation is kept as unregistered so the device stays reachable.
+    result =
+      Repo.transaction(fn ->
+        # Callers may pass a struct with only the id; detaching needs the stored fields.
+        Castmill.Andromote.detach_device(Repo.get(Device, device.id) || device)
+
+        case Repo.delete(device) do
+          {:ok, deleted} -> deleted
+          {:error, error} -> Repo.rollback(error)
+        end
+      end)
 
     # After successful deletion, notify the device so it can clear its data
     # If the device is offline or the message fails, it will detect the deletion

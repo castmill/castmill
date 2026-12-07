@@ -120,6 +120,10 @@ export class AndroidMachine implements Machine {
     };
   }
 
+  supportsRemoteManagement(): boolean {
+    return true;
+  }
+
   async setSetting(key: SettingKey, value: string): Promise<void> {
     await Preferences.set({
       key,

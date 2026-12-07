@@ -155,7 +155,8 @@ table: {
 
 Breakpoints live in `hooks/useMediaQuery.ts`: `BREAKPOINTS_EM` (phone 36,
 tablet 48, wide 64), `PHONE_LAYOUT_QUERY`, `TABLET_LAYOUT_QUERY`,
-`WIDE_LAYOUT_QUERY`, `COARSE_POINTER_QUERY`, `useCoarsePointer()` and
+`WIDE_LAYOUT_QUERY`, `COARSE_POINTER_QUERY`, `PHONE_LANDSCAPE_QUERY`
+(touch phones held sideways, ≤ 30em high), `useCoarsePointer()` and
 `matchesMediaQuery()` for one-off checks in event handlers. Use these instead
 of query literals in TS; SCSS `@media` rules repeat the em values. For
 em-based container measurements use `elementEm(el)`/`widthInEm(el)`

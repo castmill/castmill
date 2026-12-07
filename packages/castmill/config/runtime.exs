@@ -39,6 +39,18 @@ case System.get_env("TRUSTED_PROXIES") do
     config :castmill, :trusted_proxies, Utils.RemoteIp.parse_trusted_proxies!(proxies)
 end
 
+# Andromote inter-node bridge (optional; see agents/systems/ANDROMOTE.md).
+case System.get_env("ANDROMOTE_BRIDGE_PORT") do
+  port when port in [nil, ""] ->
+    :ok
+
+  port ->
+    config :castmill, Castmill.Andromote.Bridge,
+      port: String.to_integer(port),
+      host: System.get_env("ANDROMOTE_BRIDGE_HOST"),
+      secret: System.get_env("ANDROMOTE_BRIDGE_SECRET")
+end
+
 case System.get_env("MEDIA_PUBLIC_BASE_URL") do
   base_url when base_url in [nil, ""] ->
     :ok

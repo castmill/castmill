@@ -68,6 +68,18 @@ const CompleteRecovery = lazy(
 );
 const SetupPasskey = lazy(() => import('./components/login/setup-passkey'));
 const NotFound = lazy(() => import('./components/not-found'));
+const AndromotePage = lazy(
+  () => import('./pages/andromote-page/andromote-page')
+);
+const OrganizationAndromotePage = organizationRoute(AndromotePage);
+const UnregisteredAndromotePage = lazy(() =>
+  import('./pages/andromote-page/andromote-page').then((m) => ({
+    default: m.UnregisteredAndromotePage,
+  }))
+);
+const OrganizationUnregisteredAndromotePage = organizationRoute(
+  UnregisteredAndromotePage
+);
 
 const root = document.getElementById('root');
 
@@ -267,6 +279,32 @@ render(() => {
                 component={OrganizationsInvitationPage}
               />
               <Route path="/invite" component={TeamsInvitationPage} />
+
+              {/* Full-screen Andromote remote session (no Topbar/Footer) */}
+              <Route
+                path="/org/:orgId/devices/:deviceId/andromote"
+                component={(props: any) => (
+                  <Suspense fallback={<LoadingFallback />}>
+                    <ProtectedRoute>
+                      {() => <OrganizationAndromotePage {...props} />}
+                    </ProtectedRoute>
+                  </Suspense>
+                )}
+              />
+
+              {/* Andromote on a device removed from Castmill */}
+              <Route
+                path="/org/:orgId/andromote/unregistered/:installationId"
+                component={(props: any) => (
+                  <Suspense fallback={<LoadingFallback />}>
+                    <ProtectedRoute>
+                      {() => (
+                        <OrganizationUnregisteredAndromotePage {...props} />
+                      )}
+                    </ProtectedRoute>
+                  </Suspense>
+                )}
+              />
 
               {/* Routes with App wrapper (Topbar + Footer) */}
               <Route path="/" component={App}>

@@ -91,10 +91,7 @@ export const deviceActionSummary = (
   return parts.join(' · ');
 };
 
-const viaLabel = (
-  via: DeviceAutomation['via'][number],
-  t: Translate
-): string =>
+const viaLabel = (via: DeviceAutomation['via'][number], t: Translate): string =>
   via.type === 'channel'
     ? t('automations.device.viaChannel', {
         name: via.name || `#${via.id ?? ''}`,

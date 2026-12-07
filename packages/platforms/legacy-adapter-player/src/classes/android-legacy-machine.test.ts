@@ -39,6 +39,10 @@ describe('AndroidLegacyMachine', () => {
     vi.unstubAllGlobals();
   });
 
+  it('supports remote management (Andromote)', () => {
+    expect(machine.supportsRemoteManagement()).toBe(true);
+  });
+
   it('should initialize legacy with heartbeat and player ready', () => {
     const setIntervalSpy = vi.spyOn(global, 'setInterval');
     const setTimeoutSpy = vi.spyOn(global, 'setTimeout');

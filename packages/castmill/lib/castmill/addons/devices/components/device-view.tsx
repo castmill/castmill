@@ -17,6 +17,7 @@ import {
   BsHddStack,
   BsLightningCharge,
   BsListUl,
+  BsPhone,
   BsTools,
   BsCloudArrowDown,
 } from 'solid-icons/bs';
@@ -32,6 +33,8 @@ import { Device } from '../interfaces/device.interface';
 import { Channels } from './channels';
 import { DeviceNowPlaying } from './device-now-playing';
 import { Maintainance } from './maintainance';
+import { AndromotePanel } from './andromote-panel';
+import { createAndromoteController } from './andromote-controller';
 import { DeviceLogs } from './device-events';
 import { DeviceDetails, DeviceUpdate } from './device-details';
 import { DevicesService } from '../services/devices.service';
@@ -81,6 +84,34 @@ const DeviceView: Component<{
   const canEdit = () =>
     !props.store?.permissions ||
     props.store.permissions.matrix.devices.includes('update');
+
+  const canRemoteAccess = () =>
+    !!props.store?.permissions?.matrix?.devices?.includes('remote_access');
+
+  const remoteSupported = () =>
+    props.device.info?.capabilities?.remote_management === true;
+
+  // Shared by the Maintenance shortcut and the Remote tab; polls only while
+  // one of them is shown.
+  const andromote = createAndromoteController({
+    get baseUrl() {
+      return props.baseUrl;
+    },
+    get organizationId() {
+      return props.organization_id;
+    },
+    get deviceId() {
+      return props.device.id;
+    },
+    get canRemoteAccess() {
+      return canRemoteAccess();
+    },
+    get socket() {
+      return props.store?.socket as any;
+    },
+    poll: () => activeId() === 'maintenance' || activeId() === 'remote',
+    t,
+  });
 
   const updateDevice = async (device: DeviceUpdate) => {
     setLoading(true);
@@ -268,8 +299,31 @@ const DeviceView: Component<{
           onDeviceUpdated={(device) => {
             props.onChange?.({ ...props.device, ...device });
           }}
+          andromote={andromote}
+          onManageRemote={() => showSection('remote')}
           t={t}
         />
+      ),
+    },
+    // Andromote remote management on rooted Android players.
+    {
+      id: 'remote',
+      title: () => t('devices.andromote.tabTitle'),
+      icon: BsPhone,
+      visible: () => remoteSupported() || !!andromote.installation(),
+      content: () => (
+        <div class="device-panel-stack">
+          <AndromotePanel
+            baseUrl={props.baseUrl}
+            organizationId={props.organization_id}
+            deviceId={props.device.id}
+            canRemoteAccess={canRemoteAccess()}
+            supported={remoteSupported()}
+            controller={andromote}
+            formatDate={props.store?.i18n?.formatDate}
+            t={t}
+          />
+        </div>
       ),
     },
   ];
@@ -303,6 +357,11 @@ const DeviceView: Component<{
   const selectSection = (index: number, focus = false) => {
     setActiveId(sections()[index].id);
     revealTab(tabRefs[sections()[index].id], focus);
+  };
+
+  const showSection = (id: string) => {
+    const index = sections().findIndex((section) => section.id === id);
+    if (index >= 0) selectSection(index, true);
   };
 
   const onTabKeyDown = (event: KeyboardEvent) => {

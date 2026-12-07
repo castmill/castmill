@@ -55,6 +55,10 @@ describe('AndroidMachine', () => {
     vi.resetAllMocks();
   });
 
+  it('supports remote management (Andromote)', () => {
+    expect(machine.supportsRemoteManagement()).toBe(true);
+  });
+
   it('should return machine GUID', async () => {
     const mockDeviceId = { identifier: '1234-5678-9012' };
     vi.mocked(Device.getId).mockResolvedValue(mockDeviceId);

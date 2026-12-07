@@ -2184,6 +2184,7 @@ describe('Device - loginOrRegister (non-blocking login)', () => {
                 update: false,
                 updateFirmware: false,
                 orientation: true,
+                remote_management: false,
                 automation_sources: ['clock'],
                 automation_actions: ['interrupt'],
                 // Detected hardware capabilities (jsdom has no WebGL, so the

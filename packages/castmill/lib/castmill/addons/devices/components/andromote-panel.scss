@@ -1,0 +1,228 @@
+.andromote-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9em;
+  min-width: 0;
+}
+
+.andromote-panel-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.2em 0.7em;
+  border-radius: 999em;
+  background: var(--cm-bg-tertiary);
+  color: var(--cm-text-secondary);
+  font-size: 0.8em;
+  font-weight: 600;
+  white-space: nowrap;
+
+  &::before {
+    content: '';
+    width: 0.5em;
+    height: 0.5em;
+    border-radius: 50%;
+    background: currentColor;
+  }
+
+  &[data-status='online'] {
+    background: var(--cm-success-bg);
+    color: var(--cm-success-color);
+  }
+
+  &[data-status='pending'] {
+    background: var(--cm-warning-bg);
+    color: var(--cm-warning-color);
+  }
+
+  &[data-status='revoked'],
+  &[data-status='offline'] {
+    background: var(--cm-error-bg);
+    color: var(--cm-error-color);
+  }
+}
+
+.andromote-panel-muted {
+  margin: 0;
+  color: var(--cm-text-secondary);
+  font-size: 0.875em;
+}
+
+.andromote-panel-error {
+  margin: 0;
+  color: var(--cm-error);
+}
+
+.andromote-panel-notice {
+  margin: 0;
+  padding: 0.6em 0.8em;
+  border-radius: 0.45em;
+  background: var(--cm-warning-bg);
+  color: var(--cm-warning-color);
+  font-size: 0.875em;
+}
+
+.andromote-panel-row,
+.andromote-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6em;
+
+  .device-text-button {
+    min-height: 2.75em;
+  }
+}
+
+.device-text-button.andromote-panel-primary {
+  border-color: var(--cm-primary);
+  background: var(--cm-primary);
+  color: var(--cm-text-on-primary);
+
+  &:hover:not(:disabled) {
+    background: var(--cm-primary-hover);
+    color: var(--cm-text-on-primary);
+  }
+}
+
+.andromote-panel-session {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6em;
+  padding: 0.6em 0.8em;
+  border: 1px solid rgba(var(--cm-success-rgb), 0.4);
+  border-radius: 0.45em;
+  background: rgba(var(--cm-success-rgb), 0.08);
+
+  p {
+    flex: 1 1 14em;
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .device-text-button {
+    min-height: 2.75em;
+  }
+}
+
+.andromote-panel-live {
+  width: 0.6em;
+  height: 0.6em;
+  border-radius: 50%;
+  background: var(--cm-success);
+  flex-shrink: 0;
+}
+
+.andromote-panel-events {
+  border-top: 1px solid var(--cm-border-color);
+  padding-top: 0.6em;
+
+  summary {
+    min-height: 2.75em;
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--cm-text-primary);
+    list-style: none;
+
+    &::-webkit-details-marker {
+      display: none;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--cm-focus-ring);
+      outline-offset: 2px;
+    }
+  }
+}
+
+.andromote-panel-chevron {
+  flex-shrink: 0;
+  transition: transform 0.15s ease;
+
+  [open] > summary > & {
+    transform: rotate(180deg);
+  }
+}
+
+.andromote-panel-connections {
+  border-top: 1px solid var(--cm-border-color);
+  padding-top: 0.6em;
+  min-width: 0;
+
+  h4 {
+    margin: 0 0 0.3em;
+    font-size: 1em;
+    font-weight: 600;
+    color: var(--cm-text-primary);
+  }
+
+  li[data-status='active'] .andromote-panel-event-type::before,
+  li[data-status='requested'] .andromote-panel-event-type::before {
+    content: '';
+    display: inline-block;
+    width: 0.5em;
+    height: 0.5em;
+    margin-inline-end: 0.4em;
+    border-radius: 50%;
+    background: var(--cm-success);
+    vertical-align: middle;
+  }
+}
+
+.andromote-panel-event-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15em;
+    padding: 0.55em 0;
+    border-top: 1px solid var(--cm-border-subtle);
+    min-width: 0;
+  }
+}
+
+.andromote-panel-event-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.2em 0.8em;
+
+  time {
+    color: var(--cm-text-secondary);
+    font-size: 0.8em;
+  }
+}
+
+.andromote-panel-event-type {
+  font-weight: 600;
+}
+
+.andromote-panel-event-meta {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78em;
+  color: var(--cm-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+// Maintenance tab shortcut.
+.andromote-shortcut-manage {
+  margin-inline-start: auto;
+}
+
+.andromote-shortcut-chevron {
+  flex-shrink: 0;
+
+  [dir='rtl'] & {
+    transform: scaleX(-1);
+  }
+}

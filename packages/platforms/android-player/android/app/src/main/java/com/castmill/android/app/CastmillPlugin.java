@@ -343,6 +343,7 @@ public class CastmillPlugin extends Plugin {
         Log.d(TAG, "quit");
 
         stopWatchdogApp();
+        LifecycleMarker.markUserQuit(getContext());
         //System.exit(0);
 
         getActivity().finishAffinity();

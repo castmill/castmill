@@ -124,6 +124,7 @@ defmodule CastmillWeb.DeviceControllerTest do
           "update" => true,
           "updateFirmware" => true,
           "orientation" => true,
+          "remote_management" => true,
           "display_outputs" => 2,
           "gpu" => true,
           "css_hardware" => true,

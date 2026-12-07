@@ -272,13 +272,17 @@ The Android integration also:
 - reports hardware details: CPU, memory, GPU (WebGL renderer), display mode,
   and hardware video decoders;
 - clears the WebView HTTP cache when the dashboard requests **Clear cache**;
-  and
+- on Quit, writes `castmill-user-quit.json` to its external files dir
+  (`Android/data/com.castmill.android.app/files/`) and deletes it whenever the
+  activity resumes (`LifecycleMarker`); and
 - launches the separate watchdog app (`com.castmill.android.watchdog`) when
   it is installed.
 
 The watchdog application is not included in this package. The player still
 starts without it but cannot rely on the watchdog to recover a stopped
-process.
+process. On devices with Andromote, the Andromote agent keeps the player
+running and in front instead, honours the quit marker, and disables the old
+watchdog apps (see `packages/platforms/andromote/README.md`).
 
 ### Privileged actions
 
@@ -352,6 +356,10 @@ publishing pipeline in this repository. If release signing variables are not
 provided, Gradle signs the release build with the Android debug key so it can
 be installed for testing. A debug-signed release must not be distributed as an
 official production build.
+
+Andromote must be signed with the same key as this player. See
+[Android release signing](../../../agents/infrastructure/ANDROID-SIGNING.md)
+for the full production signing procedure for both apps.
 
 ### Generate a local signing key
 
