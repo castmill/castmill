@@ -13,9 +13,9 @@ displays running webOS Signage. It combines:
 
 This package targets **webOS Signage**, not the consumer LG webOS TV platform.
 The application ID is `com.lg.app.signage`, the launcher title is
-**Castmill Player**, and the current release is `2.0.0-alpha`. webOS only
+**Castmill Player**, and the current release is `1.0.0-a`. webOS only
 accepts numeric `major.minor.patch` app versions, so the IPK's `appinfo.json`
-version is `2.0.0`.
+version is `1.0.0`.
 
 ## Project layout
 
@@ -383,7 +383,7 @@ plain HTTP.
 | Field                 | Current value        |
 | --------------------- | -------------------- |
 | `id`                  | `com.lg.app.signage` |
-| `version`             | `2.0.0`              |
+| `version`             | `1.0.0`              |
 | `vendor`              | `Castmill AB`        |
 | `type`                | `web`                |
 | `main`                | `index.html`         |
@@ -465,7 +465,7 @@ the port).
 With the current metadata, the output is:
 
 ```text
-build/com.lg.app.signage_2.0.0_all.ipk
+build/com.lg.app.signage_1.0.0_all.ipk
 ```
 
 The complete unsigned build flow is:
@@ -540,7 +540,7 @@ Install the generated IPK:
 
 ```bash
 ares-install \
-  build/com.lg.app.signage_2.0.0_all.ipk \
+  build/com.lg.app.signage_1.0.0_all.ipk \
   --device castmill-display
 ```
 
