@@ -319,15 +319,19 @@ defmodule Castmill.OsDisplays do
         )
       )
 
-    others = Enum.reject(layout.walls, &(hd(&1["outputs"]) == ctx.output))
+    # Walls kept from before are checked again: an output of theirs may have
+    # been registered by another organization since.
+    others =
+      layout.walls
+      |> Enum.reject(&(hd(&1["outputs"]) == ctx.output))
+      |> still_own(ctx)
 
     case validate_wall(wall, others, ctx) do
       :ok ->
         layout
         |> Ecto.Changeset.change(
           walls: others ++ List.wrap(wall),
-          # Above what the PC runs too: it ignores revisions that aren't newer.
-          revision: max(layout.revision, ctx.report["revision"]) + 1,
+          revision: next_revision(ctx),
           error: nil
         )
         |> Repo.update!()
@@ -358,20 +362,83 @@ defmodule Castmill.OsDisplays do
     end
   end
 
+  # The next revision for the PC, for whichever organization changes it: one
+  # counter per PC, above what the PC runs too (it ignores revisions that
+  # aren't newer). Two organizations never get the same one.
+  defp next_revision(ctx) do
+    floor = ctx.report["revision"]
+
+    %{rows: [[revision]]} =
+      Repo.query!(
+        """
+        INSERT INTO os_display_revisions (host, revision) VALUES ($1, $2 + 1)
+        ON CONFLICT (host) DO UPDATE
+          SET revision = GREATEST(os_display_revisions.revision, $2) + 1
+        RETURNING revision
+        """,
+        [ctx.host, floor]
+      )
+
+    revision
+  end
+
+  # The organization's saved walls that it may still have: every output
+  # known to the PC and none taken by another organization meanwhile.
+  defp still_own(walls, ctx) do
+    known = MapSet.new(ctx.report["outputs"], & &1["name"])
+
+    Enum.filter(walls, fn wall ->
+      Enum.all?(
+        wall["outputs"],
+        &(MapSet.member?(known, &1) and not MapSet.member?(ctx.foreign, &1))
+      )
+    end)
+  end
+
   @doc """
-  Pushes the organization's layout to a device of the PC if the PC runs an
-  older revision: after the device joined or reported. The PC refuses a
-  revision it already accepted (and undid).
+  Brings the PC of a device in line with the organization's layout, after
+  the device joined or reported:
+
+  * the PC runs an older revision: the layout is sent (again). The PC
+    refuses a revision it already accepted and undid, so an undone layout
+    isn't forced on it;
+  * the PC runs a newer revision without the organization's walls (another
+    organization's change was built before the PC ran them): the layout
+    gets a new revision and is sent once more.
   """
   def sync(device_id) when is_binary(device_id) do
     with %Device{} = device <- Repo.get(Device, device_id),
          %{} = ctx <- context(device),
-         reported = ctx.report["revision"],
-         %Layout{revision: revision} = layout when revision > reported <- get_layout(ctx) do
-      broadcast(device, "displays", layout_message(ctx, layout))
+         %Layout{} = layout <- get_layout(ctx) do
+      reported = ctx.report["revision"]
+      wanted = still_own(layout.walls, ctx)
+
+      cond do
+        layout.revision > reported ->
+          broadcast(device, "displays", layout_message(ctx, layout))
+
+        layout.revision < reported and
+            not same_walls?(wanted, own_walls(ctx.report["walls"], ctx)) ->
+          {:ok, layout} =
+            Repo.transaction(fn ->
+              layout
+              |> Ecto.Changeset.change(walls: wanted, revision: next_revision(ctx), error: nil)
+              |> Repo.update!()
+            end)
+
+          broadcast(device, "displays", layout_message(ctx, layout))
+
+        true ->
+          :ok
+      end
     else
       _ -> :ok
     end
+  end
+
+  defp same_walls?(a, b) do
+    key = fn w -> {w["grid"], w["outputs"], w["bezel"] || [0, 0]} end
+    MapSet.new(a, key) == MapSet.new(b, key)
   end
 
   defp push_layout(ctx, layout) do
@@ -392,7 +459,8 @@ defmodule Castmill.OsDisplays do
     %{
       host: ctx.host,
       revision: layout.revision,
-      walls: Enum.filter(ctx.report["walls"], &foreign_wall?(&1, ctx)) ++ layout.walls
+      walls:
+        Enum.filter(ctx.report["walls"], &foreign_wall?(&1, ctx)) ++ still_own(layout.walls, ctx)
     }
   end
 

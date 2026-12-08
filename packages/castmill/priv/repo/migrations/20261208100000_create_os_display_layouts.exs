@@ -27,6 +27,13 @@ defmodule Castmill.Repo.Migrations.CreateOsDisplayLayouts do
 
     create(unique_index(:os_display_layouts, [:organization_id, :host]))
 
+    # One revision counter per PC, shared by the organizations on it: the PC
+    # takes a layout only if its revision is newer than the last one.
+    create table(:os_display_revisions, primary_key: false) do
+      add(:host, :string, primary_key: true)
+      add(:revision, :bigint, null: false)
+    end
+
     alter table(:devices) do
       # Last displays:report from the device: the PC's outputs and walls.
       add(:displays_report, :map)

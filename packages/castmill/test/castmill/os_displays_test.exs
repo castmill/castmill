@@ -245,6 +245,52 @@ defmodule Castmill.OsDisplaysTest do
              ]
     end
 
+    test "both change the PC before it reports: different revisions, and the one that lost is sent again",
+         %{first: first, theirs: theirs} do
+      assert {:ok, %{revision: 1}} = OsDisplays.set_wall(first, wall(["HDMI-A-1", "HDMI-A-2"]))
+      assert {:ok, %{revision: 2}} = OsDisplays.set_wall(theirs, wall(["HDMI-A-3", "HDMI-A-4"]))
+
+      # The PC ends up running revision 2, built before it ran our wall.
+      their_wall = wall(["HDMI-A-3", "HDMI-A-4"])
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{first.id}")
+
+      {:ok, _} =
+        OsDisplays.record_report(first.id, report(%{"revision" => 2, "walls" => [their_wall]}))
+
+      OsDisplays.sync(first.id)
+      assert_receive %{event: "displays", payload: %{revision: 3, walls: walls}}
+
+      assert Enum.map(walls, & &1["outputs"]) == [
+               ["HDMI-A-3", "HDMI-A-4"],
+               ["HDMI-A-1", "HDMI-A-2"]
+             ]
+
+      # Once the PC runs both, nothing more is sent.
+      {:ok, _} = OsDisplays.record_report(first.id, report(%{"revision" => 3, "walls" => walls}))
+      OsDisplays.sync(first.id)
+      refute_receive %{event: "displays"}, 50
+    end
+
+    test "a saved wall isn't sent once one of its outputs belongs to the other organization",
+         %{org: org, first: first, theirs: theirs} do
+      # Output 4 is free: we put it in a wall, then they register a device on it.
+      assert {:ok, _} = OsDisplays.set_wall(first, wall(["HDMI-A-1", "HDMI-A-4"]))
+
+      device(
+        Castmill.Repo.get!(Castmill.Organizations.Organization, theirs.organization_id),
+        "#{@host}-HDMI-A-4",
+        "Theirs too"
+      )
+
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{first.id}")
+      OsDisplays.sync(first.id)
+      assert_receive %{event: "displays", payload: %{walls: []}}
+
+      # A change to another of our walls drops it from what is saved too.
+      second = device(org, "#{@host}-HDMI-A-2", "Second")
+      assert {:ok, %{walls: []}} = OsDisplays.set_wall(second, nil)
+    end
+
     test "what the other organization stores never reaches this organization's devices",
          %{first: first, theirs: theirs} do
       # Their wall on a free output, saved in Castmill but not run by the PC

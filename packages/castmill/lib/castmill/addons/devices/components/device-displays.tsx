@@ -119,6 +119,8 @@ export const DeviceDisplays: Component<{
     setCols(c);
     setRows(r);
     setCells(next);
+    // The selected place may be gone.
+    setPicked(undefined);
   };
 
   const startEditing = () => {
