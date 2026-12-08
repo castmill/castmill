@@ -1,0 +1,66 @@
+defmodule CastmillWeb.OsDisplaysController do
+  @moduledoc """
+  The "Screens" section of a Castmill OS device in the dashboard: the outputs
+  of its PC and its video walls (castmill-os ADR-0013). Viewing needs
+  permission to view devices; changing the layout and showing the screens'
+  numbers need permission to update devices. `Castmill.OsDisplays` limits
+  both to the outputs the device's organization may change.
+  """
+  use CastmillWeb, :controller
+  use CastmillWeb.AccessActorBehaviour
+
+  alias Castmill.Devices
+  alias Castmill.Organizations
+  alias Castmill.OsDisplays
+  alias Castmill.Plug.AuthorizeDash
+
+  action_fallback(CastmillWeb.FallbackController)
+
+  @impl CastmillWeb.AccessActorBehaviour
+  def check_access(actor_id, action, %{"device_id" => device_id})
+      when action in [:show, :update, :identify] do
+    permission = if action == :show, do: :show, else: :update
+
+    case Devices.get_device(device_id) do
+      nil ->
+        {:ok, false}
+
+      device ->
+        {:ok, Organizations.has_access(device.organization_id, actor_id, "devices", permission)}
+    end
+  end
+
+  def check_access(_actor_id, _action, _params), do: {:ok, false}
+
+  plug(AuthorizeDash, %{} when action in [:show, :update, :identify])
+
+  @doc "GET /dashboard/devices/:device_id/displays"
+  def show(conn, %{"device_id" => device_id}) do
+    json(conn, %{displays: OsDisplays.view(Devices.get_device(device_id))})
+  end
+
+  @doc "PUT /dashboard/devices/:device_id/displays"
+  def update(conn, %{"device_id" => device_id} = params) do
+    case OsDisplays.set_walls(Devices.get_device(device_id), params["walls"]) do
+      {:ok, view} -> json(conn, %{displays: view})
+      {:error, reason} -> error(conn, reason)
+    end
+  end
+
+  @doc "POST /dashboard/devices/:device_id/displays/identify"
+  def identify(conn, %{"device_id" => device_id}) do
+    case OsDisplays.identify(Devices.get_device(device_id)) do
+      :ok -> json(conn, %{})
+      {:error, reason} -> error(conn, reason)
+    end
+  end
+
+  defp error(conn, :not_available),
+    do: conn |> put_status(:not_found) |> json(%{error: "not_available"})
+
+  defp error(conn, {:invalid, _}),
+    do: conn |> put_status(:unprocessable_entity) |> json(%{error: "invalid"})
+
+  defp error(conn, reason) when reason in [:output_in_two_walls, :output_not_available],
+    do: conn |> put_status(:unprocessable_entity) |> json(%{error: to_string(reason)})
+end
