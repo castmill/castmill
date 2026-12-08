@@ -36,9 +36,10 @@ enableDebugOverlayFromEnv(import.meta.env?.VITE_DEBUG_OVERLAY);
     true,
     '/'
   );
-  // Served by a Castmill server: connect to it unless another is selected.
+  // Served by a Castmill server: always connect to it. Other servers only
+  // allow their own player origins, so the menu offers no server selection.
   // The server renders its dashboard (DASHBOARD_URL) for the registration QR
-  // code; without it only the pincode is shown.
+  // code.
   const element = document.getElementById('device');
   const device = new Device(machine, browserCache, {
     servers: withDefaultServer(
@@ -48,7 +49,7 @@ enableDebugOverlayFromEnv(import.meta.env?.VITE_DEBUG_OVERLAY);
     ),
   });
 
-  await device.init();
+  await device.init(window.location.origin);
   await browserCache.init();
 
   mountDevice(element, device);

@@ -1,7 +1,7 @@
 import { expect } from 'chai';
 import { describe, it, afterEach } from 'mocha';
 import { firstValueFrom, NEVER, of, ReplaySubject, Subscription } from 'rxjs';
-import { take } from 'rxjs/operators';
+import { take, tap } from 'rxjs/operators';
 import { spy, stub, restore, useFakeTimers } from 'sinon';
 
 import {
@@ -373,6 +373,49 @@ describe('Player loop duration refresh', () => {
       clock.tick(800);
 
       expect(play.calledTwice).to.equal(true);
+    } finally {
+      player.stop();
+      clock.restore();
+    }
+  });
+
+  it('plays an appended layer when the running snapshot ends', () => {
+    const clock = useFakeTimers({ now: 1_000_000 });
+    const layer = (duration: number) => ({ duration: () => duration });
+    const first = layer(10000);
+    const layers: any[] = [first];
+    const seek = spy((offset: number) => of([offset, 1000]));
+    const playlist: any = {
+      time: 0,
+      revision: 1,
+      layers,
+      seek,
+      // Like the playlist clock: the snapshot wraps at its own duration.
+      play: (_: any, timer$: any) =>
+        timer$.pipe(
+          tap((value: number) => (playlist.time = value % first.duration()))
+        ),
+      layerDurations: () => layers.map((entry) => entry.duration()),
+      duration: () =>
+        layers.reduce((acc: number, entry: any) => acc + entry.duration(), 0),
+      toggleDebug: () => {},
+    };
+    const player = new Player(playlist, {
+      toggleDebug: () => {},
+      setViewport: () => {},
+    } as any);
+    try {
+      player.play({ loop: true });
+      clock.tick(5000);
+      layers.push(layer(10000));
+      playlist.revision = 2;
+      clock.tick(4900);
+      expect(seek.calledOnce).to.equal(true);
+      clock.tick(200);
+
+      // Resumed at the new layer after 10 s, not when the 20 s timer wraps.
+      expect(seek.calledTwice).to.equal(true);
+      expect(seek.secondCall.args[0]).to.equal(10000);
     } finally {
       player.stop();
       clock.restore();

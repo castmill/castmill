@@ -15,8 +15,10 @@ package to use a custom dashboard URL (for example, `http://localhost:3000`).
 When unset, it uses the current origin. This URL belongs to the default (or
 fixed) server; a server selected from the server list shows its own
 `dashboardUrl`, or only the pincode when it has none. The player page hosted by
-the Castmill server (`/device`) uses the server's `DASHBOARD_URL` environment
-variable instead, when set.
+the Castmill server (`/device`) always connects to that server and offers no
+server selection, because other servers only accept their own player origins.
+It uses the server's `DASHBOARD_URL` environment variable for the QR code, when
+set.
 
 ## Playback orientation
 

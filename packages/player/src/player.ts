@@ -2,6 +2,7 @@ import EventEmitter from 'eventemitter3';
 import { Observable, Subscription } from 'rxjs';
 import { finalize, filter, share, tap, first, concatMap } from 'rxjs/operators';
 import { Playlist } from './playlist';
+import type { Layer } from './layer';
 import { Renderer, Viewport } from './renderer';
 
 const TIMER_RESOLUTION = 50;
@@ -91,6 +92,9 @@ export class Player extends EventEmitter {
     const refreshOffsets = !opts.synced;
     const layerDurations = refreshOffsets ? this.playlist.layerDurations() : [];
     const revision = this.playlist.revision;
+    // Looping playback repeats the layers it started with until it restarts.
+    const snapshot = this.playlist.layers?.slice();
+    let resumeAt = 0;
     let restartScheduled = false;
     const timer$ = this.playlist.seek(startTime).pipe(
       first(),
@@ -113,8 +117,21 @@ export class Player extends EventEmitter {
           }),
           filter((value) => {
             const wrapped = value < currTime;
+            const elapsed = value - currTime;
             currTime = value;
             if (restartScheduled) return false;
+            // A layer was added or removed: the running snapshot ends before
+            // the live timer wraps when layers were appended, so restart there
+            // and continue with the layer queued after the snapshot.
+            const snapshotEnds =
+              opts.loop &&
+              refreshOffsets &&
+              !wrapped &&
+              snapshot !== undefined &&
+              snapshot.length > 0 &&
+              this.playlist.revision !== revision &&
+              this.playlist.time + elapsed >=
+                snapshot.reduce((acc, layer) => acc + layer.duration(), 0);
             // Items without an explicit duration (e.g. videos) use a 10 s
             // fallback until their media has loaded. Finite playback
             // restarts to refresh its offsets when durations change. Looping
@@ -123,7 +140,9 @@ export class Player extends EventEmitter {
             // replaced: restarting re-seeks the layers, which would cut the
             // transition from the last item to the first.
             // Only read the durations when they matter, not on every tick.
-            if (!refreshOffsets || (opts.loop && !wrapped)) return true;
+            if (!refreshOffsets || (opts.loop && !wrapped && !snapshotEnds)) {
+              return true;
+            }
             const current = this.playlist.layerDurations();
             const layersChanged =
               this.playlist.revision !== revision ||
@@ -135,6 +154,9 @@ export class Player extends EventEmitter {
                   (layersChanged && playable(current))
             ) {
               restartScheduled = true;
+              resumeAt = snapshotEnds
+                ? this.resumeOffset(snapshot![snapshot!.length - 1], current)
+                : 0;
               // Restart outside of the timer callback that is emitting.
               setTimeout(() => {
                 if (this.timerSubscription !== subscription) return;
@@ -147,7 +169,7 @@ export class Player extends EventEmitter {
                   return;
                 }
                 this.stop();
-                if (opts.loop) this.playlist.time = 0;
+                if (opts.loop) this.playlist.time = resumeAt;
                 this.play({ ...opts, baseline: Date.now() });
               }, 0);
               return false;
@@ -191,6 +213,13 @@ export class Player extends EventEmitter {
           this.emit('completed');
         },
       });
+  }
+
+  /** Playlist time of the layer after `last`, or 0 when it was the last. */
+  private resumeOffset(last: Layer, durations: number[]): number {
+    const index = this.playlist.layers.indexOf(last);
+    const next = index >= 0 && index + 1 < durations.length ? index + 1 : 0;
+    return durations.slice(0, next).reduce((acc, value) => acc + value, 0);
   }
 
   stop() {
