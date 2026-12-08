@@ -56,8 +56,11 @@ export function wallSize(
 export const DeviceDisplays: Component<{
   baseUrl: string;
   device: Device;
+  /** False for users who may only look: no Identify, no changes. */
+  canEdit?: boolean;
   t: T;
 }> = (props) => {
+  const canEdit = () => props.canEdit !== false;
   const toast = useToast();
   const [data, { mutate, refetch }] = createResource(
     () => props.device.id,
@@ -273,12 +276,14 @@ export const DeviceDisplays: Component<{
                   )}
                 </For>
               </ul>
-              <Button
-                label={props.t('devices.displays.identify')}
-                color="secondary"
-                disabled={busy()}
-                onClick={identify}
-              />
+              <Show when={canEdit()}>
+                <Button
+                  label={props.t('devices.displays.identify')}
+                  color="secondary"
+                  disabled={busy()}
+                  onClick={identify}
+                />
+              </Show>
             </SectionCard>
 
             <SectionCard title={props.t('devices.displays.wall')}>
@@ -319,26 +324,28 @@ export const DeviceDisplays: Component<{
                             })
                           : props.t('devices.displays.wallHelp')}
                       </p>
-                      <div class="device-displays-actions">
-                        <Button
-                          label={props.t(
-                            ownWall()
-                              ? 'devices.displays.change'
-                              : 'devices.displays.create'
-                          )}
-                          color="primary"
-                          disabled={busy()}
-                          onClick={startEditing}
-                        />
-                        <Show when={ownWall()}>
+                      <Show when={canEdit()}>
+                        <div class="device-displays-actions">
                           <Button
-                            label={props.t('devices.displays.remove')}
-                            color="danger"
+                            label={props.t(
+                              ownWall()
+                                ? 'devices.displays.change'
+                                : 'devices.displays.create'
+                            )}
+                            color="primary"
                             disabled={busy()}
-                            onClick={() => save(null)}
+                            onClick={startEditing}
                           />
-                        </Show>
-                      </div>
+                          <Show when={ownWall()}>
+                            <Button
+                              label={props.t('devices.displays.remove')}
+                              color="danger"
+                              disabled={busy()}
+                              onClick={() => save(null)}
+                            />
+                          </Show>
+                        </div>
+                      </Show>
                     </>
                   }
                 >

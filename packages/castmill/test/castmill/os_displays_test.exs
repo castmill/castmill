@@ -317,6 +317,30 @@ defmodule Castmill.OsDisplaysTest do
       refute "the PC undid the layout" in errors
     end
 
+    test "an undo of a later revision that contained our wall on trial marks ours as failed",
+         %{first: first, theirs: theirs} do
+      ours = wall(["HDMI-A-1", "HDMI-A-2"])
+      assert {:ok, %{revision: 1}} = OsDisplays.set_wall(first, ours)
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{first.id}")
+
+      # Ours is on trial when their revision 2 (with our wall) replaces it.
+      {:ok, _} =
+        OsDisplays.record_report(
+          first.id,
+          report(%{"revision" => 1, "trial" => true, "walls" => [ours]})
+        )
+
+      OsDisplays.sync(first.id)
+      {:ok, _} = OsDisplays.record_report(theirs.id, report(%{"revision" => 1}))
+      assert {:ok, %{revision: 2}} = OsDisplays.set_wall(theirs, wall(["HDMI-A-3", "HDMI-A-4"]))
+
+      # The trial of 2 fails: the PC goes back to before both.
+      {:ok, _} = OsDisplays.record_report(first.id, report(%{"revision" => 0, "undone" => 2}))
+      OsDisplays.sync(first.id)
+      refute_receive %{event: "displays"}, 50
+      assert [_] = OsDisplays.view(first).errors
+    end
+
     test "an undo of the other organization's layout with the same number isn't ours",
          %{first: first, theirs: theirs} do
       assert {:ok, %{revision: 1}} = OsDisplays.set_wall(first, wall(["HDMI-A-1", "HDMI-A-2"]))
@@ -353,11 +377,17 @@ defmodule Castmill.OsDisplaysTest do
 
       Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{first.id}")
       OsDisplays.sync(first.id)
-      assert_receive %{event: "displays", payload: %{walls: []}}
+      # The PC never ran it: nothing to send, but the Screens section says
+      # why the wall is gone.
+      refute_receive %{event: "displays"}, 50
+      view = OsDisplays.view(first)
+      assert view.walls == []
+      assert [message] = view.errors
+      assert message =~ "another organization"
 
-      # A change to another of our walls drops it from what is saved too.
+      # A new change clears the message.
       second = device(org, "#{@host}-HDMI-A-2", "Second")
-      assert {:ok, %{walls: []}} = OsDisplays.set_wall(second, nil)
+      assert {:ok, %{walls: [], errors: []}} = OsDisplays.set_wall(second, nil)
     end
 
     test "what the other organization stores never reaches this organization's devices",

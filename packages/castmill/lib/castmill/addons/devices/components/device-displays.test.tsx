@@ -216,6 +216,30 @@ describe('DeviceDisplays', () => {
     expect(screen.getByText(/layout 3 undone/)).toBeTruthy();
   });
 
+  it('shows the screens and the wall to users who may not change them, without the buttons', async () => {
+    vi.mocked(DevicesService.getDisplays).mockResolvedValue({
+      displays: view({
+        walls: [
+          { grid: '2x1', outputs: ['HDMI-A-1', 'HDMI-A-2'], bezel: [0, 0] },
+        ],
+      }),
+    });
+    render(() => (
+      <DeviceDisplays
+        baseUrl="http://x"
+        device={device}
+        canEdit={false}
+        t={t}
+      />
+    ));
+
+    expect(await screen.findByText('Right')).toBeTruthy();
+    expect(screen.getByText(/devices\.displays\.wallOn/)).toBeTruthy();
+    for (const key of ['identify', 'change', 'remove', 'create']) {
+      expect(screen.queryByText(`devices.displays.${key}`)).toBeNull();
+    }
+  });
+
   it('shows nothing to change for a device without a report', async () => {
     mount(null);
     await waitFor(() => expect(DevicesService.getDisplays).toHaveBeenCalled());

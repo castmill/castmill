@@ -249,7 +249,12 @@ const DeviceView: Component<{
       icon: BsDisplay,
       visible: () => !!props.device.displays_report,
       content: () => (
-        <DeviceDisplays baseUrl={props.baseUrl} device={props.device} t={t} />
+        <DeviceDisplays
+          baseUrl={props.baseUrl}
+          device={props.device}
+          canEdit={canEdit()}
+          t={t}
+        />
       ),
     },
     {

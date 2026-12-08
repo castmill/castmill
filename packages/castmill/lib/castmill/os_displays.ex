@@ -426,7 +426,7 @@ defmodule Castmill.OsDisplays do
       )
 
     reported = ctx.report["revision"]
-    layout = layout && note_tried(layout, ctx)
+    layout = layout && layout |> note_tried(ctx) |> drop_lost_walls(ctx)
 
     cond do
       is_nil(layout) ->
@@ -436,8 +436,11 @@ defmodule Castmill.OsDisplays do
       # that it tried (another organization's can have the same number):
       # remembered, so that it is never sent again without a new change
       # from the dashboard.
-      ctx.report["undone"] == layout.revision and layout.tried_revision == layout.revision and
-          layout_errors(layout) == [] ->
+      # Also when the undo names a later revision that contained this
+      # layout's walls (another organization's change during the trial): the
+      # PC went back past this one too.
+      (ctx.report["undone"] || 0) >= layout.revision and layout.revision > reported and
+        layout.tried_revision == layout.revision and layout_errors(layout) == [] ->
         reason =
           Enum.find(
             ctx.report["errors"],
@@ -462,6 +465,12 @@ defmodule Castmill.OsDisplays do
         )
         |> Repo.update!()
 
+      # A wall was just taken out and the PC still runs it: tell the PC.
+      layout.revision > reported and match?(%{"sent" => false}, layout.error) ->
+        layout
+        |> Ecto.Changeset.change(error: Map.put(layout.error, "sent", true))
+        |> Repo.update!()
+
       # Not once the PC refused or undid it: it wouldn't take it anyway.
       layout.revision > reported and layout_errors(layout) == [] ->
         layout
@@ -484,6 +493,30 @@ defmodule Castmill.OsDisplays do
 
       true ->
         nil
+    end
+  end
+
+  # A saved wall with a screen that another organization uses now can't
+  # run. It is taken out of the layout, and the Screens section says so:
+  # otherwise it would look applied while it never ran. If the PC runs it,
+  # the layout goes out again without it.
+  @lost_wall "A wall was removed: one of its screens is now used by another organization."
+  defp drop_lost_walls(layout, ctx) do
+    kept = still_own(layout.walls, ctx)
+
+    if length(kept) == length(layout.walls) do
+      layout
+    else
+      running? = not same_walls?(kept, own_walls(ctx.report["walls"], ctx))
+      revision = if running?, do: next_revision(ctx, layout), else: layout.revision
+
+      layout
+      |> Ecto.Changeset.change(
+        walls: kept,
+        revision: revision,
+        error: %{"revision" => revision, "error" => @lost_wall, "sent" => not running?}
+      )
+      |> Repo.update!()
     end
   end
 
@@ -535,25 +568,48 @@ defmodule Castmill.OsDisplays do
       when is_integer(revision) and is_binary(error) do
     with %Device{} = device <- Repo.get(Device, device_id) || {:error, :not_found},
          %{} = ctx <- context(device) || {:error, :not_available},
-         %Layout{revision: ^revision} = layout <- get_layout(ctx) || {:error, :not_found} do
-      layout
-      |> Ecto.Changeset.change(
-        error: %{"revision" => revision, "error" => String.slice(error, 0, 300)}
-      )
-      |> Repo.update!()
-
+         {:ok, :ok} <- Repo.transaction(fn -> store_error(ctx, revision, error) end) do
       Phoenix.PubSub.broadcast(Castmill.PubSub, "device_updates:#{device.id}", %{
         displays_report: device.displays_report
       })
 
       :ok
     else
-      %Layout{} -> {:error, :stale}
+      {:ok, error} -> error
       error -> error
     end
   end
 
   def record_error(_device_id, _report), do: {:error, {:invalid, "error"}}
+
+  # With the row locked: a refusal of an older revision can't land on a
+  # layout that was saved meanwhile.
+  defp store_error(ctx, revision, error) do
+    layout =
+      Repo.one(
+        from(l in Layout,
+          where: l.organization_id == ^ctx.organization_id and l.host == ^ctx.host,
+          lock: "FOR UPDATE"
+        )
+      )
+
+    case layout do
+      nil ->
+        {:error, :not_found}
+
+      %Layout{revision: ^revision} ->
+        layout
+        |> Ecto.Changeset.change(
+          error: %{"revision" => revision, "error" => String.slice(error, 0, 300)}
+        )
+        |> Repo.update!()
+
+        :ok
+
+      _ ->
+        {:error, :stale}
+    end
+  end
 
   @doc """
   Has the PC of `device` show each screen's number for 30 seconds: only the
