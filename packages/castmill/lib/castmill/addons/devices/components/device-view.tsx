@@ -20,6 +20,7 @@ import {
   BsPhone,
   BsTools,
   BsCloudArrowDown,
+  BsDisplay,
 } from 'solid-icons/bs';
 import {
   DetailsSummary,
@@ -42,6 +43,7 @@ import { DeviceCache } from './device-cache';
 import { DevicePreview } from './device-preview';
 import { DeviceTelemetry } from './device-telemetry';
 import { DeviceOsUpdate } from './device-os-update';
+import { DeviceDisplays } from './device-displays';
 import { DeviceSchedule } from './device-schedule';
 import { DeviceInfo } from './device-info';
 import { DeviceLocation } from './device-location';
@@ -237,6 +239,17 @@ const DeviceView: Component<{
           }
           t={t}
         />
+      ),
+    },
+    // Castmill OS devices: the screens of the PC and its video walls
+    // (castmill-os ADR-0013). Appears once the device has reported them.
+    {
+      id: 'displays',
+      title: () => t('devices.displays.title'),
+      icon: BsDisplay,
+      visible: () => !!props.device.displays_report,
+      content: () => (
+        <DeviceDisplays baseUrl={props.baseUrl} device={props.device} t={t} />
       ),
     },
     {

@@ -34,6 +34,7 @@ device flow.
 | `getDeviceInfo` | castmill-agent + kiosk shell (`appType: "Castmill OS"`, OS version, hardware, Electron/Chromium versions) |
 | `getHardwareInfo` (merged into `getDeviceInfo`) | castmill-agent + kiosk shell: `cpu`, `memory`, `gpu`, `graphicsAcceleration` (`hardware`/`software`), `videoDecoding` (formats decoded in hardware), `display` (output and mode). Missing on Castmill OS 0.1, so `CastmillOSMachine` ignores errors and keeps only known, well-typed fields |
 | `getTelemetry` | castmill-agent, already in `TelemetryData` shape |
+| `getDisplays`, `setDisplays`, `identifyDisplays` | castmill-agent: the PC's outputs and video walls (see below). Missing before Castmill OS 0.5, so `CastmillOSMachine.getDisplays` returns undefined on errors |
 | `getTimezone`, `reboot` | castmill-agent |
 | `restart`, `clearCache` | kiosk shell |
 
@@ -65,6 +66,33 @@ Castmill decides which Castmill OS version each device runs
   (`device-os-update.tsx`); endpoints `GET/PUT
   /dashboard/organizations/:id/os-updates` and `PUT
   /dashboard/devices/:id/os-update` (devices: show / update).
+
+## Video walls
+
+A Castmill OS PC runs one Castmill device per connected output. A video wall
+makes one device fill a grid of the PC's outputs (castmill-os ADR-0013,
+`Castmill.OsDisplays`):
+
+- **The PC of a device** is the machine ID in the hardware ID it registered
+  with (`<32 hex>-<output>`), never what it reports later.
+- The device app reports `getDisplays` with `displays:report` after login and
+  whenever it changes (`devices.displays_report`): outputs, the walls that
+  run, the layout revision, errors, and whether a layout is on trial. It also
+  calls `getDisplays` when it starts, registered or not: on the device that
+  confirms a layout on trial.
+- The layout of a PC (`os_display_layouts`, one row per PC) is all its walls
+  and a revision that grows with every change. The channel pushes it whole as
+  `displays` (`{host, revision, walls}`); the PC ignores a revision that isn't
+  newer and undoes a layout whose players don't start within 90 seconds.
+  `identify` (`{outputs: {name => number}}`) shows numbers on the screens.
+- An organization only sees and changes outputs that are free or have one of
+  its own devices. Outputs with another organization's device are "in use";
+  walls containing one are kept as they are when the layout changes.
+- Dashboard: "Screens" tab on the device page (`device-displays.tsx`);
+  endpoints `GET/PUT /dashboard/devices/:id/displays` and `POST
+  /dashboard/devices/:id/displays/identify` (devices: show / update).
+- A wall is edited from the device that shows it: its output is the wall's
+  first (top left) one.
 
 ## Things to know when changing the device app
 

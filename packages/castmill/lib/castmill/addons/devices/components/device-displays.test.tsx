@@ -1,0 +1,228 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@solidjs/testing-library';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Device, DisplaysView } from '../interfaces/device.interface';
+import { DevicesService } from '../services/devices.service';
+import { DeviceDisplays, wallSize } from './device-displays';
+
+vi.mock('@castmill/ui-common', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@castmill/ui-common')>()),
+  Button: (props: {
+    label: string;
+    disabled?: boolean;
+    onClick?: () => void;
+  }) => (
+    <button disabled={props.disabled} onClick={props.onClick}>
+      {props.label}
+    </button>
+  ),
+  useToast: () => ({ error: vi.fn(), success: vi.fn() }),
+}));
+
+vi.mock('../services/devices.service', () => ({
+  DevicesService: {
+    getDisplays: vi.fn(),
+    setDisplays: vi.fn(),
+    identifyDisplays: vi.fn(),
+  },
+}));
+
+const t = (key: string, params?: Record<string, any>) =>
+  params ? `${key} ${JSON.stringify(params)}` : key;
+
+const device = {
+  id: 'device-1',
+  name: 'Left',
+  displays_report: { revision: 0, received_at: '2026-12-08T10:00:00Z' },
+} as unknown as Device;
+
+const view = (extra: Partial<DisplaysView> = {}): DisplaysView => ({
+  host: 'ab'.repeat(16),
+  output: 'HDMI-A-1',
+  revision: 0,
+  pending: false,
+  trial: false,
+  errors: [],
+  outputs: [
+    {
+      name: 'HDMI-A-1',
+      number: 1,
+      connected: true,
+      mode: '1920x1080@60',
+      in_use: false,
+      device: { id: 'device-1', name: 'Left', online: true },
+    },
+    {
+      name: 'HDMI-A-2',
+      number: 2,
+      connected: true,
+      mode: '1920x1080@60',
+      in_use: false,
+      device: { id: 'device-2', name: 'Right', online: true },
+    },
+    {
+      name: 'HDMI-A-3',
+      number: 3,
+      connected: true,
+      mode: '1920x1080@60',
+      in_use: true,
+      device: null,
+    },
+    {
+      name: 'HDMI-A-4',
+      number: 4,
+      connected: false,
+      mode: '',
+      in_use: false,
+      device: null,
+    },
+  ],
+  walls: [],
+  ...extra,
+});
+
+const mount = (displays: DisplaysView | null) => {
+  vi.mocked(DevicesService.getDisplays).mockResolvedValue({ displays });
+  return render(() => (
+    <DeviceDisplays baseUrl="http://x" device={device} t={t} />
+  ));
+};
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+describe('wallSize', () => {
+  it('adds the bezel gaps to the screens', () => {
+    expect(wallSize(2, 1, [40, 0], '1920x1080@60')).toEqual([3880, 1080]);
+    expect(wallSize(2, 2, [40, 20], '3840x2160')).toEqual([7720, 4340]);
+    expect(wallSize(2, 1, [0, 0], '')).toBeUndefined();
+  });
+});
+
+describe('DeviceDisplays', () => {
+  it('lists the screens of the PC and identifies them', async () => {
+    vi.mocked(DevicesService.identifyDisplays).mockResolvedValue(undefined);
+    mount(view());
+
+    expect(await screen.findByText('Right')).toBeTruthy();
+    expect(screen.getByText('devices.displays.inUse')).toBeTruthy();
+    expect(screen.getByText('devices.displays.notConnected')).toBeTruthy();
+
+    fireEvent.click(screen.getByText('devices.displays.identify'));
+    await waitFor(() =>
+      expect(DevicesService.identifyDisplays).toHaveBeenCalledWith(
+        'http://x',
+        'device-1'
+      )
+    );
+  });
+
+  it('creates a wall: this screen first, another one picked into the second place', async () => {
+    const wall = {
+      grid: '2x1',
+      outputs: ['HDMI-A-1', 'HDMI-A-2'],
+      bezel: [0, 0] as [number, number],
+    };
+    vi.mocked(DevicesService.setDisplays).mockResolvedValue({
+      displays: view({ walls: [wall], revision: 1, pending: true }),
+    });
+    mount(view());
+
+    fireEvent.click(await screen.findByText('devices.displays.create'));
+    const apply = screen.getByText(
+      'devices.displays.apply'
+    ) as HTMLButtonElement;
+    expect(apply.disabled).toBe(true);
+
+    // The first place is this device's screen and can't be changed.
+    const first = screen.getByLabelText(
+      'devices.displays.cell {"position":1}'
+    ) as HTMLButtonElement;
+    expect(first.disabled).toBe(true);
+
+    // A screen of another organization can't be picked.
+    fireEvent.click(
+      screen.getByLabelText('devices.displays.cell {"position":2}')
+    );
+    fireEvent.click(screen.getByText('HDMI-A-3'));
+    expect(apply.disabled).toBe(true);
+
+    fireEvent.click(
+      screen.getByLabelText('devices.displays.cell {"position":2}')
+    );
+    fireEvent.click(screen.getByText('Right'));
+    expect(apply.disabled).toBe(false);
+    expect(
+      screen.getByText('devices.displays.size {"width":3840,"height":1080}')
+    ).toBeTruthy();
+
+    fireEvent.click(apply);
+    await waitFor(() =>
+      expect(DevicesService.setDisplays).toHaveBeenCalledWith(
+        'http://x',
+        'device-1',
+        [wall]
+      )
+    );
+    // Back to the summary, waiting for the PC.
+    expect(await screen.findByText('devices.displays.applying')).toBeTruthy();
+    expect(screen.getByText('devices.displays.remove')).toBeTruthy();
+  });
+
+  it('removes this wall and keeps the walls of other devices', async () => {
+    const mine = {
+      grid: '2x1',
+      outputs: ['HDMI-A-1', 'HDMI-A-2'],
+      bezel: [0, 0] as [number, number],
+    };
+    const other = {
+      grid: '1x2',
+      outputs: ['HDMI-A-4', 'HDMI-A-5'],
+      bezel: [0, 0] as [number, number],
+    };
+    vi.mocked(DevicesService.setDisplays).mockResolvedValue({
+      displays: view({ walls: [other] }),
+    });
+    mount(view({ walls: [mine, other] }));
+
+    fireEvent.click(await screen.findByText('devices.displays.remove'));
+    await waitFor(() =>
+      expect(DevicesService.setDisplays).toHaveBeenCalledWith(
+        'http://x',
+        'device-1',
+        [other]
+      )
+    );
+  });
+
+  it("says so when the screen is part of another device's wall, and shows the PC's errors", async () => {
+    mount(
+      view({
+        output: 'HDMI-A-2',
+        walls: [
+          { grid: '2x1', outputs: ['HDMI-A-1', 'HDMI-A-2'], bezel: [0, 0] },
+        ],
+        errors: ['layout 3 undone: no player on HDMI-A-1 within 1m30s'],
+      })
+    );
+
+    expect(
+      await screen.findByText('devices.displays.partOfWall {"device":"Left"}')
+    ).toBeTruthy();
+    expect(screen.queryByText('devices.displays.create')).toBeNull();
+    expect(screen.getByText(/layout 3 undone/)).toBeTruthy();
+  });
+
+  it('shows nothing to change for a device without a report', async () => {
+    mount(null);
+    await waitFor(() => expect(DevicesService.getDisplays).toHaveBeenCalled());
+    expect(screen.queryByText('devices.displays.identify')).toBeNull();
+  });
+});

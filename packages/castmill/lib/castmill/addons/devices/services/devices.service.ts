@@ -2,6 +2,8 @@ import {
   Device,
   OsRelease,
   OsUpdateOverride,
+  DisplayWall,
+  DisplaysView,
   OsUpdatePolicy,
 } from '../interfaces/device.interface';
 import {
@@ -618,6 +620,41 @@ export const DevicesService = {
     return handleResponse<{ os_update: OsUpdateOverride }>(response, {
       parse: true,
     });
+  },
+
+  /** Castmill OS: the outputs of the device's PC and its video walls. */
+  async getDisplays(baseUrl: string, deviceId: string) {
+    const response = await authFetch(
+      `${baseUrl}/dashboard/devices/${deviceId}/displays`,
+      { method: 'GET', headers: { 'Content-Type': 'application/json' } }
+    );
+    return handleResponse<{ displays: DisplaysView | null }>(response, {
+      parse: true,
+    });
+  },
+
+  /** Castmill OS: sets the video walls of the device's PC. */
+  async setDisplays(baseUrl: string, deviceId: string, walls: DisplayWall[]) {
+    const response = await authFetch(
+      `${baseUrl}/dashboard/devices/${deviceId}/displays`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ walls }),
+      }
+    );
+    return handleResponse<{ displays: DisplaysView }>(response, {
+      parse: true,
+    });
+  },
+
+  /** Castmill OS: shows each screen's number on the PC's screens. */
+  async identifyDisplays(baseUrl: string, deviceId: string) {
+    const response = await authFetch(
+      `${baseUrl}/dashboard/devices/${deviceId}/displays/identify`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' } }
+    );
+    return handleResponse(response);
   },
 
   /**

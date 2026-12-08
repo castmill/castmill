@@ -31,6 +31,8 @@ export interface Device {
   os_update?: OsUpdateOverride | null;
   /** Castmill OS: the last OS update status the device reported. */
   os_status?: (OsUpdateStatus & { received_at?: string }) | null;
+  /** Castmill OS: what the device last reported about its PC's outputs. */
+  displays_report?: { revision?: number; received_at?: string } | null;
   info?:
     | (Partial<DeviceInfo> & { capabilities?: Partial<DeviceCapabilities> })
     | null;
@@ -63,4 +65,43 @@ export interface OsRelease {
   published_at: string;
   notes_url?: string | null;
   artifacts: Record<string, { url: string; sha256: string; size: number }>;
+}
+
+/** A video wall of a Castmill OS PC: a grid of outputs that one device fills. */
+export interface DisplayWall {
+  /** Columns x rows, e.g. "2x1". */
+  grid: string;
+  /** Row by row; the first output's device shows the wall. */
+  outputs: string[];
+  /** Gap between screens in pixels: horizontal, vertical. */
+  bezel: [number, number];
+}
+
+/** One output (HDMI or DisplayPort socket) of a Castmill OS PC. */
+export interface DisplayOutput {
+  name: string;
+  /** The number "Identify" shows on the screen. */
+  number: number;
+  connected: boolean;
+  /** For example "1920x1080@60"; empty when unknown. */
+  mode: string;
+  /** A device of another organization uses it: it can't be changed here. */
+  in_use: boolean;
+  /** This organization's device on the output. */
+  device: { id: string; name: string; online: boolean } | null;
+}
+
+/** The "Screens" section of a Castmill OS device (castmill-os ADR-0013). */
+export interface DisplaysView {
+  host: string;
+  /** The output of the device the section was opened for. */
+  output: string;
+  revision: number;
+  /** The PC hasn't applied the last change yet, or undid it (see errors). */
+  pending: boolean;
+  /** The PC is checking that the new layout works. */
+  trial: boolean;
+  errors: string[];
+  outputs: DisplayOutput[];
+  walls: DisplayWall[];
 }
