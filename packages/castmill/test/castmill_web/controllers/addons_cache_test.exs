@@ -48,15 +48,24 @@ defmodule CastmillWeb.AddonsCacheTest do
   } do
     File.write!(bundle, "export default 1;")
     %{"bundled" => first, "missing" => missing} = paths(conn, network)
-    assert first =~ ~r{^/cache_test\.js\?v=[0-9A-Z]+$}
+    assert first =~ ~r{^/cache_test\.js\?v=[0-9A-Za-z_-]{16}$}
     # A bundle that isn't there keeps its plain address.
     assert missing == "/not_built.js"
 
     # Unchanged: the same address, so it stays cached.
     assert paths(conn, network)["bundled"] == first
 
-    # A deploy replaces the bundle: the dashboard is told another address.
-    File.write!(bundle, "export default 22;")
-    refute paths(conn, network)["bundled"] == first
+    # A deploy replaces the bundle: the dashboard is told another address,
+    # also when the new one has the same size and time of change.
+    stat = File.stat!(bundle)
+    File.write!(bundle, "export default 2;")
+    File.touch!(bundle, stat.mtime)
+    assert File.stat!(bundle).size == stat.size
+    second = paths(conn, network)["bundled"]
+    refute second == first
+
+    # The same bytes written again (a rebuild without changes) keep it.
+    File.write!(bundle, "export default 2;")
+    assert paths(conn, network)["bundled"] == second
   end
 end
