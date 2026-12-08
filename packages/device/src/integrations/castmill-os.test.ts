@@ -246,6 +246,31 @@ describe('CastmillOSMachine video walls', () => {
     ]);
   });
 
+  it('reports the outputs of the PC as its display outputs', async () => {
+    const outputs = [1, 2, 3, 4].map((n) => ({
+      name: `HDMI-A-${n}`,
+      connected: n === 1,
+      device: true,
+    }));
+    const { bridge } = fakeBridge({
+      getDisplays: { host: 'ab'.repeat(16), revision: 0, outputs },
+    });
+    expect(
+      await new CastmillOSMachine(bridge).getHardwareCapabilities()
+    ).toEqual({ display_outputs: 4 });
+
+    // Older Castmill OS: nothing reported, the device assumes one.
+    const call = vi.fn(async () => {
+      throw new Error('castmillOS: unknown method getDisplays');
+    });
+    expect(
+      await new CastmillOSMachine({
+        version: 1,
+        call,
+      }).getHardwareCapabilities()
+    ).toEqual({});
+  });
+
   it('has no displays on Castmill OS versions without them', async () => {
     const call = vi.fn(async () => {
       throw new Error('castmillOS: unknown method getDisplays');
