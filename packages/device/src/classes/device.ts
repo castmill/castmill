@@ -81,6 +81,10 @@ import {
 
 // Castmill OS: how often the OS update status is checked (sent when it changes).
 const OS_UPDATE_STATUS_INTERVAL = 1000 * 30;
+// While an update is being installed or activated, and for a while after
+// Castmill sent a new target: the dashboard shows the progress.
+const OS_UPDATE_BUSY_INTERVAL = 1000 * 3;
+const OS_UPDATE_WATCH_AFTER_TARGET = 1000 * 120;
 // How often a Castmill OS device checks its PC's outputs and video walls:
 // a change of layout is confirmed or undone within 90 seconds.
 const DISPLAYS_REPORT_INTERVAL = 1000 * 10;
@@ -406,6 +410,7 @@ export class Device extends EventEmitter {
   private osUpdateTarget?: OsUpdateTarget;
   private osUpdateRetry?: ReturnType<typeof setTimeout>;
   private stopOsUpdateReports?: () => void;
+  private watchOsUpdate?: () => void;
   private stopDisplaysReports?: () => void;
   private stopCapabilityUpdates?: () => void;
   // The credentials whose device info was reported after logging in.
@@ -1980,6 +1985,9 @@ export class Device extends EventEmitter {
     this.osUpdateTarget = target;
     const pending = this.integration.setOsUpdate?.(target);
     if (!pending) return;
+    // What the OS makes of it (installing, failed, ...) should reach the
+    // dashboard within seconds.
+    void pending.then(() => this.watchOsUpdate?.()).catch(() => undefined);
     pending.catch((error) => {
       this.logger.error(`Unable to set the OS update: ${error}`);
       if (
@@ -2140,6 +2148,7 @@ export class Device extends EventEmitter {
       try {
         const status = await this.integration.getOsUpdateStatus?.();
         if (!active || this.closing || !status) return;
+        busy = status.state === 'installing' || status.state === 'activating';
         const json = JSON.stringify(status);
         if (json === last) return;
         channel.push('os_update:report', status).receive('ok', () => {
@@ -2149,11 +2158,45 @@ export class Device extends EventEmitter {
         this.logger.error(`Unable to read the OS update status: ${error}`);
       }
     };
-    void report();
-    const timer = setInterval(report, OS_UPDATE_STATUS_INTERVAL);
+    // The next check comes sooner while an update is under way.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let watchUntil = 0;
+    let busy = false;
+    // One chain of checks only: a check asked for while another is reading
+    // the status runs right after it, on the same chain.
+    let running = false;
+    let again = false;
+    const loop = async () => {
+      if (running) {
+        again = true;
+        return;
+      }
+      running = true;
+      do {
+        again = false;
+        await report();
+      } while (again && active);
+      running = false;
+      if (!active) return;
+      clearTimeout(timer);
+      timer = setTimeout(
+        loop,
+        busy || Date.now() < watchUntil
+          ? OS_UPDATE_BUSY_INTERVAL
+          : OS_UPDATE_STATUS_INTERVAL
+      );
+    };
+    void loop();
+    this.watchOsUpdate = () => {
+      if (!active) return;
+      watchUntil = Date.now() + OS_UPDATE_WATCH_AFTER_TARGET;
+      clearTimeout(timer);
+      void loop();
+    };
     this.stopOsUpdateReports = () => {
       active = false;
-      clearInterval(timer);
+      clearTimeout(timer);
+      this.watchOsUpdate = undefined;
     };
   }
 
