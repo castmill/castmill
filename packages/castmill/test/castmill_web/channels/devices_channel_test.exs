@@ -605,7 +605,7 @@ defmodule CastmillWeb.DevicesChannelTest do
       assert_reply push(socket, "displays:report", other), :error, %{reason: _}
 
       wall = %{"grid" => "2x1", "outputs" => ["HDMI-A-1", "HDMI-A-2"]}
-      assert {:ok, _} = Castmill.OsDisplays.set_walls(device, [wall])
+      assert {:ok, _} = Castmill.OsDisplays.set_wall(device, wall)
       assert_push "displays", %{host: ^host, revision: 1, walls: [%{"grid" => "2x1"}]}
 
       # A report that still has the old revision: the layout is sent again.
@@ -614,6 +614,12 @@ defmodule CastmillWeb.DevicesChannelTest do
       # Once the PC runs it, a report gets nothing back.
       assert_reply push(socket, "displays:report", %{report | "revision" => 1}), :ok
       refute_push "displays", %{}, 50
+
+      # The PC refused the layout: shown in the Screens section.
+      refused = %{"revision" => 1, "error" => "wall 1 not used"}
+      assert_reply push(socket, "displays:error", refused), :ok
+      assert Castmill.OsDisplays.view(device).errors == ["wall 1 not used"]
+      assert_reply push(socket, "displays:error", %{"revision" => "x"}), :error, %{reason: _}
 
       assert :ok = Castmill.OsDisplays.identify(device)
       assert_push "identify", %{outputs: %{"HDMI-A-1" => 1, "HDMI-A-2" => 2}}

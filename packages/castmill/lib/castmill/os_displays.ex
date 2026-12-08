@@ -13,14 +13,17 @@ defmodule Castmill.OsDisplays do
     registered with, never what it reports later.
   * **Reports** (`displays:report`, `devices.displays_report`): the PC's
     outputs, the walls it runs, the layout revision and errors.
-  * **The layout** (`os_display_layouts`) is all the walls of a PC. It is
-    pushed whole as `displays` with a revision that grows with every change;
-    the PC ignores a revision that isn't newer, and undoes a layout whose
-    players don't start within 90 seconds.
-  * **Who may change it:** an organization only sees and changes outputs
-    that are free or have one of its own devices. Outputs with a device of
-    another organization are "in use", and walls that contain one are kept
-    as they are.
+  * **The layout** (`os_display_layouts`): an organization's walls on a PC,
+    with a revision that grows with every change. The PC is sent all its
+    walls as `displays`: the organization's, and the walls the PC itself
+    reports with outputs of other organizations. It ignores a revision that
+    isn't newer, and undoes a layout whose players don't start within 90
+    seconds.
+  * **Who may change what:** an organization only sees and changes outputs
+    that are free or have one of its own devices; outputs with a device of
+    another organization are "in use". A wall is changed from the device
+    that shows it (its first output). What one organization stores never
+    reaches a PC through another organization's devices.
   """
   import Ecto.Query, warn: false
 
@@ -65,7 +68,8 @@ defmodule Castmill.OsDisplays do
          {:ok, host} <- registered_host(device),
          true <- report["host"] == host || {:error, :host_mismatch},
          {:ok, cast} <- cast_report(report),
-         cast = Map.put(cast, "received_at", DateTime.utc_now() |> DateTime.truncate(:second)),
+         # To the microsecond: the newest report of the PC wins (latest_report/2).
+         cast = Map.put(cast, "received_at", DateTime.to_iso8601(DateTime.utc_now())),
          {:ok, device} <- device |> Ecto.Changeset.change(displays_report: cast) |> Repo.update() do
       Phoenix.PubSub.broadcast(Castmill.PubSub, "device_updates:#{device.id}", %{
         displays_report: device.displays_report
@@ -158,27 +162,33 @@ defmodule Castmill.OsDisplays do
 
   @doc """
   What the dashboard shows for the PC of a device: its outputs with their
-  numbers and devices, and the walls this organization may change. `nil` for
-  a device that isn't a Castmill OS device or hasn't reported yet.
+  numbers and devices, and this organization's walls. `nil` for a device
+  that isn't a Castmill OS device or hasn't reported yet.
   """
   def view(%Device{} = device) do
     case context(device) do
       nil -> nil
-      ctx -> build_view(ctx, Repo.get_by(Layout, host: ctx.host))
+      ctx -> build_view(ctx, get_layout(ctx))
     end
   end
+
+  defp get_layout(ctx),
+    do: Repo.get_by(Layout, organization_id: ctx.organization_id, host: ctx.host)
 
   # The PC of a device, the devices registered on it and its last report.
   defp context(%Device{} = device) do
     with {host, output} <- host_and_output(device),
          devices = host_devices(host),
          %{} = report <- latest_report(devices, device.organization_id) do
+      by_output = Map.new(devices, fn d -> {elem(host_and_output(d), 1), d} end)
+
       %{
         host: host,
         output: output,
         organization_id: device.organization_id,
-        by_output: Map.new(devices, fn d -> {elem(host_and_output(d), 1), d} end),
-        report: report
+        by_output: by_output,
+        report: report,
+        foreign: foreign_outputs(report["walls"], by_output, device.organization_id)
       }
     else
       _ -> nil
@@ -188,10 +198,8 @@ defmodule Castmill.OsDisplays do
   defp build_view(ctx, layout) do
     report = ctx.report
     # Before the first change from the dashboard: the walls the PC runs.
-    walls = if layout, do: layout.walls, else: report["walls"]
+    walls = if layout, do: layout.walls, else: own_walls(report["walls"], ctx)
     revision = if layout, do: layout.revision, else: 0
-    # Saved walls count too: the PC may not have reported them yet.
-    foreign = foreign_outputs(walls ++ report["walls"], ctx.by_output, ctx.organization_id)
 
     outputs =
       report["outputs"]
@@ -205,7 +213,7 @@ defmodule Castmill.OsDisplays do
           number: number,
           connected: o["connected"],
           mode: o["mode"],
-          in_use: MapSet.member?(foreign, o["name"]),
+          in_use: MapSet.member?(ctx.foreign, o["name"]),
           device: if(own, do: %{id: d.id, name: d.name, online: d.online})
         }
       end)
@@ -218,11 +226,20 @@ defmodule Castmill.OsDisplays do
       # The PC hasn't applied the last change yet (or undid it: see errors).
       pending: revision > report["revision"],
       trial: report["trial"],
-      errors: report["errors"],
+      errors: report["errors"] ++ layout_errors(layout),
       outputs: outputs,
-      walls: Enum.reject(walls, &foreign_wall?(&1, foreign))
+      walls: walls
     }
   end
+
+  # Why the PC refused this organization's last change, until the next one.
+  defp layout_errors(%Layout{
+         revision: revision,
+         error: %{"revision" => revision, "error" => error}
+       }),
+       do: [error]
+
+  defp layout_errors(_), do: []
 
   # The newest report of the organization's own devices on the PC.
   defp latest_report(devices, organization_id) do
@@ -233,7 +250,7 @@ defmodule Castmill.OsDisplays do
   end
 
   # Outputs this organization may not touch: those with a device of another
-  # organization, and those in a wall with one.
+  # organization, and those in a wall the PC runs with one.
   defp foreign_outputs(walls, by_output, organization_id) do
     direct =
       for {output, d} <- by_output, d.organization_id != organization_id, into: MapSet.new() do
@@ -247,49 +264,71 @@ defmodule Castmill.OsDisplays do
     end)
   end
 
-  defp foreign_wall?(wall, foreign), do: Enum.any?(wall["outputs"], &MapSet.member?(foreign, &1))
+  defp foreign_wall?(wall, ctx), do: Enum.any?(wall["outputs"], &MapSet.member?(ctx.foreign, &1))
+  defp own_walls(walls, ctx), do: Enum.reject(walls, &foreign_wall?(&1, ctx))
 
   # ---- changing the layout -----------------------------------------------------
 
   @doc """
-  Sets the walls this organization has on the PC of `device` (a list; `[]`
-  for none) and pushes the PC's whole layout to it. Walls with outputs of
-  other organizations stay. Returns `{:ok, view}`.
+  Sets or removes (`nil`) the video wall that `device` shows: the device's
+  output is the wall's first one. The organization's other walls on the PC
+  stay as they are now, whatever the caller last saw. Then the PC's whole
+  layout is pushed to it. Returns `{:ok, view}`.
   """
-  def set_walls(%Device{} = device, walls) when is_list(walls) do
+  def set_wall(%Device{} = device, wall) when is_map(wall) or is_nil(wall) do
     with %{} = ctx <- context(device) || {:error, :not_available},
-         {:ok, walls} <- cast_list(walls, @max_outputs, &cast_wall/1),
-         {:ok, layout} <- Repo.transaction(fn -> replace_walls(ctx, walls) end) do
-      push_layout(layout, device.organization_id)
+         {:ok, wall} <- cast_own_wall(wall, ctx),
+         {:ok, layout} <- Repo.transaction(fn -> replace_wall(ctx, wall) end) do
+      push_layout(ctx, layout)
       {:ok, view(device)}
     end
   end
 
-  def set_walls(_device, _walls), do: {:error, {:invalid, "walls"}}
+  def set_wall(_device, _wall), do: {:error, {:invalid, "wall"}}
 
-  # In a transaction, with the PC's row locked: everything is checked against
-  # the layout as it is now, also when two changes arrive together.
-  defp replace_walls(ctx, walls) do
-    # The first change for a PC starts from the walls it runs (another
-    # organization's among them). Two first changes don't collide: the
-    # second insert does nothing, and both then wait for the lock.
-    Repo.insert!(%Layout{host: ctx.host, walls: ctx.report["walls"]},
+  defp cast_own_wall(nil, _ctx), do: {:ok, nil}
+
+  defp cast_own_wall(wall, ctx) do
+    with {:ok, wall} <- cast_wall(wall) do
+      if hd(wall["outputs"]) == ctx.output, do: {:ok, wall}, else: {:error, :not_first_output}
+    end
+  end
+
+  # In a transaction, with the organization's row for the PC locked:
+  # everything is checked against the walls as they are now, also when two
+  # changes arrive together.
+  defp replace_wall(ctx, wall) do
+    # The first change starts from the organization's walls the PC runs. Two
+    # first changes don't collide: the second insert does nothing, and both
+    # then wait for the lock.
+    Repo.insert!(
+      %Layout{
+        organization_id: ctx.organization_id,
+        host: ctx.host,
+        walls: own_walls(ctx.report["walls"], ctx)
+      },
       on_conflict: :nothing,
-      conflict_target: :host
+      conflict_target: [:organization_id, :host]
     )
 
-    layout = Repo.one!(from(l in Layout, where: l.host == ^ctx.host, lock: "FOR UPDATE"))
-    view = build_view(ctx, layout)
-    # Walls this organization may not change: kept as they are.
-    kept = Enum.reject(layout.walls, fn w -> Enum.all?(w["outputs"], &editable?(&1, view)) end)
+    layout =
+      Repo.one!(
+        from(l in Layout,
+          where: l.organization_id == ^ctx.organization_id and l.host == ^ctx.host,
+          lock: "FOR UPDATE"
+        )
+      )
 
-    case validate_walls(walls, kept, view) do
+    others = Enum.reject(layout.walls, &(hd(&1["outputs"]) == ctx.output))
+
+    case validate_wall(wall, others, ctx) do
       :ok ->
         layout
         |> Ecto.Changeset.change(
-          walls: kept ++ walls,
+          walls: others ++ List.wrap(wall),
           # Above what the PC runs too: it ignores revisions that aren't newer.
-          revision: max(layout.revision, view.reported_revision) + 1
+          revision: max(layout.revision, ctx.report["revision"]) + 1,
+          error: nil
         )
         |> Repo.update!()
 
@@ -298,22 +337,20 @@ defmodule Castmill.OsDisplays do
     end
   end
 
-  defp editable?(output, view) do
-    case Enum.find(view.outputs, &(&1.name == output)) do
-      nil -> false
-      o -> not o.in_use
-    end
-  end
+  defp validate_wall(nil, _others, _ctx), do: :ok
 
-  defp validate_walls(walls, kept, view) do
-    outputs = Enum.flat_map(walls, & &1["outputs"])
-    taken = Enum.flat_map(kept, & &1["outputs"])
+  defp validate_wall(wall, others, ctx) do
+    known = MapSet.new(ctx.report["outputs"], & &1["name"])
+    taken = Enum.flat_map(others, & &1["outputs"])
 
     cond do
-      Enum.uniq(outputs) != outputs ->
+      Enum.any?(wall["outputs"], &(&1 in taken)) ->
         {:error, :output_in_two_walls}
 
-      not Enum.all?(outputs, &(editable?(&1, view) and &1 not in taken)) ->
+      not Enum.all?(
+        wall["outputs"],
+        &(MapSet.member?(known, &1) and not MapSet.member?(ctx.foreign, &1))
+      ) ->
         {:error, :output_not_available}
 
       true ->
@@ -322,50 +359,89 @@ defmodule Castmill.OsDisplays do
   end
 
   @doc """
-  Pushes the PC's layout to a device that just joined, if the PC runs an
-  older revision. The PC refuses a revision it already accepted (and undid).
+  Pushes the organization's layout to a device of the PC if the PC runs an
+  older revision: after the device joined or reported. The PC refuses a
+  revision it already accepted (and undid).
   """
   def sync(device_id) when is_binary(device_id) do
-    with %Device{displays_report: %{"revision" => reported}} = device <-
-           Repo.get(Device, device_id),
-         {host, _} <- host_and_output(device),
-         %Layout{revision: revision} = layout when revision > reported <-
-           Repo.get_by(Layout, host: host) do
-      broadcast(device, "displays", layout_message(layout))
+    with %Device{} = device <- Repo.get(Device, device_id),
+         %{} = ctx <- context(device),
+         reported = ctx.report["revision"],
+         %Layout{revision: revision} = layout when revision > reported <- get_layout(ctx) do
+      broadcast(device, "displays", layout_message(ctx, layout))
     else
       _ -> :ok
     end
   end
 
-  defp push_layout(%Layout{} = layout, organization_id) do
-    message = layout_message(layout)
+  defp push_layout(ctx, layout) do
+    message = layout_message(ctx, layout)
 
-    for d <- host_devices(layout.host), d.organization_id == organization_id do
+    for {_output, d} <- ctx.by_output, d.organization_id == ctx.organization_id do
       broadcast(d, "displays", message)
     end
 
     :ok
   end
 
-  defp layout_message(layout),
-    do: %{host: layout.host, revision: layout.revision, walls: layout.walls}
+  # All the walls of the PC: the organization's own, and the walls the PC
+  # itself reports with outputs of other organizations. Nothing another
+  # organization stored in Castmill goes into it: a device registered with a
+  # made-up ID of this PC can't change what the PC is told.
+  defp layout_message(ctx, layout) do
+    %{
+      host: ctx.host,
+      revision: layout.revision,
+      walls: Enum.filter(ctx.report["walls"], &foreign_wall?(&1, ctx)) ++ layout.walls
+    }
+  end
+
+  @doc """
+  Stores why the PC refused a layout (`displays:error` from the device app),
+  for the Screens section. Only for the revision the organization last saved.
+  """
+  def record_error(device_id, %{"revision" => revision, "error" => error})
+      when is_integer(revision) and is_binary(error) do
+    with %Device{} = device <- Repo.get(Device, device_id) || {:error, :not_found},
+         %{} = ctx <- context(device) || {:error, :not_available},
+         %Layout{revision: ^revision} = layout <- get_layout(ctx) || {:error, :not_found} do
+      layout
+      |> Ecto.Changeset.change(
+        error: %{"revision" => revision, "error" => String.slice(error, 0, 300)}
+      )
+      |> Repo.update!()
+
+      Phoenix.PubSub.broadcast(Castmill.PubSub, "device_updates:#{device.id}", %{
+        displays_report: device.displays_report
+      })
+
+      :ok
+    else
+      %Layout{} -> {:error, :stale}
+      error -> error
+    end
+  end
+
+  def record_error(_device_id, _report), do: {:error, {:invalid, "error"}}
 
   @doc """
   Has the PC of `device` show each screen's number for 30 seconds: only the
   screens this organization may change.
   """
   def identify(%Device{} = device) do
-    case view(device) do
+    case context(device) do
       nil ->
         {:error, :not_available}
 
-      view ->
-        outputs = for o <- view.outputs, not o.in_use, into: %{}, do: {o.name, o.number}
+      ctx ->
+        outputs =
+          for o <- build_view(ctx, nil).outputs, not o.in_use, into: %{}, do: {o.name, o.number}
 
         # One device is enough: the PC's agent draws on every output named.
         target =
-          host_devices(view.host)
-          |> Enum.filter(&(&1.organization_id == device.organization_id))
+          ctx.by_output
+          |> Map.values()
+          |> Enum.filter(&(&1.organization_id == ctx.organization_id))
           |> Enum.sort_by(&if(&1.online, do: 0, else: 1))
           |> List.first()
 

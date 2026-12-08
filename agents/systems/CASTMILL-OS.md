@@ -80,19 +80,27 @@ makes one device fill a grid of the PC's outputs (castmill-os ADR-0013,
   run, the layout revision, errors, and whether a layout is on trial. It also
   calls `getDisplays` when it starts, registered or not: on the device that
   confirms a layout on trial.
-- The layout of a PC (`os_display_layouts`, one row per PC) is all its walls
-  and a revision that grows with every change. The channel pushes it whole as
-  `displays` (`{host, revision, walls}`); the PC ignores a revision that isn't
-  newer and undoes a layout whose players don't start within 90 seconds.
+- The layout (`os_display_layouts`, one row per organization and PC) is the
+  organization's walls on the PC and a revision that grows with every
+  change. The channel pushes the PC all its walls as `displays` (`{host,
+  revision, walls}`): the organization's own plus the walls the PC itself
+  reports with outputs of other organizations. The PC ignores a revision
+  that isn't newer and undoes a layout whose players don't start within 90
+  seconds. The device app answers a refused layout with `displays:error`
+  (`{revision, error}`), shown in the Screens tab until the next change.
   `identify` (`{outputs: {name => number}}`) shows numbers on the screens.
 - An organization only sees and changes outputs that are free or have one of
-  its own devices. Outputs with another organization's device are "in use";
-  walls containing one are kept as they are when the layout changes.
+  its own devices; outputs with another organization's device are "in use".
+  Nothing one organization stores reaches a PC through another
+  organization's devices: hardware IDs are client-supplied at registration,
+  so a device could claim to be on someone else's PC.
 - Dashboard: "Screens" tab on the device page (`device-displays.tsx`);
   endpoints `GET/PUT /dashboard/devices/:id/displays` and `POST
   /dashboard/devices/:id/displays/identify` (devices: show / update).
 - A wall is edited from the device that shows it: its output is the wall's
-  first (top left) one.
+  first (top left) one. `PUT` takes that one wall (`{wall}` or `{wall:
+  null}`); the server merges it into the organization's walls under a lock,
+  so two open tabs can't overwrite each other's walls.
 
 ## Things to know when changing the device app
 

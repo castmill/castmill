@@ -633,14 +633,21 @@ export const DevicesService = {
     });
   },
 
-  /** Castmill OS: sets the video walls of the device's PC. */
-  async setDisplays(baseUrl: string, deviceId: string, walls: DisplayWall[]) {
+  /**
+   * Castmill OS: sets the video wall the device shows (its screen is the
+   * wall's first one), or removes it with null. Other walls of the PC stay.
+   */
+  async setDisplays(
+    baseUrl: string,
+    deviceId: string,
+    wall: DisplayWall | null
+  ) {
     const response = await authFetch(
       `${baseUrl}/dashboard/devices/${deviceId}/displays`,
       {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ walls }),
+        body: JSON.stringify({ wall }),
       }
     );
     return handleResponse<{ displays: DisplaysView }>(response, {

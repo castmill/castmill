@@ -2745,6 +2745,30 @@ describe('Castmill OS updates', () => {
     on('displays')(layout);
     expect(machine.setDisplays).toHaveBeenCalledWith(layout);
 
+    // The OS refuses a layout: Castmill is told why, except for a revision
+    // the OS already has.
+    machine.setDisplays.mockRejectedValueOnce(
+      new Error(
+        "Error invoking remote method 'castmill:machine': Error: set_displays: wall 1 not used: different modes"
+      )
+    );
+    // Promise callbacks only: no timers, whatever clock an earlier test left.
+    const settle = async () => {
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    };
+    on('displays')({ ...layout, revision: 5 });
+    await settle();
+    expect(ch.push).toHaveBeenCalledWith('displays:error', {
+      revision: 5,
+      error: 'wall 1 not used: different modes',
+    });
+    machine.setDisplays.mockRejectedValueOnce(
+      new Error('set_displays: revision 5 is not newer than 5')
+    );
+    on('displays')({ ...layout, revision: 5 });
+    await settle();
+    expect(ch.push).toHaveBeenCalledTimes(1);
+
     on('identify')({ outputs: { 'HDMI-A-1': 1 } });
     expect(machine.identifyDisplays).toHaveBeenCalledWith({ 'HDMI-A-1': 1 });
     on('identify')({});

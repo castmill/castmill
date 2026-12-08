@@ -232,6 +232,14 @@ defmodule CastmillWeb.DevicesChannel do
     end
   end
 
+  # The PC refused a layout (another PC's, an older revision, an invalid wall).
+  def handle_in("displays:error", %{} = report, socket) do
+    case Castmill.OsDisplays.record_error(socket.assigns.verified_device_id, report) do
+      :ok -> {:reply, :ok, socket}
+      {:error, reason} -> {:reply, {:error, %{reason: inspect(reason)}}, socket}
+    end
+  end
+
   def handle_in(event, payload, socket) do
     IO.puts("Unhandled event: #{inspect(event)}")
     IO.puts("Unhandled payload: #{inspect(payload)}")

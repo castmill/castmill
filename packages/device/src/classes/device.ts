@@ -1429,6 +1429,10 @@ export class Device extends EventEmitter {
         },
         onRecovery: (durationMs, attempts, channel) => {
           this.errorReporter.attach(channel);
+          // onDisconnected stopped them, and a recovery without a new join
+          // doesn't start them again.
+          this.initOsUpdateReports(channel);
+          this.initDisplaysReports(channel);
           this.errorReporter.report({
             category: 'network-sync',
             code: 'control_connection_recovered',
@@ -1743,6 +1747,18 @@ export class Device extends EventEmitter {
     channel.on('displays', (layout: DisplaysLayout) => {
       this.integration.setDisplays?.(layout)?.catch((error) => {
         this.logger.error(`Unable to set the display layout: ${error}`);
+        // A revision the OS already has is no news (it is sent again after
+        // a reconnect). Anything else is why the layout wasn't taken, for
+        // the dashboard's Screens section.
+        const reason = String(error?.message ?? error).replace(
+          /^.*set_displays: /,
+          ''
+        );
+        if (this.closing || /is not newer than/.test(reason)) return;
+        channel.push('displays:error', {
+          revision: layout.revision,
+          error: reason,
+        });
       });
     });
     channel.on('identify', (message: { outputs?: Record<string, number> }) => {

@@ -164,7 +164,7 @@ describe('DeviceDisplays', () => {
       expect(DevicesService.setDisplays).toHaveBeenCalledWith(
         'http://x',
         'device-1',
-        [wall]
+        wall
       )
     );
     // Back to the summary, waiting for the PC.
@@ -172,7 +172,7 @@ describe('DeviceDisplays', () => {
     expect(screen.getByText('devices.displays.remove')).toBeTruthy();
   });
 
-  it('removes this wall and keeps the walls of other devices', async () => {
+  it('removes this wall only: the server keeps the walls of other devices', async () => {
     const mine = {
       grid: '2x1',
       outputs: ['HDMI-A-1', 'HDMI-A-2'],
@@ -193,7 +193,7 @@ describe('DeviceDisplays', () => {
       expect(DevicesService.setDisplays).toHaveBeenCalledWith(
         'http://x',
         'device-1',
-        [other]
+        null
       )
     );
   });

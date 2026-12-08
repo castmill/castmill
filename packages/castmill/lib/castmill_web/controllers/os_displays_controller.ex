@@ -40,12 +40,15 @@ defmodule CastmillWeb.OsDisplaysController do
   end
 
   @doc "PUT /dashboard/devices/:device_id/displays"
-  def update(conn, %{"device_id" => device_id} = params) do
-    case OsDisplays.set_walls(Devices.get_device(device_id), params["walls"]) do
+  def update(conn, %{"device_id" => device_id, "wall" => wall}) do
+    case OsDisplays.set_wall(Devices.get_device(device_id), wall) do
       {:ok, view} -> json(conn, %{displays: view})
       {:error, reason} -> error(conn, reason)
     end
   end
+
+  # The wall has to be named: `null` removes it, nothing at all is a mistake.
+  def update(conn, _params), do: error(conn, {:invalid, "wall"})
 
   @doc "POST /dashboard/devices/:device_id/displays/identify"
   def identify(conn, %{"device_id" => device_id}) do
@@ -61,6 +64,7 @@ defmodule CastmillWeb.OsDisplaysController do
   defp error(conn, {:invalid, _}),
     do: conn |> put_status(:unprocessable_entity) |> json(%{error: "invalid"})
 
-  defp error(conn, reason) when reason in [:output_in_two_walls, :output_not_available],
-    do: conn |> put_status(:unprocessable_entity) |> json(%{error: to_string(reason)})
+  defp error(conn, reason)
+       when reason in [:output_in_two_walls, :output_not_available, :not_first_output],
+       do: conn |> put_status(:unprocessable_entity) |> json(%{error: to_string(reason)})
 end

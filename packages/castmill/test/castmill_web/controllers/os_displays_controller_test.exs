@@ -65,14 +65,14 @@ defmodule CastmillWeb.OsDisplaysControllerTest do
 
     assert %{"displays" => %{"revision" => 1, "pending" => true, "walls" => [@wall]}} =
              conn
-             |> put("/dashboard/devices/#{device.id}/displays", %{"walls" => [@wall]})
+             |> put("/dashboard/devices/#{device.id}/displays", %{"wall" => @wall})
              |> json_response(200)
 
     Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{device.id}")
     assert conn |> post("/dashboard/devices/#{device.id}/displays/identify") |> json_response(200)
     assert_receive %{event: "identify", payload: %{outputs: %{"HDMI-A-1" => 1, "HDMI-A-2" => 2}}}
 
-    # No walls in the request: refused, the wall stays.
+    # No wall named in the request: refused, the wall stays.
     assert %{"error" => "invalid"} =
              conn |> put("/dashboard/devices/#{device.id}/displays", %{}) |> json_response(422)
 
@@ -82,7 +82,7 @@ defmodule CastmillWeb.OsDisplaysControllerTest do
     assert %{"error" => "output_not_available"} =
              conn
              |> put("/dashboard/devices/#{device.id}/displays", %{
-               "walls" => [%{@wall | "outputs" => ["HDMI-A-1", "DP-9"]}]
+               "wall" => %{@wall | "outputs" => ["HDMI-A-1", "DP-9"]}
              })
              |> json_response(422)
   end
@@ -92,7 +92,7 @@ defmodule CastmillWeb.OsDisplaysControllerTest do
     assert conn |> get("/dashboard/devices/#{device.id}/displays") |> json_response(200)
 
     assert conn
-           |> put("/dashboard/devices/#{device.id}/displays", %{"walls" => [@wall]})
+           |> put("/dashboard/devices/#{device.id}/displays", %{"wall" => @wall})
            |> response(403)
 
     assert conn |> post("/dashboard/devices/#{device.id}/displays/identify") |> response(403)
@@ -107,7 +107,7 @@ defmodule CastmillWeb.OsDisplaysControllerTest do
              conn |> get("/dashboard/devices/#{plain.id}/displays") |> json_response(200)
 
     assert conn
-           |> put("/dashboard/devices/#{plain.id}/displays", %{"walls" => []})
+           |> put("/dashboard/devices/#{plain.id}/displays", %{"wall" => nil})
            |> response(404)
   end
 end

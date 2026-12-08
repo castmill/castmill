@@ -54,7 +54,9 @@ defmodule CastmillWeb.DeviceUpdatesChannel do
         push(socket, "device:status", %{
           device_id: device.id,
           online: device.online,
-          last_online: device.last_online
+          last_online: device.last_online,
+          # A first report that arrived before this channel was joined.
+          displays_report: device.displays_report
         })
 
         {:noreply, assign(socket, :online, device.online)}

@@ -170,14 +170,15 @@ export const DeviceDisplays: Component<{
     }
   };
 
-  const save = (own: DisplayWall | undefined) =>
+  // Only this device's wall is sent: the server keeps the PC's other walls
+  // as they are now, whatever this tab last loaded.
+  const save = (own: DisplayWall | null) =>
     run(
       async () => {
-        const walls = [...otherWalls(), ...(own ? [own] : [])];
         const { displays } = await DevicesService.setDisplays(
           props.baseUrl,
           props.device.id,
-          walls
+          own
         );
         mutate({ displays });
         setEditing(false);
@@ -332,7 +333,7 @@ export const DeviceDisplays: Component<{
                             label={props.t('devices.displays.remove')}
                             color="danger"
                             disabled={busy()}
-                            onClick={() => save(undefined)}
+                            onClick={() => save(null)}
                           />
                         </Show>
                       </div>
