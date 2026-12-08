@@ -1663,7 +1663,14 @@
       "saved": "布局已发送到电脑",
       "saveFailed": "无法更改布局：{{error}}",
       "loadFailed": "无法加载此电脑的屏幕。",
-      "sharedPc": "此电脑上注册了其他组织的设备，因此无法在此更改其视频墙。"
+      "sharedPc": "此电脑上注册了其他组织的设备，因此无法在此更改其视频墙。",
+      "errors": {
+        "outputInTwoWalls": "该屏幕已属于另一个视频墙。",
+        "outputNotAvailable": "该屏幕无法使用：它已不在此电脑上。",
+        "notFirstOutput": "视频墙必须从此设备的屏幕开始。",
+        "notAvailable": "此电脑的屏幕不可用。设备可能尚未上报。",
+        "invalid": "视频墙无效。"
+      }
     },
     "location": {
       "title": "位置",

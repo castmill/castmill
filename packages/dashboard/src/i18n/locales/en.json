@@ -1700,7 +1700,14 @@
       "saved": "Layout sent to the PC",
       "saveFailed": "Could not change the layout: {{error}}",
       "loadFailed": "Could not load the screens of this PC.",
-      "sharedPc": "Devices of another organization are registered on this PC, so its video walls can't be changed from here."
+      "sharedPc": "Devices of another organization are registered on this PC, so its video walls can't be changed from here.",
+      "errors": {
+        "outputInTwoWalls": "That screen is already part of another video wall.",
+        "outputNotAvailable": "That screen can't be used: it isn't on this PC any more.",
+        "notFirstOutput": "The wall has to start with this device's screen.",
+        "notAvailable": "The screens of this PC aren't available. The device may not have reported yet.",
+        "invalid": "The wall isn't valid."
+      }
     },
     "location": {
       "title": "Location",

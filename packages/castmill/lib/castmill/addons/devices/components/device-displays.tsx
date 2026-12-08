@@ -19,6 +19,16 @@ import { DevicesService } from '../services/devices.service';
 
 type T = (key: string, params?: Record<string, any>) => string;
 
+// Why the server refuses a change (the codes of OsDisplaysController).
+const REFUSALS: Record<string, string> = {
+  output_in_two_walls: 'devices.displays.errors.outputInTwoWalls',
+  output_not_available: 'devices.displays.errors.outputNotAvailable',
+  not_first_output: 'devices.displays.errors.notFirstOutput',
+  shared_pc: 'devices.displays.sharedPc',
+  not_available: 'devices.displays.errors.notAvailable',
+  invalid: 'devices.displays.errors.invalid',
+};
+
 const SIZES = [1, 2, 3, 4];
 // Another screen of the PC can change the layout without this device
 // reporting anything (a wall that takes this screen stops its player).
@@ -161,6 +171,13 @@ export const DeviceDisplays: Component<{
   const size = () =>
     wallSize(cols(), rows(), bezel(), output(view()!.output)?.mode ?? '');
 
+  // The server's reason for refusing a change, in words.
+  const explain = (error: unknown) => {
+    const code = error instanceof Error ? error.message : String(error);
+    const key = REFUSALS[code];
+    return key ? props.t(key) : code;
+  };
+
   const run = async (
     fn: () => Promise<unknown>,
     done: string,
@@ -172,7 +189,7 @@ export const DeviceDisplays: Component<{
       await fn();
       toast.success(props.t(done));
     } catch (error) {
-      toast.error(props.t(failed, { error: String(error) }));
+      toast.error(props.t(failed, { error: explain(error) }));
     } finally {
       setBusy(false);
     }

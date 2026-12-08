@@ -73,13 +73,13 @@ defmodule CastmillWeb.OsDisplaysControllerTest do
     assert_receive %{event: "identify", payload: %{outputs: %{"HDMI-A-1" => 1, "HDMI-A-2" => 2}}}
 
     # No wall named in the request: refused, the wall stays.
-    assert %{"error" => "invalid"} =
+    assert %{"errors" => %{"detail" => "invalid"}} =
              conn |> put("/dashboard/devices/#{device.id}/displays", %{}) |> json_response(422)
 
     assert %{"displays" => %{"walls" => [_]}} =
              conn |> get("/dashboard/devices/#{device.id}/displays") |> json_response(200)
 
-    assert %{"error" => "output_not_available"} =
+    assert %{"errors" => %{"detail" => "output_not_available"}} =
              conn
              |> put("/dashboard/devices/#{device.id}/displays", %{
                "wall" => %{@wall | "outputs" => ["HDMI-A-1", "DP-9"]}

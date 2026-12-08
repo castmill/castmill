@@ -1691,7 +1691,14 @@
       "saved": "Disposición enviada al PC",
       "saveFailed": "No se pudo cambiar la disposición: {{error}}",
       "loadFailed": "No se pudieron cargar las pantallas de este PC.",
-      "sharedPc": "Hay dispositivos de otra organización registrados en este PC, por lo que sus videowalls no se pueden cambiar desde aquí."
+      "sharedPc": "Hay dispositivos de otra organización registrados en este PC, por lo que sus videowalls no se pueden cambiar desde aquí.",
+      "errors": {
+        "outputInTwoWalls": "Esa pantalla ya forma parte de otro videowall.",
+        "outputNotAvailable": "Esa pantalla no se puede usar: ya no está en este PC.",
+        "notFirstOutput": "El videowall tiene que empezar por la pantalla de este dispositivo.",
+        "notAvailable": "Las pantallas de este PC no están disponibles. Puede que el dispositivo aún no haya informado.",
+        "invalid": "El videowall no es válido."
+      }
     },
     "location": {
       "title": "Ubicación",

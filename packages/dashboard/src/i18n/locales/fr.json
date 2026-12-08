@@ -1675,7 +1675,14 @@
       "saved": "Disposition envoyée au PC",
       "saveFailed": "Impossible de modifier la disposition : {{error}}",
       "loadFailed": "Impossible de charger les écrans de ce PC.",
-      "sharedPc": "Des appareils d'une autre organisation sont enregistrés sur ce PC ; ses murs vidéo ne peuvent donc pas être modifiés ici."
+      "sharedPc": "Des appareils d'une autre organisation sont enregistrés sur ce PC ; ses murs vidéo ne peuvent donc pas être modifiés ici.",
+      "errors": {
+        "outputInTwoWalls": "Cet écran fait déjà partie d'un autre mur vidéo.",
+        "outputNotAvailable": "Cet écran ne peut pas être utilisé : il n'est plus sur ce PC.",
+        "notFirstOutput": "Le mur doit commencer par l'écran de cet appareil.",
+        "notAvailable": "Les écrans de ce PC ne sont pas disponibles. L'appareil n'a peut-être pas encore envoyé son rapport.",
+        "invalid": "Le mur n'est pas valide."
+      }
     },
     "location": {
       "title": "Emplacement",

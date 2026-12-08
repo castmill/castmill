@@ -10,6 +10,8 @@ import type { Device, DisplaysView } from '../interfaces/device.interface';
 import { DevicesService } from '../services/devices.service';
 import { DeviceDisplays, wallSize } from './device-displays';
 
+const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
+
 vi.mock('@castmill/ui-common', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@castmill/ui-common')>()),
   Button: (props: {
@@ -21,7 +23,7 @@ vi.mock('@castmill/ui-common', async (importOriginal) => ({
       {props.label}
     </button>
   ),
-  useToast: () => ({ error: vi.fn(), success: vi.fn() }),
+  useToast: () => toast,
 }));
 
 vi.mock('../services/devices.service', () => ({
@@ -239,6 +241,28 @@ describe('DeviceDisplays', () => {
     for (const key of ['identify', 'change', 'remove', 'create']) {
       expect(screen.queryByText(`devices.displays.${key}`)).toBeNull();
     }
+  });
+
+  it("explains the server's refusal of a change", async () => {
+    const error = vi.fn();
+    toast.error = error;
+    vi.mocked(DevicesService.setDisplays).mockRejectedValue(
+      new Error('output_in_two_walls')
+    );
+    mount(
+      view({
+        walls: [
+          { grid: '2x1', outputs: ['HDMI-A-1', 'HDMI-A-2'], bezel: [0, 0] },
+        ],
+      })
+    );
+
+    fireEvent.click(await screen.findByText('devices.displays.remove'));
+    await waitFor(() =>
+      expect(error).toHaveBeenCalledWith(
+        'devices.displays.saveFailed {"error":"devices.displays.errors.outputInTwoWalls"}'
+      )
+    );
   });
 
   it('is read-only on a PC shared with another organization', async () => {

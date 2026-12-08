@@ -58,13 +58,15 @@ defmodule CastmillWeb.OsDisplaysController do
     end
   end
 
-  defp error(conn, :not_available),
-    do: conn |> put_status(:not_found) |> json(%{error: "not_available"})
-
-  defp error(conn, {:invalid, _}),
-    do: conn |> put_status(:unprocessable_entity) |> json(%{error: "invalid"})
+  # `errors.detail` is what the dashboard's device service reads; the Screens
+  # tab turns the code into an explanation.
+  defp error(conn, :not_available), do: error(conn, :not_found, "not_available")
+  defp error(conn, {:invalid, _}), do: error(conn, :unprocessable_entity, "invalid")
 
   defp error(conn, reason)
        when reason in [:output_in_two_walls, :output_not_available, :not_first_output, :shared_pc],
-       do: conn |> put_status(:unprocessable_entity) |> json(%{error: to_string(reason)})
+       do: error(conn, :unprocessable_entity, to_string(reason))
+
+  defp error(conn, status, code),
+    do: conn |> put_status(status) |> json(%{errors: %{detail: code}})
 end

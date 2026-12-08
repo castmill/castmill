@@ -1685,7 +1685,14 @@
       "saved": "Layout an den PC gesendet",
       "saveFailed": "Das Layout konnte nicht geändert werden: {{error}}",
       "loadFailed": "Die Bildschirme dieses PCs konnten nicht geladen werden.",
-      "sharedPc": "Auf diesem PC sind Geräte einer anderen Organisation registriert, daher können seine Videowände hier nicht geändert werden."
+      "sharedPc": "Auf diesem PC sind Geräte einer anderen Organisation registriert, daher können seine Videowände hier nicht geändert werden.",
+      "errors": {
+        "outputInTwoWalls": "Dieser Bildschirm gehört bereits zu einer anderen Videowand.",
+        "outputNotAvailable": "Dieser Bildschirm kann nicht verwendet werden: Er ist nicht mehr an diesem PC.",
+        "notFirstOutput": "Die Wand muss mit dem Bildschirm dieses Geräts beginnen.",
+        "notAvailable": "Die Bildschirme dieses PCs sind nicht verfügbar. Möglicherweise hat das Gerät noch nichts gemeldet.",
+        "invalid": "Die Wand ist ungültig."
+      }
     },
     "location": {
       "title": "Standort",
