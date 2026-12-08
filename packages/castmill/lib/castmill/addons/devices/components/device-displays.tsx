@@ -254,6 +254,11 @@ export const DeviceDisplays: Component<{
           {props.t('devices.displays.loadFailed')}
         </p>
       </Show>
+      <Show when={data.state === 'ready' && !data()?.displays}>
+        <p class="device-displays-help" role="status">
+          {props.t('devices.displays.notReported')}
+        </p>
+      </Show>
       <Show when={view()}>
         {(v) => (
           <>
