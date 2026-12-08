@@ -3119,6 +3119,41 @@ describe('Castmill OS updates', () => {
     device['stopOsUpdateReports']?.();
   });
 
+  it('keeps one chain of checks when a target arrives during a check', async () => {
+    vi.useFakeTimers();
+    let release: (() => void) | undefined;
+    const status = { compatible: 'castmill-os-genericx86-64', state: 'idle' };
+    const machine = {
+      getSetting: vi.fn().mockResolvedValue(null),
+      // The first read hangs until released.
+      getOsUpdateStatus: vi
+        .fn()
+        .mockImplementationOnce(
+          () => new Promise((resolve) => (release = () => resolve(status)))
+        )
+        .mockImplementation(async () => status),
+      setOsUpdate: vi.fn().mockResolvedValue(undefined),
+    };
+    const device = new Device(machine as unknown as Machine, {} as never);
+    device['initOsUpdateReports'](replyingChannel([]) as any);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(machine.getOsUpdateStatus).toHaveBeenCalledTimes(1);
+
+    // Targets arrive while that read is pending: no second read in parallel.
+    device['setOsUpdate']({ version: '0.5.0' });
+    device['setOsUpdate']({ version: '0.5.1' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(machine.getOsUpdateStatus).toHaveBeenCalledTimes(1);
+
+    // Released: one check follows at once, then one every 3 seconds.
+    release!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(machine.getOsUpdateStatus).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(machine.getOsUpdateStatus).toHaveBeenCalledTimes(5);
+    device['stopOsUpdateReports']?.();
+  });
+
   it('sends nothing on platforms without OS updates', () => {
     const device = new Device(
       { getSetting: vi.fn() } as unknown as Machine,

@@ -2119,9 +2119,23 @@ export class Device extends EventEmitter {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let watchUntil = 0;
     let busy = false;
+    // One chain of checks only: a check asked for while another is reading
+    // the status runs right after it, on the same chain.
+    let running = false;
+    let again = false;
     const loop = async () => {
-      await report();
+      if (running) {
+        again = true;
+        return;
+      }
+      running = true;
+      do {
+        again = false;
+        await report();
+      } while (again && active);
+      running = false;
       if (!active) return;
+      clearTimeout(timer);
       timer = setTimeout(
         loop,
         busy || Date.now() < watchUntil
