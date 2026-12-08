@@ -87,6 +87,7 @@ defmodule CastmillWeb.ResourceController.DevicesTest do
 
       assert response["loc_lat"] == 59.33 and response["loc_long"] == 18.07
       assert response["loc_address"] == "Stockholm"
+
       assert %{loc_lat: 59.33, loc_long: 18.07, loc_address: "Stockholm"} =
                Castmill.Devices.get_device(device.id)
 
@@ -134,6 +135,7 @@ defmodule CastmillWeb.ResourceController.DevicesTest do
         |> json_response(200)
 
       assert response["loc_address"] == nil
+
       assert %{loc_lat: 40.4, loc_long: -3.7, loc_address: nil} =
                Castmill.Devices.get_device(device.id)
     end
