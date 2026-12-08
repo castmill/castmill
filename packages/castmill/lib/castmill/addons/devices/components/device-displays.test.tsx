@@ -44,6 +44,7 @@ const device = {
 const view = (extra: Partial<DisplaysView> = {}): DisplaysView => ({
   host: 'ab'.repeat(16),
   output: 'HDMI-A-1',
+  shared: false,
   revision: 0,
   pending: false,
   trial: false,
@@ -236,6 +237,16 @@ describe('DeviceDisplays', () => {
     expect(await screen.findByText('Right')).toBeTruthy();
     expect(screen.getByText(/devices\.displays\.wallOn/)).toBeTruthy();
     for (const key of ['identify', 'change', 'remove', 'create']) {
+      expect(screen.queryByText(`devices.displays.${key}`)).toBeNull();
+    }
+  });
+
+  it('is read-only on a PC shared with another organization', async () => {
+    mount(view({ shared: true }));
+
+    expect(await screen.findByText('devices.displays.sharedPc')).toBeTruthy();
+    expect(screen.getByText('Right')).toBeTruthy();
+    for (const key of ['identify', 'create']) {
       expect(screen.queryByText(`devices.displays.${key}`)).toBeNull();
     }
   });

@@ -4,6 +4,7 @@ defmodule Castmill.OsDisplays.Layout do
   ADR-0013). `host` is the machine ID the PC's devices registered with;
   `revision` grows with every change, and the PC ignores a revision that
   isn't newer than the last one it accepted. `error` is why the PC refused
+  or undid
   the revision: `%{"revision" => ..., "error" => ...}`.
   """
   use Castmill.Schema
@@ -16,8 +17,6 @@ defmodule Castmill.OsDisplays.Layout do
     field(:revision, :integer, default: 0)
     field(:walls, {:array, :map}, default: [])
     field(:error, :map)
-    # The revision the PC was seen running or trying with these walls.
-    field(:tried_revision, :integer)
 
     timestamps()
   end

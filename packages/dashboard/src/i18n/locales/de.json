@@ -1684,7 +1684,8 @@
       "checking": "Der PC prüft das neue Layout. Startet ein Bildschirm nicht innerhalb von 90 Sekunden, kehrt er zum vorherigen zurück.",
       "saved": "Layout an den PC gesendet",
       "saveFailed": "Das Layout konnte nicht geändert werden: {{error}}",
-      "loadFailed": "Die Bildschirme dieses PCs konnten nicht geladen werden."
+      "loadFailed": "Die Bildschirme dieses PCs konnten nicht geladen werden.",
+      "sharedPc": "Auf diesem PC sind Geräte einer anderen Organisation registriert, daher können seine Videowände hier nicht geändert werden."
     },
     "location": {
       "title": "Standort",

@@ -96,6 +96,11 @@ export interface DisplaysView {
   host: string;
   /** The output of the device the section was opened for. */
   output: string;
+  /**
+   * Devices of another organization are registered on this PC: its walls
+   * can't be changed or identified from Castmill.
+   */
+  shared: boolean;
   revision: number;
   /** The PC hasn't applied the last change yet, or undid it (see errors). */
   pending: boolean;

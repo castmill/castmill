@@ -19,12 +19,8 @@ defmodule Castmill.Repo.Migrations.CreateOsDisplayLayouts do
       add(:revision, :bigint, null: false, default: 0)
       # [%{"grid" => "2x1", "outputs" => [...], "bezel" => [h, v]}]
       add(:walls, {:array, :map}, null: false, default: [])
-      # Why the PC refused the revision: %{"revision" => ..., "error" => ...}
+      # Why the PC refused or undid the revision: %{"revision" => ..., "error" => ...}
       add(:error, :map)
-      # The revision the PC was seen running or trying with these walls: an
-      # undo of that revision is this organization's, not another's with
-      # the same number.
-      add(:tried_revision, :bigint)
 
       timestamps()
     end

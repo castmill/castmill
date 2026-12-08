@@ -1699,7 +1699,8 @@
       "checking": "The PC is checking the new layout. If a screen doesn't start within 90 seconds, it goes back to the previous one.",
       "saved": "Layout sent to the PC",
       "saveFailed": "Could not change the layout: {{error}}",
-      "loadFailed": "Could not load the screens of this PC."
+      "loadFailed": "Could not load the screens of this PC.",
+      "sharedPc": "Devices of another organization are registered on this PC, so its video walls can't be changed from here."
     },
     "location": {
       "title": "Location",

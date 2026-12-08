@@ -101,18 +101,6 @@ defmodule Castmill.OsDisplaysTest do
       assert view.walls == []
       refute view.pending
     end
-
-    test "hides another organization's devices and marks their outputs as in use",
-         %{network: network, first: first} do
-      other_org = organization_fixture(%{network_id: network.id, name: "Other"})
-      device(other_org, "#{@host}-HDMI-A-3", "Theirs")
-      {:ok, first} = OsDisplays.record_report(first.id, report())
-
-      view = OsDisplays.view(first)
-
-      assert [%{in_use: false}, %{in_use: false}, %{in_use: true, device: nil}, %{in_use: false}] =
-               view.outputs
-    end
   end
 
   describe "set_wall/2" do
@@ -209,91 +197,24 @@ defmodule Castmill.OsDisplaysTest do
     end
   end
 
-  describe "two organizations on one PC" do
-    setup %{network: network, first: first} do
-      other_org = organization_fixture(%{network_id: network.id, name: "Other"})
-      theirs = device(other_org, "#{@host}-HDMI-A-3", "Theirs")
+  describe "a layout the PC undid" do
+    setup %{first: first} do
       {:ok, first} = OsDisplays.record_report(first.id, report())
-      {:ok, theirs} = OsDisplays.record_report(theirs.id, report())
-      %{first: first, theirs: theirs}
+      %{first: first}
     end
 
-    test "an output of the other organization can't be taken", %{first: first} do
-      assert {:error, :output_not_available} =
-               OsDisplays.set_wall(first, wall(["HDMI-A-1", "HDMI-A-3"]))
-    end
-
-    test "a wall the PC runs for the other organization is kept in what the PC is told",
-         %{first: first} do
-      their_wall = wall(["HDMI-A-3", "HDMI-A-4"])
-
-      {:ok, first} =
-        OsDisplays.record_report(first.id, report(%{"revision" => 1, "walls" => [their_wall]}))
-
-      # Its outputs are in use here and its wall isn't shown.
-      view = OsDisplays.view(first)
-      assert Enum.map(view.outputs, & &1.in_use) == [false, false, true, true]
-      assert view.walls == []
-
-      Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{first.id}")
-
-      assert {:ok, %{revision: 2, walls: [_]}} =
-               OsDisplays.set_wall(first, wall(["HDMI-A-1", "HDMI-A-2"]))
-
-      assert_receive %{event: "displays", payload: %{revision: 2, walls: walls}}
-
-      assert Enum.map(walls, & &1["outputs"]) == [
-               ["HDMI-A-3", "HDMI-A-4"],
-               ["HDMI-A-1", "HDMI-A-2"]
-             ]
-    end
-
-    test "both change the PC before it reports: different revisions, and the one that lost is sent again",
-         %{first: first, theirs: theirs} do
-      # Both get revision 1; the PC takes theirs and refuses ours.
-      assert {:ok, %{revision: 1}} = OsDisplays.set_wall(first, wall(["HDMI-A-1", "HDMI-A-2"]))
-      assert {:ok, %{revision: 1}} = OsDisplays.set_wall(theirs, wall(["HDMI-A-3", "HDMI-A-4"]))
-      their_wall = wall(["HDMI-A-3", "HDMI-A-4"])
-      Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{first.id}")
-
-      # While the PC still checks their layout, nothing is sent.
-      trial = %{"revision" => 1, "walls" => [their_wall], "trial" => true}
-      {:ok, _} = OsDisplays.record_report(first.id, report(trial))
-      OsDisplays.sync(first.id)
-      refute_receive %{event: "displays"}, 50
-
-      # Settled on revision 1 without our wall: ours is sent again as 2.
-      {:ok, _} = OsDisplays.record_report(first.id, report(%{trial | "trial" => false}))
-      OsDisplays.sync(first.id)
-      assert_receive %{event: "displays", payload: %{revision: 2, walls: walls}}
-
-      assert Enum.map(walls, & &1["outputs"]) == [
-               ["HDMI-A-3", "HDMI-A-4"],
-               ["HDMI-A-1", "HDMI-A-2"]
-             ]
-
-      # Once the PC runs both, nothing more is sent.
-      {:ok, _} = OsDisplays.record_report(first.id, report(%{"revision" => 2, "walls" => walls}))
-      OsDisplays.sync(first.id)
-      refute_receive %{event: "displays"}, 50
-    end
-
-    test "a layout the PC undid isn't sent again when the other organization's change runs",
-         %{first: first, theirs: theirs} do
+    test "is shown as failed and not sent again until it is changed", %{first: first} do
       assert {:ok, %{revision: 1}} = OsDisplays.set_wall(first, wall(["HDMI-A-1", "HDMI-A-2"]))
       Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{first.id}")
-
-      # The PC tried revision 1 and went back.
-      trying = %{"revision" => 1, "trial" => true, "walls" => [wall(["HDMI-A-1", "HDMI-A-2"])]}
-      {:ok, _} = OsDisplays.record_report(first.id, report(trying))
-      OsDisplays.sync(first.id)
 
       undone = %{
         "undone" => 1,
         "errors" => ["layout 1 undone: no player on HDMI-A-1 within 1m30s"]
       }
 
+      # Also when no report arrived during the trial.
       {:ok, _} = OsDisplays.record_report(first.id, report(undone))
+      OsDisplays.sync(first.id)
       OsDisplays.sync(first.id)
       refute_receive %{event: "displays"}, 50
 
@@ -301,108 +222,55 @@ defmodule Castmill.OsDisplaysTest do
                "layout 1 undone: no player on HDMI-A-1 within 1m30s"
              ]
 
-      # Their change runs as revision 2; ours is still missing, and stays so.
-      {:ok, theirs} = OsDisplays.record_report(theirs.id, report(Map.put(undone, "revision", 1)))
-      assert {:ok, %{revision: 2}} = OsDisplays.set_wall(theirs, wall(["HDMI-A-3", "HDMI-A-4"]))
-      running = Map.merge(undone, %{"revision" => 2, "walls" => [wall(["HDMI-A-3", "HDMI-A-4"])]})
-      {:ok, _} = OsDisplays.record_report(first.id, report(running))
-      OsDisplays.sync(first.id)
-      refute_receive %{event: "displays"}, 50
-
-      # A new change from the dashboard sends it again.
-      assert {:ok, %{revision: 3, errors: errors}} =
-               OsDisplays.set_wall(first, wall(["HDMI-A-1", "HDMI-A-2"]))
-
-      assert_receive %{event: "displays", payload: %{revision: 3}}
-      refute "the PC undid the layout" in errors
+      # A new change goes out above the revision the PC used up.
+      assert {:ok, %{revision: 2}} = OsDisplays.set_wall(first, wall(["HDMI-A-1", "HDMI-A-2"]))
+      assert_receive %{event: "displays", payload: %{revision: 2}}
     end
 
-    test "an undo of a later revision that contained our wall on trial marks ours as failed",
-         %{first: first, theirs: theirs} do
-      ours = wall(["HDMI-A-1", "HDMI-A-2"])
-      assert {:ok, %{revision: 1}} = OsDisplays.set_wall(first, ours)
-      Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{first.id}")
-
-      # Ours is on trial when their revision 2 (with our wall) replaces it.
-      {:ok, _} =
-        OsDisplays.record_report(
-          first.id,
-          report(%{"revision" => 1, "trial" => true, "walls" => [ours]})
-        )
-
-      OsDisplays.sync(first.id)
-      {:ok, _} = OsDisplays.record_report(theirs.id, report(%{"revision" => 1}))
-      assert {:ok, %{revision: 2}} = OsDisplays.set_wall(theirs, wall(["HDMI-A-3", "HDMI-A-4"]))
-
-      # The trial of 2 fails: the PC goes back to before both.
-      {:ok, _} = OsDisplays.record_report(first.id, report(%{"revision" => 0, "undone" => 2}))
-      OsDisplays.sync(first.id)
-      refute_receive %{event: "displays"}, 50
-      assert [_] = OsDisplays.view(first).errors
-    end
-
-    test "an undo of the other organization's layout with the same number isn't ours",
-         %{first: first, theirs: theirs} do
-      assert {:ok, %{revision: 1}} = OsDisplays.set_wall(first, wall(["HDMI-A-1", "HDMI-A-2"]))
-      assert {:ok, %{revision: 1}} = OsDisplays.set_wall(theirs, wall(["HDMI-A-3", "HDMI-A-4"]))
-      Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{first.id}")
-
-      # The PC took theirs, tried it and went back. Ours was never tried.
-      trying = %{"revision" => 1, "trial" => true, "walls" => [wall(["HDMI-A-3", "HDMI-A-4"])]}
-      {:ok, _} = OsDisplays.record_report(first.id, report(trying))
-      OsDisplays.sync(first.id)
-      {:ok, _} = OsDisplays.record_report(first.id, report(%{"undone" => 1}))
-      OsDisplays.sync(first.id)
-
-      # Not marked as failed, and sent again above the revision the PC took.
-      assert_receive %{event: "displays", payload: %{revision: 2, walls: [_]}}
-      assert OsDisplays.view(first).errors == []
-    end
-
-    test "the next revision is above a layout the PC undid", %{first: first} do
+    test "the next revision is above it even without a saved layout", %{first: first} do
       {:ok, first} = OsDisplays.record_report(first.id, report(%{"revision" => 0, "undone" => 5}))
       assert {:ok, %{revision: 6}} = OsDisplays.set_wall(first, wall(["HDMI-A-1", "HDMI-A-2"]))
     end
+  end
 
-    test "a saved wall isn't sent once one of its outputs belongs to the other organization",
-         %{org: org, first: first, theirs: theirs} do
-      # Output 4 is free: we put it in a wall, then they register a device on it.
-      assert {:ok, _} = OsDisplays.set_wall(first, wall(["HDMI-A-1", "HDMI-A-4"]))
-
-      device(
-        Castmill.Repo.get!(Castmill.Organizations.Organization, theirs.organization_id),
-        "#{@host}-HDMI-A-4",
-        "Theirs too"
-      )
-
-      Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{first.id}")
-      OsDisplays.sync(first.id)
-      # The PC never ran it: nothing to send, but the Screens section says
-      # why the wall is gone.
-      refute_receive %{event: "displays"}, 50
-      view = OsDisplays.view(first)
-      assert view.walls == []
-      assert [message] = view.errors
-      assert message =~ "another organization"
-
-      # A new change clears the message.
-      second = device(org, "#{@host}-HDMI-A-2", "Second")
-      assert {:ok, %{walls: [], errors: []}} = OsDisplays.set_wall(second, nil)
+  describe "a PC shared with another organization" do
+    setup %{network: network, first: first} do
+      other_org = organization_fixture(%{network_id: network.id, name: "Other"})
+      {:ok, first} = OsDisplays.record_report(first.id, report())
+      %{first: first, other_org: other_org}
     end
 
-    test "what the other organization stores never reaches this organization's devices",
-         %{first: first, theirs: theirs} do
-      # Their wall on a free output, saved in Castmill but not run by the PC
-      # (as a device registered with a made-up ID of this PC could do).
-      assert {:ok, _} = OsDisplays.set_wall(theirs, wall(["HDMI-A-3", "HDMI-A-4"]))
+    test "can't be changed or identified, and nothing is sent to it",
+         %{first: first, other_org: other_org} do
+      # Ours alone: a wall is saved, the PC hasn't applied it yet.
+      assert {:ok, %{revision: 1, shared: false}} =
+               OsDisplays.set_wall(first, wall(["HDMI-A-1", "HDMI-A-2"]))
 
+      # A device of another organization registers on the PC (hardware IDs
+      # come from the device: it need not really be on it).
+      theirs = device(other_org, "#{@host}-HDMI-A-3", "Theirs")
+      {:ok, theirs} = OsDisplays.record_report(theirs.id, report())
+
+      for d <- [first, theirs] do
+        assert {:error, :shared_pc} = OsDisplays.set_wall(d, wall(["HDMI-A-1", "HDMI-A-2"]))
+        assert {:error, :shared_pc} = OsDisplays.set_wall(d, nil)
+        assert {:error, :shared_pc} = OsDisplays.identify(d)
+      end
+
+      # Our pending wall is not sent any more, and theirs' joining sends nothing.
       Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{first.id}")
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{theirs.id}")
       OsDisplays.sync(first.id)
+      OsDisplays.sync(theirs.id)
       refute_receive %{event: "displays"}, 50
 
-      assert {:ok, _} = OsDisplays.set_wall(first, wall(["HDMI-A-1", "HDMI-A-2"]))
-      assert_receive %{event: "displays", payload: %{walls: walls}}
-      assert Enum.map(walls, & &1["outputs"]) == [["HDMI-A-1", "HDMI-A-2"]]
+      # The Screens section shows what the PC runs, and their screen as in use.
+      view = OsDisplays.view(first)
+      assert view.shared
+      refute view.pending
+      assert view.walls == []
+      assert Enum.map(view.outputs, & &1.in_use) == [false, false, true, false]
+      assert Enum.at(view.outputs, 2).device == nil
     end
   end
 
@@ -427,16 +295,19 @@ defmodule Castmill.OsDisplaysTest do
       refute_receive %{event: "displays"}, 50
     end
 
-    test "identify names only the outputs the organization may change",
-         %{network: network, first: first} do
-      other_org = organization_fixture(%{network_id: network.id, name: "Other"})
-      device(other_org, "#{@host}-HDMI-A-2", "Theirs")
+    test "identify names every output of the PC with its number", %{first: first} do
       {:ok, first} = OsDisplays.record_report(first.id, report())
       Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{first.id}")
 
       assert :ok = OsDisplays.identify(first)
       assert_receive %{event: "identify", payload: %{outputs: outputs}}
-      assert outputs == %{"HDMI-A-1" => 1, "HDMI-A-3" => 3, "HDMI-A-4" => 4}
+
+      assert outputs == %{
+               "HDMI-A-1" => 1,
+               "HDMI-A-2" => 2,
+               "HDMI-A-3" => 3,
+               "HDMI-A-4" => 4
+             }
     end
   end
 end

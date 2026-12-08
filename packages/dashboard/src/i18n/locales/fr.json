@@ -1674,7 +1674,8 @@
       "checking": "Le PC vérifie la nouvelle disposition. Si un écran ne démarre pas dans les 90 secondes, il revient à la précédente.",
       "saved": "Disposition envoyée au PC",
       "saveFailed": "Impossible de modifier la disposition : {{error}}",
-      "loadFailed": "Impossible de charger les écrans de ce PC."
+      "loadFailed": "Impossible de charger les écrans de ce PC.",
+      "sharedPc": "Des appareils d'une autre organisation sont enregistrés sur ce PC ; ses murs vidéo ne peuvent donc pas être modifiés ici."
     },
     "location": {
       "title": "Emplacement",

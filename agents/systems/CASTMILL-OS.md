@@ -81,21 +81,20 @@ makes one device fill a grid of the PC's outputs (castmill-os ADR-0013,
   calls `getDisplays` when it starts, registered or not: on the device that
   confirms a layout on trial.
 - The layout (`os_display_layouts`, one row per organization and PC) is the
-  organization's walls on the PC and a revision that grows with every
-  change. The channel pushes the PC all its walls as `displays` (`{host,
-  revision, walls}`): the organization's own plus the walls the PC itself
-  reports with outputs of other organizations. The PC ignores a revision
-  that isn't newer and undoes a layout whose players don't start within 90
-  seconds. A revision is one above the organization's last one and above what
-  the PC reports; if two organizations on a PC get the same number, the
-  layout that lost is sent again with a new one once the PC has settled. The device app answers a refused layout with `displays:error`
-  (`{revision, error}`), shown in the Screens tab until the next change.
-  `identify` (`{outputs: {name => number}}`) shows numbers on the screens.
-- An organization only sees and changes outputs that are free or have one of
-  its own devices; outputs with another organization's device are "in use".
-  Nothing one organization stores reaches a PC through another
-  organization's devices: hardware IDs are client-supplied at registration,
-  so a device could claim to be on someone else's PC.
+  PC's walls and a revision that grows with every change (above the last
+  one, above what the PC reports and above the revision it last undid). The
+  channel pushes it whole as `displays` (`{host, revision, walls}`). The PC
+  ignores a revision that isn't newer and undoes a layout whose players
+  don't start within 90 seconds; its report then names that revision
+  (`undone`), which is stored and shown, and the layout isn't sent again
+  until it is changed. The device app answers a refused layout with
+  `displays:error` (`{revision, error}`), shown the same way. `identify`
+  (`{outputs: {name => number}}`) shows numbers on the screens.
+- **One organization per PC.** Hardware IDs are client-supplied at
+  registration, so Castmill can't tell which organization really has a
+  screen. When devices of two organizations are registered on one PC, its
+  walls can't be changed or identified and nothing is sent to it; the
+  Screens tab only shows what the PC reports (`shared: true`).
 - Dashboard: "Screens" tab on the device page (`device-displays.tsx`);
   endpoints `GET/PUT /dashboard/devices/:id/displays` and `POST
   /dashboard/devices/:id/displays/identify` (devices: show / update).

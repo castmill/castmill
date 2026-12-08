@@ -60,7 +60,6 @@ export const DeviceDisplays: Component<{
   canEdit?: boolean;
   t: T;
 }> = (props) => {
-  const canEdit = () => props.canEdit !== false;
   const toast = useToast();
   const [data, { mutate, refetch }] = createResource(
     () => props.device.id,
@@ -80,6 +79,10 @@ export const DeviceDisplays: Component<{
     (data.state === 'ready' || data.state === 'refreshing'
       ? data()?.displays
       : undefined) ?? undefined;
+
+  // Not for users who may only look, and not on a PC shared with another
+  // organization.
+  const canEdit = () => props.canEdit !== false && !view()?.shared;
 
   const [busy, setBusy] = createSignal(false);
   // The wall being edited: its grid, its cells (output names, row by row;
@@ -237,6 +240,11 @@ export const DeviceDisplays: Component<{
       <Show when={view()}>
         {(v) => (
           <>
+            <Show when={v().shared}>
+              <p class="device-displays-help warning" role="status">
+                {props.t('devices.displays.sharedPc')}
+              </p>
+            </Show>
             <SectionCard title={props.t('devices.displays.screens')}>
               <p class="device-displays-help">
                 {props.t('devices.displays.screensHelp')}

@@ -1690,7 +1690,8 @@
       "checking": "El PC está comprobando la nueva disposición. Si una pantalla no arranca en 90 segundos, vuelve a la anterior.",
       "saved": "Disposición enviada al PC",
       "saveFailed": "No se pudo cambiar la disposición: {{error}}",
-      "loadFailed": "No se pudieron cargar las pantallas de este PC."
+      "loadFailed": "No se pudieron cargar las pantallas de este PC.",
+      "sharedPc": "Hay dispositivos de otra organización registrados en este PC, por lo que sus videowalls no se pueden cambiar desde aquí."
     },
     "location": {
       "title": "Ubicación",

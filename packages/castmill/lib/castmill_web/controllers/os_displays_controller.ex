@@ -3,8 +3,8 @@ defmodule CastmillWeb.OsDisplaysController do
   The "Screens" section of a Castmill OS device in the dashboard: the outputs
   of its PC and its video walls (castmill-os ADR-0013). Viewing needs
   permission to view devices; changing the layout and showing the screens'
-  numbers need permission to update devices. `Castmill.OsDisplays` limits
-  both to the outputs the device's organization may change.
+  numbers need permission to update devices. Neither is possible on a PC
+  that has devices of another organization (`Castmill.OsDisplays`).
   """
   use CastmillWeb, :controller
   use CastmillWeb.AccessActorBehaviour
@@ -65,6 +65,6 @@ defmodule CastmillWeb.OsDisplaysController do
     do: conn |> put_status(:unprocessable_entity) |> json(%{error: "invalid"})
 
   defp error(conn, reason)
-       when reason in [:output_in_two_walls, :output_not_available, :not_first_output],
+       when reason in [:output_in_two_walls, :output_not_available, :not_first_output, :shared_pc],
        do: conn |> put_status(:unprocessable_entity) |> json(%{error: to_string(reason)})
 end
