@@ -354,7 +354,12 @@ const NetworkOrganizations: Component = () => {
     <div class={styles['network-page']}>
       {/* Header */}
       <div class={styles['page-header']}>
-        <h1>{t('network.tabs.organizations')}</h1>
+        <div>
+          <h1>{t('network.tabs.organizations')}</h1>
+          <p class={styles['page-description']}>
+            {t('pageDescriptions.networkOrganizations')}
+          </p>
+        </div>
       </div>
 
       {/* Create Organization Form */}

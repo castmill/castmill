@@ -102,6 +102,9 @@ describe('NetworkUsers', () => {
 
   it('displays list of users', async () => {
     renderUsers();
+    expect(
+      screen.getByText('Invite and manage users across your network.')
+    ).toBeInTheDocument();
 
     await waitFor(() => {
       expect(screen.getByText('User 1')).toBeInTheDocument();

@@ -1041,6 +1041,7 @@ const MediasPage: Component<AddonComponentProps> = (props) => {
           ref={setRef}
           itemIdKey="id"
           toolbar={{
+            description: () => t('pageDescriptions.medias'),
             filtersLabel: filtersLabel(t),
             searchPlaceholder: t('common.search'),
             mainAction: (
@@ -1158,6 +1159,7 @@ const MediasPage: Component<AddonComponentProps> = (props) => {
 
       <Show when={viewMode() === 'tree'}>
         <ToolBar
+          description={() => t('pageDescriptions.medias')}
           filtersLabel={filtersLabel(t)}
           title="Medias"
           titleActions={

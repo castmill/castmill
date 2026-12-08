@@ -934,6 +934,7 @@ const ChannelsPage: Component = () => {
             fetchData={fetchData}
             ref={setRef}
             toolbar={{
+              description: () => t('pageDescriptions.channels'),
               filtersLabel: filtersLabel(t),
               filters: [],
               searchPlaceholder: t('common.search'),
@@ -1045,6 +1046,7 @@ const ChannelsPage: Component = () => {
 
         <Show when={viewMode() === 'tree'}>
           <ToolBar
+            description={() => t('pageDescriptions.channels')}
             filtersLabel={filtersLabel(t)}
             title={t('channels.title')}
             titleActions={

@@ -712,6 +712,7 @@ const WidgetsPage: Component<{
         fetchData={fetchData}
         ref={setRef}
         toolbar={{
+          description: () => t('pageDescriptions.widgets'),
           filtersLabel: filtersLabel(t),
           searchPlaceholder: t('common.search'),
           mainAction: (

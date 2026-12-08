@@ -8,6 +8,18 @@
     width: 100%;
     text-align: left;
 
+    h1 {
+      margin-bottom: 0.15em;
+    }
+
+    .page-description {
+      max-width: 48em;
+      margin: 0 0 1.25em;
+      color: var(--cm-text-secondary);
+      line-height: 1.5;
+      text-align: start;
+    }
+
     .form-inputs {
       display: flex;
       flex-direction: row;

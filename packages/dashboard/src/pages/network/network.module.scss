@@ -16,6 +16,14 @@
       font-weight: 600;
     }
 
+    .page-description {
+      max-width: 48em;
+      margin: 0.3em 0 0;
+      color: var(--cm-text-secondary);
+      line-height: 1.5;
+      text-align: start;
+    }
+
     .network-badge {
       display: inline-flex;
       align-items: center;

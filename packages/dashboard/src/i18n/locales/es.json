@@ -1,4 +1,19 @@
 {
+  "pageDescriptions": {
+    "devices": "Registra y administra las pantallas que muestran tu contenido.",
+    "medias": "Sube y administra imágenes, vídeos y audio para tus pantallas.",
+    "playlists": "Organiza archivos y widgets en secuencias para tus pantallas.",
+    "layouts": "Divide una pantalla en zonas para mostrar varios elementos a la vez.",
+    "widgets": "Administra los widgets disponibles para tu contenido.",
+    "channels": "Programa listas de reproducción y asígnalas a tus dispositivos.",
+    "teams": "Organiza miembros y recursos en equipos.",
+    "tags": "Organiza y filtra recursos con etiquetas y grupos de etiquetas.",
+    "organization": "Administra tu organización, sus miembros y su configuración.",
+    "search": "Encuentra recursos en toda tu organización.",
+    "networkSettings": "Configura la identidad, el dominio y el acceso de tu red.",
+    "networkOrganizations": "Crea y administra organizaciones en tu red.",
+    "networkUsers": "Invita y administra usuarios en tu red."
+  },
   "common": {
     "save": "Guardar",
     "sections": "Secciones",

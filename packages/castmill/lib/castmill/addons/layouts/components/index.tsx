@@ -473,6 +473,7 @@ const LayoutsPage: Component<AddonComponentProps> = (props) => {
         fetchData={fetchData}
         ref={setRef}
         toolbar={{
+          description: () => t('pageDescriptions.layouts'),
           filtersLabel: filtersLabel(t),
           searchPlaceholder: t('common.search'),
           mainAction: (

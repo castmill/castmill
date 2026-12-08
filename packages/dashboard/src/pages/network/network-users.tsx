@@ -497,7 +497,12 @@ const NetworkUsers: Component = () => {
     <div class={styles['network-page']}>
       {/* Header */}
       <div class={styles['page-header']}>
-        <h1>{t('sidebar.networkUsers')}</h1>
+        <div>
+          <h1>{t('sidebar.networkUsers')}</h1>
+          <p class={styles['page-description']}>
+            {t('pageDescriptions.networkUsers')}
+          </p>
+        </div>
       </div>
 
       {/* Invite User Section */}

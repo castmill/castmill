@@ -1256,6 +1256,7 @@ const PlaylistsPage: Component<AddonComponentProps> = (props) => {
           fetchData={fetchData}
           ref={setRef}
           toolbar={{
+            description: () => t('pageDescriptions.playlists'),
             filtersLabel: filtersLabel(t),
             searchPlaceholder: t('common.search'),
             mainAction: (
@@ -1362,6 +1363,7 @@ const PlaylistsPage: Component<AddonComponentProps> = (props) => {
 
       <Show when={viewMode() === 'tree'}>
         <ToolBar
+          description={() => t('pageDescriptions.playlists')}
           filtersLabel={filtersLabel(t)}
           title={t('playlists.title')}
           titleActions={

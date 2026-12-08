@@ -128,6 +128,16 @@ describe('ChannelsPage - Delete Button Permission Tests', () => {
   });
 
   describe('Delete Button Permissions', () => {
+    it('shows the page description in list and tree views', async () => {
+      renderWithProviders(() => <ChannelsPage />);
+      const description = 'Schedule playlists and assign them to your devices.';
+      expect(screen.getByText(description)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Tree view' }));
+      expect(screen.getByText(description)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+      expect(screen.getByText(description)).toBeInTheDocument();
+    });
+
     it('fetches a channel for a deep link outside the loaded page', async () => {
       mockSearchParams.itemId = '42';
       renderWithProviders(() => <ChannelsPage />);

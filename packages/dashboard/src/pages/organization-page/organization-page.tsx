@@ -214,6 +214,9 @@ const OrganizationPage: Component = () => {
     <div class={style['organization-page']}>
       <div class={style['header']}>
         <h1>{t('sidebar.organization')}</h1>
+        <p class={style['page-description']}>
+          {t('pageDescriptions.organization')}
+        </p>
         <form
           onSubmit={async (e) => {
             e.preventDefault();

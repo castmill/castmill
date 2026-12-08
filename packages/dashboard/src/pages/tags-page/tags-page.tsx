@@ -299,7 +299,10 @@ const TagsPage: Component = () => {
   return (
     <div class={styles['tags-page']}>
       <div class={styles['tags-header']}>
-        <h1>{t('tags.title')}</h1>
+        <div class={styles['header-text']}>
+          <h1>{t('tags.title')}</h1>
+          <p>{t('pageDescriptions.tags')}</p>
+        </div>
         <Show when={canManageTags()}>
           <div class={styles['header-actions']}>
             <Show when={groupQuota()}>

@@ -83,6 +83,7 @@ vi.mock('@castmill/ui-common', async () => {
       props.ref?.(tableRef);
       return (
         <div>
+          <p>{props.toolbar?.description?.()}</p>
           {props.toolbar?.mainAction}
           {props.table.actions.map((action: any) => (
             <button
@@ -131,6 +132,9 @@ describe('TeamsPage', () => {
   it('localizes the quota label', async () => {
     renderPage();
     expect(await screen.findByTestId('quota')).toHaveTextContent('Teams');
+    expect(
+      screen.getByText('Organize members and resources into teams.')
+    ).toBeInTheDocument();
   });
 
   it('creates a team with a localized toast and keeps its timestamps', async () => {
