@@ -284,6 +284,10 @@ defmodule Castmill.OsDisplaysTest do
       Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{first.id}")
 
       # The PC tried revision 1 and went back.
+      trying = %{"revision" => 1, "trial" => true, "walls" => [wall(["HDMI-A-1", "HDMI-A-2"])]}
+      {:ok, _} = OsDisplays.record_report(first.id, report(trying))
+      OsDisplays.sync(first.id)
+
       undone = %{
         "undone" => 1,
         "errors" => ["layout 1 undone: no player on HDMI-A-1 within 1m30s"]
@@ -311,6 +315,29 @@ defmodule Castmill.OsDisplaysTest do
 
       assert_receive %{event: "displays", payload: %{revision: 3}}
       refute "the PC undid the layout" in errors
+    end
+
+    test "an undo of the other organization's layout with the same number isn't ours",
+         %{first: first, theirs: theirs} do
+      assert {:ok, %{revision: 1}} = OsDisplays.set_wall(first, wall(["HDMI-A-1", "HDMI-A-2"]))
+      assert {:ok, %{revision: 1}} = OsDisplays.set_wall(theirs, wall(["HDMI-A-3", "HDMI-A-4"]))
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{first.id}")
+
+      # The PC took theirs, tried it and went back. Ours was never tried.
+      trying = %{"revision" => 1, "trial" => true, "walls" => [wall(["HDMI-A-3", "HDMI-A-4"])]}
+      {:ok, _} = OsDisplays.record_report(first.id, report(trying))
+      OsDisplays.sync(first.id)
+      {:ok, _} = OsDisplays.record_report(first.id, report(%{"undone" => 1}))
+      OsDisplays.sync(first.id)
+
+      # Not marked as failed, and sent again above the revision the PC took.
+      assert_receive %{event: "displays", payload: %{revision: 2, walls: [_]}}
+      assert OsDisplays.view(first).errors == []
+    end
+
+    test "the next revision is above a layout the PC undid", %{first: first} do
+      {:ok, first} = OsDisplays.record_report(first.id, report(%{"revision" => 0, "undone" => 5}))
+      assert {:ok, %{revision: 6}} = OsDisplays.set_wall(first, wall(["HDMI-A-1", "HDMI-A-2"]))
     end
 
     test "a saved wall isn't sent once one of its outputs belongs to the other organization",

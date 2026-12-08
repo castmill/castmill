@@ -391,9 +391,14 @@ export const DeviceDisplays: Component<{
                             empty: !name,
                             picked: picked() === index(),
                           }}
-                          aria-label={props.t('devices.displays.cell', {
-                            position: index() + 1,
-                          })}
+                          aria-label={
+                            props.t('devices.displays.cell', {
+                              position: index() + 1,
+                            }) +
+                            (name
+                              ? `: ${output(name)?.number ?? ''} ${name}`
+                              : '')
+                          }
                           disabled={busy() || index() === 0}
                           onClick={() =>
                             name && index() !== 0

@@ -143,7 +143,7 @@ describe('DeviceDisplays', () => {
 
     // The first place is this device's screen and can't be changed.
     const first = screen.getByLabelText(
-      'devices.displays.cell {"position":1}'
+      'devices.displays.cell {"position":1}: 1 HDMI-A-1'
     ) as HTMLButtonElement;
     expect(first.disabled).toBe(true);
 

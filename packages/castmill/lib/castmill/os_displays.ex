@@ -372,7 +372,10 @@ defmodule Castmill.OsDisplays do
   # the organization's own rows and its own devices' reports count, so
   # nobody else can move it. Two organizations on one PC can get the same
   # number; reconcile/1 sends the layout that lost again.
-  defp next_revision(ctx, layout), do: max(layout.revision, ctx.report["revision"]) + 1
+  # A layout the PC undid counts too: the PC took that revision.
+  defp next_revision(ctx, layout) do
+    Enum.max([layout.revision, ctx.report["revision"], ctx.report["undone"] || 0]) + 1
+  end
 
   # The organization's saved walls that it may still have: every output
   # known to the PC and none taken by another organization meanwhile.
@@ -423,14 +426,18 @@ defmodule Castmill.OsDisplays do
       )
 
     reported = ctx.report["revision"]
+    layout = layout && note_tried(layout, ctx)
 
     cond do
       is_nil(layout) ->
         nil
 
-      # The PC undid this revision: remembered, so that it is never sent
-      # again without a new change from the dashboard.
-      ctx.report["undone"] == layout.revision and layout_errors(layout) == [] ->
+      # The PC undid this revision, and it was this organization's layout
+      # that it tried (another organization's can have the same number):
+      # remembered, so that it is never sent again without a new change
+      # from the dashboard.
+      ctx.report["undone"] == layout.revision and layout.tried_revision == layout.revision and
+          layout_errors(layout) == [] ->
         reason =
           Enum.find(
             ctx.report["errors"],
@@ -443,6 +450,17 @@ defmodule Castmill.OsDisplays do
         |> Repo.update!()
 
         nil
+
+      # The PC used up this number for another organization's layout, which
+      # it undid: this one was never tried, and goes out under a new number.
+      (ctx.report["undone"] || 0) >= layout.revision and layout.revision > reported and
+          layout_errors(layout) == [] ->
+        layout
+        |> Ecto.Changeset.change(
+          walls: still_own(layout.walls, ctx),
+          revision: next_revision(ctx, layout)
+        )
+        |> Repo.update!()
 
       # Not once the PC refused or undid it: it wouldn't take it anyway.
       layout.revision > reported and layout_errors(layout) == [] ->
@@ -467,6 +485,18 @@ defmodule Castmill.OsDisplays do
       true ->
         nil
     end
+  end
+
+  # The PC reports this revision with the organization's walls: it is this
+  # organization's layout that it runs or tries.
+  defp note_tried(%Layout{revision: revision} = layout, ctx) do
+    ours? =
+      ctx.report["revision"] == revision and layout.tried_revision != revision and
+        same_walls?(still_own(layout.walls, ctx), own_walls(ctx.report["walls"], ctx))
+
+    if ours?,
+      do: layout |> Ecto.Changeset.change(tried_revision: revision) |> Repo.update!(),
+      else: layout
   end
 
   defp same_walls?(a, b) do

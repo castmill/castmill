@@ -21,6 +21,10 @@ defmodule Castmill.Repo.Migrations.CreateOsDisplayLayouts do
       add(:walls, {:array, :map}, null: false, default: [])
       # Why the PC refused the revision: %{"revision" => ..., "error" => ...}
       add(:error, :map)
+      # The revision the PC was seen running or trying with these walls: an
+      # undo of that revision is this organization's, not another's with
+      # the same number.
+      add(:tried_revision, :bigint)
 
       timestamps()
     end

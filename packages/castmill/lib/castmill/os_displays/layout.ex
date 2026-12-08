@@ -16,6 +16,8 @@ defmodule Castmill.OsDisplays.Layout do
     field(:revision, :integer, default: 0)
     field(:walls, {:array, :map}, default: [])
     field(:error, :map)
+    # The revision the PC was seen running or trying with these walls.
+    field(:tried_revision, :integer)
 
     timestamps()
   end
