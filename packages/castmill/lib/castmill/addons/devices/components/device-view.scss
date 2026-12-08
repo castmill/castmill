@@ -476,9 +476,11 @@
   list-style: none;
 }
 
-.device-displays-output,
+.device-displays-output > button,
 .device-displays-cell {
   display: grid;
+  width: 100%;
+  font: inherit;
   justify-items: center;
   gap: 0.15em;
   padding: 0.75em 0.5em;
@@ -501,15 +503,15 @@
 }
 
 .device-displays-output {
-  &.current {
+  &.current > button {
     border-color: var(--cm-primary);
   }
 
-  &.off {
+  &.off > button {
     opacity: 0.55;
   }
 
-  &.draggable {
+  &.draggable > button {
     cursor: grab;
     border-style: dashed;
   }
@@ -541,6 +543,9 @@
 
 .device-displays-grid {
   display: grid;
+  // The first place is the top left screen of the wall, also in
+  // right-to-left languages.
+  direction: ltr;
   max-width: 36em;
   margin-bottom: 1em;
   padding: 0.5em;
@@ -552,8 +557,6 @@
   aspect-ratio: 16 / 9;
   align-content: center;
   cursor: pointer;
-  font: inherit;
-  font-size: 0.8em;
 
   &.empty {
     border-style: dashed;

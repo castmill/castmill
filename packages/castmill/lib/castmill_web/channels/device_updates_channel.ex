@@ -132,6 +132,16 @@ defmodule CastmillWeb.DeviceUpdatesChannel do
     {:noreply, socket}
   end
 
+  # Castmill OS: the outputs and video walls the device's PC reported.
+  def handle_info(%{displays_report: report}, socket) do
+    push(socket, "device:status", %{
+      device_id: socket.assigns.device_id,
+      displays_report: report
+    })
+
+    {:noreply, socket}
+  end
+
   # Andromote installation/session status (see Castmill.Andromote.status/1).
   def handle_info(%{andromote: status}, socket) do
     push(socket, "andromote:status", status)

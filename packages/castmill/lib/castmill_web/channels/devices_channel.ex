@@ -222,8 +222,13 @@ defmodule CastmillWeb.DevicesChannel do
   # The outputs and video walls of a Castmill OS PC (castmill-os ADR-0013).
   def handle_in("displays:report", %{} = report, socket) do
     case Castmill.OsDisplays.record_report(socket.assigns.verified_device_id, report) do
-      {:ok, _device} -> {:reply, :ok, socket}
-      {:error, reason} -> {:reply, {:error, %{reason: inspect(reason)}}, socket}
+      {:ok, device} ->
+        # A layout saved while the PC was away, or before its first report.
+        Castmill.OsDisplays.sync(device.id)
+        {:reply, :ok, socket}
+
+      {:error, reason} ->
+        {:reply, {:error, %{reason: inspect(reason)}}, socket}
     end
   end
 

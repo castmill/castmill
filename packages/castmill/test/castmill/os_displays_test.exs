@@ -142,6 +142,45 @@ defmodule Castmill.OsDisplaysTest do
       refute OsDisplays.view(first).pending
     end
 
+    test "needs a list: nothing at all doesn't remove the walls", %{first: first} do
+      assert {:ok, _} = OsDisplays.set_walls(first, [wall(["HDMI-A-1", "HDMI-A-2"])])
+      assert {:error, {:invalid, "walls"}} = OsDisplays.set_walls(first, nil)
+      assert {:error, {:invalid, "walls"}} = OsDisplays.set_walls(first, %{})
+      assert [_] = OsDisplays.view(first).walls
+    end
+
+    test "the first change keeps a wall another organization already runs",
+         %{network: network, first: first} do
+      # Set up on the device itself: Castmill has no layout for the PC yet.
+      other_org = organization_fixture(%{network_id: network.id, name: "Other"})
+      device(other_org, "#{@host}-HDMI-A-3", "Theirs")
+      running = wall(["HDMI-A-3", "HDMI-A-4"])
+      {:ok, first} = OsDisplays.record_report(first.id, report(%{"walls" => [running]}))
+
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{first.id}")
+      assert {:ok, _} = OsDisplays.set_walls(first, [wall(["HDMI-A-1", "HDMI-A-2"])])
+      assert_receive %{event: "displays", payload: %{walls: walls}}
+
+      assert Enum.map(walls, & &1["outputs"]) == [
+               ["HDMI-A-3", "HDMI-A-4"],
+               ["HDMI-A-1", "HDMI-A-2"]
+             ]
+    end
+
+    test "an output in a wall another organization saved is taken before the PC reports it",
+         %{network: network, first: first} do
+      other_org = organization_fixture(%{network_id: network.id, name: "Other"})
+      theirs = device(other_org, "#{@host}-HDMI-A-3", "Theirs")
+      {:ok, theirs} = OsDisplays.record_report(theirs.id, report())
+      # They take the free output 4 into their wall; the PC hasn't reported it.
+      assert {:ok, _} = OsDisplays.set_walls(theirs, [wall(["HDMI-A-3", "HDMI-A-4"])])
+
+      assert Enum.map(OsDisplays.view(first).outputs, & &1.in_use) == [false, false, true, true]
+
+      assert {:error, :output_not_available} =
+               OsDisplays.set_walls(first, [wall(["HDMI-A-1", "HDMI-A-4"])])
+    end
+
     test "goes above the revision the PC runs", %{first: first} do
       {:ok, first} = OsDisplays.record_report(first.id, report(%{"revision" => 7}))
       assert {:ok, %{revision: 8}} = OsDisplays.set_walls(first, [])

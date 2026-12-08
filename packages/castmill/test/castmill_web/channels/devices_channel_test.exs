@@ -608,6 +608,13 @@ defmodule CastmillWeb.DevicesChannelTest do
       assert {:ok, _} = Castmill.OsDisplays.set_walls(device, [wall])
       assert_push "displays", %{host: ^host, revision: 1, walls: [%{"grid" => "2x1"}]}
 
+      # A report that still has the old revision: the layout is sent again.
+      assert_reply push(socket, "displays:report", Map.put(report, "errors", ["x"])), :ok
+      assert_push "displays", %{revision: 1}
+      # Once the PC runs it, a report gets nothing back.
+      assert_reply push(socket, "displays:report", %{report | "revision" => 1}), :ok
+      refute_push "displays", %{}, 50
+
       assert :ok = Castmill.OsDisplays.identify(device)
       assert_push "identify", %{outputs: %{"HDMI-A-1" => 1, "HDMI-A-2" => 2}}
     end

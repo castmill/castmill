@@ -147,17 +147,13 @@ describe('DeviceDisplays', () => {
     ) as HTMLButtonElement;
     expect(first.disabled).toBe(true);
 
-    // A screen of another organization can't be picked.
-    fireEvent.click(
-      screen.getByLabelText('devices.displays.cell {"position":2}')
-    );
-    fireEvent.click(screen.getByText('HDMI-A-3'));
-    expect(apply.disabled).toBe(true);
-
-    fireEvent.click(
-      screen.getByLabelText('devices.displays.cell {"position":2}')
-    );
-    fireEvent.click(screen.getByText('Right'));
+    // A screen of another organization can't be picked. A free one is a
+    // button (for keyboard users too) and goes into the first empty place.
+    const button = (text: string) =>
+      screen.getByText(text).closest('button') as HTMLButtonElement;
+    expect(button('HDMI-A-3').disabled).toBe(true);
+    expect(button('Right').disabled).toBe(false);
+    fireEvent.click(button('Right'));
     expect(apply.disabled).toBe(false);
     expect(
       screen.getByText('devices.displays.size {"width":3840,"height":1080}')

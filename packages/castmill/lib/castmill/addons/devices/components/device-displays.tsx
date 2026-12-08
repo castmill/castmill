@@ -6,6 +6,7 @@ import {
   createResource,
   createSignal,
   on,
+  onCleanup,
 } from 'solid-js';
 import { Button, Dropdown, SectionCard, useToast } from '@castmill/ui-common';
 import {
@@ -19,6 +20,9 @@ import { DevicesService } from '../services/devices.service';
 type T = (key: string, params?: Record<string, any>) => string;
 
 const SIZES = [1, 2, 3, 4];
+// Another screen of the PC can change the layout without this device
+// reporting anything (a wall that takes this screen stops its player).
+const REFRESH_INTERVAL = 10_000;
 const MAX_BEZEL = 2000;
 
 /** Width and height in pixels of a mode like "1920x1080@60". */
@@ -67,6 +71,8 @@ export const DeviceDisplays: Component<{
       { defer: true }
     )
   );
+  const refresh = setInterval(() => void refetch(), REFRESH_INTERVAL);
+  onCleanup(() => clearInterval(refresh));
   const view = (): DisplaysView | undefined =>
     (data.state === 'ready' || data.state === 'refreshing'
       ? data()?.displays
@@ -239,21 +245,27 @@ export const DeviceDisplays: Component<{
                         off: !o.connected || o.in_use,
                         draggable: editing() && free(o),
                       }}
-                      draggable={editing() && free(o)}
-                      onDragStart={(e) =>
-                        e.dataTransfer?.setData('text/plain', o.name)
-                      }
-                      onClick={() => {
-                        const index = picked();
-                        if (editing() && index !== undefined && free(o)) {
-                          place(index, o.name);
-                        }
-                      }}
                     >
-                      <span class="number">{o.number}</span>
-                      <span class="name">{o.name}</span>
-                      <span class="mode">{o.mode}</span>
-                      <span class="state">{stateLabel(o)}</span>
+                      <button
+                        type="button"
+                        disabled={!(editing() && free(o))}
+                        draggable={editing() && free(o)}
+                        onDragStart={(e) =>
+                          e.dataTransfer?.setData('text/plain', o.name)
+                        }
+                        onClick={() => {
+                          // Into the selected place, or the first empty one.
+                          const empty = cells().findIndex((c) => !c);
+                          const index =
+                            picked() ?? (empty > 0 ? empty : undefined);
+                          if (index !== undefined) place(index, o.name);
+                        }}
+                      >
+                        <span class="number">{o.number}</span>
+                        <span class="name">{o.name}</span>
+                        <span class="mode">{o.mode}</span>
+                        <span class="state">{stateLabel(o)}</span>
+                      </button>
                     </li>
                   )}
                 </For>
