@@ -1,4 +1,19 @@
 {
+  "pageDescriptions": {
+    "devices": "Enregistrez et gérez les écrans qui affichent votre contenu.",
+    "medias": "Importez et gérez les images, vidéos et fichiers audio pour vos écrans.",
+    "playlists": "Organisez les médias et widgets en séquences pour vos écrans.",
+    "layouts": "Divisez un écran en zones pour afficher plusieurs éléments à la fois.",
+    "widgets": "Gérez les widgets disponibles pour votre contenu.",
+    "channels": "Planifiez des listes de lecture et attribuez-les à vos appareils.",
+    "teams": "Organisez les membres et les ressources en équipes.",
+    "tags": "Organisez et filtrez les ressources avec des étiquettes et des groupes d'étiquettes.",
+    "organization": "Gérez votre organisation, ses membres et ses paramètres.",
+    "search": "Trouvez des ressources dans toute votre organisation.",
+    "networkSettings": "Configurez l'identité, le domaine et l'accès de votre réseau.",
+    "networkOrganizations": "Créez et gérez les organisations de votre réseau.",
+    "networkUsers": "Invitez et gérez les utilisateurs de votre réseau."
+  },
   "common": {
     "save": "Enregistrer",
     "sections": "Rubriques",

@@ -191,7 +191,12 @@ const NetworkSettings: Component = () => {
     <div class={styles['network-page']}>
       {/* Header */}
       <div class={styles['page-header']}>
-        <h1>{t('network.tabs.settings')}</h1>
+        <div>
+          <h1>{t('network.tabs.settings')}</h1>
+          <p class={styles['page-description']}>
+            {t('pageDescriptions.networkSettings')}
+          </p>
+        </div>
       </div>
 
       {/* Network Identity Section */}

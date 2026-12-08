@@ -1,4 +1,19 @@
 {
+  "pageDescriptions": {
+    "devices": "Registrera och hantera skärmarna som visar ditt innehåll.",
+    "medias": "Ladda upp och hantera bilder, videor och ljud för dina skärmar.",
+    "playlists": "Ordna media och widgetar i sekvenser för dina skärmar.",
+    "layouts": "Dela upp en skärm i zoner för att visa flera objekt samtidigt.",
+    "widgets": "Hantera widgetarna som finns tillgängliga för ditt innehåll.",
+    "channels": "Schemalägg spellistor och tilldela dem till dina enheter.",
+    "teams": "Organisera medlemmar och resurser i team.",
+    "tags": "Organisera och filtrera resurser med taggar och tagggrupper.",
+    "organization": "Hantera din organisation, dess medlemmar och inställningar.",
+    "search": "Hitta resurser i hela din organisation.",
+    "networkSettings": "Konfigurera nätverkets identitet, domän och åtkomst.",
+    "networkOrganizations": "Skapa och hantera organisationer i ditt nätverk.",
+    "networkUsers": "Bjud in och hantera användare i ditt nätverk."
+  },
   "common": {
     "save": "Spara",
     "sections": "Sektioner",

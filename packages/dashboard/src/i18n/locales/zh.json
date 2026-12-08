@@ -1,4 +1,19 @@
 {
+  "pageDescriptions": {
+    "devices": "注册和管理显示内容的屏幕。",
+    "medias": "上传和管理用于屏幕的图片、视频和音频。",
+    "playlists": "将媒体和小组件编排成屏幕播放序列。",
+    "layouts": "将屏幕划分为多个区域，同时显示多个项目。",
+    "widgets": "管理可用于内容的小组件。",
+    "channels": "安排播放列表并将其分配给设备。",
+    "teams": "将成员和资源组织到团队中。",
+    "tags": "使用标签和标签组整理和筛选资源。",
+    "organization": "管理组织、成员和设置。",
+    "search": "在整个组织中查找资源。",
+    "networkSettings": "配置网络标识、域名和访问设置。",
+    "networkOrganizations": "创建和管理网络中的组织。",
+    "networkUsers": "邀请和管理网络中的用户。"
+  },
   "common": {
     "save": "保存",
     "sections": "分区",

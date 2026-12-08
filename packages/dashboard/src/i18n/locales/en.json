@@ -1,4 +1,19 @@
 {
+  "pageDescriptions": {
+    "devices": "Register and manage the screens that display your content.",
+    "medias": "Upload and manage images, videos and audio for your displays.",
+    "playlists": "Arrange media and widgets into sequences for your displays.",
+    "layouts": "Divide a screen into zones to show multiple items at once.",
+    "widgets": "Manage the widgets available for use in your content.",
+    "channels": "Schedule playlists and assign them to your devices.",
+    "teams": "Organize members and resources into teams.",
+    "tags": "Organize and filter resources with tags and tag groups.",
+    "organization": "Manage your organization, its members and settings.",
+    "search": "Find resources across your organization.",
+    "networkSettings": "Configure your network's identity, domain and access settings.",
+    "networkOrganizations": "Create and manage organizations in your network.",
+    "networkUsers": "Invite and manage users across your network."
+  },
   "common": {
     "save": "Save",
     "sections": "Sections",

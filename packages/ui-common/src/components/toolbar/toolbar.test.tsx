@@ -3,6 +3,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, fireEvent, screen, cleanup } from '@solidjs/testing-library';
 import { ToolBar } from './toolbar';
 import { FaSolidMagnifyingGlass } from 'solid-icons/fa';
+import { createSignal } from 'solid-js';
 
 // Mock Button component for mainAction
 function MockButton({
@@ -42,6 +43,14 @@ describe('ToolBar Component', () => {
   it('renders no description element without one', () => {
     const { container } = render(() => <ToolBar title="Devices" />);
     expect(container.querySelector('.toolbar-description')).toBeNull();
+  });
+
+  it('updates a reactive description', () => {
+    const [description, setDescription] = createSignal('First description');
+    render(() => <ToolBar title="Devices" description={description} />);
+    expect(screen.getByText('First description')).toBeInTheDocument();
+    setDescription('Updated description');
+    expect(screen.getByText('Updated description')).toBeInTheDocument();
   });
 
   it('renders the search input correctly when onSearch is provided', () => {

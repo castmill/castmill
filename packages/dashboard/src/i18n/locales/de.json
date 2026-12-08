@@ -1,4 +1,19 @@
 {
+  "pageDescriptions": {
+    "devices": "Registriere und verwalte die Bildschirme, die deine Inhalte anzeigen.",
+    "medias": "Lade Bilder, Videos und Audio für deine Bildschirme hoch und verwalte sie.",
+    "playlists": "Ordne Medien und Widgets zu Sequenzen für deine Bildschirme an.",
+    "layouts": "Teile einen Bildschirm in Zonen auf, um mehrere Elemente gleichzeitig anzuzeigen.",
+    "widgets": "Verwalte die Widgets, die für deine Inhalte verfügbar sind.",
+    "channels": "Plane Wiedergabelisten und weise sie deinen Geräten zu.",
+    "teams": "Organisiere Mitglieder und Ressourcen in Teams.",
+    "tags": "Organisiere und filtere Ressourcen mit Tags und Tag-Gruppen.",
+    "organization": "Verwalte deine Organisation, ihre Mitglieder und Einstellungen.",
+    "search": "Finde Ressourcen in deiner gesamten Organisation.",
+    "networkSettings": "Konfiguriere Identität, Domain und Zugriff deines Netzwerks.",
+    "networkOrganizations": "Erstelle und verwalte Organisationen in deinem Netzwerk.",
+    "networkUsers": "Lade Benutzer ein und verwalte sie in deinem Netzwerk."
+  },
   "common": {
     "save": "Speichern",
     "sections": "Abschnitte",

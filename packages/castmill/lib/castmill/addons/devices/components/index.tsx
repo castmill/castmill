@@ -976,6 +976,7 @@ const DevicesPage: Component<AddonComponentProps> = (props) => {
           fetchData={fetchData}
           ref={setRef}
           toolbar={{
+            description: () => t('pageDescriptions.devices'),
             filtersLabel: filtersLabel(t),
             filters: [
               { name: t('common.online'), key: 'online', isActive: true },
@@ -1085,6 +1086,7 @@ const DevicesPage: Component<AddonComponentProps> = (props) => {
 
       <Show when={viewMode() === 'tree'}>
         <ToolBar
+          description={() => t('pageDescriptions.devices')}
           filtersLabel={filtersLabel(t)}
           title={t('devices.title')}
           titleActions={

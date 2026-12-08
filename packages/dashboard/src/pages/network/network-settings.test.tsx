@@ -79,6 +79,11 @@ describe('NetworkSettings', () => {
 
   it('loads and displays network settings in the form', async () => {
     renderSettings();
+    expect(
+      screen.getByText(
+        "Configure your network's identity, domain and access settings."
+      )
+    ).toBeInTheDocument();
 
     await waitFor(() => {
       expect(screen.getByDisplayValue('Test Network')).toBeInTheDocument();

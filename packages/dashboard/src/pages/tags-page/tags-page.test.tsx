@@ -59,6 +59,20 @@ describe('TagsPage quota loading', () => {
 
   afterEach(cleanup);
 
+  it('describes how tags organize resources', () => {
+    mocks.getQuotaUsage.mockResolvedValue({});
+    render(() => (
+      <I18nProvider>
+        <TagsPage />
+      </I18nProvider>
+    ));
+    expect(
+      screen.getByText(
+        'Organize and filter resources with tags and tag groups.'
+      )
+    ).toBeInTheDocument();
+  });
+
   it('ignores quota responses from a previously selected organization', async () => {
     const org1Quota = deferred<{
       tags: { used: number; total: number };

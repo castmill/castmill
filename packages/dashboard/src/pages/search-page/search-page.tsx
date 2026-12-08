@@ -138,6 +138,7 @@ const SearchPage: Component = () => {
         </div>
         <div class="search-page__header-content">
           <h1 class="search-page__title">{t('search.title')}</h1>
+          <p class="search-page__description">{t('pageDescriptions.search')}</p>
           <Show when={query()}>
             <p class="search-page__query">
               {t('search.resultsFor', { query: query() })}

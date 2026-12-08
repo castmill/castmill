@@ -425,6 +425,7 @@ const TeamsPage: Component = () => {
         fetchData={fetchData}
         ref={setRef}
         toolbar={{
+          description: () => t('pageDescriptions.teams'),
           filters: [],
           searchPlaceholder: t('common.search'),
           mainAction: (
