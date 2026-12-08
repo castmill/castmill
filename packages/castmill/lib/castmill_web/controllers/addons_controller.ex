@@ -19,7 +19,25 @@ defmodule CastmillWeb.AddonsController do
     else
       conn
       |> put_status(:ok)
-      |> json(Accounts.list_addons(user, conn.assigns[:network_id]))
+      |> json(user |> Accounts.list_addons(conn.assigns[:network_id]) |> Enum.map(&versioned/1))
     end
   end
+
+  # An addon's bundle keeps its name across deploys (/assets/addons/devices.js),
+  # and browsers and CDNs keep it for hours whatever the server's cache
+  # headers say (Cloudflare replaces them). The dashboard would then run an
+  # old addon after a deploy. The bundle's size and time of change in its
+  # address make a changed bundle a new address.
+  defp versioned(%{path: path} = info) when is_binary(path) do
+    file = Application.app_dir(:castmill, Path.join("priv/static/assets/addons", path))
+
+    with false <- String.contains?(path, "?"),
+         {:ok, %File.Stat{size: size, mtime: mtime}} <- File.stat(file, time: :posix) do
+      %{info | path: "#{path}?v=#{Integer.to_string(mtime, 36)}#{Integer.to_string(size, 36)}"}
+    else
+      _ -> info
+    end
+  end
+
+  defp versioned(info), do: info
 end
