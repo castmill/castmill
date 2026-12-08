@@ -2,6 +2,7 @@ import type {
   DeviceInfo,
   DisplaysLayout,
   DisplaysReport,
+  HardwareCapabilities,
   Machine,
   OsUpdateStatus,
   OsUpdateTarget,
@@ -161,6 +162,18 @@ export class CastmillOSMachine implements Machine {
   /** Castmill OS only joins while the device is offline. */
   async connectWifi(ssid: string, psk: string, hidden = false): Promise<void> {
     await this.call('connectWifi', ssid, psk, hidden);
+  }
+
+  /**
+   * The display outputs (HDMI and DisplayPort sockets) of the PC, connected
+   * or not. Nothing on Castmill OS versions that don't report them: the
+   * device then assumes one.
+   */
+  async getHardwareCapabilities(): Promise<HardwareCapabilities> {
+    const displays = await this.getDisplays();
+    return displays?.outputs.length
+      ? { display_outputs: displays.outputs.length }
+      : {};
   }
 
   /** Undefined on Castmill OS versions without video walls from Castmill. */
