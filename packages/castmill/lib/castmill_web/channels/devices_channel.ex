@@ -30,6 +30,8 @@ defmodule CastmillWeb.DevicesChannel do
         Process.send_after(self(), :sync_schedule, 1_000)
         # Castmill OS devices: the OS version they should run
         Process.send_after(self(), :sync_os_update, 2_000)
+        # Castmill OS PCs: their video walls, once the device has reported
+        Process.send_after(self(), :sync_displays, 10_000)
 
         {:ok, %{orientation: device.orientation, heartbeat_ack: true}, socket}
 
@@ -217,6 +219,27 @@ defmodule CastmillWeb.DevicesChannel do
     end
   end
 
+  # The outputs and video walls of a Castmill OS PC (castmill-os ADR-0013).
+  def handle_in("displays:report", %{} = report, socket) do
+    case Castmill.OsDisplays.record_report(socket.assigns.verified_device_id, report) do
+      {:ok, device} ->
+        # A layout saved while the PC was away, or before its first report.
+        Castmill.OsDisplays.sync(device.id)
+        {:reply, :ok, socket}
+
+      {:error, reason} ->
+        {:reply, {:error, %{reason: inspect(reason)}}, socket}
+    end
+  end
+
+  # The PC refused a layout (another PC's, an older revision, an invalid wall).
+  def handle_in("displays:error", %{} = report, socket) do
+    case Castmill.OsDisplays.record_error(socket.assigns.verified_device_id, report) do
+      :ok -> {:reply, :ok, socket}
+      {:error, reason} -> {:reply, {:error, %{reason: inspect(reason)}}, socket}
+    end
+  end
+
   def handle_in(event, payload, socket) do
     IO.puts("Unhandled event: #{inspect(event)}")
     IO.puts("Unhandled payload: #{inspect(payload)}")
@@ -299,6 +322,17 @@ defmodule CastmillWeb.DevicesChannel do
   @impl true
   def handle_info(%{event: "os_update", payload: target}, socket) do
     push(socket, "os_update", target)
+    {:noreply, socket}
+  end
+
+  def handle_info(%{event: event, payload: payload}, socket)
+      when event in ["displays", "identify"] do
+    push(socket, event, payload)
+    {:noreply, socket}
+  end
+
+  def handle_info(:sync_displays, socket) do
+    Castmill.OsDisplays.sync(socket.assigns.verified_device_id)
     {:noreply, socket}
   end
 

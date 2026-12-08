@@ -219,6 +219,46 @@ describe('pickHardwareInfo', () => {
   });
 });
 
+describe('CastmillOSMachine video walls', () => {
+  it('reads the displays and passes the layout and identify to the kiosk shell', async () => {
+    const report = {
+      host: 'ab'.repeat(16),
+      revision: 2,
+      outputs: [{ name: 'HDMI-A-1', connected: true, device: true }],
+      walls: [],
+      errors: [],
+    };
+    const { bridge, call } = fakeBridge({ getDisplays: report });
+    const machine = new CastmillOSMachine(bridge);
+    const layout = {
+      host: report.host,
+      revision: 3,
+      walls: [{ grid: '2x1', outputs: ['HDMI-A-1', 'HDMI-A-2'] }],
+    };
+
+    expect(await machine.getDisplays()).toEqual(report);
+    await machine.setDisplays(layout);
+    await machine.identifyDisplays({ 'HDMI-A-1': 1 });
+    expect(call.mock.calls).toEqual([
+      ['getDisplays'],
+      ['setDisplays', layout],
+      ['identifyDisplays', { 'HDMI-A-1': 1 }],
+    ]);
+  });
+
+  it('has no displays on Castmill OS versions without them', async () => {
+    const call = vi.fn(async () => {
+      throw new Error('castmillOS: unknown method getDisplays');
+    });
+    expect(
+      await new CastmillOSMachine({ version: 1, call }).getDisplays()
+    ).toBeUndefined();
+
+    const { bridge } = fakeBridge({ getDisplays: { outputs: 'x' } });
+    expect(await new CastmillOSMachine(bridge).getDisplays()).toBeUndefined();
+  });
+});
+
 describe('CastmillOSMachine OS updates', () => {
   it('passes the target to the kiosk shell and reads the status back', async () => {
     const status = {

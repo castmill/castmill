@@ -34,6 +34,7 @@ device flow.
 | `getDeviceInfo` | castmill-agent + kiosk shell (`appType: "Castmill OS"`, OS version, hardware, Electron/Chromium versions) |
 | `getHardwareInfo` (merged into `getDeviceInfo`) | castmill-agent + kiosk shell: `cpu`, `memory`, `gpu`, `graphicsAcceleration` (`hardware`/`software`), `videoDecoding` (formats decoded in hardware), `display` (output and mode). Missing on Castmill OS 0.1, so `CastmillOSMachine` ignores errors and keeps only known, well-typed fields |
 | `getTelemetry` | castmill-agent, already in `TelemetryData` shape |
+| `getDisplays`, `setDisplays`, `identifyDisplays` | castmill-agent: the PC's outputs and video walls (see below). Missing before Castmill OS 0.5, so `CastmillOSMachine.getDisplays` returns undefined on errors |
 | `getTimezone`, `reboot` | castmill-agent |
 | `restart`, `clearCache` | kiosk shell |
 
@@ -65,6 +66,42 @@ Castmill decides which Castmill OS version each device runs
   (`device-os-update.tsx`); endpoints `GET/PUT
   /dashboard/organizations/:id/os-updates` and `PUT
   /dashboard/devices/:id/os-update` (devices: show / update).
+
+## Video walls
+
+A Castmill OS PC runs one Castmill device per connected output. A video wall
+makes one device fill a grid of the PC's outputs (castmill-os ADR-0013,
+`Castmill.OsDisplays`):
+
+- **The PC of a device** is the machine ID in the hardware ID it registered
+  with (`<32 hex>-<output>`), never what it reports later.
+- The device app reports `getDisplays` with `displays:report` after login and
+  whenever it changes (`devices.displays_report`): outputs, the walls that
+  run, the layout revision, errors, and whether a layout is on trial. It also
+  calls `getDisplays` when it starts, registered or not: on the device that
+  confirms a layout on trial.
+- The layout (`os_display_layouts`, one row per organization and PC) is the
+  PC's walls and a revision that grows with every change (above the last
+  one, above what the PC reports and above the revision it last undid). The
+  channel pushes it whole as `displays` (`{host, revision, walls}`). The PC
+  ignores a revision that isn't newer and undoes a layout whose players
+  don't start within 90 seconds; its report then names that revision
+  (`undone`), which is stored and shown, and the layout isn't sent again
+  until it is changed. The device app answers a refused layout with
+  `displays:error` (`{revision, error}`), shown the same way. `identify`
+  (`{outputs: {name => number}}`) shows numbers on the screens.
+- **One organization per PC.** Hardware IDs are client-supplied at
+  registration, so Castmill can't tell which organization really has a
+  screen. When devices of two organizations are registered on one PC, its
+  walls can't be changed or identified and nothing is sent to it; the
+  Screens tab only shows what the PC reports (`shared: true`).
+- Dashboard: "Screens" tab on the device page (`device-displays.tsx`);
+  endpoints `GET/PUT /dashboard/devices/:id/displays` and `POST
+  /dashboard/devices/:id/displays/identify` (devices: show / update).
+- A wall is edited from the device that shows it: its output is the wall's
+  first (top left) one. `PUT` takes that one wall (`{wall}` or `{wall:
+  null}`); the server merges it into the organization's walls under a lock,
+  so two open tabs can't overwrite each other's walls.
 
 ## Things to know when changing the device app
 

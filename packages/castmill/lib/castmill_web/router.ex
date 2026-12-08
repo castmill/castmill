@@ -889,6 +889,9 @@ defmodule CastmillWeb.Router do
     get("/devices/:device_id/schedule", DeviceController, :get_schedule)
     put("/devices/:device_id/schedule", DeviceController, :set_schedule)
     put("/devices/:device_id/os-update", OsUpdateController, :set_device_override)
+    get("/devices/:device_id/displays", OsDisplaysController, :show)
+    put("/devices/:device_id/displays", OsDisplaysController, :update)
+    post("/devices/:device_id/displays/identify", OsDisplaysController, :identify)
     delete("/devices/:device_id/cache", DeviceController, :delete_cache)
 
     # Endpoint to get all channels of a device in the dashboard scope, with

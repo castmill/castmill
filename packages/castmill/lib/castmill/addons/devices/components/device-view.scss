@@ -450,3 +450,125 @@
   color: var(--cm-text-secondary);
   font-size: 0.85em;
 }
+
+// The screens of a Castmill OS PC and its video walls (device-displays.tsx)
+.device-displays {
+  display: grid;
+  gap: 1em;
+}
+
+.device-displays-help {
+  margin: 0 0 0.75em;
+  color: var(--cm-text-secondary);
+  font-size: 0.85em;
+
+  &.warning {
+    color: var(--cm-warning);
+  }
+}
+
+.device-displays-outputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9em, 1fr));
+  gap: 0.75em;
+  margin: 0 0 1em;
+  padding: 0;
+  list-style: none;
+}
+
+.device-displays-output > button,
+.device-displays-cell {
+  display: grid;
+  width: 100%;
+  font: inherit;
+  justify-items: center;
+  gap: 0.15em;
+  padding: 0.75em 0.5em;
+  border: 2px solid var(--cm-border-color);
+  border-radius: 0.5em;
+  background: var(--cm-bg-secondary);
+  color: var(--cm-text-primary);
+  font-size: 0.8em;
+
+  .number {
+    font-size: 2.5em;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  .mode,
+  .state {
+    color: var(--cm-text-secondary);
+  }
+}
+
+.device-displays-output {
+  &.current > button {
+    border-color: var(--cm-primary);
+  }
+
+  &.off > button {
+    opacity: 0.55;
+  }
+
+  &.draggable > button {
+    cursor: grab;
+    border-style: dashed;
+  }
+}
+
+.device-displays-controls,
+.device-displays-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 1em;
+  margin-bottom: 1em;
+}
+
+.device-displays-bezel {
+  display: grid;
+  gap: 0.25em;
+  font-size: 0.85em;
+
+  input {
+    width: 7em;
+    padding: 0.5em;
+    border: 1px solid var(--cm-border-color);
+    border-radius: 0.25em;
+    background: var(--cm-bg-input);
+    color: var(--cm-text-primary);
+  }
+}
+
+.device-displays-grid {
+  display: grid;
+  // The first place is the top left screen of the wall, also in
+  // right-to-left languages.
+  direction: ltr;
+  max-width: 36em;
+  margin-bottom: 1em;
+  padding: 0.5em;
+  border-radius: 0.5em;
+  background: var(--cm-bg-sunken);
+}
+
+.device-displays-cell {
+  aspect-ratio: 16 / 9;
+  align-content: center;
+  cursor: pointer;
+
+  &.empty {
+    border-style: dashed;
+    font-size: 1.5em;
+  }
+
+  &.picked {
+    border-color: var(--cm-primary);
+  }
+
+  &:disabled {
+    cursor: default;
+    border-color: var(--cm-primary);
+  }
+}
