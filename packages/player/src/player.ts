@@ -101,19 +101,23 @@ export class Player extends EventEmitter {
       refreshOffsets &&
       snapshot !== undefined &&
       snapshot.length > 0;
+    const snapshotDuration = () =>
+      snapshot!.reduce((acc, layer) => acc + layer.duration(), 0);
     let resumeAt = 0;
     let restartScheduled = false;
     const timer$ = this.playlist.seek(startTime).pipe(
       first(),
       concatMap(([time]) => {
         let currTime = time;
-        // Wrap at the current playlist duration, so a duration measured
-        // during playback moves the loop boundary instead of cutting items.
+        // Wrap at the current duration, so a duration measured during
+        // playback moves the loop boundary instead of cutting items. Looping
+        // playback wraps at the running snapshot, like the playlist clock,
+        // so edited layers cannot move the clock back before it ends.
         return timer(
           baseline,
           time,
           TIMER_RESOLUTION,
-          () => this.playlist.duration(),
+          tracksSnapshot ? snapshotDuration : () => this.playlist.duration(),
           opts.loop === true
         ).pipe(
           tap((value) => {
@@ -138,8 +142,7 @@ export class Player extends EventEmitter {
               const step = wrapped ? TIMER_RESOLUTION : elapsed;
               snapshotEnds =
                 this.playlist.waitingForPlayableItem === true ||
-                this.playlist.time + step >=
-                  snapshot!.reduce((acc, layer) => acc + layer.duration(), 0);
+                this.playlist.time + step >= snapshotDuration();
               if (!snapshotEnds) return true;
             }
             // Items without an explicit duration (e.g. videos) use a 10 s

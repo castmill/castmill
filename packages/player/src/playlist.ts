@@ -272,7 +272,8 @@ export class Playlist extends EventEmitter {
   }
 
   private getLayersWithOffsets(): LayerWithOffsets[] {
-    const layers = this.layers;
+    // A copy: running playback keeps its offsets when layers are edited.
+    const layers = this.layers.slice();
     return layers.map((layer, index) => {
       const start = () =>
         layers
@@ -1002,15 +1003,15 @@ export class Playlist extends EventEmitter {
     return this.time;
   }
 
-  /**
-   * Increases when layers are added or removed, so that players notice a
-   * replaced layer even when the number of layers is unchanged.
-   */
   /** True while every playing item is blocked (see BLOCKED_ITEM_SKIP_MS). */
   public get waitingForPlayableItem(): boolean {
     return this._waitingForPlayableItem;
   }
 
+  /**
+   * Increases when layers are added or removed, so that players notice a
+   * replaced layer even when the number of layers is unchanged.
+   */
   public get revision(): number {
     return this._revision;
   }

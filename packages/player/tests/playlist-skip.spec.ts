@@ -8,6 +8,7 @@ import {
   Subject,
   Subscription,
   firstValueFrom,
+  of,
 } from 'rxjs';
 import { filter, switchMap, take, tap } from 'rxjs/operators';
 import { SinonFakeTimers, spy, useFakeTimers } from 'sinon';
@@ -15,6 +16,7 @@ import { SinonFakeTimers, spy, useFakeTimers } from 'sinon';
 import {
   BLOCKED_ITEM_SKIP_MS,
   Layer,
+  Player,
   Playlist,
   Renderer,
   TemplateWidget,
@@ -355,6 +357,68 @@ describe('Playlist skipping of blocked items', () => {
 
     expect(names()).to.deep.equal(['b', 'a']);
     expect(played[1].elapsed[0]).to.be.at.most(TICK_MS);
+  });
+
+  describe('with a looping player and edited layers', () => {
+    const seekable = (name: string, duration: number) => ({
+      ...fakeLayer(name, duration),
+      seek: () => of([0, duration]),
+    });
+
+    const startPlayer = (layers: ReturnType<typeof seekable>[]) => {
+      const playlist = new Playlist('zone', {} as any);
+      layers.forEach((layer) => playlist.add(layer as unknown as Layer));
+      const player = new Player(playlist, renderer);
+      player.play({ loop: true });
+      return { playlist, player };
+    };
+
+    it('moves on to a shorter layer that replaced the running one', () => {
+      const a = seekable('a', 10000);
+      const { playlist, player } = startPlayer([a]);
+      try {
+        clock.tick(3000);
+        playlist.remove(a as unknown as Layer);
+        playlist.add(seekable('c', 7000) as unknown as Layer);
+        clock.tick(7500);
+
+        expect(names()).to.deep.equal(['a', 'c']);
+        expect(played[1].at).to.be.within(10000, 10000 + 2 * TICK_MS);
+      } finally {
+        player.stop();
+      }
+    });
+
+    it('keeps playlist time moving forward after holds and an unequal append', () => {
+      const a = seekable('a', 10000);
+      const { playlist, player } = startPlayer([a]);
+      const times: number[] = [];
+      try {
+        clock.tick(1000);
+        playlist.add(seekable('b', 2000) as unknown as Layer);
+        // Holds shorter than the skip delay: the clock falls 2.7 s behind
+        // the timer, which then wraps at 12 s before the snapshot ends.
+        for (let i = 0; i < 3; i++) {
+          a.blocked.next(BLOCK);
+          clock.tick(900);
+          a.blocked.next(undefined);
+          clock.tick(100);
+        }
+        for (let i = 0; i < 100 && played.length < 2; i++) {
+          clock.tick(TICK_MS);
+          times.push(playlist.time);
+        }
+
+        expect(names()).to.deep.equal(['a', 'b']);
+        const beforeB = times.slice(0, -1);
+        expect(
+          beforeB.every((time, i) => i === 0 || time >= beforeB[i - 1])
+        ).to.equal(true);
+        expect(played[1].at).to.be.within(12700, 12700 + 2 * TICK_MS);
+      } finally {
+        player.stop();
+      }
+    });
   });
 });
 

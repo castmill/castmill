@@ -90,7 +90,11 @@ export function normalizeServerUrl(value: string): string | undefined {
   if (!hostMatch || (hostMatch[6] && Number(hostMatch[6]) > 65535)) {
     return undefined;
   }
-  if (hostMatch[1][0] === '[' && !isIpv6(hostMatch[1].slice(1, -1))) {
+  const hostname = hostMatch[1];
+  if (hostname[0] === '[') {
+    if (!isIpv6(hostname.slice(1, -1))) return undefined;
+  } else if (/(^|\.)(\d+|0x[0-9a-f]*)$/i.test(hostname) && !isIpv4(hostname)) {
+    // Browsers read a host ending in a number as an IPv4 address.
     return undefined;
   }
   return `${scheme.toLowerCase()}://${host.toLowerCase()}${path}`;
@@ -113,6 +117,15 @@ export function remoteOrigin(origin: string): string | undefined {
     : origin;
 }
 
+/** Whether `value` is a dotted IPv4 address with four decimal octets. */
+function isIpv4(value: string): boolean {
+  const octets = value.split('.');
+  return (
+    octets.length === 4 &&
+    octets.every((octet) => /^\d{1,3}$/.test(octet) && Number(octet) <= 255)
+  );
+}
+
 /** Whether `value` is an IPv6 address, optionally ending in an IPv4 one. */
 function isIpv6(value: string): boolean {
   const halves = value.split('::');
@@ -124,13 +137,7 @@ function isIpv6(value: string): boolean {
   let count = all.length;
   const last = all[all.length - 1];
   if (last !== undefined && last.indexOf('.') !== -1) {
-    const octets = last.split('.');
-    if (
-      octets.length !== 4 ||
-      octets.some((octet) => !/^\d{1,3}$/.test(octet) || Number(octet) > 255)
-    ) {
-      return false;
-    }
+    if (!isIpv4(last)) return false;
     all.pop();
     count++;
   }
