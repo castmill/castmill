@@ -443,6 +443,8 @@ export interface DisplaysReport {
   errors: string[];
   /** The layout isn't confirmed yet. */
   trial?: boolean;
+  /** Revision of the last layout the OS undid. */
+  undone?: number;
 }
 
 /** The OS version Castmill wants a Castmill OS device to run. */

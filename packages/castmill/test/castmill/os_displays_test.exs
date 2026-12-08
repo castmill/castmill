@@ -271,6 +271,40 @@ defmodule Castmill.OsDisplaysTest do
       refute_receive %{event: "displays"}, 50
     end
 
+    test "a layout the PC undid isn't sent again when the other organization's change runs",
+         %{first: first, theirs: theirs} do
+      assert {:ok, %{revision: 1}} = OsDisplays.set_wall(first, wall(["HDMI-A-1", "HDMI-A-2"]))
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{first.id}")
+
+      # The PC tried revision 1 and went back.
+      undone = %{
+        "undone" => 1,
+        "errors" => ["layout 1 undone: no player on HDMI-A-1 within 1m30s"]
+      }
+
+      {:ok, _} = OsDisplays.record_report(first.id, report(undone))
+      OsDisplays.sync(first.id)
+      refute_receive %{event: "displays"}, 50
+
+      assert OsDisplays.view(first).errors == [
+               "layout 1 undone: no player on HDMI-A-1 within 1m30s"
+             ]
+
+      # Their revision 2 runs; ours is still missing, and stays so.
+      assert {:ok, %{revision: 2}} = OsDisplays.set_wall(theirs, wall(["HDMI-A-3", "HDMI-A-4"]))
+      running = Map.merge(undone, %{"revision" => 2, "walls" => [wall(["HDMI-A-3", "HDMI-A-4"])]})
+      {:ok, _} = OsDisplays.record_report(first.id, report(running))
+      OsDisplays.sync(first.id)
+      refute_receive %{event: "displays"}, 50
+
+      # A new change from the dashboard sends it again.
+      assert {:ok, %{revision: 3, errors: errors}} =
+               OsDisplays.set_wall(first, wall(["HDMI-A-1", "HDMI-A-2"]))
+
+      assert_receive %{event: "displays", payload: %{revision: 3}}
+      refute "the PC undid the layout" in errors
+    end
+
     test "a saved wall isn't sent once one of its outputs belongs to the other organization",
          %{org: org, first: first, theirs: theirs} do
       # Output 4 is free: we put it in a wall, then they register a device on it.

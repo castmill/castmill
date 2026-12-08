@@ -99,7 +99,9 @@ defmodule Castmill.OsDisplays do
          "outputs" => outputs,
          "walls" => walls,
          "errors" => errors,
-         "trial" => report["trial"] == true
+         "trial" => report["trial"] == true,
+         # The revision of the last layout the PC undid.
+         "undone" => if(is_integer(report["undone"]), do: report["undone"])
        }}
     end
   end
@@ -226,7 +228,7 @@ defmodule Castmill.OsDisplays do
       # The PC hasn't applied the last change yet (or undid it: see errors).
       pending: revision > report["revision"],
       trial: report["trial"],
-      errors: report["errors"] ++ layout_errors(layout),
+      errors: Enum.uniq(report["errors"] ++ layout_errors(layout)),
       outputs: outputs,
       walls: walls
     }
@@ -404,35 +406,70 @@ defmodule Castmill.OsDisplays do
     isn't forced on it;
   * the PC runs a newer revision without the organization's walls (another
     organization's change was built before the PC ran them): the layout
-    gets a new revision and is sent once more.
+    gets a new revision and is sent once more, unless the PC undid or
+    refused it. Then only a change from the dashboard sends it again.
   """
   def sync(device_id) when is_binary(device_id) do
     with %Device{} = device <- Repo.get(Device, device_id),
          %{} = ctx <- context(device),
-         %Layout{} = layout <- get_layout(ctx) do
-      reported = ctx.report["revision"]
-      wanted = still_own(layout.walls, ctx)
-
-      cond do
-        layout.revision > reported ->
-          broadcast(device, "displays", layout_message(ctx, layout))
-
-        layout.revision < reported and
-            not same_walls?(wanted, own_walls(ctx.report["walls"], ctx)) ->
-          {:ok, layout} =
-            Repo.transaction(fn ->
-              layout
-              |> Ecto.Changeset.change(walls: wanted, revision: next_revision(ctx), error: nil)
-              |> Repo.update!()
-            end)
-
-          broadcast(device, "displays", layout_message(ctx, layout))
-
-        true ->
-          :ok
-      end
+         {:ok, %Layout{} = layout} <- Repo.transaction(fn -> reconcile(ctx) end) do
+      broadcast(device, "displays", layout_message(ctx, layout))
     else
       _ -> :ok
+    end
+  end
+
+  # With the organization's row locked, as in replace_wall/2: a save that
+  # commits meanwhile is seen, not overwritten. Returns the layout to send,
+  # or nil.
+  defp reconcile(ctx) do
+    layout =
+      Repo.one(
+        from(l in Layout,
+          where: l.organization_id == ^ctx.organization_id and l.host == ^ctx.host,
+          lock: "FOR UPDATE"
+        )
+      )
+
+    reported = ctx.report["revision"]
+
+    cond do
+      is_nil(layout) ->
+        nil
+
+      # The PC undid this revision: remembered, so that it is never sent
+      # again without a new change from the dashboard.
+      ctx.report["undone"] == layout.revision and layout_errors(layout) == [] ->
+        reason =
+          Enum.find(
+            ctx.report["errors"],
+            "the PC undid the layout",
+            &String.contains?(&1, "undone")
+          )
+
+        layout
+        |> Ecto.Changeset.change(error: %{"revision" => layout.revision, "error" => reason})
+        |> Repo.update!()
+
+        nil
+
+      # Not once the PC refused or undid it: it wouldn't take it anyway.
+      layout.revision > reported and layout_errors(layout) == [] ->
+        layout
+
+      layout.revision < reported and layout_errors(layout) == [] ->
+        wanted = still_own(layout.walls, ctx)
+
+        if same_walls?(wanted, own_walls(ctx.report["walls"], ctx)) do
+          nil
+        else
+          layout
+          |> Ecto.Changeset.change(walls: wanted, revision: next_revision(ctx))
+          |> Repo.update!()
+        end
+
+      true ->
+        nil
     end
   end
 
