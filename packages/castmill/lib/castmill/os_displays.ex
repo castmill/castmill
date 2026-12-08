@@ -91,7 +91,7 @@ defmodule Castmill.OsDisplays do
          {:ok, walls} <- cast_list(report["walls"], @max_outputs, &cast_wall/1),
          {:ok, errors} <- cast_list(report["errors"], 8, &cast_error/1),
          revision = report["revision"],
-         true <- (is_integer(revision) and revision >= 0) || {:error, {:invalid, "revision"}} do
+         true <- revision?(revision) || {:error, {:invalid, "revision"}} do
       {:ok,
        %{
          "host" => report["host"],
@@ -101,10 +101,13 @@ defmodule Castmill.OsDisplays do
          "errors" => errors,
          "trial" => report["trial"] == true,
          # The revision of the last layout the PC undid.
-         "undone" => if(is_integer(report["undone"]), do: report["undone"])
+         "undone" => if(revision?(report["undone"]), do: report["undone"])
        }}
     end
   end
+
+  # Revisions come from Castmill, one per change: far below this.
+  defp revision?(r), do: is_integer(r) and r in 0..1_000_000_000
 
   defp cast_list(nil, _max, _fun), do: {:ok, []}
 
@@ -333,7 +336,7 @@ defmodule Castmill.OsDisplays do
         layout
         |> Ecto.Changeset.change(
           walls: others ++ List.wrap(wall),
-          revision: next_revision(ctx),
+          revision: next_revision(ctx, layout),
           error: nil
         )
         |> Repo.update!()
@@ -364,25 +367,12 @@ defmodule Castmill.OsDisplays do
     end
   end
 
-  # The next revision for the PC, for whichever organization changes it: one
-  # counter per PC, above what the PC runs too (it ignores revisions that
-  # aren't newer). Two organizations never get the same one.
-  defp next_revision(ctx) do
-    floor = ctx.report["revision"]
-
-    %{rows: [[revision]]} =
-      Repo.query!(
-        """
-        INSERT INTO os_display_revisions (host, revision) VALUES ($1, $2 + 1)
-        ON CONFLICT (host) DO UPDATE
-          SET revision = GREATEST(os_display_revisions.revision, $2) + 1
-        RETURNING revision
-        """,
-        [ctx.host, floor]
-      )
-
-    revision
-  end
+  # The next revision of the organization's layout: above its last one and
+  # above what the PC runs (it ignores revisions that aren't newer). Only
+  # the organization's own rows and its own devices' reports count, so
+  # nobody else can move it. Two organizations on one PC can get the same
+  # number; reconcile/1 sends the layout that lost again.
+  defp next_revision(ctx, layout), do: max(layout.revision, ctx.report["revision"]) + 1
 
   # The organization's saved walls that it may still have: every output
   # known to the PC and none taken by another organization meanwhile.
@@ -404,8 +394,9 @@ defmodule Castmill.OsDisplays do
   * the PC runs an older revision: the layout is sent (again). The PC
     refuses a revision it already accepted and undid, so an undone layout
     isn't forced on it;
-  * the PC runs a newer revision without the organization's walls (another
-    organization's change was built before the PC ran them): the layout
+  * the PC runs this or a newer revision without the organization's walls
+    (another organization's change, built before the PC ran them, got the
+    same or a higher number): the layout
     gets a new revision and is sent once more, unless the PC undid or
     refused it. Then only a change from the dashboard sends it again.
   """
@@ -457,14 +448,19 @@ defmodule Castmill.OsDisplays do
       layout.revision > reported and layout_errors(layout) == [] ->
         layout
 
-      layout.revision < reported and layout_errors(layout) == [] ->
+      # The PC runs this revision or a newer one, settled (not on trial) and
+      # without complaints, but without the organization's walls: another
+      # organization's change with the same or a higher number won. With
+      # errors in the report the PC may have left a wall out itself, and
+      # sending it again would only restart the screens.
+      not ctx.report["trial"] and ctx.report["errors"] == [] and layout_errors(layout) == [] ->
         wanted = still_own(layout.walls, ctx)
 
         if same_walls?(wanted, own_walls(ctx.report["walls"], ctx)) do
           nil
         else
           layout
-          |> Ecto.Changeset.change(walls: wanted, revision: next_revision(ctx))
+          |> Ecto.Changeset.change(walls: wanted, revision: next_revision(ctx, layout))
           |> Repo.update!()
         end
 

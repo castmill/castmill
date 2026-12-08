@@ -86,8 +86,9 @@ makes one device fill a grid of the PC's outputs (castmill-os ADR-0013,
   revision, walls}`): the organization's own plus the walls the PC itself
   reports with outputs of other organizations. The PC ignores a revision
   that isn't newer and undoes a layout whose players don't start within 90
-  seconds. Revisions come from one counter per PC (`os_display_revisions`),
-  shared by the organizations on it. The device app answers a refused layout with `displays:error`
+  seconds. A revision is one above the organization's last one and above what
+  the PC reports; if two organizations on a PC get the same number, the
+  layout that lost is sent again with a new one once the PC has settled. The device app answers a refused layout with `displays:error`
   (`{revision, error}`), shown in the Screens tab until the next change.
   `identify` (`{outputs: {name => number}}`) shows numbers on the screens.
 - An organization only sees and changes outputs that are free or have one of

@@ -77,6 +77,9 @@ defmodule Castmill.OsDisplaysTest do
 
       assert {:error, {:invalid, "revision"}} =
                OsDisplays.record_report(first.id, report(%{"revision" => "1"}))
+
+      assert {:error, {:invalid, "revision"}} =
+               OsDisplays.record_report(first.id, report(%{"revision" => 2_147_483_646}))
     end
   end
 
@@ -247,18 +250,22 @@ defmodule Castmill.OsDisplaysTest do
 
     test "both change the PC before it reports: different revisions, and the one that lost is sent again",
          %{first: first, theirs: theirs} do
+      # Both get revision 1; the PC takes theirs and refuses ours.
       assert {:ok, %{revision: 1}} = OsDisplays.set_wall(first, wall(["HDMI-A-1", "HDMI-A-2"]))
-      assert {:ok, %{revision: 2}} = OsDisplays.set_wall(theirs, wall(["HDMI-A-3", "HDMI-A-4"]))
-
-      # The PC ends up running revision 2, built before it ran our wall.
+      assert {:ok, %{revision: 1}} = OsDisplays.set_wall(theirs, wall(["HDMI-A-3", "HDMI-A-4"]))
       their_wall = wall(["HDMI-A-3", "HDMI-A-4"])
       Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{first.id}")
 
-      {:ok, _} =
-        OsDisplays.record_report(first.id, report(%{"revision" => 2, "walls" => [their_wall]}))
-
+      # While the PC still checks their layout, nothing is sent.
+      trial = %{"revision" => 1, "walls" => [their_wall], "trial" => true}
+      {:ok, _} = OsDisplays.record_report(first.id, report(trial))
       OsDisplays.sync(first.id)
-      assert_receive %{event: "displays", payload: %{revision: 3, walls: walls}}
+      refute_receive %{event: "displays"}, 50
+
+      # Settled on revision 1 without our wall: ours is sent again as 2.
+      {:ok, _} = OsDisplays.record_report(first.id, report(%{trial | "trial" => false}))
+      OsDisplays.sync(first.id)
+      assert_receive %{event: "displays", payload: %{revision: 2, walls: walls}}
 
       assert Enum.map(walls, & &1["outputs"]) == [
                ["HDMI-A-3", "HDMI-A-4"],
@@ -266,7 +273,7 @@ defmodule Castmill.OsDisplaysTest do
              ]
 
       # Once the PC runs both, nothing more is sent.
-      {:ok, _} = OsDisplays.record_report(first.id, report(%{"revision" => 3, "walls" => walls}))
+      {:ok, _} = OsDisplays.record_report(first.id, report(%{"revision" => 2, "walls" => walls}))
       OsDisplays.sync(first.id)
       refute_receive %{event: "displays"}, 50
     end
@@ -290,7 +297,8 @@ defmodule Castmill.OsDisplaysTest do
                "layout 1 undone: no player on HDMI-A-1 within 1m30s"
              ]
 
-      # Their revision 2 runs; ours is still missing, and stays so.
+      # Their change runs as revision 2; ours is still missing, and stays so.
+      {:ok, theirs} = OsDisplays.record_report(theirs.id, report(Map.put(undone, "revision", 1)))
       assert {:ok, %{revision: 2}} = OsDisplays.set_wall(theirs, wall(["HDMI-A-3", "HDMI-A-4"]))
       running = Map.merge(undone, %{"revision" => 2, "walls" => [wall(["HDMI-A-3", "HDMI-A-4"])]})
       {:ok, _} = OsDisplays.record_report(first.id, report(running))
@@ -350,7 +358,14 @@ defmodule Castmill.OsDisplaysTest do
       OsDisplays.sync(first.id)
       assert_receive %{event: "displays", payload: %{revision: 1}}
 
-      {:ok, _} = OsDisplays.record_report(first.id, report(%{"revision" => 1}))
+      running = %{"revision" => 1, "walls" => [wall(["HDMI-A-1", "HDMI-A-2"])]}
+      {:ok, _} = OsDisplays.record_report(first.id, report(running))
+      OsDisplays.sync(first.id)
+      refute_receive %{event: "displays"}, 50
+
+      # The PC left the wall out and says why: not sent again either.
+      left_out = %{"revision" => 1, "errors" => ["wall 1 not used: different modes"]}
+      {:ok, _} = OsDisplays.record_report(first.id, report(left_out))
       OsDisplays.sync(first.id)
       refute_receive %{event: "displays"}, 50
     end

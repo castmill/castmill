@@ -612,7 +612,10 @@ defmodule CastmillWeb.DevicesChannelTest do
       assert_reply push(socket, "displays:report", Map.put(report, "errors", ["x"])), :ok
       assert_push "displays", %{revision: 1}
       # Once the PC runs it, a report gets nothing back.
-      assert_reply push(socket, "displays:report", %{report | "revision" => 1}), :ok
+      running =
+        report |> Map.put("revision", 1) |> Map.put("walls", [Map.put(wall, "bezel", [0, 0])])
+
+      assert_reply push(socket, "displays:report", running), :ok
       refute_push "displays", %{}, 50
 
       # The PC refused the layout: shown in the Screens section.
