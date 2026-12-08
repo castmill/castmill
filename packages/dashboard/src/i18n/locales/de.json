@@ -1684,6 +1684,7 @@
       "checking": "Der PC prüft das neue Layout. Startet ein Bildschirm nicht innerhalb von 90 Sekunden, kehrt er zum vorherigen zurück.",
       "saved": "Layout an den PC gesendet",
       "saveFailed": "Das Layout konnte nicht geändert werden: {{error}}",
+      "notReported": "Dieses Gerät hat seine Bildschirme noch nicht gemeldet. Dafür sind Castmill OS 0.5 oder neuer und ein Neustart des Geräts seit der letzten Aktualisierung von Castmill nötig.",
       "loadFailed": "Die Bildschirme dieses PCs konnten nicht geladen werden.",
       "sharedPc": "Auf diesem PC sind Geräte einer anderen Organisation registriert, daher können seine Videowände hier nicht geändert werden.",
       "errors": {

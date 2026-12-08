@@ -275,9 +275,11 @@ describe('DeviceDisplays', () => {
     }
   });
 
-  it('shows nothing to change for a device without a report', async () => {
+  it('says what is missing for a device that has not reported its screens', async () => {
     mount(null);
-    await waitFor(() => expect(DevicesService.getDisplays).toHaveBeenCalled());
+    expect(
+      await screen.findByText('devices.displays.notReported')
+    ).toBeTruthy();
     expect(screen.queryByText('devices.displays.identify')).toBeNull();
   });
 });

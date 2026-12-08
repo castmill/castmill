@@ -1699,6 +1699,7 @@
       "checking": "The PC is checking the new layout. If a screen doesn't start within 90 seconds, it goes back to the previous one.",
       "saved": "Layout sent to the PC",
       "saveFailed": "Could not change the layout: {{error}}",
+      "notReported": "This device hasn't reported its screens yet. That needs Castmill OS 0.5 or later, and the device to have restarted since Castmill was last updated.",
       "loadFailed": "Could not load the screens of this PC.",
       "sharedPc": "Devices of another organization are registered on this PC, so its video walls can't be changed from here.",
       "errors": {

@@ -1674,6 +1674,7 @@
       "checking": "Le PC vérifie la nouvelle disposition. Si un écran ne démarre pas dans les 90 secondes, il revient à la précédente.",
       "saved": "Disposition envoyée au PC",
       "saveFailed": "Impossible de modifier la disposition : {{error}}",
+      "notReported": "Cet appareil n'a pas encore signalé ses écrans. Il faut pour cela Castmill OS 0.5 ou une version ultérieure, et que l'appareil ait redémarré depuis la dernière mise à jour de Castmill.",
       "loadFailed": "Impossible de charger les écrans de ce PC.",
       "sharedPc": "Des appareils d'une autre organisation sont enregistrés sur ce PC ; ses murs vidéo ne peuvent donc pas être modifiés ici.",
       "errors": {

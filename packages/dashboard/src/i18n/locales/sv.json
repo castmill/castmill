@@ -1657,6 +1657,7 @@
       "checking": "Datorn kontrollerar den nya layouten. Om en skärm inte startar inom 90 sekunder går den tillbaka till den föregående.",
       "saved": "Layouten har skickats till datorn",
       "saveFailed": "Det gick inte att ändra layouten: {{error}}",
+      "notReported": "Den här enheten har inte rapporterat sina skärmar ännu. Det kräver Castmill OS 0.5 eller senare, och att enheten har startats om sedan Castmill senast uppdaterades.",
       "loadFailed": "Det gick inte att läsa in datorns skärmar.",
       "sharedPc": "Enheter från en annan organisation är registrerade på den här datorn, så dess videoväggar kan inte ändras härifrån.",
       "errors": {

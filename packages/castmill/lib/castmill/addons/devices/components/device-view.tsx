@@ -247,7 +247,12 @@ const DeviceView: Component<{
       id: 'displays',
       title: () => t('devices.displays.title'),
       icon: BsDisplay,
-      visible: () => !!props.device.displays_report,
+      // Every Castmill OS device has the tab: without a report it says what
+      // is missing, where an absent tab would say nothing.
+      visible: () =>
+        !!props.device.displays_report ||
+        !!props.device.os_status ||
+        props.device.info?.appType === 'Castmill OS',
       content: () => (
         <DeviceDisplays
           baseUrl={props.baseUrl}
