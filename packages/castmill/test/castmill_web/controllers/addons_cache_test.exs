@@ -48,7 +48,7 @@ defmodule CastmillWeb.AddonsCacheTest do
   } do
     File.write!(bundle, "export default 1;")
     %{"bundled" => first, "missing" => missing} = paths(conn, network)
-    assert first =~ ~r{^/cache_test\.js\?v=[0-9A-Za-z_-]{16}$}
+    assert first =~ ~r|^/cache_test\.js\?v=[0-9A-Za-z_-]{16}$|
     # A bundle that isn't there keeps its plain address.
     assert missing == "/not_built.js"
 
