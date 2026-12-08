@@ -563,6 +563,72 @@ defmodule CastmillWeb.DevicesChannelTest do
     end
   end
 
+  describe "Castmill OS video walls" do
+    test "a device reports its PC's outputs and gets the layout", %{organization: organization} do
+      host = String.duplicate("9a", 16)
+
+      {:ok, registration} =
+        device_registration_fixture(%{hardware_id: "#{host}-HDMI-A-1", pincode: "wall1234"})
+
+      {:ok, {device, token}} =
+        Castmill.Devices.register_device(organization.id, registration.pincode, %{name: "Wall"})
+
+      socket =
+        CastmillWeb.DeviceSocket
+        |> socket("device_id", %{
+          device: %{device_id: device.id, hardware_id: "test", device_ip: {127, 0, 0, 1}}
+        })
+
+      {:ok, _, socket} =
+        subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{"token" => token})
+
+      report = %{
+        "host" => host,
+        "revision" => 0,
+        "outputs" => [
+          %{
+            "name" => "HDMI-A-1",
+            "connected" => true,
+            "mode" => "1920x1080@60",
+            "device" => true
+          },
+          %{"name" => "HDMI-A-2", "connected" => true, "mode" => "1920x1080@60", "device" => true}
+        ]
+      }
+
+      assert_reply push(socket, "displays:report", report), :ok
+      device = Castmill.Devices.get_device(device.id)
+      assert length(device.displays_report["outputs"]) == 2
+
+      # Another PC's ID: refused.
+      other = %{report | "host" => String.duplicate("00", 16)}
+      assert_reply push(socket, "displays:report", other), :error, %{reason: _}
+
+      wall = %{"grid" => "2x1", "outputs" => ["HDMI-A-1", "HDMI-A-2"]}
+      assert {:ok, _} = Castmill.OsDisplays.set_wall(device, wall)
+      assert_push "displays", %{host: ^host, revision: 1, walls: [%{"grid" => "2x1"}]}
+
+      # A report that still has the old revision: the layout is sent again.
+      assert_reply push(socket, "displays:report", Map.put(report, "errors", ["x"])), :ok
+      assert_push "displays", %{revision: 1}
+      # Once the PC runs it, a report gets nothing back.
+      running =
+        report |> Map.put("revision", 1) |> Map.put("walls", [Map.put(wall, "bezel", [0, 0])])
+
+      assert_reply push(socket, "displays:report", running), :ok
+      refute_push "displays", %{}, 50
+
+      # The PC refused the layout: shown in the Screens section.
+      refused = %{"revision" => 1, "error" => "wall 1 not used"}
+      assert_reply push(socket, "displays:error", refused), :ok
+      assert Castmill.OsDisplays.view(device).errors == ["wall 1 not used"]
+      assert_reply push(socket, "displays:error", %{"revision" => "x"}), :error, %{reason: _}
+
+      assert :ok = Castmill.OsDisplays.identify(device)
+      assert_push "identify", %{outputs: %{"HDMI-A-1" => 1, "HDMI-A-2" => 2}}
+    end
+  end
+
   describe "Castmill OS updates: device identity" do
     test "a report goes to the device whose token joined, not the one in the connect params",
          %{device: device, token: token, organization: organization} do

@@ -37,6 +37,17 @@ defmodule CastmillWeb.DeviceUpdatesChannelTest do
       assert_push "device:status", %{orientation_status: ^report}
     end
 
+    test "forwards a Castmill OS PC's display report from the broadcast", %{device: device} do
+      report = %{"host" => "abc", "revision" => 2, "outputs" => []}
+
+      Phoenix.PubSub.broadcast(Castmill.PubSub, "device_updates:#{device.id}", %{
+        displays_report: report
+      })
+
+      assert_push "device:status", %{displays_report: ^report, device_id: device_id}
+      assert device_id == device.id
+    end
+
     test "forwards updated player info and capabilities", %{socket: socket} do
       info = %{"capabilities" => %{"orientation" => true}}
       DeviceUpdatesChannel.handle_info(%{info: info}, socket)

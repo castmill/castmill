@@ -31,6 +31,7 @@ defmodule Castmill.Devices.Device do
     :schedule,
     :os_update,
     :os_status,
+    :displays_report,
     :inserted_at,
     :updated_at
   ]
@@ -62,6 +63,8 @@ defmodule Castmill.Devices.Device do
     # organization policy, and the last update status the device reported.
     field(:os_update, :map)
     field(:os_status, :map)
+    # The PC's outputs and video walls, as last reported (Castmill.OsDisplays).
+    field(:displays_report, :map)
 
     field(:token, :string, virtual: true)
 

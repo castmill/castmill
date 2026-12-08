@@ -54,7 +54,9 @@ defmodule CastmillWeb.DeviceUpdatesChannel do
         push(socket, "device:status", %{
           device_id: device.id,
           online: device.online,
-          last_online: device.last_online
+          last_online: device.last_online,
+          # A first report that arrived before this channel was joined.
+          displays_report: device.displays_report
         })
 
         {:noreply, assign(socket, :online, device.online)}
@@ -129,6 +131,16 @@ defmodule CastmillWeb.DeviceUpdatesChannel do
 
   def handle_info(%{os_update: os_update}, socket) do
     push(socket, "device:status", %{device_id: socket.assigns.device_id, os_update: os_update})
+    {:noreply, socket}
+  end
+
+  # Castmill OS: the outputs and video walls the device's PC reported.
+  def handle_info(%{displays_report: report}, socket) do
+    push(socket, "device:status", %{
+      device_id: socket.assigns.device_id,
+      displays_report: report
+    })
+
     {:noreply, socket}
   end
 

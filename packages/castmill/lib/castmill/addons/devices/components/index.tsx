@@ -497,6 +497,7 @@ const DevicesPage: Component<AddonComponentProps> = (props) => {
           | 'info'
           | 'os_status'
           | 'os_update'
+          | 'displays_report'
         >
       >
     ) => {
