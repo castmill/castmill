@@ -68,6 +68,16 @@ public class CastmillPlugin extends Plugin {
         return RootTools.isPrivileged();
     }
 
+    /** Retries adb discovery when due. Overridden in tests. */
+    boolean recheckPrivileges() {
+        return RootTools.isPrivileged();
+    }
+
+    /** See RootTools.adbRetryInMs. Overridden in tests. */
+    long privilegeRetryInMs() {
+        return RootTools.adbRetryInMs();
+    }
+
     /** Overridden in tests. */
     long privilegeTimeoutMs() {
         return PRIVILEGE_TIMEOUT_MS;
@@ -79,7 +89,9 @@ public class CastmillPlugin extends Plugin {
      */
     boolean isPrivileged() {
         try {
-            return privileged().get(privilegeTimeoutMs(), TimeUnit.MILLISECONDS);
+            if (privileged().get(privilegeTimeoutMs(), TimeUnit.MILLISECONDS)) return true;
+            // adb may have come up since the check.
+            return privilegeRetryInMs() == 0 && recheckPrivileges();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;
@@ -103,9 +115,21 @@ public class CastmillPlugin extends Plugin {
             JSObject result = new JSObject();
             boolean privileged = isPrivileged();
             result.put("privileged", privileged);
-            // Still waiting for the check, e.g. for the user to grant root:
-            // asking again later may return privileged.
-            result.put("pending", !privileged && !privileged().isDone());
+            // Still waiting for the check, e.g. for the user to grant root,
+            // or for adb to come up: asking again later may return privileged.
+            boolean pending = false;
+            if (!privileged) {
+                if (!privileged().isDone()) {
+                    pending = true;
+                } else {
+                    long retryInMs = privilegeRetryInMs();
+                    if (retryInMs >= 0) {
+                        pending = true;
+                        result.put("retryAfterMs", retryInMs);
+                    }
+                }
+            }
+            result.put("pending", pending);
             call.resolve(result);
         });
     }
@@ -115,7 +139,7 @@ public class CastmillPlugin extends Plugin {
         return privileged;
     }
 
-    /** Runs privilege waits. Overridden in tests. */
+    /** Runs privilege waits and other blocking calls. Overridden in tests. */
     Executor privilegeExecutor() {
         return PRIVILEGE_WAITS;
     }
@@ -239,7 +263,8 @@ public class CastmillPlugin extends Plugin {
     /** Memory, storage, CPU, temperature, network and uptime readings. */
     @PluginMethod()
     public void getTelemetry(PluginCall call) {
-        call.resolve(new SystemInfo(getContext()).telemetry());
+        // Samples the CPU for a while; keep it off the shared plugin thread.
+        privilegeExecutor().execute(() -> call.resolve(new SystemInfo(getContext()).telemetry()));
     }
 
     /** CPU, memory, display and hardware video formats for the device info. */

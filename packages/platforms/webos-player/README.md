@@ -614,8 +614,8 @@ Responses over 5 MiB, protected media, and widget data that was never fetched
 online stay session-only. Unreadable files are dropped on startup; a refresh
 replaces the previous file. Clearing the cache removes them all.
 
-`FileStorage` routes unsigned public `/medias/` media on the configured API
-origin, and unsigned external HTTP(S) media, through SCAP `copyFile` without
+`FileStorage` routes unsigned public `/medias/` media and `/widget_assets/`
+files on the configured API origin, and unsigned external HTTP(S) media, through SCAP `copyFile` without
 authorization headers. Same-origin non-public media, query-bearing or
 credential-bearing URLs, code, and data use authenticated XHR into blob URLs
 with a 30 s deadline. Blob URLs are released on deletion or close.

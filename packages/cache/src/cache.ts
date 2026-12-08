@@ -140,6 +140,9 @@ export class Cache extends Dexie {
         continue;
       }
 
+      // A file the integration cannot inspect yet may still exist.
+      if (this.integration.canVerifyFile?.(item.cachedUrl) === false) continue;
+
       // The integration may have lost only its index (for example a corrupt
       // FILE_MAP) while the native file still exists. Delete by cached URL
       // before dropping the last metadata reference.

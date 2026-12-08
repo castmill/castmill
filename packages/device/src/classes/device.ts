@@ -3,6 +3,7 @@ import {
   DEFAULT_SERVERS,
   getDefaultServer,
   normalizeServerUrl,
+  remoteOrigin,
   type DeviceServer,
 } from './servers';
 import { Channel as PhoenixChannel, Socket } from 'phoenix';
@@ -61,7 +62,10 @@ import { TimerManager } from './timer-manager';
 import { OrientationManager } from './orientation';
 import { ControlConnection, reconnectDelay } from './control-connection';
 import { showDeviceToast } from './device-toast';
-import { getWidgetTemplateMedias } from './template-medias';
+import {
+  getWidgetTemplateMedias,
+  resolveWidgetFontUrls,
+} from './template-medias';
 import {
   AutomationDebugOverlay,
   AutomationEngine,
@@ -84,6 +88,9 @@ const OS_UPDATE_RETRIES = 10;
 const DEFAULT_MAX_LOGS = 100;
 const DEFAULT_FETCH_TIMEOUT_MS = 5000;
 const PROGRAMMING_LOOP_INTERVAL_MS = 5000;
+// How long queueing a playlist waits for the fixed media of its widget
+// templates (e.g. carousel photos on other hosts); the rest keeps caching.
+const TEMPLATE_MEDIA_WAIT_MS = 10000;
 // How often the idle effect checks for content, and how many checks in a row
 // must find none before it shows. The delay bridges the short gaps while one
 // playlist ends and the next one is queued.
@@ -691,8 +698,7 @@ export class Device extends EventEmitter {
               // Changed content (e.g. a playlist_updated missed while offline)
               // is queued below and plays after the current pass.
             } else if (jsonPlaylist) {
-              const medias = this.getPlaylistMedias(jsonPlaylist);
-              await this.cacheMedias(medias);
+              await this.cachePlaylistMedias(jsonPlaylist);
 
               // Check again after caching
               if (this.channelGeneration !== currentGeneration) {
@@ -998,7 +1004,7 @@ export class Device extends EventEmitter {
         1000
       );
     if (jsonPlaylist) {
-      await this.cacheMedias(this.getPlaylistMedias(jsonPlaylist));
+      await this.cachePlaylistMedias(jsonPlaylist);
     }
     return jsonPlaylist;
   }
@@ -1212,21 +1218,46 @@ export class Device extends EventEmitter {
       .filter((uri) => typeof uri !== 'undefined') as string[];
   }
 
-  private getPlaylistMedias(playlist: JsonPlaylist) {
-    const medias = playlist.items.reduce(
-      (acc: string[], item: JsonPlaylistItem) => {
-        const widget = item.widget;
-        const config = item.config;
-        const optionMedias = widget.options_schema
-          ? this.getWidgetMedias(widget.options_schema, config.options)
-          : [];
-        const medias = [...optionMedias, ...getWidgetTemplateMedias(widget)];
-        return [...acc, ...medias.filter((url) => acc.indexOf(url) === -1)];
-      },
-      []
-    );
+  /**
+   * Caches the media of a playlist before it is queued: the media of the item
+   * options, and for a bounded time the fixed media of the widget templates.
+   */
+  private async cachePlaylistMedias(playlist: JsonPlaylist) {
+    const options: string[] = [];
+    const templates: string[] = [];
+    const add = (list: string[], url: string) => {
+      if (options.indexOf(url) === -1 && templates.indexOf(url) === -1) {
+        list.push(url);
+      }
+    };
+    playlist.items.forEach((item: JsonPlaylistItem) => {
+      const widget = item.widget;
+      if (widget.options_schema) {
+        this.getWidgetMedias(
+          widget.options_schema,
+          item.config.options
+        ).forEach((url) => add(options, url));
+      }
+      resolveWidgetFontUrls(widget, this.baseUrl);
+      getWidgetTemplateMedias(widget).forEach((url) => add(templates, url));
+    });
 
-    return medias;
+    // Template media are also cached when shown, so a slow host must not
+    // keep the playlist from starting.
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const templateMedias = Promise.race([
+      this.cacheMedias(templates).catch((error) => {
+        this.logger.error(`Unable to cache widget media: ${error}`);
+      }),
+      new Promise<void>((resolve) => {
+        timeout = setTimeout(resolve, TEMPLATE_MEDIA_WAIT_MS);
+      }),
+    ]);
+    try {
+      await Promise.all([this.cacheMedias(options), templateMedias]);
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   private cacheMedias(medias: string[]) {
@@ -2214,7 +2245,10 @@ export class Device extends EventEmitter {
       (current === getDefaultServer(servers).url &&
         current === getDefaultServer(DEFAULT_SERVERS).url)
     ) {
-      return import.meta.env.VITE_DASHBOARD_URL || window.location.origin;
+      return (
+        import.meta.env.VITE_DASHBOARD_URL ||
+        remoteOrigin(window.location.origin)
+      );
     }
     return undefined;
   }

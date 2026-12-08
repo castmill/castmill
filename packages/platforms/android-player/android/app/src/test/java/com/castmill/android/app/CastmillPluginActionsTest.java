@@ -52,6 +52,7 @@ public class CastmillPluginActionsTest {
         doNothing().when(plugin).relaunch();
         doReturn((java.util.concurrent.Executor) Runnable::run).when(plugin).updateExecutor();
         doReturn((java.util.concurrent.Executor) Runnable::run).when(plugin).privilegeExecutor();
+        doReturn(-1L).when(plugin).privilegeRetryInMs();
     }
 
     private JSObject resolved() {
@@ -87,6 +88,30 @@ public class CastmillPluginActionsTest {
         granted.countDown();
         PluginCall later = mock(PluginCall.class);
         doReturn(1000L).when(plugin).privilegeTimeoutMs();
+        plugin.getPrivileges(later);
+
+        ArgumentCaptor<JSObject> result = ArgumentCaptor.forClass(JSObject.class);
+        verify(later).resolve(result.capture());
+        assertTrue(result.getValue().getBool("privileged"));
+        assertFalse(result.getValue().getBool("pending"));
+    }
+
+    @Test
+    public void getPrivileges_keepsRetryingAdbAfterAFailedCheck() throws Exception {
+        doReturn(false).when(plugin).checkPrivileges();
+        doReturn(30_000L).when(plugin).privilegeRetryInMs();
+
+        plugin.getPrivileges(call);
+
+        JSObject first = resolved();
+        assertFalse(first.getBool("privileged"));
+        assertTrue(first.getBool("pending"));
+        assertEquals(30_000L, first.getLong("retryAfterMs"));
+        verify(plugin, never()).recheckPrivileges();
+
+        doReturn(0L).when(plugin).privilegeRetryInMs();
+        doReturn(true).when(plugin).recheckPrivileges();
+        PluginCall later = mock(PluginCall.class);
         plugin.getPrivileges(later);
 
         ArgumentCaptor<JSObject> result = ArgumentCaptor.forClass(JSObject.class);
@@ -297,7 +322,15 @@ public class CastmillPluginActionsTest {
     @Test
     @Config(manifest = Config.NONE, sdk = 22)
     public void getTelemetry_reportsSystemReadings() {
+        java.util.List<Runnable> queued = new java.util.ArrayList<>();
+        doReturn((java.util.concurrent.Executor) queued::add).when(plugin).privilegeExecutor();
+
         plugin.getTelemetry(call);
+
+        // Sampling runs off the shared plugin thread.
+        verify(call, never()).resolve(any());
+        assertEquals(1, queued.size());
+        queued.get(0).run();
 
         JSObject telemetry = resolved();
         assertTrue(telemetry.has("uptimeSeconds"));

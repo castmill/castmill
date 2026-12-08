@@ -1,6 +1,10 @@
 import { WebPlugin } from '@capacitor/core';
 import type { HardwareCapabilities, TelemetryData } from '@castmill/device';
-import type { CastmillPlugin, HardwareInfo } from './definitions';
+import type {
+  CastmillPlugin,
+  HardwareInfo,
+  PrivilegeStatus,
+} from './definitions';
 
 /**
  * Web implementation of the Castmill plugin, for development in a browser.
@@ -11,7 +15,7 @@ export class CastmillWeb extends WebPlugin implements CastmillPlugin {
     super();
   }
 
-  getPrivileges(): Promise<{ privileged: boolean; pending?: boolean }> {
+  getPrivileges(): Promise<PrivilegeStatus> {
     return Promise.resolve({ privileged: false });
   }
 

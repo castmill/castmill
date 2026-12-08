@@ -7,6 +7,7 @@ import com.castmill.android.app.root.SuRoot;
 import com.castmill.android.app.root.AdbRoot;
 import com.castmill.android.app.root.RootUtils;
 import android.os.Environment;
+import android.os.SystemClock;
 
 public class RootTools {
 
@@ -28,10 +29,17 @@ public class RootTools {
 
     private static volatile Backend backend;
 
+    // Retries of adb discovery while unprivileged: adb may come up later.
+    static final long ADB_RETRY_MIN_MS = 30_000;
+    static final long ADB_RETRY_MAX_MS = 10 * 60_000;
+    private static long adbRetryDelayMs;
+    private static long nextAdbRetryAt;
+
     /**
      * Whether the app can run shell commands with privileges, through su (root)
      * or a local adb connection (shell or root user). Reboot, shutdown and app
-     * updates need it. Computed once: su may ask the user for permission.
+     * updates need it. su is only checked once (it may ask the user for
+     * permission); when nothing was found, adb is retried with backoff.
      */
     public static boolean isPrivileged() {
         return backend() != Backend.NONE;
@@ -45,13 +53,37 @@ public class RootTools {
             else if (AdbRoot.canExecAfter(REMOVE_STAGED_APK)) cached = Backend.ADB;
             else cached = Backend.NONE;
             backend = cached;
+            if (cached == Backend.NONE) scheduleAdbRetry(ADB_RETRY_MIN_MS);
+        } else if (cached == Backend.NONE && adbRetryInMs() == 0) {
+            if (AdbRoot.canExecAfter(REMOVE_STAGED_APK)) {
+                cached = Backend.ADB;
+                backend = cached;
+            } else {
+                scheduleAdbRetry(Math.min(adbRetryDelayMs * 2, ADB_RETRY_MAX_MS));
+            }
         }
         return cached;
     }
 
+    private static void scheduleAdbRetry(long delayMs) {
+        adbRetryDelayMs = delayMs;
+        nextAdbRetryAt = SystemClock.elapsedRealtime() + delayMs;
+    }
+
+    /**
+     * Milliseconds until adb discovery is retried (0 when due), or -1 when
+     * the app has privileges or was not checked yet.
+     */
+    static synchronized long adbRetryInMs() {
+        if (backend != Backend.NONE) return -1;
+        return Math.max(0, nextAdbRetryAt - SystemClock.elapsedRealtime());
+    }
+
     /** Forgets the cached privilege check. For tests. */
-    static void resetPrivileged() {
+    static synchronized void resetPrivileged() {
         backend = null;
+        adbRetryDelayMs = 0;
+        nextAdbRetryAt = 0;
     }
 
     // request root access if required

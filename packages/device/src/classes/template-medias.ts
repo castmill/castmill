@@ -8,6 +8,23 @@ const isRemoteUrl = (value: unknown): value is string =>
   typeof value === 'string' && /^https?:\/\//i.test(value.trim());
 
 /**
+ * Makes the server-relative font URLs of uploaded widgets (e.g.
+ * `/widget_assets/acme/fonts/demi.woff2`) absolute, so the player loads and
+ * caches them from the Castmill server instead of the player's own origin.
+ */
+export function resolveWidgetFontUrls(
+  widget: JsonWidget,
+  baseUrl: string
+): void {
+  (widget.fonts || []).forEach((font) => {
+    const url = font?.url;
+    if (typeof url === 'string' && /^\/(?!\/)/.test(url.trim())) {
+      font.url = `${baseUrl.replace(/\/+$/, '')}${url.trim()}`;
+    }
+  });
+}
+
+/**
  * Returns the fixed media URLs of a widget: its fonts and the literal URLs of
  * the image, video and image carousel components in its template (e.g. a logo
  * bundled as a widget asset). Bound URLs depend on data and are cached when rendered.

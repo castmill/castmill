@@ -615,6 +615,11 @@ export class Playlist extends EventEmitter {
           }
         } else {
           stopTimer();
+          if (waiting) {
+            // The item recovered: it can be skipped again if it fails later.
+            waiting = false;
+            skips.count = 0;
+          }
         }
         updateClock();
       };

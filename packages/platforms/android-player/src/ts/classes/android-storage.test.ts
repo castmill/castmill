@@ -439,6 +439,38 @@ describe('AndroidStorage', () => {
       expect(Preferences.set).not.toHaveBeenCalled();
     });
 
+    it('keeps entries of the public cache while it cannot be read', async () => {
+      const privateFile =
+        'https://localhost/_capacitor_file_/data/files/c/a.png';
+      const publicFile =
+        'https://localhost/_capacitor_file_/storage/emulated/0/Documents/c/a.png';
+      expect(storage.canVerifyFile(publicFile)).toBe(true);
+
+      vi.mocked(Preferences.get).mockResolvedValueOnce({ value: null });
+      vi.mocked(Filesystem.checkPermissions).mockResolvedValueOnce({
+        publicStorage: 'denied',
+      });
+      vi.mocked(Filesystem.getUri).mockResolvedValueOnce({
+        uri: 'file:///data/files/c',
+      });
+      vi.mocked(Capacitor.convertFileSrc).mockReturnValueOnce(
+        'https://localhost/_capacitor_file_/data/files/c'
+      );
+      await storage.init();
+
+      expect(storage.canVerifyFile(publicFile)).toBe(false);
+      expect(storage.canVerifyFile(privateFile)).toBe(true);
+      expect(storage.canVerifyFile('https://server.test/a.png')).toBe(true);
+
+      // Readable again, e.g. once the permission is granted.
+      vi.mocked(Preferences.get).mockResolvedValueOnce({ value: null });
+      vi.mocked(Filesystem.readdir).mockRejectedValueOnce(
+        new Error('Directory does not exist')
+      );
+      await storage.init();
+      expect(storage.canVerifyFile(publicFile)).toBe(true);
+    });
+
     it('does not migrate the public cache again', async () => {
       await storage.init();
 

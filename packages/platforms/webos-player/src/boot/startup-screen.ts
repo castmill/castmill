@@ -21,9 +21,11 @@ function describeError(error: unknown): string {
       errorCode?: unknown;
     };
     const text = [errorText, errorCode].find(
-      (value) => typeof value === 'string' && value !== ''
+      (value) =>
+        (typeof value === 'string' && value !== '') ||
+        (typeof value === 'number' && Number.isFinite(value))
     );
-    if (text) return text as string;
+    if (text !== undefined) return String(text);
   }
   return String(error);
 }

@@ -388,7 +388,7 @@ signage hardware and must be preserved by compatibility changes:
 | --- | --- |
 | IndexedDB/Dexie can fail to open or report unsupported schema/key-path behavior. | Do not open IndexedDB on WebOS. Use `MemoryCache`; persist only eligible public media through the native wrapper. |
 | The player needs live channel data, code, and protected resources at startup. | Legacy adapter: start online; a service-worker app shell and native media files are not enough to start offline. Native player: data/code saved with SCAP `writeFile` allow an offline cold start. |
-| Native wrapper downloads cannot attach authorization headers and log their input URLs. | Send only unsigned public `/medias/` or unsigned external media to `fetchFile`; load protected, query-bearing, and code/data resources through authenticated XHR into session-only blob URLs. |
+| Native wrapper downloads cannot attach authorization headers and log their input URLs. | Send only unsigned public `/medias/` and `/widget_assets/` or unsigned external media to `fetchFile`; load protected, query-bearing, and code/data resources through authenticated XHR into session-only blob URLs. |
 | Video decoders can omit readiness events or stall after source/seek changes. | Use `WebosVideoPlayback` and bounded metadata/seek recovery; report a final error without taking down the containing layout. |
 | Local-wrapper `postMessage` events can use `null`, `file:`, or `file://` origins and lose parent `WindowProxy` identity. | Accept the exact `console` payload through the narrowly scoped WebOS file-origin exception only; keep network-parent validation strict. |
 | Solid may not apply DOM created or changed after player mount. | Mount essential startup/debug DOM during initial render and set its visibility directly when the wrapper invokes it. |
@@ -410,7 +410,7 @@ is unavailable on an older browser or an HTTP origin.
 bridge is initialized only on its corresponding platform, so a WebOS message
 cannot also be handled by the Android bridge.
 
-WebOS stores public `/medias/` files and unsigned external media through the wrapper's
+WebOS stores public `/medias/` and `/widget_assets/` files and unsigned external media through the wrapper's
 native `fetchFile` API, avoiding browser storage for videos. The
 source-to-local URL map is persisted without credentials; native files are
 removed through `storage_removeFile` using their local path because the

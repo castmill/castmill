@@ -9,12 +9,20 @@ export type HardwareInfo = Pick<
   'cpu' | 'memory' | 'display' | 'videoDecoding'
 >;
 
+export interface PrivilegeStatus {
+  privileged: boolean;
+  /** Asking again later may return privileged. */
+  pending?: boolean;
+  /** When the native check is retried next (pending only). */
+  retryAfterMs?: number;
+}
+
 export interface CastmillPlugin {
   /**
    * Whether the app can run privileged commands (root or a local adb shell),
    * which reboot, shutdown and updates need.
    */
-  getPrivileges(): Promise<{ privileged: boolean; pending?: boolean }>;
+  getPrivileges(): Promise<PrivilegeStatus>;
 
   /**
    * Restart the Castmill application. Works without privileges.

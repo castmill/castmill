@@ -163,6 +163,7 @@ describe('bootstrap', () => {
       'Storage unavailable',
     ],
     [{ errorCode: 'NOT_READY' }, 'NOT_READY'],
+    [{ errorCode: 404 }, '404'],
     [{}, '[object Object]'],
   ])('shows SCAP failure objects readably %#', (failure, message) => {
     showBootError(failure);

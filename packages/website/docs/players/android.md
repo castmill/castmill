@@ -51,7 +51,7 @@ Selecting a server saves it and reloads the player. The selection survives resta
 
 To ship a build with another default server, set `VITE_DEFAULT_BASE_URL` when you build `@castmill/device` (next to `VITE_DASHBOARD_URL` below), then rebuild the player. If it is `https://castmill.net` or `https://castmill.dev`, that entry becomes the default. Any other address is added as a **Default** entry at the top of the list and is used until you select another server.
 
-The registration QR code opens the dashboard set by `VITE_DASHBOARD_URL` when you build `@castmill/device`. That dashboard belongs to the default server, so when you select another server the player shows only the pincode, which you enter in that server's dashboard:
+The registration QR code opens the dashboard set by `VITE_DASHBOARD_URL` when you build `@castmill/device`. That dashboard belongs to the default server, so when you select another server, or when the build sets no `VITE_DASHBOARD_URL`, the player shows only the pincode, which you enter in that server's dashboard:
 
 ```dotenv
 # packages/device/.env.local

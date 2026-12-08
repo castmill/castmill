@@ -275,6 +275,28 @@ describe('Playlist skipping of blocked items', () => {
     );
   });
 
+  it('skips a recovered item again when it is blocked later', () => {
+    const a = fakeLayer('a', 3000);
+    const b = fakeLayer('b', 3000);
+    a.blocked.next(BLOCK);
+    b.blocked.next(BLOCK);
+    start([a, b]);
+
+    run(2 * BLOCKED_ITEM_SKIP_MS);
+    expect(blank.calledOnceWithExactly(b)).to.equal(true);
+
+    b.blocked.next(undefined);
+    run(1000);
+    expect(names()).to.deep.equal(['b']);
+
+    // b fails again while a has recovered: b is skipped instead of holding.
+    a.blocked.next(undefined);
+    b.blocked.next(BLOCK);
+    run(BLOCKED_ITEM_SKIP_MS + TICK_MS);
+    expect(b.reportError.calledTwice).to.equal(true);
+    expect(names()).to.deep.equal(['b', 'a']);
+  });
+
   it('waits for a single blocked item without skipping it', () => {
     const a = fakeLayer('a', 3000);
     a.blocked.next(BLOCK);

@@ -51,6 +51,9 @@ describe('normalizeServerUrl', () => {
     ['http://192.168.68.57:4000//', 'http://192.168.68.57:4000'],
     ['https://example.com/castmill', 'https://example.com/castmill'],
     ['http://[::1]:4000', 'http://[::1]:4000'],
+    ['https://[2001:db8::8a2e:370:7334]', 'https://[2001:db8::8a2e:370:7334]'],
+    ['https://[1:2:3:4:5:6:7:8]', 'https://[1:2:3:4:5:6:7:8]'],
+    ['https://[::ffff:192.0.2.1]', 'https://[::ffff:192.0.2.1]'],
   ])('normalizes %s', (input, expected) => {
     expect(normalizeServerUrl(input)).toBe(expected);
   });
@@ -65,6 +68,11 @@ describe('normalizeServerUrl', () => {
     'https://castmill.net?x=1',
     'https://cast mill.net',
     'https://-castmill.net',
+    'https://[::::]',
+    'https://[1:2:3:4:5:6:7:8:9]',
+    'https://[1::2::3]',
+    'https://[12345::1]',
+    'https://[::ffff:300.1.1.1]',
   ])('rejects %j', (input) => {
     expect(normalizeServerUrl(input)).toBeUndefined();
   });

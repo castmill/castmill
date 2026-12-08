@@ -491,6 +491,38 @@ describe('Cache', () => {
     }
   });
 
+  it('should keep items whose files the integration cannot inspect yet', async () => {
+    const url = 'https://example.com/movie.mp4';
+    const cachedUrl = 'https://localhost/_capacitor_file_/Documents/a.mp4';
+    const storage = {
+      init: vi.fn(),
+      listFiles: vi.fn().mockResolvedValue([]),
+      retrieveFile: vi.fn().mockResolvedValue(undefined),
+      canVerifyFile: vi.fn().mockReturnValue(false),
+      deleteFile: vi.fn().mockResolvedValue(undefined),
+    } as unknown as StorageIntegration;
+    const cache = new Cache(storage, 'test-unverifiable-files', 10);
+    try {
+      await cache.items.put({
+        url,
+        cachedUrl,
+        size: 12,
+        timestamp: Date.now(),
+        accessed: 0,
+        type: ItemType.Media,
+        mimeType: 'video/mp4',
+      });
+
+      await cache.init();
+
+      expect(storage.canVerifyFile).toHaveBeenCalledWith(cachedUrl);
+      expect(storage.deleteFile).not.toHaveBeenCalled();
+      expect((await cache.items.get(url))?.cachedUrl).toBe(cachedUrl);
+    } finally {
+      cache.close();
+    }
+  });
+
   it('should start when an unreferenced native file cannot be deleted', async () => {
     const orphan = { url: 'content://cache/already-gone', size: 12 };
     const storage = {

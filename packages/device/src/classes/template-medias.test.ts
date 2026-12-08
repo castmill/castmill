@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { getWidgetTemplateMedias } from './template-medias';
+import {
+  getWidgetTemplateMedias,
+  resolveWidgetFontUrls,
+} from './template-medias';
 
 describe('getWidgetTemplateMedias', () => {
   it('returns fonts and literal image/video URLs of nested template components', () => {
@@ -73,5 +76,30 @@ describe('getWidgetTemplateMedias', () => {
     });
 
     expect(medias).toEqual(['https://cdn/a.jpg', 'https://cdn/b.jpg']);
+  });
+});
+
+describe('resolveWidgetFontUrls', () => {
+  it('resolves server-relative font URLs against the server', () => {
+    const widget = {
+      name: 'w',
+      template: {},
+      fonts: [
+        { name: 'A', url: '/widget_assets/acme/a.woff2' },
+        { name: 'B', url: 'https://cdn.test/b.woff2' },
+        { name: 'C', url: '//cdn.test/c.woff2' },
+        { name: 'D', url: 'data:font/otf;base64,AAAA' },
+      ],
+    } as any;
+    resolveWidgetFontUrls(widget, 'https://server.test/');
+    expect(widget.fonts.map((font: { url: string }) => font.url)).toEqual([
+      'https://server.test/widget_assets/acme/a.woff2',
+      'https://cdn.test/b.woff2',
+      '//cdn.test/c.woff2',
+      'data:font/otf;base64,AAAA',
+    ]);
+    expect(getWidgetTemplateMedias(widget)).toContain(
+      'https://server.test/widget_assets/acme/a.woff2'
+    );
   });
 });

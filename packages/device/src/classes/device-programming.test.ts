@@ -54,4 +54,48 @@ describe('Device programming queue', () => {
     internals.clearPlayback();
     expect(internals.isOnlyQueuedContent(playlist)).toBe(false);
   });
+
+  it('waits a bounded time for widget template media before queueing', async () => {
+    vi.useFakeTimers();
+    try {
+      const device = new Device({} as Machine, {} as StorageIntegration);
+      const internals = device as unknown as {
+        resourceManager?: unknown;
+        baseUrl: string;
+        cachePlaylistMedias(json: unknown): Promise<void>;
+      };
+      internals.baseUrl = 'https://server.test';
+      const cacheMedia = vi.fn((url: string) =>
+        // An unresponsive photo host never answers.
+        url.includes('photos.test') ? new Promise(() => {}) : Promise.resolve()
+      );
+      internals.resourceManager = { cacheMedia };
+      const widget = {
+        name: 'carousel',
+        fonts: [{ name: 'Demi', url: '/widget_assets/acme/demi.woff2' }],
+        template: {
+          type: 'image-carousel',
+          opts: { images: ['https://photos.test/a.jpg'] },
+        },
+      };
+      const playlist = { id: 1, items: [{ widget, config: {} }] };
+
+      let done = false;
+      void internals.cachePlaylistMedias(playlist).then(() => (done = true));
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(done).toBe(true);
+
+      // Relative widget fonts are loaded and cached from the server.
+      expect(widget.fonts[0].url).toBe(
+        'https://server.test/widget_assets/acme/demi.woff2'
+      );
+      expect(cacheMedia).toHaveBeenCalledWith(
+        'https://server.test/widget_assets/acme/demi.woff2'
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -250,6 +250,32 @@ public class RootToolsTest {
     }
 
     @Test
+    public void testIsPrivileged_retriesAdbWithBackoff() {
+        try (MockedStatic<SuRoot> mockedSu = mockStatic(SuRoot.class);
+             MockedStatic<AdbRoot> mockedAdb = mockStatic(AdbRoot.class)) {
+            assertFalse(RootTools.isPrivileged());
+            assertEquals(RootTools.ADB_RETRY_MIN_MS, RootTools.adbRetryInMs());
+            assertFalse(RootTools.isPrivileged());
+            mockedAdb.verify(() -> AdbRoot.canExecAfter(RootTools.REMOVE_STAGED_APK), times(1));
+
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(
+                java.time.Duration.ofMillis(RootTools.ADB_RETRY_MIN_MS));
+            assertEquals(0, RootTools.adbRetryInMs());
+            assertFalse(RootTools.isPrivileged());
+            assertEquals(2 * RootTools.ADB_RETRY_MIN_MS, RootTools.adbRetryInMs());
+
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(
+                java.time.Duration.ofMillis(2 * RootTools.ADB_RETRY_MIN_MS));
+            mockedAdb.when(() -> AdbRoot.canExecAfter(RootTools.REMOVE_STAGED_APK)).thenReturn(true);
+            assertTrue(RootTools.isPrivileged());
+            assertEquals(-1, RootTools.adbRetryInMs());
+            mockedAdb.verify(() -> AdbRoot.canExecAfter(RootTools.REMOVE_STAGED_APK), times(3));
+            // su (which may prompt) is not asked again.
+            mockedSu.verify(() -> SuRoot.hasRootAfter(RootTools.REMOVE_STAGED_APK), times(1));
+        }
+    }
+
+    @Test
     public void testIsPrivileged_falseWithoutRootOrAdb() {
         try (MockedStatic<SuRoot> mockedSu = mockStatic(SuRoot.class);
              MockedStatic<AdbRoot> mockedAdb = mockStatic(AdbRoot.class)) {

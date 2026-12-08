@@ -366,6 +366,32 @@ describe('AndroidMachine', () => {
     });
   });
 
+  it('waits for the native adb retry before asking again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      vi.mocked(Castmill.getPrivileges)
+        .mockResolvedValueOnce({
+          privileged: false,
+          pending: true,
+          retryAfterMs: 30000,
+        })
+        .mockResolvedValueOnce({ privileged: true, pending: false });
+      const listener = vi.fn();
+
+      const created = await AndroidMachine.create();
+      created.onCapabilitiesChange(listener);
+      await vi.advanceTimersByTimeAsync(29000);
+      expect(Castmill.getPrivileges).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(Castmill.getPrivileges).toHaveBeenCalledTimes(2);
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(created.reboot).toBeTypeOf('function');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   describe('getTelemetry', () => {
     it('combines native telemetry with the battery', async () => {
       vi.mocked(Castmill.getTelemetry).mockResolvedValue({

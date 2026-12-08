@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@solidjs/testing-library';
 import * as QRCode from 'qrcode';
-import { Device } from '../src/classes';
+import { Device, remoteOrigin } from '../src/classes';
 import { RegisterComponent } from '../src/components/register.component';
 
 vi.mock('qrcode', () => ({
@@ -135,11 +135,28 @@ describe('Device.getRegistrationDashboardUrl', () => {
     ).toBe('https://app.hosted.example.com');
   });
 
-  it('uses the player origin for a fixed server', async () => {
+  it('uses no player origin on the device itself for a fixed server', () => {
     vi.stubEnv('VITE_DASHBOARD_URL', '');
     const device = create('');
     (device as any).fixedServer = true;
     (device as any).baseUrl = 'https://signage.example.com';
-    expect(device.getRegistrationDashboardUrl()).toBe(window.location.origin);
+    // The test page is served from localhost, like the Android player.
+    expect(window.location.hostname).toBe('localhost');
+    expect(device.getRegistrationDashboardUrl()).toBeUndefined();
+  });
+});
+
+describe('remoteOrigin', () => {
+  it.each([
+    ['https://signage.example.com', 'https://signage.example.com'],
+    ['http://192.168.1.10:4000', 'http://192.168.1.10:4000'],
+    ['https://localhost', undefined],
+    ['http://localhost:3000', undefined],
+    ['http://127.0.0.1:4000', undefined],
+    ['http://[::1]:4000', undefined],
+    ['null', undefined],
+    ['file://', undefined],
+  ])('%s -> %s', (origin, expected) => {
+    expect(remoteOrigin(origin)).toBe(expected);
   });
 });

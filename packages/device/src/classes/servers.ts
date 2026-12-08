@@ -90,5 +90,50 @@ export function normalizeServerUrl(value: string): string | undefined {
   if (!hostMatch || (hostMatch[6] && Number(hostMatch[6]) > 65535)) {
     return undefined;
   }
+  if (hostMatch[1][0] === '[' && !isIpv6(hostMatch[1].slice(1, -1))) {
+    return undefined;
+  }
   return `${scheme.toLowerCase()}://${host.toLowerCase()}${path}`;
+}
+
+/**
+ * The page origin when a phone could open it as a dashboard: an http(s)
+ * origin that is not the device itself. Players served from `localhost`
+ * (Android), `file:` (webOS) or app schemes have no dashboard there.
+ */
+export function remoteOrigin(origin: string): string | undefined {
+  const match = /^https?:\/\/([^/:]+|\[[^\]]+\])(:\d+)?$/i.exec(origin);
+  if (!match) return undefined;
+  const host = match[1].toLowerCase();
+  return host === 'localhost' ||
+    host === '[::1]' ||
+    host.indexOf('127.') === 0 ||
+    host === '0.0.0.0'
+    ? undefined
+    : origin;
+}
+
+/** Whether `value` is an IPv6 address, optionally ending in an IPv4 one. */
+function isIpv6(value: string): boolean {
+  const halves = value.split('::');
+  if (halves.length > 2) return false;
+  const groups = (half: string) => (half ? half.split(':') : []);
+  const head = groups(halves[0]);
+  const tail = halves.length === 2 ? groups(halves[1]) : [];
+  const all = head.concat(tail);
+  let count = all.length;
+  const last = all[all.length - 1];
+  if (last !== undefined && last.indexOf('.') !== -1) {
+    const octets = last.split('.');
+    if (
+      octets.length !== 4 ||
+      octets.some((octet) => !/^\d{1,3}$/.test(octet) || Number(octet) > 255)
+    ) {
+      return false;
+    }
+    all.pop();
+    count++;
+  }
+  if (all.some((group) => !/^[0-9a-f]{1,4}$/i.test(group))) return false;
+  return halves.length === 2 ? count < 8 : count === 8;
 }

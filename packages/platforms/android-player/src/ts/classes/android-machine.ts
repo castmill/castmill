@@ -52,13 +52,18 @@ export class AndroidMachine implements Machine {
   ): Promise<AndroidMachine> {
     let privileged = false;
     let pending = false;
+    let retryAfterMs: number | undefined;
     try {
-      ({ privileged, pending = false } = await Castmill.getPrivileges());
+      ({
+        privileged,
+        pending = false,
+        retryAfterMs,
+      } = await Castmill.getPrivileges());
     } catch (error) {
       console.error(`Unable to check device privileges: ${error}`);
     }
     const machine = new AndroidMachine({ privileged, updateUrl });
-    if (pending) void machine.awaitPrivileges();
+    if (pending) void machine.awaitPrivileges(retryAfterMs);
     return machine;
   }
 
@@ -91,11 +96,18 @@ export class AndroidMachine implements Machine {
    * Keeps waiting for a privilege check that outlived the startup deadline,
    * e.g. while someone grants root on the screen, and then offers the
    * privileged actions. Each native call waits for the check up to its
-   * deadline.
+   * deadline. A failed check is retried natively later (e.g. when adb comes
+   * up), so then the next call waits until that retry is due.
    */
-  private async awaitPrivileges(retryDelayMs = 1000): Promise<void> {
+  private async awaitPrivileges(
+    waitMs = 0,
+    retryDelayMs = 1000
+  ): Promise<void> {
     for (;;) {
-      let result: { privileged: boolean; pending?: boolean };
+      if (waitMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+      }
+      let result: Awaited<ReturnType<typeof Castmill.getPrivileges>>;
       try {
         result = await Castmill.getPrivileges();
       } catch (error) {
@@ -108,7 +120,7 @@ export class AndroidMachine implements Machine {
         return;
       }
       if (!result.pending) return;
-      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+      waitMs = Math.max(retryDelayMs, result.retryAfterMs ?? 0);
     }
   }
 

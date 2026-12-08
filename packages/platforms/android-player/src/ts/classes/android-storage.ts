@@ -33,8 +33,11 @@ function join(...parts: string[]): string {
 export class AndroidStorage implements StorageIntegration {
   storagePath: string;
   // Files of the old public cache that could not be moved yet.
-  // Files of the old public cache that could not be moved yet.
   private pendingLegacyFiles: { name: string; size: number }[] = [];
+  // The old public cache was not migrated and cannot be read now (e.g. no
+  // storage permission), so its files may still exist.
+  private legacyUnreadable = false;
+  private privateBaseUrl = '';
 
   constructor(storagePath: string) {
     this.storagePath = storagePath;
@@ -56,6 +59,18 @@ export class AndroidStorage implements StorageIntegration {
     await this.migrateLegacyCache();
   }
 
+  /** Files of the old public cache cannot be checked while it is unreadable. */
+  canVerifyFile(cachedUrl: string): boolean {
+    return !(
+      this.legacyUnreadable &&
+      cachedUrl.indexOf(LOCAL_FILE_PATH) !== -1 &&
+      !(
+        this.privateBaseUrl &&
+        cachedUrl.indexOf(`${this.privateBaseUrl}/`) === 0
+      )
+    );
+  }
+
   /**
    * Moves the cache of older players from the public Documents directory
    * into private storage, so an upgraded player keeps its content even when
@@ -66,6 +81,7 @@ export class AndroidStorage implements StorageIntegration {
    * served from it and the move is retried on the next start.
    */
   private async migrateLegacyCache(): Promise<void> {
+    this.legacyUnreadable = false;
     try {
       const { value } = await Preferences.get({ key: LEGACY_CLEANUP_KEY });
       if (value) return;
@@ -73,7 +89,10 @@ export class AndroidStorage implements StorageIntegration {
       // permission, which upgraded players were granted already. Without it
       // there is no old cache to read.
       const { publicStorage } = await Filesystem.checkPermissions();
-      if (publicStorage !== 'granted') return;
+      if (publicStorage !== 'granted') {
+        await this.markLegacyUnreadable();
+        return;
+      }
       let legacyFiles: { name: string; size: number }[];
       try {
         const { files } = await Filesystem.readdir({
@@ -122,6 +141,21 @@ export class AndroidStorage implements StorageIntegration {
     } catch (error) {
       // No access to the old cache yet; try again on the next start.
       console.error('Failed to migrate the legacy cache:', error);
+      await this.markLegacyUnreadable();
+    }
+  }
+
+  /**
+   * Keeps the cache entries of files in the old public cache until it can be
+   * read again (see canVerifyFile).
+   */
+  private async markLegacyUnreadable(): Promise<void> {
+    this.legacyUnreadable = true;
+    try {
+      this.privateBaseUrl = await this.getLocalUrl(this.storagePath);
+    } catch {
+      // Then every local URL is kept.
+      this.privateBaseUrl = '';
     }
   }
 
