@@ -10,6 +10,7 @@ import {
   STARTUP_TIMEOUT_MS,
 } from '../classes';
 import { resetStartupRetry, scheduleStartupRetry } from '../boot/startup-retry';
+import { setStartupStep, showStartupFailure } from '../boot/startup-screen';
 import { createWebosVideoPlayback, WebosWebSocket } from '../shared';
 
 export const PlayerFrame: Component = () => {
@@ -20,13 +21,8 @@ export const PlayerFrame: Component = () => {
     enableDebugOverlayFromEnv(import.meta.env.VITE_DEBUG_OVERLAY);
     let device: Device | undefined;
     let startupStep = 'device construction';
-    const showStartupError = (error: unknown) => {
-      if (!startup) return;
-      startup.style.display = 'flex';
-      startup.setAttribute('role', 'alert');
-      startup.textContent =
-        error instanceof Error ? error.message : String(error);
-    };
+    const showStartupError = (error: unknown) =>
+      showStartupFailure(startup, error);
     onCleanup(() => device?.off('startup-error', showStartupError));
     onCleanup(startDisplayMaintenance());
     onCleanup(
@@ -68,9 +64,11 @@ export const PlayerFrame: Component = () => {
       });
       device.on('startup-error', showStartupError);
       startupStep = 'device configuration';
+      setStartupStep(startup, 'Loading settings');
       await device.init();
       storage.setServerOrigin(await device.getBaseUrl());
       startupStep = 'cache initialization';
+      setStartupStep(startup, 'Preparing media cache');
       await cacheBackend.init();
       if (abandoned) return;
       startupStep = 'device mount';
@@ -101,6 +99,7 @@ export const PlayerFrame: Component = () => {
         <div class="webos-startup__track">
           <div />
         </div>
+        <div class="webos-startup__label">Starting player</div>
       </div>
     </>
   );

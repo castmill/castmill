@@ -1,23 +1,28 @@
 package com.castmill.android.app;
 
-import android.content.Intent;
 import android.graphics.Bitmap;
 import android.os.Bundle;
-import android.util.Log;
+import android.view.WindowManager;
+
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 
 public class MainActivity extends BridgeActivity {
-    private static final String TAG = "CastmillPlayer";
-    private static final String CASTMILL_WATCHDOG_PACKAGE = "com.castmill.android.app.watchdog";
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(CastmillPlugin.class);
         super.onCreate(savedInstanceState);
 
-        launchWatchdog();
+        // Signage: the screen must not dim or lock while the player runs.
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        hideSystemBars();
+
+        WatchdogHelper.launchWatchdog(this);
         WatchdogHelper.enableWatchdog(this);
     }
 
@@ -40,17 +45,26 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
-    private void launchWatchdog() {
-        try {
-            Intent launchIntent = this.getPackageManager().getLaunchIntentForPackage(CASTMILL_WATCHDOG_PACKAGE);
-            if (launchIntent == null) {
-                Log.d(TAG, "Couldn't create launch intent for Castmill Watchdog");
-            } else {
-                launchIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                this.startActivity(launchIntent);
-            }
-        } catch (Exception e) {
-            Log.d(TAG, "Exception when trying to start Watchdog" + e.toString());
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            hideSystemBars();
         }
+    }
+
+    /** Signage kiosk: the back button must not close the player. */
+    @Override
+    @SuppressWarnings({ "deprecation", "MissingSuperCall" })
+    public void onBackPressed() {
+    }
+
+    /** Full screen: hides the status and navigation bars until swiped in. */
+    private void hideSystemBars() {
+        WindowInsetsControllerCompat controller =
+            WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        controller.setSystemBarsBehavior(
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        controller.hide(WindowInsetsCompat.Type.systemBars());
     }
 }

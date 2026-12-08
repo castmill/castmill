@@ -3,7 +3,7 @@ import { ResourceManager } from '@castmill/cache';
 import { Status } from './playable';
 import { Layer } from './layer';
 import { EventEmitter } from 'eventemitter3';
-import { of, from, race, defer, Observable, Subscription } from 'rxjs';
+import { of, from, race, defer, Observable, Subject, Subscription } from 'rxjs';
 import {
   concatMap,
   filter,
@@ -12,6 +12,7 @@ import {
   map,
   repeat,
   share,
+  takeUntil,
   takeWhile,
   tap,
   switchMap,
@@ -41,6 +42,9 @@ import { Transition } from './transitions/transition';
  * hardware decoder) before the playlist skips to the next item.
  */
 export const BLOCKED_ITEM_SKIP_MS = 1000;
+
+/** Emitted by looping playback when `endPass` ends it. */
+const PASS_ENDED = 'playlist:pass-ended';
 
 const SAMPLE_MS = 1000;
 const PREPARATION_TIMEOUT_MS = 45_000;
@@ -86,6 +90,8 @@ interface PlaybackStats {
  * starts from its beginning. The shift lasts for one `play` call.
  */
 class PlaylistClock {
+  /** Completed passes: wraps, also when an item is skipped past the end. */
+  passes = 0;
   private skew = 0;
   private held?: number;
   private last = 0;
@@ -115,7 +121,9 @@ class PlaylistClock {
     if (this.held !== undefined) {
       this.skew = this.held - value;
     }
-    this.last = this.wrap(value + this.skew);
+    const next = this.wrap(value + this.skew);
+    if (next < this.last) this.passes++;
+    this.last = next;
     return this.last;
   }
 
@@ -132,8 +140,10 @@ class PlaylistClock {
 
   jumpTo(time: number): void {
     this.held = undefined;
-    this.skew += this.wrap(time) - this.last;
-    this.last = this.wrap(time);
+    const next = this.wrap(time);
+    if (next !== time) this.passes++;
+    this.skew += next - this.last;
+    this.last = next;
   }
 
   private wrap(value: number): number {
@@ -170,6 +180,9 @@ function debugItem({ layer, duration }: LayerWithOffsets): DebugItemInfo {
 
 export class Playlist extends EventEmitter {
   public layers: Layer[] = [];
+  private _revision = 0;
+  // Every item of the playing layers is blocked: none can be skipped to.
+  private _waitingForPlayableItem = false;
 
   time: number = 0;
 
@@ -254,10 +267,14 @@ export class Playlist extends EventEmitter {
     return playlist;
   }
 
+  /**
+   * `endPass` is asked when looping playback completes a pass, also when the
+   * pass ends with a skipped item; returning true completes playback there.
+   */
   play(
     renderer: Renderer,
     timer$: Observable<number>,
-    opts?: { loop?: boolean }
+    opts?: { loop?: boolean; endPass?: () => boolean }
   ) {
     return defer(() => this.playLayers(renderer, timer$, opts ?? {})).pipe(
       finalize(() => renderer.debugOverlay?.hide())
@@ -269,12 +286,13 @@ export class Playlist extends EventEmitter {
   }
 
   private getLayersWithOffsets(): LayerWithOffsets[] {
-    const layers = this.layers;
-    return layers.map((layer, index) => {
+    // Offsets follow the entries, not `this.layers`: running playback keeps
+    // them when layers are edited, and sees layers replaced on recovery.
+    const entries: LayerWithOffsets[] = this.layers.map((layer, index) => {
       const start = () =>
-        layers
+        entries
           .slice(0, index)
-          .reduce((end, previous) => end + previous.duration(), 0);
+          .reduce((end, previous) => end + previous.layer.duration(), 0);
       return {
         get start() {
           return start();
@@ -288,12 +306,13 @@ export class Playlist extends EventEmitter {
         layer,
       };
     });
+    return entries;
   }
 
   private playLayers(
     renderer: Renderer,
     timer$: Observable<number>,
-    { loop = false }
+    { loop = false, endPass }: { loop?: boolean; endPass?: () => boolean }
   ) {
     const item = this.findLayer(this.time);
 
@@ -315,11 +334,23 @@ export class Playlist extends EventEmitter {
         layersWithOffsets.reduce((acc, item) => acc + item.duration, 0);
       const clock = new PlaylistClock(duration, this.time, loop);
       const skips = { count: 0 };
+      this._waitingForPlayableItem = false;
       const stats = this.playbackStats;
       stats.lastTick = undefined;
       stats.lastDraw = undefined;
+      // Looping playback asks `endPass` whenever a pass completes.
+      const passEnded$ = new Subject<void>();
+      let passes = clock.passes;
+      const endsPass = () => {
+        if (clock.passes === passes) return false;
+        passes = clock.passes;
+        return endPass?.() === true;
+      };
       const playlistTimer$ = timer$.pipe(
         map((value) => clock.map(value)),
+        tap(() => {
+          if (endsPass()) passEnded$.next();
+        }),
         tap((value) => {
           const now = Date.now();
           if (stats.lastTick !== undefined) {
@@ -333,6 +364,10 @@ export class Playlist extends EventEmitter {
 
       const playing$ = from(elements).pipe(
         concatMap((element, i) => {
+          // A skipped last item ends the pass before the next tick.
+          if (!first && element === layersWithOffsets[0] && endsPass()) {
+            return of(PASS_ENDED);
+          }
           const isFirst = !!first;
           const layerOffset = first ? offset : 0;
           first = 0;
@@ -387,7 +422,11 @@ export class Playlist extends EventEmitter {
       );
 
       if (loop) {
-        return playing$.pipe(repeat());
+        return playing$.pipe(
+          repeat(),
+          takeWhile((value) => value !== PASS_ENDED),
+          takeUntil(passEnded$)
+        );
       } else {
         return playing$;
       }
@@ -592,6 +631,7 @@ export class Playlist extends EventEmitter {
           subscriber.complete();
         } else {
           waiting = true;
+          this._waitingForPlayableItem = true;
           renderer.blank(layer);
         }
       };
@@ -614,6 +654,12 @@ export class Playlist extends EventEmitter {
           }
         } else {
           stopTimer();
+          if (waiting) {
+            // The item recovered: it can be skipped again if it fails later.
+            waiting = false;
+            this._waitingForPlayableItem = false;
+            skips.count = 0;
+          }
         }
         updateClock();
       };
@@ -762,6 +808,7 @@ export class Playlist extends EventEmitter {
               if (index !== -1) this.layers[index] = replacement;
               this.twins.delete(layer);
               element.layer = replacement;
+              this.emit('layer:replaced', layer, replacement);
             } else {
               this.twins.set(element.layer, replacement);
               this.originals.set(replacement, element.layer);
@@ -814,6 +861,7 @@ export class Playlist extends EventEmitter {
         playing?.unsubscribe();
         ticking.unsubscribe();
         clock.release();
+        if (waiting) this._waitingForPlayableItem = false;
       };
     });
   }
@@ -990,7 +1038,21 @@ export class Playlist extends EventEmitter {
     return this.time;
   }
 
+  /** True while every playing item is blocked (see BLOCKED_ITEM_SKIP_MS). */
+  public get waitingForPlayableItem(): boolean {
+    return this._waitingForPlayableItem;
+  }
+
+  /**
+   * Increases when layers are added or removed, so that players notice a
+   * replaced layer even when the number of layers is unchanged.
+   */
+  public get revision(): number {
+    return this._revision;
+  }
+
   add(entry: Layer, index?: number): Playlist {
+    this._revision++;
     if (index) {
       this.layers.splice(index, 0, entry);
     } else {
@@ -1003,6 +1065,7 @@ export class Playlist extends EventEmitter {
     const index = this.layers.indexOf(entry);
     if (index > -1) {
       this.layers.splice(index, 1);
+      this._revision++;
     }
     return this;
   }

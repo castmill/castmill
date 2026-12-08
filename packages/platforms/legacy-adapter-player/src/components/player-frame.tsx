@@ -225,10 +225,10 @@ export const PlayerFrame: Component = () => {
     const cache = getLegacyStorage(platform);
     const memoryCache =
       platform === 'webos' ? new MemoryCache(cache) : undefined;
-    const device = new Device(
-      legacyMachine,
-      cache,
-      platform === 'webos'
+    // The embedding player decides the server, so the menu never offers it.
+    const device = new Device(legacyMachine, cache, {
+      serverSelection: false,
+      ...(platform === 'webos'
         ? {
             transport: WebosWebSocket,
             createVideoPlaybackController: createWebosVideoPlayback,
@@ -236,8 +236,8 @@ export const PlayerFrame: Component = () => {
           }
         : platform === 'android'
           ? { reportUnexpectedExit: true, bypassMediaCache: isBrokerImage }
-          : undefined
-    );
+          : {}),
+    });
     const configuredServerUrl = getLegacyBaseUrl(
       window.location,
       import.meta.env.VITE_BASE_URL,

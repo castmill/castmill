@@ -14,8 +14,13 @@ import { ComponentAnimation } from './animation';
 import { BaseComponentProps } from './interfaces/base-component-props';
 import { ResourceManager } from '@castmill/cache';
 import { PlayerGlobals } from '../../interfaces/player-globals.interface';
-import { getImageMediaWithTimeout, prepareImage } from './image-loading';
+import {
+  getImageMediaWithTimeout,
+  prepareImage,
+  recacheImage,
+} from './image-loading';
 import { TimelineBasic } from './timeline';
+import { startFrameLoop } from '../../utils/frame-loop';
 export { preloadImages as preloadCarouselImages } from './image-loading';
 
 export type ImageCarouselTransition = 'slide' | 'fade';
@@ -27,6 +32,9 @@ export interface ImageCarouselComponentOptions {
 }
 
 const TRANSITION_SECONDS = 1;
+/** Delay before retrying a photo that could not be prepared; doubles per failure. */
+const IMAGE_RETRY_MS = 5000;
+const IMAGE_RETRY_MAX_MS = 60000;
 
 interface CarouselImageUrl {
   url: string;
@@ -164,6 +172,10 @@ export const ImageCarousel: Component<ImageCarouselProps> = (props) => {
         'background-position': 'center',
         position: 'absolute',
         display: 'none',
+        // Only prepared photos (at most two) are displayed, so this keeps two
+        // GPU layers. Without it, Android WebViews re-rasterize the full photo
+        // when it becomes visible and the transition stutters.
+        'will-change': 'transform, opacity',
       },
       props.style
     )
@@ -189,7 +201,7 @@ export const ImageCarousel: Component<ImageCarouselProps> = (props) => {
   const prepared = new Map<number, PreparedImage>();
   let sources: string[] = [];
   let images: HTMLElement[] = [];
-  let interval: ReturnType<typeof setInterval> | undefined;
+  let stopFrames: (() => void) | undefined;
   let running = false;
   let position = 0;
   let started = 0;
@@ -232,15 +244,15 @@ export const ImageCarousel: Component<ImageCarouselProps> = (props) => {
       started = Date.now();
       if (waiting) waitingSince = started;
       syncImages();
-      interval = setInterval(syncImages, 16);
+      stopFrames = startFrameLoop(syncImages);
     },
     pause: () => {
       position = currentPosition();
       if (waitingSince !== undefined) waited += Date.now() - waitingSince;
       waitingSince = undefined;
       running = false;
-      clearInterval(interval);
-      interval = undefined;
+      stopFrames?.();
+      stopFrames = undefined;
     },
   };
   const timelineItem = { start: 0, child: playback };
@@ -356,26 +368,65 @@ export const ImageCarousel: Component<ImageCarouselProps> = (props) => {
   const prepare = (index: number) => {
     if (prepared.has(index)) return;
     const image: PreparedImage = { ready: false, stage: 'cache lookup' };
-    const generation = buildId;
     prepared.set(index, image);
+    loadPrepared(index, image, buildId, 0);
+  };
+
+  const loadPrepared = (
+    index: number,
+    image: PreparedImage,
+    generation: number,
+    attempt: number
+  ) => {
+    const current = () =>
+      !disposed && generation === buildId && prepared.get(index) === image;
+    image.stage = 'cache lookup';
     void resolveCarouselImageUrls(props.resourceManager, [sources[index]])
-      .then(async ([source]) => {
-        if (generation !== buildId || prepared.get(index) !== image) return;
-        const url = displayImageUrl(source);
-        image.stage = 'load/decode';
-        images[index].style.display = '';
-        images[index].style.backgroundImage = backgroundImageUrl(url);
-        const loading = prepareImage(url);
-        image.release = loading.release;
-        await loading.ready;
-        if (generation !== buildId || prepared.get(index) !== image) return;
+      .then(async ([cached]) => {
+        if (!current()) return;
+        const show = async (source: string) => {
+          const url = displayImageUrl(source);
+          image.stage = 'load/decode';
+          images[index].style.display = '';
+          images[index].style.backgroundImage = backgroundImageUrl(url);
+          const loading = prepareImage(url);
+          image.release = loading.release;
+          await loading.ready;
+        };
+        const original = sources[index];
+        try {
+          await show(cached);
+        } catch (error) {
+          if (!current() || cached === original) throw error;
+          // A broken cached copy (e.g. a truncated file) would fail on every
+          // retry: show the original and replace the cached copy.
+          image.release?.();
+          recacheImage(props.resourceManager, original);
+          await show(original);
+        }
+        if (!current()) return;
         image.ready = true;
+        if (attempt > 0) props.globals.setPlaybackBlocked?.(image);
         syncImages();
       })
       .catch((error) => {
-        if (generation === buildId && prepared.get(index) === image) {
-          reportLoadError(error, image);
-        }
+        if (!current()) return;
+        reportLoadError(error, image, attempt === 0);
+        // A photo that failed once (e.g. a load that timed out on a busy
+        // player) may load later. Without a retry a single-item playlist
+        // stays blank, as it waits for the block to clear.
+        image.release?.();
+        const retry = setTimeout(
+          () => {
+            image.release = undefined;
+            if (current()) loadPrepared(index, image, generation, attempt + 1);
+          },
+          Math.min(
+            IMAGE_RETRY_MAX_MS,
+            IMAGE_RETRY_MS * Math.pow(2, Math.min(attempt, 8))
+          )
+        );
+        image.release = () => clearTimeout(retry);
       });
   };
 
@@ -575,10 +626,14 @@ export const ImageCarousel: Component<ImageCarouselProps> = (props) => {
     syncImages();
   };
 
-  const reportLoadError = (error: unknown, source: object = loadBlock) => {
+  const reportLoadError = (
+    error: unknown,
+    source: object = loadBlock,
+    report = true
+  ) => {
     if (disposed) return;
     console.warn('Carousel images could not be prepared', error);
-    props.globals.reportError?.({ category: 'media-load', error });
+    if (report) props.globals.reportError?.({ category: 'media-load', error });
     props.globals.setPlaybackBlocked?.(source, {
       category: 'media-load',
       error,
@@ -587,6 +642,8 @@ export const ImageCarousel: Component<ImageCarouselProps> = (props) => {
 
   onCleanup(() => {
     disposed = true;
+    stopFrames?.();
+    stopFrames = undefined;
     props.globals.setPlaybackBlocked?.(loadBlock);
     props.globals.setPlaybackReadinessBlocked?.(loadBlock);
     buildId++;

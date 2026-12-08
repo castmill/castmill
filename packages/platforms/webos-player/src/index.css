@@ -9,36 +9,7 @@ body {
   user-select: none;
 }
 
-.webos-startup {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  z-index: 10000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  padding: 2em;
-  background: #000;
-  color: #d9d9d9;
-  font-family: sans-serif;
-  text-align: center;
-}
-
-.webos-startup__track {
-  width: 20em;
-  max-width: 80vw;
-  height: 0.375em;
-  background: #222;
-}
-
-.webos-startup__track div {
-  width: 35%;
-  height: 100%;
-  background: #4a7cff;
-}
+/* .webos-startup styles live in index.html, so the boot screen has them. */
 
 .player-frame {
   position: absolute;

@@ -12,7 +12,8 @@
     "start": "vite",
     "dev": "vite -d",
     "build": "vite build",
-    "build:server": "vite build --base=/legacy/ --outDir=../../castmill/priv/static/legacy --emptyOutDir",
+    "build:release": "vite build --mode release",
+    "build:server": "vite build --mode release --base=/legacy/ --outDir=../../castmill/priv/static/legacy --emptyOutDir",
     "serve": "vite preview",
     "test": "vitest run",
     "test:webos-coverage": "vitest run && yarn workspace @castmill/webos-player test:shared-coverage"

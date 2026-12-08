@@ -10,7 +10,9 @@ import {
   Device,
   BrowserMachine,
   CastmillOSMachine,
+  DEFAULT_SERVERS,
   getCastmillOSBridge,
+  withDefaultServer,
 } from '@castmill/device';
 import { enableDebugOverlayFromEnv } from '@castmill/player';
 
@@ -34,10 +36,22 @@ enableDebugOverlayFromEnv(import.meta.env?.VITE_DEBUG_OVERLAY);
     true,
     '/'
   );
-  const device = new Device(machine, browserCache);
+  // Served by a Castmill server: always connect to it. Other servers only
+  // allow their own player origins, so the menu offers no server selection.
+  // The server renders its dashboard (DASHBOARD_URL) for the registration QR
+  // code; without it the player shows only the pincode. init() also drops
+  // credentials saved for another server before logging in.
+  const element = document.getElementById('device');
+  const device = new Device(machine, browserCache, {
+    servers: withDefaultServer(
+      DEFAULT_SERVERS,
+      window.location.origin,
+      element.dataset.dashboardUrl
+    ),
+  });
 
-  await device.init();
+  await device.init(window.location.origin);
   await browserCache.init();
 
-  mountDevice(document.getElementById('device'), device);
+  mountDevice(element, device);
 })();

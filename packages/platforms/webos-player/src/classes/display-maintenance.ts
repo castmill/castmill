@@ -1,4 +1,5 @@
 import { deviceInfo, signage } from '../native';
+import { applyBootLogo } from './boot-logo';
 
 export const NETWORK_CHECK_INTERVAL_MS = 10 * 60 * 1000;
 export const NETWORK_RECONNECT_DELAY_MS = 10 * 1000;
@@ -101,6 +102,9 @@ export function startDisplayMaintenance(
 ): () => void {
   disableAutoStandby().catch((error: unknown) =>
     console.error('Failed to disable WebOS automatic standby', error)
+  );
+  applyBootLogo().catch((error: unknown) =>
+    console.error('Failed to set WebOS boot logo', error)
   );
   watchdog.start();
   return () => watchdog.stop();

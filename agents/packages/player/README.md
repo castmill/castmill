@@ -101,6 +101,10 @@ up front, keeping them assigned across transitions so the browser can load
 incoming images early. Both regular images and carousel photos wait up to five
 seconds for cache resolution before trying the original URL. The cache can
 finish in the background; a late result does not replace the displayed image.
+A photo that fails to load or decode (including the 30-second load timeout)
+blocks the widget, so multi-item playlists skip it, and is retried after 5
+seconds, doubling up to 60 seconds. The block clears when a retry succeeds.
+Without the retry a single-item playlist would stay blank indefinitely.
 `opts.transition` is `"slide"` (default) or `"fade"`. The playlist editor sets
 `PlayerGlobals.freezePreviewDuringLoad` to wait up to five seconds for image
 loads and keep a paused preview at its requested position. Playlist previews
@@ -220,9 +224,17 @@ playlist (or a layout that contains it) refetch it; renames do not notify.
   `Renderer.show()` (seek/scrub) always cuts.
 - **Wrap and single items**: with `loop`, the last item transitions into the
   first. Devices keep a single channel layer looping while the calendar still
-  points at the same playlist (`Device.isOnlyQueuedPlaylist`), so the inner
+  points at the same playlist (`Device.isOnlyQueuedContent`), so the inner
   playlist's last→first transition is never cut by the outer content queue
-  swapping in a second copy of the playlist. A single item alternates with a twin from `Layer.clone()` (the
+  swapping in a second copy of the playlist. Changed content is queued behind
+  it; once playback enters the newer layer, `Device.retireFinishedProgramming`
+  removes the finished layers (`Renderer.discard` unmounts a preloaded one)
+  and restarts the player at the same position, so the queue drains back to
+  one layer. Looping `Player.play` reads offsets and the loop length live and
+  only restarts at a wrap when layers were added or removed: a restart
+  re-seeks the layers, and a layout layer's seek shows its inner playlist's
+  first item with a cut (finite playback still restarts when item durations
+  change). A single item alternates with a twin from `Layer.clone()` (the
   `retryFactory`), so it transitions into itself every loop; `endOnWrap` ends
   its slot when the clock wraps. Layers that can't be cloned keep looping
   without a transition. Without a transition, a single item still loops inside
@@ -369,8 +381,20 @@ device-info report. The dashboard must use the reported values rather than
 inferring support from the player type or version; missing capabilities are
 unsupported. Runtime-level `refresh` and `clear_cache` commands do not require
 an optional machine capability. `clear_cache` additionally calls the optional
-`Machine.clearCache()` hook (WebOS: SCAP `Configuration.clearCache`) after
-cleaning the content cache; failures are logged and the player still reloads.
+`Machine.clearCache()` hook (WebOS: SCAP `Configuration.clearCache`; Android:
+`WebView.clearCache(true)`) after cleaning the content cache; failures are
+logged and the player still reloads.
+
+Because capabilities come from `!!integration.method`, a player that can only
+support an action on some devices must omit the method rather than stub it.
+The Capacitor Android player (`packages/platforms/android-player`) builds its
+`AndroidMachine` with the async `AndroidMachine.create()` factory: it asks the
+native plugin for root/adb privileges and only defines `reboot`, `shutdown`,
+and `update` (the latter also needs the build-time `VITE_ANDROID_UPDATE_URL`
+manifest) when privileged. `restart` is always present because the native side
+falls back to relaunching through a separate-process `RestartActivity`. Native
+code must not show its own toasts or delays. Android Java tests (Robolectric
+4.8) need JDK 17; see the package README.
 
 Every maintenance action shows an English on-device toast (for example
 "Rebooting") through `showDeviceToast` before it runs, whether it comes from
@@ -379,6 +403,42 @@ the device menu or a dashboard command. `Device.runMaintenanceAction` waits
 then catches failures, reports them, and shows a failure toast. Unsupported
 actions show nothing. The toast uses direct DOM updates because old WebOS can
 miss Solid updates after mount. Add new actions to `MAINTENANCE_TOASTS`.
+
+### Status menu
+
+The device menu's **Status** entry (`components/status-menu.tsx`) shows a dot:
+black while the on/off timer turns playback off, otherwise green (server
+connected, `Device.getServerConnectionStatus`), orange (network but no server)
+or red (`navigator.onLine === false`). Opened, it has a Network section and a
+Playback section with the channel and playlist from `Device.getPlaybackInfo`
+(the queued layer at the content queue's time). Connection and playback are
+polled every 2 s; timer state is read when the menu opens, because it may go
+through the platform. Texts are English only. Use margins rather than flexbox
+`gap`, which Chrome 38 and Chrome 83 WebViews lack.
+
+### Server selection
+
+All players except the legacy adapter share **Settings → Server** in the
+device menu (`packages/device/src/components/menu.component.tsx`). The options
+come from `DEFAULT_SERVERS` in `packages/device/src/classes/servers.ts`
+(Production `https://castmill.net`, the default, and Development
+`https://castmill.dev`) plus **Custom…**, which opens `ServerDialog`
+(`server-dialog.component.tsx`). Its key handler stops propagation so remote
+keys never reach BaseMenu's window listeners. `normalizeServerUrl` validates
+typed addresses with regexes (no `URL`, for Chrome 38) and `Device.setBaseUrl`
+rejects invalid ones, saves `BASE_URL`, and reloads. A saved address that is not
+in the list is treated as the custom server. Players must not add their own
+server lists. A build-time default comes from `VITE_DEFAULT_BASE_URL` in the
+`@castmill/device` build (`withDefaultServer`; the older `VITE_DEV_BASE_URL`
+and `VITE_PRODUCTION_BASE_URL` are fallbacks): a listed address becomes the
+default, and any other address is prepended as a **Default** entry. The
+server-hosted web player (`packages/castmill/assets/js/device.js`) adds its own
+origin the same way. Switching to another server clears the stored device
+credentials. The legacy
+adapter passes the
+`serverSelection: false` Device option (its embedding player decides the
+server), and `Device.init(baseUrl)` with an explicit URL also fixes the server;
+`canSelectServer()` then hides the Settings menu.
 
 ### Auto-Duration Widgets
 

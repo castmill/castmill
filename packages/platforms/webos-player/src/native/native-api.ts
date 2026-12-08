@@ -118,6 +118,9 @@ export const storage = {
   getFirmwareUpgradeStatus: promisifyNoOpt(
     scapStorage.getFirmwareUpgradeStatus.bind(scapStorage)
   ),
+  changeLogoImage: promisifyNoRet(
+    scapStorage.changeLogoImage.bind(scapStorage)
+  ),
   writeFile: promisify(scapStorage.writeFile.bind(scapStorage)),
   readFile: promisify(scapStorage.readFile.bind(scapStorage)),
   moveFile: promisifyNoRet(scapStorage.moveFile.bind(scapStorage)),

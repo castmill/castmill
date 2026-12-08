@@ -65,43 +65,53 @@ cd packages/platforms/android-player
 
 ### Castmill server URLs
 
-Server settings are Vite environment variables, so they are embedded in the
-web bundle at build time. Set them in the shell that runs Vite, or place them
-in `src/.env.local`. The `src/` location is significant because it is the Vite
+The player offers these servers in its menu under **Settings → Server**:
+
+| Name        | URL                    |
+| ----------- | ---------------------- |
+| Production  | `https://castmill.net` |
+| Development | `https://castmill.dev` |
+| Custom…     | Any address you type   |
+
+Production is used until another server is selected. **Custom…** opens a
+dialog for any other http(s) server, such as a self-hosted or local
+development server (for example `http://192.168.1.10:4000`). `https://` is
+added when no scheme is typed. The list and the dialog are shared by all
+players through `@castmill/device` (`DEFAULT_SERVERS`). Selecting a server
+saves it and reloads the player.
+
+To build with another default server, set `VITE_DEFAULT_BASE_URL` when
+building `@castmill/device`, then rebuild the player:
+
+```dotenv
+# packages/device/.env.local
+VITE_DEFAULT_BASE_URL=http://192.168.1.10:4000
+```
+
+If the address is Production or Development, that entry becomes the default.
+Any other address is added as a **Default** entry at the top of the list and
+is used until another server is selected.
+
+Other build settings are Vite environment variables, embedded in the web
+bundle at build time. Set them in the shell that runs Vite, or place them in
+`src/.env.local`. The `src/` location is significant because it is the Vite
 project root. Files ending in `.local` are ignored by Git.
 
 ```dotenv
-VITE_PRODUCTION_BASE_URL=https://api.example.com
-VITE_DEV_BASE_URL=https://api.stage.example.com
-VITE_LOCAL_BASE_URL=http://192.168.1.10:4000
-VITE_DEFAULT_BASE_URL=https://api.example.com
 VITE_FILE_HOST=192.168.1.10
 ```
 
-| Variable                   | Purpose                                                                    |
-| -------------------------- | -------------------------------------------------------------------------- |
-| `VITE_PRODUCTION_BASE_URL` | Adds a **Production** server option to the player                          |
-| `VITE_DEV_BASE_URL`        | Adds a **Stage** server option to the player                               |
-| `VITE_LOCAL_BASE_URL`      | Adds a **Local** server option for development                             |
-| `VITE_DEFAULT_BASE_URL`    | Server used initially when the device has no saved server selection        |
-| `VITE_FILE_HOST`           | Replaces `localhost` in media URLs before the Android cache downloads them |
+| Variable         | Purpose                                                                    |
+| ---------------- | -------------------------------------------------------------------------- |
+| `VITE_FILE_HOST` | Replaces `localhost` in media URLs before the Android cache downloads them |
 
-Use complete origins without a trailing slash. `VITE_FILE_HOST` is useful when
+`VITE_FILE_HOST` is useful when
 the Castmill backend returns URLs containing `localhost`: on an Android device,
 `localhost` means the device itself, so this value should be the hostname or
 LAN IP address of the development computer.
 
-The effective server URL is selected in this order:
-
-1. The server previously selected in the player's settings
-2. `VITE_DEFAULT_BASE_URL`
-3. `VITE_DEV_BASE_URL`
-4. `VITE_PRODUCTION_BASE_URL`
-5. The first configured server option
-
-The selected URL is persisted with Capacitor Preferences and survives
-application restarts and upgrades. Changing a build-time default does not
-replace an existing selection. To reset all application data during
+The selected server is persisted with Capacitor Preferences and survives
+application restarts and upgrades. To reset all application data during
 development, use Android's **Clear storage** action or:
 
 ```bash
@@ -124,7 +134,7 @@ details.
 The main package settings are split between these files:
 
 - `capacitor.config.json`: application ID/name, web output directory, splash
-  screen, mixed-content behavior, and WebView debugging;
+  screen, and mixed-content behavior;
 - `android/variables.gradle`: minimum, compile, and target Android SDK versions;
 - `android/app/build.gradle`: application version, dependencies, build types,
   and signing; and
@@ -132,12 +142,17 @@ The main package settings are split between these files:
   file provider, and boot receiver.
 
 The current Capacitor configuration permits cleartext traffic and mixed
-content and enables WebView debugging. These settings support local signage
-development but should be reviewed before an official production release.
+content so players can reach local servers. WebView debugging follows
+Capacitor's default and is enabled only in debuggable (debug) builds.
 
-Update both `versionCode` and `versionName` in
-`android/app/build.gradle` before publishing a new release. Android requires
-each published update to have a higher `versionCode`.
+`versionName` and `versionCode` are derived from the `version` in this
+package's `package.json`: `versionCode = major * 10000 + minor * 100 + patch`
+(for example `1.2.3` becomes `10203`). Bump the package version before
+publishing a release; Android and the in-app updater require each update to
+have a higher `versionCode`. Set `CM_ANDROID_VERSION_CODE` to override the
+code for a single build. A prerelease suffix only changes `versionName`:
+`2.0.0-alpha` and `2.0.0` both get `20000`, so the final release needs a higher
+code (for example through `CM_ANDROID_VERSION_CODE`) to update an alpha.
 
 ## Web development
 
@@ -225,36 +240,96 @@ adb shell monkey -p com.castmill.android.app \
   -c android.intent.category.LAUNCHER 1
 ```
 
-Because WebView debugging is currently enabled, the running application can
-also be inspected from `chrome://inspect` in desktop Chrome.
+Debug builds can also be inspected from `chrome://inspect` in desktop Chrome.
 
 ## Runtime behavior and device requirements
 
 On first launch, the shared device application connects to the configured
 Castmill server and guides the user through device registration. Credentials,
 the selected server, and other player settings are stored with Capacitor
-Preferences. Downloaded media is cached with Capacitor Filesystem.
+Preferences. Downloaded media is cached in the app's private storage
+(`Directory.Data`), so no storage permission is needed and the cache is removed
+with the app. On startup, files that older versions cached in the shared
+`Documents` folder are moved into private storage. The player never asks for
+storage access for this: without it, the migration waits for a later start.
+Each file is copied to a temporary name and then renamed, and the old folder is
+removed only after every file has moved. Until then, cached content that has not
+moved yet (including files with the older naming scheme) is still played from
+`Documents`, so an interrupted migration does not lose content offline.
+
+If the player fails to start (for example because the server cannot be
+reached), it reports the error and reloads after 30 seconds. Unexpected exits
+are reported to the server on the next start.
 
 The Android integration also:
 
-- receives `BOOT_COMPLETED` and starts the player after the device boots;
-- collects Android device, storage, memory, battery, and network telemetry;
-- attempts to launch and enable a separate Castmill watchdog application;
-- exposes restart, quit, and reboot actions to the shared device package; and
+- starts the player after `BOOT_COMPLETED` and after the app is updated
+  (`MY_PACKAGE_REPLACED`);
+- keeps the screen on, hides the system bars (immersive mode), and ignores the
+  back button;
+- reports telemetry: storage, memory, CPU usage and load, temperatures,
+  uptime, network type, IP address, Wi-Fi SSID and signal, and battery;
+- reports hardware details: CPU, memory, GPU (WebGL renderer), display mode,
+  and hardware video decoders;
+- clears the WebView HTTP cache when the dashboard requests **Clear cache**;
 - on Quit, writes `castmill-user-quit.json` to its external files dir
   (`Android/data/com.castmill.android.app/files/`) and deletes it whenever the
-  activity resumes (`LifecycleMarker`).
+  activity resumes (`LifecycleMarker`); and
+- launches the separate watchdog app (`com.castmill.android.watchdog`) when
+  it is installed.
 
 The watchdog application is not included in this package. The player still
-starts without it, but logs watchdog errors and cannot rely on the watchdog to
-recover from a stopped process. On devices with Andromote, the Andromote agent
-keeps the player running and in front instead, honours the quit marker, and
-disables the old watchdog apps (see `packages/platforms/andromote/README.md`).
+starts without it but cannot rely on the watchdog to recover a stopped
+process. On devices with Andromote, the Andromote agent keeps the player
+running and in front instead, honours the quit marker, and disables the old
+watchdog apps (see `packages/platforms/andromote/README.md`).
 
-Restart and reboot use root commands. They are intended for managed or rooted
-signage hardware and are not expected to work on a standard, unprivileged
-Android device. Shutdown and in-app application updates are currently
-placeholders.
+### Privileged actions
+
+On start, the player checks whether it can run privileged commands through
+`su` (rooted devices) or a local adb shell. Reboot, shutdown (`reboot -p`), and
+app updates are only offered to the dashboard when that check succeeds, so
+unprivileged devices do not show actions that cannot work. If `su` is still
+waiting for the user to grant root, the player keeps waiting in the background
+and reports the extra capabilities to the server once root is granted.
+
+Restart works on every device. Privileged devices restart the app process with
+a root command; other devices, or a failed root restart, relaunch the player
+through a short-lived helper activity in a separate process.
+
+Android 10 and later restrict starting activities from the background. The
+player may then fail to start automatically after boot, or after an update,
+unless it is the device's home app, is a device owner, or has the **Display
+over other apps** permission. Configure one of these on unattended signage
+hardware.
+
+### In-app updates
+
+Build with `VITE_ANDROID_UPDATE_URL` set to the URL of a JSON manifest to
+enable the dashboard's **Update** action on privileged devices:
+
+```json
+{
+  "versionCode": 10203,
+  "url": "castmill-player-1.2.3.apk",
+  "sha256": "<sha256 of the APK in hex>"
+}
+```
+
+`url` may be relative to the manifest and must use HTTP or HTTPS. When the
+manifest's `versionCode` is higher than the installed one, the player downloads
+the APK (at most 100 MiB) to its private cache, verifies the SHA-256 checksum,
+and rejects APKs for another package or whose own `versionCode` differs from
+the manifest's. With `su`, root copies the verified APK to
+`/data/local/tmp` (readable by the system installer) and runs `pm install -r`;
+with a local adb shell, it runs `adb install -r`. The APK must be signed with
+the same key as the installed app. The player restarts automatically after the
+update. Android stops the player during the installation, so the next start
+removes the downloaded and staged APKs.
+
+The player can also be updated by any other app or tool that can install
+packages (`adb install -r`, an MDM, or a store), as long as the APK has the
+same signature and a higher `versionCode`.
 
 ## Build a release
 
@@ -368,13 +443,16 @@ yarn lint
 yarn format:check
 ```
 
-Run the native Java unit tests after synchronizing Capacitor:
+`yarn test:coverage` enforces 90% coverage.
+
+Run the native Java unit tests after synchronizing Capacitor. Robolectric 4.8
+needs JDK 17; newer JDKs fail with "Unsupported class file major version":
 
 ```bash
 yarn build
 npx cap sync android
 cd android
-./gradlew test
+JAVA_HOME=/path/to/jdk-17 ./gradlew test
 ```
 
 ## Troubleshooting
@@ -394,14 +472,15 @@ USB mode and vendor driver where applicable.
 
 Use the development computer's LAN address rather than `localhost`, ensure the
 server listens on a non-loopback interface, and allow the port through the host
-firewall. Configure `VITE_LOCAL_BASE_URL` and, when returned media URLs contain
-`localhost`, `VITE_FILE_HOST`.
+firewall. Enter that address with **Settings → Server → Custom…** and, when
+returned media URLs contain `localhost`, configure `VITE_FILE_HOST`.
 
 ### A changed URL is not being used
 
-Vite variables are embedded at build time, so rebuild and reinstall the APK.
-If the device previously selected another server, clear the selection in the
-player or clear the application data.
+The server is chosen on the device: select it again in **Settings → Server**.
+Vite variables such as `VITE_FILE_HOST` and `@castmill/device`'s
+`VITE_DEFAULT_BASE_URL` are embedded at build time, so rebuild and reinstall
+the APK after changing them.
 
 ### Release and debug APKs cannot replace each other
 

@@ -9,9 +9,10 @@ import {
   Status,
 } from '../src/classes/device';
 import { DEVICE_TOAST_ID } from '../src/classes/device-toast';
+import { DEFAULT_SERVERS } from '../src/classes/servers';
 import { Cache, ResourceManager } from '@castmill/cache';
 import { Socket } from 'phoenix';
-import { Layer, Player } from '@castmill/player';
+import { Layer, Player, Playlist } from '@castmill/player';
 import { Channel } from '../src/classes/channel';
 import type { Channel as PhoenixChannel } from 'phoenix';
 import type { Machine } from '../src/interfaces/machine';
@@ -335,6 +336,20 @@ describe('Device', () => {
     expect(listener).toHaveBeenCalledWith(failure);
   });
 
+  it('keeps the text and code of plain platform rejections', () => {
+    vi.spyOn(device['logger'], 'error').mockImplementation(() => {});
+    vi.spyOn(device['errorReporter'], 'report').mockImplementation(() => {});
+    const listener = vi.fn();
+    device.on('startup-error', listener);
+    const rejection = { errorCode: 'FILE_ERROR', errorText: 'Disk full' };
+
+    device.reportStartupError(rejection);
+
+    const failure = listener.mock.calls[0][0];
+    expect(failure.message).toBe('Disk full FILE_ERROR');
+    expect(failure.cause).toBe(rejection);
+  });
+
   it('forwards the video controller factory into scheduled playlist globals', async () => {
     vi.useFakeTimers();
     const factory = vi.fn(() => ({
@@ -428,10 +443,42 @@ describe('Device', () => {
   });
 
   it('should initialize with an explicit base URL', async () => {
+    mockIntegration.getSetting.mockResolvedValue(null);
     await device.init('http://localhost:4000');
 
     expect(device['baseUrl']).toBe('http://localhost:4000');
-    expect(mockIntegration.getSetting).not.toHaveBeenCalledWith('BASE_URL');
+    // Saved, so the credentials registered next belong to this server.
+    expect(mockIntegration.setSetting).toHaveBeenCalledWith(
+      'BASE_URL',
+      'http://localhost:4000'
+    );
+    expect(mockIntegration.removeCredentials).not.toHaveBeenCalled();
+  });
+
+  it('removes credentials of another saved server for a fixed server', async () => {
+    mockIntegration.getSetting.mockImplementation(async (key: string) =>
+      key === 'BASE_URL' ? 'https://castmill.net' : null
+    );
+    await device.init('https://signage.example.com');
+
+    expect(mockIntegration.removeCredentials).toHaveBeenCalledOnce();
+    expect(mockIntegration.setSetting).toHaveBeenCalledWith(
+      'BASE_URL',
+      'https://signage.example.com'
+    );
+  });
+
+  it('keeps the credentials when the fixed server is the saved one', async () => {
+    mockIntegration.getSetting.mockImplementation(async (key: string) =>
+      key === 'BASE_URL' ? 'https://signage.example.com' : null
+    );
+    await device.init('https://signage.example.com/');
+
+    expect(mockIntegration.removeCredentials).not.toHaveBeenCalled();
+    expect(mockIntegration.setSetting).not.toHaveBeenCalledWith(
+      'BASE_URL',
+      expect.anything()
+    );
   });
 
   it('should refresh and persist the current device identity', async () => {
@@ -528,23 +575,108 @@ describe('Device', () => {
     }
   });
 
-  it('should default to VITE_DEFAULT_BASE_URL if getBaseUrl returns null', async () => {
-    mockIntegration.getSetting.mockResolvedValue(null);
-    vi.stubEnv('VITE_DEV_BASE_URL', 'https://api.castmill.dev');
-    vi.stubEnv('VITE_DEFAULT_BASE_URL', 'https://default.castmill.io');
-    await device.init();
-    const defaultBaseUrl = 'https://default.castmill.io';
-    expect(device['baseUrl']).toBe(defaultBaseUrl);
-  });
+  describe('server selection', () => {
+    const servers = [
+      { name: 'Production', url: 'https://castmill.net', default: true },
+      { name: 'Development', url: 'https://castmill.dev' },
+    ];
 
-  it('should default to VITE_PRODUCTION_BASE_URL if default and dev env values are unset', async () => {
-    mockIntegration.getSetting.mockResolvedValue(null);
-    vi.stubEnv('VITE_DEV_BASE_URL', '');
-    vi.stubEnv('VITE_DEFAULT_BASE_URL', '');
-    vi.stubEnv('VITE_PRODUCTION_BASE_URL', 'https://prod.castmill.io');
-    await device.init();
-    expect(device['baseUrl']).toBe('https://prod.castmill.io');
-    expect(mockIntegration.getSetting).toHaveBeenCalled();
+    it('offers the shared servers by default', () => {
+      expect(device.getAvailableBaseUrls()).toEqual(DEFAULT_SERVERS);
+      expect(DEFAULT_SERVERS.map(({ url }) => url)).toEqual([
+        'https://castmill.net',
+        'https://castmill.dev',
+      ]);
+    });
+
+    it('uses the default server until another is selected', async () => {
+      mockIntegration.getSetting.mockResolvedValue(null);
+      const playerDevice = new Device(mockIntegration, mockStorageIntegration, {
+        servers: [...servers].reverse(),
+      });
+
+      expect(playerDevice.getAvailableBaseUrls()).toHaveLength(2);
+      await expect(playerDevice.getBaseUrl()).resolves.toBe(
+        'https://castmill.net'
+      );
+
+      mockIntegration.getSetting.mockResolvedValue('https://castmill.dev');
+      await expect(playerDevice.getBaseUrl()).resolves.toBe(
+        'https://castmill.dev'
+      );
+    });
+
+    it('keeps a saved custom server', async () => {
+      mockIntegration.getSetting.mockResolvedValue('http://10.0.0.5:4000');
+      await device.init();
+      expect(device['baseUrl']).toBe('http://10.0.0.5:4000');
+      expect(device.canSelectServer()).toBe(true);
+    });
+
+    it('falls back to the first server without a default', async () => {
+      mockIntegration.getSetting.mockResolvedValue(null);
+      const playerDevice = new Device(mockIntegration, mockStorageIntegration, {
+        servers: servers.map(({ name, url }) => ({ name, url })),
+      });
+
+      await expect(playerDevice.getBaseUrl()).resolves.toBe(
+        'https://castmill.net'
+      );
+    });
+
+    it('cannot select a server when the player fixes it', async () => {
+      await device.init('https://castmill.example');
+      expect(device.canSelectServer()).toBe(false);
+    });
+
+    it('cannot select a server when the player disables it', () => {
+      const legacyDevice = new Device(mockIntegration, mockStorageIntegration, {
+        serverSelection: false,
+      });
+      expect(legacyDevice.canSelectServer()).toBe(false);
+    });
+
+    describe('setBaseUrl', () => {
+      const originalLocation = window.location;
+
+      beforeEach(() => {
+        delete (window as any).location;
+        window.location = { reload: vi.fn() } as any;
+      });
+
+      afterEach(() => {
+        window.location = originalLocation;
+      });
+
+      it('saves the normalized address and reloads', async () => {
+        await device.setBaseUrl(' 192.168.1.10:4000/ ');
+        expect(mockIntegration.setSetting).toHaveBeenCalledWith(
+          'BASE_URL',
+          'https://192.168.1.10:4000'
+        );
+        expect(window.location.reload).toHaveBeenCalledOnce();
+      });
+
+      it('removes the credentials when switching servers', async () => {
+        await device.init('https://castmill.net');
+        await device.setBaseUrl('https://castmill.dev');
+        expect(mockIntegration.removeCredentials).toHaveBeenCalledOnce();
+      });
+
+      it('keeps the credentials when the server is unchanged', async () => {
+        await device.init('https://castmill.net');
+        await device.setBaseUrl('castmill.net/');
+        expect(mockIntegration.removeCredentials).not.toHaveBeenCalled();
+      });
+
+      it('rejects an invalid address without saving', async () => {
+        await expect(device.setBaseUrl('ftp://castmill.net')).rejects.toThrow(
+          'Invalid server URL'
+        );
+        expect(mockIntegration.setSetting).not.toHaveBeenCalled();
+        expect(window.location.reload).not.toHaveBeenCalled();
+      });
+    });
   });
 });
 
@@ -1341,6 +1473,121 @@ describe('Device - Channel Updates', () => {
   });
 });
 
+describe('Device - Programming queue', () => {
+  let device: Device;
+
+  const layer = (duration: number) =>
+    ({ duration: () => duration, unload: vi.fn() }) as unknown as Layer;
+
+  const setup = (...layers: Layer[]) => {
+    const queue = new Playlist('content-queue', {} as any);
+    layers.forEach((entry) => {
+      queue.add(entry);
+      device['programmingPlaylists'].set(entry, '{}');
+    });
+    const play = vi.fn();
+    const stop = vi.fn();
+    const discard = vi.fn();
+    device['contentQueue'] = queue;
+    device['player'] = { play, stop } as any;
+    device['renderer'] = { discard } as any;
+    return { queue, play, stop, discard };
+  };
+
+  beforeEach(() => {
+    device = new Device(
+      {
+        getCredentials: vi.fn(),
+        getMachineGUID: vi.fn(),
+        removeCredentials: vi.fn(),
+      } as any,
+      { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() } as any,
+      { cache: { maxItems: 100 } }
+    );
+  });
+
+  it('drops programming that finished its pass and keeps the position', () => {
+    const previous = layer(20000);
+    const next = layer(24000);
+    const { queue, play, stop, discard } = setup(previous, next);
+    const wake = vi.fn();
+    device['wakeProgramming'] = wake;
+    queue.time = 20500;
+
+    device['retireFinishedProgramming']();
+
+    expect(queue.layers).toEqual([next]);
+    expect(queue.time).toBe(500);
+    expect(discard).toHaveBeenCalledWith(previous);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(stop.mock.invocationCallOrder[0]).toBeLessThan(
+      play.mock.invocationCallOrder[0]
+    );
+    expect(play).toHaveBeenCalledWith({ loop: true });
+    expect(wake).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the queue while the first layer is still playing', () => {
+    const { queue, play } = setup(layer(20000), layer(24000));
+    queue.time = 19950;
+
+    device['retireFinishedProgramming']();
+
+    expect(queue.length).toBe(2);
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it('never empties a queue with a single looping layer', () => {
+    const only = layer(20000);
+    const { queue, play } = setup(only);
+    queue.time = 25000;
+
+    device['retireFinishedProgramming']();
+
+    expect(queue.layers).toEqual([only]);
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it('reports the playlist and channel at the queue position', () => {
+    const previous = layer(20000);
+    const next = layer(24000);
+    const { queue } = setup(previous, next);
+    device['playbackSources'].set(previous, {
+      playlist: 'Old',
+      channel: 'Lobby',
+    });
+    device['playbackSources'].set(next, { playlist: 'New', channel: 'Lobby' });
+
+    queue.time = 5000;
+    expect(device.getPlaybackInfo()).toEqual({
+      playlist: 'Old',
+      channel: 'Lobby',
+    });
+    queue.time = 21000;
+    expect(device.getPlaybackInfo()).toEqual({
+      playlist: 'New',
+      channel: 'Lobby',
+    });
+  });
+
+  it('reports nothing while the queue is empty', () => {
+    setup();
+    expect(device.getPlaybackInfo()).toBeUndefined();
+  });
+
+  it('leaves automation content alone', () => {
+    const interruption = layer(20000);
+    const { queue, play } = setup(layer(24000));
+    queue.add(interruption, 0);
+    queue.time = 21000;
+
+    device['retireFinishedProgramming']();
+
+    expect(queue.length).toBe(2);
+    expect(play).not.toHaveBeenCalled();
+  });
+});
+
 describe('Device - Pincode Polling', () => {
   let device: Device;
   let mockIntegration: any;
@@ -1865,6 +2112,70 @@ describe('Device - loginOrRegister (non-blocking login)', () => {
     expect(updateDeviceInfoSpy).toHaveBeenCalledWith({
       device: { id: 'device1', token: 'token123', name: 'Device 1' },
     });
+  });
+
+  it('reports the capabilities again when the machine gains actions', async () => {
+    mockIntegration.getCredentials.mockResolvedValue(
+      JSON.stringify({
+        device: { id: 'device1', token: 'token123', name: 'Device 1' },
+      })
+    );
+    let changed: (() => void) | undefined;
+    const unsubscribe = vi.fn();
+    mockIntegration.onCapabilitiesChange = vi.fn((listener) => {
+      changed = listener;
+      return unsubscribe;
+    });
+    vi.spyOn(device as any, 'login').mockResolvedValue({});
+    const updateDeviceInfoSpy = vi
+      .spyOn(device as any, 'updateDeviceInfo')
+      .mockResolvedValue(undefined);
+
+    const onCapabilities = vi.fn();
+    device.on('capabilities', onCapabilities);
+
+    await device.loginOrRegister();
+    await vi.waitFor(() => expect(updateDeviceInfoSpy).toHaveBeenCalled());
+    mockIntegration.reboot = vi.fn();
+    changed!();
+
+    expect(updateDeviceInfoSpy).toHaveBeenCalledTimes(2);
+    expect(onCapabilities).toHaveBeenCalledWith(
+      expect.objectContaining({ reboot: true })
+    );
+
+    await device.stop();
+    expect(unsubscribe).toHaveBeenCalled();
+  });
+
+  it('tells the menu about new actions before logging in', async () => {
+    mockIntegration.getCredentials.mockResolvedValue(
+      JSON.stringify({
+        device: { id: 'device1', token: 'token123', name: 'Device 1' },
+      })
+    );
+    let changed: (() => void) | undefined;
+    mockIntegration.onCapabilitiesChange = vi.fn((listener) => {
+      changed = listener;
+      return vi.fn();
+    });
+    // The server cannot be reached yet.
+    vi.spyOn(device as any, 'login').mockReturnValue(new Promise(() => {}));
+    const updateDeviceInfoSpy = vi
+      .spyOn(device as any, 'updateDeviceInfo')
+      .mockResolvedValue(undefined);
+    const onCapabilities = vi.fn();
+    device.on('capabilities', onCapabilities);
+
+    await device.loginOrRegister();
+    await device.loginOrRegister();
+    mockIntegration.reboot = vi.fn();
+    changed!();
+
+    expect(mockIntegration.onCapabilitiesChange).toHaveBeenCalledOnce();
+    expect(onCapabilities).toHaveBeenCalledOnce();
+    expect(updateDeviceInfoSpy).not.toHaveBeenCalled();
+    await device.stop();
   });
 
   it('should post device metadata after connecting', async () => {

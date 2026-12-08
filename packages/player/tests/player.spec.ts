@@ -1,7 +1,7 @@
 import { expect } from 'chai';
 import { describe, it, afterEach } from 'mocha';
 import { firstValueFrom, NEVER, of, ReplaySubject, Subscription } from 'rxjs';
-import { take } from 'rxjs/operators';
+import { take, tap } from 'rxjs/operators';
 import { spy, stub, restore, useFakeTimers } from 'sinon';
 
 import {
@@ -156,6 +156,17 @@ describe('Playlist.layerDurations', () => {
     videoDuration = 8000;
     expect(playlist.layerDurations()).to.eql([5000, 8000]);
   });
+
+  it('changes the revision when layers are added or removed', () => {
+    const playlist = new Playlist('test', {} as any);
+    const layer = { duration: () => 5000 } as any;
+    const start = playlist.revision;
+    playlist.add(layer);
+    playlist.remove(layer);
+    playlist.remove(layer);
+
+    expect(playlist.revision).to.equal(start + 2);
+  });
 });
 
 describe('Player.play', () => {
@@ -248,43 +259,81 @@ describe('Player loop duration refresh', () => {
     return { player: new Player(playlist, renderer), playlist, seek, play };
   };
 
-  it('restarts looping playback with fresh offsets once item durations change', () => {
+  it('keeps looping without a restart when item durations change', () => {
     const clock = useFakeTimers({ now: 1_000_000 });
     let duration = 1000;
-    const { player, playlist, seek, play } = setup(() => duration);
+    const { player, seek, play } = setup(() => duration);
+    const times: number[] = [];
+    player.on('time', (time: number) => times.push(time));
     try {
       player.play({ loop: true });
       clock.tick(500);
-      // A video item finished loading and reported its real length.
+      // A video item finished loading and reported its real length. The
+      // playlist reads offsets live, so restarting would only re-seek the
+      // layers and cut the transition from the last item to the first.
       duration = 1500;
-      playlist.time = 900;
-      clock.tick(600);
+      clock.tick(1100);
       // The loop boundary moved with the new duration.
-      expect(play.calledOnce).to.equal(true);
+      expect(times.some((time) => time >= 1500)).to.equal(false);
+      expect(times.some((time) => time > 1000)).to.equal(true);
       clock.tick(500);
 
-      expect(play.calledTwice).to.equal(true);
-      expect(seek.lastCall.args[0]).to.equal(0);
+      expect(play.calledOnce).to.equal(true);
+      expect(seek.calledOnce).to.equal(true);
+      expect(times.some((time, i) => i > 0 && time < times[i - 1])).to.equal(
+        true
+      );
     } finally {
       player.stop();
       clock.restore();
     }
   });
 
-  it('restarts when item offsets change but the total duration does not', () => {
+  it('reads the item durations only at loop boundaries', () => {
+    const clock = useFakeTimers({ now: 1_000_000 });
+    const { player, playlist } = setup(() => [500, 500]);
+    const layerDurations = spy(playlist, 'layerDurations');
+    try {
+      player.play({ loop: true });
+      clock.tick(900);
+      // Only the snapshot taken when playback starts.
+      expect(layerDurations.callCount).to.equal(1);
+      clock.tick(200);
+      expect(layerDurations.callCount).to.equal(2);
+    } finally {
+      player.stop();
+      clock.restore();
+    }
+  });
+
+  it('keeps looping when item offsets change but the total does not', () => {
     const clock = useFakeTimers({ now: 1_000_000 });
     let durations = [500, 500];
-    const { player, playlist, seek, play } = setup(() => durations);
+    const { player, play } = setup(() => durations);
     try {
       player.play({ loop: true });
       clock.tick(500);
-      // Two videos replaced their fallback durations with real lengths.
       durations = [400, 600];
-      playlist.time = 900;
       clock.tick(600);
 
+      expect(play.calledOnce).to.equal(true);
+    } finally {
+      player.stop();
+      clock.restore();
+    }
+  });
+
+  it('restarts finite playback with fresh offsets when durations change', () => {
+    const clock = useFakeTimers({ now: 1_000_000 });
+    let durations = [500, 500];
+    const { player, play } = setup(() => durations);
+    try {
+      player.play();
+      clock.tick(100);
+      durations = [400, 600];
+      clock.tick(100);
+
       expect(play.calledTwice).to.equal(true);
-      expect(seek.lastCall.args[0]).to.equal(0);
     } finally {
       player.stop();
       clock.restore();
@@ -306,6 +355,90 @@ describe('Player loop duration refresh', () => {
       player.stop();
       clock.restore();
     }
+  });
+
+  it('restarts at the loop boundary when a layer is replaced', () => {
+    const clock = useFakeTimers({ now: 1_000_000 });
+    let durations = [500, 500];
+    const { player, playlist, play } = setup(() => durations);
+    playlist.revision = 1;
+    try {
+      player.play({ loop: true });
+      clock.tick(500);
+      // One layer removed and another added before the next wrap.
+      playlist.revision = 3;
+      durations = [500, 700];
+      clock.tick(400);
+      expect(play.calledOnce).to.equal(true);
+      clock.tick(800);
+
+      expect(play.calledTwice).to.equal(true);
+    } finally {
+      player.stop();
+      clock.restore();
+    }
+  });
+
+  describe('with layers appended to a running snapshot', () => {
+    const layer = (duration: number) => ({ duration: () => duration });
+    const setupSnapshot = () => {
+      const first = layer(10000);
+      const layers: any[] = [first];
+      const seek = spy((offset: number) => of([offset, 1000]));
+      // Like the playlist clock: the snapshot wraps at its own duration and
+      // stands still while an item is held.
+      const state = { held: false, mapped: 0 };
+      const playlist: any = {
+        time: 0,
+        revision: 1,
+        layers,
+        seek,
+        waitingForPlayableItem: false,
+        on: () => {},
+        off: () => {},
+        play: (_: any, timer$: any) =>
+          timer$.pipe(
+            tap(() => {
+              if (!state.held) {
+                state.mapped = (state.mapped + 50) % first.duration();
+              }
+              playlist.time = state.mapped;
+            })
+          ),
+        layerDurations: () => layers.map((entry) => entry.duration()),
+        duration: () =>
+          layers.reduce((acc: number, entry: any) => acc + entry.duration(), 0),
+        toggleDebug: () => {},
+      };
+      const player = new Player(playlist, {
+        toggleDebug: () => {},
+        setViewport: () => {},
+      } as any);
+      return { player, playlist, layers, seek, state };
+    };
+
+    it('moves on when every item of the snapshot is blocked', () => {
+      const clock = useFakeTimers({ now: 1_000_000 });
+      const { player, playlist, layers, seek, state } = setupSnapshot();
+      try {
+        player.play({ loop: true });
+        clock.tick(2000);
+        state.held = true;
+        playlist.waitingForPlayableItem = true;
+        clock.tick(1000);
+        // Nothing else to play yet.
+        expect(seek.calledOnce).to.equal(true);
+
+        layers.push(layer(10000));
+        playlist.revision = 2;
+        clock.tick(100);
+        expect(seek.calledTwice).to.equal(true);
+        expect(seek.secondCall.args[0]).to.equal(10000);
+      } finally {
+        player.stop();
+        clock.restore();
+      }
+    });
   });
 
   it('does not restart while an item duration is not finite', () => {

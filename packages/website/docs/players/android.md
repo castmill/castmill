@@ -39,35 +39,30 @@ To build the player from source you need:
 
 ## Configure the server address
 
-The player's server options are compiled into the shared `@castmill/device` package. Set them in `packages/device/.env.local` and rebuild that package before you build the Android player:
+Choose the server on the device in **Settings** > **Server** in the [on-screen menu](on-screen-menu-and-debugging.md). Every player except the legacy adapter offers the same choices:
+
+| Option | Server |
+| --- | --- |
+| **Production** | `https://castmill.net` (used until you select another server) |
+| **Development** | `https://castmill.dev` |
+| **Custom…** | Opens a dialog where you type any other address, such as a self-hosted server or `http://192.168.1.10:4000` for local development. `https://` is added when you leave out the scheme. |
+
+Selecting a server saves it and reloads the player. The selection survives restarts and upgrades.
+
+To ship a build with another default server, set `VITE_DEFAULT_BASE_URL` when you build `@castmill/device` (next to `VITE_DASHBOARD_URL` below), then rebuild the player. If it is `https://castmill.net` or `https://castmill.dev`, that entry becomes the default. Any other address is added as a **Default** entry at the top of the list and is used until you select another server.
+
+The registration QR code opens the dashboard set by `VITE_DASHBOARD_URL` when you build `@castmill/device`. That dashboard belongs to the default server, so when you select another server, or when the build sets no `VITE_DASHBOARD_URL`, the player shows only the pincode, which you enter in that server's dashboard:
 
 ```dotenv
-VITE_PRODUCTION_BASE_URL=https://castmill.example.com
-VITE_DEV_BASE_URL=https://castmill-staging.example.com
+# packages/device/.env.local
+VITE_DASHBOARD_URL=https://app.castmill.example.com
+# Optional: default server for this build
 VITE_DEFAULT_BASE_URL=https://castmill.example.com
 ```
 
 ```bash
 yarn workspace @castmill/device build
 ```
-
-| Variable | Purpose |
-| --- | --- |
-| `VITE_PRODUCTION_BASE_URL` | Adds a **Production** option to the player's server list |
-| `VITE_DEV_BASE_URL` | Adds a **Stage** option |
-| `VITE_LOCAL_BASE_URL` | Adds a **Local** option for development |
-| `VITE_DEFAULT_BASE_URL` | Server used when the device has no saved selection |
-| `VITE_DASHBOARD_URL` | Dashboard address opened by the registration QR code |
-
-Use complete origins without a trailing slash. The player uses the first of these that is set:
-
-1. The server selected earlier in the player's **Settings** > **Server** menu.
-2. `VITE_DEFAULT_BASE_URL`.
-3. `VITE_DEV_BASE_URL`.
-4. `VITE_PRODUCTION_BASE_URL`.
-5. The first configured server option.
-
-The selection survives restarts and upgrades. A new build-time default does not replace a server that was already selected on the device.
 
 Settings that belong to the Android app itself go in `packages/platforms/android-player/src/.env.local`:
 
@@ -158,6 +153,6 @@ WebView debugging is enabled in the current build, so you can inspect the runnin
 
 ## Platform notes
 
-- **Local development servers.** On the device, `localhost` means the device itself. Use your computer's LAN address in `VITE_LOCAL_BASE_URL`, make the server listen on a non-loopback interface, and allow the port through your firewall.
-- **Changed server URL not used.** Build-time variables are compiled in. Rebuild `@castmill/device` and the APK, reinstall, and select the new server in **Settings** > **Server** or clear the app data.
+- **Local development servers.** On the device, `localhost` means the device itself. Enter your computer's LAN address with **Settings** > **Server** > **Custom…**, make the server listen on a non-loopback interface, and allow the port through your firewall.
+- **Changed server URL not used.** Select the server again in **Settings** > **Server**. After changing `VITE_DEFAULT_BASE_URL`, rebuild `@castmill/device` and the APK.
 - **Debug and release builds** are signed with different keys and cannot replace each other. Uninstall the existing app first, which removes its data.

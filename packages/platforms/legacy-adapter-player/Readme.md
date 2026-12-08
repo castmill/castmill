@@ -86,6 +86,22 @@ Use `yarn build` for a standalone workspace build, or `yarn build:server` to gen
 the files for the Castmill server. The server-targeted build uses `/legacy/` as its Vite
 base URL, so generated assets load from the same Castmill server.
 
+### Production (release) builds
+
+`build:server`, and therefore the Docker image and `yarn build:server` at the
+repository root, is a release build. To make a standalone release build:
+
+```bash
+yarn workspace @castmill/legacy-adapter-player build:release
+```
+
+Release builds (`vite build --mode release`) are minified with terser using
+ES5-only output for Chrome 38. They drop the `development` export condition, so
+Solid's development runtime is not bundled, and write external `.map` files,
+which the app-shell service worker does not cache. `yarn build` is a debug
+build: unminified, with inline source maps, for readable stack traces while
+developing. Validate release builds on old players before deploying.
+
 ---
 
 ## Serving from another origin

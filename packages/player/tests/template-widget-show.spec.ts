@@ -236,6 +236,77 @@ describe('TemplateWidget.show', () => {
     }
   });
 
+  it('retries an image that could not be loaded, e.g. offline, and unblocks the widget when it loads', async () => {
+    const sourceUrl = 'https://example.com/logo.png';
+    let online = false;
+    const loadedUrls: string[] = [];
+    globals.Image = class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(url: string) {
+        if (!url) return;
+        loadedUrls.push(url);
+        setTimeout(() => (online ? this.onload : this.onerror)?.());
+      }
+    };
+    const errors: unknown[] = [];
+    const widget = new TemplateWidget(
+      { getMedia: async () => undefined } as any,
+      {
+        widget: {
+          name: 'logo',
+          template: { type: 'image', opts: { url: sourceUrl } },
+        } as any,
+        config: { options: {}, data: {} } as any,
+        globals: {
+          target: 'poster',
+          reportError: (error: unknown) => errors.push(error),
+        } as any,
+      }
+    );
+    let blocked: unknown;
+    const blocking = widget.blocked$().subscribe((value) => {
+      blocked = value;
+    });
+    const warn = console.warn;
+    console.warn = () => {};
+    const clock = useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let shown = false;
+    const showing = firstValueFrom(
+      widget.show(dom.window.document.getElementById('root'), 0)
+    ).then(() => {
+      shown = true;
+    });
+    try {
+      await clock.tickAsync(0);
+      expect(loadedUrls).to.deep.equal([sourceUrl]);
+      expect(blocked).not.to.equal(undefined);
+
+      await clock.tickAsync(5000);
+      await clock.tickAsync(1000);
+      expect(loadedUrls).to.have.length(2);
+      expect(blocked).not.to.equal(undefined);
+      expect(shown).to.equal(false);
+
+      // Backoff doubles: the next attempt is 10 seconds after the last one.
+      online = true;
+      await clock.tickAsync(8000);
+      expect(loadedUrls).to.have.length(2);
+      await clock.tickAsync(1000);
+      await clock.tickAsync(1000);
+      await showing;
+      expect(loadedUrls).to.have.length(3);
+      expect(shown).to.equal(true);
+      expect(blocked).to.equal(undefined);
+      expect(errors).to.have.length(1);
+    } finally {
+      console.warn = warn;
+      blocking.unsubscribe();
+      clock.restore();
+      await widget.unload();
+    }
+  });
+
   it('isolates widget alignment from the host without overriding authored alignments', async () => {
     const root = dom.window.document.getElementById('root');
     root.style.textAlign = 'center';

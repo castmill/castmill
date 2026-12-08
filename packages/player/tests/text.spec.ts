@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import { afterEach, describe, it } from 'mocha';
 
 import {
+  autoFitText,
   observeTextContainerResize,
   observeTextContentChanges,
 } from '../src/widgets/template/text-autofit';
@@ -99,5 +100,49 @@ describe('observeTextContentChanges', () => {
     expect(observeTextContentChanges(textElement, () => undefined)).to.equal(
       null
     );
+  });
+});
+
+describe('autoFitText', () => {
+  // The rendered font never goes below `minFontEm`, like Android WebViews
+  // that clamp small fonts to a minimum size.
+  const createText = (textHeightPerEm: number, minFontEm = 0) => {
+    const container = {
+      getAttribute: () => null,
+      parentElement: null,
+      getBoundingClientRect: () => ({ width: 100, height: 100 }),
+    };
+    const style: Record<string, string> = {};
+    const text = {
+      textContent: 'Long description',
+      style,
+      parentElement: container,
+      getAttribute: () => null,
+      getBoundingClientRect: () => {
+        const size = Math.max(parseFloat(style.fontSize), minFontEm);
+        return { width: 100, height: size * textHeightPerEm };
+      },
+    };
+    return text as unknown as HTMLDivElement;
+  };
+
+  it('uses the largest size that fits', () => {
+    const text = createText(100);
+
+    const size = autoFitText(text, {});
+
+    expect(size).to.be.closeTo(1, 0.02);
+    expect(size).to.be.at.most(1);
+    expect(text.style.fontSize).to.equal(`${size}em`);
+  });
+
+  it('keeps a visible size when the clamped font never fits', () => {
+    const text = createText(1000, 0.2);
+
+    const size = autoFitText(text, {});
+
+    expect(size).to.be.greaterThan(0);
+    expect(text.style.fontSize).to.not.equal('0em');
+    expect(text.style.fontSize).to.equal(`${size}em`);
   });
 });
