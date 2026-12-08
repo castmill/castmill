@@ -419,6 +419,67 @@ describe('Playlist skipping of blocked items', () => {
         player.stop();
       }
     });
+
+    it('moves on to an appended layer when the last item of the pass is skipped', () => {
+      const a = seekable('a', 3000);
+      const b = seekable('b', 3000);
+      b.blocked.next(BLOCK);
+      const { playlist, player } = startPlayer([a, b]);
+      try {
+        clock.tick(1000);
+        playlist.add(seekable('c', 2000) as unknown as Layer);
+        // b is skipped at about 4 s, which wraps the playlist clock.
+        clock.tick(3500);
+
+        expect(names()).to.deep.equal(['a', 'c']);
+        expect(played[1].at).to.be.within(
+          3000 + BLOCKED_ITEM_SKIP_MS,
+          3000 + BLOCKED_ITEM_SKIP_MS + 2 * TICK_MS
+        );
+      } finally {
+        player.stop();
+      }
+    });
+
+    it('lets a held last item finish before moving on to an appended layer', () => {
+      const a = seekable('a', 3000);
+      const b = seekable('b', 3000);
+      const { playlist, player } = startPlayer([a, b]);
+      try {
+        clock.tick(1000);
+        playlist.add(seekable('c', 2000) as unknown as Layer);
+        clock.tick(4950);
+        // Held 50 ms before the end of the pass.
+        b.blocked.next(BLOCK);
+        clock.tick(800);
+        b.blocked.next(undefined);
+        expect(names()).to.deep.equal(['a', 'b']);
+
+        clock.tick(300);
+        expect(names()).to.deep.equal(['a', 'b', 'c']);
+        expect(played[2].at).to.be.within(6800, 6800 + 2 * TICK_MS);
+      } finally {
+        player.stop();
+      }
+    });
+
+    it('wraps at the length of a layer replaced on recovery', () => {
+      const a = seekable('a', 10000);
+      const { playlist, player } = startPlayer([a]);
+      const times: number[] = [];
+      player.on('time', (time: number) => times.push(time));
+      try {
+        clock.tick(1000);
+        const replacement = seekable('a', 7000) as unknown as Layer;
+        playlist.layers[0] = replacement;
+        playlist.emit('layer:replaced', a, replacement);
+        clock.tick(7000);
+
+        expect(Math.max(...times)).to.be.below(7000);
+      } finally {
+        player.stop();
+      }
+    });
   });
 });
 

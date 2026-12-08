@@ -53,6 +53,7 @@ export class Player extends EventEmitter {
   }
   timerSubscription?: Subscription;
   playing?: Subscription;
+  private detach?: () => void;
 
   show() {}
 
@@ -94,8 +95,8 @@ export class Player extends EventEmitter {
     const revision = this.playlist.revision;
     // Looping playback repeats the layers it started with until it restarts.
     const snapshot = this.playlist.layers?.slice();
-    // Then the layer list is tracked against the snapshot on the mapped
-    // playlist clock, which holds and skips, rather than the raw timer.
+    // Edits then take effect when the playlist completes a pass of the
+    // snapshot, including passes that end with a skipped item.
     const tracksSnapshot =
       opts.loop === true &&
       refreshOffsets &&
@@ -105,6 +106,30 @@ export class Player extends EventEmitter {
       snapshot!.reduce((acc, layer) => acc + layer.duration(), 0);
     let resumeAt = 0;
     let restartScheduled = false;
+    let passEnded = false;
+    if (tracksSnapshot) {
+      // Stall recovery swaps the layer instance without editing the list.
+      const onReplaced = (previous: Layer, replacement: Layer) => {
+        const index = snapshot!.indexOf(previous);
+        if (index !== -1) snapshot![index] = replacement;
+      };
+      this.playlist.on('layer:replaced', onReplaced);
+      this.detach = () => this.playlist.off('layer:replaced', onReplaced);
+    }
+    // Restarts outside of the callback that is emitting.
+    const restart = () => {
+      setTimeout(() => {
+        if (this.timerSubscription !== subscription) return;
+        if (!opts.loop && this.playlist.time >= this.playlist.duration()) {
+          this.stop();
+          this.emit('completed');
+          return;
+        }
+        this.stop();
+        if (opts.loop) this.playlist.time = resumeAt;
+        this.play({ ...opts, baseline: Date.now() });
+      }, 0);
+    };
     const timer$ = this.playlist.seek(startTime).pipe(
       first(),
       concatMap(([time]) => {
@@ -128,22 +153,17 @@ export class Player extends EventEmitter {
           }),
           filter((value) => {
             const wrapped = value < currTime;
-            const elapsed = value - currTime;
             currTime = value;
             if (restartScheduled) return false;
-            // A layer was added, removed or replaced: restart when the running
-            // snapshot ends on the playlist clock (the raw timer wraps at the
-            // new total and ignores holds), or right away when every item of
-            // the snapshot is blocked, and continue with the layer queued
-            // after the snapshot.
-            let snapshotEnds = false;
-            if (tracksSnapshot) {
-              if (this.playlist.revision === revision) return true;
-              const step = wrapped ? TIMER_RESOLUTION : elapsed;
-              snapshotEnds =
-                this.playlist.waitingForPlayableItem === true ||
-                this.playlist.time + step >= snapshotDuration();
-              if (!snapshotEnds) return true;
+            // A layer was added, removed or replaced: the playlist ends the
+            // pass (see `endPass`); only when every item of the snapshot is
+            // blocked does playback move on to the queued layers right away.
+            if (
+              tracksSnapshot &&
+              (this.playlist.revision === revision ||
+                this.playlist.waitingForPlayableItem !== true)
+            ) {
+              return true;
             }
             // Items without an explicit duration (e.g. videos) use a 10 s
             // fallback until their media has loaded. Finite playback
@@ -167,24 +187,10 @@ export class Player extends EventEmitter {
                   (layersChanged && playable(current))
             ) {
               restartScheduled = true;
-              resumeAt = snapshotEnds
+              resumeAt = tracksSnapshot
                 ? this.resumeOffset(snapshot![snapshot!.length - 1], current)
                 : 0;
-              // Restart outside of the timer callback that is emitting.
-              setTimeout(() => {
-                if (this.timerSubscription !== subscription) return;
-                if (
-                  !opts.loop &&
-                  this.playlist.time >= this.playlist.duration()
-                ) {
-                  this.stop();
-                  this.emit('completed');
-                  return;
-                }
-                this.stop();
-                if (opts.loop) this.playlist.time = resumeAt;
-                this.play({ ...opts, baseline: Date.now() });
-              }, 0);
+              restart();
               return false;
             }
             return true;
@@ -205,6 +211,21 @@ export class Player extends EventEmitter {
     this.playing = this.playlist
       .play(this.renderer, timer$, {
         loop: opts?.loop,
+        endPass: tracksSnapshot
+          ? () => {
+              if (restartScheduled || this.playlist.revision === revision) {
+                return false;
+              }
+              const current = this.playlist.layerDurations();
+              if (!playable(current)) return false;
+              passEnded = restartScheduled = true;
+              resumeAt = this.resumeOffset(
+                snapshot![snapshot!.length - 1],
+                current
+              );
+              return true;
+            }
+          : undefined,
       })
       .pipe(
         finalize(() => {
@@ -222,6 +243,10 @@ export class Player extends EventEmitter {
           this.errorReporter?.report({ category: 'playback', error: err });
         },
         complete: () => {
+          if (passEnded) {
+            restart();
+            return;
+          }
           this.timerSubscription?.unsubscribe();
           this.emit('completed');
         },
@@ -236,6 +261,8 @@ export class Player extends EventEmitter {
   }
 
   stop() {
+    this.detach?.();
+    this.detach = void 0;
     this.timerSubscription?.unsubscribe();
     this.playing?.unsubscribe();
 
