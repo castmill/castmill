@@ -3196,6 +3196,73 @@ describe('Castmill OS updates', () => {
     device['stopOsUpdateReports']?.();
   });
 
+  it('checks every 3 seconds while installing or activating, without a new target', async () => {
+    vi.useFakeTimers();
+    let status = { compatible: 'castmill-os-genericx86-64', state: 'idle' };
+    const machine = {
+      getSetting: vi.fn().mockResolvedValue(null),
+      getOsUpdateStatus: vi.fn(async () => status),
+    };
+    const device = new Device(machine as unknown as Machine, {} as never);
+    device['initOsUpdateReports'](replyingChannel([]) as any);
+    await vi.advanceTimersByTimeAsync(0);
+    const reads = () => machine.getOsUpdateStatus.mock.calls.length;
+    expect(reads()).toBe(1);
+
+    // Idle: the next check comes after 30 seconds, not before.
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(reads()).toBe(1);
+
+    // The OS started an update on its own (its maintenance window): the
+    // check at 30 seconds sees it, and the next ones come every 3 seconds.
+    status = { ...status, state: 'installing' };
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(reads()).toBe(2);
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(reads()).toBe(5);
+    status = { ...status, state: 'activating' };
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(reads()).toBe(8);
+
+    // Done: one more fast check sees it, then every 30 seconds again.
+    status = { ...status, state: 'idle' };
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(reads()).toBe(9);
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(reads()).toBe(9);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(reads()).toBe(10);
+    device['stopOsUpdateReports']?.();
+  });
+
+  it('goes back to a check every 30 seconds two minutes after a target, if nothing is installing', async () => {
+    vi.useFakeTimers();
+    const status = { compatible: 'castmill-os-genericx86-64', state: 'idle' };
+    const machine = {
+      getSetting: vi.fn().mockResolvedValue(null),
+      getOsUpdateStatus: vi.fn(async () => status),
+      setOsUpdate: vi.fn().mockResolvedValue(undefined),
+    };
+    const device = new Device(machine as unknown as Machine, {} as never);
+    device['initOsUpdateReports'](replyingChannel([]) as any);
+    await vi.advanceTimersByTimeAsync(0);
+    const reads = () => machine.getOsUpdateStatus.mock.calls.length;
+
+    device['setOsUpdate']({ version: '0.5.0' });
+    await vi.advanceTimersByTimeAsync(0);
+    const start = reads();
+
+    // 120 seconds of checks every 3 seconds...
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(reads()).toBe(start + 40);
+    // ...then the next one only after 30 seconds.
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(reads()).toBe(start + 40);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(reads()).toBe(start + 41);
+    device['stopOsUpdateReports']?.();
+  });
+
   it('keeps one chain of checks when a target arrives during a check', async () => {
     vi.useFakeTimers();
     let release: (() => void) | undefined;
