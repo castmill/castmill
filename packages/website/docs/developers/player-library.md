@@ -70,7 +70,7 @@ A new platform implements the `Machine` interface from `@castmill/device` and pr
 | Method | Required | Purpose |
 | --- | --- | --- |
 | `getMachineGUID()` | Yes | Return a stable, unique hashed hardware ID, for example a SHA-256 hash of the MAC address. The device sends this value unchanged to the server. |
-| `getDeviceInfo()` | Yes | Software and hardware versions shown in the dashboard |
+| `getDeviceInfo()` | Yes | Software and hardware versions shown in the dashboard. Set `appCommit` to the short git commit the app was built from; the players get it from the `__CASTMILL_GIT_COMMIT__` build constant (override with `CASTMILL_GIT_COMMIT`). |
 | `storeCredentials()`, `getCredentials()`, `removeCredentials()` | Yes | Keep the device credentials received at registration in secure storage |
 | `getSetting()`, `setSetting()` | Yes | Persist settings such as the server address and orientation |
 | `getLocation()`, `getTimezone()` | Yes, for registration | Registration calls both methods. `getLocation()` may return `undefined` when location is unavailable. |

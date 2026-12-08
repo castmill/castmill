@@ -1572,6 +1572,7 @@
       "title": "معلومات",
       "platform": "المنصة",
       "playerVersion": "إصدار المشغل",
+      "buildCommit": "إيداع البناء",
       "operatingSystem": "نظام التشغيل",
       "hardware": "الأجهزة",
       "cpu": "المعالج",

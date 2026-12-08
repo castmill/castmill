@@ -1,5 +1,6 @@
 import {
   BrowserMachine,
+  type DeviceInfo,
   type Orientation,
   type OrientationResult,
   type HardwareCapabilities,
@@ -19,8 +20,14 @@ import {
   setWebosOrientation,
 } from '../webos-legacy-api';
 import { PING_INTERVAL } from './legacy-machine';
+import { BUILD_COMMIT } from '../build-info';
 
 export class WebosLegacyMachine extends BrowserMachine {
+  async getDeviceInfo(): Promise<DeviceInfo> {
+    const info = await super.getDeviceInfo();
+    return BUILD_COMMIT ? { ...info, appCommit: BUILD_COMMIT } : info;
+  }
+
   getHardwareCapabilities(): Promise<HardwareCapabilities> {
     return getWebosHardwareCapabilities();
   }

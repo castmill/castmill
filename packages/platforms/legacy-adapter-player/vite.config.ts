@@ -7,6 +7,23 @@ import legacy from '@vitejs/plugin-legacy';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { createAppShellWorker } from './build/app-shell-worker';
+import { execSync } from 'node:child_process';
+
+// The short git commit shown after the player version. Builds without a git
+// checkout can pass it in CASTMILL_GIT_COMMIT.
+const gitCommit = (): string => {
+  const commit = process.env.CASTMILL_GIT_COMMIT || process.env.GITHUB_SHA;
+  if (commit) return commit.slice(0, 8);
+  try {
+    return execSync('git rev-parse --short=8 HEAD', {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+      .toString()
+      .trim();
+  } catch {
+    return '';
+  }
+};
 
 const collectOutputFiles = async (
   outputDirectory: string,
@@ -197,6 +214,7 @@ export default defineConfig(({ mode }) => {
       // devtools(),
       solidPlugin(),
     ],
+    define: { __CASTMILL_GIT_COMMIT__: JSON.stringify(gitCommit()) },
     base: '',
     publicDir: 'public',
     server: {

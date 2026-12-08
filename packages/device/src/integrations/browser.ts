@@ -174,6 +174,11 @@ export class BrowserMachine implements Machine {
       appType: browser.name,
       appVersion:
         typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.0',
+      // Not defined in the device build itself, so the app that bundles the
+      // device package can set its own commit.
+      ...(typeof __CASTMILL_GIT_COMMIT__ === 'string' && __CASTMILL_GIT_COMMIT__
+        ? { appCommit: __CASTMILL_GIT_COMMIT__ }
+        : {}),
       os: os,
       hardware: navigator.platform || 'Unknown',
       userAgent: userAgent,

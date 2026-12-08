@@ -5,6 +5,8 @@ import { App } from '@capacitor/app';
 import { Preferences } from '@capacitor/preferences';
 import { Castmill } from '../../plugins/castmill';
 
+vi.mock('../build-info', () => ({ BUILD_COMMIT: 'abcd1234' }));
+
 vi.mock('@capacitor/device', () => ({
   Device: {
     getId: vi.fn(),
@@ -188,6 +190,7 @@ describe('AndroidMachine', () => {
     expect(info).toEqual({
       appType: 'android',
       appVersion: '1.0.0',
+      appCommit: 'abcd1234',
       os: 'android',
       hardware: 'Pixel',
       environmentVersion: '12',

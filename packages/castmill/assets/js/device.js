@@ -15,6 +15,9 @@ import {
   withDefaultServer,
 } from '@castmill/device';
 import { enableDebugOverlayFromEnv } from '@castmill/player';
+// Bundled into assets/device.css by the same esbuild run as this file, so the
+// CSS module class names always match the device code.
+import '@castmill/device/dist/style.css';
 
 // Inlined by esbuild from the VITE_DEBUG_OVERLAY environment variable, see
 // config/config.exs. The optional chain keeps the player booting if a build

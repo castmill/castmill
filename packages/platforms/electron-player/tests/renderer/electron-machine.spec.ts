@@ -1,6 +1,10 @@
 import { vi, describe, it, beforeEach, afterEach, expect } from 'vitest';
 import { ElectronMachine } from '../../src/renderer/src/classes/electron-machine';
 
+vi.mock('../../src/renderer/src/build-info', () => ({
+  BUILD_COMMIT: 'abcd1234',
+}));
+
 // ── Mock globals ────────────────────────────────────────────────────────────
 // window.api – Electron preload bridge
 const mockApi = {
@@ -319,6 +323,7 @@ describe('ElectronMachine', () => {
       expect(info).toEqual({
         appType: 'Electron-test',
         appVersion: '1.2.3',
+        appCommit: 'abcd1234',
         os: 'Linux 6.1.0',
         hardware: 'Test Hardware Model',
         environmentVersion: '32.0.0',

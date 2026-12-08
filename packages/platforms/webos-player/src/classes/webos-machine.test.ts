@@ -1,5 +1,7 @@
 import { vi, describe, it, beforeEach, afterEach, expect } from 'vitest';
 import { sha256 } from 'js-sha256';
+
+vi.mock('../build-info', () => ({ BUILD_COMMIT: 'abcd1234' }));
 import {
   CPU_SAMPLE_INTERVAL_MS,
   FIRMWARE_DOWNLOAD_TIMEOUT_MS,
@@ -144,6 +146,7 @@ describe('WebosMachine', () => {
     expect(deviceInfoResult).toEqual({
       appType: 'LG WebOS',
       appVersion: '1.0.0',
+      appCommit: 'abcd1234',
       os: 'LG WebOS',
       hardware: '55XS2E-BH',
       environmentVersion: '4.2.1',

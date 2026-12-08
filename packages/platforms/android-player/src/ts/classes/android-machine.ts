@@ -11,6 +11,7 @@ import {
   pickHardwareInfo,
 } from '@castmill/device';
 import { Castmill } from '../../plugins/castmill';
+import { BUILD_COMMIT } from '../build-info';
 
 export interface AndroidMachineOptions {
   /**
@@ -209,6 +210,7 @@ export class AndroidMachine implements Machine {
     return {
       appType: deviceInfo.platform,
       appVersion: appInfo.version,
+      ...(BUILD_COMMIT ? { appCommit: BUILD_COMMIT } : {}),
       os: deviceInfo.operatingSystem,
       hardware: deviceInfo.model,
       environmentVersion: deviceInfo.osVersion,

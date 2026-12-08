@@ -8,6 +8,7 @@ import {
   sendPlayerReady,
   updatePlayer,
 } from '../electron-legacy-api';
+import { BUILD_COMMIT } from '../build-info';
 
 export class ElectronLegacyMachine
   extends BrowserMachine
@@ -43,6 +44,7 @@ export class ElectronLegacyMachine
     return {
       appType: 'Electron legacy adapter',
       appVersion: environment.versionStr,
+      ...(BUILD_COMMIT ? { appCommit: BUILD_COMMIT } : {}),
       os: 'Electron',
       hardware: environment.model,
       chromiumVersion,

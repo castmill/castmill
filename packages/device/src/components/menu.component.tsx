@@ -124,6 +124,7 @@ export const MenuComponent: Component<MenuProps> = (props) => {
       <h1>Castmill Player</h1>
       <p>
         Version: {deviceInfo()?.appType} {deviceInfo()?.appVersion}
+        {deviceInfo()?.appCommit ? ` (${deviceInfo()?.appCommit})` : ''}
       </p>
       <p>OS: {deviceInfo()?.os}</p>
     </>

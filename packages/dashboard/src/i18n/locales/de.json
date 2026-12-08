@@ -1594,6 +1594,7 @@
       "title": "Informationen",
       "platform": "Plattform",
       "playerVersion": "Player-Version",
+      "buildCommit": "Build-Commit",
       "operatingSystem": "Betriebssystem",
       "hardware": "Hardware-Ausstattung",
       "cpu": "Prozessor",
