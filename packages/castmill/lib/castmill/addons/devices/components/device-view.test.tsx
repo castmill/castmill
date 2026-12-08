@@ -236,6 +236,38 @@ describe('Device view layout', () => {
   });
 });
 
+describe('Screens tab', () => {
+  const titles = (device: Partial<Device>) => {
+    render(() => (
+      <DeviceView
+        baseUrl="/api"
+        organization_id="org-1"
+        device={{ id: 'device-1', orientation: 0, ...device } as Device}
+      />
+    ));
+    const all = screen.getAllByRole('tab').map((tab) => tab.title);
+    cleanup();
+    return all;
+  };
+
+  it('is there for every Castmill OS device, with or without a screens report', () => {
+    for (const device of [
+      { displays_report: { revision: 0 } },
+      { os_status: { compatible: 'castmill-os-genericx86-64', state: 'idle' } },
+      { info: { appType: 'Castmill OS' } },
+    ] as Partial<Device>[]) {
+      expect(titles(device)).toContain('devices.displays.title');
+    }
+  });
+
+  it('is not there for other devices', () => {
+    expect(titles({})).not.toContain('devices.displays.title');
+    expect(
+      titles({ info: { appType: 'Android' } } as Partial<Device>)
+    ).not.toContain('devices.displays.title');
+  });
+});
+
 describe('Castmill OS tab', () => {
   it('appears when the first report arrives and keeps the selected tab', () => {
     const [device, setDevice] = createSignal({
