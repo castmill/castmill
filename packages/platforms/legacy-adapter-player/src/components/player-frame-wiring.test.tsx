@@ -91,8 +91,9 @@ describe('PlayerFrame playback controller selection', () => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(userAgent);
     render(() => <PlayerFrame />);
     await waitFor(() => expect(mountDevice).toHaveBeenCalledOnce());
-    expect(vi.mocked(Device).mock.calls[0][2]).toEqual(
-      webos
+    expect(vi.mocked(Device).mock.calls[0][2]).toEqual({
+      serverSelection: false,
+      ...(webos
         ? {
             transport: WebosWebSocket,
             createVideoPlaybackController: createWebosVideoPlayback,
@@ -103,8 +104,8 @@ describe('PlayerFrame playback controller selection', () => {
               reportUnexpectedExit: true,
               bypassMediaCache: expect.any(Function),
             }
-          : undefined
-    );
+          : {}),
+    });
   });
 
   it('uses the browser media cache only for the public broker origin on Android', async () => {

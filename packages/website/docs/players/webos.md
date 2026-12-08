@@ -54,14 +54,7 @@ The build fails when the libraries are missing, because the player would otherwi
 
 ## Configure the server address
 
-The server options are compiled into the shared `@castmill/device` package, not into this app. Set them in `packages/device/.env.local`:
-
-```dotenv
-VITE_PRODUCTION_BASE_URL=https://castmill.example.com
-VITE_DEFAULT_BASE_URL=https://castmill.example.com
-```
-
-The variables and the selection order are the same as for the [Android player](android.md#configure-the-server-address). The display saves its selected server in `file://internal/castmill-BASE_URL.txt`, and a new build-time default does not replace it.
+Choose the server on the display in **Settings** > **Server** in the [on-screen menu](on-screen-menu-and-debugging.md): **Production** (`https://castmill.net`, the default), **Development** (`https://castmill.dev`), or **Custom…** to type any other address with the remote. The choices, and the optional build-time `VITE_DEFAULT_BASE_URL` default, are the same as for the [Android player](android.md#configure-the-server-address). The display saves its selected server in `file://internal/castmill-BASE_URL.txt`.
 
 Settings for this app go in `packages/platforms/webos-player/.env.local`. Create it from the template:
 

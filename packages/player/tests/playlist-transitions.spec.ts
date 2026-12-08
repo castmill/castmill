@@ -496,6 +496,21 @@ describe('Renderer transitions and preloading', () => {
     expect(renderer.transitionStats.forced).to.equal(1);
   });
 
+  it('unmounts a discarded layer but keeps the visible one', () => {
+    const a = named(fakeLayer('a'));
+    const b = named(fakeLayer('b'));
+    play(a);
+    renderer.prepare(asLayer(b));
+    expect(mounted()).to.deep.equal(['a', 'b']);
+
+    renderer.discard(asLayer(a));
+    renderer.discard(asLayer(b));
+    expect(a.unload.called).to.equal(false);
+    expect(b.unload.calledOnce).to.equal(true);
+    expect(renderer.getPreparedLayer()).to.equal(undefined);
+    expect(mounted()).to.deep.equal(['a']);
+  });
+
   it('drops a prepared layer that gets blocked and loads it again later', () => {
     const a = named(fakeLayer('a'));
     const b = named(fakeLayer('b', 3000, { manualShow: true }));
@@ -612,6 +627,26 @@ describe('Playlist transitions', () => {
       'a',
     ]);
     expect(played[1].transition?.duration).to.equal(500);
+    expect(played[2].transition?.duration).to.equal(500);
+  });
+
+  it('transitions into the first item when looping playback restarts', () => {
+    const a = fakeLayer('a', 3000);
+    const b = fakeLayer('b', 2000);
+    const playlist = start([a, b]);
+
+    run(4900);
+    // The player restarts at the loop boundary when item durations change.
+    subscription!.unsubscribe();
+    playlist.time = 0;
+    subscription = playlist.play(renderer, timer$, { loop: true }).subscribe();
+    timer$.next(0);
+
+    expect(played.map(({ layer }) => layer.name)).to.deep.equal([
+      'a',
+      'b',
+      'a',
+    ]);
     expect(played[2].transition?.duration).to.equal(500);
   });
 
@@ -790,6 +825,24 @@ describe('Transition animations', () => {
     sweep.init(src, dst);
     expect(src.el.style.backgroundColor).to.equal('');
     sweep.reset();
+  });
+
+  it('promotes the fading layers during a crossfade and releases them', () => {
+    const { parent, src, dst } = layers();
+    const fade = new CrossFade({ duration: 1000 });
+    fade.init(src, dst);
+    // Over an opaque backdrop only the incoming layer fades.
+    expect(dst.el.style.willChange).to.equal('opacity');
+    expect(src.el.style.willChange).to.equal('');
+    fade.reset();
+    expect(dst.el.getAttribute('style')).to.equal('position: absolute;');
+
+    parent.style.backgroundImage = 'url(bg.png)';
+    fade.init(src, dst);
+    expect(src.el.style.willChange).to.equal('opacity');
+    expect(dst.el.style.willChange).to.equal('opacity');
+    fade.reset();
+    expect(src.el.getAttribute('style')).to.equal('position: absolute;');
   });
 
   it('pushes the outgoing layer out to the left with side scroll', () => {

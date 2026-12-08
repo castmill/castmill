@@ -505,6 +505,8 @@ describe('Layout widget duration before rendering', () => {
       { target: 'poster', recoverStalledPlayback: true, reportError }
     );
     const [outgoing] = playlist.layers;
+    const replaced = spy();
+    playlist.on('layer:replaced', replaced);
     const renderer = new Renderer(dom.window.document.getElementById('root'));
     const ticks = new Subject<number>();
     const playback = playlist.play(renderer, ticks, { loop: true }).subscribe();
@@ -531,6 +533,9 @@ describe('Layout widget duration before rendering', () => {
 
         const [replacement] = playlist.layers;
         expect(replacement).not.to.equal(outgoing);
+        expect(replaced.calledOnceWithExactly(outgoing, replacement)).to.equal(
+          true
+        );
         expect(reportError.firstCall.args[0]).to.deep.include({
           code: 'playlist-stall-restart',
           context: { playlistId: 41, layerName: 'item' },

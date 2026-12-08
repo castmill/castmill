@@ -6,6 +6,13 @@ def releaseKeyAlias = System.getenv('CM_ANDROID_KEY_ALIAS')
 def releaseKeyPassword = System.getenv('CM_ANDROID_KEY_PASSWORD')
 def hasReleaseSigning = releaseStoreFile && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
 
+// The app version follows package.json: 1.2.3 -> versionName "1.2.3",
+// versionCode 10203. CM_ANDROID_VERSION_CODE overrides the code.
+def playerVersion = new groovy.json.JsonSlurper().parse(file('../../package.json')).version
+def versionParts = playerVersion.tokenize('.-+')
+def playerVersionCode = System.getenv('CM_ANDROID_VERSION_CODE')?.toInteger() ?:
+    (versionParts[0] as int) * 10000 + (versionParts[1] as int) * 100 + (versionParts[2] as int)
+
 android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -17,8 +24,8 @@ android {
         applicationId "com.castmill.android.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode playerVersionCode
+        versionName playerVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

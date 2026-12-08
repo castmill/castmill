@@ -37,6 +37,16 @@ the current and next photos assigned, releasing evicted backgrounds, preloader
 references and render-only Blob URLs. Remove inactive elements from layout with
 `display: none` as well; empty animated elements can retain GPU surfaces.
 Eagerly decoding a whole property gallery can exhaust legacy player memory.
+Displayed (prepared) carousel photos use `will-change: transform, opacity` so
+each stays on its own compositor layer; without it Android WebViews
+re-rasterize the full photo when it becomes visible, causing a 50–170 ms hitch
+at each transition start. Carousel playback syncs once per animation frame
+(`startFrameLoop` in `src/utils/frame-loop.ts`), not on a 16 ms interval that
+drifts against vsync and makes tweens skip or repeat frames.
+Playlist crossfades set `will-change: opacity` on the fading layers in
+`CrossFade.init` (restored on `reset`): unpromoted full-screen opacity fades
+measured ~60% janky frames on an RK3568 Android WebView versus ~20% promoted.
+Transform transitions already use `force3D` and measured ~1–3%.
 If the next photo is not ready at its
 transition, hold the fully loaded current photo and extend the slot by the wait.
 Seeks must also wait for their selected visible photos before handoff.
@@ -48,6 +58,13 @@ Cache URL resolution or CSS background assignment alone is not readiness.
 Old Crosswalk uses image load events without requiring `Image.decode`.
 Image errors or a 30-second load/decode timeout report a media-load failure and
 block the item for the playlist's existing skip mechanism; never mark it ready.
+Failed image components and carousel photos retry through the cache with
+backoff (5 s doubling to 60 s), so a blocked single-item playlist recovers once
+the asset is reachable instead of staying blank. The device pre-caches each
+playlist widget's fonts and literal template image/video URLs (for example a
+widget-asset logo) with its option media, so content fetched online can
+cold-start offline before it has been shown. Data-bound URLs are only cached
+when rendered.
 All declared fonts must finish loading and join `document.fonts` before rendering
 the template. The renderer keeps the outgoing layer until the incoming layer
 emits readiness; cancellation must not commit an unfinished handoff.
@@ -371,7 +388,7 @@ signage hardware and must be preserved by compatibility changes:
 | --- | --- |
 | IndexedDB/Dexie can fail to open or report unsupported schema/key-path behavior. | Do not open IndexedDB on WebOS. Use `MemoryCache`; persist only eligible public media through the native wrapper. |
 | The player needs live channel data, code, and protected resources at startup. | Legacy adapter: start online; a service-worker app shell and native media files are not enough to start offline. Native player: data/code saved with SCAP `writeFile` allow an offline cold start. |
-| Native wrapper downloads cannot attach authorization headers and log their input URLs. | Send only unsigned public `/medias/` or unsigned external media to `fetchFile`; load protected, query-bearing, and code/data resources through authenticated XHR into session-only blob URLs. |
+| Native wrapper downloads cannot attach authorization headers and log their input URLs. | Send only unsigned public `/medias/` and `/widget_assets/` or unsigned external media to `fetchFile`; load protected, query-bearing, and code/data resources through authenticated XHR into session-only blob URLs. |
 | Video decoders can omit readiness events or stall after source/seek changes. | Use `WebosVideoPlayback` and bounded metadata/seek recovery; report a final error without taking down the containing layout. |
 | Local-wrapper `postMessage` events can use `null`, `file:`, or `file://` origins and lose parent `WindowProxy` identity. | Accept the exact `console` payload through the narrowly scoped WebOS file-origin exception only; keep network-parent validation strict. |
 | Solid may not apply DOM created or changed after player mount. | Mount essential startup/debug DOM during initial render and set its visibility directly when the wrapper invokes it. |
@@ -393,7 +410,7 @@ is unavailable on an older browser or an HTTP origin.
 bridge is initialized only on its corresponding platform, so a WebOS message
 cannot also be handled by the Android bridge.
 
-WebOS stores public `/medias/` files and unsigned external media through the wrapper's
+WebOS stores public `/medias/` and `/widget_assets/` files and unsigned external media through the wrapper's
 native `fetchFile` API, avoiding browser storage for videos. The
 source-to-local URL map is persisted without credentials; native files are
 removed through `storage_removeFile` using their local path because the
@@ -587,6 +604,12 @@ Auto-fit text must compare the rendered text bounds with the available parent bo
 Do not use the fixed text container's own width as a proxy for text width; it remains
 the same while its content overflows, causing clipping instead of font reduction.
 
+Android WebViews clamp computed font sizes to a minimum (e.g. 8 device px), so
+very long text may never fit at any size. `autoFitText`
+(`src/widgets/template/text-autofit.ts`) then keeps the smallest size tried;
+never fall back to `0em`. A collapsed shrink-to-fit container triggers a refit at
+full size and an endless flicker loop that desktop Chrome does not reproduce.
+
 ## Build and Verify
 
 `@castmill/device` bundles `@castmill/player`. After changing player source, rebuild
@@ -601,6 +624,15 @@ yarn workspace @castmill/legacy-adapter-player build:server
 The final command writes the adapter served by Phoenix to
 `packages/castmill/priv/static/legacy/`. Rebuilding only `@castmill/player` leaves
 the stale player implementation embedded in `@castmill/device/dist`.
+
+`build:server`, the webOS player's `build:release`/`package:release`, and the
+adapter's `build:release` are release builds (`vite build --mode release`):
+minified by terser with `ecma: 5` output, without the `development` export
+condition (which would bundle Solid's dev runtime), and with external source
+maps (except the webOS player's release IPK, which ships none). Plain `yarn build` stays unminified for readable device stack traces.
+Never use inline source maps: they multiply the chunk that old displays must
+parse at startup. After changing build settings, parse the output as ES5 (for
+example with `acorn`, `ecmaVersion: 5`) and test on old hardware.
 
 The legacy adapter build also generates `/legacy/sw.js` from the final Vite
 output. The worker precaches one complete, content-addressed adapter release and

@@ -1,28 +1,56 @@
 import { WebPlugin } from '@capacitor/core';
-import type { HardwareCapabilities } from '@castmill/device';
-import type { CastmillPlugin } from './definitions';
+import type { HardwareCapabilities, TelemetryData } from '@castmill/device';
+import type {
+  CastmillPlugin,
+  HardwareInfo,
+  PrivilegeStatus,
+} from './definitions';
 
 /**
- * Web implementation of the Castmill plugin. No actual real functionality.
+ * Web implementation of the Castmill plugin, for development in a browser.
+ * It has no privileges and reports nothing it cannot know.
  */
 export class CastmillWeb extends WebPlugin implements CastmillPlugin {
   constructor() {
     super();
   }
 
+  getPrivileges(): Promise<PrivilegeStatus> {
+    return Promise.resolve({ privileged: false });
+  }
+
   restart(): Promise<void> {
-    console.log('restart');
+    location.reload();
     return Promise.resolve();
   }
 
   reboot(): Promise<void> {
-    console.log('reboot');
-    return Promise.resolve();
+    return Promise.reject(this.unimplemented('Not available in a browser'));
+  }
+
+  shutdown(): Promise<void> {
+    return Promise.reject(this.unimplemented('Not available in a browser'));
   }
 
   quit(): Promise<void> {
     console.log('quit');
     return Promise.resolve();
+  }
+
+  installUpdate(): Promise<{ updated: boolean }> {
+    return Promise.reject(this.unimplemented('Not available in a browser'));
+  }
+
+  clearCache(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  getTelemetry(): Promise<TelemetryData> {
+    return Promise.reject(this.unimplemented('Not available in a browser'));
+  }
+
+  getHardwareInfo(): Promise<HardwareInfo> {
+    return Promise.resolve({});
   }
 
   // A browser can't tell; the device detects what it can.

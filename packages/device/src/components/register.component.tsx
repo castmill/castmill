@@ -14,10 +14,13 @@ export function RegisterComponent(props: { device: Device; pincode: string }) {
     const handleResize = () => setWindowWidth(window.innerWidth);
     window.addEventListener('resize', handleResize);
 
+    // Without a known dashboard for this server, a QR code would open the
+    // wrong one, so only the pincode is shown.
+    const dashboardUrl = props.device.getRegistrationDashboardUrl();
+    if (!dashboardUrl) return;
+
     try {
       // Generate QR code for the registration URL with responsive sizing
-      const dashboardUrl =
-        import.meta.env.VITE_DASHBOARD_URL || window.location.origin;
       const registrationUrl = `${dashboardUrl.replace(/\/$/, '')}/?registrationCode=${encodeURIComponent(props.pincode)}`;
 
       // Make QR code size responsive to screen dimensions
@@ -60,7 +63,7 @@ export function RegisterComponent(props: { device: Device; pincode: string }) {
         </header>
 
         <div class={styles.content}>
-          <PincodeComponent pincode={props.pincode} />
+          <PincodeComponent pincode={props.pincode} qrCode={!!qrCodeUrl()} />
 
           {qrCodeUrl() && (
             <div class={styles.qrSection}>

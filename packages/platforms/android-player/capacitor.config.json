@@ -12,7 +12,6 @@
   },
   "android": {
     "package": "com.castmill.android.app",
-    "allowMixedContent": true,
-    "webContentsDebugging": true
+    "allowMixedContent": true
   }
 }

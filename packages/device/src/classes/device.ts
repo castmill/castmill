@@ -1,4 +1,11 @@
 import { EventEmitter } from 'eventemitter3';
+import {
+  DEFAULT_SERVERS,
+  getDefaultServer,
+  normalizeServerUrl,
+  remoteOrigin,
+  type DeviceServer,
+} from './servers';
 import { Channel as PhoenixChannel, Socket } from 'phoenix';
 import {
   Player,
@@ -56,6 +63,10 @@ import { OrientationManager } from './orientation';
 import { ControlConnection, reconnectDelay } from './control-connection';
 import { showDeviceToast } from './device-toast';
 import {
+  getWidgetTemplateMedias,
+  resolveWidgetFontUrls,
+} from './template-medias';
+import {
   AutomationDebugOverlay,
   AutomationEngine,
   AutomationRegistry,
@@ -77,6 +88,9 @@ const OS_UPDATE_RETRIES = 10;
 const DEFAULT_MAX_LOGS = 100;
 const DEFAULT_FETCH_TIMEOUT_MS = 5000;
 const PROGRAMMING_LOOP_INTERVAL_MS = 5000;
+// How long queueing a playlist waits for the fixed media of its widget
+// templates (e.g. carousel photos on other hosts); the rest keeps caching.
+const TEMPLATE_MEDIA_WAIT_MS = 10000;
 // How often the idle effect checks for content, and how many checks in a row
 // must find none before it shows. The delay bridges the short gaps while one
 // playlist ends and the next one is queued.
@@ -163,6 +177,13 @@ export type ServerConnectionStatus =
   | 'connected'
   | 'disconnected';
 
+/** The playlist the device is playing, and the channel scheduling it. */
+export interface PlaybackInfo {
+  playlist: string;
+  /** Missing for automation content, which no channel schedules. */
+  channel?: string;
+}
+
 export interface DeviceIdentity {
   id: string;
   name: string;
@@ -173,6 +194,30 @@ class RecoveryBlockedError extends Error {
     super('Device recovery blocked for security reasons');
     this.name = 'RecoveryBlockedError';
   }
+}
+
+/**
+ * Wraps a rejection value in an Error. Platform APIs such as SCAP reject with
+ * plain `{ errorCode, errorText }` objects, so their text and code form the
+ * message and the original value is kept as `cause`.
+ */
+export function toError(error: unknown): Error {
+  if (error instanceof Error) return error;
+  let message = String(error);
+  if (error && typeof error === 'object') {
+    const { errorText, errorCode } = error as {
+      errorText?: unknown;
+      errorCode?: unknown;
+    };
+    const parts = [errorText, errorCode].filter(
+      (value) =>
+        (typeof value === 'string' && value !== '') || typeof value === 'number'
+    );
+    if (parts.length) message = parts.join(' ');
+  }
+  const failure = new Error(message);
+  (failure as Error & { cause?: unknown }).cause = error;
+  return failure;
 }
 
 export interface DeviceMessage {
@@ -321,6 +366,10 @@ export class Device extends EventEmitter {
   private contentQueue?: Playlist;
   /** Fingerprint of the JSON playlist each programming layer plays. */
   private programmingPlaylists = new WeakMap<Layer, string>();
+  /** What each queued layer plays, for the menu's status. */
+  private playbackSources = new WeakMap<Layer, PlaybackInfo>();
+  /** The channel each programming playlist was last scheduled from. */
+  private playlistChannels = new Map<string, string>();
   private player?: Player;
   private channels: Channel[] = [];
   private channelIndex = 0;
@@ -353,6 +402,9 @@ export class Device extends EventEmitter {
   private osUpdateTarget?: OsUpdateTarget;
   private osUpdateRetry?: ReturnType<typeof setTimeout>;
   private stopOsUpdateReports?: () => void;
+  private stopCapabilityUpdates?: () => void;
+  // The credentials whose device info was reported after logging in.
+  private reportedCredentials?: Credentials;
   private automationsLoad?: Promise<void>;
   private automationsLoadQueued = false;
   private wakeProgramming?: () => void;
@@ -361,6 +413,7 @@ export class Device extends EventEmitter {
   // hosted at the same domain as this device and accessible through a relative path.
   // Hence, the default value is an empty string.
   private baseUrl = '';
+  private fixedServer = false;
 
   public id?: string;
   public name?: string;
@@ -385,6 +438,17 @@ export class Device extends EventEmitter {
        * the clock source and the interrupt action.
        */
       automationRegistry?: AutomationRegistry;
+      /**
+       * Servers offered in the device menu. Defaults to `DEFAULT_SERVERS`;
+       * the server marked `default` (or the first one) is used until another
+       * is selected.
+       */
+      servers?: readonly DeviceServer[];
+      /**
+       * Set to false when the player decides the server itself (legacy
+       * adapter), so the device menu does not offer server selection.
+       */
+      serverSelection?: boolean;
     }
   ) {
     super();
@@ -426,7 +490,15 @@ export class Device extends EventEmitter {
     //this.contentQueue.add(intro);
   }
 
+  /**
+   * @param baseUrl - A fixed server (the legacy adapter's embedding player
+   * or the server hosting the player decides it). The menu then does not
+   * offer server selection. Credentials saved for another server are removed
+   * so they are never sent to this one.
+   */
   async init(baseUrl?: string) {
+    this.fixedServer = baseUrl !== undefined;
+    if (baseUrl !== undefined) await this.pinServer(baseUrl);
     this.baseUrl = baseUrl ?? (await this.getBaseUrl());
     try {
       await this.orientationManager.restore();
@@ -560,6 +632,18 @@ export class Device extends EventEmitter {
       this.errorReporter
     );
 
+    let retireScheduled = false;
+    this.player.on('time', () => {
+      if (retireScheduled || !this.contentQueue || this.contentQueue.length < 2)
+        return;
+      retireScheduled = true;
+      // Restart outside of the timer callback that is emitting.
+      setTimeout(() => {
+        retireScheduled = false;
+        this.retireFinishedProgramming();
+      }, 0);
+    });
+
     this.startAutomations(device.id, content);
 
     this.emitProgress(5, 5, 'Starting player');
@@ -596,6 +680,10 @@ export class Device extends EventEmitter {
           const calendar = this.channels[this.channelIndex];
           const entry = calendar.getPlaylistAt(Date.now());
           if (entry) {
+            this.playlistChannels.set(
+              String(entry.playlist),
+              calendar.attrs.name
+            );
             const jsonPlaylist: JsonPlaylist | void =
               await this.resourceManager.getData(
                 `${this.baseUrl}/devices/${device.id}/playlists/${entry.playlist}`,
@@ -607,14 +695,14 @@ export class Device extends EventEmitter {
               continue;
             }
 
+            if (jsonPlaylist) this.resolvePlaylistFonts(jsonPlaylist);
             if (jsonPlaylist && this.isOnlyQueuedContent(jsonPlaylist)) {
               // The single queued layer already loops this content, so its
               // own transitions (including last -> first) run uninterrupted.
               // Changed content (e.g. a playlist_updated missed while offline)
               // is queued below and plays after the current pass.
             } else if (jsonPlaylist) {
-              const medias = this.getPlaylistMedias(jsonPlaylist);
-              await this.cacheMedias(medias);
+              await this.cachePlaylistMedias(jsonPlaylist);
 
               // Check again after caching
               if (this.channelGeneration !== currentGeneration) {
@@ -713,17 +801,72 @@ export class Device extends EventEmitter {
 
     this.contentQueue.add(layer);
     this.programmingPlaylists.set(layer, JSON.stringify(jsonPlaylist));
+    this.playbackSources.set(layer, {
+      playlist: jsonPlaylist.name,
+      channel: this.playlistChannels.get(String(jsonPlaylist.id)),
+    });
     this.updateIdleEffect();
 
     this.player.play({ loop: true });
-
-    const onEnd = () => {
-      this.contentQueue!.remove(layer);
-      layer.off('end', onEnd);
-    };
-
-    layer.on('end', onEnd);
     return true;
+  }
+
+  /**
+   * Removes queued programming that finished its pass: once playback enters
+   * a later layer, the layers before it are dropped and playback restarts on
+   * the remaining queue at the same position. Otherwise the queue never
+   * shrinks, so the device would alternate between old and new content
+   * forever and stop fetching programming.
+   */
+  private retireFinishedProgramming() {
+    const queue = this.contentQueue;
+    const player = this.player;
+    if (
+      !queue ||
+      !player ||
+      queue.length < 2 ||
+      this.automationPlayback?.interrupted
+    ) {
+      return;
+    }
+    const time = queue.time;
+    const { index, start } = this.queuePosition(queue);
+    if (index === 0) return;
+    const retired = queue.layers.slice(0, index);
+    if (!retired.every((layer) => this.programmingPlaylists.has(layer))) {
+      return;
+    }
+    // Player.play() is ignored while playback runs, so stop first; the old
+    // timer would otherwise overwrite the rebased time.
+    player.stop();
+    retired.forEach((layer) => {
+      queue.remove(layer);
+      this.programmingPlaylists.delete(layer);
+      this.renderer?.discard(layer);
+    });
+    queue.time = Math.max(0, time - start);
+    player.play({ loop: true });
+    this.wakeProgramming?.();
+  }
+
+  /** The queued layer playing at the queue's time, and where it starts. */
+  private queuePosition(queue: Playlist): { index: number; start: number } {
+    let start = 0;
+    let index = 0;
+    for (; index < queue.length - 1; index++) {
+      const end = start + queue.layers[index].duration();
+      if (!(queue.time >= end)) break;
+      start = end;
+    }
+    return { index, start };
+  }
+
+  /** The playlist being played and its channel, if anything plays. */
+  getPlaybackInfo(): PlaybackInfo | undefined {
+    const queue = this.contentQueue;
+    if (!queue || queue.length === 0) return undefined;
+    const layer = queue.layers[this.queuePosition(queue).index];
+    return this.playbackSources.get(layer) ?? { playlist: layer.name };
   }
 
   /** Whether the only queued layer plays exactly this JSON playlist. */
@@ -739,8 +882,15 @@ export class Device extends EventEmitter {
       player: () => this.player,
       queue: () => this.contentQueue,
       loadPlaylist: (playlistId) => this.loadAutomationPlaylist(playlistId),
-      createLayer: async (json, globals) =>
-        Layer.fromPlaylist(json, this.resourceManager!, globals),
+      createLayer: async (json, globals) => {
+        const layer = await Layer.fromPlaylist(
+          json,
+          this.resourceManager!,
+          globals
+        );
+        this.playbackSources.set(layer, { playlist: json.name });
+        return layer;
+      },
       playerGlobals: () => this.getPlayerGlobals(),
       clearPlayback: () => this.clearPlayback(),
       enqueueProgramming: (json) => this.enqueueProgramming(json),
@@ -858,7 +1008,8 @@ export class Device extends EventEmitter {
         1000
       );
     if (jsonPlaylist) {
-      await this.cacheMedias(this.getPlaylistMedias(jsonPlaylist));
+      this.resolvePlaylistFonts(jsonPlaylist);
+      await this.cachePlaylistMedias(jsonPlaylist);
     }
     return jsonPlaylist;
   }
@@ -975,7 +1126,7 @@ export class Device extends EventEmitter {
   }
 
   reportStartupError(error: unknown): void {
-    const failure = error instanceof Error ? error : new Error(String(error));
+    const failure = toError(error);
     this.logger.error(
       `Device player failed to start: ${failure.stack || failure.message}`
     );
@@ -989,6 +1140,9 @@ export class Device extends EventEmitter {
     this.cancelLogin?.();
     clearTimeout(this.osUpdateRetry);
     this.stopOsUpdateReports?.();
+    this.stopCapabilityUpdates?.();
+    this.stopCapabilityUpdates = undefined;
+    this.reportedCredentials = undefined;
     this.stopAutomations(true);
     if (this.orientationChannel && this.orientationListenerRef !== undefined) {
       this.orientationChannel.off(
@@ -1069,26 +1223,55 @@ export class Device extends EventEmitter {
       .filter((uri) => typeof uri !== 'undefined') as string[];
   }
 
-  private getPlaylistMedias(playlist: JsonPlaylist) {
-    const medias = playlist.items.reduce(
-      (acc: string[], item: JsonPlaylistItem) => {
-        const widget = item.widget;
-        const config = item.config;
+  /**
+   * Caches the media of a playlist before it is queued: the media of the item
+   * options, and for a bounded time the fixed media of the widget templates.
+   */
+  /**
+   * Resolves server-relative widget fonts in a fetched playlist. Done before
+   * the playlist is compared with queued content, which stores it resolved.
+   */
+  private resolvePlaylistFonts(playlist: JsonPlaylist) {
+    playlist.items.forEach((item: JsonPlaylistItem) => {
+      if (item.widget) resolveWidgetFontUrls(item.widget, this.baseUrl);
+    });
+  }
 
-        if (widget.options_schema) {
-          const widgetMedias = this.getWidgetMedias(
-            widget.options_schema,
-            config.options
-          );
-          return [...acc, ...widgetMedias];
-        } else {
-          return acc;
-        }
-      },
-      []
-    );
+  private async cachePlaylistMedias(playlist: JsonPlaylist) {
+    const options: string[] = [];
+    const templates: string[] = [];
+    const add = (list: string[], url: string) => {
+      if (options.indexOf(url) === -1 && templates.indexOf(url) === -1) {
+        list.push(url);
+      }
+    };
+    playlist.items.forEach((item: JsonPlaylistItem) => {
+      const widget = item.widget;
+      if (widget.options_schema) {
+        this.getWidgetMedias(
+          widget.options_schema,
+          item.config.options
+        ).forEach((url) => add(options, url));
+      }
+      getWidgetTemplateMedias(widget).forEach((url) => add(templates, url));
+    });
 
-    return medias;
+    // Template media are also cached when shown, so a slow host must not
+    // keep the playlist from starting.
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const templateMedias = Promise.race([
+      this.cacheMedias(templates).catch((error) => {
+        this.logger.error(`Unable to cache widget media: ${error}`);
+      }),
+      new Promise<void>((resolve) => {
+        timeout = setTimeout(resolve, TEMPLATE_MEDIA_WAIT_MS);
+      }),
+    ]);
+    try {
+      await Promise.all([this.cacheMedias(options), templateMedias]);
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   private cacheMedias(medias: string[]) {
@@ -1187,6 +1370,21 @@ export class Device extends EventEmitter {
     throw new Error('Pincode request cancelled: device is closing');
   }
 
+  /**
+   * Follows the machine's maintenance actions that become available after
+   * startup (e.g. once root is granted): the on-device menu is told with a
+   * "capabilities" event, and a logged-in device reports them to the server.
+   */
+  private watchCapabilities() {
+    if (this.stopCapabilityUpdates) return;
+    this.stopCapabilityUpdates = this.integration.onCapabilitiesChange?.(() => {
+      this.emit('capabilities', this.getCapabilities());
+      if (this.reportedCredentials) {
+        void this.updateDeviceInfo(this.reportedCredentials);
+      }
+    });
+  }
+
   private emitProgress(step: number, totalSteps: number, label: string) {
     const percent = Math.round((step / totalSteps) * 100);
     this.emit('progress', {
@@ -1198,6 +1396,8 @@ export class Device extends EventEmitter {
   }
 
   async loginOrRegister(): Promise<{ status: Status; pincode?: string }> {
+    this.watchCapabilities();
+
     // Get the hardware id of this device.
     const hardwareId = await this.integration.getMachineGUID();
 
@@ -1216,6 +1416,7 @@ export class Device extends EventEmitter {
       // content immediately, even when the device is offline.
       this.login(credentials, hardwareId)
         .then(() => {
+          this.reportedCredentials = credentials;
           void this.updateDeviceInfo(credentials);
         })
         .catch((error) => this.handleLoginError(error));
@@ -2002,60 +2203,85 @@ export class Device extends EventEmitter {
     }
   }
 
-  async getAvailableBaseUrls(): Promise<{ name: string; url: string }[]> {
-    // The prod and dev base urls are defined in the environment variables in the
-    // .env file
-    const productionBaseUrl = import.meta.env.VITE_PRODUCTION_BASE_URL;
-    const devBaseUrl = import.meta.env.VITE_DEV_BASE_URL;
+  /** Servers offered in the menu; any other URL is a custom server. */
+  getAvailableBaseUrls(): DeviceServer[] {
+    const servers = this.opts?.servers;
+    return [...(servers?.length ? servers : DEFAULT_SERVERS)];
+  }
 
-    // The local base url is only used for development purposes. Defined on the
-    // command line or in a .env.local file.
-    const localBaseUrl = import.meta.env.VITE_LOCAL_BASE_URL;
-
-    return [
-      ...(productionBaseUrl
-        ? [{ name: 'Production', url: productionBaseUrl }]
-        : []),
-      ...(devBaseUrl ? [{ name: 'Stage', url: devBaseUrl }] : []),
-      ...(localBaseUrl ? [{ name: 'Local', url: localBaseUrl }] : []),
-    ];
+  /**
+   * False when the player disabled server selection or passed the server to
+   * `init()`.
+   */
+  canSelectServer(): boolean {
+    return this.opts?.serverSelection !== false && !this.fixedServer;
   }
 
   //
   // APIs for the device to interact with the machine specific integration.
   //
 
+  /**
+   * Saves the server (a listed one or a custom address) and reloads the
+   * player to connect to it. Switching servers removes the device
+   * credentials so they are never sent to another host; the player then
+   * registers with the new server.
+   * @throws when the address is not an http(s) URL.
+   */
   async setBaseUrl(url: string) {
-    await this.integration.setSetting('BASE_URL', url);
+    const baseUrl = normalizeServerUrl(url);
+    if (!baseUrl) {
+      throw new Error(`Invalid server URL: ${url}`);
+    }
+    const currentBaseUrl = this.baseUrl || (await this.getBaseUrl());
+    if (normalizeServerUrl(currentBaseUrl) !== baseUrl) {
+      await this.integration.removeCredentials();
+    }
+    await this.integration.setSetting('BASE_URL', baseUrl);
     // Refresh the page to reinitialize the player with the new base url.
     location.reload();
   }
 
+  /**
+   * The dashboard that registers devices of the current server, for the
+   * registration QR code. Undefined when it is unknown, e.g. for a custom
+   * server: dashboards are served on their own domains.
+   */
+  getRegistrationDashboardUrl(): string | undefined {
+    const servers = this.getAvailableBaseUrls();
+    const current = normalizeServerUrl(this.baseUrl);
+    const server = servers.find(({ url }) => url === current);
+    if (server?.dashboardUrl) return server.dashboardUrl;
+    // The player listed its fixed server itself (e.g. the origin of a hosted
+    // player): the build's dashboard may belong to another server.
+    if (this.fixedServer && server && this.opts?.servers) return undefined;
+    // VITE_DASHBOARD_URL belongs to the server this build was made for, not to
+    // a default server chosen at runtime (e.g. the origin of a hosted player).
+    if (
+      this.fixedServer ||
+      (current === getDefaultServer(servers).url &&
+        current === getDefaultServer(DEFAULT_SERVERS).url)
+    ) {
+      return (
+        import.meta.env.VITE_DASHBOARD_URL ||
+        remoteOrigin(window.location.origin)
+      );
+    }
+    return undefined;
+  }
+
+  private async pinServer(baseUrl: string) {
+    const pinned = normalizeServerUrl(baseUrl) ?? baseUrl;
+    const saved = await this.integration.getSetting('BASE_URL');
+    if (saved && (normalizeServerUrl(saved) ?? saved) === pinned) return;
+    if (saved) await this.integration.removeCredentials();
+    await this.integration.setSetting('BASE_URL', pinned);
+  }
+
+  /** The saved server, or the default one. */
   async getBaseUrl(): Promise<string> {
-    // First we check if there is a base url set in the settings.
     const baseUrl = await this.integration.getSetting('BASE_URL');
-    if (baseUrl) {
-      return baseUrl;
-    }
-
-    // If there is no base URL set in settings, use default first, then dev,
-    // then production for backward compatibility.
-    const defaultBaseUrl =
-      import.meta.env.VITE_DEFAULT_BASE_URL ||
-      import.meta.env.VITE_DEV_BASE_URL ||
-      import.meta.env.VITE_PRODUCTION_BASE_URL;
-
-    if (defaultBaseUrl) {
-      return defaultBaseUrl;
-    }
-
-    // Otherwise, we use the first available base url, if any.
-    const availableBaseUrls = await this.getAvailableBaseUrls();
-    if (availableBaseUrls.length > 0 && availableBaseUrls[0]?.url) {
-      return availableBaseUrls[0].url;
-    }
-    // Fallback: return empty string or a sensible default
-    return '';
+    return baseUrl || getDefaultServer(this.getAvailableBaseUrls()).url;
   }
 
   getDeviceInfo() {

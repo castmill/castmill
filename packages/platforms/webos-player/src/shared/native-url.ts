@@ -19,7 +19,10 @@ export function canDownloadNatively(
   if (parsed.search || parsed.username || parsed.password || parsed.hash) {
     return false;
   }
+  // Media files and widget assets are public routes of the Castmill server.
   return (
-    parsed.pathname.startsWith('/medias/') || parsed.origin !== serverOrigin
+    parsed.pathname.startsWith('/medias/') ||
+    parsed.pathname.startsWith('/widget_assets/') ||
+    parsed.origin !== serverOrigin
   );
 }

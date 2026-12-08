@@ -2,6 +2,25 @@ import type { ResourceManager } from '@castmill/cache';
 
 const IMAGE_CACHE_TIMEOUT_MS = 5000;
 
+const recaching = new Set<string>();
+
+/**
+ * Replaces a broken cache entry in the background so later plays use a
+ * fresh cached copy instead of failing over to the network every time.
+ */
+export function recacheImage(
+  resourceManager: Pick<ResourceManager, 'refreshMedia'>,
+  url: string
+): void {
+  if (typeof resourceManager?.refreshMedia !== 'function') return;
+  if (recaching.has(url)) return;
+  recaching.add(url);
+  void Promise.resolve()
+    .then(() => resourceManager.refreshMedia(url))
+    .catch((error) => console.warn('Image could not be cached again', error))
+    .then(() => recaching.delete(url));
+}
+
 export async function getImageMediaWithTimeout(
   resourceManager: Pick<ResourceManager, 'getMedia'>,
   url: string
