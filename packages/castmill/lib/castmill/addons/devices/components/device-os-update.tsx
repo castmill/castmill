@@ -145,7 +145,24 @@ export const DeviceOsUpdate: Component<{
             data-field="os-update-state"
           >
             <dt>{props.t('devices.osUpdate.status')}</dt>
-            <dd>{stateLabel()}</dd>
+            <dd>
+              {stateLabel()}
+              <Show
+                when={
+                  status()?.state === 'installing' &&
+                  typeof status()?.progress === 'number'
+                }
+              >
+                <progress
+                  class="device-os-update-progress"
+                  max="100"
+                  value={status()!.progress}
+                  aria-label={props.t('devices.osUpdate.state.installing', {
+                    version: status()?.version ?? '',
+                  })}
+                />
+              </Show>
+            </dd>
           </div>
           <div class="device-info-item">
             <dt>{props.t('devices.osUpdate.targetVersion')}</dt>

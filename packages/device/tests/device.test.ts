@@ -3087,6 +3087,38 @@ describe('Castmill OS updates', () => {
     expect(ch.push).toHaveBeenCalledTimes(2);
   });
 
+  it('reports every few seconds while an update runs and after a new target', async () => {
+    vi.useFakeTimers();
+    let status: Record<string, unknown> = {
+      compatible: 'castmill-os-genericx86-64',
+      state: 'idle',
+    };
+    const machine = {
+      getSetting: vi.fn().mockResolvedValue(null),
+      getOsUpdateStatus: vi.fn(async () => status),
+      setOsUpdate: vi.fn().mockResolvedValue(undefined),
+    };
+    const device = new Device(machine as unknown as Machine, {} as never);
+    const ch = replyingChannel([]);
+    device['initOsUpdateReports'](ch as any);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ch.push).toHaveBeenCalledTimes(1);
+
+    // A target arrives: the OS starts installing, and that is reported at
+    // once and then every 3 seconds.
+    status = { ...status, state: 'installing', progress: 0 };
+    device['setOsUpdate']({ version: '0.5.0' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ch.push).toHaveBeenCalledTimes(2);
+    for (const progress of [30, 60, 90]) {
+      status = { ...status, progress };
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(ch.push).toHaveBeenLastCalledWith('os_update:report', status);
+    }
+    expect(ch.push).toHaveBeenCalledTimes(5);
+    device['stopOsUpdateReports']?.();
+  });
+
   it('sends nothing on platforms without OS updates', () => {
     const device = new Device(
       { getSetting: vi.fn() } as unknown as Machine,

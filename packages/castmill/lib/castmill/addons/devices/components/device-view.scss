@@ -426,6 +426,14 @@
   margin-top: 1em;
 }
 
+.device-os-update-progress {
+  display: block;
+  width: 100%;
+  max-width: 20em;
+  margin-top: 0.4em;
+  accent-color: var(--cm-primary);
+}
+
 .device-os-update-help {
   margin: 0 0 0.5em;
   color: var(--cm-text-secondary);
