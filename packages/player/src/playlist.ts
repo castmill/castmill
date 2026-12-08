@@ -171,6 +171,8 @@ function debugItem({ layer, duration }: LayerWithOffsets): DebugItemInfo {
 export class Playlist extends EventEmitter {
   public layers: Layer[] = [];
   private _revision = 0;
+  // Every item of the playing layers is blocked: none can be skipped to.
+  private _waitingForPlayableItem = false;
 
   time: number = 0;
 
@@ -316,6 +318,7 @@ export class Playlist extends EventEmitter {
         layersWithOffsets.reduce((acc, item) => acc + item.duration, 0);
       const clock = new PlaylistClock(duration, this.time, loop);
       const skips = { count: 0 };
+      this._waitingForPlayableItem = false;
       const stats = this.playbackStats;
       stats.lastTick = undefined;
       stats.lastDraw = undefined;
@@ -593,6 +596,7 @@ export class Playlist extends EventEmitter {
           subscriber.complete();
         } else {
           waiting = true;
+          this._waitingForPlayableItem = true;
           renderer.blank(layer);
         }
       };
@@ -618,6 +622,7 @@ export class Playlist extends EventEmitter {
           if (waiting) {
             // The item recovered: it can be skipped again if it fails later.
             waiting = false;
+            this._waitingForPlayableItem = false;
             skips.count = 0;
           }
         }
@@ -820,6 +825,7 @@ export class Playlist extends EventEmitter {
         playing?.unsubscribe();
         ticking.unsubscribe();
         clock.release();
+        if (waiting) this._waitingForPlayableItem = false;
       };
     });
   }
@@ -1000,6 +1006,11 @@ export class Playlist extends EventEmitter {
    * Increases when layers are added or removed, so that players notice a
    * replaced layer even when the number of layers is unchanged.
    */
+  /** True while every playing item is blocked (see BLOCKED_ITEM_SKIP_MS). */
+  public get waitingForPlayableItem(): boolean {
+    return this._waitingForPlayableItem;
+  }
+
   public get revision(): number {
     return this._revision;
   }

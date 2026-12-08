@@ -492,10 +492,13 @@ export class Device extends EventEmitter {
 
   /**
    * @param baseUrl - A fixed server (the legacy adapter's embedding player
-   * decides it). The menu then does not offer server selection.
+   * or the server hosting the player decides it). The menu then does not
+   * offer server selection. Credentials saved for another server are removed
+   * so they are never sent to this one.
    */
   async init(baseUrl?: string) {
     this.fixedServer = baseUrl !== undefined;
+    if (baseUrl !== undefined) await this.pinServer(baseUrl);
     this.baseUrl = baseUrl ?? (await this.getBaseUrl());
     try {
       await this.orientationManager.restore();
@@ -692,6 +695,7 @@ export class Device extends EventEmitter {
               continue;
             }
 
+            if (jsonPlaylist) this.resolvePlaylistFonts(jsonPlaylist);
             if (jsonPlaylist && this.isOnlyQueuedContent(jsonPlaylist)) {
               // The single queued layer already loops this content, so its
               // own transitions (including last -> first) run uninterrupted.
@@ -1004,6 +1008,7 @@ export class Device extends EventEmitter {
         1000
       );
     if (jsonPlaylist) {
+      this.resolvePlaylistFonts(jsonPlaylist);
       await this.cachePlaylistMedias(jsonPlaylist);
     }
     return jsonPlaylist;
@@ -1222,6 +1227,16 @@ export class Device extends EventEmitter {
    * Caches the media of a playlist before it is queued: the media of the item
    * options, and for a bounded time the fixed media of the widget templates.
    */
+  /**
+   * Resolves server-relative widget fonts in a fetched playlist. Done before
+   * the playlist is compared with queued content, which stores it resolved.
+   */
+  private resolvePlaylistFonts(playlist: JsonPlaylist) {
+    playlist.items.forEach((item: JsonPlaylistItem) => {
+      if (item.widget) resolveWidgetFontUrls(item.widget, this.baseUrl);
+    });
+  }
+
   private async cachePlaylistMedias(playlist: JsonPlaylist) {
     const options: string[] = [];
     const templates: string[] = [];
@@ -1238,7 +1253,6 @@ export class Device extends EventEmitter {
           item.config.options
         ).forEach((url) => add(options, url));
       }
-      resolveWidgetFontUrls(widget, this.baseUrl);
       getWidgetTemplateMedias(widget).forEach((url) => add(templates, url));
     });
 
@@ -2238,6 +2252,9 @@ export class Device extends EventEmitter {
     const current = normalizeServerUrl(this.baseUrl);
     const server = servers.find(({ url }) => url === current);
     if (server?.dashboardUrl) return server.dashboardUrl;
+    // The player listed its fixed server itself (e.g. the origin of a hosted
+    // player): the build's dashboard may belong to another server.
+    if (this.fixedServer && server && this.opts?.servers) return undefined;
     // VITE_DASHBOARD_URL belongs to the server this build was made for, not to
     // a default server chosen at runtime (e.g. the origin of a hosted player).
     if (
@@ -2251,6 +2268,14 @@ export class Device extends EventEmitter {
       );
     }
     return undefined;
+  }
+
+  private async pinServer(baseUrl: string) {
+    const pinned = normalizeServerUrl(baseUrl) ?? baseUrl;
+    const saved = await this.integration.getSetting('BASE_URL');
+    if (saved && (normalizeServerUrl(saved) ?? saved) === pinned) return;
+    if (saved) await this.integration.removeCredentials();
+    await this.integration.setSetting('BASE_URL', pinned);
   }
 
   /** The saved server, or the default one. */

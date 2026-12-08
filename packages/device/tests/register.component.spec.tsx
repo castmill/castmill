@@ -135,6 +135,29 @@ describe('Device.getRegistrationDashboardUrl', () => {
     ).toBe('https://app.hosted.example.com');
   });
 
+  it('uses no build dashboard for a fixed server the player listed', () => {
+    vi.stubEnv('VITE_DASHBOARD_URL', 'https://app.example.com');
+    const servers = [{ name: 'Default', url: 'https://hosted.example.com' }];
+    const device = create('https://hosted.example.com', servers);
+    (device as any).fixedServer = true;
+    expect(device.getRegistrationDashboardUrl()).toBeUndefined();
+
+    const configured = create('https://hosted.example.com', [
+      { ...servers[0], dashboardUrl: 'https://app.hosted.example.com' },
+    ]);
+    (configured as any).fixedServer = true;
+    expect(configured.getRegistrationDashboardUrl()).toBe(
+      'https://app.hosted.example.com'
+    );
+
+    // The legacy adapter lists no servers: its build dashboard applies.
+    const legacy = create('https://hosted.example.com');
+    (legacy as any).fixedServer = true;
+    expect(legacy.getRegistrationDashboardUrl()).toBe(
+      'https://app.example.com'
+    );
+  });
+
   it('uses no player origin on the device itself for a fixed server', () => {
     vi.stubEnv('VITE_DASHBOARD_URL', '');
     const device = create('');

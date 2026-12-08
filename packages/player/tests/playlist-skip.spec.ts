@@ -300,14 +300,19 @@ describe('Playlist skipping of blocked items', () => {
   it('waits for a single blocked item without skipping it', () => {
     const a = fakeLayer('a', 3000);
     a.blocked.next(BLOCK);
-    start([a]);
+    const playlist = start([a]);
 
-    run(5 * BLOCKED_ITEM_SKIP_MS);
+    run(BLOCKED_ITEM_SKIP_MS - TICK_MS);
+    expect(playlist.waitingForPlayableItem).to.equal(false);
+    run(4 * BLOCKED_ITEM_SKIP_MS);
     expect(a.reportError.calledOnce).to.equal(true);
     expect(blank.calledOnceWithExactly(a)).to.equal(true);
+    // The player may restart with layers queued after the running ones.
+    expect(playlist.waitingForPlayableItem).to.equal(true);
 
     a.blocked.next(undefined);
     run(TICK_MS);
+    expect(playlist.waitingForPlayableItem).to.equal(false);
     expect(names()).to.deep.equal(['a']);
     expect(played[0].elapsed[0]).to.be.at.most(TICK_MS);
   });

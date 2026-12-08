@@ -102,4 +102,16 @@ describe('resolveWidgetFontUrls', () => {
       'https://server.test/widget_assets/acme/a.woff2'
     );
   });
+
+  it('resolves against the origin of a server URL with a path', () => {
+    const widget = {
+      name: 'w',
+      template: {},
+      fonts: [{ name: 'A', url: '/widget_assets/acme/a.woff2' }],
+    } as any;
+    resolveWidgetFontUrls(widget, 'https://host.test:8443/castmill');
+    expect(widget.fonts[0].url).toBe(
+      'https://host.test:8443/widget_assets/acme/a.woff2'
+    );
+  });
 });

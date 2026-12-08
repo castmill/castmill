@@ -20,8 +20,9 @@ fixed) server; a server selected from the server list shows its own
 `dashboardUrl`, or only the pincode when it has none. The player page hosted by
 the Castmill server (`/device`) always connects to that server and offers no
 server selection, because other servers only accept their own player origins.
-It uses the server's `DASHBOARD_URL` environment variable for the QR code, when
-set.
+It saves that server on startup and removes credentials saved for another
+server. It uses the server's `DASHBOARD_URL` environment variable for the QR
+code; without it, the page shows only the pincode.
 
 ## Playback orientation
 

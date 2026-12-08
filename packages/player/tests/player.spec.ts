@@ -422,6 +422,90 @@ describe('Player loop duration refresh', () => {
     }
   });
 
+  describe('with layers appended to a running snapshot', () => {
+    const layer = (duration: number) => ({ duration: () => duration });
+    const setupSnapshot = () => {
+      const first = layer(10000);
+      const layers: any[] = [first];
+      const seek = spy((offset: number) => of([offset, 1000]));
+      // Like the playlist clock: the snapshot wraps at its own duration and
+      // stands still while an item is held.
+      const state = { held: false, mapped: 0 };
+      const playlist: any = {
+        time: 0,
+        revision: 1,
+        layers,
+        seek,
+        waitingForPlayableItem: false,
+        play: (_: any, timer$: any) =>
+          timer$.pipe(
+            tap(() => {
+              if (!state.held) {
+                state.mapped = (state.mapped + 50) % first.duration();
+              }
+              playlist.time = state.mapped;
+            })
+          ),
+        layerDurations: () => layers.map((entry) => entry.duration()),
+        duration: () =>
+          layers.reduce((acc: number, entry: any) => acc + entry.duration(), 0),
+        toggleDebug: () => {},
+      };
+      const player = new Player(playlist, {
+        toggleDebug: () => {},
+        setViewport: () => {},
+      } as any);
+      return { player, playlist, layers, seek, state };
+    };
+
+    it('ends the snapshot on the playlist clock, including holds', () => {
+      const clock = useFakeTimers({ now: 1_000_000 });
+      const { player, playlist, layers, seek, state } = setupSnapshot();
+      try {
+        player.play({ loop: true });
+        clock.tick(5000);
+        layers.push(layer(10000));
+        playlist.revision = 2;
+        state.held = true;
+        clock.tick(12000);
+        state.held = false;
+        // The 20 s timer wraps while the first layer is at about 8 s.
+        clock.tick(3000);
+        expect(seek.calledOnce).to.equal(true);
+
+        clock.tick(2100);
+        expect(seek.calledTwice).to.equal(true);
+        expect(seek.secondCall.args[0]).to.equal(10000);
+      } finally {
+        player.stop();
+        clock.restore();
+      }
+    });
+
+    it('moves on when every item of the snapshot is blocked', () => {
+      const clock = useFakeTimers({ now: 1_000_000 });
+      const { player, playlist, layers, seek, state } = setupSnapshot();
+      try {
+        player.play({ loop: true });
+        clock.tick(2000);
+        state.held = true;
+        playlist.waitingForPlayableItem = true;
+        clock.tick(1000);
+        // Nothing else to play yet.
+        expect(seek.calledOnce).to.equal(true);
+
+        layers.push(layer(10000));
+        playlist.revision = 2;
+        clock.tick(100);
+        expect(seek.calledTwice).to.equal(true);
+        expect(seek.secondCall.args[0]).to.equal(10000);
+      } finally {
+        player.stop();
+        clock.restore();
+      }
+    });
+  });
+
   it('does not restart while an item duration is not finite', () => {
     const clock = useFakeTimers({ now: 1_000_000 });
     let durations = [500, 500];

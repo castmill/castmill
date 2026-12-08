@@ -94,6 +94,13 @@ export class Player extends EventEmitter {
     const revision = this.playlist.revision;
     // Looping playback repeats the layers it started with until it restarts.
     const snapshot = this.playlist.layers?.slice();
+    // Then the layer list is tracked against the snapshot on the mapped
+    // playlist clock, which holds and skips, rather than the raw timer.
+    const tracksSnapshot =
+      opts.loop === true &&
+      refreshOffsets &&
+      snapshot !== undefined &&
+      snapshot.length > 0;
     let resumeAt = 0;
     let restartScheduled = false;
     const timer$ = this.playlist.seek(startTime).pipe(
@@ -120,18 +127,21 @@ export class Player extends EventEmitter {
             const elapsed = value - currTime;
             currTime = value;
             if (restartScheduled) return false;
-            // A layer was added or removed: the running snapshot ends before
-            // the live timer wraps when layers were appended, so restart there
-            // and continue with the layer queued after the snapshot.
-            const snapshotEnds =
-              opts.loop &&
-              refreshOffsets &&
-              !wrapped &&
-              snapshot !== undefined &&
-              snapshot.length > 0 &&
-              this.playlist.revision !== revision &&
-              this.playlist.time + elapsed >=
-                snapshot.reduce((acc, layer) => acc + layer.duration(), 0);
+            // A layer was added, removed or replaced: restart when the running
+            // snapshot ends on the playlist clock (the raw timer wraps at the
+            // new total and ignores holds), or right away when every item of
+            // the snapshot is blocked, and continue with the layer queued
+            // after the snapshot.
+            let snapshotEnds = false;
+            if (tracksSnapshot) {
+              if (this.playlist.revision === revision) return true;
+              const step = wrapped ? TIMER_RESOLUTION : elapsed;
+              snapshotEnds =
+                this.playlist.waitingForPlayableItem === true ||
+                this.playlist.time + step >=
+                  snapshot!.reduce((acc, layer) => acc + layer.duration(), 0);
+              if (!snapshotEnds) return true;
+            }
             // Items without an explicit duration (e.g. videos) use a 10 s
             // fallback until their media has loaded. Finite playback
             // restarts to refresh its offsets when durations change. Looping
@@ -140,7 +150,7 @@ export class Player extends EventEmitter {
             // replaced: restarting re-seeks the layers, which would cut the
             // transition from the last item to the first.
             // Only read the durations when they matter, not on every tick.
-            if (!refreshOffsets || (opts.loop && !wrapped && !snapshotEnds)) {
+            if (!refreshOffsets || (opts.loop && !wrapped && !tracksSnapshot)) {
               return true;
             }
             const current = this.playlist.layerDurations();

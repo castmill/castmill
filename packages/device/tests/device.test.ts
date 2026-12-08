@@ -443,10 +443,42 @@ describe('Device', () => {
   });
 
   it('should initialize with an explicit base URL', async () => {
+    mockIntegration.getSetting.mockResolvedValue(null);
     await device.init('http://localhost:4000');
 
     expect(device['baseUrl']).toBe('http://localhost:4000');
-    expect(mockIntegration.getSetting).not.toHaveBeenCalledWith('BASE_URL');
+    // Saved, so the credentials registered next belong to this server.
+    expect(mockIntegration.setSetting).toHaveBeenCalledWith(
+      'BASE_URL',
+      'http://localhost:4000'
+    );
+    expect(mockIntegration.removeCredentials).not.toHaveBeenCalled();
+  });
+
+  it('removes credentials of another saved server for a fixed server', async () => {
+    mockIntegration.getSetting.mockImplementation(async (key: string) =>
+      key === 'BASE_URL' ? 'https://castmill.net' : null
+    );
+    await device.init('https://signage.example.com');
+
+    expect(mockIntegration.removeCredentials).toHaveBeenCalledOnce();
+    expect(mockIntegration.setSetting).toHaveBeenCalledWith(
+      'BASE_URL',
+      'https://signage.example.com'
+    );
+  });
+
+  it('keeps the credentials when the fixed server is the saved one', async () => {
+    mockIntegration.getSetting.mockImplementation(async (key: string) =>
+      key === 'BASE_URL' ? 'https://signage.example.com' : null
+    );
+    await device.init('https://signage.example.com/');
+
+    expect(mockIntegration.removeCredentials).not.toHaveBeenCalled();
+    expect(mockIntegration.setSetting).not.toHaveBeenCalledWith(
+      'BASE_URL',
+      expect.anything()
+    );
   });
 
   it('should refresh and persist the current device identity', async () => {
