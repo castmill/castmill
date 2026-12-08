@@ -21,6 +21,7 @@ export interface Device {
   /** Set in the dashboard: where the device is. */
   loc_lat?: number | null;
   loc_long?: number | null;
+  loc_address?: string | null;
   city: string;
   country: string;
   last_ip: string;
