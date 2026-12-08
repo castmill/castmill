@@ -54,7 +54,7 @@ The build fails when the libraries are missing, because the player would otherwi
 
 ## Configure the server address
 
-Choose the server on the display in **Settings** > **Server** in the [on-screen menu](on-screen-menu-and-debugging.md): **Production** (`https://castmill.net`, the default), **Development** (`https://castmill.dev`), or **Custom…** to type any other address with the remote. The choices, and the optional build-time `VITE_DEFAULT_BASE_URL` default, are the same as for the [Android player](android.md#configure-the-server-address). The display saves its selected server in `file://internal/castmill-BASE_URL.txt`.
+Choose the server on the display in **Settings** > **Server** in the [on-screen menu](on-screen-menu-and-debugging.md): **Production**, **Development** (the servers the player was built with), or **Custom…** to type any other address with the remote. The choices, and the build-time variables that set them, are the same as for the [Android player](android.md#configure-the-server-address). The display saves its selected server in `file://internal/castmill-BASE_URL.txt`.
 
 Settings for this app go in `packages/platforms/webos-player/.env.local`. Create it from the template:
 
@@ -114,17 +114,17 @@ For a fleet, install updates from an update server instead of the CLI:
 3. Configure that URL as the application update server on each display, using the display's installer menu, LG SuperSign, or SCAP.
 4. Run **Check for updates** on the device's **Maintenance** tab in the dashboard, or **Update App** from the [on-screen menu](on-screen-menu-and-debugging.md).
 
-The display downloads the IPK from its configured update server, installs it, and reboots. The player never changes the update server setting.
+When the server the player is connected to has an update host, the player first points the display's update server at `{update host}/webos/app/latest.ipk`. Otherwise the display uses its configured update server. The display downloads the IPK, installs it, and reboots.
 
 ## Update the firmware
 
-**Update Firmware** in the dashboard downloads the LG firmware image for the display's exact model from:
+**Update Firmware** in the dashboard downloads the LG firmware image for the display's exact model from the update host of the server the player is connected to:
 
 ```text
-https://update.castmill.io/webos/firmware/{manufacturer}-{modelName}.epk
+{update host}/webos/firmware/{manufacturer}-{modelName}/latest.epk
 ```
 
-`manufacturer` and `modelName` are the values the display reports, for example `LG-55XS2E-BH.epk`. The name is case-sensitive, and each model needs its own file. The display needs at least 1 GB of free internal storage. After the download completes, the display installs the firmware and reboots. If anything fails, the command is reported as failed in the dashboard.
+`manufacturer` and `modelName` are the values the display reports, for example `LG-55XS2E-BH`. The name is case-sensitive, and each model needs its own file. The display needs at least 1 GB of free internal storage. After the download completes, the display installs the firmware and reboots. If anything fails, the command is reported as failed in the dashboard.
 
 ## Debugging
 

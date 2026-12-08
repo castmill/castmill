@@ -15,7 +15,7 @@
     "start": "vite",
     "dev": "vite",
     "build": "node scripts/check-scap-libs.cjs public && vite build",
-    "build:release": "node scripts/check-scap-libs.cjs public && vite build --mode release",
+    "build:release": "node scripts/check-scap-libs.cjs public && yarn --cwd ../../device build:release && vite build --mode release",
     "serve": "vite preview",
     "copy-assets": "cp -r appinfo/* dist && cp -r lib dist",
     "check-scap-libs": "node scripts/check-scap-libs.cjs public",

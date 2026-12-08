@@ -581,12 +581,8 @@ describe('Device', () => {
       { name: 'Development', url: 'https://castmill.dev' },
     ];
 
-    it('offers the shared servers by default', () => {
+    it('offers the servers of the build by default', () => {
       expect(device.getAvailableBaseUrls()).toEqual(DEFAULT_SERVERS);
-      expect(DEFAULT_SERVERS.map(({ url }) => url)).toEqual([
-        'https://castmill.net',
-        'https://castmill.dev',
-      ]);
     });
 
     it('uses the default server until another is selected', async () => {

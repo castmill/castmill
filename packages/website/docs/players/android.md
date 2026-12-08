@@ -43,15 +43,33 @@ Choose the server on the device in **Settings** > **Server** in the [on-screen m
 
 | Option | Server |
 | --- | --- |
-| **Production** | `https://castmill.net` (used until you select another server) |
-| **Development** | `https://castmill.dev` |
+| **Production** | The installation's production server |
+| **Development** | The installation's development server, if the build has one |
 | **Custom…** | Opens a dialog where you type any other address, such as a self-hosted server or `http://192.168.1.10:4000` for local development. `https://` is added when you leave out the scheme. |
 
 Selecting a server saves it and reloads the player. The selection survives restarts and upgrades.
 
-To ship a build with another default server, set `VITE_DEFAULT_BASE_URL` when you build `@castmill/device` (next to `VITE_DASHBOARD_URL` below), then rebuild the player. If it is `https://castmill.net` or `https://castmill.dev`, that entry becomes the default. Any other address is added as a **Default** entry at the top of the list and is used until you select another server.
+Castmill has no built-in servers. Set them when you build `@castmill/device`, then rebuild the player:
 
-The registration QR code opens the dashboard set by `VITE_DASHBOARD_URL` when you build `@castmill/device`. That dashboard belongs to the default server, so when you select another server, or when the build sets no `VITE_DASHBOARD_URL`, the player shows only the pincode, which you enter in that server's dashboard:
+| Variable | Meaning |
+| --- | --- |
+| `VITE_PRODUCTION_BASE_URL`, `VITE_DEV_BASE_URL` | The **Production** and **Development** servers |
+| `VITE_PRODUCTION_DASHBOARD_URL`, `VITE_DEV_DASHBOARD_URL` | Their dashboards, opened by the registration QR code |
+| `VITE_PRODUCTION_UPDATE_URL`, `VITE_DEV_UPDATE_URL` | Their update hosts, where players download updates |
+| `VITE_DEFAULT_BASE_URL` | The server used until you select another one. If it is not listed, it is added as a **Default** entry at the top of the list. |
+
+A build without any server offers **Local** (`http://localhost:4000`). Release builds (`yarn android:build:prod`) fail unless the production server, its dashboard and update host, and the default server are set to `https://` addresses.
+
+A player downloads updates from the update host of the server it is connected to:
+
+| File | Path on the update host |
+| --- | --- |
+| Android player update manifest | `/android/app/latest.json` |
+| Andromote update manifest | `/android/andromote/latest.json` |
+| webOS player package | `/webos/app/latest.ipk` |
+| webOS firmware | `/webos/firmware/{manufacturer}-{modelName}/latest.epk` |
+
+The registration QR code opens the dashboard of the selected server. For a default server without its own dashboard URL, it opens `VITE_DASHBOARD_URL`. For other servers, the player shows only the pincode, which you enter in that server's dashboard:
 
 ```dotenv
 # packages/device/.env.local

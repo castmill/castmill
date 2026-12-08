@@ -9,6 +9,10 @@ import {
   HardwareCapabilities,
   getBrowserLocation,
   pickHardwareInfo,
+  DEFAULT_SERVERS,
+  getServerUpdateUrl,
+  updateFileUrl,
+  type DeviceServer,
 } from '@castmill/device';
 import { Castmill } from '../../plugins/castmill';
 
@@ -18,8 +22,17 @@ export interface AndroidMachineOptions {
    * shutdown and updates are only offered then.
    */
   privileged?: boolean;
-  /** Update manifest URL; app updates are only offered when it is set. */
+  /**
+   * Update manifest URL for servers without an update host (e.g. a custom
+   * server).
+   */
   updateUrl?: string;
+  /**
+   * The build's servers (default `DEFAULT_SERVERS`). The player updates from
+   * the update host of the server it is connected to; app updates are only
+   * offered when a server has one or `updateUrl` is set.
+   */
+  servers?: readonly DeviceServer[];
 }
 
 /** The GL renderer (GPU) name, when the WebView exposes it. */
@@ -72,24 +85,38 @@ export class AndroidMachine implements Machine {
   update?: () => Promise<void>;
 
   private updateUrl?: string;
+  private servers: readonly DeviceServer[];
   private capabilityListeners: Array<() => void> = [];
 
   constructor(options: AndroidMachineOptions = {}) {
     this.updateUrl = options.updateUrl;
+    this.servers = options.servers ?? DEFAULT_SERVERS;
     if (options.privileged) this.enablePrivilegedActions();
   }
 
   private enablePrivilegedActions() {
     this.reboot = () => Castmill.reboot();
     this.shutdown = () => Castmill.shutdown();
-    const manifestUrl = this.updateUrl;
-    if (manifestUrl) {
+    if (this.updateUrl || this.servers.some((server) => server.updateUrl)) {
       // Resolves without restarting when the app is up to date; after an
       // install Android kills the app and starts the new version.
       this.update = async () => {
-        await Castmill.installUpdate({ manifestUrl });
+        await Castmill.installUpdate({
+          manifestUrl: await this.getUpdateManifestUrl(),
+        });
       };
     }
+  }
+
+  /** The manifest on the update host of the server the player uses. */
+  private async getUpdateManifestUrl(): Promise<string> {
+    const updateUrl = getServerUpdateUrl(
+      await this.getSetting('BASE_URL'),
+      this.servers
+    );
+    if (updateUrl) return updateFileUrl(updateUrl, { type: 'android-app' });
+    if (this.updateUrl) return this.updateUrl;
+    throw new Error('No update server is configured for this Castmill server');
   }
 
   /**

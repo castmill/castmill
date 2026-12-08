@@ -6,16 +6,85 @@ export interface DeviceServer {
   default?: boolean;
   /**
    * The dashboard of this server, opened by the registration QR code. The
-   * build's default server uses `VITE_DASHBOARD_URL` (or the player's origin).
+   * build's default server uses `VITE_DASHBOARD_URL` (or the player's origin)
+   * when it has none.
    */
   dashboardUrl?: string;
+  /**
+   * The update host of this server's players (see `updateFileUrl`). Players
+   * connected to the server update from it.
+   */
+  updateUrl?: string;
 }
 
-/** The Castmill servers offered on every player. */
-export const CASTMILL_SERVERS: readonly DeviceServer[] = [
-  { name: 'Production', url: 'https://castmill.net', default: true },
-  { name: 'Development', url: 'https://castmill.dev' },
-];
+/** Build-time variables that describe the servers of an installation. */
+export interface ServerEnv {
+  VITE_DEFAULT_BASE_URL?: string;
+  VITE_PRODUCTION_BASE_URL?: string;
+  VITE_PRODUCTION_DASHBOARD_URL?: string;
+  VITE_PRODUCTION_UPDATE_URL?: string;
+  VITE_DEV_BASE_URL?: string;
+  VITE_DEV_DASHBOARD_URL?: string;
+  VITE_DEV_UPDATE_URL?: string;
+}
+
+/**
+ * Used when a build configures no server, e.g. a local development build:
+ * a Castmill server started with `mix phx.server`.
+ */
+export const LOCAL_SERVER: DeviceServer = {
+  name: 'Local',
+  url: 'http://localhost:4000',
+};
+
+/**
+ * The servers of an installation, from build-time variables. Castmill has no
+ * built-in servers: each installation builds its players with its own
+ * Production and Development servers, their dashboards and update hosts.
+ * `VITE_DEFAULT_BASE_URL` (or else the Development, then the Production
+ * server) is the default. Without any server, `LOCAL_SERVER` is offered.
+ */
+export function serversFromEnv(env: ServerEnv): DeviceServer[] {
+  const servers: DeviceServer[] = [];
+  const add = (
+    name: string,
+    url?: string,
+    dashboardUrl?: string,
+    updateUrl?: string
+  ) => {
+    const base = url ? normalizeServerUrl(url) : undefined;
+    if (!base) {
+      if (url) console.warn(`Ignoring invalid ${name} server: ${url}`);
+      return;
+    }
+    const dashboard = dashboardUrl ? normalizeServerUrl(dashboardUrl) : '';
+    const update = updateUrl ? normalizeServerUrl(updateUrl) : '';
+    servers.push({
+      name,
+      url: base,
+      ...(dashboard ? { dashboardUrl: dashboard } : {}),
+      ...(update ? { updateUrl: update } : {}),
+    });
+  };
+  add(
+    'Production',
+    env.VITE_PRODUCTION_BASE_URL,
+    env.VITE_PRODUCTION_DASHBOARD_URL,
+    env.VITE_PRODUCTION_UPDATE_URL
+  );
+  add(
+    'Development',
+    env.VITE_DEV_BASE_URL,
+    env.VITE_DEV_DASHBOARD_URL,
+    env.VITE_DEV_UPDATE_URL
+  );
+  const defaultBaseUrl =
+    env.VITE_DEFAULT_BASE_URL ||
+    env.VITE_DEV_BASE_URL ||
+    env.VITE_PRODUCTION_BASE_URL;
+  const configured = withDefaultServer(servers, defaultBaseUrl);
+  return configured.length ? configured : [{ ...LOCAL_SERVER, default: true }];
+}
 
 /**
  * Makes `defaultBaseUrl` the default server: a listed server is marked as the
@@ -45,6 +114,7 @@ export function withDefaultServer(
       name: server.name,
       url: server.url,
       ...(server.dashboardUrl ? { dashboardUrl: server.dashboardUrl } : {}),
+      ...(server.updateUrl ? { updateUrl: server.updateUrl } : {}),
       ...(server.url === url ? { default: true, ...defaultDashboard } : {}),
     })),
   ];
@@ -52,21 +122,63 @@ export function withDefaultServer(
 
 /**
  * Servers offered in the device menu under Settings → Server on every player
- * (except the legacy adapter, whose server is fixed by the embedding player).
- * `VITE_DEFAULT_BASE_URL`, set when building `@castmill/device`, selects or
- * adds the default server. The older `VITE_DEV_BASE_URL` and
- * `VITE_PRODUCTION_BASE_URL` remain fallbacks, so existing builds keep their
- * server. Any other server can be typed in with Custom….
+ * (except the legacy adapter, whose server is fixed by the embedding player),
+ * set when building `@castmill/device` (see `serversFromEnv`). Any other
+ * server can be typed in with Custom….
  */
-export const DEFAULT_SERVERS: readonly DeviceServer[] = withDefaultServer(
-  CASTMILL_SERVERS,
-  import.meta.env.VITE_DEFAULT_BASE_URL ||
-    import.meta.env.VITE_DEV_BASE_URL ||
-    import.meta.env.VITE_PRODUCTION_BASE_URL
+export const DEFAULT_SERVERS: readonly DeviceServer[] = serversFromEnv(
+  import.meta.env
 );
 
 export const getDefaultServer = (servers: readonly DeviceServer[]) =>
   servers.find((server) => server.default) ?? servers[0];
+
+/**
+ * The update host of the server at `baseUrl`, or of the default server when
+ * no server is saved. Undefined for a custom server or a server without one.
+ */
+export function getServerUpdateUrl(
+  baseUrl: string | null | undefined,
+  servers: readonly DeviceServer[] = DEFAULT_SERVERS
+): string | undefined {
+  const url = baseUrl
+    ? normalizeServerUrl(baseUrl)
+    : getDefaultServer(servers)?.url;
+  return servers.find((server) => server.url === url)?.updateUrl;
+}
+
+/** Files on an update host; installations upload their builds there. */
+export type UpdateFile =
+  | { type: 'android-app' }
+  | { type: 'andromote' }
+  | { type: 'webos-app' }
+  | { type: 'webos-firmware'; manufacturer: string; modelName: string };
+
+/**
+ * The URL of a file on an update host:
+ *
+ * | File | Path |
+ * | --- | --- |
+ * | Android player update manifest | `/android/app/latest.json` |
+ * | Andromote update manifest | `/android/andromote/latest.json` |
+ * | webOS player package | `/webos/app/latest.ipk` |
+ * | webOS firmware | `/webos/firmware/{manufacturer}-{modelName}/latest.epk` |
+ */
+export function updateFileUrl(updateUrl: string, file: UpdateFile): string {
+  const base = updateUrl.replace(/\/+$/, '');
+  switch (file.type) {
+    case 'android-app':
+      return `${base}/android/app/latest.json`;
+    case 'andromote':
+      return `${base}/android/andromote/latest.json`;
+    case 'webos-app':
+      return `${base}/webos/app/latest.ipk`;
+    case 'webos-firmware':
+      return `${base}/webos/firmware/${encodeURIComponent(
+        `${file.manufacturer}-${file.modelName}`
+      )}/latest.epk`;
+  }
+}
 
 /**
  * Turns a typed server address into a base URL: `https://` is added when no

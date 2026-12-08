@@ -292,6 +292,7 @@ describe('AndroidMachine', () => {
 
   it('installs updates from the manifest when privileged', async () => {
     vi.mocked(Castmill.installUpdate).mockResolvedValue({ updated: false });
+    vi.mocked(Preferences.get).mockResolvedValue({ value: null });
     const privileged = new AndroidMachine({
       privileged: true,
       updateUrl: 'https://updates.example.com/android.json',
@@ -300,6 +301,59 @@ describe('AndroidMachine', () => {
     await expect(privileged.update!()).resolves.toBeUndefined();
     expect(Castmill.installUpdate).toHaveBeenCalledWith({
       manifestUrl: 'https://updates.example.com/android.json',
+    });
+  });
+
+  describe('updates from the server update host', () => {
+    const servers = [
+      {
+        name: 'Production',
+        url: 'https://castmill.example',
+        default: true,
+        updateUrl: 'https://update.castmill.example',
+      },
+      { name: 'Development', url: 'https://dev.castmill.example' },
+    ];
+
+    it('uses the update host of the selected server', async () => {
+      vi.mocked(Castmill.installUpdate).mockResolvedValue({ updated: false });
+      vi.mocked(Preferences.get).mockResolvedValue({ value: null });
+      const privileged = new AndroidMachine({ privileged: true, servers });
+
+      await privileged.update!();
+
+      expect(Preferences.get).toHaveBeenCalledWith({ key: 'BASE_URL' });
+      expect(Castmill.installUpdate).toHaveBeenCalledWith({
+        manifestUrl: 'https://update.castmill.example/android/app/latest.json',
+      });
+    });
+
+    it('fails for a server without an update host', async () => {
+      vi.mocked(Preferences.get).mockResolvedValue({
+        value: 'https://dev.castmill.example',
+      });
+      const privileged = new AndroidMachine({ privileged: true, servers });
+
+      await expect(privileged.update!()).rejects.toThrow(/No update server/);
+      expect(Castmill.installUpdate).not.toHaveBeenCalled();
+    });
+
+    it('falls back to the update manifest URL', async () => {
+      vi.mocked(Castmill.installUpdate).mockResolvedValue({ updated: false });
+      vi.mocked(Preferences.get).mockResolvedValue({
+        value: 'http://10.0.0.5:4000',
+      });
+      const privileged = new AndroidMachine({
+        privileged: true,
+        servers,
+        updateUrl: 'https://u/m.json',
+      });
+
+      await privileged.update!();
+
+      expect(Castmill.installUpdate).toHaveBeenCalledWith({
+        manifestUrl: 'https://u/m.json',
+      });
     });
   });
 

@@ -82,8 +82,9 @@ Base URL resolution, first match wins:
 3. The player's `BASE_URL` in
    `/data/data/com.castmill.android.app/shared_prefs/CapacitorStorage.xml`.
 4. `--base-url` passed to the agent.
-5. The build default, set with the Gradle property `andromoteDefaultBaseUrl`
-   (`android/gradle.properties`, or `-PandromoteDefaultBaseUrl=…`).
+5. The build default, the installation's server, set with the Gradle property
+   `andromoteDefaultBaseUrl` (`-PandromoteDefaultBaseUrl=https://…`). Castmill
+   has no default: release builds fail without it.
 
 Release builds accept only `https://`. Blank or malformed values are skipped,
 but an `http://` URL from the provisioning file or the player's `BASE_URL`
@@ -155,8 +156,12 @@ is 8.2.1 and AGP is 8.2.1, the same as the Android player.
 yarn workspace @castmill/andromote build          # assembleDebug
 yarn workspace @castmill/andromote test           # testDebugUnitTest (JVM)
 yarn workspace @castmill/andromote lint           # lintDebug (abortOnError)
-yarn workspace @castmill/andromote build:release  # assembleRelease
+yarn workspace @castmill/andromote build:release -PandromoteDefaultBaseUrl=https://…  # assembleRelease
 ```
+
+`CM_ANDROID_VERSION_NAME=1.2.3` sets versionName and `AGENT_VERSION` 1.2.3 and
+versionCode 10203 (override the code with `CM_ANDROID_VERSION_CODE`); without
+it the build is 1.0.1 (code 2).
 
 ### Release signing
 

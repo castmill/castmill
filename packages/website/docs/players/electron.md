@@ -28,7 +28,7 @@ The player does not add itself to the system's startup items. Configure your ope
 
 ### Server address
 
-Choose the server on the device in **Settings** > **Server** in the [on-screen menu](on-screen-menu-and-debugging.md): **Production** (`https://castmill.net`, the default), **Development** (`https://castmill.dev`), or **Custom…** to type any other address. The choices, and the optional build-time `VITE_DEFAULT_BASE_URL` default, are the same as for the [Android player](android.md#configure-the-server-address).
+Choose the server on the device in **Settings** > **Server** in the [on-screen menu](on-screen-menu-and-debugging.md): **Production**, **Development** (the servers the player was built with), or **Custom…** to type any other address. The choices, and the build-time variables that set them, are the same as for the [Android player](android.md#configure-the-server-address).
 
 ### Application settings
 

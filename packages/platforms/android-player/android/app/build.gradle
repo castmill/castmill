@@ -7,8 +7,10 @@ def releaseKeyPassword = System.getenv('CM_ANDROID_KEY_PASSWORD')
 def hasReleaseSigning = releaseStoreFile && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
 
 // The app version follows package.json: 1.2.3 -> versionName "1.2.3",
-// versionCode 10203. CM_ANDROID_VERSION_CODE overrides the code.
-def playerVersion = new groovy.json.JsonSlurper().parse(file('../../package.json')).version
+// versionCode 10203. CM_ANDROID_VERSION_NAME overrides the version (release
+// builds use the Castmill release) and CM_ANDROID_VERSION_CODE the code.
+def playerVersion = System.getenv('CM_ANDROID_VERSION_NAME') ?:
+    new groovy.json.JsonSlurper().parse(file('../../package.json')).version
 def versionParts = playerVersion.tokenize('.-+')
 def playerVersionCode = System.getenv('CM_ANDROID_VERSION_CODE')?.toInteger() ?:
     (versionParts[0] as int) * 10000 + (versionParts[1] as int) * 100 + (versionParts[2] as int)

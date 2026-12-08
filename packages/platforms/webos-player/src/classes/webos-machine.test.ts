@@ -39,6 +39,7 @@ vi.mock('../native', () => ({
   },
   configuration: {
     restartApplication: vi.fn(() => Promise.resolve()),
+    setServerProperty: vi.fn(() => Promise.resolve()),
     getTimeZone: vi.fn(),
     clearCache: vi.fn(() => Promise.resolve()),
   },
@@ -442,9 +443,74 @@ describe('WebosMachine', () => {
     });
   });
 
-  it('updates from the configured server without changing it', async () => {
+  describe('with an update host', () => {
+    const servers = [
+      {
+        name: 'Production',
+        url: 'https://castmill.example',
+        default: true,
+        updateUrl: 'https://update.castmill.example',
+      },
+      { name: 'Development', url: 'https://castmill.test' },
+    ];
+
+    beforeEach(() => {
+      machine = new WebosMachine(servers);
+      vi.mocked(storage.readFile).mockRejectedValue(new Error('missing'));
+    });
+
+    it('updates from the update host of the server', async () => {
+      const rebootSpy = vi
+        .spyOn(machine, 'reboot')
+        .mockResolvedValue(undefined);
+      await machine.update();
+      expect(configuration.setServerProperty).toHaveBeenCalledWith({
+        serverIp: '0.0.0.0',
+        serverPort: 0,
+        secureConnection: true,
+        appLaunchMode: 'local',
+        appType: 'ipk',
+        fqdnMode: true,
+        fqdnAddr: 'https://update.castmill.example/webos/app/latest.ipk',
+      });
+      expect(storage.upgradeApplication).toHaveBeenCalledWith({
+        type: 'ipk',
+        to: 'local',
+        recovery: true,
+      });
+      expect(
+        vi.mocked(configuration.setServerProperty).mock.invocationCallOrder[0]
+      ).toBeLessThan(
+        vi.mocked(storage.upgradeApplication).mock.invocationCallOrder[0]
+      );
+      expect(rebootSpy).toHaveBeenCalledOnce();
+    });
+
+    it('gets firmware from the update host', async () => {
+      vi.mocked(deviceInfo.getPlatformInfo).mockResolvedValue({
+        manufacturer: 'LG',
+        modelName: '55XS2E-BH',
+        firmwareVersion: '4.2.1',
+      } as never);
+      await expect(machine.getFirmwareDownloadUrl()).resolves.toBe(
+        'https://update.castmill.example/webos/firmware/LG-55XS2E-BH/latest.epk'
+      );
+    });
+
+    it('has no firmware for a server without an update host', async () => {
+      vi.mocked(storage.readFile).mockResolvedValue({
+        data: 'https://castmill.test',
+      } as never);
+      await expect(machine.getFirmwareDownloadUrl()).rejects.toThrow(
+        /No update server/
+      );
+    });
+  });
+
+  it('updates from the configured server without an update host', async () => {
     const rebootSpy = vi.spyOn(machine, 'reboot');
     await machine.update();
+    expect(configuration.setServerProperty).not.toHaveBeenCalled();
     expect(storage.upgradeApplication).toHaveBeenCalledWith({
       type: 'ipk',
       to: 'local',
@@ -454,7 +520,7 @@ describe('WebosMachine', () => {
   });
 
   describe('firmware update', () => {
-    const url = 'https://update.castmill.io/webos/firmware/LG-55XS2E-BH.epk';
+    const url = 'https://update.example/webos/firmware/LG-55XS2E-BH/latest.epk';
     beforeEach(() => {
       vi.spyOn(machine, 'getFirmwareDownloadUrl').mockResolvedValue(url);
       vi.mocked(storage.getStorageInfo).mockResolvedValue({
@@ -517,18 +583,6 @@ describe('WebosMachine', () => {
       await assertion;
       expect(storage.upgradeFirmware).not.toHaveBeenCalled();
     });
-  });
-
-  it('should get the firmware download URL', async () => {
-    vi.mocked(deviceInfo.getPlatformInfo).mockResolvedValueOnce({
-      manufacturer: 'LG',
-      modelName: '55XS2E-BH',
-      firmwareVersion: '4.2.1',
-    });
-    const url = await machine['getFirmwareDownloadUrl']();
-    expect(url).toBe(
-      'https://update.castmill.io/webos/firmware/LG-55XS2E-BH.epk'
-    );
   });
 
   it('should return undefined if geolocation fails', async () => {

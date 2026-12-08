@@ -88,16 +88,17 @@ In the same shell:
 yarn workspace @castmill/android-player android:build:prod
 # → packages/platforms/android-player/android/app/build/outputs/apk/release/app-release.apk
 
-# Andromote
-yarn workspace @castmill/andromote build:release
+# Andromote (the installation's server is required)
+yarn workspace @castmill/andromote build:release -PandromoteDefaultBaseUrl=https://…
 # → packages/platforms/andromote/android/app/build/outputs/apk/release/app-release.apk
 ```
 
-Before each release, increase `versionCode` (and `versionName`) in that app's
-`android/app/build.gradle`; Android refuses to update an app to the same or a
-lower `versionCode`. For Andromote, also update `AGENT_VERSION`. Andromote's
-default server is `https://castmill.net`; override it with
-`-PandromoteDefaultBaseUrl=…` if needed.
+Set the release version with `CM_ANDROID_VERSION_NAME=1.2.3` (versionName
+1.2.3, versionCode 10203, and Andromote's `AGENT_VERSION`), or
+`CM_ANDROID_VERSION_CODE` for the code alone; Android refuses to update an
+app to the same or a lower `versionCode`. The player's release build also
+needs the installation's servers (`@castmill/device` `build:release`, see the
+player README).
 
 ## 4. Verify
 

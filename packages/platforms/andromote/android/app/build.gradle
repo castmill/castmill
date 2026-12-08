@@ -10,7 +10,25 @@ def releaseKeyAlias = System.getenv('CM_ANDROID_KEY_ALIAS')
 def releaseKeyPassword = System.getenv('CM_ANDROID_KEY_PASSWORD')
 def hasReleaseSigning = releaseStoreFile && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
 
-def defaultBaseUrl = project.findProperty('andromoteDefaultBaseUrl') ?: 'https://castmill.net'
+// The server of the installation, used when the agent finds no other (see
+// Provisioning in the README). Castmill has no default: release builds must
+// set it with -PandromoteDefaultBaseUrl=https://… .
+def defaultBaseUrl = project.findProperty('andromoteDefaultBaseUrl') ?: ''
+gradle.taskGraph.whenReady { graph ->
+    def release = graph.allTasks.any { it.project == project && it.name ==~ /(assemble|bundle|package)Release/ }
+    if (release && !(defaultBaseUrl ==~ /https:\/\/[^\s"\\]+/)) {
+        throw new GradleException('Release builds need -PandromoteDefaultBaseUrl=https://… (the server of the installation)')
+    }
+}
+
+// CM_ANDROID_VERSION_NAME sets the version (release builds use the Castmill
+// release): 1.2.3 -> versionCode 10203, unless CM_ANDROID_VERSION_CODE is set.
+def agentVersion = System.getenv('CM_ANDROID_VERSION_NAME') ?: '1.0.1'
+def agentVersionParts = agentVersion.tokenize('.-+')
+def agentVersionCode = System.getenv('CM_ANDROID_VERSION_CODE')?.toInteger() ?:
+    (System.getenv('CM_ANDROID_VERSION_NAME') ?
+        (agentVersionParts[0] as int) * 10000 + (agentVersionParts[1] as int) * 100 + (agentVersionParts[2] as int) :
+        2)
 
 android {
     namespace 'com.castmill.andromote'
@@ -26,10 +44,10 @@ android {
         minSdkVersion 19
         //noinspection ExpiredTargetSdkVersion
         targetSdkVersion 30
-        versionCode 2
-        versionName '1.0.1'
+        versionCode agentVersionCode
+        versionName agentVersion
         buildConfigField 'String', 'DEFAULT_BASE_URL', "\"${defaultBaseUrl}\""
-        buildConfigField 'String', 'AGENT_VERSION', "\"1.0.1\""
+        buildConfigField 'String', 'AGENT_VERSION', "\"${agentVersion}\""
     }
 
     buildFeatures {

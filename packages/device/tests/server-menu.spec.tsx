@@ -4,13 +4,25 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Device } from '../src/classes/device';
 import {
-  CASTMILL_SERVERS,
+  type DeviceServer,
   DEFAULT_SERVERS,
+  LOCAL_SERVER,
+  getServerUpdateUrl,
   normalizeServerUrl,
+  serversFromEnv,
+  updateFileUrl,
   withDefaultServer,
 } from '../src/classes/servers';
 import { MenuComponent } from '../src/components/menu.component';
 import { ServerDialog } from '../src/components/server-dialog.component';
+
+const SERVERS: readonly DeviceServer[] = [
+  { name: 'Production', url: 'https://castmill.net' },
+  { name: 'Development', url: 'https://castmill.dev' },
+];
+
+const getDefaultUrl = (servers: readonly DeviceServer[]) =>
+  servers.find((server) => server.default)?.url;
 
 const key = (target: Element | Window, keyCode: number) =>
   fireEvent.keyDown(target, { keyCode, key: String(keyCode) });
@@ -21,7 +33,7 @@ function createDevice(savedUrl: string, canSelect = true) {
     id: 'device-1',
     name: 'Lobby',
     canSelectServer: () => canSelect,
-    getAvailableBaseUrls: () => [...DEFAULT_SERVERS],
+    getAvailableBaseUrls: () => [...SERVERS],
     getBaseUrl: async () => savedUrl,
     setBaseUrl,
     getCapabilities: () => ({}),
@@ -91,24 +103,19 @@ describe('withDefaultServer', () => {
     vi.restoreAllMocks();
   });
 
-  it('keeps the Castmill servers without a default address', () => {
-    expect(withDefaultServer(CASTMILL_SERVERS)).toEqual(CASTMILL_SERVERS);
-    expect(DEFAULT_SERVERS).toEqual(CASTMILL_SERVERS);
+  it('keeps the servers without a default address', () => {
+    expect(withDefaultServer(SERVERS)).toEqual(SERVERS);
   });
 
   it('marks a listed server as the default', () => {
-    expect(
-      withDefaultServer(CASTMILL_SERVERS, 'https://castmill.dev/')
-    ).toEqual([
+    expect(withDefaultServer(SERVERS, 'https://castmill.dev/')).toEqual([
       { name: 'Production', url: 'https://castmill.net' },
       { name: 'Development', url: 'https://castmill.dev', default: true },
     ]);
   });
 
   it('adds another address first and makes it the default', () => {
-    expect(
-      withDefaultServer(CASTMILL_SERVERS, 'http://192.168.68.57:4000')
-    ).toEqual([
+    expect(withDefaultServer(SERVERS, 'http://192.168.68.57:4000')).toEqual([
       { name: 'Default', url: 'http://192.168.68.57:4000', default: true },
       { name: 'Production', url: 'https://castmill.net' },
       { name: 'Development', url: 'https://castmill.dev' },
@@ -118,7 +125,7 @@ describe('withDefaultServer', () => {
   it('sets the dashboard of the default server', () => {
     expect(
       withDefaultServer(
-        CASTMILL_SERVERS,
+        SERVERS,
         'https://castmill.dev',
         'https://app.castmill.dev'
       )[1]
@@ -129,7 +136,7 @@ describe('withDefaultServer', () => {
       dashboardUrl: 'https://app.castmill.dev',
     });
     expect(
-      withDefaultServer(CASTMILL_SERVERS, 'http://host:4000', 'http://app')[0]
+      withDefaultServer(SERVERS, 'http://host:4000', 'http://app')[0]
     ).toEqual({
       name: 'Default',
       url: 'http://host:4000',
@@ -140,9 +147,7 @@ describe('withDefaultServer', () => {
 
   it('ignores an invalid address', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(withDefaultServer(CASTMILL_SERVERS, 'ftp://x')).toEqual(
-      CASTMILL_SERVERS
-    );
+    expect(withDefaultServer(SERVERS, 'ftp://x')).toEqual(SERVERS);
     expect(warn).toHaveBeenCalledOnce();
   });
 
@@ -155,6 +160,93 @@ describe('withDefaultServer', () => {
       url: 'https://signage.example.com',
       default: true,
     });
+  });
+});
+
+describe('serversFromEnv', () => {
+  const env = {
+    VITE_PRODUCTION_BASE_URL: 'https://castmill.example',
+    VITE_PRODUCTION_DASHBOARD_URL: 'https://app.castmill.example/',
+    VITE_PRODUCTION_UPDATE_URL: 'https://update.castmill.example',
+    VITE_DEV_BASE_URL: 'https://castmill.test',
+    VITE_DEV_DASHBOARD_URL: 'https://app.castmill.test',
+    VITE_DEV_UPDATE_URL: 'https://update.castmill.test',
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('builds the servers of an installation', () => {
+    expect(
+      serversFromEnv({
+        ...env,
+        VITE_DEFAULT_BASE_URL: 'https://castmill.example',
+      })
+    ).toEqual([
+      {
+        name: 'Production',
+        url: 'https://castmill.example',
+        dashboardUrl: 'https://app.castmill.example',
+        updateUrl: 'https://update.castmill.example',
+        default: true,
+      },
+      {
+        name: 'Development',
+        url: 'https://castmill.test',
+        dashboardUrl: 'https://app.castmill.test',
+        updateUrl: 'https://update.castmill.test',
+      },
+    ]);
+  });
+
+  it('defaults to the Development server', () => {
+    expect(getDefaultUrl(serversFromEnv(env))).toBe('https://castmill.test');
+  });
+
+  it('offers a local server when none is configured', () => {
+    expect(serversFromEnv({})).toEqual([{ ...LOCAL_SERVER, default: true }]);
+    expect(DEFAULT_SERVERS).toEqual([{ ...LOCAL_SERVER, default: true }]);
+  });
+
+  it('ignores an invalid server', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(
+      serversFromEnv({
+        VITE_PRODUCTION_BASE_URL: 'ftp://x',
+        VITE_DEV_BASE_URL: 'https://castmill.test',
+      }).map(({ url }) => url)
+    ).toEqual(['https://castmill.test']);
+  });
+
+  it('finds the update host of a server', () => {
+    const servers = serversFromEnv({
+      ...env,
+      VITE_DEFAULT_BASE_URL: 'https://castmill.example',
+    });
+    expect(getServerUpdateUrl(null, servers)).toBe(
+      'https://update.castmill.example'
+    );
+    expect(getServerUpdateUrl('castmill.test/', servers)).toBe(
+      'https://update.castmill.test'
+    );
+    expect(getServerUpdateUrl('https://other.example', servers)).toBe(
+      undefined
+    );
+  });
+});
+
+describe('updateFileUrl', () => {
+  it.each([
+    [{ type: 'android-app' }, 'https://u.example/android/app/latest.json'],
+    [{ type: 'andromote' }, 'https://u.example/android/andromote/latest.json'],
+    [{ type: 'webos-app' }, 'https://u.example/webos/app/latest.ipk'],
+    [
+      { type: 'webos-firmware', manufacturer: 'LG', modelName: '55UH5F' },
+      'https://u.example/webos/firmware/LG-55UH5F/latest.epk',
+    ],
+  ] as const)('locates %o', (file, url) => {
+    expect(updateFileUrl('https://u.example/', file)).toBe(url);
   });
 });
 
@@ -233,7 +325,7 @@ describe('Server menu', () => {
   it('selects a build default server as its own entry', async () => {
     const { device } = createDevice('http://192.168.68.57:4000');
     (device as any).getAvailableBaseUrls = () =>
-      withDefaultServer(CASTMILL_SERVERS, 'http://192.168.68.57:4000');
+      withDefaultServer(SERVERS, 'http://192.168.68.57:4000');
     await openServerMenu(device);
 
     const entry = (await screen.findByText('Default')).closest('div')!;
