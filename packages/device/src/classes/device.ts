@@ -32,6 +32,7 @@ import {
   DeviceTelemetryData,
   CacheUsage,
   OsUpdateTarget,
+  DisplaysLayout,
   WifiStatus,
   HardwareCapabilities,
 } from '../interfaces/machine';
@@ -69,6 +70,9 @@ import {
 
 // Castmill OS: how often the OS update status is checked (sent when it changes).
 const OS_UPDATE_STATUS_INTERVAL = 1000 * 30;
+// How often a Castmill OS device checks its PC's outputs and video walls:
+// a change of layout is confirmed or undone within 90 seconds.
+const DISPLAYS_REPORT_INTERVAL = 1000 * 10;
 // Retries of an OS target the bridge rejected: 5 s doubling up to 5 min,
 // 10 attempts (about half an hour).
 const OS_UPDATE_RETRY_DELAY = 1000 * 5;
@@ -353,6 +357,7 @@ export class Device extends EventEmitter {
   private osUpdateTarget?: OsUpdateTarget;
   private osUpdateRetry?: ReturnType<typeof setTimeout>;
   private stopOsUpdateReports?: () => void;
+  private stopDisplaysReports?: () => void;
   private automationsLoad?: Promise<void>;
   private automationsLoadQueued = false;
   private wakeProgramming?: () => void;
@@ -989,6 +994,7 @@ export class Device extends EventEmitter {
     this.cancelLogin?.();
     clearTimeout(this.osUpdateRetry);
     this.stopOsUpdateReports?.();
+    this.stopDisplaysReports?.();
     this.stopAutomations(true);
     if (this.orientationChannel && this.orientationListenerRef !== undefined) {
       this.orientationChannel.off(
@@ -1198,6 +1204,10 @@ export class Device extends EventEmitter {
   }
 
   async loginOrRegister(): Promise<{ status: Status; pincode?: string }> {
+    // Castmill OS: the app has started, registered or not. This tells the
+    // OS that a display layout on trial works (castmill-os ADR-0013).
+    void this.integration.getDisplays?.().catch(() => undefined);
+
     // Get the hardware id of this device.
     const hardwareId = await this.integration.getMachineGUID();
 
@@ -1400,6 +1410,7 @@ export class Device extends EventEmitter {
           }
           this.errorReporter.attach(channel);
           this.initOsUpdateReports(channel);
+          this.initDisplaysReports(channel);
           if (response.orientation !== undefined) {
             void this.applyOrientation(response.orientation, channel);
           }
@@ -1414,6 +1425,7 @@ export class Device extends EventEmitter {
         onDisconnected: () => {
           this.errorReporter.detach();
           this.stopOsUpdateReports?.();
+          this.stopDisplaysReports?.();
         },
         onRecovery: (durationMs, attempts, channel) => {
           this.errorReporter.attach(channel);
@@ -1425,6 +1437,7 @@ export class Device extends EventEmitter {
         },
         onFatal: (reason) => {
           this.stopOsUpdateReports?.();
+          this.stopDisplaysReports?.();
           if (!settled) {
             settled = true;
             reject(reason);
@@ -1723,6 +1736,21 @@ export class Device extends EventEmitter {
     channel.on('os_update', (target: OsUpdateTarget) => {
       this.setOsUpdate(target);
     });
+
+    // Castmill OS: the video walls of this PC, and numbers on its screens.
+    // The OS answers for a refused layout (another PC, an older revision,
+    // an invalid wall); its next report tells Castmill what runs.
+    channel.on('displays', (layout: DisplaysLayout) => {
+      this.integration.setDisplays?.(layout)?.catch((error) => {
+        this.logger.error(`Unable to set the display layout: ${error}`);
+      });
+    });
+    channel.on('identify', (message: { outputs?: Record<string, number> }) => {
+      if (!message?.outputs) return;
+      this.integration.identifyDisplays?.(message.outputs)?.catch((error) => {
+        this.logger.error(`Unable to identify the displays: ${error}`);
+      });
+    });
   }
 
   /**
@@ -1908,6 +1936,38 @@ export class Device extends EventEmitter {
     void report();
     const timer = setInterval(report, OS_UPDATE_STATUS_INTERVAL);
     this.stopOsUpdateReports = () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }
+
+  /**
+   * Castmill OS: reports the outputs and video walls of this PC to Castmill
+   * (`displays:report`) after joining and whenever they change.
+   */
+  private initDisplaysReports(channel: PhoenixChannel) {
+    this.stopDisplaysReports?.();
+    if (!this.integration.getDisplays) return;
+    let active = true;
+    // The last report the server acknowledged: one that fails or times out
+    // is sent again on the next check.
+    let last = '';
+    const report = async () => {
+      try {
+        const displays = await this.integration.getDisplays?.();
+        if (!active || this.closing || !displays) return;
+        const json = JSON.stringify(displays);
+        if (json === last) return;
+        channel.push('displays:report', displays).receive('ok', () => {
+          last = json;
+        });
+      } catch (error) {
+        this.logger.error(`Unable to read the displays: ${error}`);
+      }
+    };
+    void report();
+    const timer = setInterval(report, DISPLAYS_REPORT_INTERVAL);
+    this.stopDisplaysReports = () => {
       active = false;
       clearInterval(timer);
     };

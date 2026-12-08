@@ -2729,6 +2729,59 @@ describe('Castmill OS updates', () => {
     return ch;
   };
 
+  it('hands the display layout and identify to the OS', async () => {
+    const machine = {
+      getSetting: vi.fn().mockResolvedValue(null),
+      setDisplays: vi.fn().mockResolvedValue(undefined),
+      identifyDisplays: vi.fn().mockResolvedValue(undefined),
+    };
+    const device = new Device(machine as unknown as Machine, {} as never);
+    const ch = channel();
+    device['initListeners'](ch as any);
+    const on = (event: string) =>
+      ch.on.mock.calls.find(([name]) => name === event)![1];
+
+    const layout = { host: 'ab'.repeat(16), revision: 4, walls: [] };
+    on('displays')(layout);
+    expect(machine.setDisplays).toHaveBeenCalledWith(layout);
+
+    on('identify')({ outputs: { 'HDMI-A-1': 1 } });
+    expect(machine.identifyDisplays).toHaveBeenCalledWith({ 'HDMI-A-1': 1 });
+    on('identify')({});
+    expect(machine.identifyDisplays).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports the displays after login and when they change', async () => {
+    vi.useFakeTimers();
+    let displays: Record<string, unknown> = {
+      host: 'ab'.repeat(16),
+      revision: 1,
+      outputs: [],
+      walls: [],
+      errors: [],
+      trial: true,
+    };
+    const machine = {
+      getSetting: vi.fn().mockResolvedValue(null),
+      getDisplays: vi.fn(async () => displays),
+    };
+    const device = new Device(machine as unknown as Machine, {} as never);
+    const ch = replyingChannel(['ok', 'ok']);
+    device['initDisplaysReports'](ch as any);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ch.push).toHaveBeenCalledWith('displays:report', displays);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(ch.push).toHaveBeenCalledTimes(1);
+
+    // The trial ended.
+    displays = { ...displays, trial: false };
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(ch.push).toHaveBeenCalledTimes(2);
+    expect(ch.push).toHaveBeenLastCalledWith('displays:report', displays);
+    device['stopDisplaysReports']?.();
+  });
+
   it('reports the OS update status after login and when it changes', async () => {
     vi.useFakeTimers();
     let status: Record<string, unknown> = {

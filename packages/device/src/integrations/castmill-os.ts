@@ -1,5 +1,7 @@
 import type {
   DeviceInfo,
+  DisplaysLayout,
+  DisplaysReport,
   Machine,
   OsUpdateStatus,
   OsUpdateTarget,
@@ -159,6 +161,28 @@ export class CastmillOSMachine implements Machine {
   /** Castmill OS only joins while the device is offline. */
   async connectWifi(ssid: string, psk: string, hidden = false): Promise<void> {
     await this.call('connectWifi', ssid, psk, hidden);
+  }
+
+  /** Undefined on Castmill OS versions without video walls from Castmill. */
+  async getDisplays(): Promise<DisplaysReport | undefined> {
+    try {
+      const report = await this.call<DisplaysReport>('getDisplays');
+      return report &&
+        typeof report.host === 'string' &&
+        Array.isArray(report.outputs)
+        ? report
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async setDisplays(layout: DisplaysLayout): Promise<void> {
+    await this.call('setDisplays', layout);
+  }
+
+  async identifyDisplays(outputs: Record<string, number>): Promise<void> {
+    await this.call('identifyDisplays', outputs);
   }
 
   /** Undefined on Castmill OS versions without OS update support (0.2 and older). */

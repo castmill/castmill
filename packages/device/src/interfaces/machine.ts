@@ -351,6 +351,30 @@ export interface Machine {
   getOsUpdateStatus?(): Promise<OsUpdateStatus | undefined>;
 
   /**
+   * Castmill OS: the outputs of the PC this device runs on and its video
+   * walls, reported to Castmill (`displays:report`). The device app asks for
+   * it when it starts, registered or not: on Castmill OS that tells the OS
+   * that a display layout on trial works. Undefined when the OS can't
+   * report it.
+   */
+  getDisplays?(): Promise<DisplaysReport | undefined>;
+
+  /**
+   * Castmill OS: hands the PC's video walls from Castmill (the `displays`
+   * channel message) to the operating system. It refuses a layout for
+   * another PC, an older revision and invalid walls, and undoes a layout
+   * whose players don't start.
+   */
+  setDisplays?(layout: DisplaysLayout): Promise<void>;
+
+  /**
+   * Castmill OS: shows a number on each of the given outputs for a while
+   * (the `identify` channel message), so an operator can tell the screens
+   * apart.
+   */
+  identifyDisplays?(outputs: Record<string, number>): Promise<void>;
+
+  /**
    * Wi-Fi of the device, for the menu: the network it's connected to and,
    * while it's offline, the networks in range. Undefined when the platform
    * can't report it.
@@ -382,6 +406,43 @@ export interface WifiStatus {
   /** In range, strongest first; only listed while the device is offline. */
   networks: WifiNetwork[];
   error?: string;
+}
+
+/** A video wall: a grid of outputs that one player fills. */
+export interface DisplayWall {
+  /** Columns x rows, e.g. "2x1". */
+  grid: string;
+  /** Row by row; the first output's device shows the wall. */
+  outputs: string[];
+  /** Gap between screens in pixels: horizontal, vertical. */
+  bezel?: [number, number];
+}
+
+/** The video walls Castmill wants on a Castmill OS PC: all of them. */
+export interface DisplaysLayout {
+  /** The PC it is for (its machine ID). */
+  host: string;
+  /** Grows with every change; the PC ignores one that isn't newer. */
+  revision: number;
+  walls: DisplayWall[];
+}
+
+/** The outputs and video walls of a Castmill OS PC. */
+export interface DisplaysReport {
+  host: string;
+  /** Revision of the layout that runs. */
+  revision: number;
+  outputs: {
+    name: string;
+    connected: boolean;
+    mode?: string;
+    /** Runs its own player (false for the outputs a wall takes). */
+    device: boolean;
+  }[];
+  walls: DisplayWall[];
+  errors: string[];
+  /** The layout isn't confirmed yet. */
+  trial?: boolean;
 }
 
 /** The OS version Castmill wants a Castmill OS device to run. */
