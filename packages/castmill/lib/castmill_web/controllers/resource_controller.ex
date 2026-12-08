@@ -324,7 +324,7 @@ defmodule CastmillWeb.ResourceController do
   # What dashboard users and API clients may change on a device. Identity
   # and state fields (token, organization, hardware id, online, version,
   # reported info, ...) are only set by the server and the device itself.
-  @editable_device_fields ~w(name description orientation timezone loc_lat loc_long volume settings autorecover_until)
+  @editable_device_fields ~w(name description orientation timezone loc_lat loc_long loc_address volume settings autorecover_until)
 
   @update_playlist_params_schema %{
     organization_id: [type: :string, required: true],

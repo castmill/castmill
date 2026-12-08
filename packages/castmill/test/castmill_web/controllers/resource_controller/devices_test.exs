@@ -80,16 +80,64 @@ defmodule CastmillWeb.ResourceController.DevicesTest do
 
       response =
         conn
-        |> patch(path, %{"update" => %{"loc_lat" => 59.33, "loc_long" => 18.07}})
+        |> patch(path, %{
+          "update" => %{"loc_lat" => 59.33, "loc_long" => 18.07, "loc_address" => "Stockholm"}
+        })
         |> json_response(200)
 
       assert response["loc_lat"] == 59.33 and response["loc_long"] == 18.07
+      assert response["loc_address"] == "Stockholm"
+
+      assert %{loc_lat: 59.33, loc_long: 18.07, loc_address: "Stockholm"} =
+               Castmill.Devices.get_device(device.id)
+
+      listing =
+        conn
+        |> get("/api/organizations/#{organization.id}/devices")
+        |> json_response(200)
+
+      assert Enum.any?(listing["data"], fn item ->
+               item["id"] == device.id and item["loc_address"] == "Stockholm"
+             end)
 
       conn
-      |> patch(path, %{"update" => %{"loc_lat" => nil, "loc_long" => nil}})
+      |> patch(path, %{"update" => %{"loc_lat" => nil, "loc_long" => nil, "loc_address" => nil}})
       |> json_response(200)
 
-      assert %{loc_lat: nil, loc_long: nil} = Castmill.Devices.get_device(device.id)
+      assert %{loc_lat: nil, loc_long: nil, loc_address: nil} =
+               Castmill.Devices.get_device(device.id)
+    end
+
+    test "clears a stale address when coordinates change without an address", %{
+      conn: conn,
+      organization: organization
+    } do
+      device =
+        device_fixture(%{
+          organization_id: organization.id,
+          loc_lat: 59.33,
+          loc_long: 18.07,
+          loc_address: "Stockholm"
+        })
+
+      path = "/api/organizations/#{organization.id}/devices/#{device.id}"
+
+      unchanged =
+        conn
+        |> patch(path, %{"update" => %{"loc_lat" => 59.33, "loc_long" => 18.07}})
+        |> json_response(200)
+
+      assert unchanged["loc_address"] == "Stockholm"
+
+      response =
+        conn
+        |> patch(path, %{"update" => %{"loc_lat" => 40.4, "loc_long" => -3.7}})
+        |> json_response(200)
+
+      assert response["loc_address"] == nil
+
+      assert %{loc_lat: 40.4, loc_long: -3.7, loc_address: nil} =
+               Castmill.Devices.get_device(device.id)
     end
 
     test "rejects a location out of range or with one coordinate", %{

@@ -20,7 +20,11 @@ type T = (key: string, params?: Record<string, any>) => string;
 
 const savedLocation = (device: Device): LocationValue | undefined =>
   typeof device.loc_lat === 'number' && typeof device.loc_long === 'number'
-    ? { lat: device.loc_lat, lng: device.loc_long }
+    ? {
+        lat: device.loc_lat,
+        lng: device.loc_long,
+        address: device.loc_address ?? undefined,
+      }
     : undefined;
 
 /**
@@ -40,8 +44,13 @@ export const DeviceLocation: Component<{
   // updates replace the device object without changing these, and must not
   // discard an unsaved selection: the memo only notifies when the values
   // change, not when the object does.
-  const savedKey = createMemo(
-    () => `${props.device.id}|${props.device.loc_lat}|${props.device.loc_long}`
+  const savedKey = createMemo(() =>
+    JSON.stringify([
+      props.device.id,
+      props.device.loc_lat,
+      props.device.loc_long,
+      props.device.loc_address,
+    ])
   );
   createEffect(
     on(savedKey, () => setLocation(savedLocation(props.device)), {
@@ -53,7 +62,11 @@ export const DeviceLocation: Component<{
   const dirty = () => {
     const a = location();
     const b = saved();
-    return a?.lat !== b?.lat || a?.lng !== b?.lng;
+    return (
+      a?.lat !== b?.lat ||
+      a?.lng !== b?.lng ||
+      (a?.address || '') !== (b?.address || '')
+    );
   };
 
   const submit = async (next: LocationValue | undefined) => {
@@ -62,6 +75,7 @@ export const DeviceLocation: Component<{
       return await props.onSubmit({
         loc_lat: next?.lat ?? null,
         loc_long: next?.lng ?? null,
+        loc_address: next?.address || null,
       });
     } finally {
       setSaving(false);
@@ -76,10 +90,15 @@ export const DeviceLocation: Component<{
           value={location()}
           onChange={setLocation}
           disabled={!props.canEdit || saving()}
-          showAddress={false}
           placeholder={props.t('common.searchLocation')}
           searchLabel={props.t('devices.location.search')}
           coordinatesLabel={props.t('common.coordinates')}
+          addressLabel={props.t('common.address')}
+          noAddressText={props.t('common.noAddressAvailable')}
+          editLabel={props.t('common.edit')}
+          manualAddressPlaceholder={props.t('common.address')}
+          saveLabel={props.t('common.save')}
+          cancelLabel={props.t('common.cancel')}
           closeLabel={props.t('common.close')}
         />
         <Show when={props.canEdit}>

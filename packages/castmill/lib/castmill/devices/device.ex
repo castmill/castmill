@@ -21,6 +21,7 @@ defmodule Castmill.Devices.Device do
     :online,
     :loc_lat,
     :loc_long,
+    :loc_address,
     :info,
     :meta,
     :settings,
@@ -45,6 +46,7 @@ defmodule Castmill.Devices.Device do
     field(:online, :boolean, default: false)
     field(:loc_lat, :float)
     field(:loc_long, :float)
+    field(:loc_address, :string)
     field(:meta, :map)
     field(:name, :string)
     field(:description, :string)
@@ -98,6 +100,7 @@ defmodule Castmill.Devices.Device do
       :timezone,
       :loc_lat,
       :loc_long,
+      :loc_address,
       :version,
       :settings,
       :volume,
@@ -151,6 +154,7 @@ defmodule Castmill.Devices.Device do
       :timezone,
       :loc_lat,
       :loc_long,
+      :loc_address,
       :version,
       :settings,
       :volume,
@@ -161,8 +165,21 @@ defmodule Castmill.Devices.Device do
       :autorecover_until
     ])
     |> validate_location()
+    |> clear_stale_location_address(attrs)
     |> validate_orientation(attrs)
     |> put_pass_hash()
+  end
+
+  defp clear_stale_location_address(changeset, attrs) do
+    coordinates_changed? = changed?(changeset, :loc_lat) or changed?(changeset, :loc_long)
+    address_provided? = Map.has_key?(attrs, :loc_address) or Map.has_key?(attrs, "loc_address")
+
+    if is_nil(get_field(changeset, :loc_lat)) or
+         (coordinates_changed? and not address_provided?) do
+      put_change(changeset, :loc_address, nil)
+    else
+      changeset
+    end
   end
 
   defp validate_orientation(changeset, attrs) do
