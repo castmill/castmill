@@ -234,11 +234,12 @@ defmodule CastmillWeb.SearchController do
 
     query =
       from tu in TeamsUsers,
+        as: :teams_users,
         join: t in assoc(tu, :team),
         where: tu.user_id == ^user_id and t.organization_id == ^organization_id,
         select: tu.team_id
 
-    Repo.all(query)
+    query |> TeamsUsers.without_expired_organization() |> Repo.all()
   end
 
   # Search addon resources

@@ -144,7 +144,8 @@ export const OrganizationsService = {
   async inviteUser(
     organizationId: string,
     email: string,
-    role: OrganizationRole
+    role: OrganizationRole,
+    membershipDurationSeconds: number | null = null
   ) {
     const response = await authFetch(
       `${baseUrl}/dashboard/organizations/${organizationId}/invitations`,
@@ -153,7 +154,11 @@ export const OrganizationsService = {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ email, role }),
+        body: JSON.stringify({
+          email,
+          role,
+          membership_duration_seconds: membershipDurationSeconds,
+        }),
       }
     );
 

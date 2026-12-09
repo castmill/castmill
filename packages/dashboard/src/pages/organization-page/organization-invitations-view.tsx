@@ -19,11 +19,13 @@ import { invitationCard } from '../../components/entity-cards/invitation-card';
 import { createSignal } from 'solid-js';
 import { OrganizationsService } from '../../services/organizations.service';
 import { useI18n } from '../../i18n';
+import { membershipDurationLabel } from '../../utils/membership-duration';
 
 interface Invitation {
   id: number;
   email: string;
   status: string;
+  membership_duration_seconds?: number | null;
 }
 
 const itemsPerPage = 10;
@@ -70,6 +72,12 @@ export const OrganizationInvitationsView = (props: {
     { key: 'email', title: t('common.email'), sortable: true },
     { key: 'status', title: t('common.status'), sortable: true },
     { key: 'role', title: t('common.role'), sortable: true },
+    {
+      key: 'membership_duration_seconds',
+      title: t('organization.accessDuration'),
+      render: (item: Invitation) =>
+        membershipDurationLabel(item.membership_duration_seconds, t),
+    },
     {
       key: 'inserted_at',
       title: t('common.insertedAt'),

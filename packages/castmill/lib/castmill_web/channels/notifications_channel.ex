@@ -2,8 +2,6 @@ defmodule CastmillWeb.NotificationsChannel do
   use CastmillWeb, :channel
 
   alias Castmill.Notifications
-  alias Castmill.Repo
-  alias Castmill.Accounts.User
 
   @impl true
   def join("notifications:" <> user_id, _params, socket) do
@@ -16,9 +14,7 @@ defmodule CastmillWeb.NotificationsChannel do
 
       # Subscribe to all organization channels the user belongs to
       # Note: We only preload organizations since teams association doesn't exist yet
-      user = Repo.get(User, user_id) |> Repo.preload([:organizations])
-
-      Enum.each(user.organizations, fn org ->
+      Enum.each(Castmill.Organizations.list_user_organizations(user_id), fn org ->
         Phoenix.PubSub.subscribe(Castmill.PubSub, "organization:#{org.id}")
         Logger.info("User #{user_id} subscribed to organization channel: organization:#{org.id}")
       end)
@@ -117,7 +113,12 @@ defmodule CastmillWeb.NotificationsChannel do
       "NotificationsChannel received widget_config_data_update: widget_id=#{payload.widget_id}"
     )
 
-    push(socket, "widget_config_data_update", payload)
+    organization_id = Map.get(payload, :organization_id)
+
+    if is_binary(organization_id) and
+         Castmill.Organizations.get_user_role(organization_id, socket.assigns.user.id) do
+      push(socket, "widget_config_data_update", Map.delete(payload, :organization_id))
+    end
 
     {:noreply, socket}
   end

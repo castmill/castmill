@@ -93,6 +93,11 @@ defmodule CastmillWeb.UserController do
   def update(conn, %{"access" => access, "id" => user_id, "organization_id" => organization_id}) do
     with {:ok, _} <- Organizations.update_role(organization_id, user_id, access) do
       send_resp(conn, :no_content, "")
+    else
+      {:error, :last_admin} ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{error: "cannot_remove_last_organization_admin"})
     end
   end
 

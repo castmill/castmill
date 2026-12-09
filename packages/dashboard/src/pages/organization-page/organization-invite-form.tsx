@@ -4,6 +4,7 @@ import { Button, Dropdown, FormItem } from '@castmill/ui-common';
 import { useI18n } from '../../i18n';
 import { store } from '../../store/store';
 import { addonRoleItems } from '../../utils/addon-access';
+import { MEMBERSHIP_DURATIONS } from '../../utils/membership-duration';
 
 import style from './organization-invite-form.module.scss';
 
@@ -12,11 +13,16 @@ const EMAIL_PATTERN = /^[^\s@]+@[^.\s@]+(?:\.[^.\s@]+)+$/;
 
 export const OrganizationInviteForm = (props: {
   organizationId: string;
-  onSubmit: (email: string, role: OrganizationRole) => void;
+  onSubmit: (
+    email: string,
+    role: OrganizationRole,
+    membershipDurationSeconds: number | null
+  ) => void;
 }) => {
   const { t } = useI18n();
   const [email, setEmail] = createSignal('');
   const [role, setRole] = createSignal<OrganizationRole>('member');
+  const [duration, setDuration] = createSignal<number | null>(null);
 
   const [errors, setErrors] = createSignal(new Map());
   const [isFormValid, setIsFormValid] = createSignal(false);
@@ -44,7 +50,7 @@ export const OrganizationInviteForm = (props: {
       onSubmit={async (e) => {
         e.preventDefault();
         if (isFormValid()) {
-          props.onSubmit(email(), role());
+          props.onSubmit(email(), role(), duration());
         }
       }}
     >
@@ -105,6 +111,25 @@ export const OrganizationInviteForm = (props: {
             setRole(value as OrganizationRole);
           }}
         />
+      </div>
+      <div class={style['form-input']}>
+        <Dropdown
+          id="invite-duration"
+          name="membership_duration_seconds"
+          label={t('organization.accessDuration')}
+          items={[
+            { name: t('organization.accessUnlimited'), value: 'unlimited' },
+            ...MEMBERSHIP_DURATIONS.map(({ seconds, key }) => ({
+              name: t(key),
+              value: String(seconds),
+            })),
+          ]}
+          defaultValue="unlimited"
+          onSelectChange={(value) =>
+            setDuration(value && value !== 'unlimited' ? Number(value) : null)
+          }
+        />
+        <p>{t('organization.accessDurationHelp')}</p>
       </div>
       <div class={style['form-actions']} data-modal-actions>
         <Button

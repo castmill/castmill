@@ -13,6 +13,7 @@ defmodule Castmill.Organizations.OrganizationsInvitation do
 
     field :status, :string, default: "invited"
     field :expires_at, :utc_datetime
+    field :membership_duration_seconds, :integer
 
     belongs_to :organization, Castmill.Organizations.Organization,
       type: Ecto.UUID,
@@ -24,8 +25,10 @@ defmodule Castmill.Organizations.OrganizationsInvitation do
   @doc false
   def changeset(invitation, attrs) do
     invitation
-    |> cast(attrs, [:email, :role, :organization_id, :token, :status, :expires_at])
+    |> cast(attrs, [:email, :role, :organization_id, :token, :status, :expires_at, :membership_duration_seconds])
     |> validate_required([:email, :organization_id, :token])
+    |> validate_inclusion(:membership_duration_seconds, [3600, 10800, 86400, 604800])
+    |> check_constraint(:membership_duration_seconds, name: :membership_duration_seconds_allowed)
     |> validate_not_expired()
     |> unique_constraint(:token)
     |> unique_constraint([:organization_id, :email],
@@ -114,6 +117,7 @@ defimpl Jason.Encoder, for: Castmill.Organizations.OrganizationsInvitation do
       token: organization_invitation.token,
       status: organization_invitation.status,
       expires_at: organization_invitation.expires_at,
+      membership_duration_seconds: organization_invitation.membership_duration_seconds,
       inserted_at: organization_invitation.inserted_at,
       updated_at: organization_invitation.updated_at,
       organization_name: organization_name

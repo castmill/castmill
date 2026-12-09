@@ -272,14 +272,18 @@ defmodule Castmill.Accounts do
       user_orgs =
         from(ou in OrganizationsUsers,
           where: ou.user_id == ^user_id,
-          select: %{org_id: ou.organization_id, role: ou.role}
+          where: is_nil(ou.expires_at) or ou.expires_at > fragment("statement_timestamp()"),
+          order_by: ou.organization_id,
+          select: %{org_id: ou.organization_id, role: ou.role, expires_at: ou.expires_at}
         )
         |> Repo.all()
+
+      Enum.each(user_orgs, &Castmill.Organizations.lock_members(&1.org_id))
 
       # Check each organization and handle accordingly; collect the
       # organizations removed with the user.
       removed =
-        Enum.flat_map(user_orgs, fn %{org_id: org_id, role: role} ->
+        Enum.flat_map(user_orgs, fn %{org_id: org_id, role: role, expires_at: expires_at} ->
           # Count total users in this organization
           # AI agent members do not count: an organization left with only
           # agents is deleted together with its last human member.
@@ -288,6 +292,7 @@ defmodule Castmill.Accounts do
               join: u in Castmill.Accounts.User,
               on: u.id == ou.user_id,
               where: ou.organization_id == ^org_id and u.is_agent == false,
+              where: is_nil(ou.expires_at) or ou.expires_at > fragment("statement_timestamp()"),
               select: count(ou.user_id)
             )
             |> Repo.one()
@@ -308,16 +313,19 @@ defmodule Castmill.Accounts do
 
             # If user is sole admin but there are other users, prevent deletion
             role == :admin ->
-              admin_count =
+              admins =
                 from(ou in OrganizationsUsers,
                   join: u in Castmill.Accounts.User,
                   on: u.id == ou.user_id,
                   where:
                     ou.organization_id == ^org_id and ou.role == :admin and
                       u.is_agent == false,
+                  where: is_nil(ou.expires_at) or ou.expires_at > fragment("statement_timestamp()"),
                   select: count(ou.user_id)
                 )
-                |> Repo.one()
+
+              admins = if is_nil(expires_at), do: where(admins, [ou], is_nil(ou.expires_at)), else: admins
+              admin_count = Repo.one(admins)
 
               if admin_count == 1 do
                 org_name =

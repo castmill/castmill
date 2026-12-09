@@ -70,6 +70,7 @@ defmodule CastmillWeb.DeviceUpdatesChannelTest do
       device: device,
       organization: organization
     } do
+      {:ok, _} = Organizations.add_user(organization.id, user_fixture().id, :admin)
       Organizations.update_role(organization.id, user.id, :member)
       Organizations.give_access(organization.id, user.id, "devices", "read")
 
@@ -87,6 +88,7 @@ defmodule CastmillWeb.DeviceUpdatesChannelTest do
     } do
       # device_id = "unauthorized_device_id"
 
+      {:ok, _} = Organizations.add_user(organization.id, user_fixture().id, :admin)
       Organizations.update_role(organization.id, user.id, :member)
 
       # Attempt to join the channel
@@ -136,6 +138,21 @@ defmodule CastmillWeb.DeviceUpdatesChannelTest do
   end
 
   describe "handle_info/2" do
+    test "an already joined socket stops forwarding when membership expires", %{
+      socket: socket,
+      user: user,
+      organization: org
+    } do
+      membership = Organizations.get_organizations_user(org.id, user.id)
+      membership
+      |> Ecto.Changeset.change(expires_at: DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second))
+      |> Castmill.Repo.update!()
+
+      assert {:stop, :normal, _} =
+               DeviceUpdatesChannel.handle_info(%{orientation: 90}, socket)
+      refute_push "device:status", %{orientation: 90}
+    end
+
     test "broadcasts that the device is online", %{socket: socket, device: device} do
       last_online = DateTime.utc_now()
       # Send the information to the channel

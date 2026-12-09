@@ -366,6 +366,7 @@ defmodule Castmill.Teams do
   defp count_team_admins(team_id) do
     TeamsUsers.base_query()
     |> TeamsUsers.where_team_id(team_id)
+    |> TeamsUsers.without_expired_organization()
     |> where([teams_users: tu], tu.role == :admin)
     |> Repo.aggregate(:count, :user_id)
   end
@@ -420,6 +421,7 @@ defmodule Castmill.Teams do
     users =
       TeamsUsers.base_query()
       |> TeamsUsers.where_team_id(team_id)
+      |> TeamsUsers.without_expired_organization()
       |> join(:inner, [tu], u in assoc(tu, :user), as: :user)
       |> maybe_search_by_user_name(search)
       |> order_by([teams_users: _tu, user: u], asc: u.name)
@@ -448,6 +450,7 @@ defmodule Castmill.Teams do
       }) do
     TeamsUsers.base_query()
     |> Team.where_team_id(team_id)
+    |> TeamsUsers.without_expired_organization()
     # |> QueryHelpers.where_name_like(search)
     |> join(:inner, [tu], u in assoc(tu, :user), as: :user)
     |> maybe_search_by_user_name(search)
@@ -603,7 +606,12 @@ defmodule Castmill.Teams do
         where: tr.resource_id == ^resource_id and ^access in tr.access,
         join: tu in Castmill.Teams.TeamsUsers,
         on: tu.team_id == tr.team_id,
+        join: t in Team,
+        on: t.id == tu.team_id,
+        left_join: ou in Castmill.Organizations.OrganizationsUsers,
+        on: ou.organization_id == t.organization_id and ou.user_id == tu.user_id,
         where: tu.user_id == ^user_id,
+        where: is_nil(ou.user_id) or is_nil(ou.expires_at) or ou.expires_at > fragment("statement_timestamp()"),
         select: tr.access
       )
 
@@ -630,7 +638,10 @@ defmodule Castmill.Teams do
           from(j in join_mod,
             where:
               j.team_id in subquery(
-                from(tu in TeamsUsers, where: tu.user_id == ^actor_id, select: tu.team_id)
+                TeamsUsers.base_query()
+                |> TeamsUsers.without_expired_organization()
+                |> where([teams_users: tu], tu.user_id == ^actor_id)
+                |> select([teams_users: tu], tu.team_id)
               ),
             where: field(j, ^foreign_key) == ^resource_id,
             where: ^access in j.access
@@ -732,11 +743,13 @@ defmodule Castmill.Teams do
   def user_in_team?(team_id, email) do
     # Suppose you can map email -> user.id, then check teams_users to see if
     # that user already exists for the given team:
-    from(tu in "teams_users",
+    from(tu in TeamsUsers,
+      as: :teams_users,
       join: u in "users",
       on: u.id == tu.user_id,
       where: tu.team_id == ^team_id and u.email == ^email
     )
+    |> TeamsUsers.without_expired_organization()
     |> Repo.exists?()
   end
 

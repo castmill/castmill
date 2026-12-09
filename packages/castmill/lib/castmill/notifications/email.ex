@@ -236,6 +236,7 @@ defmodule Castmill.Notifications.Email do
         join: u in User,
         on: u.id == ou.user_id,
         where: ou.organization_id == ^org_id and ou.role in ^roles,
+        where: is_nil(ou.expires_at) or ou.expires_at > fragment("statement_timestamp()"),
         where: not is_nil(u.email),
         select: {u.id, u.email, ou.role}
       )

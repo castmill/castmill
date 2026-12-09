@@ -721,8 +721,8 @@ defmodule CastmillWeb.OrganizationController do
         "organization_id" => organization_id,
         "email" => email,
         "role" => role
-      }) do
-    case Organizations.invite_user(organization_id, email, role) do
+      } = params) do
+    case Organizations.invite_user(organization_id, email, role, params["membership_duration_seconds"]) do
       {:ok, _} ->
         conn
         |> put_status(:created)
@@ -833,6 +833,7 @@ defmodule CastmillWeb.OrganizationController do
           organization_id: invitation.organization_id,
           status: invitation.status,
           expires_at: invitation.expires_at,
+          membership_duration_seconds: invitation.membership_duration_seconds,
           user_exists: user_exists,
           expired: OrganizationsInvitation.expired?(invitation)
         })

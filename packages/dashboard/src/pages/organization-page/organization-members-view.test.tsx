@@ -293,6 +293,59 @@ describe('OrganizationMembersView - leave organization', () => {
     expect(await screen.findByRole('combobox', { name: 'Role' })).toBeTruthy();
   });
 
+  it('passes temporary access from the invite dialog to the service', async () => {
+    vi.mocked(QuotasService.getQuotaUsage).mockResolvedValue({});
+    vi.mocked(OrganizationsService.fetchMembers).mockResolvedValue({
+      count: 0,
+      data: [],
+    });
+    vi.mocked(OrganizationsService.inviteUser).mockResolvedValue({ id: 1 });
+    renderComponent();
+
+    fireEvent.click(
+      (await screen.findAllByRole('button', { name: /invite member/i })).at(-1)!
+    );
+    fireEvent.input(screen.getByLabelText('Email'), {
+      target: { value: 'support@example.com' },
+    });
+    fireEvent.change(screen.getByLabelText('Access duration'), {
+      target: { value: '3600' },
+    });
+    fireEvent.click(screen.getByText('Add'));
+
+    await waitFor(() =>
+      expect(OrganizationsService.inviteUser).toHaveBeenCalledWith(
+        'org-1',
+        'support@example.com',
+        'member',
+        3600
+      )
+    );
+  });
+
+  it('does not count a temporary admin as a permanent replacement', async () => {
+    vi.mocked(OrganizationsService.fetchMembers).mockResolvedValue({
+      count: 2,
+      data: [
+        {
+          user: { id: 'user-1', name: 'Alice' },
+          user_id: 'user-1',
+          role: 'admin',
+        },
+        {
+          user: { id: 'support', name: 'Support' },
+          user_id: 'support',
+          role: 'admin',
+          expires_at: new Date(Date.now() + 3600000).toISOString(),
+        },
+      ],
+    });
+    renderComponent();
+    expect(
+      await screen.findByRole('button', { name: /leave organization/i })
+    ).toBeDisabled();
+  });
+
   it('disables inviting when the organization has no room for more members', async () => {
     vi.mocked(QuotasService.getQuotaUsage).mockResolvedValue({
       users: { used: 1, total: 1 },

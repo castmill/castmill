@@ -164,6 +164,48 @@ defmodule CastmillWeb.NotificationsChannelTest do
   end
 
   describe "handle_info new_notification" do
+    test "drops malformed widget updates and stops forwarding updates after expiry", %{
+      user: user,
+      organization: org
+    } do
+      {:ok, _, _socket} =
+        CastmillWeb.UserSocket
+        |> socket(user.id, %{user: user})
+        |> subscribe_and_join(CastmillWeb.NotificationsChannel, "notifications:#{user.id}")
+
+      topic = "organization:#{org.id}"
+      Phoenix.PubSub.broadcast(Castmill.PubSub, topic, {:widget_config_data_update, %{widget_id: 1}})
+      refute_push "widget_config_data_update", _, 100
+
+      Phoenix.PubSub.broadcast(
+        Castmill.PubSub,
+        topic,
+        {:widget_config_data_update, %{organization_id: org.id, widget_id: 2}}
+      )
+
+      assert_push "widget_config_data_update", %{widget_id: 2}
+
+      membership = Castmill.Organizations.get_organizations_user(org.id, user.id)
+      membership
+      |> Ecto.Changeset.change(expires_at: DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second))
+      |> Repo.update!()
+
+      Phoenix.PubSub.broadcast(
+        Castmill.PubSub,
+        topic,
+        {:widget_config_data_update, %{organization_id: org.id, widget_id: 3}}
+      )
+
+      Phoenix.PubSub.broadcast(
+        Castmill.PubSub,
+        topic,
+        {:new_notification, %{id: "expired", organization_id: org.id}}
+      )
+
+      refute_push "widget_config_data_update", %{widget_id: 3}, 100
+      refute_push "new_notification", %{notification: %{id: "expired"}}, 100
+    end
+
     test "broadcasts new notification to client", %{user: user, organization: org} do
       {:ok, _, _socket} =
         CastmillWeb.UserSocket
