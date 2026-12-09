@@ -388,6 +388,35 @@ defmodule Castmill.AndromoteTest do
       assert {:error, :invalid_token} = Andromote.verify_relay_token(token)
     end
 
+    test "viewer relay closes when a temporary membership in a child organization ends", %{
+      device: device,
+      user: user,
+      organization: org
+    } do
+      child =
+        Castmill.OrganizationsFixtures.organization_fixture(%{
+          network_id: org.network_id,
+          organization_id: org.id,
+          name: "Child"
+        })
+
+      expires_at = DateTime.utc_now() |> DateTime.add(60) |> DateTime.truncate(:second)
+      {:ok, membership} = Castmill.Organizations.add_user(child.id, user.id, :member)
+      membership = membership |> Ecto.Changeset.change(expires_at: expires_at) |> Repo.update!()
+      Castmill.Organizations.give_access(child.id, user.id, "devices", "remote_access")
+
+      {:ok, session} = Andromote.create_session(device.id, user.id)
+      token = Andromote.sign_relay_token(session.id, "viewer", user.id)
+      params = %{params: %{"token" => token}, connect_info: %{}}
+
+      assert {:ok, state} = CastmillWeb.AndromoteRelaySocket.connect(params)
+      assert state.membership_expires_at == expires_at
+
+      expired = DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second)
+      membership |> Ecto.Changeset.change(expires_at: expired) |> Repo.update!()
+      assert :error = CastmillWeb.AndromoteRelaySocket.connect(params)
+    end
+
     test "viewer relay closes at membership expiry and rejects a previously issued token", %{
       device: device,
       user: user,

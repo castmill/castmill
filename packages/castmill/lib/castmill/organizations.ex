@@ -2272,20 +2272,19 @@ defmodule Castmill.Organizations do
     end
   end
 
-  defp ensure_user_has_other_organizations(user_id, _current_organization_id) do
-    # Count how many organizations the user belongs to
-    org_count =
+  defp ensure_user_has_other_organizations(user_id, current_organization_id) do
+    # The membership being removed may itself have expired, so the others
+    # are counted, not all of them.
+    others? =
       OrganizationsUsers.base_query()
       |> OrganizationsUsers.active()
-      |> where([organizations_users: ou], ou.user_id == ^user_id)
-      |> Repo.aggregate(:count, :user_id)
+      |> where(
+        [organizations_users: ou],
+        ou.user_id == ^user_id and ou.organization_id != ^current_organization_id
+      )
+      |> Repo.exists?()
 
-    # If user only belongs to 1 organization (the current one), prevent removal
-    if org_count <= 1 do
-      {:error, :last_organization}
-    else
-      :ok
-    end
+    if others?, do: :ok, else: {:error, :last_organization}
   end
 
   defp count_org_admins(organization_id, permanent_only?) do

@@ -182,30 +182,44 @@ defmodule CastmillWeb.AndromoteRelaySocket do
 
   defp membership_deadline(_session, _role, _user_id), do: {:ok, nil}
 
+  # Access can come from a membership or a grant in the session's
+  # organization, in an organization above it, or in a child of either
+  # (`Organizations.has_access/4`). Which one authorized the viewer is not
+  # known here, so the relay closes when the first temporary membership among
+  # them ends; a viewer who still has access connects again.
   defp organization_deadline(org_id, user_id) do
-    membership =
-      Castmill.Repo.get_by(Castmill.Organizations.OrganizationsUsers,
-        organization_id: org_id,
-        user_id: user_id
+    import Ecto.Query
+
+    org_ids = organization_line(org_id, [])
+
+    expires_at =
+      from(ou in Castmill.Organizations.OrganizationsUsers,
+        join: o in Castmill.Organizations.Organization,
+        on: o.id == ou.organization_id,
+        where: ou.user_id == ^user_id and not is_nil(ou.expires_at),
+        where: o.id in ^org_ids or o.organization_id in ^org_ids,
+        select: min(ou.expires_at)
       )
+      |> Castmill.Repo.one()
 
-    case membership do
-      %{expires_at: %DateTime{} = expires_at} ->
-        if DateTime.compare(expires_at, DateTime.utc_now()) == :gt,
-          do: {:ok, expires_at},
-          else: :expired
+    cond do
+      is_nil(expires_at) -> {:ok, nil}
+      DateTime.compare(expires_at, DateTime.utc_now()) == :gt -> {:ok, expires_at}
+      true -> :expired
+    end
+  end
 
-      %{expires_at: nil} ->
-        {:ok, nil}
+  # The organization and those above it.
+  defp organization_line(nil, ids), do: ids
 
-      nil ->
-        case Castmill.Organizations.get_organization(org_id) do
-          %{organization_id: parent_id} when not is_nil(parent_id) ->
-            organization_deadline(parent_id, user_id)
-
-          _ ->
-            {:ok, nil}
-        end
+  defp organization_line(org_id, ids) do
+    if org_id in ids do
+      ids
+    else
+      case Castmill.Organizations.get_organization(org_id) do
+        nil -> [org_id | ids]
+        organization -> organization_line(organization.organization_id, [org_id | ids])
+      end
     end
   end
 

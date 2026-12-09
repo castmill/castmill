@@ -217,6 +217,19 @@ defmodule Castmill.TemporaryMembershipTest do
     refute_receive {:new_notification, _, _}, 50
   end
 
+  test "an expired member with one other organization can be removed", %{
+    organization: org,
+    user: user
+  } do
+    other_org = organization_fixture(%{network_id: org.network_id, name: "Second"})
+    {:ok, _} = Organizations.add_user(other_org.id, user.id, :member)
+    {:ok, _} = Organizations.add_user(org.id, user.id, :member)
+    expire(org, user)
+
+    assert {:ok, _} = Organizations.remove_user(org.id, user.id)
+    assert {:error, :last_organization} = Organizations.remove_user(other_org.id, user.id)
+  end
+
   test "an expired team admin can be removed while an active admin remains", %{
     organization: org,
     admin: admin,
