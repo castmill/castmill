@@ -424,7 +424,11 @@ const ChannelsPage: Component = () => {
         }
       }
       if (searchParams.itemId !== itemId) return;
-      if (channel) {
+      // While the channel was being fetched the drawer may have been opened
+      // from the list, and the channel changed in it (renamed, for one). What
+      // the drawer holds is then newer than this answer.
+      const shown = showDrawer() ? currentChannel() : undefined;
+      if (channel && String(shown?.id) !== String(channel.id)) {
         setCurrentChannel(channel);
         setShowDrawer(true);
       }
@@ -746,7 +750,7 @@ const ChannelsPage: Component = () => {
     return result.count;
   };
 
-  const updateItem = (itemId: number, item: JsonChannel) => {
+  const updateItem = (itemId: number, item: Partial<JsonChannel>) => {
     if (tableViewRef) {
       tableViewRef.updateItem(itemId, item);
     }
@@ -828,11 +832,12 @@ const ChannelsPage: Component = () => {
             closeOnOutsideClick
             outsideClickIgnoreSelector="tbody tr, [data-testid='table-card'], .channel-tree-item"
           >
-            <Show when={currentChannel()} keyed>
-              {(channel) => (
+            <Show when={currentChannel()?.id} keyed>
+              {(_channelId) => (
                 <ChannelView
                   organizationId={store.organizations.selectedId!}
-                  channel={channel}
+                  channel={currentChannel()!}
+                  canEdit={canPerformAction('channels', 'update')}
                   onSubmit={async (channelUpdate: Partial<JsonChannel>) => {
                     try {
                       const browserTimezone =
@@ -853,18 +858,27 @@ const ChannelsPage: Component = () => {
                         notifyChannelContentRequirement();
                         return newChannel;
                       } else if (channelUpdate.id) {
-                        const updatedTeam =
-                          await channelsService.updateChannel(channelUpdate);
-                        updateItem(
-                          channelUpdate.id,
-                          channelUpdate as JsonChannel
+                        await channelsService.updateChannel(channelUpdate);
+                        updateItem(channelUpdate.id, channelUpdate);
+                        setData((items) =>
+                          items.map((item) =>
+                            item.id === channelUpdate.id
+                              ? { ...item, ...channelUpdate }
+                              : item
+                          )
                         );
+                        setCurrentChannel((current) =>
+                          current && current.id === channelUpdate.id
+                            ? { ...current, ...channelUpdate }
+                            : current
+                        );
+                        refreshData();
+                        bumpTree();
                         toast.success(
                           t('channels.success.updated', {
                             name: channelUpdate.name || '',
                           })
                         );
-                        return updatedTeam;
                       }
                     } catch (error) {
                       toast.error(
@@ -872,6 +886,7 @@ const ChannelsPage: Component = () => {
                           error: String(error),
                         })
                       );
+                      throw error;
                     }
                   }}
                 />

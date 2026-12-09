@@ -28,7 +28,19 @@ export const DefaultPlaylistComboBox: Component<{
   createEffect(
     on(
       () => [props.channel.id, props.channel.default_playlist_id],
-      async ([, defaultPlaylistId]) => {
+      async ([channelId, defaultPlaylistId], previous) => {
+        // The channel object is replaced on any change to it (a rename, for
+        // one). With the same channel and default playlist there is nothing
+        // to load, and loading would undo a choice made in this picker that
+        // the parent's copy does not have yet.
+        if (
+          previous &&
+          previous[0] === channelId &&
+          previous[1] === defaultPlaylistId
+        ) {
+          return;
+        }
+
         const fetchId = ++activeFetchId;
 
         // Clear stale value immediately when channel changes or has no default playlist.
