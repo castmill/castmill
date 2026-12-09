@@ -155,6 +155,42 @@ defmodule CastmillWeb.UploadControllerTest do
     end
   end
 
+  test "uploads and transcodes a WebP image", %{conn: conn, organization: organization} do
+    temp_path = Path.join(System.tmp_dir!(), "#{Ecto.UUID.generate()}.webp")
+
+    File.write!(
+      temp_path,
+      Base.decode64!("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA")
+    )
+
+    on_exit(fn -> File.rm(temp_path) end)
+
+    upload = %Plug.Upload{path: temp_path, filename: "image.webp"}
+
+    response =
+      conn
+      |> post("/dashboard/organizations/#{organization.id}/medias", %{"file" => upload})
+      |> json_response(200)
+
+    media = Castmill.Resources.get_media(response["id"])
+
+    output_dir =
+      Path.join([Castmill.Workers.Helpers.static_dir(), "medias", organization.id, "#{media.id}"])
+
+    on_exit(fn -> File.rm_rf(output_dir) end)
+
+    assert media.mimetype == "image/webp"
+    assert media.status == :ready
+
+    for context <- ["thumbnail", "preview", "poster"] do
+      file = media.files[context]
+      assert file.mimetype == "image/jpeg"
+      assert file.size > 0
+      assert {:ok, {"jpg", "image/jpeg"}} =
+               FileType.from_path(Path.join(output_dir, "#{context}.jpg"))
+    end
+  end
+
   describe "create/2 with invalid file types" do
     test "rejects non-image/video files", %{conn: conn, organization: organization} do
       # Create a text file
