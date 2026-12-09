@@ -16,6 +16,7 @@ defmodule Castmill.Organizations.OrganizationsUsers do
     # - :guest - Read-only access
     # Addons can add roles: see Castmill.Organizations.Role.
     field :role, Castmill.Organizations.Role
+    field :expires_at, :utc_datetime
 
     belongs_to :organization, Castmill.Organizations.Organization,
       type: Ecto.UUID,
@@ -29,7 +30,7 @@ defmodule Castmill.Organizations.OrganizationsUsers do
   @doc false
   def changeset(organizations_users, attrs) do
     organizations_users
-    |> cast(attrs, [:role, :organization_id, :user_id])
+    |> cast(attrs, [:role, :organization_id, :user_id, :expires_at])
     |> validate_required([:role, :organization_id, :user_id])
     |> unique_constraint([:organization_id, :user_id])
   end
@@ -39,6 +40,15 @@ defmodule Castmill.Organizations.OrganizationsUsers do
   """
   def base_query() do
     from(ou in __MODULE__, as: :organizations_users)
+  end
+
+  @doc "Restricts a named membership query to currently active memberships."
+  def active(query) do
+    from([organizations_users: ou] in query,
+      where:
+        is_nil(ou.expires_at) or
+          ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')")
+    )
   end
 
   def where_organization_id(query, nil), do: query

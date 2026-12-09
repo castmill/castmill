@@ -19,17 +19,24 @@ defmodule CastmillWeb.AndromoteRelaySocket do
 
   @impl true
   def connect(%{params: params, connect_info: connect_info}) do
-    case Andromote.verify_relay_token(params["token"]) do
-      {:ok, session, role, user_id} ->
-        {:ok,
-         %{
-           session: session,
-           role: role,
-           user_id: user_id,
-           ip: peer_ip(connect_info),
-           handle: nil,
-           early: []
-         }}
+    case Andromote.verify_relay_token_with_root(params["token"]) do
+      {:ok, session, role, user_id, is_root} ->
+        case authorized_deadline(session, role, user_id, is_root) do
+          {:ok, expires_at} ->
+            {:ok,
+             %{
+               session: session,
+               role: role,
+               user_id: user_id,
+               membership_expires_at: expires_at,
+               ip: peer_ip(connect_info),
+               handle: nil,
+               early: []
+             }}
+
+          :expired ->
+            :error
+        end
 
       {:error, _} ->
         :error
@@ -38,31 +45,75 @@ defmodule CastmillWeb.AndromoteRelaySocket do
 
   @impl true
   def init(state) do
+    if state.membership_expires_at do
+      delay = max(DateTime.diff(state.membership_expires_at, DateTime.utc_now(), :millisecond), 0)
+      Process.send_after(self(), :membership_expired, delay)
+    end
+
     send(self(), :attach)
     {:ok, state}
   end
 
   @impl true
   def handle_in({frame, opts}, %{handle: handle} = state) when is_pid(handle) do
-    if opts[:opcode] == :binary and byte_size(frame) > 0 do
-      send(handle, {:peer_in, state.role, self(), frame})
-    end
+    if expired?(state) do
+      {:stop, :normal, state}
+    else
+      if opts[:opcode] == :binary and byte_size(frame) > 0 do
+        send(handle, {:peer_in, state.role, self(), frame})
+      end
 
-    {:ok, state}
+      {:ok, state}
+    end
   end
 
   # Frames received before the relay is attached are kept (bounded) and sent after.
   def handle_in({frame, opts}, %{handle: nil, early: early} = state)
       when length(early) < 32 do
-    if opts[:opcode] == :binary and byte_size(frame) > 0,
-      do: {:ok, %{state | early: [frame | early]}},
-      else: {:ok, state}
+    cond do
+      expired?(state) ->
+        {:stop, :normal, state}
+
+      opts[:opcode] == :binary and byte_size(frame) > 0 ->
+        {:ok, %{state | early: [frame | early]}}
+
+      true ->
+        {:ok, state}
+    end
   end
 
   def handle_in(_message, state), do: {:ok, state}
 
   @impl true
   def handle_info(:attach, state) do
+    if expired?(state) do
+      {:stop, :normal, state}
+    else
+      attach(state)
+    end
+  end
+
+  def handle_info({:andromote_relay, :frame, frame}, state) do
+    if expired?(state),
+      do: {:stop, :normal, state},
+      else: {:push, {:binary, frame}, state}
+  end
+
+  def handle_info(:membership_expired, state), do: {:stop, :normal, state}
+
+  def handle_info({:andromote_relay, :close, frame}, state), do: close(frame, state)
+
+  def handle_info({:DOWN, _, :process, pid, _}, %{handle: pid} = state) do
+    close(Relay.system_frame(%{t: "ended", reason: "error"}), %{state | handle: nil})
+  end
+
+  def handle_info(:stop, state), do: {:stop, :normal, state}
+  def handle_info(_message, state), do: {:ok, state}
+
+  @impl true
+  def terminate(_reason, _state), do: :ok
+
+  defp attach(state) do
     meta = %{user_id: state.user_id, ip: state.ip}
 
     case Bridge.attach(state.session, state.role, self(), meta) do
@@ -84,25 +135,93 @@ defmodule CastmillWeb.AndromoteRelaySocket do
     end
   end
 
-  def handle_info({:andromote_relay, :frame, frame}, state),
-    do: {:push, {:binary, frame}, state}
-
-  def handle_info({:andromote_relay, :close, frame}, state), do: close(frame, state)
-
-  def handle_info({:DOWN, _, :process, pid, _}, %{handle: pid} = state) do
-    close(Relay.system_frame(%{t: "ended", reason: "error"}), %{state | handle: nil})
-  end
-
-  def handle_info(:stop, state), do: {:stop, :normal, state}
-  def handle_info(_message, state), do: {:ok, state}
-
-  @impl true
-  def terminate(_reason, _state), do: :ok
-
   defp close(frame, state) do
     send(self(), :stop)
     {:push, {:binary, frame}, %{state | handle: nil}}
   end
+
+  defp authorized_deadline(_session, "device", _user_id, _is_root), do: {:ok, nil}
+
+  defp authorized_deadline(%{user_id: user_id}, "viewer", user_id, true)
+       when not is_nil(user_id),
+       do: {:ok, nil}
+
+  defp authorized_deadline(
+         %{user_id: user_id, organization_id: org_id} = session,
+         "viewer",
+         user_id,
+         _is_root
+       )
+       when not is_nil(user_id) and not is_nil(org_id) do
+    # Taken before the access check and on the database's clock, as the check
+    # is: a membership that ends between the check and the deadline lookup
+    # still counts, and gives a deadline already past (the relay closes at
+    # once) instead of none.
+    %{rows: [[checked_at]]} = Castmill.Repo.query!("SELECT statement_timestamp()")
+    checked_at = DateTime.truncate(checked_at, :second)
+
+    authorized =
+      case session.device_id do
+        nil ->
+          Andromote.can_access_unregistered?(org_id, user_id)
+
+        device_id ->
+          case Castmill.Devices.get_device(device_id) do
+            %{organization_id: ^org_id} ->
+              Castmill.Organizations.has_access(org_id, user_id, "devices", :remote_access)
+
+            _ ->
+              false
+          end
+      end
+
+    if authorized, do: organization_deadline(org_id, user_id, checked_at), else: :expired
+  end
+
+  defp authorized_deadline(_session, _role, _user_id, _is_root), do: :expired
+
+  # Access can come from a membership or a grant in the session's
+  # organization, in an organization above it, or in a child of either
+  # (`Organizations.has_access/4`). Which one authorized the viewer is not
+  # known here, so the relay closes when the first temporary membership among
+  # them ends; a viewer who still has access connects again. Memberships that
+  # had ended before the access check authorized nothing and are left out.
+  defp organization_deadline(org_id, user_id, checked_at) do
+    import Ecto.Query
+
+    org_ids = organization_line(org_id, [])
+
+    expires_at =
+      from(ou in Castmill.Organizations.OrganizationsUsers,
+        join: o in Castmill.Organizations.Organization,
+        on: o.id == ou.organization_id,
+        where: ou.user_id == ^user_id and ou.expires_at > ^checked_at,
+        where: o.id in ^org_ids or o.organization_id in ^org_ids,
+        select: min(ou.expires_at)
+      )
+      |> Castmill.Repo.one()
+
+    {:ok, expires_at}
+  end
+
+  # The organization and those above it.
+  defp organization_line(nil, ids), do: ids
+
+  defp organization_line(org_id, ids) do
+    if org_id in ids do
+      ids
+    else
+      case Castmill.Organizations.get_organization(org_id) do
+        nil -> [org_id | ids]
+        organization -> organization_line(organization.organization_id, [org_id | ids])
+      end
+    end
+  end
+
+  defp expired?(%{membership_expires_at: nil}), do: false
+
+  defp expired?(%{membership_expires_at: expires_at}),
+    do: DateTime.compare(expires_at, DateTime.utc_now()) != :gt
 
   defp peer_ip(connect_info) do
     case connect_info do

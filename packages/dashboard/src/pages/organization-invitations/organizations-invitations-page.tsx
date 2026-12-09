@@ -18,6 +18,7 @@ import {
   requestPasskeyCredential,
 } from '../../services/passkey-rp-id';
 import { useToast } from '@castmill/ui-common';
+import { membershipDurationLabel } from '../../utils/membership-duration';
 
 import './organizations-invitations-page.scss';
 
@@ -27,6 +28,7 @@ interface Invitation {
   organization_name: string;
   status: string; // "invited", "expired", etc.
   expires_at?: string;
+  membership_duration_seconds?: number | null;
   user_exists: boolean; // Does user with this email already exist?
   expired: boolean;
 }
@@ -427,6 +429,19 @@ const OrganizationsInvitationPage = () => {
                 <span class="font-medium">{invitation()?.email}</span>
               </div>
             </div>
+
+            <Show when={invitation()?.membership_duration_seconds}>
+              <div class="access-duration">
+                <p>
+                  {t('organization.accessDuration')}:{' '}
+                  {membershipDurationLabel(
+                    invitation()?.membership_duration_seconds,
+                    t
+                  )}
+                </p>
+                <p>{t('organization.accessDurationHelp')}</p>
+              </div>
+            </Show>
 
             {/* Error states */}
             <Show when={invitation()?.expired}>

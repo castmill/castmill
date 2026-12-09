@@ -360,6 +360,9 @@ defmodule Castmill.Quotas do
       join: u in Castmill.Accounts.User,
       on: u.id == ou.user_id,
       where: ou.organization_id == ^organization_id and not u.is_agent,
+      where:
+        is_nil(ou.expires_at) or
+          ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')"),
       select: count(ou.user_id)
     )
     |> Repo.one()

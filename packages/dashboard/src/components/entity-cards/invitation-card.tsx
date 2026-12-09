@@ -6,12 +6,14 @@ import {
   Timestamp,
 } from '@castmill/ui-common';
 import { BsEnvelope } from 'solid-icons/bs';
+import { membershipDurationLabel } from '../../utils/membership-duration';
 
 export interface InvitationCardItem {
   email: string;
   status?: string;
   role?: string;
   expires_at?: string;
+  membership_duration_seconds?: number | null;
 }
 
 /**
@@ -26,6 +28,11 @@ export const invitationCard =
     titleText: item.email,
     meta: [
       item.role,
+      item.membership_duration_seconds != null && (
+        <EntityCardField label={t('organization.accessDuration')}>
+          {membershipDurationLabel(item.membership_duration_seconds, t)}
+        </EntityCardField>
+      ),
       item.status && (
         <EntityCardStatus
           tone={item.status === 'accepted' ? 'success' : 'warning'}

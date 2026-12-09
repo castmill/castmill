@@ -33,6 +33,7 @@ defmodule Castmill.OrganizationsUsersTest do
             name: user.name
           },
           role: :admin,
+          expires_at: nil,
           inserted_at: List.first(result).inserted_at
         }
       ]

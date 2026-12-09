@@ -38,7 +38,7 @@ describe('entity card adapters', () => {
       role: (item) => <select aria-label="role">{item.role}</select>,
     })({ user_id: 'u2', role: 'member', user: { name: 'Bob' } });
     expect(card.titleText).toBe('Bob');
-    expect(card.meta).toHaveLength(2);
+    expect(card.meta).toHaveLength(3);
     expect(card.meta?.[1]).toBeFalsy();
     const { getByLabelText } = renderCard(card);
     expect(getByLabelText('role')).toBeTruthy();
@@ -60,6 +60,29 @@ describe('entity card adapters', () => {
   it('skips empty invitation fields', () => {
     const card = invitationCard(t)({ email: 'x@example.com' });
     expect(card.meta?.filter(Boolean)).toHaveLength(0);
+  });
+
+  it('shows temporary invitation access separately from link expiry', () => {
+    renderCard(
+      invitationCard(t)({
+        email: 'support@example.com',
+        membership_duration_seconds: 10800,
+      })
+    );
+    expect(screen.getByText('organization.accessDuration')).toBeTruthy();
+    expect(screen.getByText('organization.accessThreeHours')).toBeTruthy();
+    expect(screen.queryByText('common.expiresAt')).toBeNull();
+  });
+
+  it('shows membership access expiry on mobile cards', () => {
+    renderCard(
+      memberCard({ t })({
+        user_id: 'support',
+        user: { name: 'Support' },
+        expires_at: new Date(Date.now() + 3600000).toISOString(),
+      })
+    );
+    expect(screen.getByText('organization.accessExpiresAt')).toBeTruthy();
   });
 
   it('marks only the signed-in member as "you"', () => {

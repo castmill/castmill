@@ -35,7 +35,7 @@ import { useNavigate } from '@solidjs/router';
 import styles from './organization-page.module.scss';
 
 const [data, setData] = createSignal<
-  { user: User; user_id: string; role: string }[]
+  { user: User; user_id: string; role: string; expires_at?: string | null }[]
 >([], {
   equals: false,
 });
@@ -184,10 +184,6 @@ export const OrganizationMembersView = (props: {
     return data().find((entry) => entry.user_id === currentUser.id);
   });
 
-  const adminCount = createMemo(
-    () => data().filter((entry) => entry.role === 'admin').length
-  );
-
   const canLeaveOrganization = createMemo(() => {
     const membership = currentMembership();
     if (!membership) {
@@ -199,8 +195,13 @@ export const OrganizationMembersView = (props: {
       return true;
     }
 
-    // Admins can leave only if there's another admin
-    return adminCount() > 1;
+    // Keep a permanent admin after temporary access ends.
+    return data().some(
+      (entry) =>
+        entry.user_id !== currentUser?.id &&
+        entry.role === 'admin' &&
+        !entry.expires_at
+    );
   });
 
   const memberName = (item: any) => memberDisplayName(t, item, currentUser?.id);
@@ -243,6 +244,16 @@ export const OrganizationMembersView = (props: {
       title: () => t('common.role'),
       sortable: true,
       render: memberRole,
+    },
+    {
+      key: 'expires_at',
+      title: () => t('organization.accessExpiresAt'),
+      render: (item: { expires_at?: string | null }) =>
+        item.expires_at ? (
+          <Timestamp value={item.expires_at} mode="relative" />
+        ) : (
+          t('organization.accessUnlimited')
+        ),
     },
     {
       key: 'inserted_at',
@@ -433,12 +444,13 @@ export const OrganizationMembersView = (props: {
         >
           <OrganizationInviteForm
             organizationId={props.organizationId}
-            onSubmit={async (email: string, role: OrganizationRole) => {
+            onSubmit={async (email, role, membershipDurationSeconds) => {
               try {
                 await OrganizationsService.inviteUser(
                   store.organizations.selectedId!,
                   email,
-                  role
+                  role,
+                  membershipDurationSeconds
                 );
 
                 refreshData();

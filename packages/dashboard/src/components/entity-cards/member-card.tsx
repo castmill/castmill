@@ -1,6 +1,7 @@
 import { JSX } from 'solid-js';
 import {
   EntityCardIcon,
+  EntityCardField,
   TableCardContent,
   Timestamp,
 } from '@castmill/ui-common';
@@ -10,6 +11,7 @@ export interface MemberCardItem {
   user_id: string;
   role?: string;
   inserted_at?: string;
+  expires_at?: string | null;
   user: { name: string; email?: string };
 }
 
@@ -60,6 +62,15 @@ export const memberCard =
               locale={options.locale?.()}
             />
           </span>
+        ),
+        item.expires_at && (
+          <EntityCardField label={t('organization.accessExpiresAt')}>
+            <Timestamp
+              value={item.expires_at}
+              mode="relative"
+              locale={options.locale?.()}
+            />
+          </EntityCardField>
         ),
       ],
     };

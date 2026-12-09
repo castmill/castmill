@@ -387,6 +387,125 @@ defmodule Castmill.AndromoteTest do
       Andromote.end_session(session, "stopped")
       assert {:error, :invalid_token} = Andromote.verify_relay_token(token)
     end
+
+    test "viewer relay closes when a temporary membership in a child organization ends", %{
+      device: device,
+      user: user,
+      organization: org
+    } do
+      child =
+        Castmill.OrganizationsFixtures.organization_fixture(%{
+          network_id: org.network_id,
+          organization_id: org.id,
+          name: "Child"
+        })
+
+      expires_at = DateTime.utc_now() |> DateTime.add(60) |> DateTime.truncate(:second)
+      {:ok, membership} = Castmill.Organizations.add_user(child.id, user.id, :member)
+      membership = membership |> Ecto.Changeset.change(expires_at: expires_at) |> Repo.update!()
+      Castmill.Organizations.give_access(child.id, user.id, "devices", "remote_access")
+
+      {:ok, session} = Andromote.create_session(device.id, user.id)
+      token = Andromote.sign_relay_token(session.id, "viewer", user.id)
+      params = %{params: %{"token" => token}, connect_info: %{}}
+
+      assert {:ok, state} = CastmillWeb.AndromoteRelaySocket.connect(params)
+      assert state.membership_expires_at == expires_at
+
+      expired = DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second)
+      membership |> Ecto.Changeset.change(expires_at: expired) |> Repo.update!()
+      assert :error = CastmillWeb.AndromoteRelaySocket.connect(params)
+    end
+
+    test "a membership that ended long ago elsewhere does not keep a permanent admin out", %{
+      device: device,
+      user: user,
+      organization: org
+    } do
+      child =
+        Castmill.OrganizationsFixtures.organization_fixture(%{
+          network_id: org.network_id,
+          organization_id: org.id,
+          name: "Child"
+        })
+
+      {:ok, _} = Castmill.Organizations.add_user(org.id, user.id, :admin)
+      {:ok, membership} = Castmill.Organizations.add_user(child.id, user.id, :member)
+      expired = DateTime.utc_now() |> DateTime.add(-3600) |> DateTime.truncate(:second)
+      membership |> Ecto.Changeset.change(expires_at: expired) |> Repo.update!()
+
+      {:ok, session} = Andromote.create_session(device.id, user.id)
+      token = Andromote.sign_relay_token(session.id, "viewer", user.id)
+
+      assert {:ok, %{membership_expires_at: nil}} =
+               CastmillWeb.AndromoteRelaySocket.connect(%{
+                 params: %{"token" => token},
+                 connect_info: %{}
+               })
+    end
+
+    test "viewer relay closes at membership expiry and rejects a previously issued token", %{
+      device: device,
+      user: user,
+      organization: org
+    } do
+      {:ok, membership} = Castmill.Organizations.add_user(org.id, user.id, :admin)
+      expires_at = DateTime.utc_now() |> DateTime.add(60) |> DateTime.truncate(:second)
+      membership = membership |> Ecto.Changeset.change(expires_at: expires_at) |> Repo.update!()
+      {:ok, session} = Andromote.create_session(device.id, user.id)
+      token = Andromote.sign_relay_token(session.id, "viewer", user.id)
+      params = %{params: %{"token" => token}, connect_info: %{}}
+      assert {:ok, state} = CastmillWeb.AndromoteRelaySocket.connect(params)
+      assert state.membership_expires_at == expires_at
+
+      assert {:stop, :normal, _} =
+               CastmillWeb.AndromoteRelaySocket.handle_info(:membership_expired, state)
+
+      session = session |> Ecto.Changeset.change(device_id: nil) |> Repo.update!()
+      assert {:ok, _} = CastmillWeb.AndromoteRelaySocket.connect(params)
+      session = session |> Ecto.Changeset.change(device_id: device.id) |> Repo.update!()
+
+      expired = DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second)
+      membership |> Ecto.Changeset.change(expires_at: expired) |> Repo.update!()
+      assert :error = CastmillWeb.AndromoteRelaySocket.connect(params)
+
+      assert {:stop, :normal, _} =
+               CastmillWeb.AndromoteRelaySocket.handle_in({<<1>>, [opcode: :binary]}, %{
+                 state
+                 | membership_expires_at: expired
+               })
+
+      assert {:stop, :normal, _} =
+               CastmillWeb.AndromoteRelaySocket.handle_info({:andromote_relay, :frame, <<1>>}, %{
+                 state
+                 | membership_expires_at: expired
+               })
+
+      {:ok, invitation} =
+        Castmill.Organizations.create_organizations_invitation(%{
+          organization_id: org.id,
+          email: user.email,
+          role: :guest
+        })
+
+      assert {:ok, _} = Castmill.Organizations.accept_invitation(invitation.token, user.id)
+
+      assert %{role: :guest, expires_at: nil} =
+               Castmill.Organizations.get_organizations_user(org.id, user.id)
+
+      assert :error = CastmillWeb.AndromoteRelaySocket.connect(params)
+
+      session |> Ecto.Changeset.change(device_id: nil) |> Repo.update!()
+      assert :error = CastmillWeb.AndromoteRelaySocket.connect(params)
+
+      device_token = Andromote.sign_relay_token(session.id, "device")
+
+      assert {:ok, %{role: "device"}} =
+               CastmillWeb.AndromoteRelaySocket.connect(%{
+                 params: %{"token" => device_token},
+                 connect_info: %{}
+               })
+    end
   end
 
   describe "Notifier.handle_notification/1" do

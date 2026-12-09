@@ -1175,8 +1175,7 @@ defmodule CastmillWeb.NetworkDashboardController do
 
     with {:ok, network_id} <- get_admin_network_id(conn),
          {:ok, organization} <- fetch_network_organization(network_id, org_id),
-         nil <- Castmill.Organizations.get_user_role(organization.id, user.id),
-         {:ok, _} <- Castmill.Organizations.add_user(organization.id, user.id, :admin) do
+         {:ok, _} <- Castmill.Organizations.join(organization.id, user.id, :admin) do
       json(conn, organization_to_json(organization))
     else
       {:error, :not_admin} ->
@@ -1189,7 +1188,7 @@ defmodule CastmillWeb.NetworkDashboardController do
         |> put_status(:not_found)
         |> json(%{error: "Organization not found"})
 
-      role when is_atom(role) ->
+      {:error, :already_member} ->
         conn
         |> put_status(:conflict)
         |> json(%{error: "You are already a member of this organization"})

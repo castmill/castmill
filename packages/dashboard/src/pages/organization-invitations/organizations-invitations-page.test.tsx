@@ -83,6 +83,26 @@ describe('OrganizationsInvitationPage', () => {
   };
 
   describe('Loading and Preview', () => {
+    it('explains temporary access before acceptance', async () => {
+      const { OrganizationsService } =
+        await import('../../services/organizations.service');
+      vi.mocked(OrganizationsService.previewInvitation).mockResolvedValue({
+        ...mockInvitation,
+        membership_duration_seconds: 10800,
+      });
+
+      renderComponent();
+
+      expect(
+        await screen.findByText('Access duration: 3 hours')
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          'Starts when the invitation is accepted. Access is automatically revoked when the duration ends.'
+        )
+      ).toBeInTheDocument();
+    });
+
     it('shows loading state initially', async () => {
       const { OrganizationsService } =
         await import('../../services/organizations.service');

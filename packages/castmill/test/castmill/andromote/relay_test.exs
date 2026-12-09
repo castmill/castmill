@@ -13,6 +13,7 @@ defmodule Castmill.Andromote.RelayTest do
     network = network_fixture()
     organization = organization_fixture(%{network_id: network.id})
     user = user_fixture(%{organization_id: organization.id})
+    {:ok, _} = Castmill.Organizations.add_user(organization.id, user.id, :admin)
     token = "device-token-#{System.unique_integer([:positive])}"
     device = device_fixture(%{organization_id: organization.id, token: token})
 

@@ -34,8 +34,15 @@ defmodule CastmillWeb.ResourceUpdatesChannel do
   # Handle broadcasted messages from the resource channel via PubSub
   @impl true
   def handle_info(data, socket) do
-    push(socket, "update", data)
-    {:noreply, socket}
+    if authorized?(socket.assigns.user.id, %{
+         "resource" => "media",
+         "id" => socket.assigns.media_id
+       }) do
+      push(socket, "update", data)
+      {:noreply, socket}
+    else
+      {:stop, :normal, socket}
+    end
   end
 
   # We need to verify if the user is authorized to access this resource.

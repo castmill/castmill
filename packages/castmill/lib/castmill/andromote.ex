@@ -606,28 +606,40 @@ defmodule Castmill.Andromote do
   # Relay tokens
   # ---------------------------------------------------------------------------
 
-  def sign_relay_token(session_id, role, user_id \\ nil) when role in ["device", "viewer"] do
+  def sign_relay_token(session_id, role, user_id \\ nil, is_root \\ false)
+      when role in ["device", "viewer"] do
     Phoenix.Token.sign(CastmillWeb.Endpoint, @relay_token_salt, %{
       s: session_id,
       r: role,
-      u: user_id
+      u: user_id,
+      root: role == "viewer" and is_root == true
     })
   end
 
   @doc "Verifies a relay token and returns `{:ok, session, role, user_id}`."
   def verify_relay_token(token) when is_binary(token) do
-    with {:ok, %{s: session_id, r: role, u: user_id}} <-
+    case verify_relay_token_with_root(token) do
+      {:ok, session, role, user_id, _root} -> {:ok, session, role, user_id}
+      error -> error
+    end
+  end
+
+  def verify_relay_token(_), do: {:error, :invalid_token}
+
+  @doc false
+  def verify_relay_token_with_root(token) when is_binary(token) do
+    with {:ok, %{s: session_id, r: role, u: user_id} = claims} <-
            Phoenix.Token.verify(CastmillWeb.Endpoint, @relay_token_salt, token,
              max_age: @relay_token_max_age
            ),
          %Session{status: status} = session when status != "ended" <- get_session(session_id) do
-      {:ok, session, role, user_id}
+      {:ok, session, role, user_id, Map.get(claims, :root, false) == true}
     else
       _ -> {:error, :invalid_token}
     end
   end
 
-  def verify_relay_token(_), do: {:error, :invalid_token}
+  def verify_relay_token_with_root(_), do: {:error, :invalid_token}
 
   @doc "The session as returned to the device from poll."
   def device_session_payload(%Session{} = session) do

@@ -45,15 +45,11 @@ defmodule Castmill.Resources do
       # Determine if the user has access to the media that belongs to the organization
       organization_id = resource.organization_id
 
-      ou =
-        Repo.get_by(Castmill.Organizations.OrganizationsUsers,
-          organization_id: organization_id,
-          user_id: user.id
-        )
+      ou = Castmill.Organizations.get_organizations_user(organization_id, user.id)
 
       type = Castmill.Protocol.Resource.type(resource)
 
-      if ou !== nil && ou.access in "#{type}:#{action}" do
+      if ou !== nil && Castmill.Organizations.has_access(organization_id, user.id, type, action) do
         {:ok, true}
       else
         # Not sure yet if we should test if use has access to this media through a team

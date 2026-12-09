@@ -631,6 +631,7 @@ defmodule Castmill.Feeds do
       {:widget_config_data_update,
        %{
          type: "widget_config_data_update",
+         organization_id: feed.organization_id,
          widget_id: nil,
          integration_id: nil,
          discriminator_id: "feed:" <> feed.id,

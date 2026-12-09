@@ -64,7 +64,7 @@ defmodule CastmillWeb.AndromoteController do
         |> put_status(:created)
         |> json(%{
           session: %{id: session.id, status: session.status},
-          token: Andromote.sign_relay_token(session.id, "viewer", user_id),
+          token: Andromote.sign_relay_token(session.id, "viewer", user_id, root?(conn)),
           relay_path: Andromote.relay_path(),
           device_name: device_name(device_id)
         })
@@ -85,7 +85,7 @@ defmodule CastmillWeb.AndromoteController do
       when status != "ended" ->
         json(conn, %{
           session: %{id: session.id, status: session.status},
-          token: Andromote.sign_relay_token(session.id, "viewer", user_id),
+          token: Andromote.sign_relay_token(session.id, "viewer", user_id, root?(conn)),
           relay_path: Andromote.relay_path()
         })
 
@@ -125,6 +125,11 @@ defmodule CastmillWeb.AndromoteController do
   defp user_id(conn) do
     actor = conn.assigns[:current_actor] || conn.assigns[:current_user]
     actor && actor.id
+  end
+
+  defp root?(conn) do
+    actor = conn.assigns[:current_actor] || conn.assigns[:current_user]
+    actor && Map.get(actor, :is_root, false) == true
   end
 
   defp int(nil, default), do: default

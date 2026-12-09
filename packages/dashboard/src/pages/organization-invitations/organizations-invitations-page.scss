@@ -76,6 +76,22 @@
     }
   }
 
+  .access-duration {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 0.75em 1em;
+    margin-bottom: 1em;
+    border: 1px solid var(--cm-border-color);
+    border-radius: 0.5em;
+    background: var(--cm-bg-secondary);
+    text-align: start;
+
+    p {
+      color: var(--cm-text-primary);
+      overflow-wrap: anywhere;
+    }
+  }
+
   .alert-box {
     border-radius: 8px;
     padding: 12px 16px;

@@ -518,6 +518,28 @@ defmodule CastmillWeb.NetworkDashboardControllerTest do
       assert Organizations.get_user_role(organization.id, admin.id) == :member
     end
 
+    test "joins again after a temporary membership expired", %{
+      conn: conn,
+      network: network,
+      organization: organization
+    } do
+      admin = create_network_admin(network)
+      {:ok, membership} = Organizations.add_user(organization.id, admin.id, :member)
+
+      membership
+      |> Ecto.Changeset.change(
+        expires_at: DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second)
+      )
+      |> Castmill.Repo.update!()
+
+      conn
+      |> authenticate_conn(admin, network)
+      |> post("/dashboard/network/organizations/#{organization.id}/join")
+      |> json_response(200)
+
+      assert Organizations.get_user_role(organization.id, admin.id) == :admin
+    end
+
     test "returns 404 for organizations of other networks and unknown ids", %{
       conn: conn,
       network: network

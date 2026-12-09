@@ -175,7 +175,7 @@ defmodule Castmill.Notifications.Email do
         notifications
         |> Notifications.put_actor_names()
         |> recipients(type)
-        |> Enum.each(fn {email, recipient_notifications} ->
+        |> Enum.each(fn {email, recipient_notifications, access_ends_at} ->
           {html, text} = render(type, org, recipient_notifications, brand)
 
           email_data =
@@ -190,7 +190,7 @@ defmodule Castmill.Notifications.Email do
           Repo.insert!(%NotificationEmailDelivery{
             recipient_email: email,
             email_data: email_data,
-            expires_at: expiration(recipient_notifications)
+            expires_at: earliest(expiration(recipient_notifications), access_ends_at)
           })
         end)
       end
@@ -223,6 +223,11 @@ defmodule Castmill.Notifications.Email do
 
   # Every recipient gets only the notifications their role permits and that
   # don't exclude them. Users sharing an address still receive one digest.
+  #
+  # Returns `{email, notifications, access_ends_at}`. A delivery can be
+  # retried long after it was written, so it carries the moment a temporary
+  # membership stops permitting any of its notifications (nil for never) and
+  # is dropped then instead of sent.
   defp recipients(notifications, type) do
     org_id = hd(notifications).organization_id
 
@@ -236,8 +241,11 @@ defmodule Castmill.Notifications.Email do
         join: u in User,
         on: u.id == ou.user_id,
         where: ou.organization_id == ^org_id and ou.role in ^roles,
+        where:
+          is_nil(ou.expires_at) or
+            ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')"),
         where: not is_nil(u.email),
-        select: {u.id, u.email, ou.role}
+        select: {u.id, u.email, ou.role, ou.expires_at}
       )
       |> Repo.all()
 
@@ -251,25 +259,46 @@ defmodule Castmill.Notifications.Email do
     |> Enum.group_by(&elem(&1, 1))
     |> Enum.flat_map(fn {email, email_members} ->
       eligible_members =
-        Enum.reject(email_members, fn {user_id, _email, _role} ->
+        Enum.reject(email_members, fn {user_id, _email, _role, _expires_at} ->
           user_id == single_actor_id
         end)
 
+      # Each allowed notification with the end of the access that permits it.
       allowed =
-        Enum.filter(notifications, fn notification ->
+        Enum.flat_map(notifications, fn notification ->
           allowed_roles =
             notification_roles(type, notification)
             |> Enum.map(&to_string/1)
 
-          Enum.any?(eligible_members, fn {user_id, _email, role} ->
+          eligible_members
+          |> Enum.filter(fn {user_id, _email, role, _expires_at} ->
             user_id not in excluded_user_ids(notification) and
               to_string(role) in allowed_roles
           end)
+          |> Enum.map(&elem(&1, 3))
+          |> case do
+            [] -> []
+            ends -> [{notification, latest(ends)}]
+          end
         end)
 
-      if allowed == [], do: [], else: [{email, allowed}]
+      access_ends_at =
+        allowed |> Enum.map(&elem(&1, 1)) |> Enum.reduce(nil, &earliest/2)
+
+      if allowed == [],
+        do: [],
+        else: [{email, Enum.map(allowed, &elem(&1, 0)), access_ends_at}]
     end)
   end
+
+  # nil is "never": the latest of several ends is nil when any is.
+  defp latest(ends) do
+    if Enum.any?(ends, &is_nil/1), do: nil, else: Enum.max(ends, DateTime)
+  end
+
+  defp earliest(nil, other), do: other
+  defp earliest(one, nil), do: one
+  defp earliest(one, other), do: Enum.min([one, other], DateTime)
 
   defp notification_roles(type, _notification)
        when type in [

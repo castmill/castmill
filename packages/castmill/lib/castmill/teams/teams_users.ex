@@ -37,6 +37,20 @@ defmodule Castmill.Teams.TeamsUsers do
     from(tu in __MODULE__, as: :teams_users)
   end
 
+  # Standalone team memberships remain supported; an existing expired
+  # organization membership must not confer any team access.
+  def without_expired_organization(query) do
+    from([teams_users: tu] in query,
+      join: t in Castmill.Teams.Team,
+      on: t.id == tu.team_id,
+      left_join: ou in Castmill.Organizations.OrganizationsUsers,
+      on: ou.organization_id == t.organization_id and ou.user_id == tu.user_id,
+      where:
+        is_nil(ou.user_id) or is_nil(ou.expires_at) or
+          ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')")
+    )
+  end
+
   def where_team_id(query, nil), do: query
   def where_team_id(query, ""), do: query
 

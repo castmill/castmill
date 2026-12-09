@@ -103,11 +103,11 @@ defmodule Castmill.Notifications do
     offset = max((page - 1) * page_size, 0)
 
     # Get user's organizations with roles
-    user = Repo.get(User, user_id) |> Repo.preload([:organizations])
+    organizations = Castmill.Organizations.list_user_organizations(user_id)
 
     # Get organization IDs and user's roles in those organizations
-    org_roles = get_user_organization_roles(user_id, user.organizations)
-    org_ids = Enum.map(user.organizations, & &1.id)
+    org_roles = get_user_organization_roles(user_id, organizations)
+    org_ids = Enum.map(organizations, & &1.id)
 
     # Get team IDs and user's roles in those teams
     team_roles = get_user_team_roles(user_id)
@@ -200,6 +200,9 @@ defmodule Castmill.Notifications do
 
     from(ou in Castmill.Organizations.OrganizationsUsers,
       where: ou.user_id == ^user_id and ou.organization_id in ^org_ids,
+      where:
+        is_nil(ou.expires_at) or
+          ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')"),
       select: {ou.organization_id, ou.role}
     )
     |> Repo.all()
@@ -208,10 +211,10 @@ defmodule Castmill.Notifications do
 
   # Get user's roles in teams
   defp get_user_team_roles(user_id) do
-    from(tu in Castmill.Teams.TeamsUsers,
-      where: tu.user_id == ^user_id,
-      select: {tu.team_id, tu.role}
-    )
+    Castmill.Teams.TeamsUsers.base_query()
+    |> Castmill.Teams.TeamsUsers.without_expired_organization()
+    |> where([teams_users: tu], tu.user_id == ^user_id)
+    |> select([teams_users: tu], {tu.team_id, tu.role})
     |> Repo.all()
     |> Enum.into(%{})
   end
@@ -222,11 +225,11 @@ defmodule Castmill.Notifications do
   """
   def count_unread_notifications(user_id) do
     # Get user's organizations with roles
-    user = Repo.get(User, user_id) |> Repo.preload([:organizations])
+    organizations = Castmill.Organizations.list_user_organizations(user_id)
 
     # Get organization IDs and user's roles in those organizations
-    org_roles = get_user_organization_roles(user_id, user.organizations)
-    org_ids = Enum.map(user.organizations, & &1.id)
+    org_roles = get_user_organization_roles(user_id, organizations)
+    org_ids = Enum.map(organizations, & &1.id)
 
     # Get team IDs and user's roles in those teams
     team_roles = get_user_team_roles(user_id)
@@ -256,6 +259,9 @@ defmodule Castmill.Notifications do
       if org_id do
         from(ou in Castmill.Organizations.OrganizationsUsers,
           where: ou.user_id == ^user_id and ou.organization_id == ^org_id,
+          where:
+            is_nil(ou.expires_at) or
+              ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')"),
           select: {ou.organization_id, ou.role}
         )
         |> Repo.all()
@@ -266,10 +272,10 @@ defmodule Castmill.Notifications do
 
     team_roles =
       if team_id do
-        from(tu in Castmill.Teams.TeamsUsers,
-          where: tu.user_id == ^user_id and tu.team_id == ^team_id,
-          select: {tu.team_id, tu.role}
-        )
+        Castmill.Teams.TeamsUsers.base_query()
+        |> Castmill.Teams.TeamsUsers.without_expired_organization()
+        |> where([teams_users: tu], tu.user_id == ^user_id and tu.team_id == ^team_id)
+        |> select([teams_users: tu], {tu.team_id, tu.role})
         |> Repo.all()
         |> Map.new()
       else
@@ -332,8 +338,7 @@ defmodule Castmill.Notifications do
   """
   def mark_all_as_read(user_id) do
     # Get user's organizations
-    user = Repo.get(User, user_id) |> Repo.preload([:organizations])
-    org_ids = Enum.map(user.organizations, & &1.id)
+    org_ids = Castmill.Organizations.list_user_organizations(user_id) |> Enum.map(& &1.id)
 
     # Get team IDs from TeamsUsers join table
     team_roles = get_user_team_roles(user_id)
