@@ -1600,6 +1600,7 @@
       "title": "Información",
       "platform": "Plataforma",
       "playerVersion": "Versión del reproductor",
+      "buildCommit": "Commit de compilación",
       "operatingSystem": "Sistema operativo",
       "hardware": "Equipo",
       "cpu": "Procesador",

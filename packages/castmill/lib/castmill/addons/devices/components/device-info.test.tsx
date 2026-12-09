@@ -5,11 +5,12 @@ import { Device } from '../interfaces/device.interface';
 
 const t = (key: string) =>
   (
-    ({
+    {
       'common.notAvailable': 'N/A',
       'common.timezone': 'Timezone',
       'devices.info.platform': 'Platform',
       'devices.info.playerVersion': 'Player version',
+      'devices.info.buildCommit': 'Build commit',
       'devices.info.operatingSystem': 'Operating system',
       'devices.info.hardware': 'Hardware',
       'devices.info.environmentVersion': 'Environment version',
@@ -29,7 +30,7 @@ const t = (key: string) =>
       'devices.info.cssAcceleration': 'CSS acceleration',
       'devices.info.displayOutputs': 'Display outputs',
       'devices.info.maxVideos': 'Simultaneous videos',
-    }) as Record<string, string>
+    } as Record<string, string>
   )[key] || key;
 
 const device = {
@@ -38,6 +39,7 @@ const device = {
   info: {
     appType: 'Electron',
     appVersion: '1.2.3',
+    appCommit: 'abcd1234',
     os: 'Linux',
     hardware: 'x86_64',
     environmentVersion: 'Electron 28',
@@ -56,6 +58,7 @@ describe('DeviceInfo', () => {
     for (const value of [
       'Electron',
       '1.2.3',
+      'abcd1234',
       'Linux',
       'x86_64',
       'Electron 28',
@@ -78,6 +81,7 @@ describe('DeviceInfo', () => {
     ));
 
     expect(screen.getByText('WebOS')).toBeInTheDocument();
+    expect(screen.queryByText('Build commit')).not.toBeInTheDocument();
     expect(screen.queryByText('Chromium version')).not.toBeInTheDocument();
     expect(screen.queryByText('Node.js version')).not.toBeInTheDocument();
     expect(screen.getByText('Hardware')).toBeInTheDocument();

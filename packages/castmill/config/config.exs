@@ -42,12 +42,33 @@ config :castmill, :mailer_from, {"Castmill", "no-reply@castmill.com"}
 debug_overlay =
   if System.get_env("VITE_DEBUG_OVERLAY") in ["true", "1"], do: "true", else: ""
 
+# The short git commit the browser player shows after its version. Builds
+# without a git checkout can pass it in CASTMILL_GIT_COMMIT.
+git_commit =
+  case System.get_env("CASTMILL_GIT_COMMIT") || System.get_env("GITHUB_SHA") do
+    commit when is_binary(commit) and commit != "" ->
+      String.slice(commit, 0, 8)
+
+    _ ->
+      try do
+        case System.cmd("git", ["rev-parse", "--short=8", "HEAD"], stderr_to_stdout: true) do
+          {commit, 0} -> String.trim(commit)
+          _ -> ""
+        end
+      rescue
+        _ -> ""
+      end
+  end
+
 config :esbuild,
   version: "0.17.11",
   default: [
     args:
       ~w(js/app.js js/device.js js/sw.js --bundle --target=es2017 --outdir=../priv/static/assets --external:/fonts/* --external:/images/*) ++
-        [~s(--define:import.meta.env.VITE_DEBUG_OVERLAY="#{debug_overlay}")],
+        [
+          ~s(--define:import.meta.env.VITE_DEBUG_OVERLAY="#{debug_overlay}"),
+          ~s(--define:__CASTMILL_GIT_COMMIT__="#{git_commit}")
+        ],
     cd: Path.expand("../assets", __DIR__),
     env: %{"NODE_PATH" => Path.expand("../deps", __DIR__)}
   ]

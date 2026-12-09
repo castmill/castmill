@@ -23,6 +23,7 @@ vi.mock('../webos-legacy-api', () => ({
   updateWebosPlayer: vi.fn(),
   setWebosOrientation: vi.fn(),
 }));
+vi.mock('../build-info', () => ({ BUILD_COMMIT: 'abcd1234' }));
 
 describe('WebosLegacyMachine', () => {
   beforeEach(() => {
@@ -39,6 +40,12 @@ describe('WebosLegacyMachine', () => {
     const machine = new WebosLegacyMachine();
     expect(await machine.getMachineGUID()).toBe('webos-device-id');
     expect(getWebosMachineGUID).toHaveBeenCalledOnce();
+  });
+
+  it('adds the build commit to the browser device info', async () => {
+    const info = await new WebosLegacyMachine().getDeviceInfo();
+    expect(info.appCommit).toBe('abcd1234');
+    expect(info.userAgent).toBe(navigator.userAgent);
   });
 
   it('rejects an invalid hardware identifier', async () => {

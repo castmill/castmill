@@ -1572,6 +1572,7 @@
       "title": "信息",
       "platform": "平台",
       "playerVersion": "播放器版本",
+      "buildCommit": "构建提交",
       "operatingSystem": "操作系统",
       "hardware": "硬件",
       "cpu": "处理器",

@@ -34,3 +34,20 @@ describe('BrowserMachine machine identifier', () => {
     );
   });
 });
+
+describe('BrowserMachine device info', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('reports the commit defined by the bundling app', async () => {
+    vi.stubGlobal('__CASTMILL_GIT_COMMIT__', 'abcd1234');
+    expect((await new BrowserMachine().getDeviceInfo()).appCommit).toBe(
+      'abcd1234'
+    );
+  });
+
+  it('leaves out the commit when it is not defined', async () => {
+    expect(await new BrowserMachine().getDeviceInfo()).not.toHaveProperty(
+      'appCommit'
+    );
+  });
+});

@@ -83,6 +83,7 @@ defmodule CastmillWeb.DeviceControllerTest do
       info = %{
         "appType" => "Electron",
         "appVersion" => "1.2.3",
+        "appCommit" => "abcd1234",
         "os" => "Linux",
         "hardware" => "x86_64",
         "userAgent" => "Castmill Player"

@@ -4,6 +4,23 @@
 import { defineConfig } from 'vite';
 import solidPlugin from 'vite-plugin-solid';
 import legacy from '@vitejs/plugin-legacy';
+import { execSync } from 'node:child_process';
+
+// The short git commit shown after the player version. Builds without a git
+// checkout can pass it in CASTMILL_GIT_COMMIT.
+const gitCommit = (): string => {
+  const commit = process.env.CASTMILL_GIT_COMMIT || process.env.GITHUB_SHA;
+  if (commit) return commit.slice(0, 8);
+  try {
+    return execSync('git rev-parse --short=8 HEAD', {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+      .toString()
+      .trim();
+  } catch {
+    return '';
+  }
+};
 
 // `vite build --mode release` makes the production build: minified with
 // ES5-only output for Chrome 38 and without the `development` export
@@ -146,6 +163,7 @@ export default defineConfig(({ mode }) => {
       // devtools(),
       solidPlugin(),
     ],
+    define: { __CASTMILL_GIT_COMMIT__: JSON.stringify(gitCommit()) },
     base: '',
     publicDir: 'public',
     server: {

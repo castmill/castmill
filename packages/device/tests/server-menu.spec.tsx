@@ -273,6 +273,34 @@ describe('Server menu', () => {
   });
 });
 
+describe('Menu header', () => {
+  afterEach(cleanup);
+
+  const showVersion = async (info: Record<string, string>) => {
+    const { device } = createDevice('https://castmill.net');
+    Object.assign(device, { getDeviceInfo: async () => info });
+    render(() => <MenuComponent device={device} />);
+    fireEvent.click(window);
+    return (await screen.findByText(/^Version:/)).textContent;
+  };
+
+  it('shows the build commit after the version', async () => {
+    expect(
+      await showVersion({
+        appType: 'android',
+        appVersion: '1.0.0',
+        appCommit: 'abcd1234',
+      })
+    ).toBe('Version: android 1.0.0 (abcd1234)');
+  });
+
+  it('shows only the version without a build commit', async () => {
+    expect(await showVersion({ appType: 'android', appVersion: '1.0.0' })).toBe(
+      'Version: android 1.0.0'
+    );
+  });
+});
+
 describe('ServerDialog', () => {
   afterEach(cleanup);
 

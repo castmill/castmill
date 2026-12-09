@@ -26,6 +26,7 @@ import {
   sendHeartbeat,
   sendPlayerReady,
 } from '../android-legacy-api';
+vi.mock('../build-info', () => ({ BUILD_COMMIT: 'abcd1234' }));
 
 describe('AndroidLegacyMachine', () => {
   let machine: AndroidLegacyMachine;
@@ -133,6 +134,7 @@ describe('AndroidLegacyMachine', () => {
     expect(info).toEqual({
       appType: 'Legacy Android adapter',
       appVersion: 'mocked_player_version',
+      appCommit: 'abcd1234',
       os: 'Android 5.1.1',
       hardware: 'mocked_model',
       chromiumVersion: undefined, // No user agent mocking in test environment

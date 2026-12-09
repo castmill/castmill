@@ -1572,6 +1572,7 @@
       "title": "정보",
       "platform": "플랫폼",
       "playerVersion": "플레이어 버전",
+      "buildCommit": "빌드 커밋",
       "operatingSystem": "운영 체제",
       "hardware": "하드웨어",
       "cpu": "프로세서",

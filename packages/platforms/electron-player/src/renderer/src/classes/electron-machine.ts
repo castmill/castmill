@@ -5,6 +5,7 @@ import {
   TelemetryData,
   HardwareCapabilities,
 } from '@castmill/device';
+import { BUILD_COMMIT } from '../build-info';
 
 export class ElectronMachine implements Machine {
   async setSetting(key: SettingKey, value: string): Promise<void> {
@@ -93,6 +94,7 @@ export class ElectronMachine implements Machine {
     return {
       appType: import.meta.env.VITE_APP_TYPE,
       appVersion: window.electron.process.env.npm_package_version ?? 'unknown',
+      ...(BUILD_COMMIT ? { appCommit: BUILD_COMMIT } : {}),
       os: `${window.osInfo.type} ${window.osInfo.release}`,
       hardware: await window.hardwareInfo(),
       environmentVersion: versions.electron,

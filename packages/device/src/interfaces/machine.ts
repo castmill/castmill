@@ -1,6 +1,7 @@
 export interface DeviceInfo {
   appType: string; // Electron, Android, iOS, etc.
   appVersion: string; // 0.0.0-todo-hardcode
+  appCommit?: string; // Short git commit the player app was built from, e.g. abcd1234
   os: string; // OS e.g. LG WebOs 3.2, Android 8, Linux Raspbian 3, Windows 11, etc.
   hardware: string; // E.g. LG 52XS4FMC
   environmentVersion?: string; // The version of the environment e.g. Electron v28.0.0

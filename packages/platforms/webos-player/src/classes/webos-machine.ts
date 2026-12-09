@@ -20,6 +20,7 @@ import { sha256 } from 'js-sha256';
 import { getTimers, setTimers } from './utils';
 import { version } from '../../package.json';
 import { systemMonitor } from './system-monitor';
+import { BUILD_COMMIT } from '../build-info';
 
 const KIB = 1024;
 /** Interval between the two CPU samples taken when no earlier sample exists. */
@@ -191,6 +192,7 @@ export class WebosMachine implements Machine {
     return {
       appType: 'LG WebOS',
       appVersion: version,
+      ...(BUILD_COMMIT ? { appCommit: BUILD_COMMIT } : {}),
       os: webosVersion ? `LG WebOS ${webosVersion}` : 'LG WebOS',
       hardware: platformInfo.modelName,
       environmentVersion: platformInfo.firmwareVersion,

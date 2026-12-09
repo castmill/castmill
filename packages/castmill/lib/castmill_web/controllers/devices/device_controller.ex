@@ -15,6 +15,7 @@ defmodule CastmillWeb.DeviceController do
   @device_info_keys ~w(
     appType
     appVersion
+    appCommit
     os
     hardware
     environmentVersion

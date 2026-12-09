@@ -60,6 +60,12 @@ export const DeviceInfo: Component<{
       value: props.device.info?.appVersion || props.device.version,
     },
     {
+      id: 'build-commit',
+      label: props.t('devices.info.buildCommit'),
+      value: props.device.info?.appCommit,
+      optional: true,
+    },
+    {
       id: 'operating-system',
       label: props.t('devices.info.operatingSystem'),
       value: props.device.info?.os,

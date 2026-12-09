@@ -316,6 +316,7 @@ export const PlayerFrame: Component = () => {
             ['Hardware', info.hardware]
           );
           const optionalRows: Array<[string, string | undefined]> = [
+            ['Build commit', info.appCommit],
             ['Environment version', info.environmentVersion],
             ['Chromium version', info.chromiumVersion],
             ['V8 version', info.v8Version],

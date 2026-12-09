@@ -12,6 +12,7 @@ import {
 } from '../android-legacy-api';
 
 import { Logger } from '../utils';
+import { BUILD_COMMIT } from '../build-info';
 
 const logger = new Logger('LegacyMachine');
 
@@ -117,6 +118,7 @@ export class AndroidLegacyMachine implements LegacyMachine {
     return {
       appType: 'Legacy Android adapter',
       appVersion: playerData.player_version,
+      ...(BUILD_COMMIT ? { appCommit: BUILD_COMMIT } : {}),
       os,
       hardware: playerData.model,
       chromiumVersion,

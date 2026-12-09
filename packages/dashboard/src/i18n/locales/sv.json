@@ -1567,6 +1567,7 @@
       "title": "Information",
       "platform": "Plattform",
       "playerVersion": "Spelarversion",
+      "buildCommit": "Bygg-commit",
       "operatingSystem": "Operativsystem",
       "hardware": "Maskinvara",
       "cpu": "Processor",

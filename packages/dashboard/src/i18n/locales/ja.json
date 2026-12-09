@@ -1573,6 +1573,7 @@
       "title": "情報",
       "platform": "プラットフォーム",
       "playerVersion": "プレーヤーのバージョン",
+      "buildCommit": "ビルドコミット",
       "operatingSystem": "オペレーティングシステム",
       "hardware": "ハードウェア",
       "cpu": "プロセッサ",

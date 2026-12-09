@@ -1584,6 +1584,7 @@
       "title": "Informations",
       "platform": "Plateforme",
       "playerVersion": "Version du lecteur",
+      "buildCommit": "Commit de build",
       "operatingSystem": "Système d'exploitation",
       "hardware": "Matériel",
       "cpu": "Processeur",
