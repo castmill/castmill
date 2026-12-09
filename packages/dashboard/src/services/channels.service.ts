@@ -377,6 +377,6 @@ export class ChannelsService {
       }
     );
 
-    handleResponse(response);
+    return handleResponse(response);
   }
 }

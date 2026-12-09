@@ -5,13 +5,17 @@ import { I18nProvider } from '../../i18n';
 import { ToastProvider } from '@castmill/ui-common';
 import * as storeModule from '../../store/store';
 
-const { mockFetchChannels, mockGetChannel, mockSearchParams } = vi.hoisted(
-  () => ({
-    mockFetchChannels: vi.fn(),
-    mockGetChannel: vi.fn(),
-    mockSearchParams: {} as Record<string, string | undefined>,
-  })
-);
+const {
+  mockFetchChannels,
+  mockGetChannel,
+  mockUpdateChannel,
+  mockSearchParams,
+} = vi.hoisted(() => ({
+  mockFetchChannels: vi.fn(),
+  mockGetChannel: vi.fn(),
+  mockUpdateChannel: vi.fn(),
+  mockSearchParams: {} as Record<string, string | undefined>,
+}));
 
 // Mock the channels service
 vi.mock('../../services/channels.service', () => ({
@@ -22,15 +26,31 @@ vi.mock('../../services/channels.service', () => ({
     addChannel: vi.fn(() =>
       Promise.resolve({ data: { id: 3, name: 'New Channel' } })
     ),
-    updateChannel: vi.fn(() =>
-      Promise.resolve({ id: 1, name: 'Updated Channel' })
-    ),
+    updateChannel: mockUpdateChannel,
   })),
   JsonChannel: {} as any,
 }));
 
 vi.mock('./channel-view', () => ({
-  ChannelView: () => <div>Calendar details</div>,
+  ChannelView: (props: {
+    channel: { id: number };
+    canEdit: boolean;
+    onSubmit: (update: { id: number; name: string }) => Promise<void>;
+  }) => (
+    <div>
+      Calendar details
+      <button
+        disabled={!props.canEdit}
+        onClick={() =>
+          void props
+            .onSubmit({ id: props.channel.id, name: 'Renamed' })
+            .catch(() => {})
+        }
+      >
+        Rename test
+      </button>
+    </div>
+  ),
 }));
 
 // Mock the quotas service
@@ -89,6 +109,7 @@ describe('ChannelsPage - Delete Button Permission Tests', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    mockUpdateChannel.mockResolvedValue(undefined);
     delete mockSearchParams.itemId;
     mockGetChannel.mockResolvedValue({
       id: 42,
@@ -128,6 +149,37 @@ describe('ChannelsPage - Delete Button Permission Tests', () => {
   });
 
   describe('Delete Button Permissions', () => {
+    it('updates the channel and drawer title after renaming', async () => {
+      renderWithProviders(() => <ChannelsPage />);
+      fireEvent.click((await screen.findByText('Channel 1')).closest('tr')!);
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Rename test' })
+      );
+      await waitFor(() =>
+        expect(mockUpdateChannel).toHaveBeenCalledWith({
+          id: 1,
+          name: 'Renamed',
+        })
+      );
+      await waitFor(() =>
+        expect(screen.getByText('Channel "Renamed"')).toBeInTheDocument()
+      );
+      expect(screen.getByText('Renamed')).toBeInTheDocument();
+    });
+
+    it('does not update the title or row when renaming fails', async () => {
+      mockUpdateChannel.mockRejectedValue(new Error('Failed'));
+      renderWithProviders(() => <ChannelsPage />);
+      fireEvent.click((await screen.findByText('Channel 1')).closest('tr')!);
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Rename test' })
+      );
+      await waitFor(() =>
+        expect(screen.getByText(/Error saving channel/)).toBeInTheDocument()
+      );
+      expect(screen.getByText('Channel "Channel 1"')).toBeInTheDocument();
+      expect(screen.getByText('Channel 1')).toBeInTheDocument();
+    });
     it('shows the page description in list and tree views', async () => {
       renderWithProviders(() => <ChannelsPage />);
       const description = 'Schedule playlists and assign them to your devices.';
