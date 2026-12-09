@@ -38,12 +38,19 @@ const SettingsPage: Component = () => {
   const [showResetTourConfirm, setShowResetTourConfirm] = createSignal(false);
   const [resettingTour, setResettingTour] = createSignal(false);
   const dismissNoticeKey = 'castmill.onboarding.dismissedNoticeShown';
+  // A deleted account must always end on the login page, even if the user
+  // leaves this page while the deletion runs or during the redirect delay.
   let disposed = false;
   let redirectTimeout: ReturnType<typeof setTimeout> | undefined;
+  const redirectToLogin = () => {
+    clearTimeout(redirectTimeout);
+    redirectTimeout = undefined;
+    window.location.href = '/login';
+  };
 
   onCleanup(() => {
     disposed = true;
-    clearTimeout(redirectTimeout);
+    if (redirectTimeout !== undefined) redirectToLogin();
   });
 
   // Track if form has unsaved changes
@@ -220,13 +227,14 @@ const SettingsPage: Component = () => {
 
       // Delete account from server (this also deletes credentials in database)
       await UserService.deleteAccount(currentUser.id);
-      if (disposed) return;
+      if (disposed) {
+        redirectToLogin();
+        return;
+      }
 
       toast.success(t('settings.deleteAccountSuccess'));
       // Redirect to login after brief delay
-      redirectTimeout = setTimeout(() => {
-        window.location.href = '/login';
-      }, 1500);
+      redirectTimeout = setTimeout(redirectToLogin, 1500);
     } catch (err) {
       // Handle structured errors
       let errorMessage = t('settings.deleteAccountError');

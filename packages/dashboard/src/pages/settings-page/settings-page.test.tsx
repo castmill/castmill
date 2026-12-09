@@ -1,4 +1,10 @@
-import { render, screen, fireEvent, waitFor } from '@solidjs/testing-library';
+import {
+  cleanup,
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+} from '@solidjs/testing-library';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import SettingsPage from './settings-page';
 import { I18nProvider } from '../../i18n';
@@ -421,6 +427,27 @@ describe('SettingsPage', () => {
   });
 
   describe('Delete Account', () => {
+    // A successful deletion navigates to /login, also when the page unmounts
+    // during cleanup, which jsdom cannot do.
+    const originalLocation = window.location;
+    let location: { href: string; hostname: string };
+
+    beforeEach(() => {
+      location = { href: '', hostname: originalLocation.hostname };
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: location,
+      });
+    });
+
+    afterEach(() => {
+      cleanup();
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: originalLocation,
+      });
+    });
+
     it('shows delete account confirmation when delete button is clicked', async () => {
       renderWithProviders(() => <SettingsPage />);
 
@@ -485,75 +512,70 @@ describe('SettingsPage', () => {
       delete (global as any).PublicKeyCredential;
     });
 
-    it('calls deleteAccount and cancels the delayed redirect on unmount', async () => {
-      (UserService.deleteAccount as any).mockResolvedValue({ status: 'ok' });
-      const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
-      const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
+    describe('redirect after deletion', () => {
+      const confirmDeletion = async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Delete Account' }));
+        fireEvent.click(
+          await screen.findByRole('button', { name: 'Yes, Delete Account' })
+        );
+      };
 
-      const { unmount } = renderWithProviders(() => <SettingsPage />);
+      it('redirects to login after a short delay', async () => {
+        (UserService.deleteAccount as any).mockResolvedValue({ status: 'ok' });
+        renderWithProviders(() => <SettingsPage />);
 
-      const deleteButton = screen.getByRole('button', {
-        name: 'Delete Account',
-      });
-      fireEvent.click(deleteButton);
+        await confirmDeletion();
 
-      await waitFor(() => {
-        expect(
-          screen.getByRole('button', { name: 'Yes, Delete Account' })
-        ).toBeInTheDocument();
-      });
+        await waitFor(() => {
+          expect(UserService.deleteAccount).toHaveBeenCalledWith('1');
+          expect(
+            screen.getByText('Account deleted successfully. Redirecting...')
+          ).toBeInTheDocument();
+        });
+        expect(location.href).toBe('');
 
-      const confirmButton = screen.getByRole('button', {
-        name: 'Yes, Delete Account',
-      });
-      fireEvent.click(confirmButton);
-
-      await waitFor(() => {
-        expect(UserService.deleteAccount).toHaveBeenCalledWith('1');
-        expect(
-          screen.getByText('Account deleted successfully. Redirecting...')
-        ).toBeInTheDocument();
+        await waitFor(() => expect(location.href).toBe('/login'), {
+          timeout: 3000,
+        });
       });
 
-      const redirectTimerIndex = setTimeoutSpy.mock.calls.findIndex(
-        ([, delay]) => delay === 1500
-      );
-      expect(redirectTimerIndex).toBeGreaterThanOrEqual(0);
-      const redirectTimer =
-        setTimeoutSpy.mock.results[redirectTimerIndex].value;
+      it('redirects at once when the page is left during the delay', async () => {
+        (UserService.deleteAccount as any).mockResolvedValue({ status: 'ok' });
+        const { unmount } = renderWithProviders(() => <SettingsPage />);
 
-      unmount();
+        await confirmDeletion();
+        await waitFor(() =>
+          expect(
+            screen.getByText('Account deleted successfully. Redirecting...')
+          ).toBeInTheDocument()
+        );
 
-      expect(clearTimeoutSpy).toHaveBeenCalledWith(redirectTimer);
-    });
+        unmount();
 
-    it('does not schedule a redirect if deletion completes after unmount', async () => {
-      let resolveDeletion!: (value: { status: string }) => void;
-      (UserService.deleteAccount as any).mockReturnValue(
-        new Promise((resolve) => {
-          resolveDeletion = resolve;
-        })
-      );
-      const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
-      const { unmount } = renderWithProviders(() => <SettingsPage />);
-
-      fireEvent.click(screen.getByRole('button', { name: 'Delete Account' }));
-      fireEvent.click(
-        await screen.findByRole('button', { name: 'Yes, Delete Account' })
-      );
-      await waitFor(() => {
-        expect(UserService.deleteAccount).toHaveBeenCalledWith('1');
+        expect(location.href).toBe('/login');
       });
 
-      unmount();
-      setTimeoutSpy.mockClear();
-      resolveDeletion({ status: 'ok' });
-      await Promise.resolve();
+      it('redirects when deletion completes after the page was left', async () => {
+        let resolveDeletion!: (value: { status: string }) => void;
+        (UserService.deleteAccount as any).mockReturnValue(
+          new Promise((resolve) => {
+            resolveDeletion = resolve;
+          })
+        );
+        const { unmount } = renderWithProviders(() => <SettingsPage />);
 
-      expect(setTimeoutSpy).not.toHaveBeenCalledWith(
-        expect.any(Function),
-        1500
-      );
+        await confirmDeletion();
+        await waitFor(() =>
+          expect(UserService.deleteAccount).toHaveBeenCalledWith('1')
+        );
+
+        unmount();
+        expect(location.href).toBe('');
+
+        resolveDeletion({ status: 'ok' });
+
+        await waitFor(() => expect(location.href).toBe('/login'));
+      });
     });
 
     it('explains that an organization with child organizations blocks the deletion', async () => {
