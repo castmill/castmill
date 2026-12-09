@@ -424,7 +424,11 @@ const ChannelsPage: Component = () => {
         }
       }
       if (searchParams.itemId !== itemId) return;
-      if (channel) {
+      // While the channel was being fetched the drawer may have been opened
+      // from the list, and the channel changed in it (renamed, for one). What
+      // the drawer holds is then newer than this answer.
+      const shown = showDrawer() ? currentChannel() : undefined;
+      if (channel && String(shown?.id) !== String(channel.id)) {
         setCurrentChannel(channel);
         setShowDrawer(true);
       }

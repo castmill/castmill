@@ -242,6 +242,31 @@ describe('ChannelsPage - Delete Button Permission Tests', () => {
       expect(mockGetChannel).toHaveBeenCalledWith(42);
     });
 
+    it('ignores a deep-link fetch that resolves after a rename', async () => {
+      mockSearchParams.itemId = '1';
+      let finishDetail!: (channel: unknown) => void;
+      mockGetChannel.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishDetail = resolve;
+        })
+      );
+      renderWithProviders(() => <ChannelsPage />);
+
+      // The list arrives first and the drawer is opened from it.
+      fireEvent.click((await screen.findByText('Channel 1')).closest('tr')!);
+      expect(mockGetChannel).toHaveBeenCalledWith(1);
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Rename test' })
+      );
+      await waitFor(() =>
+        expect(screen.getByText('Channel "Renamed"')).toBeInTheDocument()
+      );
+
+      finishDetail({ id: 1, name: 'Channel 1' });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(screen.getByText('Channel "Renamed"')).toBeInTheDocument();
+    });
+
     it('shows default and current playlists', async () => {
       renderWithProviders(() => <ChannelsPage />);
 
