@@ -143,6 +143,97 @@ defmodule Castmill.TemporaryMembershipTest do
     assert Organizations.get_user_role(org.id, admin.id) == :admin
   end
 
+  defp expire(org, user) do
+    Repo.get_by!(OrganizationsUsers, organization_id: org.id, user_id: user.id)
+    |> change(expires_at: DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second))
+    |> Repo.update!()
+  end
+
+  test "deleting an account keeps an organization that still has another person", %{
+    organization: org,
+    admin: admin,
+    user: user
+  } do
+    {:ok, token} = Organizations.invite_user(org.id, user.email, :member, 3600)
+    {:ok, _} = Organizations.accept_invitation(token, user.id)
+
+    # The user needs no other organization for this: active or expired,
+    # their leaving must not take the remaining admin's organization along.
+    other = user_fixture(%{network_id: org.network_id})
+    {:ok, token} = Organizations.invite_user(org.id, other.email, :member, 3600)
+    {:ok, _} = Organizations.accept_invitation(token, other.id)
+    expire(org, other)
+
+    assert {:ok, _} = Castmill.Accounts.delete_user(user.id)
+    assert {:ok, _} = Castmill.Accounts.delete_user(other.id)
+    assert Organizations.get_organization(org.id)
+    assert Organizations.get_user_role(org.id, admin.id) == :admin
+  end
+
+  test "an expired member can join again, without the old grants", %{
+    organization: org,
+    user: user
+  } do
+    {:ok, token} = Organizations.invite_user(org.id, user.email, :member, 3600)
+    {:ok, _} = Organizations.accept_invitation(token, user.id)
+    Organizations.give_access(org.id, user.id, "custom", "read")
+
+    assert {:error, :already_member} = Organizations.join(org.id, user.id, :guest)
+
+    expire(org, user)
+    assert {:ok, %{role: :guest, expires_at: nil}} = Organizations.join(org.id, user.id, :guest)
+    assert Organizations.get_user_role(org.id, user.id) == :guest
+    refute Organizations.has_access(org.id, user.id, "custom", "read")
+  end
+
+  test "an agent can leave the admin role next to the only human admin", %{
+    organization: org,
+    admin: admin,
+    user: user
+  } do
+    user |> change(is_agent: true) |> Repo.update!()
+    {:ok, _} = Organizations.add_user(org.id, user.id, :admin)
+
+    assert {:ok, %{role: :member}} = Organizations.set_user_role(org.id, user.id, :member)
+    assert {:error, :last_admin} = Organizations.set_user_role(org.id, admin.id, :member)
+  end
+
+  test "removing a member tells the others once the removal is committed", %{
+    organization: org,
+    admin: admin,
+    user: user
+  } do
+    other_org = organization_fixture(%{network_id: org.network_id, name: "Second"})
+    {:ok, _} = Organizations.add_user(other_org.id, user.id, :member)
+    {:ok, _} = Organizations.add_user(org.id, user.id, :member)
+    Organizations.subscribe(org.id)
+
+    assert {:ok, _} = Organizations.remove_user(org.id, user.id, actor_id: admin.id)
+    assert_receive {:new_notification, %{type: "member_removed", actor_id: actor_id}, _}
+    assert actor_id == admin.id
+
+    # A refused removal tells nobody.
+    assert {:error, :last_admin} = Organizations.remove_user(org.id, admin.id)
+    refute_receive {:new_notification, _, _}, 50
+  end
+
+  test "an expired team admin can be removed while an active admin remains", %{
+    organization: org,
+    admin: admin,
+    user: user
+  } do
+    team = team_fixture(%{organization_id: org.id})
+    {:ok, token} = Organizations.invite_user(org.id, user.email, :member, 3600)
+    {:ok, _} = Organizations.accept_invitation(token, user.id)
+    {:ok, _} = Teams.add_user_to_team(team.id, user.id, :admin)
+    {:ok, _} = Teams.add_user_to_team(team.id, admin.id, :admin)
+
+    expire(org, user)
+    assert {:error, :last_admin} = Teams.remove_user_from_team(team.id, admin.id)
+    assert {:ok, _} = Teams.remove_user_from_team(team.id, user.id)
+    assert {:error, :last_admin} = Teams.remove_user_from_team(team.id, admin.id)
+  end
+
   test "permanent invitations stay permanent and the expiry boundary denies access", %{
     organization: org,
     user: user

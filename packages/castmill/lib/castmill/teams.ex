@@ -318,7 +318,9 @@ defmodule Castmill.Teams do
         {:error, :not_found}
 
       %TeamsUsers{role: :admin} = teams_user ->
-        if count_team_admins(team_id) <= 1 do
+        # An admin whose organization membership expired is not among the
+        # counted admins, so removing them takes no admin away.
+        if counted_team_admin?(team_id, user_id) and count_team_admins(team_id) <= 1 do
           {:error, :last_admin}
         else
           result = Repo.delete(teams_user)
@@ -364,11 +366,21 @@ defmodule Castmill.Teams do
   end
 
   defp count_team_admins(team_id) do
+    team_id |> team_admins() |> Repo.aggregate(:count, :user_id)
+  end
+
+  defp counted_team_admin?(team_id, user_id) do
+    team_id
+    |> team_admins()
+    |> where([teams_users: tu], tu.user_id == ^user_id)
+    |> Repo.exists?()
+  end
+
+  defp team_admins(team_id) do
     TeamsUsers.base_query()
     |> TeamsUsers.where_team_id(team_id)
     |> TeamsUsers.without_expired_organization()
     |> where([teams_users: tu], tu.role == :admin)
-    |> Repo.aggregate(:count, :user_id)
   end
 
   @doc """
@@ -613,7 +625,7 @@ defmodule Castmill.Teams do
         where: tu.user_id == ^user_id,
         where:
           is_nil(ou.user_id) or is_nil(ou.expires_at) or
-            ou.expires_at > fragment("statement_timestamp()"),
+            ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')"),
         select: tr.access
       )
 

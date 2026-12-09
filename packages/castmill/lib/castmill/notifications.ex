@@ -200,7 +200,9 @@ defmodule Castmill.Notifications do
 
     from(ou in Castmill.Organizations.OrganizationsUsers,
       where: ou.user_id == ^user_id and ou.organization_id in ^org_ids,
-      where: is_nil(ou.expires_at) or ou.expires_at > fragment("statement_timestamp()"),
+      where:
+        is_nil(ou.expires_at) or
+          ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')"),
       select: {ou.organization_id, ou.role}
     )
     |> Repo.all()
@@ -257,7 +259,9 @@ defmodule Castmill.Notifications do
       if org_id do
         from(ou in Castmill.Organizations.OrganizationsUsers,
           where: ou.user_id == ^user_id and ou.organization_id == ^org_id,
-          where: is_nil(ou.expires_at) or ou.expires_at > fragment("statement_timestamp()"),
+          where:
+            is_nil(ou.expires_at) or
+              ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')"),
           select: {ou.organization_id, ou.role}
         )
         |> Repo.all()

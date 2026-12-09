@@ -47,7 +47,7 @@ defmodule Castmill.Teams.TeamsUsers do
       on: ou.organization_id == t.organization_id and ou.user_id == tu.user_id,
       where:
         is_nil(ou.user_id) or is_nil(ou.expires_at) or
-          ou.expires_at > fragment("statement_timestamp()")
+          ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')")
     )
   end
 

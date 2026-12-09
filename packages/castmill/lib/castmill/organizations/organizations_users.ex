@@ -45,7 +45,9 @@ defmodule Castmill.Organizations.OrganizationsUsers do
   @doc "Restricts a named membership query to currently active memberships."
   def active(query) do
     from([organizations_users: ou] in query,
-      where: is_nil(ou.expires_at) or ou.expires_at > fragment("statement_timestamp()")
+      where:
+        is_nil(ou.expires_at) or
+          ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')")
     )
   end
 

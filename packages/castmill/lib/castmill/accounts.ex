@@ -268,38 +268,52 @@ defmodule Castmill.Accounts do
       if network_name = last_admin_network(user_id),
         do: Repo.rollback({:last_network_admin, network_name})
 
-      # Get all organizations where user is a member
+      # Lock every organization the user is in, then read the memberships:
+      # one that changed while waiting for a lock is seen as it is now.
+      from(ou in OrganizationsUsers,
+        where: ou.user_id == ^user_id,
+        order_by: ou.organization_id,
+        select: ou.organization_id
+      )
+      |> Repo.all()
+      |> Enum.each(&Castmill.Organizations.lock_members/1)
+
+      # A temporary membership can expire at any moment, so every check
+      # below judges all memberships at this one instant.
+      %{rows: [[now]]} = Repo.query!("SELECT statement_timestamp()")
+      now = DateTime.truncate(now, :second)
+
       user_orgs =
         from(ou in OrganizationsUsers,
           where: ou.user_id == ^user_id,
-          where: is_nil(ou.expires_at) or ou.expires_at > fragment("statement_timestamp()"),
+          where: is_nil(ou.expires_at) or ou.expires_at > ^now,
           order_by: ou.organization_id,
           select: %{org_id: ou.organization_id, role: ou.role, expires_at: ou.expires_at}
         )
         |> Repo.all()
 
-      Enum.each(user_orgs, &Castmill.Organizations.lock_members(&1.org_id))
-
       # Check each organization and handle accordingly; collect the
       # organizations removed with the user.
       removed =
         Enum.flat_map(user_orgs, fn %{org_id: org_id, role: role, expires_at: expires_at} ->
-          # Count total users in this organization
-          # AI agent members do not count: an organization left with only
-          # agents is deleted together with its last human member.
-          total_users =
+          # The other people in this organization. AI agent members do not
+          # count: an organization left with only agents is deleted together
+          # with its last human member.
+          other_users =
             from(ou in OrganizationsUsers,
               join: u in Castmill.Accounts.User,
               on: u.id == ou.user_id,
-              where: ou.organization_id == ^org_id and u.is_agent == false,
-              where: is_nil(ou.expires_at) or ou.expires_at > fragment("statement_timestamp()"),
+              where:
+                ou.organization_id == ^org_id and ou.user_id != ^user_id and
+                  u.is_agent == false,
+              where: is_nil(ou.expires_at) or ou.expires_at > ^now,
               select: count(ou.user_id)
             )
             |> Repo.one()
 
           cond do
-            # If this is the only user, delete the organization
-            total_users == 1 ->
+            # Nobody else is left: the organization goes with the user
+            other_users == 0 ->
               case Repo.get(Organization, org_id) do
                 nil ->
                   []
@@ -320,8 +334,7 @@ defmodule Castmill.Accounts do
                   where:
                     ou.organization_id == ^org_id and ou.role == :admin and
                       u.is_agent == false,
-                  where:
-                    is_nil(ou.expires_at) or ou.expires_at > fragment("statement_timestamp()"),
+                  where: is_nil(ou.expires_at) or ou.expires_at > ^now,
                   select: count(ou.user_id)
                 )
 

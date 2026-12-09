@@ -112,7 +112,9 @@ defmodule Castmill.Organizations do
         join: o in Organization,
         on: ou.organization_id == o.id,
         where: ou.user_id == ^user_id,
-        where: is_nil(ou.expires_at) or ou.expires_at > fragment("statement_timestamp()"),
+        where:
+          is_nil(ou.expires_at) or
+            ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')"),
         select: o
       )
 
@@ -582,7 +584,9 @@ defmodule Castmill.Organizations do
   defp expired_membership?(organization_id, user_id) do
     from(ou in OrganizationsUsers,
       where: ou.organization_id == ^organization_id and ou.user_id == ^user_id,
-      where: not is_nil(ou.expires_at) and ou.expires_at <= fragment("statement_timestamp()")
+      where:
+        not is_nil(ou.expires_at) and
+          ou.expires_at <= fragment("(statement_timestamp() AT TIME ZONE 'UTC')")
     )
     |> Repo.exists?()
   end
@@ -664,7 +668,7 @@ defmodule Castmill.Organizations do
                 oua.user_id == ^user_id and oua.access == ^"#{resource_type}:#{action}" and
                   (o.id == ^organization_id or o.organization_id == ^organization_id) and
                   (is_nil(ou.user_id) or is_nil(ou.expires_at) or
-                     ou.expires_at > fragment("statement_timestamp()")),
+                     ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')")),
               select: oua
             )
 
@@ -1036,7 +1040,9 @@ defmodule Castmill.Organizations do
       join: u in "users",
       on: u.id == ou.user_id,
       where: ou.organization_id == ^organization_id and u.email == ^email,
-      where: is_nil(ou.expires_at) or ou.expires_at > fragment("statement_timestamp()")
+      where:
+        is_nil(ou.expires_at) or
+          ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')")
     )
     |> Repo.exists?()
   end
@@ -1803,6 +1809,27 @@ defmodule Castmill.Organizations do
     |> Castmill.Repo.insert()
   end
 
+  @doc """
+  Makes a user a permanent member of an organization with `role`. A
+  membership that expired is replaced, without the grants it had.
+
+  Returns `{:ok, membership}`, `{:error, :already_member}` or
+  `{:error, %Ecto.Changeset{}}`.
+  """
+  def join(organization_id, user_id, role) do
+    Repo.transaction(fn ->
+      lock_members(organization_id)
+
+      case accept_membership(
+             %{organization_id: organization_id, role: role, membership_duration_seconds: nil},
+             user_id
+           ) do
+        {:ok, membership} -> membership
+        {:error, changeset} -> Repo.rollback(changeset)
+      end
+    end)
+  end
+
   # Replace only an expired membership, clearing all grants before rejoining.
   # The organization members lock held by accept_invitation serializes this
   # operation with invitation quota checks and other acceptances.
@@ -1904,14 +1931,30 @@ defmodule Castmill.Organizations do
     Repo.transaction(fn ->
       lock_members(organization_id)
 
-      case do_remove_user(organization_id, user_id, opts) do
+      case do_remove_user(organization_id, user_id) do
         {:ok, result} -> result
         {:error, reason} -> Repo.rollback(reason)
       end
     end)
+    |> case do
+      {:ok, result} ->
+        # Notify members only once the removal is committed.
+        if user = Castmill.Accounts.get_user(user_id) do
+          Castmill.Notifications.Events.notify_member_removed(
+            user.name,
+            organization_id,
+            Keyword.get(opts, :actor_id)
+          )
+        end
+
+        {:ok, result}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
   end
 
-  defp do_remove_user(organization_id, user_id, opts) do
+  defp do_remove_user(organization_id, user_id) do
     with %OrganizationsUsers{} = org_user <-
            Repo.get_by(OrganizationsUsers,
              organization_id: organization_id,
@@ -1921,17 +1964,6 @@ defmodule Castmill.Organizations do
          :ok <- ensure_user_has_other_organizations(user_id, organization_id),
          {:ok, _} <- Repo.delete(org_user) do
       delete_member_grants(organization_id, user_id)
-      # Send notification to organization members
-      user = Castmill.Accounts.get_user(user_id)
-
-      if user do
-        Castmill.Notifications.Events.notify_member_removed(
-          user.name,
-          organization_id,
-          Keyword.get(opts, :actor_id)
-        )
-      end
-
       {:ok, "User successfully removed."}
     else
       nil ->
@@ -2217,6 +2249,11 @@ defmodule Castmill.Organizations do
          organization_id,
          %OrganizationsUsers{role: :admin} = membership
        ) do
+    # AI agents are not counted among the admins, so one leaving the role
+    # takes no admin away.
+    agent? =
+      Repo.exists?(from(u in User, where: u.id == ^membership.user_id and u.is_agent == true))
+
     count =
       if is_nil(membership.expires_at) do
         count_org_admins(organization_id, true)
@@ -2228,7 +2265,7 @@ defmodule Castmill.Organizations do
       is_nil(membership.expires_at) or
         DateTime.compare(membership.expires_at, DateTime.utc_now()) == :gt
 
-    if active? and count <= 1 do
+    if not agent? and active? and count <= 1 do
       {:error, :last_admin}
     else
       :ok

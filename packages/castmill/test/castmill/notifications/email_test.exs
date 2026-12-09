@@ -224,6 +224,58 @@ defmodule Castmill.Notifications.EmailTest do
              Repo.all(NotificationEmailDelivery)
   end
 
+  test "an email kept for a retry is not sent after a temporary membership ends", %{
+    org: org,
+    admin2: admin2
+  } do
+    ends_at = DateTime.utc_now() |> DateTime.add(600) |> DateTime.truncate(:second)
+
+    Repo.get_by!(Castmill.Organizations.OrganizationsUsers,
+      organization_id: org.id,
+      user_id: admin2.id
+    )
+    |> Ecto.Changeset.change(expires_at: ends_at)
+    |> Repo.update!()
+
+    previous_mailer = Application.get_env(:castmill, Castmill.Mailer)
+    on_exit(fn -> Application.put_env(:castmill, Castmill.Mailer, previous_mailer) end)
+    Application.put_env(:castmill, Castmill.Mailer, adapter: ErrorMailerAdapter)
+
+    Repo.insert!(%Notification{
+      organization_id: org.id,
+      type: "device_removal",
+      actor_type: "system",
+      metadata: %{"device_name" => "Retry screen"}
+    })
+
+    capture_log(fn ->
+      assert {:error, :provider_error} =
+               Email.process(%{"organization_id" => org.id, "type" => "device_removal"})
+    end)
+
+    deliveries = Map.new(Repo.all(NotificationEmailDelivery), &{&1.recipient_email, &1})
+
+    # The permanent admin's copy lives as long as the notification is news;
+    # the temporary admin's only as long as their access.
+    assert deliveries["admin2@example.com"].expires_at == ends_at
+    assert DateTime.compare(deliveries["admin@example.com"].expires_at, ends_at) == :gt
+
+    deliveries["admin2@example.com"]
+    |> Ecto.Changeset.change(
+      expires_at: DateTime.utc_now() |> DateTime.add(-1) |> DateTime.truncate(:second)
+    )
+    |> Repo.update!()
+
+    Application.put_env(:castmill, Castmill.Mailer, adapter: Swoosh.Adapters.Test)
+    :ok = Email.recover_pending()
+
+    assert_email_sent(fn email -> assert email.to == [{"", "admin@example.com"}] end)
+    refute_email_sent()
+
+    assert [%NotificationEmailDelivery{recipient_email: "admin@example.com"}] =
+             Repo.all(NotificationEmailDelivery)
+  end
+
   test "a rejected delivery doesn't block the rest of the batch", %{org: org} do
     previous_mailer = Application.get_env(:castmill, Castmill.Mailer)
 
