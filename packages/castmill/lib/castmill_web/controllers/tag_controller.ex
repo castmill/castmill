@@ -30,9 +30,9 @@ defmodule CastmillWeb.TagController do
              :show_tag_group,
              :get_resource_tags
            ] do
-    # Read access requires being a member of the organization
+    # Read access requires being a member of the organization, whatever the role
     {:ok,
-     Organizations.has_any_role?(organization_id, actor_id, [:admin, :manager, :member, :guest])}
+     Organizations.has_any_role?(organization_id, actor_id, Castmill.Organizations.Role.core())}
   end
 
   def check_access(actor_id, action, %{"organization_id" => organization_id})

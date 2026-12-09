@@ -176,6 +176,23 @@ describe('TagPopover', () => {
     expect(document.body).toHaveTextContent('Other');
   });
 
+  it('shows a tag whose group is not listed as ungrouped', () => {
+    render(() => (
+      <TagPopover
+        availableTags={[tagInGroup]}
+        tagGroups={[]}
+        selectedTagIds={[]}
+        onToggle={vi.fn()}
+        anchorEl={anchorEl}
+        onClose={vi.fn()}
+        emptyLabel="No tags available"
+      />
+    ));
+
+    expect(document.body).toHaveTextContent(tagInGroup.name);
+    expect(document.body).not.toHaveTextContent('No tags available');
+  });
+
   it('does not show "Other" when no ungrouped tags', () => {
     render(() => (
       <TagPopover

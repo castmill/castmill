@@ -160,8 +160,10 @@ export const TagPopover: Component<TagPopoverProps> = (props) => {
       }))
       .filter((g) => g.tags.length > 0);
 
+    // Tags of a group that isn't listed are shown too, as ungrouped.
+    const groupIds = new Set((props.tagGroups || []).map((g) => g.id));
     const ungrouped = filtered
-      .filter((t) => !t.tag_group_id)
+      .filter((t) => !t.tag_group_id || !groupIds.has(t.tag_group_id))
       .sort((a, b) => a.position - b.position);
 
     return { groups, ungrouped };

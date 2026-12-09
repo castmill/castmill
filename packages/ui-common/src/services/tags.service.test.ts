@@ -506,4 +506,55 @@ describe('TagsService', () => {
       expect(opts.method).toBe('DELETE');
     });
   });
+
+  describe('listTagsAndGroups', () => {
+    const answer = (data: any, status = 200) => ({
+      ok: status < 300,
+      status,
+      statusText: 'Forbidden',
+      json: () => Promise.resolve(status < 300 ? { data } : { message: 'no' }),
+    });
+
+    it('returns both lists', async () => {
+      global.fetch = vi.fn((url: any) =>
+        Promise.resolve(
+          String(url).includes('/tag-groups')
+            ? answer([{ id: 7, name: 'Location' }])
+            : answer([{ id: 1, name: 'Lobby', tag_group_id: 7 }])
+        )
+      ) as any;
+
+      const result = await service.listTagsAndGroups(orgId);
+
+      expect(result.tags).toEqual([{ id: 1, name: 'Lobby', tag_group_id: 7 }]);
+      expect(result.tagGroups).toEqual([{ id: 7, name: 'Location' }]);
+      expect(result.error).toBeUndefined();
+    });
+
+    it('keeps the tags when the groups fail to load', async () => {
+      global.fetch = vi.fn((url: any) =>
+        Promise.resolve(
+          String(url).includes('/tag-groups')
+            ? answer(null, 403)
+            : answer([{ id: 1, name: 'Lobby' }])
+        )
+      ) as any;
+
+      const result = await service.listTagsAndGroups(orgId);
+
+      expect(result.tags).toEqual([{ id: 1, name: 'Lobby' }]);
+      expect(result.tagGroups).toEqual([]);
+      expect(result.error).toBeInstanceOf(Error);
+    });
+
+    it('reports the failure when the tags fail to load', async () => {
+      global.fetch = vi.fn(() => Promise.resolve(answer(null, 403))) as any;
+
+      const result = await service.listTagsAndGroups(orgId);
+
+      expect(result.tags).toEqual([]);
+      expect(result.tagGroups).toEqual([]);
+      expect(result.error).toBeInstanceOf(Error);
+    });
+  });
 });
