@@ -1175,7 +1175,9 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
               setIsFormValid(checkFormValidity());
             }}
           >
-            <div class="error">{errors().get(key)}</div>
+            <Show when={errors().get(key)}>
+              {(message) => <div class="error">{message()}</div>}
+            </Show>
           </FormItem>
         );
       case 'select':
@@ -1209,7 +1211,9 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
                   </option>
                 ))}
               </select>
-              <div class="error">{errors().get(key)}</div>
+              <Show when={errors().get(key)}>
+                {(message) => <div class="error">{message()}</div>}
+              </Show>
             </div>
             <Show when={enumSchema.description}>
               <div class="description">
@@ -1303,7 +1307,9 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
                     }}
                   />
                 </Show>
-                <div class="error">{errors().get(key)}</div>
+                <Show when={errors().get(key)}>
+                  {(message) => <div class="error">{message()}</div>}
+                </Show>
               </>
             );
           case 'playlists':
@@ -1373,7 +1379,9 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
                     setIsFormValid(checkFormValidity());
                   }}
                 />
-                <div class="error">{errors().get(key)}</div>
+                <Show when={errors().get(key)}>
+                  {(message) => <div class="error">{message()}</div>}
+                </Show>
               </>
             );
           default:
@@ -1487,7 +1495,9 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
               cancelLabel={t('common.cancel')}
               closeLabel={t('common.close')}
             />
-            <div class="error">{errors().get(key)}</div>
+            <Show when={errors().get(key)}>
+              {(message) => <div class="error">{message()}</div>}
+            </Show>
           </div>
         );
       case 'choices': {
@@ -1547,7 +1557,9 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
               errorMessage={(error) => choicesErrorMessage(error, t)}
               onChange={(value) => changeChoice(key, value)}
             />
-            <div class="error">{errors().get(key)}</div>
+            <Show when={errors().get(key)}>
+              {(message) => <div class="error">{message()}</div>}
+            </Show>
           </div>
         );
       }

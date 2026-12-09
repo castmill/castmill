@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@solidjs/testing-library';
 import { createSignal } from 'solid-js';
+import { readFileSync } from 'node:fs';
+import { compileString } from 'sass';
 import type { JsonPlaylistItem } from '@castmill/player';
 import { ToastProvider } from '@castmill/ui-common';
 import { WidgetConfig } from './widget-config';
@@ -64,6 +66,54 @@ const renderConfig = (overrides: Record<string, unknown> = {}) => {
 };
 
 const button = (name: string) => screen.getByRole('button', { name });
+
+describe('WidgetConfig errors', () => {
+  it('only renders a validation error while the field is invalid', () => {
+    renderConfig();
+    const form = document.querySelector('.widget-config form')!;
+    const input = screen.getByDisplayValue('Hello');
+
+    expect(form.querySelector('.error')).toBeNull();
+
+    fireEvent.input(input, { target: { value: '' } });
+    expect(screen.getByText('This field is required')).toBeInTheDocument();
+
+    fireEvent.input(input, { target: { value: 'Valid' } });
+    expect(form.querySelector('.error')).toBeNull();
+  });
+
+  it('keeps integration status box styles out of the widget form', () => {
+    const style = document.createElement('style');
+    style.textContent = compileString(
+      readFileSync(
+        '../lib/castmill/addons/common/components/integrations-list.scss',
+        'utf8'
+      )
+    ).css;
+    document.head.appendChild(style);
+    try {
+      renderConfig();
+      const input = screen.getByDisplayValue('Hello');
+      fireEvent.input(input, { target: { value: '' } });
+      const fieldError = screen.getByText('This field is required');
+
+      const list = document.createElement('div');
+      list.className = 'integrations-list';
+      const listError = document.createElement('div');
+      listError.className = 'error';
+      list.appendChild(listError);
+      document.body.appendChild(list);
+      try {
+        expect(getComputedStyle(listError).padding).toBe('1.5em');
+        expect(getComputedStyle(fieldError).padding).not.toBe('1.5em');
+      } finally {
+        list.remove();
+      }
+    } finally {
+      style.remove();
+    }
+  });
+});
 
 describe('WidgetConfig footer', () => {
   it('saves an existing item only after it has been edited', async () => {

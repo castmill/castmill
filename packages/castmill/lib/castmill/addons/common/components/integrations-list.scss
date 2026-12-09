@@ -23,9 +23,9 @@
 }
 
 /* Loading and error states */
-.loading,
-.error,
-.no-integrations {
+.integrations-list > .loading,
+.integrations-list > .error,
+.integrations-list > .no-integrations {
   padding: 1.5em;
   text-align: center;
   color: var(--cm-text-secondary);
@@ -34,7 +34,7 @@
   border: 1px dashed var(--cm-border-color);
 }
 
-.error {
+.integrations-list > .error {
   color: var(--cm-error);
   border-color: var(--cm-error);
   background: var(--cm-error-bg);
