@@ -19,10 +19,10 @@ defmodule Castmill.PlayerUpdatesTest do
     "webos/app/1.1.0/manifest.json",
     # No package.
     "webos/app/1.2.0/manifest.json",
-    "webos/firmware/OLED55 X/03.30.85.epk",
-    "webos/firmware/OLED55 X/03.4.0.epk",
-    "webos/firmware/OLED55 X/notes.txt",
-    "webos/firmware/43UH5J-H/04.01.00.epk"
+    "webos/firmware/SM3C/04.74.90.epk",
+    "webos/firmware/SM3C/04.8.0.epk",
+    "webos/firmware/SM3C/notes.txt",
+    "webos/firmware/uh5j/04.01.00.epk"
   ]
 
   setup do
@@ -56,13 +56,13 @@ defmodule Castmill.PlayerUpdatesTest do
                version: "1.1.0",
                url: "#{@url}/webos/app/1.1.0/castmill-player-1.1.0.ipk"
              },
-             {"webos-firmware", "OLED55 X"} => %{
-               version: "03.30.85",
-               url: "#{@url}/webos/firmware/OLED55%20X/03.30.85.epk"
+             {"webos-firmware", "SM3C"} => %{
+               version: "04.74.90",
+               url: "#{@url}/webos/firmware/SM3C/04.74.90.epk"
              },
-             {"webos-firmware", "43UH5J-H"} => %{
+             {"webos-firmware", "UH5J"} => %{
                version: "04.01.00",
-               url: "#{@url}/webos/firmware/43UH5J-H/04.01.00.epk"
+               url: "#{@url}/webos/firmware/uh5j/04.01.00.epk"
              }
            }
   end
@@ -95,21 +95,38 @@ defmodule Castmill.PlayerUpdatesTest do
     assert PlayerUpdates.target_for(android, "reboot_device") == nil
   end
 
-  test "a webOS display: app and firmware of its model" do
+  test "firmware is per model series" do
+    assert PlayerUpdates.firmware_series("43SM3C-BF") == "SM3C"
+    assert PlayerUpdates.firmware_series("55sm3c-b") == "SM3C"
+    assert PlayerUpdates.firmware_series("55XS2E-BH") == "XS2E"
+    assert PlayerUpdates.firmware_series("UH5J") == "UH5J"
+    assert PlayerUpdates.firmware_series("43-BF") == nil
+    assert PlayerUpdates.firmware_series("OLED 55") == nil
+    assert PlayerUpdates.firmware_series(nil) == nil
+  end
+
+  test "a webOS display: app and firmware of its model series" do
     display =
       device(%{
         "appType" => "LG WebOS",
         "appVersion" => "1.1.0",
-        "hardware" => "OLED55 X",
-        "environmentVersion" => "03.20.00"
+        "hardware" => "43SM3C-BF",
+        "environmentVersion" => "04.74.00"
       })
 
     assert %{
              app: %{current: "1.1.0", latest: "1.1.0", available: false},
-             firmware: %{current: "03.20.00", latest: "03.30.85", available: true}
+             firmware: %{current: "04.74.00", latest: "04.74.90", available: true}
            } = PlayerUpdates.updates_for(display)
 
-    assert %{version: "03.30.85"} = PlayerUpdates.target_for(display, "update_firmware")
+    assert %{version: "04.74.90", url: "#{@url}/webos/firmware/SM3C/04.74.90.epk"} =
+             PlayerUpdates.target_for(display, "update_firmware")
+
+    assert %{version: "04.01.00"} =
+             PlayerUpdates.target_for(
+               device(%{"appType" => "LG WebOS", "hardware" => "65UH5J-B"}),
+               "update_firmware"
+             )
 
     other_model = device(%{"appType" => "LG WebOS", "hardware" => "65UH5F"})
 
@@ -170,5 +187,24 @@ defmodule Castmill.PlayerUpdatesTest do
     Process.sleep(60)
     PlayerUpdates.index()
     assert_received :listed
+  end
+
+  test "a slow listing means no updates until it completes" do
+    Application.put_env(:castmill, PlayerUpdates,
+      update_url: @url,
+      bucket: "updates",
+      list_keys: fn _config ->
+        Process.sleep(100)
+        {:ok, @keys}
+      end
+    )
+
+    start_supervised!(PlayerUpdates.Cache)
+
+    assert ExUnit.CaptureLog.capture_log(fn ->
+             assert PlayerUpdates.Cache.index(10) == %{}
+           end) =~ "Player updates are not available"
+
+    assert %{{"android-app", nil} => _} = PlayerUpdates.Cache.index()
   end
 end

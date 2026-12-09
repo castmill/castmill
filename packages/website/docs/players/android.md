@@ -67,7 +67,7 @@ A player downloads updates from the update host of the server it is connected to
 | Android player | `/android/app/{version}/manifest.json` and its APK |
 | Andromote | `/android/andromote/{version}/` |
 | webOS player | `/webos/app/{version}/manifest.json` and its IPK |
-| webOS firmware | `/webos/firmware/{model}/{firmware version}.epk` |
+| webOS firmware | `/webos/firmware/{series}/{firmware version}.epk` |
 
 The registration QR code opens the dashboard of the selected server. For a default server without its own dashboard URL, it opens `VITE_DASHBOARD_URL`. For other servers, the player shows only the pincode, which you enter in that server's dashboard:
 

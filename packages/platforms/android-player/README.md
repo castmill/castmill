@@ -113,7 +113,7 @@ publish their builds there:
 | Android player (release) | `/android/app/{version}/manifest.json` + APK |
 | Andromote (release)      | `/android/andromote/{version}/...`           |
 | webOS player (release)   | `/webos/app/{version}/manifest.json` + IPK   |
-| webOS firmware           | `/webos/firmware/{model}/{version}.epk`      |
+| webOS firmware           | `/webos/firmware/{series}/{version}.epk`     |
 
 The Castmill server lists the update host and tells the dashboard, and the
 update commands, which version is the newest (see

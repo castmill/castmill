@@ -14,7 +14,7 @@ defmodule CastmillWeb.PlayerUpdatesTest do
   @keys [
     "android/app/1.3.0/castmill-player-1.3.0.apk",
     "android/app/1.3.0/manifest.json",
-    "webos/firmware/OLED55/03.30.85.epk"
+    "webos/firmware/SM3C/04.74.90.epk"
   ]
 
   setup %{conn: conn} do
@@ -112,7 +112,11 @@ defmodule CastmillWeb.PlayerUpdatesTest do
 
     {:ok, _} =
       Castmill.Devices.update_device(device, %{
-        info: %{"appType" => "LG WebOS", "hardware" => "OLED55", "environmentVersion" => "3.1.0"}
+        info: %{
+          "appType" => "LG WebOS",
+          "hardware" => "43SM3C-BF",
+          "environmentVersion" => "04.74.00"
+        }
       })
 
     {:ok, _, socket} =
@@ -127,7 +131,7 @@ defmodule CastmillWeb.PlayerUpdatesTest do
     ref = Phoenix.ChannelTest.push(socket, "update:target", %{"command" => "update_firmware"})
 
     assert_reply ref, :ok, %{
-      target: %{version: "03.30.85", url: "#{@url}/webos/firmware/OLED55/03.30.85.epk"}
+      target: %{version: "04.74.90", url: "#{@url}/webos/firmware/SM3C/04.74.90.epk"}
     }
 
     ref = Phoenix.ChannelTest.push(socket, "update:target", %{"command" => "update_app"})

@@ -193,7 +193,7 @@ publish their builds there:
 | Android player (release) | `/android/app/{version}/manifest.json` + APK |
 | Andromote (release)      | `/android/andromote/{version}/...`           |
 | webOS player (release)   | `/webos/app/{version}/manifest.json` + IPK   |
-| webOS firmware           | `/webos/firmware/{model}/{version}.epk`      |
+| webOS firmware           | `/webos/firmware/{series}/{version}.epk`     |
 
 The Castmill server lists the update host and tells the dashboard, and the
 update commands, which version is the newest (see
@@ -296,13 +296,16 @@ image (EPK) for the display's model from the [update host](#update-host) of the
 server the player is connected to:
 
 ```text
-{update host}/webos/firmware/{modelName}/{firmwareVersion}.epk
+{update host}/webos/firmware/{series}/{firmwareVersion}.epk
 ```
 
-`modelName` and `firmwareVersion` are the formats SCAP
-`DeviceInfo.getPlatformInfo` reports (the device info `hardware` and
-`environmentVersion`). For example, publish firmware 03.30.85 for an LG
-55XS2E-BH as `webos/firmware/55XS2E-BH/03.30.85.epk` (case-sensitive). The
+LG firmware is per model series. `series` is the SCAP
+`DeviceInfo.getPlatformInfo` `modelName` (the device info `hardware`) without
+the leading screen size and the design suffix after the dash: `43SM3C-BF` and
+`55SM3C-B` are both `SM3C` (not case-sensitive). `firmwareVersion` is the
+format SCAP reports (the device info `environmentVersion`). For example,
+publish firmware 04.74.90 for SM3C displays as
+`webos/firmware/SM3C/04.74.90.epk`. The
 Castmill server picks the highest version and the dashboard shows when it is
 newer than the installed one. The update fails on a server without an update
 host.
@@ -318,9 +321,7 @@ The update:
 4. calls `Storage.upgradeFirmware`. The display installs the image and
    reboots.
 
-Failures are returned to the dashboard as a failed command. Because images are
-published per exact model name, sizes such as 49XS2E and 55XS2E need separate
-files even when they share firmware.
+Failures are returned to the dashboard as a failed command.
 
 ### Playback debug overlay
 

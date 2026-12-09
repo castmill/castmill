@@ -80,8 +80,14 @@ case System.get_env("PLAYER_UPDATES_URL") do
       raise "PLAYER_UPDATES_URL must be an https URL"
     end
 
-    endpoint =
-      URI.parse(System.get_env("PLAYER_UPDATES_S3_ENDPOINT") || "https://s3.amazonaws.com")
+    endpoint_url = System.get_env("PLAYER_UPDATES_S3_ENDPOINT") || "https://s3.amazonaws.com"
+    endpoint = URI.parse(endpoint_url)
+
+    # R2 signs with the region "auto", AWS S3 needs a real one.
+    default_region =
+      if String.ends_with?(endpoint.host || "", ".r2.cloudflarestorage.com"),
+        do: "auto",
+        else: "us-east-1"
 
     config :castmill, Castmill.PlayerUpdates,
       update_url: String.trim_trailing(url, "/"),
@@ -90,7 +96,7 @@ case System.get_env("PLAYER_UPDATES_URL") do
         scheme: "#{endpoint.scheme}://",
         host: endpoint.host,
         port: endpoint.port,
-        region: System.get_env("PLAYER_UPDATES_S3_REGION") || "auto",
+        region: System.get_env("PLAYER_UPDATES_S3_REGION") || default_region,
         access_key_id: System.get_env("PLAYER_UPDATES_ACCESS_KEY_ID"),
         secret_access_key: System.get_env("PLAYER_UPDATES_SECRET_ACCESS_KEY")
       ]

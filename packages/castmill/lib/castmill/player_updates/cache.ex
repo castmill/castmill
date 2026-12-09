@@ -6,10 +6,12 @@ defmodule Castmill.PlayerUpdates.Cache do
   Started only when an update host is configured.
   """
   use GenServer
+  require Logger
 
   @default_max_age :timer.minutes(1)
-  # Listing a small bucket takes well under a second.
-  @timeout :timer.seconds(30)
+  # Listing a small bucket takes well under a second. A slow listing goes on
+  # and is cached when done; callers that can't wait get no updates.
+  @timeout :timer.seconds(10)
 
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
@@ -18,7 +20,13 @@ defmodule Castmill.PlayerUpdates.Cache do
     if Castmill.PlayerUpdates.configured?(), do: [__MODULE__], else: []
   end
 
-  def index, do: GenServer.call(__MODULE__, :index, @timeout)
+  def index(timeout \\ @timeout) do
+    GenServer.call(__MODULE__, :index, timeout)
+  catch
+    :exit, reason ->
+      Logger.warning("Player updates are not available: #{inspect(reason)}")
+      %{}
+  end
 
   @impl true
   def init(opts) do

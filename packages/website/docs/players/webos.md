@@ -119,10 +119,10 @@ Players connected to a server without an update host, or to a custom server, can
 LG firmware is not built by Castmill. Download it from LG, unzip it, and upload the `.epk` to the update host as:
 
 ```text
-{update host}/webos/firmware/{model}/{firmware version}.epk
+{update host}/webos/firmware/{series}/{firmware version}.epk
 ```
 
-`model` is the display's model name, and the version uses the format of the display's firmware version, for example `webos/firmware/55XS2E-BH/03.30.85.epk`. Both are shown in the device's information in the dashboard. Names are case-sensitive, and each model needs its own files. The highest version is installed. The display needs at least 1 GB of free internal storage. After the download completes, the display installs the firmware and reboots. If anything fails, the command is reported as failed in the dashboard.
+LG firmware is per model series. `series` is the display's model name (**Hardware** in the device's information) without the screen size in front and the design suffix after the dash: a 43SM3C-BF and a 55SM3C-B both use `SM3C`. The version uses the format of the display's firmware version (**Environment version**), for example `webos/firmware/SM3C/04.74.90.epk`. The highest version is installed. The display needs at least 1 GB of free internal storage. After the download completes, the display installs the firmware and reboots. If anything fails, the command is reported as failed in the dashboard.
 
 ## Debugging
 

@@ -7,11 +7,14 @@ defmodule Castmill.PlayerUpdates do
 
       android/app/{version}/manifest.json     Android player (with its APK)
       webos/app/{version}/manifest.json       webOS player (with its .ipk)
-      webos/firmware/{model}/{version}.epk    webOS firmware, uploaded by hand
+      webos/firmware/{series}/{version}.epk   webOS firmware, uploaded by hand
 
   A player version counts once its `manifest.json` is there (the build
-  uploads it last). `{model}` and the firmware `{version}` are what the
-  display reports (`hardware` and `environmentVersion` in its device info).
+  uploads it last). LG firmware is per model series: `{series}` is the
+  display's model (`hardware` in its device info) without the leading size
+  and the design suffix after the dash (`43SM3C-BF` is `SM3C`, see
+  `firmware_series/1`). The firmware `{version}` is what the display reports
+  as `environmentVersion` (`04.74.90`).
   Pre-releases (`1.2.0-rc.1`) are never the newest version.
 
   Nothing updates by itself: the dashboard shows the newest versions and the
@@ -105,11 +108,11 @@ defmodule Castmill.PlayerUpdates do
           _ -> []
         end
 
-      ["webos", "firmware", model, file] when model != "" ->
+      ["webos", "firmware", series, file] when series != "" ->
         version = String.replace_suffix(file, ".epk", "")
 
         if version != file and release_version?(version),
-          do: [{{"webos-firmware", model}, version, key}],
+          do: [{{"webos-firmware", String.upcase(series)}, version, key}],
           else: []
 
       _ ->
@@ -158,7 +161,7 @@ defmodule Castmill.PlayerUpdates do
       firmware:
         status(
           firmware_kind(device),
-          info(device, "hardware"),
+          firmware_series(info(device, "hardware")),
           info(device, "environmentVersion"),
           index
         )
@@ -191,7 +194,7 @@ defmodule Castmill.PlayerUpdates do
   def target_for(%Device{} = device, "update_app"), do: target(app_kind(device), nil)
 
   def target_for(%Device{} = device, "update_firmware"),
-    do: target(firmware_kind(device), info(device, "hardware"))
+    do: target(firmware_kind(device), firmware_series(info(device, "hardware")))
 
   def target_for(_device, _command), do: nil
 
@@ -207,9 +210,29 @@ defmodule Castmill.PlayerUpdates do
   defp app_kind(device), do: Map.get(@app_kinds, info(device, "appType"))
 
   defp firmware_kind(device) do
-    if info(device, "appType") == "LG WebOS" and present?(info(device, "hardware")),
+    if info(device, "appType") == "LG WebOS" and firmware_series(info(device, "hardware")),
       do: "webos-firmware"
   end
+
+  @doc """
+  The LG model series of a display model, which its firmware is for: the
+  model without the leading screen size and the design suffix after the
+  dash, upper case. `43SM3C-BF` and `55SM3C-B` are both `SM3C`. Nil when
+  nothing is left.
+  """
+  def firmware_series(model) when is_binary(model) do
+    series =
+      model
+      |> String.split("-", parts: 2)
+      |> hd()
+      |> String.trim()
+      |> String.replace(~r/^\d+/, "")
+      |> String.upcase()
+
+    if Regex.match?(~r/^[A-Z0-9]+$/, series), do: series
+  end
+
+  def firmware_series(_model), do: nil
 
   defp info(%Device{info: info}, key) when is_map(info) do
     case Map.get(info, key) do

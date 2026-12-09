@@ -17,7 +17,7 @@ android/app/{version}/manifest.json         # uploaded last
 android/andromote/{version}/...             # not shown in the dashboard
 webos/app/{version}/castmill-player-{version}.ipk
 webos/app/{version}/manifest.json           # uploaded last
-webos/firmware/{model}/{firmware version}.epk
+webos/firmware/{series}/{firmware version}.epk
 ```
 
 - A player version counts once its `manifest.json` exists. Builds upload it
@@ -27,22 +27,29 @@ webos/firmware/{model}/{firmware version}.epk
   `sha256`). The webOS target is the first `.ipk` directly in the version
   folder.
 - Firmware is uploaded by hand: unzip LG's download and store the `.epk` as
-  `webos/firmware/{model}/{firmware version}.epk`. `{model}` is the display's
-  `hardware` in its device info (SCAP `modelName`, for example `55XS2E-BH`);
-  the version uses the format of its `environmentVersion` (SCAP
-  `firmwareVersion`, for example `03.30.85.epk`). Names are case-sensitive.
+  `webos/firmware/{series}/{firmware version}.epk`. LG firmware is per model
+  series: `{series}` is the display's `hardware` in its device info (SCAP
+  `modelName`) without the leading screen size and the design suffix after
+  the dash, so `43SM3C-BF` and `55SM3C-B` share `SM3C`
+  (`Castmill.PlayerUpdates.firmware_series/1`, not case-sensitive). The
+  version uses the format of its `environmentVersion` (SCAP
+  `firmwareVersion`), for example `webos/firmware/SM3C/04.74.90.epk`.
 - Versions are compared numerically per dot-separated part, padded with zeros
   (`03.30.85` equals `3.30.85`). Anything with a `-` (`1.2.0-rc.1`) is a
   pre-release and is never the newest version.
 - To withdraw a version, delete its folder (or `.epk`); the previous version
-  becomes the newest again. Android only installs a higher `versionCode`, so
-  roll Android back by releasing a new version.
+  becomes the newest again. webOS installs a lower app version, so **Update
+  App** then rolls a display back (the dashboard shows it as up to date, since
+  it only flags newer versions). Android only installs a higher
+  `versionCode`, so roll Android back by releasing a new version.
 
 ## Server
 
-`Castmill.PlayerUpdates` builds the index (`{kind, model} => %{version, url}`)
+`Castmill.PlayerUpdates` builds the index (`{kind, series} => %{version, url}`)
 from the bucket listing. `Castmill.PlayerUpdates.Cache` keeps it for a minute
-on web nodes. A failing listing logs a warning and counts as no updates.
+on web nodes. A failing listing, or one that takes longer than 10 seconds,
+logs a warning and counts as no updates (a slow listing is still cached when
+it completes).
 
 ```elixir
 config :castmill, Castmill.PlayerUpdates,
@@ -54,7 +61,8 @@ config :castmill, Castmill.PlayerUpdates,
 `config/runtime.exs` sets it from `PLAYER_UPDATES_URL` (https),
 `PLAYER_UPDATES_BUCKET`, `PLAYER_UPDATES_S3_ENDPOINT` (default AWS S3; for R2
 `https://<account id>.r2.cloudflarestorage.com`), `PLAYER_UPDATES_S3_REGION`
-(default `auto`), `PLAYER_UPDATES_ACCESS_KEY_ID` and
+(default `auto` for R2 endpoints, `us-east-1` otherwise),
+`PLAYER_UPDATES_ACCESS_KEY_ID` and
 `PLAYER_UPDATES_SECRET_ACCESS_KEY`. A read-only token is enough. Without
 `PLAYER_UPDATES_URL` and a bucket, no updates are known.
 
