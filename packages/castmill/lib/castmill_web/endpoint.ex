@@ -89,6 +89,20 @@ defmodule CastmillWeb.Endpoint do
     |> Plug.Conn.register_before_send(&Plug.Conn.put_resp_header(&1, "cache-control", "no-cache"))
   end
 
+  # The dashboard loads its addons from /assets/addons/<name>.js, names that
+  # never change either. Without this, browsers and CDNs keep an addon for
+  # hours after a deploy: the dashboard then shows old screens (a device page
+  # without a tab that was just released) next to new translations.
+  defp allow_device_service_worker_scope(
+         %Plug.Conn{method: "GET", request_path: "/assets/addons/" <> _} = conn,
+         _opts
+       ) do
+    Plug.Conn.register_before_send(
+      conn,
+      &Plug.Conn.put_resp_header(&1, "cache-control", "no-cache")
+    )
+  end
+
   defp allow_device_service_worker_scope(conn, _opts), do: conn
 
   defp serve_legacy_app_shell_file(conn, _opts) do

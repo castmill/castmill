@@ -85,4 +85,17 @@ defmodule CastmillWeb.EndpointTest do
     # A fixed name: caches must revalidate it so deploys reach players.
     assert get_resp_header(conn, "cache-control") == ["no-cache"]
   end
+
+  test "addon bundles are revalidated: a deploy reaches open dashboards", %{conn: conn} do
+    addon_path = Application.app_dir(:castmill, "priv/static/assets/addons/cache_test_addon.js")
+    File.mkdir_p!(Path.dirname(addon_path))
+    File.write!(addon_path, "export default function () {}")
+    on_exit(fn -> File.rm(addon_path) end)
+
+    conn = get(conn, "/assets/addons/cache_test_addon.js")
+
+    assert response(conn, 200)
+    assert get_resp_header(conn, "cache-control") == ["no-cache"]
+    assert get_resp_header(conn, "etag") != []
+  end
 end
