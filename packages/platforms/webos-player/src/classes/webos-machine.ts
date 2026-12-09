@@ -7,6 +7,11 @@ import {
   Orientation,
   OrientationResult,
   HardwareCapabilities,
+  DEFAULT_SERVERS,
+  getServerUpdateUrl,
+  requireUpdateTarget,
+  type DeviceServer,
+  type UpdateTarget,
 } from '@castmill/device';
 import { getWebosHardwareCapabilities } from '../shared/hardware-capabilities';
 import {
@@ -57,6 +62,23 @@ const toCpuSample = (cpus: SystemUsageInfo['cpus']): CpuSample | undefined => {
 };
 
 export class WebosMachine implements Machine {
+  /**
+   * @param servers The build's servers. The player only installs updates
+   * from the update host of the server it is connected to (see "Updates" in
+   * the README).
+   */
+  constructor(
+    private readonly servers: readonly DeviceServer[] = DEFAULT_SERVERS
+  ) {}
+
+  /** Checks `target` against the update host of the server the player uses. */
+  private async checkTarget(target?: UpdateTarget): Promise<UpdateTarget> {
+    return requireUpdateTarget(
+      target,
+      getServerUpdateUrl(await this.getSetting('BASE_URL'), this.servers)
+    );
+  }
+
   private lastCpuSample?: CpuSample;
 
   async setOrientation(orientation: Orientation): Promise<OrientationResult> {
@@ -245,11 +267,22 @@ export class WebosMachine implements Machine {
   }
 
   /**
-   * Updates the device's application from the update server already
-   * configured on the display (SCAP server settings, e.g. set through the
-   * display's installer menu or SuperSign). The player does not change it.
+   * Installs `target`, the newest webOS player package on the update host of
+   * the server the player uses (`{updateUrl}/webos/app/{version}/*.ipk`): the
+   * display's SCAP server settings are pointed at the package, as the old
+   * WebOS player did, and the display downloads and installs it.
    */
-  async update(): Promise<void> {
+  async update(target?: UpdateTarget): Promise<void> {
+    const { url: fqdnAddr } = await this.checkTarget(target);
+    await configuration.setServerProperty({
+      serverIp: '0.0.0.0',
+      serverPort: 0,
+      secureConnection: fqdnAddr.indexOf('https:') === 0,
+      appLaunchMode: 'local',
+      appType: 'ipk',
+      fqdnMode: true,
+      fqdnAddr,
+    });
     await storage.upgradeApplication({
       type: 'ipk',
       to: 'local',
@@ -261,10 +294,13 @@ export class WebosMachine implements Machine {
   }
 
   /**
-   * Updates the device's firmware.
+   * Installs `target`, the newest firmware for the display's model on the
+   * update host of the server the player uses
+   * (`{updateUrl}/webos/firmware/{modelName}/{firmwareVersion}.epk`, see
+   * "Firmware updates" in the README).
    */
-  async updateFirmware(): Promise<void> {
-    const url = await this.getFirmwareDownloadUrl();
+  async updateFirmware(target?: UpdateTarget): Promise<void> {
+    const { url } = await this.checkTarget(target);
 
     const { free } = await storage.getStorageInfo();
     if (!(free >= REQUIRED_FIRMWARE_FREE_KB)) {
@@ -298,23 +334,6 @@ export class WebosMachine implements Machine {
       }
       await sleep(FIRMWARE_STATUS_POLL_MS);
     }
-  }
-
-  /**
-   * Firmware images are hosted per exact model, using the same convention as
-   * the old WebOS wrapper:
-   * `https://update.castmill.io/webos/firmware/{manufacturer}-{modelName}.epk`,
-   * where both values come from SCAP `DeviceInfo.getPlatformInfo` (for example
-   * `LG-55XS2E-BH.epk`). The host is fixed and independent of the display's
-   * application update server. See "Firmware updates" in the README.
-   */
-  async getFirmwareDownloadUrl(): Promise<string> {
-    const { manufacturer, modelName } = await deviceInfo.getPlatformInfo();
-
-    // TODO: Model name is probably too specific, we should use the model family instead
-    // e.g. 'XS2E' instead of '55XS2E-BH'
-    const url = `https://update.castmill.io/webos/firmware/${manufacturer}-${modelName}.epk`;
-    return url;
   }
 
   async getTimers(): Promise<Timers> {

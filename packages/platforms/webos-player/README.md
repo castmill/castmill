@@ -145,32 +145,61 @@ versions in release packages when supporting both display generations.
 
 ### Castmill server URLs
 
-The player offers these servers in its menu under **Settings → Server**:
+Castmill has no built-in servers: each installation builds its players with
+its own. They are set when building `@castmill/device`, in the environment or
+`packages/device/.env.local`, then the player is rebuilt:
 
-| Name        | URL                    |
-| ----------- | ---------------------- |
-| Production  | `https://castmill.net` |
-| Development | `https://castmill.dev` |
-| Custom…     | Any address you type   |
-
-Production is used until another server is selected. **Custom…** opens a
-dialog for any other http(s) server, such as a self-hosted or local
-development server (for example `http://192.168.1.10:4000`). `https://` is
-added when no scheme is typed. The list and the dialog are shared by all
-players through `@castmill/device` (`DEFAULT_SERVERS`). Selecting a server
-saves it and reloads the player.
-
-To build with another default server, set `VITE_DEFAULT_BASE_URL` when
-building `@castmill/device`, then rebuild the player:
+| Variable                        | Meaning                                       |
+| ------------------------------- | --------------------------------------------- |
+| `VITE_PRODUCTION_BASE_URL`      | **Production** server in the menu             |
+| `VITE_PRODUCTION_DASHBOARD_URL` | Optional: its dashboard, for the QR code      |
+| `VITE_PRODUCTION_UPDATE_URL`    | Its update host (see [Updates](#update-host)) |
+| `VITE_DEV_BASE_URL`             | **Development** server in the menu            |
+| `VITE_DEV_DASHBOARD_URL`        | Optional: its dashboard                       |
+| `VITE_DEV_UPDATE_URL`           | Its update host                               |
+| `VITE_DEFAULT_BASE_URL`         | Server used until another one is selected     |
 
 ```dotenv
 # packages/device/.env.local
 VITE_DEFAULT_BASE_URL=http://192.168.1.10:4000
 ```
 
-If the address is Production or Development, that entry becomes the default.
-Any other address is added as a **Default** entry at the top of the list and
-is used until another server is selected.
+The player offers the configured servers in its menu under **Settings →
+Server**, plus **Custom…**, which opens a dialog for any other http(s) server
+(`https://` is added when no scheme is typed). Selecting a server saves it and
+reloads the player. When `VITE_DEFAULT_BASE_URL` is not a listed server, it is
+added as a **Default** entry at the top of the list. Without
+`VITE_DEFAULT_BASE_URL` the Development server, then the Production server, is
+the default; a build without any server offers **Local**
+(`http://localhost:4000`). The list and the dialog are shared by all players
+through `@castmill/device` (`DEFAULT_SERVERS`).
+
+Release builds (`yarn workspace @castmill/device build:release`, run by the
+player's release build) fail unless `VITE_PRODUCTION_BASE_URL` and its update
+URL (and those of `VITE_DEV_BASE_URL` when set) are https URLs and
+`VITE_DEFAULT_BASE_URL` is one of the servers, with the same host and port.
+The check reads them with the player's own code. Dashboard URLs, including
+`VITE_DASHBOARD_URL`, are optional (https when set): leave them out when a server has several dashboards, for
+example networks on their own domains, and the player shows only the pincode.
+
+#### Update host
+
+A player updates from the update host of the server it is connected to, so a
+player switched to Development also gets Development builds. Installations
+publish their builds there:
+
+| File                     | Path                                         |
+| ------------------------ | -------------------------------------------- |
+| Android player (release) | `/android/app/{version}/manifest.json` + APK |
+| Andromote (release)      | `/android/andromote/{version}/...`           |
+| webOS player (release)   | `/webos/app/{version}/manifest.json` + IPK   |
+| webOS firmware           | `/webos/firmware/{series}/{version}.epk`     |
+
+The Castmill server lists the update host and tells the dashboard, and the
+update commands, which version is the newest (see
+`agents/systems/PLAYER-UPDATES.md`). There are no `latest` files.
+
+Custom servers have no update host.
 
 This player's own build settings go in `.env.local`, created from the tracked
 template (files ending in `.local` are ignored by Git):
@@ -262,20 +291,24 @@ application data is cleared.
 
 ### Firmware updates
 
-The dashboard's firmware update command downloads an LG firmware image (EPK)
-from a fixed URL derived from the display's model, using the same convention as
-the old WebOS wrapper:
+The dashboard's **Update Firmware** command downloads the newest LG firmware
+image (EPK) for the display's model from the [update host](#update-host) of the
+server the player is connected to:
 
 ```text
-https://update.castmill.io/webos/firmware/{manufacturer}-{modelName}.epk
+{update host}/webos/firmware/{series}/{firmwareVersion}.epk
 ```
 
-`manufacturer` and `modelName` are the values reported by SCAP
-`DeviceInfo.getPlatformInfo`, unchanged. For example, an LG 55XS2E-BH requests
-`https://update.castmill.io/webos/firmware/LG-55XS2E-BH.epk`. To support a model,
-publish its EPK under exactly that name (case-sensitive). The URL is not
-configurable at build time and is independent of the display's application
-update server.
+LG firmware is per model series. `series` is the SCAP
+`DeviceInfo.getPlatformInfo` `modelName` (the device info `hardware`) without
+the leading screen size and the design suffix after the dash: `43SM3C-BF` and
+`55SM3C-B` are both `SM3C` (not case-sensitive). `firmwareVersion` is the
+format SCAP reports (the device info `environmentVersion`). For example,
+publish firmware 04.74.90 for SM3C displays as
+`webos/firmware/SM3C/04.74.90.epk`. The
+Castmill server picks the highest version and the dashboard shows when it is
+newer than the installed one. The update fails on a server without an update
+host.
 
 The update:
 
@@ -288,9 +321,7 @@ The update:
 4. calls `Storage.upgradeFirmware`. The display installs the image and
    reboots.
 
-Failures are returned to the dashboard as a failed command. Because images are
-published per exact model name, sizes such as 49XS2E and 55XS2E need separate
-files even when they share firmware.
+Failures are returned to the dashboard as a failed command.
 
 ### Playback debug overlay
 
@@ -361,19 +392,21 @@ older LG hardware before release.
 
 ### Application updates
 
-The dashboard's update command and the device menu's **Update App** ask SCAP
-to download an IPK from the update server already configured on the display,
-install it to local storage, and reboot. The player never changes that
-setting. Configure it on the display (installer menu, SuperSign, or
-`Configuration.setServerProperty`), for example with FQDN mode pointing to:
+The dashboard's **Update App** command and the device menu's **Update App**
+ask SCAP to download an IPK, install it to local storage, and reboot. The
+Castmill server picks the newest version on the [update host](#update-host) of
+the server the player is connected to (the dashboard shows when it is newer),
+and the player sets the display's update server (SCAP
+`Configuration.setServerProperty`, FQDN mode) to its URL:
 
 ```text
-https://update.castmill.io/webos/player.ipk
+{update host}/webos/app/{version}/castmill-player-{version}.ipk
 ```
 
-For development, point it at `node server.js` (see
-[Package an IPK](#package-an-ipk)); use a non-secure connection setting for
-plain HTTP.
+The update fails on a server without an update host.
+
+Release builds take the version from `package.json` and `public/appinfo.json`;
+set both to the release version before `yarn package:release`.
 
 ### Application metadata
 
@@ -482,8 +515,10 @@ Build and package the IPK that is deployed to displays with:
 yarn package:release
 ```
 
-This runs `yarn build:release` (`vite build --mode release`) and then
-`yarn package`. A release build:
+This runs `yarn build:release` (`@castmill/device`'s `build:release`, which
+needs the installation's servers, see
+[Castmill server URLs](#castmill-server-urls), then
+`vite build --mode release`) and then `yarn package`. A release build:
 
 - is minified with terser and emits only ES5 syntax, for Chrome 38;
 - leaves out the `development` export condition, so Solid's development runtime

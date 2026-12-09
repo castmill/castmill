@@ -65,32 +65,61 @@ cd packages/platforms/android-player
 
 ### Castmill server URLs
 
-The player offers these servers in its menu under **Settings → Server**:
+Castmill has no built-in servers: each installation builds its players with
+its own. They are set when building `@castmill/device`, in the environment or
+`packages/device/.env.local`, then the player is rebuilt:
 
-| Name        | URL                    |
-| ----------- | ---------------------- |
-| Production  | `https://castmill.net` |
-| Development | `https://castmill.dev` |
-| Custom…     | Any address you type   |
-
-Production is used until another server is selected. **Custom…** opens a
-dialog for any other http(s) server, such as a self-hosted or local
-development server (for example `http://192.168.1.10:4000`). `https://` is
-added when no scheme is typed. The list and the dialog are shared by all
-players through `@castmill/device` (`DEFAULT_SERVERS`). Selecting a server
-saves it and reloads the player.
-
-To build with another default server, set `VITE_DEFAULT_BASE_URL` when
-building `@castmill/device`, then rebuild the player:
+| Variable                        | Meaning                                       |
+| ------------------------------- | --------------------------------------------- |
+| `VITE_PRODUCTION_BASE_URL`      | **Production** server in the menu             |
+| `VITE_PRODUCTION_DASHBOARD_URL` | Optional: its dashboard, for the QR code      |
+| `VITE_PRODUCTION_UPDATE_URL`    | Its update host (see [Updates](#update-host)) |
+| `VITE_DEV_BASE_URL`             | **Development** server in the menu            |
+| `VITE_DEV_DASHBOARD_URL`        | Optional: its dashboard                       |
+| `VITE_DEV_UPDATE_URL`           | Its update host                               |
+| `VITE_DEFAULT_BASE_URL`         | Server used until another one is selected     |
 
 ```dotenv
 # packages/device/.env.local
 VITE_DEFAULT_BASE_URL=http://192.168.1.10:4000
 ```
 
-If the address is Production or Development, that entry becomes the default.
-Any other address is added as a **Default** entry at the top of the list and
-is used until another server is selected.
+The player offers the configured servers in its menu under **Settings →
+Server**, plus **Custom…**, which opens a dialog for any other http(s) server
+(`https://` is added when no scheme is typed). Selecting a server saves it and
+reloads the player. When `VITE_DEFAULT_BASE_URL` is not a listed server, it is
+added as a **Default** entry at the top of the list. Without
+`VITE_DEFAULT_BASE_URL` the Development server, then the Production server, is
+the default; a build without any server offers **Local**
+(`http://localhost:4000`). The list and the dialog are shared by all players
+through `@castmill/device` (`DEFAULT_SERVERS`).
+
+Release builds (`yarn workspace @castmill/device build:release`, run by the
+player's release build) fail unless `VITE_PRODUCTION_BASE_URL` and its update
+URL (and those of `VITE_DEV_BASE_URL` when set) are https URLs and
+`VITE_DEFAULT_BASE_URL` is one of the servers, with the same host and port.
+The check reads them with the player's own code. Dashboard URLs, including
+`VITE_DASHBOARD_URL`, are optional (https when set): leave them out when a server has several dashboards, for
+example networks on their own domains, and the player shows only the pincode.
+
+#### Update host
+
+A player updates from the update host of the server it is connected to, so a
+player switched to Development also gets Development builds. Installations
+publish their builds there:
+
+| File                     | Path                                         |
+| ------------------------ | -------------------------------------------- |
+| Android player (release) | `/android/app/{version}/manifest.json` + APK |
+| Andromote (release)      | `/android/andromote/{version}/...`           |
+| webOS player (release)   | `/webos/app/{version}/manifest.json` + IPK   |
+| webOS firmware           | `/webos/firmware/{series}/{version}.epk`     |
+
+The Castmill server lists the update host and tells the dashboard, and the
+update commands, which version is the newest (see
+`agents/systems/PLAYER-UPDATES.md`). There are no `latest` files.
+
+Custom servers have no update host.
 
 Other build settings are Vite environment variables, embedded in the web
 bundle at build time. Set them in the shell that runs Vite, or place them in
@@ -305,8 +334,12 @@ hardware.
 
 ### In-app updates
 
-Build with `VITE_ANDROID_UPDATE_URL` set to the URL of a JSON manifest to
-enable the dashboard's **Update** action on privileged devices:
+The dashboard's **Update App** action is offered on privileged devices when a
+configured server has an [update host](#update-host). The dashboard shows when
+a newer version is available, and the command carries the newest version's
+manifest URL (`{update host}/android/app/{version}/manifest.json`), chosen by
+the Castmill server. The player only installs manifests on the update host of
+the server it is connected to. A manifest looks like this:
 
 ```json
 {
@@ -332,6 +365,12 @@ packages (`adb install -r`, an MDM, or a store), as long as the APK has the
 same signature and a higher `versionCode`.
 
 ## Build a release
+
+Release builds need the installation's servers (see
+[Castmill server URLs](#castmill-server-urls)) and its version:
+`CM_ANDROID_VERSION_NAME=1.2.3` sets versionName 1.2.3 and versionCode 10203
+(override the code with `CM_ANDROID_VERSION_CODE`); without it the version in
+`package.json` is used.
 
 Create a release APK with:
 

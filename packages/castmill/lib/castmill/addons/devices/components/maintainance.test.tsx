@@ -24,6 +24,9 @@ vi.mock('@castmill/ui-common', async (importOriginal) => {
 vi.mock('../services/devices.service', () => ({
   DevicesService: {
     sendCommand: vi.fn().mockResolvedValue(undefined),
+    getPlayerUpdates: vi
+      .fn()
+      .mockResolvedValue({ configured: false, app: null, firmware: null }),
     updateDevice: vi.fn().mockResolvedValue(undefined),
     getAndromote: vi
       .fn()
@@ -31,7 +34,8 @@ vi.mock('../services/devices.service', () => ({
   },
 }));
 
-const t = (key: string) =>
+const t = (key: string, params?: Record<string, string>) =>
+  (params?.version ? `${key} ${params.version}` : undefined) ||
   (
     {
       'devices.maintenance.run': 'Run',
@@ -58,7 +62,8 @@ const t = (key: string) =>
       'devices.maintenance.updateFirmwareDescription':
         'Update firmware description',
     } as Record<string, string>
-  )[key] || key;
+  )[key] ||
+  key;
 
 const renderMaintenance = (
   capabilities?: {
@@ -218,6 +223,35 @@ describe('Maintainance', () => {
         'update_firmware'
       );
     });
+  });
+
+  it('shows whether newer app and firmware versions are available', async () => {
+    vi.mocked(DevicesService.getPlayerUpdates).mockResolvedValueOnce({
+      configured: true,
+      app: { current: '1.2.0', latest: '1.3.0', available: true },
+      firmware: { current: '03.30.85', latest: '03.30.85', available: false },
+    });
+    renderMaintenance({ update: true, updateFirmware: true });
+
+    const app = await screen.findByTestId(
+      'maintenance-device-1-update_app-update'
+    );
+    expect(app.textContent).toBe('devices.maintenance.updateAvailable 1.3.0');
+    expect(app.classList.contains('available')).toBe(true);
+    expect(
+      screen.getByTestId('maintenance-device-1-update_firmware-update')
+        .textContent
+    ).toBe('devices.maintenance.upToDate 03.30.85');
+    expect(DevicesService.getPlayerUpdates).toHaveBeenCalledWith(
+      '/api',
+      'device-1'
+    );
+  });
+
+  it('does not look for updates the player cannot install', () => {
+    renderMaintenance({ restart: true });
+
+    expect(DevicesService.getPlayerUpdates).not.toHaveBeenCalled();
   });
 
   it('keeps supported actions disabled while the device is offline', () => {

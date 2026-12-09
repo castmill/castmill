@@ -68,6 +68,24 @@ export interface OsRelease {
   artifacts: Record<string, { url: string; sha256: string; size: number }>;
 }
 
+/** An installed version and the newest one on the update host. */
+export interface PlayerUpdateStatus {
+  current: string | null;
+  latest: string | null;
+  /** The newest version is newer (or the installed one is unknown). */
+  available: boolean;
+}
+
+/**
+ * Android and webOS player updates (`GET /dashboard/devices/:id/updates`).
+ * `app` and `firmware` are null for what the device can't update this way.
+ */
+export interface PlayerUpdates {
+  configured: boolean;
+  app: PlayerUpdateStatus | null;
+  firmware: PlayerUpdateStatus | null;
+}
+
 /** A video wall of a Castmill OS PC: a grid of outputs that one device fills. */
 export interface DisplayWall {
   /** Columns x rows, e.g. "2x1". */

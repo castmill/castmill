@@ -39,6 +39,7 @@ import {
   DeviceTelemetryData,
   CacheUsage,
   OsUpdateTarget,
+  UpdateTarget,
   DisplaysLayout,
   WifiStatus,
   HardwareCapabilities,
@@ -244,6 +245,11 @@ export interface DeviceCommand {
     | 'update_firmware'
     | 'shutdown'
     | 'device_removed';
+  /**
+   * For `update_app` and `update_firmware`: the version to install, or none
+   * when the update host has none for the device (see `UpdateTarget`).
+   */
+  target?: UpdateTarget | null;
 }
 
 export interface ChannelUpdatedMessage {
@@ -1711,6 +1717,7 @@ export class Device extends EventEmitter {
   }
 
   private initListeners(channel: PhoenixChannel) {
+    this.deviceChannel = channel;
     this.initOrientationListener(channel);
     channel.on('command', async (payload: DeviceCommand) => {
       switch (payload.command) {
@@ -1727,10 +1734,10 @@ export class Device extends EventEmitter {
           void this.reboot();
           break;
         case 'update_app':
-          void this.update();
+          void this.update(payload.target ?? null);
           break;
         case 'update_firmware':
-          void this.updateFirmware();
+          void this.updateFirmware(payload.target ?? null);
           break;
         case 'shutdown':
           void this.shutdown();
@@ -2592,20 +2599,57 @@ export class Device extends EventEmitter {
       : Promise.resolve();
   }
 
-  update() {
+  /**
+   * Updates the app to `target`, the newest version on the update host (see
+   * `UpdateTarget`). Dashboard commands carry it (null: no update); without
+   * one, e.g. from the menu, the server is asked for it.
+   */
+  update(target?: UpdateTarget | null) {
     const update = this.integration.update?.bind(this.integration);
     return update
-      ? this.runMaintenanceAction('update', update)
+      ? this.runMaintenanceAction('update', async () =>
+          update(await this.resolveUpdateTarget('update_app', target))
+        )
       : Promise.resolve();
   }
 
-  updateFirmware() {
+  /** Updates the firmware to `target`; see `update`. */
+  updateFirmware(target?: UpdateTarget | null) {
     const updateFirmware = this.integration.updateFirmware?.bind(
       this.integration
     );
     return updateFirmware
-      ? this.runMaintenanceAction('updateFirmware', updateFirmware)
+      ? this.runMaintenanceAction('updateFirmware', async () =>
+          updateFirmware(
+            await this.resolveUpdateTarget('update_firmware', target)
+          )
+        )
       : Promise.resolve();
+  }
+
+  private deviceChannel?: PhoenixChannel;
+
+  /**
+   * The given target, or the server's for `command`. Undefined when there is
+   * none or the server can't be asked (e.g. offline); players that need a
+   * target then fail with "No update is available".
+   */
+  private async resolveUpdateTarget(
+    command: 'update_app' | 'update_firmware',
+    target: UpdateTarget | null | undefined
+  ): Promise<UpdateTarget | undefined> {
+    if (target !== undefined) return target ?? undefined;
+    const channel = this.deviceChannel;
+    if (!channel) return undefined;
+    return new Promise((resolve) => {
+      channel
+        .push('update:target', { command })
+        .receive('ok', (reply: { target?: UpdateTarget | null }) =>
+          resolve(reply?.target ?? undefined)
+        )
+        .receive('error', () => resolve(undefined))
+        .receive('timeout', () => resolve(undefined));
+    });
   }
 
   /**

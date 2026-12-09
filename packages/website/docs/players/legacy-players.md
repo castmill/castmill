@@ -20,7 +20,7 @@ The adapter detects the wrapper from the browser's user agent:
 | Electron | Electron wrapper | Restart app, reboot, app update | CSS | Yes, after one online start |
 | webOS | LG webOS Signage wrapper | Restart app, reboot, app update | Native, through the wrapper | No, needs a reachable server at every start |
 
-On every platform, **Refresh** and **Clear Cache** also work. For legacy Electron, **Check for updates** asks the wrapper to check its own release feed, download an available update, and quit to install it. The wrapper does not report whether an update was found.
+On every platform, **Refresh** and **Clear Cache** also work. For legacy Electron, **Update App** asks the wrapper to check its own release feed, download an available update, and quit to install it. The wrapper does not report whether an update was found.
 
 The adapter's on-screen text is in English only.
 

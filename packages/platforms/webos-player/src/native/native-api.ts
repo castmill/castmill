@@ -98,6 +98,9 @@ export const configuration = {
   getServerProperty: promisifyNoOpt(
     scapConfig.getServerProperty.bind(scapConfig)
   ),
+  setServerProperty: promisifyNoRet(
+    scapConfig.setServerProperty.bind(scapConfig)
+  ),
   getTimeZone: promisifyNoOpt(scapConfig.getTimeZone.bind(scapConfig)),
   clearCache: () =>
     scapRequest<void>('clear cache', (resolve, reject) =>

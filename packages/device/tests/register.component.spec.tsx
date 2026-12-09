@@ -91,7 +91,8 @@ describe('Device.getRegistrationDashboardUrl', () => {
 
   it('uses the configured dashboard for the default server', () => {
     vi.stubEnv('VITE_DASHBOARD_URL', 'https://app.example.com');
-    expect(create('https://castmill.net').getRegistrationDashboardUrl()).toBe(
+    // Tests build no servers: the default is the local one.
+    expect(create('http://localhost:4000').getRegistrationDashboardUrl()).toBe(
       'https://app.example.com'
     );
   });

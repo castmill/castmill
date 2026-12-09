@@ -24,7 +24,7 @@ Notes on the table:
 
 - **Offline cold start** means the player can be switched on without a network connection and still play the content it downloaded during an earlier online session. All players keep playing cached content when the network drops while they are running. See [Offline playback and caching](offline-and-caching.md).
 - **Native rotation** means the display hardware rotates the picture. Other players rotate the playback area with CSS. Both use the orientation saved in the dashboard.
-- On Android, **Check for updates** and shutdown are reported as available but do not do anything yet.
+- On Android, shutdown is reported as available but does not do anything yet. **Update App** only works on devices with root or adb access.
 - In the dashboard, a maintenance action the player does not support is marked **Not supported.** on the device's **Maintenance** tab. Quit and shut down are only available from the [on-screen menu](on-screen-menu-and-debugging.md).
 
 Before a maintenance action runs, the player shows a short message on the screen, for example **Rebooting** or **Clearing cache**. If the action fails, the player shows a failure message such as **Reboot failed** and reports the error to the device's **Events** tab.

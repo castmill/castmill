@@ -54,7 +54,7 @@ The build fails when the libraries are missing, because the player would otherwi
 
 ## Configure the server address
 
-Choose the server on the display in **Settings** > **Server** in the [on-screen menu](on-screen-menu-and-debugging.md): **Production** (`https://castmill.net`, the default), **Development** (`https://castmill.dev`), or **Custom…** to type any other address with the remote. The choices, and the optional build-time `VITE_DEFAULT_BASE_URL` default, are the same as for the [Android player](android.md#configure-the-server-address). The display saves its selected server in `file://internal/castmill-BASE_URL.txt`.
+Choose the server on the display in **Settings** > **Server** in the [on-screen menu](on-screen-menu-and-debugging.md): **Production**, **Development** (the servers the player was built with), or **Custom…** to type any other address with the remote. The choices, and the build-time variables that set them, are the same as for the [Android player](android.md#configure-the-server-address). The display saves its selected server in `file://internal/castmill-BASE_URL.txt`.
 
 Settings for this app go in `packages/platforms/webos-player/.env.local`. Create it from the template:
 
@@ -107,24 +107,22 @@ The player starts with the **Register Your Device** screen. Register it as descr
 
 ## Update the player
 
-For a fleet, install updates from an update server instead of the CLI:
+When the server the player is connected to has an update host, the device's **Maintenance** tab in the dashboard shows when a newer player or firmware is available:
 
-1. Increase `version` in both `public/appinfo.json` and `package.json`, then build and package a new IPK.
-2. Publish the IPK at a stable HTTPS URL that the displays trust, for example `https://updates.example.com/webos/player.ipk`. The URL must download the file without authentication or redirects to a login page.
-3. Configure that URL as the application update server on each display, using the display's installer menu, LG SuperSign, or SCAP.
-4. Run **Check for updates** on the device's **Maintenance** tab in the dashboard, or **Update App** from the [on-screen menu](on-screen-menu-and-debugging.md).
+- **Update App** installs the newest player published on the update host (`{update host}/webos/app/{version}/`). The display downloads the IPK, installs it, and reboots. **Update App** in the [on-screen menu](on-screen-menu-and-debugging.md) does the same.
+- **Update Firmware** installs the newest LG firmware for the display's model.
 
-The display downloads the IPK from its configured update server, installs it, and reboots. The player never changes the update server setting.
+Players connected to a server without an update host, or to a custom server, cannot be updated this way. Install a new IPK with the CLI instead.
 
 ## Update the firmware
 
-**Update Firmware** in the dashboard downloads the LG firmware image for the display's exact model from:
+LG firmware is not built by Castmill. Download it from LG, unzip it, and upload the `.epk` to the update host as:
 
 ```text
-https://update.castmill.io/webos/firmware/{manufacturer}-{modelName}.epk
+{update host}/webos/firmware/{series}/{firmware version}.epk
 ```
 
-`manufacturer` and `modelName` are the values the display reports, for example `LG-55XS2E-BH.epk`. The name is case-sensitive, and each model needs its own file. The display needs at least 1 GB of free internal storage. After the download completes, the display installs the firmware and reboots. If anything fails, the command is reported as failed in the dashboard.
+LG firmware is per model series. `series` is the display's model name (**Hardware** in the device's information) without the screen size in front and the design suffix after the dash: a 43SM3C-BF and a 55SM3C-B both use `SM3C`. The version uses the format of the display's firmware version (**Environment version**), for example `webos/firmware/SM3C/04.74.90.epk`. The highest version is installed. The display needs at least 1 GB of free internal storage. After the download completes, the display installs the firmware and reboots. If anything fails, the command is reported as failed in the dashboard.
 
 ## Debugging
 

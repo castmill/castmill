@@ -9,6 +9,11 @@ import {
   HardwareCapabilities,
   getBrowserLocation,
   pickHardwareInfo,
+  DEFAULT_SERVERS,
+  getServerUpdateUrl,
+  requireUpdateTarget,
+  type DeviceServer,
+  type UpdateTarget,
 } from '@castmill/device';
 import { Castmill } from '../../plugins/castmill';
 import { BUILD_COMMIT } from '../build-info';
@@ -19,8 +24,12 @@ export interface AndroidMachineOptions {
    * shutdown and updates are only offered then.
    */
   privileged?: boolean;
-  /** Update manifest URL; app updates are only offered when it is set. */
-  updateUrl?: string;
+  /**
+   * The build's servers (default `DEFAULT_SERVERS`). The player only installs
+   * updates from the update host of the server it is connected to; app
+   * updates are only offered when a server has one.
+   */
+  servers?: readonly DeviceServer[];
 }
 
 /** The GL renderer (GPU) name, when the WebView exposes it. */
@@ -49,7 +58,7 @@ export class AndroidMachine implements Machine {
    * The Device reports a capability for every method that is present.
    */
   static async create(
-    updateUrl: string | undefined = import.meta.env.VITE_ANDROID_UPDATE_URL
+    servers: readonly DeviceServer[] = DEFAULT_SERVERS
   ): Promise<AndroidMachine> {
     let privileged = false;
     let pending = false;
@@ -63,32 +72,36 @@ export class AndroidMachine implements Machine {
     } catch (error) {
       console.error(`Unable to check device privileges: ${error}`);
     }
-    const machine = new AndroidMachine({ privileged, updateUrl });
+    const machine = new AndroidMachine({ privileged, servers });
     if (pending) void machine.awaitPrivileges(retryAfterMs);
     return machine;
   }
 
   reboot?: () => Promise<void>;
   shutdown?: () => Promise<void>;
-  update?: () => Promise<void>;
+  update?: (target?: UpdateTarget) => Promise<void>;
 
-  private updateUrl?: string;
+  private servers: readonly DeviceServer[];
   private capabilityListeners: Array<() => void> = [];
 
   constructor(options: AndroidMachineOptions = {}) {
-    this.updateUrl = options.updateUrl;
+    this.servers = options.servers ?? DEFAULT_SERVERS;
     if (options.privileged) this.enablePrivilegedActions();
   }
 
   private enablePrivilegedActions() {
     this.reboot = () => Castmill.reboot();
     this.shutdown = () => Castmill.shutdown();
-    const manifestUrl = this.updateUrl;
-    if (manifestUrl) {
-      // Resolves without restarting when the app is up to date; after an
+    if (this.servers.some((server) => server.updateUrl)) {
+      // Installs the target's manifest.json (see AppUpdater). Resolves
+      // without restarting when the installed app is as new; after an
       // install Android kills the app and starts the new version.
-      this.update = async () => {
-        await Castmill.installUpdate({ manifestUrl });
+      this.update = async (target?: UpdateTarget) => {
+        const { url } = requireUpdateTarget(
+          target,
+          getServerUpdateUrl(await this.getSetting('BASE_URL'), this.servers)
+        );
+        await Castmill.installUpdate({ manifestUrl: url });
       };
     }
   }

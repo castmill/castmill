@@ -390,8 +390,8 @@ support an action on some devices must omit the method rather than stub it.
 The Capacitor Android player (`packages/platforms/android-player`) builds its
 `AndroidMachine` with the async `AndroidMachine.create()` factory: it asks the
 native plugin for root/adb privileges and only defines `reboot`, `shutdown`,
-and `update` (the latter also needs the build-time `VITE_ANDROID_UPDATE_URL`
-manifest) when privileged. `restart` is always present because the native side
+and `update` (the latter also needs an update host on a configured server)
+when privileged. `restart` is always present because the native side
 falls back to relaunching through a separate-process `RestartActivity`. Native
 code must not show its own toasts or delays. Android Java tests (Robolectric
 4.8) need JDK 17; see the package README.
@@ -421,17 +421,24 @@ through the platform. Texts are English only. Use margins rather than flexbox
 All players except the legacy adapter share **Settings → Server** in the
 device menu (`packages/device/src/components/menu.component.tsx`). The options
 come from `DEFAULT_SERVERS` in `packages/device/src/classes/servers.ts`
-(Production `https://castmill.net`, the default, and Development
-`https://castmill.dev`) plus **Custom…**, which opens `ServerDialog`
+plus **Custom…**, which opens `ServerDialog`
 (`server-dialog.component.tsx`). Its key handler stops propagation so remote
 keys never reach BaseMenu's window listeners. `normalizeServerUrl` validates
 typed addresses with regexes (no `URL`, for Chrome 38) and `Device.setBaseUrl`
 rejects invalid ones, saves `BASE_URL`, and reloads. A saved address that is not
 in the list is treated as the custom server. Players must not add their own
-server lists. A build-time default comes from `VITE_DEFAULT_BASE_URL` in the
-`@castmill/device` build (`withDefaultServer`; the older `VITE_DEV_BASE_URL`
-and `VITE_PRODUCTION_BASE_URL` are fallbacks): a listed address becomes the
-default, and any other address is prepended as a **Default** entry. The
+server lists. Castmill has no built-in servers: `serversFromEnv` builds
+Production and Development from the `@castmill/device` build's
+`VITE_PRODUCTION_*` and `VITE_DEV_*` variables (base, dashboard and update
+URLs), and falls back to **Local** (`http://localhost:4000`) when none is set.
+`build:release` (`scripts/check-release-env.js`) requires them. The default
+is `VITE_DEFAULT_BASE_URL` (`withDefaultServer`, falling back to the
+Development, then the Production server): a listed address becomes the
+default, and any other address is prepended as a **Default** entry. Players
+update from the update host of their server: the server picks the newest
+version and sends it as the command's `target`, and `requireUpdateTarget`
+rejects targets outside `getServerUpdateUrl` (see
+`agents/systems/PLAYER-UPDATES.md`). The
 server-hosted web player (`packages/castmill/assets/js/device.js`) adds its own
 origin the same way. Switching to another server clears the stored device
 credentials. The legacy

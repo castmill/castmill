@@ -41,6 +41,7 @@ vi.mock('../native', () => ({
   },
   configuration: {
     restartApplication: vi.fn(() => Promise.resolve()),
+    setServerProperty: vi.fn(() => Promise.resolve()),
     getTimeZone: vi.fn(),
     clearCache: vi.fn(() => Promise.resolve()),
   },
@@ -445,21 +446,91 @@ describe('WebosMachine', () => {
     });
   });
 
-  it('updates from the configured server without changing it', async () => {
-    const rebootSpy = vi.spyOn(machine, 'reboot');
-    await machine.update();
-    expect(storage.upgradeApplication).toHaveBeenCalledWith({
-      type: 'ipk',
-      to: 'local',
-      recovery: true,
+  const servers = [
+    {
+      name: 'Production',
+      url: 'https://castmill.example',
+      default: true,
+      updateUrl: 'https://update.castmill.example',
+    },
+    { name: 'Development', url: 'https://castmill.test' },
+  ];
+  const appTarget = {
+    version: '1.3.0',
+    url: 'https://update.castmill.example/webos/app/1.3.0/castmill-player-1.3.0.ipk',
+  };
+  const firmwareTarget = {
+    version: '03.30.85',
+    url: 'https://update.castmill.example/webos/firmware/55XS2E-BH/03.30.85.epk',
+  };
+
+  describe('with an update host', () => {
+    beforeEach(() => {
+      machine = new WebosMachine(servers);
+      vi.mocked(storage.readFile).mockRejectedValue(new Error('missing'));
     });
-    expect(rebootSpy).toHaveBeenCalledOnce();
+
+    it('installs the target package from the update host', async () => {
+      const rebootSpy = vi
+        .spyOn(machine, 'reboot')
+        .mockResolvedValue(undefined);
+      await machine.update(appTarget);
+      expect(configuration.setServerProperty).toHaveBeenCalledWith({
+        serverIp: '0.0.0.0',
+        serverPort: 0,
+        secureConnection: true,
+        appLaunchMode: 'local',
+        appType: 'ipk',
+        fqdnMode: true,
+        fqdnAddr: appTarget.url,
+      });
+      expect(storage.upgradeApplication).toHaveBeenCalledWith({
+        type: 'ipk',
+        to: 'local',
+        recovery: true,
+      });
+      expect(
+        vi.mocked(configuration.setServerProperty).mock.invocationCallOrder[0]
+      ).toBeLessThan(
+        vi.mocked(storage.upgradeApplication).mock.invocationCallOrder[0]
+      );
+      expect(rebootSpy).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      [undefined, /No update is available/],
+      [
+        { version: '1.3.0', url: 'https://evil.example/x.ipk' },
+        /not on the update server/,
+      ],
+    ])('refuses to update to %o', async (target, error) => {
+      await expect(machine.update(target)).rejects.toThrow(error);
+      await expect(machine.updateFirmware(target)).rejects.toThrow(error);
+      expect(configuration.setServerProperty).not.toHaveBeenCalled();
+      expect(storage.upgradeApplication).not.toHaveBeenCalled();
+      expect(storage.downloadFirmware).not.toHaveBeenCalled();
+    });
+
+    it('does not update from a server without an update host', async () => {
+      vi.mocked(storage.readFile).mockResolvedValue({
+        data: 'https://castmill.test',
+      } as never);
+      await expect(machine.update(appTarget)).rejects.toThrow(
+        /No update server/
+      );
+      await expect(machine.updateFirmware(firmwareTarget)).rejects.toThrow(
+        /No update server/
+      );
+      expect(storage.upgradeApplication).not.toHaveBeenCalled();
+      expect(storage.downloadFirmware).not.toHaveBeenCalled();
+    });
   });
 
   describe('firmware update', () => {
-    const url = 'https://update.castmill.io/webos/firmware/LG-55XS2E-BH.epk';
+    const url = firmwareTarget.url;
     beforeEach(() => {
-      vi.spyOn(machine, 'getFirmwareDownloadUrl').mockResolvedValue(url);
+      machine = new WebosMachine(servers);
+      vi.mocked(storage.readFile).mockRejectedValue(new Error('missing'));
       vi.mocked(storage.getStorageInfo).mockResolvedValue({
         total: 8 * 1024 * 1024,
         used: 0,
@@ -475,7 +546,7 @@ describe('WebosMachine', () => {
         .mockResolvedValueOnce({ status: 'downloading' } as never)
         .mockResolvedValueOnce({ status: 'ready' } as never);
 
-      const update = machine.updateFirmware();
+      const update = machine.updateFirmware(firmwareTarget);
       await vi.advanceTimersByTimeAsync(FIRMWARE_STATUS_POLL_MS);
       await update;
 
@@ -490,7 +561,7 @@ describe('WebosMachine', () => {
         used: 0,
         free: 1024 * 1024 - 1,
       });
-      await expect(machine.updateFirmware()).rejects.toThrow(
+      await expect(machine.updateFirmware(firmwareTarget)).rejects.toThrow(
         'Not enough free space'
       );
       expect(storage.downloadFirmware).not.toHaveBeenCalled();
@@ -503,7 +574,9 @@ describe('WebosMachine', () => {
       vi.mocked(storage.getFirmwareUpgradeStatus).mockResolvedValue({
         status,
       } as never);
-      await expect(machine.updateFirmware()).rejects.toThrow(message);
+      await expect(machine.updateFirmware(firmwareTarget)).rejects.toThrow(
+        message
+      );
       expect(storage.upgradeFirmware).not.toHaveBeenCalled();
     });
 
@@ -512,7 +585,7 @@ describe('WebosMachine', () => {
       vi.mocked(storage.getFirmwareUpgradeStatus).mockResolvedValue({
         status: 'downloading',
       } as never);
-      const update = machine.updateFirmware();
+      const update = machine.updateFirmware(firmwareTarget);
       const assertion = expect(update).rejects.toThrow('timed out');
       await vi.advanceTimersByTimeAsync(
         FIRMWARE_DOWNLOAD_TIMEOUT_MS + FIRMWARE_STATUS_POLL_MS
@@ -520,18 +593,6 @@ describe('WebosMachine', () => {
       await assertion;
       expect(storage.upgradeFirmware).not.toHaveBeenCalled();
     });
-  });
-
-  it('should get the firmware download URL', async () => {
-    vi.mocked(deviceInfo.getPlatformInfo).mockResolvedValueOnce({
-      manufacturer: 'LG',
-      modelName: '55XS2E-BH',
-      firmwareVersion: '4.2.1',
-    });
-    const url = await machine['getFirmwareDownloadUrl']();
-    expect(url).toBe(
-      'https://update.castmill.io/webos/firmware/LG-55XS2E-BH.epk'
-    );
   });
 
   it('should return undefined if geolocation fails', async () => {

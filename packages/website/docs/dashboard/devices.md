@@ -159,9 +159,9 @@ The **Automations** section lists the automations this device runs, whether **As
 | **Playback** | **Refresh** | Reloads the player. Use it when the device runs but behaves oddly. |
 | | **Clear Cache** | Clears the cache and downloads all content again. |
 | | **Restart App** | Restarts the player application. |
-| **System** | **Check for updates** | Checks for player updates and installs them, without restarting the device. |
+| **System** | **Update App** | Installs the newest version of the player app. The player restarts. On Android and webOS players, the tab shows when a newer version is available. |
 | | **Restart Device** | Turns the device fully off and on again. |
-| | **Update Firmware** | Updates the device firmware. |
+| | **Update Firmware** | Installs the newest firmware for the display's model (webOS). The tab shows when newer firmware is available. |
 
 The player shows a short message on the screen, such as "Rebooting", before it runs a command.
 

@@ -33,7 +33,7 @@ Register the Castmill player with your organization first. Andromote looks the d
 
 Andromote reads the player's credentials, so it usually enrolls itself without approval. When it cannot use them, the device shows **Waiting for approval** in the dashboard.
 
-Andromote takes the server address from the Android player app (`com.castmill.android.app`) and otherwise connects to `https://castmill.net`. The older Castmill player app does not share its server address. If you host your own server and use the older player, or want to use a different server, provision the address before you start Andromote:
+Andromote takes the server address from the Android player app (`com.castmill.android.app`) and otherwise connects to the server it was built with (`-PandromoteDefaultBaseUrl`, required for release builds). The older Castmill player app does not share its server address. If you host your own server and use the older player, or want to use a different server, provision the address before you start Andromote:
 
 ```bash
 echo '{"base_url": "https://your-server"}' > castmill-andromote.json

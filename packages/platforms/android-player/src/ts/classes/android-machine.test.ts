@@ -272,8 +272,22 @@ describe('AndroidMachine', () => {
     expect(Castmill.clearCache).toHaveBeenCalled();
   });
 
+  const servers = [
+    {
+      name: 'Production',
+      url: 'https://castmill.example',
+      default: true,
+      updateUrl: 'https://update.castmill.example',
+    },
+    { name: 'Development', url: 'https://dev.castmill.example' },
+  ];
+  const target = {
+    version: '1.3.0',
+    url: 'https://update.castmill.example/android/app/1.3.0/manifest.json',
+  };
+
   it('offers no privileged actions without privileges', () => {
-    const plain = new AndroidMachine({ updateUrl: 'https://u/m.json' });
+    const plain = new AndroidMachine({ servers });
 
     expect(plain.reboot).toBeUndefined();
     expect(plain.shutdown).toBeUndefined();
@@ -282,35 +296,68 @@ describe('AndroidMachine', () => {
   });
 
   it('reboots and shuts down when privileged', async () => {
-    const privileged = new AndroidMachine({ privileged: true });
+    const privileged = new AndroidMachine({ privileged: true, servers: [] });
 
     await privileged.reboot!();
     await privileged.shutdown!();
 
     expect(Castmill.reboot).toHaveBeenCalled();
     expect(Castmill.shutdown).toHaveBeenCalled();
-    // Updates need a manifest URL.
+    // Updates need a server with an update host.
     expect(privileged.update).toBeUndefined();
   });
 
-  it('installs updates from the manifest when privileged', async () => {
-    vi.mocked(Castmill.installUpdate).mockResolvedValue({ updated: false });
-    const privileged = new AndroidMachine({
-      privileged: true,
-      updateUrl: 'https://updates.example.com/android.json',
+  describe('updates from the server update host', () => {
+    it('installs the target manifest of the selected server', async () => {
+      vi.mocked(Castmill.installUpdate).mockResolvedValue({ updated: false });
+      vi.mocked(Preferences.get).mockResolvedValue({ value: null });
+      const privileged = new AndroidMachine({ privileged: true, servers });
+
+      await expect(privileged.update!(target)).resolves.toBeUndefined();
+
+      expect(Preferences.get).toHaveBeenCalledWith({ key: 'BASE_URL' });
+      expect(Castmill.installUpdate).toHaveBeenCalledWith({
+        manifestUrl: target.url,
+      });
     });
 
-    await expect(privileged.update!()).resolves.toBeUndefined();
-    expect(Castmill.installUpdate).toHaveBeenCalledWith({
-      manifestUrl: 'https://updates.example.com/android.json',
+    it('fails without a target', async () => {
+      vi.mocked(Preferences.get).mockResolvedValue({ value: null });
+      const privileged = new AndroidMachine({ privileged: true, servers });
+
+      await expect(privileged.update!()).rejects.toThrow(/No update is/);
+      expect(Castmill.installUpdate).not.toHaveBeenCalled();
     });
+
+    it('refuses a target on another host', async () => {
+      vi.mocked(Preferences.get).mockResolvedValue({ value: null });
+      const privileged = new AndroidMachine({ privileged: true, servers });
+
+      await expect(
+        privileged.update!({ ...target, url: 'https://evil.example/m.json' })
+      ).rejects.toThrow(/not on the update server/);
+      expect(Castmill.installUpdate).not.toHaveBeenCalled();
+    });
+
+    it.each(['https://dev.castmill.example', 'http://10.0.0.5:4000'])(
+      'fails for %s, a server without an update host',
+      async (value) => {
+        vi.mocked(Preferences.get).mockResolvedValue({ value });
+        const privileged = new AndroidMachine({ privileged: true, servers });
+
+        await expect(privileged.update!(target)).rejects.toThrow(
+          /No update server/
+        );
+        expect(Castmill.installUpdate).not.toHaveBeenCalled();
+      }
+    );
   });
 
   describe('create', () => {
     it('checks the privileges of the device', async () => {
       vi.mocked(Castmill.getPrivileges).mockResolvedValue({ privileged: true });
 
-      const created = await AndroidMachine.create('https://u/m.json');
+      const created = await AndroidMachine.create(servers);
 
       expect(created.reboot).toBeTypeOf('function');
       expect(created.update).toBeTypeOf('function');
@@ -330,7 +377,7 @@ describe('AndroidMachine', () => {
         .mockResolvedValueOnce({ privileged: false, pending: true })
         .mockResolvedValueOnce({ privileged: true, pending: false });
 
-      const created = await AndroidMachine.create('https://u/m.json');
+      const created = await AndroidMachine.create(servers);
       expect(created.reboot).toBeUndefined();
 
       const changed = await new Promise<void>((resolve) =>

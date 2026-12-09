@@ -5,6 +5,7 @@ import {
   DisplayWall,
   DisplaysView,
   OsUpdatePolicy,
+  PlayerUpdates,
 } from '../interfaces/device.interface';
 import {
   SortOptions,
@@ -570,6 +571,15 @@ export const DevicesService = {
         parse: true,
       }
     );
+  },
+
+  /** Android and webOS: the installed and newest app and firmware. */
+  async getPlayerUpdates(baseUrl: string, deviceId: string) {
+    const response = await authFetch(
+      `${baseUrl}/dashboard/devices/${deviceId}/updates`,
+      { method: 'GET', headers: { 'Content-Type': 'application/json' } }
+    );
+    return handleResponse<PlayerUpdates>(response, { parse: true });
   },
 
   /** Castmill OS: the organization's OS update policy and the releases. */

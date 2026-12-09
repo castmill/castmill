@@ -28,7 +28,7 @@ The player does not add itself to the system's startup items. Configure your ope
 
 ### Server address
 
-Choose the server on the device in **Settings** > **Server** in the [on-screen menu](on-screen-menu-and-debugging.md): **Production** (`https://castmill.net`, the default), **Development** (`https://castmill.dev`), or **Custom…** to type any other address. The choices, and the optional build-time `VITE_DEFAULT_BASE_URL` default, are the same as for the [Android player](android.md#configure-the-server-address).
+Choose the server on the device in **Settings** > **Server** in the [on-screen menu](on-screen-menu-and-debugging.md): **Production**, **Development** (the servers the player was built with), or **Custom…** to type any other address. The choices, and the build-time variables that set them, are the same as for the [Android player](android.md#configure-the-server-address).
 
 ### Application settings
 
@@ -90,7 +90,7 @@ Install the package as usual for your system: open the DMG on macOS, or install 
 
 ## Update the player
 
-Run **Check for updates** on the device's **Maintenance** tab in the dashboard, or **Update App** from the on-screen menu. The player checks its update feed, downloads a newer version if there is one, and then quits, installs it, and starts again. Playback stops while the update is installed.
+Run **Update App** on the device's **Maintenance** tab in the dashboard, or **Update App** from the on-screen menu. The player checks its update feed, downloads a newer version if there is one, and then quits, installs it, and starts again. Playback stops while the update is installed.
 
 The update feed is a static HTTPS location in the electron-updater generic format. For Linux, it must contain `latest-linux.yml` and the package that file references, typically an AppImage, plus an optional `.zsync` file for differential updates.
 
