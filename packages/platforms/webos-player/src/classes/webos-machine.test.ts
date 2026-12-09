@@ -443,27 +443,35 @@ describe('WebosMachine', () => {
     });
   });
 
-  describe('with an update host', () => {
-    const servers = [
-      {
-        name: 'Production',
-        url: 'https://castmill.example',
-        default: true,
-        updateUrl: 'https://update.castmill.example',
-      },
-      { name: 'Development', url: 'https://castmill.test' },
-    ];
+  const servers = [
+    {
+      name: 'Production',
+      url: 'https://castmill.example',
+      default: true,
+      updateUrl: 'https://update.castmill.example',
+    },
+    { name: 'Development', url: 'https://castmill.test' },
+  ];
+  const appTarget = {
+    version: '1.3.0',
+    url: 'https://update.castmill.example/webos/app/1.3.0/castmill-player-1.3.0.ipk',
+  };
+  const firmwareTarget = {
+    version: '03.30.85',
+    url: 'https://update.castmill.example/webos/firmware/55XS2E-BH/03.30.85.epk',
+  };
 
+  describe('with an update host', () => {
     beforeEach(() => {
       machine = new WebosMachine(servers);
       vi.mocked(storage.readFile).mockRejectedValue(new Error('missing'));
     });
 
-    it('updates from the update host of the server', async () => {
+    it('installs the target package from the update host', async () => {
       const rebootSpy = vi
         .spyOn(machine, 'reboot')
         .mockResolvedValue(undefined);
-      await machine.update();
+      await machine.update(appTarget);
       expect(configuration.setServerProperty).toHaveBeenCalledWith({
         serverIp: '0.0.0.0',
         serverPort: 0,
@@ -471,7 +479,7 @@ describe('WebosMachine', () => {
         appLaunchMode: 'local',
         appType: 'ipk',
         fqdnMode: true,
-        fqdnAddr: 'https://update.castmill.example/webos/app/latest.ipk',
+        fqdnAddr: appTarget.url,
       });
       expect(storage.upgradeApplication).toHaveBeenCalledWith({
         type: 'ipk',
@@ -486,43 +494,40 @@ describe('WebosMachine', () => {
       expect(rebootSpy).toHaveBeenCalledOnce();
     });
 
-    it('gets firmware from the update host', async () => {
-      vi.mocked(deviceInfo.getPlatformInfo).mockResolvedValue({
-        manufacturer: 'LG',
-        modelName: '55XS2E-BH',
-        firmwareVersion: '4.2.1',
-      } as never);
-      await expect(machine.getFirmwareDownloadUrl()).resolves.toBe(
-        'https://update.castmill.example/webos/firmware/LG-55XS2E-BH/latest.epk'
-      );
+    it.each([
+      [undefined, /No update is available/],
+      [
+        { version: '1.3.0', url: 'https://evil.example/x.ipk' },
+        /not on the update server/,
+      ],
+    ])('refuses to update to %o', async (target, error) => {
+      await expect(machine.update(target)).rejects.toThrow(error);
+      await expect(machine.updateFirmware(target)).rejects.toThrow(error);
+      expect(configuration.setServerProperty).not.toHaveBeenCalled();
+      expect(storage.upgradeApplication).not.toHaveBeenCalled();
+      expect(storage.downloadFirmware).not.toHaveBeenCalled();
     });
 
-    it('has no firmware for a server without an update host', async () => {
+    it('does not update from a server without an update host', async () => {
       vi.mocked(storage.readFile).mockResolvedValue({
         data: 'https://castmill.test',
       } as never);
-      await expect(machine.getFirmwareDownloadUrl()).rejects.toThrow(
+      await expect(machine.update(appTarget)).rejects.toThrow(
         /No update server/
       );
+      await expect(machine.updateFirmware(firmwareTarget)).rejects.toThrow(
+        /No update server/
+      );
+      expect(storage.upgradeApplication).not.toHaveBeenCalled();
+      expect(storage.downloadFirmware).not.toHaveBeenCalled();
     });
-  });
-
-  it('updates from the configured server without an update host', async () => {
-    const rebootSpy = vi.spyOn(machine, 'reboot');
-    await machine.update();
-    expect(configuration.setServerProperty).not.toHaveBeenCalled();
-    expect(storage.upgradeApplication).toHaveBeenCalledWith({
-      type: 'ipk',
-      to: 'local',
-      recovery: true,
-    });
-    expect(rebootSpy).toHaveBeenCalledOnce();
   });
 
   describe('firmware update', () => {
-    const url = 'https://update.example/webos/firmware/LG-55XS2E-BH/latest.epk';
+    const url = firmwareTarget.url;
     beforeEach(() => {
-      vi.spyOn(machine, 'getFirmwareDownloadUrl').mockResolvedValue(url);
+      machine = new WebosMachine(servers);
+      vi.mocked(storage.readFile).mockRejectedValue(new Error('missing'));
       vi.mocked(storage.getStorageInfo).mockResolvedValue({
         total: 8 * 1024 * 1024,
         used: 0,
@@ -538,7 +543,7 @@ describe('WebosMachine', () => {
         .mockResolvedValueOnce({ status: 'downloading' } as never)
         .mockResolvedValueOnce({ status: 'ready' } as never);
 
-      const update = machine.updateFirmware();
+      const update = machine.updateFirmware(firmwareTarget);
       await vi.advanceTimersByTimeAsync(FIRMWARE_STATUS_POLL_MS);
       await update;
 
@@ -553,7 +558,7 @@ describe('WebosMachine', () => {
         used: 0,
         free: 1024 * 1024 - 1,
       });
-      await expect(machine.updateFirmware()).rejects.toThrow(
+      await expect(machine.updateFirmware(firmwareTarget)).rejects.toThrow(
         'Not enough free space'
       );
       expect(storage.downloadFirmware).not.toHaveBeenCalled();
@@ -566,7 +571,9 @@ describe('WebosMachine', () => {
       vi.mocked(storage.getFirmwareUpgradeStatus).mockResolvedValue({
         status,
       } as never);
-      await expect(machine.updateFirmware()).rejects.toThrow(message);
+      await expect(machine.updateFirmware(firmwareTarget)).rejects.toThrow(
+        message
+      );
       expect(storage.upgradeFirmware).not.toHaveBeenCalled();
     });
 
@@ -575,7 +582,7 @@ describe('WebosMachine', () => {
       vi.mocked(storage.getFirmwareUpgradeStatus).mockResolvedValue({
         status: 'downloading',
       } as never);
-      const update = machine.updateFirmware();
+      const update = machine.updateFirmware(firmwareTarget);
       const assertion = expect(update).rejects.toThrow('timed out');
       await vi.advanceTimersByTimeAsync(
         FIRMWARE_DOWNLOAD_TIMEOUT_MS + FIRMWARE_STATUS_POLL_MS

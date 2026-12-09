@@ -1,3 +1,5 @@
+import type { UpdateTarget } from '../interfaces/machine';
+
 /** A Castmill server that the device can connect to. */
 export interface DeviceServer {
   name: string;
@@ -11,8 +13,8 @@ export interface DeviceServer {
    */
   dashboardUrl?: string;
   /**
-   * The update host of this server's players (see `updateFileUrl`). Players
-   * connected to the server update from it.
+   * The update host of this server's players. Players connected to the
+   * server only install updates from it (see `requireUpdateTarget`).
    */
   updateUrl?: string;
 }
@@ -147,37 +149,39 @@ export function getServerUpdateUrl(
   return servers.find((server) => server.url === url)?.updateUrl;
 }
 
-/** Files on an update host; installations upload their builds there. */
-export type UpdateFile =
-  | { type: 'android-app' }
-  | { type: 'andromote' }
-  | { type: 'webos-app' }
-  | { type: 'webos-firmware'; manufacturer: string; modelName: string };
+/**
+ * Checks a version to install (see `UpdateTarget`) before a player downloads
+ * it: it must be a file on the update host of the server the player is
+ * connected to, so a server can only install its installation's builds.
+ * Throws when there is no target, no update host, or the file is elsewhere.
+ */
+export function requireUpdateTarget(
+  target: UpdateTarget | null | undefined,
+  updateUrl: string | undefined
+): UpdateTarget {
+  if (!updateUrl) {
+    throw new Error('No update server is configured for this Castmill server');
+  }
+  if (!target) throw new Error('No update is available');
+  if (!isOnUpdateHost(target.url, updateUrl)) {
+    throw new Error(`The update is not on the update server: ${target.url}`);
+  }
+  return target;
+}
 
 /**
- * The URL of a file on an update host:
- *
- * | File | Path |
- * | --- | --- |
- * | Android player update manifest | `/android/app/latest.json` |
- * | Andromote update manifest | `/android/andromote/latest.json` |
- * | webOS player package | `/webos/app/latest.ipk` |
- * | webOS firmware | `/webos/firmware/{manufacturer}-{modelName}/latest.epk` |
+ * Whether `url` is a file under `updateUrl`: no query, fragment, backslash
+ * or dot segment (also percent-encoded) that could leave it.
  */
-export function updateFileUrl(updateUrl: string, file: UpdateFile): string {
-  const base = updateUrl.replace(/\/+$/, '');
-  switch (file.type) {
-    case 'android-app':
-      return `${base}/android/app/latest.json`;
-    case 'andromote':
-      return `${base}/android/andromote/latest.json`;
-    case 'webos-app':
-      return `${base}/webos/app/latest.ipk`;
-    case 'webos-firmware':
-      return `${base}/webos/firmware/${encodeURIComponent(
-        `${file.manufacturer}-${file.modelName}`
-      )}/latest.epk`;
-  }
+export function isOnUpdateHost(url: string, updateUrl: string): boolean {
+  const base = `${updateUrl.replace(/\/+$/, '')}/`;
+  if (typeof url !== 'string' || url.indexOf(base) !== 0) return false;
+  const path = url.slice(base.length);
+  return (
+    path !== '' &&
+    !/[?#\\]/.test(path) &&
+    path.split('/').every((segment) => !/^(\.|%2e){0,2}$/i.test(segment))
+  );
 }
 
 /**

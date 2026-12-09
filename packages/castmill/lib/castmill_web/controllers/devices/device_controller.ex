@@ -814,8 +814,18 @@ defmodule CastmillWeb.DeviceController do
 
   def send_command(conn, %{"device_id" => device_id, "command" => command})
       when command in @allowed_commands do
+    # Update commands install the newest version (see Castmill.PlayerUpdates).
+    message =
+      with true <- command in ["update_app", "update_firmware"],
+           %{} = device <- Devices.get_device(device_id),
+           %{} = target <- Castmill.PlayerUpdates.target_for(device, command) do
+        %{command: command, target: target}
+      else
+        _ -> %{command: command}
+      end
+
     # Broadcast to the Device channel. Currently we do not wait for a response.
-    Phoenix.PubSub.broadcast(Castmill.PubSub, "devices:#{device_id}", %{command: command})
+    Phoenix.PubSub.broadcast(Castmill.PubSub, "devices:#{device_id}", message)
 
     conn
     |> put_status(:ok)

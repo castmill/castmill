@@ -188,12 +188,16 @@ A player updates from the update host of the server it is connected to, so a
 player switched to Development also gets Development builds. Installations
 publish their builds there:
 
-| File                           | Path                                                    |
-| ------------------------------ | ------------------------------------------------------- |
-| Android player update manifest | `/android/app/latest.json`                              |
-| Andromote update manifest      | `/android/andromote/latest.json`                        |
-| webOS player package           | `/webos/app/latest.ipk`                                 |
-| webOS firmware                 | `/webos/firmware/{manufacturer}-{modelName}/latest.epk` |
+| File                     | Path                                         |
+| ------------------------ | -------------------------------------------- |
+| Android player (release) | `/android/app/{version}/manifest.json` + APK |
+| Andromote (release)      | `/android/andromote/{version}/...`           |
+| webOS player (release)   | `/webos/app/{version}/manifest.json` + IPK   |
+| webOS firmware           | `/webos/firmware/{model}/{version}.epk`      |
+
+The Castmill server lists the update host and tells the dashboard, and the
+update commands, which version is the newest (see
+`agents/systems/PLAYER-UPDATES.md`). There are no `latest` files.
 
 Custom servers have no update host.
 
@@ -287,19 +291,21 @@ application data is cleared.
 
 ### Firmware updates
 
-The dashboard's firmware update command downloads an LG firmware image (EPK)
-for the display's model from the [update host](#update-host) of the server the
-player is connected to:
+The dashboard's **Update Firmware** command downloads the newest LG firmware
+image (EPK) for the display's model from the [update host](#update-host) of the
+server the player is connected to:
 
 ```text
-{update host}/webos/firmware/{manufacturer}-{modelName}/latest.epk
+{update host}/webos/firmware/{modelName}/{firmwareVersion}.epk
 ```
 
-`manufacturer` and `modelName` are the values reported by SCAP
-`DeviceInfo.getPlatformInfo`, unchanged. For example, an LG 55XS2E-BH requests
-`{update host}/webos/firmware/LG-55XS2E-BH/latest.epk`. To support a model,
-publish its EPK under exactly that name (case-sensitive). The update fails on a
-server without an update host.
+`modelName` and `firmwareVersion` are the formats SCAP
+`DeviceInfo.getPlatformInfo` reports (the device info `hardware` and
+`environmentVersion`). For example, publish firmware 03.30.85 for an LG
+55XS2E-BH as `webos/firmware/55XS2E-BH/03.30.85.epk` (case-sensitive). The
+Castmill server picks the highest version and the dashboard shows when it is
+newer than the installed one. The update fails on a server without an update
+host.
 
 The update:
 
@@ -385,20 +391,18 @@ older LG hardware before release.
 
 ### Application updates
 
-The dashboard's update command and the device menu's **Update App** ask SCAP
-to download an IPK from the display's update server, install it to local
-storage, and reboot. When the server the player is connected to has an
-[update host](#update-host), the player first sets the display's update server
-(SCAP `Configuration.setServerProperty`, FQDN mode) to:
+The dashboard's **Update App** command and the device menu's **Update App**
+ask SCAP to download an IPK, install it to local storage, and reboot. The
+Castmill server picks the newest version on the [update host](#update-host) of
+the server the player is connected to (the dashboard shows when it is newer),
+and the player sets the display's update server (SCAP
+`Configuration.setServerProperty`, FQDN mode) to its URL:
 
 ```text
-{update host}/webos/app/latest.ipk
+{update host}/webos/app/{version}/castmill-player-{version}.ipk
 ```
 
-Otherwise the update server configured on the display is used unchanged
-(installer menu or SuperSign). For development, point it at `node server.js`
-(see [Package an IPK](#package-an-ipk)); use a non-secure connection setting
-for plain HTTP.
+The update fails on a server without an update host.
 
 Release builds take the version from `package.json` and `public/appinfo.json`;
 set both to the release version before `yarn package:release`.

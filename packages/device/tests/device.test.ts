@@ -973,6 +973,47 @@ describe('Device - Commands', () => {
 
   const toastText = () => document.getElementById(DEVICE_TOAST_ID)?.textContent;
 
+  it('installs the target of an update command', async () => {
+    device['maintenanceToastDelayMs'] = 0;
+    mockIntegration.update = vi.fn().mockResolvedValue(undefined);
+    const mockChannel = { on: vi.fn(), push: vi.fn(), join: vi.fn() };
+    device['initListeners'](mockChannel as any);
+    const commandHandler = mockChannel.on.mock.calls.find(
+      (call) => call[0] === 'command'
+    )?.[1];
+    const target = { version: '1.3.0', url: 'https://u.example/a.json' };
+
+    await commandHandler({ command: 'update_app', target });
+    await vi.waitFor(() =>
+      expect(mockIntegration.update).toHaveBeenCalledWith(target)
+    );
+    expect(mockChannel.push).not.toHaveBeenCalled();
+  });
+
+  it('asks the server what to install when updated from the menu', async () => {
+    device['maintenanceToastDelayMs'] = 0;
+    mockIntegration.updateFirmware = vi.fn().mockResolvedValue(undefined);
+    const push = createMockPush();
+    const mockChannel = {
+      on: vi.fn(),
+      push: vi.fn().mockReturnValue(push),
+      join: vi.fn(),
+    };
+    device['initListeners'](mockChannel as any);
+    const target = { version: '03.30.85', url: 'https://u.example/f.epk' };
+
+    const updating = device.updateFirmware();
+    await vi.waitFor(() =>
+      expect(mockChannel.push).toHaveBeenCalledWith('update:target', {
+        command: 'update_firmware',
+      })
+    );
+    push._trigger('ok', { target });
+    await updating;
+
+    expect(mockIntegration.updateFirmware).toHaveBeenCalledWith(target);
+  });
+
   it.each([
     ['restart_app', 'restart', 'Restarting app'],
     ['restart_device', 'reboot', 'Rebooting'],

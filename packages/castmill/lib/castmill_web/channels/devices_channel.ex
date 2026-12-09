@@ -240,6 +240,19 @@ defmodule CastmillWeb.DevicesChannel do
     end
   end
 
+  # The on-screen menu's Update App and Update Firmware: the version they
+  # install (see Castmill.PlayerUpdates); a null target when there is none.
+  def handle_in("update:target", %{"command" => command}, socket)
+      when command in ["update_app", "update_firmware"] do
+    target =
+      case Devices.get_device(socket.assigns.verified_device_id) do
+        nil -> nil
+        device -> Castmill.PlayerUpdates.target_for(device, command)
+      end
+
+    {:reply, {:ok, %{target: target}}, socket}
+  end
+
   def handle_in(event, payload, socket) do
     IO.puts("Unhandled event: #{inspect(event)}")
     IO.puts("Unhandled payload: #{inspect(payload)}")

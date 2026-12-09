@@ -107,24 +107,22 @@ The player starts with the **Register Your Device** screen. Register it as descr
 
 ## Update the player
 
-For a fleet, install updates from an update server instead of the CLI:
+When the server the player is connected to has an update host, the device's **Maintenance** tab in the dashboard shows when a newer player or firmware is available:
 
-1. Increase `version` in both `public/appinfo.json` and `package.json`, then build and package a new IPK.
-2. Publish the IPK at a stable HTTPS URL that the displays trust, for example `https://updates.example.com/webos/player.ipk`. The URL must download the file without authentication or redirects to a login page.
-3. Configure that URL as the application update server on each display, using the display's installer menu, LG SuperSign, or SCAP.
-4. Run **Check for updates** on the device's **Maintenance** tab in the dashboard, or **Update App** from the [on-screen menu](on-screen-menu-and-debugging.md).
+- **Update App** installs the newest player published on the update host (`{update host}/webos/app/{version}/`). The display downloads the IPK, installs it, and reboots. **Update App** in the [on-screen menu](on-screen-menu-and-debugging.md) does the same.
+- **Update Firmware** installs the newest LG firmware for the display's model.
 
-When the server the player is connected to has an update host, the player first points the display's update server at `{update host}/webos/app/latest.ipk`. Otherwise the display uses its configured update server. The display downloads the IPK, installs it, and reboots.
+Players connected to a server without an update host, or to a custom server, cannot be updated this way. Install a new IPK with the CLI instead.
 
 ## Update the firmware
 
-**Update Firmware** in the dashboard downloads the LG firmware image for the display's exact model from the update host of the server the player is connected to:
+LG firmware is not built by Castmill. Download it from LG, unzip it, and upload the `.epk` to the update host as:
 
 ```text
-{update host}/webos/firmware/{manufacturer}-{modelName}/latest.epk
+{update host}/webos/firmware/{model}/{firmware version}.epk
 ```
 
-`manufacturer` and `modelName` are the values the display reports, for example `LG-55XS2E-BH`. The name is case-sensitive, and each model needs its own file. The display needs at least 1 GB of free internal storage. After the download completes, the display installs the firmware and reboots. If anything fails, the command is reported as failed in the dashboard.
+`model` is the display's model name, and the version uses the format of the display's firmware version, for example `webos/firmware/55XS2E-BH/03.30.85.epk`. Both are shown in the device's information in the dashboard. Names are case-sensitive, and each model needs its own files. The highest version is installed. The display needs at least 1 GB of free internal storage. After the download completes, the display installs the firmware and reboots. If anything fails, the command is reported as failed in the dashboard.
 
 ## Debugging
 

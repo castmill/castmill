@@ -108,12 +108,16 @@ A player updates from the update host of the server it is connected to, so a
 player switched to Development also gets Development builds. Installations
 publish their builds there:
 
-| File                           | Path                                                    |
-| ------------------------------ | ------------------------------------------------------- |
-| Android player update manifest | `/android/app/latest.json`                              |
-| Andromote update manifest      | `/android/andromote/latest.json`                        |
-| webOS player package           | `/webos/app/latest.ipk`                                 |
-| webOS firmware                 | `/webos/firmware/{manufacturer}-{modelName}/latest.epk` |
+| File                     | Path                                         |
+| ------------------------ | -------------------------------------------- |
+| Android player (release) | `/android/app/{version}/manifest.json` + APK |
+| Andromote (release)      | `/android/andromote/{version}/...`           |
+| webOS player (release)   | `/webos/app/{version}/manifest.json` + IPK   |
+| webOS firmware           | `/webos/firmware/{model}/{version}.epk`      |
+
+The Castmill server lists the update host and tells the dashboard, and the
+update commands, which version is the newest (see
+`agents/systems/PLAYER-UPDATES.md`). There are no `latest` files.
 
 Custom servers have no update host.
 
@@ -330,11 +334,12 @@ hardware.
 
 ### In-app updates
 
-The dashboard's **Update** action is offered on privileged devices when a
-configured server has an [update host](#update-host). The player reads the
-manifest `{update host}/android/app/latest.json` of the server it is connected
-to; for a server without one it uses `VITE_ANDROID_UPDATE_URL`, a manifest URL
-set when building the player, and fails otherwise:
+The dashboard's **Update App** action is offered on privileged devices when a
+configured server has an [update host](#update-host). The dashboard shows when
+a newer version is available, and the command carries the newest version's
+manifest URL (`{update host}/android/app/{version}/manifest.json`), chosen by
+the Castmill server. The player only installs manifests on the update host of
+the server it is connected to. A manifest looks like this:
 
 ```json
 {

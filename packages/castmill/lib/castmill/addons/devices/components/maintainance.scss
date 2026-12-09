@@ -95,6 +95,20 @@
   }
 }
 
+.maintenance-update {
+  align-self: flex-start;
+  color: var(--cm-text-secondary);
+  font-size: 0.78em;
+  font-weight: 600;
+
+  &.available {
+    padding: 0.1em 0.6em;
+    border-radius: 999px;
+    background: rgba(var(--cm-primary-rgb), 0.12);
+    color: var(--cm-primary);
+  }
+}
+
 @media (max-width: 30em) {
   .maintenance-action > .device-text-button {
     min-width: 0;

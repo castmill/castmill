@@ -1,0 +1,174 @@
+defmodule Castmill.PlayerUpdatesTest do
+  use Castmill.DataCase, async: false
+
+  alias Castmill.Devices.Device
+  alias Castmill.PlayerUpdates
+
+  @url "https://update.example.com"
+
+  @keys [
+    "android/app/1.2.0/castmill-player-1.2.0.apk",
+    "android/app/1.2.0/manifest.json",
+    "android/app/1.10.0/castmill-player-1.10.0.apk",
+    "android/app/1.10.0/manifest.json",
+    # A pre-release, and a build that is still uploading (no manifest yet).
+    "android/app/2.0.0-rc.1/manifest.json",
+    "android/app/3.0.0/castmill-player-3.0.0.apk",
+    "android/andromote/9.0.0/manifest.json",
+    "webos/app/1.1.0/castmill-player-1.1.0.ipk",
+    "webos/app/1.1.0/manifest.json",
+    # No package.
+    "webos/app/1.2.0/manifest.json",
+    "webos/firmware/OLED55 X/03.30.85.epk",
+    "webos/firmware/OLED55 X/03.4.0.epk",
+    "webos/firmware/OLED55 X/notes.txt",
+    "webos/firmware/43UH5J-H/04.01.00.epk"
+  ]
+
+  setup do
+    previous = Application.get_env(:castmill, PlayerUpdates)
+    configure(@keys)
+
+    on_exit(fn ->
+      if previous,
+        do: Application.put_env(:castmill, PlayerUpdates, previous),
+        else: Application.delete_env(:castmill, PlayerUpdates)
+    end)
+  end
+
+  defp configure(keys) do
+    Application.put_env(:castmill, PlayerUpdates,
+      update_url: @url,
+      bucket: "updates",
+      list_keys: fn _config -> {:ok, keys} end
+    )
+  end
+
+  defp device(info), do: %Device{info: info}
+
+  test "the newest release of each kind, from the names alone" do
+    assert PlayerUpdates.build_index(@keys, @url <> "/") == %{
+             {"android-app", nil} => %{
+               version: "1.10.0",
+               url: "#{@url}/android/app/1.10.0/manifest.json"
+             },
+             {"webos-app", nil} => %{
+               version: "1.1.0",
+               url: "#{@url}/webos/app/1.1.0/castmill-player-1.1.0.ipk"
+             },
+             {"webos-firmware", "OLED55 X"} => %{
+               version: "03.30.85",
+               url: "#{@url}/webos/firmware/OLED55%20X/03.30.85.epk"
+             },
+             {"webos-firmware", "43UH5J-H"} => %{
+               version: "04.01.00",
+               url: "#{@url}/webos/firmware/43UH5J-H/04.01.00.epk"
+             }
+           }
+  end
+
+  test "versions compare as numbers, with pre-releases below their release" do
+    assert PlayerUpdates.compare_versions("1.10.0", "1.9.0") == :gt
+    assert PlayerUpdates.compare_versions("03.30.85", "3.30.85") == :eq
+    assert PlayerUpdates.compare_versions("1.2", "1.2.0") == :eq
+    assert PlayerUpdates.compare_versions("1.2.0-rc.1", "1.2.0") == :lt
+    assert PlayerUpdates.compare_versions("1.2.0", "1.2.0-rc.1") == :gt
+    refute PlayerUpdates.version?("1.2.0/../x")
+    refute PlayerUpdates.version?(nil)
+  end
+
+  test "an Android player behind the newest version" do
+    android = device(%{"appType" => "android", "appVersion" => "1.2.0"})
+
+    assert PlayerUpdates.updates_for(android) == %{
+             configured: true,
+             app: %{current: "1.2.0", latest: "1.10.0", available: true},
+             firmware: nil
+           }
+
+    assert PlayerUpdates.target_for(android, "update_app") == %{
+             version: "1.10.0",
+             url: "#{@url}/android/app/1.10.0/manifest.json"
+           }
+
+    assert PlayerUpdates.target_for(android, "update_firmware") == nil
+    assert PlayerUpdates.target_for(android, "reboot_device") == nil
+  end
+
+  test "a webOS display: app and firmware of its model" do
+    display =
+      device(%{
+        "appType" => "LG WebOS",
+        "appVersion" => "1.1.0",
+        "hardware" => "OLED55 X",
+        "environmentVersion" => "03.20.00"
+      })
+
+    assert %{
+             app: %{current: "1.1.0", latest: "1.1.0", available: false},
+             firmware: %{current: "03.20.00", latest: "03.30.85", available: true}
+           } = PlayerUpdates.updates_for(display)
+
+    assert %{version: "03.30.85"} = PlayerUpdates.target_for(display, "update_firmware")
+
+    other_model = device(%{"appType" => "LG WebOS", "hardware" => "65UH5F"})
+
+    assert %{firmware: %{latest: nil, available: false}, app: %{available: true}} =
+             PlayerUpdates.updates_for(other_model)
+
+    assert PlayerUpdates.target_for(other_model, "update_firmware") == nil
+  end
+
+  test "other players and an unconfigured host have no updates" do
+    assert %{app: nil, firmware: nil} =
+             PlayerUpdates.updates_for(device(%{"appType" => "Electron"}))
+
+    assert %{app: nil, firmware: nil} = PlayerUpdates.updates_for(device(nil))
+
+    Application.delete_env(:castmill, PlayerUpdates)
+    android = device(%{"appType" => "android", "appVersion" => "1.0.0"})
+
+    assert PlayerUpdates.updates_for(android) == %{
+             configured: false,
+             app: %{current: "1.0.0", latest: nil, available: false},
+             firmware: nil
+           }
+
+    assert PlayerUpdates.target_for(android, "update_app") == nil
+  end
+
+  test "a failed listing means no updates" do
+    Application.put_env(:castmill, PlayerUpdates,
+      update_url: @url,
+      bucket: "updates",
+      list_keys: fn _config -> {:error, :timeout} end
+    )
+
+    assert ExUnit.CaptureLog.capture_log(fn -> assert PlayerUpdates.index() == %{} end) =~
+             "Unable to list player updates"
+  end
+
+  test "the cache lists the bucket again after max_age" do
+    parent = self()
+
+    Application.put_env(:castmill, PlayerUpdates,
+      update_url: @url,
+      bucket: "updates",
+      list_keys: fn _config ->
+        send(parent, :listed)
+        {:ok, @keys}
+      end
+    )
+
+    start_supervised!({PlayerUpdates.Cache, max_age: 50})
+
+    assert %{{"android-app", nil} => %{version: "1.10.0"}} = PlayerUpdates.index()
+    assert %{} = PlayerUpdates.index()
+    assert_received :listed
+    refute_received :listed
+
+    Process.sleep(60)
+    PlayerUpdates.index()
+    assert_received :listed
+  end
+end

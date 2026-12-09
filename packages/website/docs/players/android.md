@@ -24,7 +24,7 @@ The Android player runs Castmill in an Android WebView packaged with Capacitor. 
 - Supports **Restart App**, **Quit App**, and **Reboot Device**. Restart and reboot use root commands and only work on rooted or managed signage hardware, not on standard consumer devices.
 - Rotates content with CSS when you set an orientation in the dashboard.
 
-Shutdown and application updates are not implemented yet. The dashboard's **Check for updates** action has no effect on Android; update the player by installing a new APK.
+Shutdown is not implemented yet. On devices with root or adb access, **Update App** on the device's **Maintenance** tab installs the newest player published on the update host; the tab shows when a newer version is available. On other devices, update the player by installing a new APK.
 
 The player tries to start a separate Castmill watchdog application that restarts the player if it stops. The watchdog is not part of this repository. Without it, the player runs normally but logs watchdog errors.
 
@@ -60,14 +60,14 @@ Castmill has no built-in servers. Set them when you build `@castmill/device`, th
 
 A build without any server offers **Local** (`http://localhost:4000`). Release builds (`yarn android:build:prod`) fail unless the production server, its update host and the default server are set to `https://` addresses (and dashboards, when set).
 
-A player downloads updates from the update host of the server it is connected to:
+A player downloads updates from the update host of the server it is connected to. Builds are published there in one folder per version, and the Castmill server finds the newest version by listing the update host:
 
 | File | Path on the update host |
 | --- | --- |
-| Android player update manifest | `/android/app/latest.json` |
-| Andromote update manifest | `/android/andromote/latest.json` |
-| webOS player package | `/webos/app/latest.ipk` |
-| webOS firmware | `/webos/firmware/{manufacturer}-{modelName}/latest.epk` |
+| Android player | `/android/app/{version}/manifest.json` and its APK |
+| Andromote | `/android/andromote/{version}/` |
+| webOS player | `/webos/app/{version}/manifest.json` and its IPK |
+| webOS firmware | `/webos/firmware/{model}/{firmware version}.epk` |
 
 The registration QR code opens the dashboard of the selected server. For a default server without its own dashboard URL, it opens `VITE_DASHBOARD_URL`. For other servers, the player shows only the pincode, which you enter in that server's dashboard:
 

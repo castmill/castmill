@@ -9,8 +9,9 @@ import {
   HardwareCapabilities,
   DEFAULT_SERVERS,
   getServerUpdateUrl,
-  updateFileUrl,
+  requireUpdateTarget,
   type DeviceServer,
+  type UpdateTarget,
 } from '@castmill/device';
 import { getWebosHardwareCapabilities } from '../shared/hardware-capabilities';
 import {
@@ -61,16 +62,20 @@ const toCpuSample = (cpus: SystemUsageInfo['cpus']): CpuSample | undefined => {
 
 export class WebosMachine implements Machine {
   /**
-   * @param servers The build's servers. The player updates from the update
-   * host of the server it is connected to (see "Updates" in the README).
+   * @param servers The build's servers. The player only installs updates
+   * from the update host of the server it is connected to (see "Updates" in
+   * the README).
    */
   constructor(
     private readonly servers: readonly DeviceServer[] = DEFAULT_SERVERS
   ) {}
 
-  /** The update host of the server the player uses, if it has one. */
-  private async getUpdateHost(): Promise<string | undefined> {
-    return getServerUpdateUrl(await this.getSetting('BASE_URL'), this.servers);
+  /** Checks `target` against the update host of the server the player uses. */
+  private async checkTarget(target?: UpdateTarget): Promise<UpdateTarget> {
+    return requireUpdateTarget(
+      target,
+      getServerUpdateUrl(await this.getSetting('BASE_URL'), this.servers)
+    );
   }
 
   private lastCpuSample?: CpuSample;
@@ -260,27 +265,22 @@ export class WebosMachine implements Machine {
   }
 
   /**
-   * Updates the device's application from the update host of the server the
-   * player uses: the display's SCAP server settings are pointed at
-   * `{updateUrl}/webos/app/latest.ipk` first, as the old WebOS player did.
-   * Without an update host (e.g. a custom server) the display's configured
-   * update server is used unchanged (set through the installer menu or
-   * SuperSign).
+   * Installs `target`, the newest webOS player package on the update host of
+   * the server the player uses (`{updateUrl}/webos/app/{version}/*.ipk`): the
+   * display's SCAP server settings are pointed at the package, as the old
+   * WebOS player did, and the display downloads and installs it.
    */
-  async update(): Promise<void> {
-    const updateUrl = await this.getUpdateHost();
-    if (updateUrl) {
-      const fqdnAddr = updateFileUrl(updateUrl, { type: 'webos-app' });
-      await configuration.setServerProperty({
-        serverIp: '0.0.0.0',
-        serverPort: 0,
-        secureConnection: fqdnAddr.startsWith('https:'),
-        appLaunchMode: 'local',
-        appType: 'ipk',
-        fqdnMode: true,
-        fqdnAddr,
-      });
-    }
+  async update(target?: UpdateTarget): Promise<void> {
+    const { url: fqdnAddr } = await this.checkTarget(target);
+    await configuration.setServerProperty({
+      serverIp: '0.0.0.0',
+      serverPort: 0,
+      secureConnection: fqdnAddr.indexOf('https:') === 0,
+      appLaunchMode: 'local',
+      appType: 'ipk',
+      fqdnMode: true,
+      fqdnAddr,
+    });
     await storage.upgradeApplication({
       type: 'ipk',
       to: 'local',
@@ -292,10 +292,13 @@ export class WebosMachine implements Machine {
   }
 
   /**
-   * Updates the device's firmware.
+   * Installs `target`, the newest firmware for the display's model on the
+   * update host of the server the player uses
+   * (`{updateUrl}/webos/firmware/{modelName}/{firmwareVersion}.epk`, see
+   * "Firmware updates" in the README).
    */
-  async updateFirmware(): Promise<void> {
-    const url = await this.getFirmwareDownloadUrl();
+  async updateFirmware(target?: UpdateTarget): Promise<void> {
+    const { url } = await this.checkTarget(target);
 
     const { free } = await storage.getStorageInfo();
     if (!(free >= REQUIRED_FIRMWARE_FREE_KB)) {
@@ -329,31 +332,6 @@ export class WebosMachine implements Machine {
       }
       await sleep(FIRMWARE_STATUS_POLL_MS);
     }
-  }
-
-  /**
-   * Firmware images are hosted per exact model on the update host of the
-   * server the player uses:
-   * `{updateUrl}/webos/firmware/{manufacturer}-{modelName}/latest.epk`, where
-   * both values come from SCAP `DeviceInfo.getPlatformInfo` (for example
-   * `LG-55XS2E-BH`). See "Firmware updates" in the README.
-   */
-  async getFirmwareDownloadUrl(): Promise<string> {
-    const updateUrl = await this.getUpdateHost();
-    if (!updateUrl) {
-      throw new Error(
-        'No update server is configured for this Castmill server'
-      );
-    }
-    const { manufacturer, modelName } = await deviceInfo.getPlatformInfo();
-
-    // TODO: Model name is probably too specific, we should use the model family instead
-    // e.g. 'XS2E' instead of '55XS2E-BH'
-    return updateFileUrl(updateUrl, {
-      type: 'webos-firmware',
-      manufacturer,
-      modelName,
-    });
   }
 
   async getTimers(): Promise<Timers> {

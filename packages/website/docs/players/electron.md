@@ -90,7 +90,7 @@ Install the package as usual for your system: open the DMG on macOS, or install 
 
 ## Update the player
 
-Run **Check for updates** on the device's **Maintenance** tab in the dashboard, or **Update App** from the on-screen menu. The player checks its update feed, downloads a newer version if there is one, and then quits, installs it, and starts again. Playback stops while the update is installed.
+Run **Update App** on the device's **Maintenance** tab in the dashboard, or **Update App** from the on-screen menu. The player checks its update feed, downloads a newer version if there is one, and then quits, installs it, and starts again. Playback stops while the update is installed.
 
 The update feed is a static HTTPS location in the electron-updater generic format. For Linux, it must contain `latest-linux.yml` and the package that file references, typically an AppImage, plus an optional `.zsync` file for differential updates.
 

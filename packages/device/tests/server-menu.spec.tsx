@@ -9,8 +9,8 @@ import {
   LOCAL_SERVER,
   getServerUpdateUrl,
   normalizeServerUrl,
+  requireUpdateTarget,
   serversFromEnv,
-  updateFileUrl,
   withDefaultServer,
 } from '../src/classes/servers';
 import { MenuComponent } from '../src/components/menu.component';
@@ -236,17 +236,41 @@ describe('serversFromEnv', () => {
   });
 });
 
-describe('updateFileUrl', () => {
+describe('requireUpdateTarget', () => {
+  const host = 'https://u.example/';
+
+  it('accepts files on the update host', () => {
+    const target = {
+      version: '1.2.0',
+      url: 'https://u.example/webos/firmware/OLED55%20X/03.30.85.epk',
+    };
+    expect(requireUpdateTarget(target, host)).toBe(target);
+  });
+
   it.each([
-    [{ type: 'android-app' }, 'https://u.example/android/app/latest.json'],
-    [{ type: 'andromote' }, 'https://u.example/android/andromote/latest.json'],
-    [{ type: 'webos-app' }, 'https://u.example/webos/app/latest.ipk'],
-    [
-      { type: 'webos-firmware', manufacturer: 'LG', modelName: '55UH5F' },
-      'https://u.example/webos/firmware/LG-55UH5F/latest.epk',
-    ],
-  ] as const)('locates %o', (file, url) => {
-    expect(updateFileUrl('https://u.example/', file)).toBe(url);
+    'https://u.example.evil.com/android/app/1.2.0/manifest.json',
+    'https://evil.example/android/app/1.2.0/manifest.json',
+    'http://u.example/android/app/1.2.0/manifest.json',
+    'https://u.example/android/../../x',
+    'https://u.example/android/%2E%2e/x',
+    'https://u.example/android//x',
+    'https://u.example/android/x?y',
+    'https://u.example/android/x#y',
+    'https://u.example/a\\b',
+    'https://u.example/',
+  ])('refuses %s', (url) => {
+    expect(() => requireUpdateTarget({ version: '1.0.0', url }, host)).toThrow(
+      'not on the update server'
+    );
+  });
+
+  it('needs a target and an update host', () => {
+    expect(() => requireUpdateTarget(null, host)).toThrow(
+      'No update is available'
+    );
+    expect(() =>
+      requireUpdateTarget({ version: '1.0.0', url: `${host}x` }, undefined)
+    ).toThrow('No update server is configured');
   });
 });
 

@@ -1,3 +1,14 @@
+/**
+ * A version to install, chosen by the server from the files on the update
+ * host of the server the player is connected to (`Castmill.PlayerUpdates`):
+ * the Android player's `manifest.json`, the webOS player's `.ipk` or the
+ * webOS firmware's `.epk`. Players check it with `requireUpdateTarget`.
+ */
+export interface UpdateTarget {
+  version: string;
+  url: string;
+}
+
 export interface DeviceInfo {
   appType: string; // Electron, Android, iOS, etc.
   appVersion: string; // 0.0.0-todo-hardcode
@@ -301,9 +312,11 @@ export interface Machine {
   shutdown?(): Promise<void>;
 
   /**
-   * Updates the device's application.
+   * Updates the device's application to `target`, the newest version on the
+   * update host as the server sees it (see `UpdateTarget`). Players that
+   * update some other way ignore it.
    */
-  update?(): Promise<void>;
+  update?(target?: UpdateTarget): Promise<void>;
 
   /**
    * Calls the listener when the optional maintenance methods change after
@@ -313,9 +326,10 @@ export interface Machine {
   onCapabilitiesChange?(listener: () => void): () => void;
 
   /**
-   * Updates the device's firmware.
+   * Updates the device's firmware to `target`, the newest firmware for the
+   * device's model on the update host (see `UpdateTarget`).
    */
-  updateFirmware?(): Promise<void>;
+  updateFirmware?(target?: UpdateTarget): Promise<void>;
 
   /**
    * Returns the current timers set on the device. The timers are used to turn the

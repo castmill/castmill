@@ -390,8 +390,8 @@ support an action on some devices must omit the method rather than stub it.
 The Capacitor Android player (`packages/platforms/android-player`) builds its
 `AndroidMachine` with the async `AndroidMachine.create()` factory: it asks the
 native plugin for root/adb privileges and only defines `reboot`, `shutdown`,
-and `update` (the latter also needs an update host on a configured server, or
-the build-time `VITE_ANDROID_UPDATE_URL` manifest) when privileged. `restart` is always present because the native side
+and `update` (the latter also needs an update host on a configured server)
+when privileged. `restart` is always present because the native side
 falls back to relaunching through a separate-process `RestartActivity`. Native
 code must not show its own toasts or delays. Android Java tests (Robolectric
 4.8) need JDK 17; see the package README.
@@ -435,8 +435,10 @@ URLs), and falls back to **Local** (`http://localhost:4000`) when none is set.
 is `VITE_DEFAULT_BASE_URL` (`withDefaultServer`, falling back to the
 Development, then the Production server): a listed address becomes the
 default, and any other address is prepended as a **Default** entry. Players
-update from the update host of their server (`getServerUpdateUrl`,
-`updateFileUrl`). The
+update from the update host of their server: the server picks the newest
+version and sends it as the command's `target`, and `requireUpdateTarget`
+rejects targets outside `getServerUpdateUrl` (see
+`agents/systems/PLAYER-UPDATES.md`). The
 server-hosted web player (`packages/castmill/assets/js/device.js`) adds its own
 origin the same way. Switching to another server clears the stored device
 credentials. The legacy
