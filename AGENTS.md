@@ -38,6 +38,7 @@ agents/
 | Andromote (Android remote control)   | `agents/systems/ANDROMOTE.md`           |
 | Andromote Android 4.4/5.1/11 support | `agents/packages/andromote/ANDROID-COMPATIBILITY.md` |
 | Post-quantum cryptography            | `agents/systems/POST-QUANTUM.md`        |
+| Multi-player video walls (proposal)  | `agents/systems/VIDEO-WALLS.md`         |
 
 ## 🏗️ Project Structure
 
