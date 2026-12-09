@@ -45,7 +45,9 @@ defmodule Castmill.Teams.TeamsUsers do
       on: t.id == tu.team_id,
       left_join: ou in Castmill.Organizations.OrganizationsUsers,
       on: ou.organization_id == t.organization_id and ou.user_id == tu.user_id,
-      where: is_nil(ou.user_id) or is_nil(ou.expires_at) or ou.expires_at > fragment("statement_timestamp()")
+      where:
+        is_nil(ou.user_id) or is_nil(ou.expires_at) or
+          ou.expires_at > fragment("statement_timestamp()")
     )
   end
 

@@ -401,7 +401,9 @@ defmodule Castmill.AndromoteTest do
       params = %{params: %{"token" => token}, connect_info: %{}}
       assert {:ok, state} = CastmillWeb.AndromoteRelaySocket.connect(params)
       assert state.membership_expires_at == expires_at
-      assert {:stop, :normal, _} = CastmillWeb.AndromoteRelaySocket.handle_info(:membership_expired, state)
+
+      assert {:stop, :normal, _} =
+               CastmillWeb.AndromoteRelaySocket.handle_info(:membership_expired, state)
 
       session = session |> Ecto.Changeset.change(device_id: nil) |> Repo.update!()
       assert {:ok, _} = CastmillWeb.AndromoteRelaySocket.connect(params)
@@ -410,10 +412,18 @@ defmodule Castmill.AndromoteTest do
       expired = DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second)
       membership |> Ecto.Changeset.change(expires_at: expired) |> Repo.update!()
       assert :error = CastmillWeb.AndromoteRelaySocket.connect(params)
+
       assert {:stop, :normal, _} =
-               CastmillWeb.AndromoteRelaySocket.handle_in({<<1>>, [opcode: :binary]}, %{state | membership_expires_at: expired})
+               CastmillWeb.AndromoteRelaySocket.handle_in({<<1>>, [opcode: :binary]}, %{
+                 state
+                 | membership_expires_at: expired
+               })
+
       assert {:stop, :normal, _} =
-               CastmillWeb.AndromoteRelaySocket.handle_info({:andromote_relay, :frame, <<1>>}, %{state | membership_expires_at: expired})
+               CastmillWeb.AndromoteRelaySocket.handle_info({:andromote_relay, :frame, <<1>>}, %{
+                 state
+                 | membership_expires_at: expired
+               })
 
       {:ok, invitation} =
         Castmill.Organizations.create_organizations_invitation(%{
@@ -423,16 +433,22 @@ defmodule Castmill.AndromoteTest do
         })
 
       assert {:ok, _} = Castmill.Organizations.accept_invitation(invitation.token, user.id)
+
       assert %{role: :guest, expires_at: nil} =
                Castmill.Organizations.get_organizations_user(org.id, user.id)
+
       assert :error = CastmillWeb.AndromoteRelaySocket.connect(params)
 
       session |> Ecto.Changeset.change(device_id: nil) |> Repo.update!()
       assert :error = CastmillWeb.AndromoteRelaySocket.connect(params)
 
       device_token = Andromote.sign_relay_token(session.id, "device")
+
       assert {:ok, %{role: "device"}} =
-               CastmillWeb.AndromoteRelaySocket.connect(%{params: %{"token" => device_token}, connect_info: %{}})
+               CastmillWeb.AndromoteRelaySocket.connect(%{
+                 params: %{"token" => device_token},
+                 connect_info: %{}
+               })
     end
   end
 

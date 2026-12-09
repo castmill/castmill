@@ -25,9 +25,17 @@ defmodule Castmill.Organizations.OrganizationsInvitation do
   @doc false
   def changeset(invitation, attrs) do
     invitation
-    |> cast(attrs, [:email, :role, :organization_id, :token, :status, :expires_at, :membership_duration_seconds])
+    |> cast(attrs, [
+      :email,
+      :role,
+      :organization_id,
+      :token,
+      :status,
+      :expires_at,
+      :membership_duration_seconds
+    ])
     |> validate_required([:email, :organization_id, :token])
-    |> validate_inclusion(:membership_duration_seconds, [3600, 10800, 86400, 604800])
+    |> validate_inclusion(:membership_duration_seconds, [3600, 10800, 86400, 604_800])
     |> check_constraint(:membership_duration_seconds, name: :membership_duration_seconds_allowed)
     |> validate_not_expired()
     |> unique_constraint(:token)

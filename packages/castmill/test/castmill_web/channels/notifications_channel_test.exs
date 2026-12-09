@@ -174,7 +174,13 @@ defmodule CastmillWeb.NotificationsChannelTest do
         |> subscribe_and_join(CastmillWeb.NotificationsChannel, "notifications:#{user.id}")
 
       topic = "organization:#{org.id}"
-      Phoenix.PubSub.broadcast(Castmill.PubSub, topic, {:widget_config_data_update, %{widget_id: 1}})
+
+      Phoenix.PubSub.broadcast(
+        Castmill.PubSub,
+        topic,
+        {:widget_config_data_update, %{widget_id: 1}}
+      )
+
       refute_push "widget_config_data_update", _, 100
 
       Phoenix.PubSub.broadcast(
@@ -186,8 +192,11 @@ defmodule CastmillWeb.NotificationsChannelTest do
       assert_push "widget_config_data_update", %{widget_id: 2}
 
       membership = Castmill.Organizations.get_organizations_user(org.id, user.id)
+
       membership
-      |> Ecto.Changeset.change(expires_at: DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second))
+      |> Ecto.Changeset.change(
+        expires_at: DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second)
+      )
       |> Repo.update!()
 
       Phoenix.PubSub.broadcast(

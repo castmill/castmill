@@ -71,9 +71,14 @@ defmodule CastmillWeb.AndromoteRelaySocket do
   def handle_in({frame, opts}, %{handle: nil, early: early} = state)
       when length(early) < 32 do
     cond do
-      expired?(state) -> {:stop, :normal, state}
-      opts[:opcode] == :binary and byte_size(frame) > 0 -> {:ok, %{state | early: [frame | early]}}
-      true -> {:ok, state}
+      expired?(state) ->
+        {:stop, :normal, state}
+
+      opts[:opcode] == :binary and byte_size(frame) > 0 ->
+        {:ok, %{state | early: [frame | early]}}
+
+      true ->
+        {:ok, state}
     end
   end
 
@@ -141,7 +146,12 @@ defmodule CastmillWeb.AndromoteRelaySocket do
        when not is_nil(user_id),
        do: {:ok, nil}
 
-  defp authorized_deadline(%{user_id: user_id, organization_id: org_id} = session, "viewer", user_id, _is_root)
+  defp authorized_deadline(
+         %{user_id: user_id, organization_id: org_id} = session,
+         "viewer",
+         user_id,
+         _is_root
+       )
        when not is_nil(user_id) and not is_nil(org_id) do
     authorized =
       case session.device_id do
@@ -200,6 +210,7 @@ defmodule CastmillWeb.AndromoteRelaySocket do
   end
 
   defp expired?(%{membership_expires_at: nil}), do: false
+
   defp expired?(%{membership_expires_at: expires_at}),
     do: DateTime.compare(expires_at, DateTime.utc_now()) != :gt
 

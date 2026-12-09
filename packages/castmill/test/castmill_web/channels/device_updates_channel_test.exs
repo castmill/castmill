@@ -144,12 +144,16 @@ defmodule CastmillWeb.DeviceUpdatesChannelTest do
       organization: org
     } do
       membership = Organizations.get_organizations_user(org.id, user.id)
+
       membership
-      |> Ecto.Changeset.change(expires_at: DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second))
+      |> Ecto.Changeset.change(
+        expires_at: DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second)
+      )
       |> Castmill.Repo.update!()
 
       assert {:stop, :normal, _} =
                DeviceUpdatesChannel.handle_info(%{orientation: 90}, socket)
+
       refute_push "device:status", %{orientation: 90}
     end
 

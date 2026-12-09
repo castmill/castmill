@@ -826,7 +826,10 @@ defmodule Castmill.Organizations do
   def get_organizations_user(organization_id, user_id) do
     OrganizationsUsers.base_query()
     |> OrganizationsUsers.active()
-    |> where([organizations_users: ou], ou.organization_id == ^organization_id and ou.user_id == ^user_id)
+    |> where(
+      [organizations_users: ou],
+      ou.organization_id == ^organization_id and ou.user_id == ^user_id
+    )
     |> Repo.one()
   end
 
@@ -837,6 +840,7 @@ defmodule Castmill.Organizations do
     expires_at = Map.get(attrs, :expires_at) || Map.get(attrs, "expires_at")
     status = Map.get(attrs, :status) || Map.get(attrs, "status")
     token = Map.get(attrs, :token) || Map.get(attrs, "token")
+
     membership_duration_seconds =
       Map.get(attrs, :membership_duration_seconds, Map.get(attrs, "membership_duration_seconds"))
 
@@ -884,7 +888,8 @@ defmodule Castmill.Organizations do
   # `{:error, :busy}` while another invite or resend to the email is delivered.
   def invite_user(organization_id, email, role, membership_duration_seconds \\ nil)
 
-  def invite_user(organization_id, email, role, membership_duration_seconds) when is_binary(email) do
+  def invite_user(organization_id, email, role, membership_duration_seconds)
+      when is_binary(email) do
     with_invitation_lock(organization_id, email, fn ->
       do_invite_user(organization_id, email, role, membership_duration_seconds)
     end)
@@ -1764,7 +1769,9 @@ defmodule Castmill.Organizations do
   def update_role(organization_id, user_id, role) when is_atom(role) do
     Repo.transaction(fn ->
       lock_members(organization_id)
-      existing = Repo.get_by(OrganizationsUsers, organization_id: organization_id, user_id: user_id)
+
+      existing =
+        Repo.get_by(OrganizationsUsers, organization_id: organization_id, user_id: user_id)
 
       if existing && role != :admin do
         case ensure_additional_org_admins(organization_id, existing) do
@@ -1818,7 +1825,12 @@ defmodule Castmill.Organizations do
       end
 
     %OrganizationsUsers{}
-    |> OrganizationsUsers.changeset(%{organization_id: organization_id, user_id: user_id, role: invitation.role, expires_at: expires_at})
+    |> OrganizationsUsers.changeset(%{
+      organization_id: organization_id,
+      user_id: user_id,
+      role: invitation.role,
+      expires_at: expires_at
+    })
     |> Repo.insert()
   end
 
@@ -1860,7 +1872,13 @@ defmodule Castmill.Organizations do
       if get_user_role(organization.id, user.id), do: Repo.rollback(:already_member)
 
       {:ok, _} = Castmill.Networks.ensure_member(organization.network_id, user.id)
-      {:ok, _} = accept_membership(%{organization_id: organization.id, role: role, membership_duration_seconds: nil}, user.id)
+
+      {:ok, _} =
+        accept_membership(
+          %{organization_id: organization.id, role: role, membership_duration_seconds: nil},
+          user.id
+        )
+
       user
     end)
   end
@@ -1885,6 +1903,7 @@ defmodule Castmill.Organizations do
   def remove_user(organization_id, user_id, opts \\ []) do
     Repo.transaction(fn ->
       lock_members(organization_id)
+
       case do_remove_user(organization_id, user_id, opts) do
         {:ok, result} -> result
         {:error, reason} -> Repo.rollback(reason)
@@ -2194,7 +2213,10 @@ defmodule Castmill.Organizations do
        when role != :admin,
        do: :ok
 
-  defp ensure_additional_org_admins(organization_id, %OrganizationsUsers{role: :admin} = membership) do
+  defp ensure_additional_org_admins(
+         organization_id,
+         %OrganizationsUsers{role: :admin} = membership
+       ) do
     count =
       if is_nil(membership.expires_at) do
         count_org_admins(organization_id, true)
@@ -2202,7 +2224,9 @@ defmodule Castmill.Organizations do
         count_org_admins(organization_id, false)
       end
 
-    active? = is_nil(membership.expires_at) or DateTime.compare(membership.expires_at, DateTime.utc_now()) == :gt
+    active? =
+      is_nil(membership.expires_at) or
+        DateTime.compare(membership.expires_at, DateTime.utc_now()) == :gt
 
     if active? and count <= 1 do
       {:error, :last_admin}
@@ -2236,7 +2260,11 @@ defmodule Castmill.Organizations do
       |> join(:inner, [ou], u in assoc(ou, :user), as: :user)
       |> exclude_agent_users()
 
-    query = if permanent_only?, do: where(query, [organizations_users: ou], is_nil(ou.expires_at)), else: query
+    query =
+      if permanent_only?,
+        do: where(query, [organizations_users: ou], is_nil(ou.expires_at)),
+        else: query
+
     Repo.aggregate(query, :count, :user_id)
   end
 end

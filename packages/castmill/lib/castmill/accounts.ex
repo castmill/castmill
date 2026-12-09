@@ -320,11 +320,16 @@ defmodule Castmill.Accounts do
                   where:
                     ou.organization_id == ^org_id and ou.role == :admin and
                       u.is_agent == false,
-                  where: is_nil(ou.expires_at) or ou.expires_at > fragment("statement_timestamp()"),
+                  where:
+                    is_nil(ou.expires_at) or ou.expires_at > fragment("statement_timestamp()"),
                   select: count(ou.user_id)
                 )
 
-              admins = if is_nil(expires_at), do: where(admins, [ou], is_nil(ou.expires_at)), else: admins
+              admins =
+                if is_nil(expires_at),
+                  do: where(admins, [ou], is_nil(ou.expires_at)),
+                  else: admins
+
               admin_count = Repo.one(admins)
 
               if admin_count == 1 do

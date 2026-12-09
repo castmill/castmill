@@ -55,7 +55,10 @@ defmodule CastmillWeb.OrganizationInvitationTest do
       assert preview["membership_duration_seconds"] == 10800
 
       resent =
-        post(conn, ~p"/dashboard/organizations/#{organization.id}/invitations/#{invitation.id}/resend")
+        post(
+          conn,
+          ~p"/dashboard/organizations/#{organization.id}/invitations/#{invitation.id}/resend"
+        )
         |> json_response(200)
 
       assert resent["data"]["membership_duration_seconds"] == 10800

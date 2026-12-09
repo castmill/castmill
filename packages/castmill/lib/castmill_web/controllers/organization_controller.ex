@@ -717,12 +717,20 @@ defmodule CastmillWeb.OrganizationController do
     end
   end
 
-  def invite_member(conn, %{
-        "organization_id" => organization_id,
-        "email" => email,
-        "role" => role
-      } = params) do
-    case Organizations.invite_user(organization_id, email, role, params["membership_duration_seconds"]) do
+  def invite_member(
+        conn,
+        %{
+          "organization_id" => organization_id,
+          "email" => email,
+          "role" => role
+        } = params
+      ) do
+    case Organizations.invite_user(
+           organization_id,
+           email,
+           role,
+           params["membership_duration_seconds"]
+         ) do
       {:ok, _} ->
         conn
         |> put_status(:created)

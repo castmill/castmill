@@ -233,11 +233,18 @@ defmodule CastmillWeb.AndromoteControllerTest do
         |> json_response(201)
 
       assert {:ok, %{role: "viewer", membership_expires_at: nil}} =
-               CastmillWeb.AndromoteRelaySocket.connect(%{params: %{"token" => root_token}, connect_info: %{}})
+               CastmillWeb.AndromoteRelaySocket.connect(%{
+                 params: %{"token" => root_token},
+                 connect_info: %{}
+               })
 
       ordinary_token = Andromote.sign_relay_token(id, "viewer", outsider.id)
+
       assert :error =
-               CastmillWeb.AndromoteRelaySocket.connect(%{params: %{"token" => ordinary_token}, connect_info: %{}})
+               CastmillWeb.AndromoteRelaySocket.connect(%{
+                 params: %{"token" => ordinary_token},
+                 connect_info: %{}
+               })
 
       %{"token" => renewed} =
         build_conn()
@@ -246,7 +253,10 @@ defmodule CastmillWeb.AndromoteControllerTest do
         |> json_response(200)
 
       assert {:ok, _} =
-               CastmillWeb.AndromoteRelaySocket.connect(%{params: %{"token" => renewed}, connect_info: %{}})
+               CastmillWeb.AndromoteRelaySocket.connect(%{
+                 params: %{"token" => renewed},
+                 connect_info: %{}
+               })
     end
 
     test "sessions: create, token, end and events", %{

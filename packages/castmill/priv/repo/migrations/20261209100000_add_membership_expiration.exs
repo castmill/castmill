@@ -11,7 +11,8 @@ defmodule Castmill.Repo.Migrations.AddMembershipExpiration do
     end
 
     create constraint(:organizations_invitations, :membership_duration_seconds_allowed,
-             check: "membership_duration_seconds IS NULL OR membership_duration_seconds IN (3600, 10800, 86400, 604800)"
+             check:
+               "membership_duration_seconds IS NULL OR membership_duration_seconds IN (3600, 10800, 86400, 604800)"
            )
   end
 end
