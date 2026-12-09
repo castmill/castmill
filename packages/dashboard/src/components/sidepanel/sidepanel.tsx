@@ -33,7 +33,7 @@ import { TbChartHistogram, TbRobot, TbRss, TbBolt } from 'solid-icons/tb';
 import { AiOutlineTeam, AiOutlineTags } from 'solid-icons/ai';
 import { RiEditorOrganizationChart } from 'solid-icons/ri';
 import { BsCalendarWeek, BsBuilding } from 'solid-icons/bs';
-import { FiGrid } from 'solid-icons/fi';
+import { FiGrid, FiHome } from 'solid-icons/fi';
 import { useI18n } from '../../i18n';
 import { useNavigate, useLocation } from '@solidjs/router';
 import { canPerformAction } from '../../services/permissions.service';
@@ -295,6 +295,15 @@ const SidePanel: Component<{ addons: AddOnTree }> = (props) => {
           </Show>
         </div>
         <div class="links">
+          <PanelItem
+            to={`/org/${store.organizations.selectedId}`}
+            text={t('dashboard.home.title')}
+            level={0}
+            icon={FiHome}
+            end
+            disabled={noOrganization()}
+            disabledTitle={requiresOrganization()}
+          />
           <PanelItem
             to={`/org/${store.organizations.selectedId}/organization`}
             text={t('sidebar.organization')}

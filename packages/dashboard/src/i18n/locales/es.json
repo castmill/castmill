@@ -2145,6 +2145,15 @@
     }
   },
   "dashboard": {
+    "home": {
+      "title": "Inicio",
+      "welcome": "Te damos la bienvenida de nuevo",
+      "description": "Da vida a tus pantallas. Gestiona tu contenido, planifica qué se reproduce después y mantén tus pantallas conectadas.",
+      "quickLinks": "Tu espacio de señalización digital",
+      "guideDescription": "¿Acabas de empezar o necesitas un repaso? Sigue nuestra visita guiada desde tu primera carga hasta mostrar contenido en pantalla.",
+      "startTour": "Iniciar la visita guiada",
+      "tools": "Explora tu organización"
+    },
     "noOrganizations": {
       "title": "Sin organizaciones",
       "description": "Aún no perteneces a ninguna organización en esta red. Contacta con el administrador de la red para obtener acceso.",

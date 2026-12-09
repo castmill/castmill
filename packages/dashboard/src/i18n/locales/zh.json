@@ -2144,6 +2144,15 @@
     }
   },
   "dashboard": {
+    "home": {
+      "title": "首页",
+      "welcome": "欢迎回来",
+      "description": "让您的屏幕焕发生机。管理内容、规划接下来的播放，并保持显示设备连接。",
+      "quickLinks": "您的数字标牌工作区",
+      "guideDescription": "刚开始使用或需要回顾？跟随引导教程，从首次上传到在屏幕上展示内容。",
+      "startTour": "开始引导教程",
+      "tools": "探索您的组织"
+    },
     "noOrganizations": {
       "title": "没有组织",
       "description": "您尚未加入此网络中的任何组织。请联系您的网络管理员以获取访问权限。",
