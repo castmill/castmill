@@ -54,11 +54,11 @@ Castmill has no built-in servers. Set them when you build `@castmill/device`, th
 | Variable | Meaning |
 | --- | --- |
 | `VITE_PRODUCTION_BASE_URL`, `VITE_DEV_BASE_URL` | The **Production** and **Development** servers |
-| `VITE_PRODUCTION_DASHBOARD_URL`, `VITE_DEV_DASHBOARD_URL` | Their dashboards, opened by the registration QR code |
+| `VITE_PRODUCTION_DASHBOARD_URL`, `VITE_DEV_DASHBOARD_URL` | Optional: their dashboards, opened by the registration QR code. Leave them out when a server has several dashboards (for example networks on their own domains); the player then shows only the pincode. |
 | `VITE_PRODUCTION_UPDATE_URL`, `VITE_DEV_UPDATE_URL` | Their update hosts, where players download updates |
 | `VITE_DEFAULT_BASE_URL` | The server used until you select another one. If it is not listed, it is added as a **Default** entry at the top of the list. |
 
-A build without any server offers **Local** (`http://localhost:4000`). Release builds (`yarn android:build:prod`) fail unless the production server, its dashboard and update host, and the default server are set to `https://` addresses.
+A build without any server offers **Local** (`http://localhost:4000`). Release builds (`yarn android:build:prod`) fail unless the production server, its update host and the default server are set to `https://` addresses (and dashboards, when set).
 
 A player downloads updates from the update host of the server it is connected to:
 

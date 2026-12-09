@@ -11,10 +11,10 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const env = loadEnv('production', root, 'VITE_');
 
 const errors = [];
-const httpsUrl = (name) => {
+const httpsUrl = (name, { optional = false } = {}) => {
   const value = env[name];
   if (!value) {
-    errors.push(`${name} is required`);
+    if (!optional) errors.push(`${name} is required`);
     return undefined;
   }
   try {
@@ -31,7 +31,9 @@ const servers = [];
 for (const prefix of ['VITE_PRODUCTION', 'VITE_DEV']) {
   if (prefix === 'VITE_DEV' && !env.VITE_DEV_BASE_URL) continue;
   servers.push(httpsUrl(`${prefix}_BASE_URL`));
-  httpsUrl(`${prefix}_DASHBOARD_URL`);
+  // Optional: a server whose networks have their own dashboards has no single
+  // dashboard; the player then shows only the pincode.
+  httpsUrl(`${prefix}_DASHBOARD_URL`, { optional: true });
   httpsUrl(`${prefix}_UPDATE_URL`);
 }
 

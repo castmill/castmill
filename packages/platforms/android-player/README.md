@@ -72,10 +72,10 @@ its own. They are set when building `@castmill/device`, in the environment or
 | Variable                        | Meaning                                       |
 | ------------------------------- | --------------------------------------------- |
 | `VITE_PRODUCTION_BASE_URL`      | **Production** server in the menu             |
-| `VITE_PRODUCTION_DASHBOARD_URL` | Its dashboard, for the registration QR code   |
+| `VITE_PRODUCTION_DASHBOARD_URL` | Optional: its dashboard, for the QR code      |
 | `VITE_PRODUCTION_UPDATE_URL`    | Its update host (see [Updates](#update-host)) |
 | `VITE_DEV_BASE_URL`             | **Development** server in the menu            |
-| `VITE_DEV_DASHBOARD_URL`        | Its dashboard                                 |
+| `VITE_DEV_DASHBOARD_URL`        | Optional: its dashboard                       |
 | `VITE_DEV_UPDATE_URL`           | Its update host                               |
 | `VITE_DEFAULT_BASE_URL`         | Server used until another one is selected     |
 
@@ -95,9 +95,11 @@ the default; a build without any server offers **Local**
 through `@castmill/device` (`DEFAULT_SERVERS`).
 
 Release builds (`yarn workspace @castmill/device build:release`, run by the
-player's release build) fail unless `VITE_PRODUCTION_BASE_URL`, its dashboard
-and update URLs (and those of `VITE_DEV_BASE_URL` when set) are https URLs and
-`VITE_DEFAULT_BASE_URL` is one of the servers.
+player's release build) fail unless `VITE_PRODUCTION_BASE_URL` and its update
+URL (and those of `VITE_DEV_BASE_URL` when set) are https URLs and
+`VITE_DEFAULT_BASE_URL` is one of the servers. Dashboard URLs are optional
+(https when set): leave them out when a server has several dashboards, for
+example networks on their own domains, and the player shows only the pincode.
 
 #### Update host
 
