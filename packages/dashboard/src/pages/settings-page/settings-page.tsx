@@ -3,6 +3,7 @@ import {
   createSignal,
   createMemo,
   onMount,
+  onCleanup,
   Show,
   For,
 } from 'solid-js';
@@ -37,6 +38,13 @@ const SettingsPage: Component = () => {
   const [showResetTourConfirm, setShowResetTourConfirm] = createSignal(false);
   const [resettingTour, setResettingTour] = createSignal(false);
   const dismissNoticeKey = 'castmill.onboarding.dismissedNoticeShown';
+  let disposed = false;
+  let redirectTimeout: ReturnType<typeof setTimeout> | undefined;
+
+  onCleanup(() => {
+    disposed = true;
+    clearTimeout(redirectTimeout);
+  });
 
   // Track if form has unsaved changes
   const isDirty = createMemo(() => {
@@ -212,10 +220,11 @@ const SettingsPage: Component = () => {
 
       // Delete account from server (this also deletes credentials in database)
       await UserService.deleteAccount(currentUser.id);
+      if (disposed) return;
 
       toast.success(t('settings.deleteAccountSuccess'));
       // Redirect to login after brief delay
-      setTimeout(() => {
+      redirectTimeout = setTimeout(() => {
         window.location.href = '/login';
       }, 1500);
     } catch (err) {

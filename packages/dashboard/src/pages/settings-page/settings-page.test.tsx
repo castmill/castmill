@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, waitFor } from '@solidjs/testing-library';
-import { vi, describe, it, expect, beforeEach } from 'vitest';
+import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import SettingsPage from './settings-page';
 import { I18nProvider } from '../../i18n';
 import { ToastProvider } from '@castmill/ui-common';
@@ -79,6 +79,10 @@ describe('SettingsPage', () => {
         { id: 'cred1', name: 'My Laptop', inserted_at: '2024-01-01T00:00:00Z' },
       ],
     });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   describe('Basic Rendering', () => {
@@ -481,10 +485,12 @@ describe('SettingsPage', () => {
       delete (global as any).PublicKeyCredential;
     });
 
-    it('calls deleteAccount service when confirmed', async () => {
+    it('calls deleteAccount and cancels the delayed redirect on unmount', async () => {
       (UserService.deleteAccount as any).mockResolvedValue({ status: 'ok' });
+      const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+      const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
 
-      renderWithProviders(() => <SettingsPage />);
+      const { unmount } = renderWithProviders(() => <SettingsPage />);
 
       const deleteButton = screen.getByRole('button', {
         name: 'Delete Account',
@@ -504,7 +510,50 @@ describe('SettingsPage', () => {
 
       await waitFor(() => {
         expect(UserService.deleteAccount).toHaveBeenCalledWith('1');
+        expect(
+          screen.getByText('Account deleted successfully. Redirecting...')
+        ).toBeInTheDocument();
       });
+
+      const redirectTimerIndex = setTimeoutSpy.mock.calls.findIndex(
+        ([, delay]) => delay === 1500
+      );
+      expect(redirectTimerIndex).toBeGreaterThanOrEqual(0);
+      const redirectTimer =
+        setTimeoutSpy.mock.results[redirectTimerIndex].value;
+
+      unmount();
+
+      expect(clearTimeoutSpy).toHaveBeenCalledWith(redirectTimer);
+    });
+
+    it('does not schedule a redirect if deletion completes after unmount', async () => {
+      let resolveDeletion!: (value: { status: string }) => void;
+      (UserService.deleteAccount as any).mockReturnValue(
+        new Promise((resolve) => {
+          resolveDeletion = resolve;
+        })
+      );
+      const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+      const { unmount } = renderWithProviders(() => <SettingsPage />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Delete Account' }));
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Yes, Delete Account' })
+      );
+      await waitFor(() => {
+        expect(UserService.deleteAccount).toHaveBeenCalledWith('1');
+      });
+
+      unmount();
+      setTimeoutSpy.mockClear();
+      resolveDeletion({ status: 'ok' });
+      await Promise.resolve();
+
+      expect(setTimeoutSpy).not.toHaveBeenCalledWith(
+        expect.any(Function),
+        1500
+      );
     });
 
     it('explains that an organization with child organizations blocks the deletion', async () => {
