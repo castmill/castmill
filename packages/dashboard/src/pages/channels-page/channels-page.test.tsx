@@ -150,6 +150,15 @@ describe('ChannelsPage - Delete Button Permission Tests', () => {
 
   describe('Delete Button Permissions', () => {
     it('updates the channel and drawer title after renaming', async () => {
+      mockFetchChannels
+        .mockResolvedValueOnce({
+          data: [{ id: 1, name: 'Channel 1' }],
+          count: 1,
+        })
+        .mockResolvedValue({
+          data: [{ id: 1, name: 'Renamed' }],
+          count: 1,
+        });
       renderWithProviders(() => <ChannelsPage />);
       fireEvent.click((await screen.findByText('Channel 1')).closest('tr')!);
       fireEvent.click(
@@ -164,6 +173,41 @@ describe('ChannelsPage - Delete Button Permission Tests', () => {
       await waitFor(() =>
         expect(screen.getByText('Channel "Renamed"')).toBeInTheDocument()
       );
+      expect(screen.getByText('Renamed')).toBeInTheDocument();
+    });
+
+    it('ignores a stale list refresh started while a rename is pending', async () => {
+      let finishRename!: () => void;
+      let finishOldRefresh!: (value: unknown) => void;
+      mockUpdateChannel.mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finishRename = resolve;
+        })
+      );
+      mockFetchChannels
+        .mockResolvedValueOnce({
+          data: [{ id: 1, name: 'Channel 1' }],
+          count: 1,
+        })
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            finishOldRefresh = resolve;
+          })
+        )
+        .mockResolvedValue({ data: [{ id: 1, name: 'Renamed' }], count: 1 });
+      renderWithProviders(() => <ChannelsPage />);
+      fireEvent.click((await screen.findByText('Channel 1')).closest('tr')!);
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Rename test' })
+      );
+      fireEvent.click(screen.getByTitle('Close'));
+      await waitFor(() => expect(mockFetchChannels).toHaveBeenCalledTimes(2));
+      finishRename();
+      await waitFor(() =>
+        expect(screen.getByText('Renamed')).toBeInTheDocument()
+      );
+      finishOldRefresh({ data: [{ id: 1, name: 'Channel 1' }], count: 1 });
+      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(screen.getByText('Renamed')).toBeInTheDocument();
     });
 

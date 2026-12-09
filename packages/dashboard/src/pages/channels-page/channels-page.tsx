@@ -829,7 +829,7 @@ const ChannelsPage: Component = () => {
             outsideClickIgnoreSelector="tbody tr, [data-testid='table-card'], .channel-tree-item"
           >
             <Show when={currentChannel()?.id} keyed>
-              {() => (
+              {(_channelId) => (
                 <ChannelView
                   organizationId={store.organizations.selectedId!}
                   channel={currentChannel()!}
@@ -864,10 +864,11 @@ const ChannelsPage: Component = () => {
                           )
                         );
                         setCurrentChannel((current) =>
-                          current?.id === channelUpdate.id
+                          current && current.id === channelUpdate.id
                             ? { ...current, ...channelUpdate }
                             : current
                         );
+                        refreshData();
                         bumpTree();
                         toast.success(
                           t('channels.success.updated', {

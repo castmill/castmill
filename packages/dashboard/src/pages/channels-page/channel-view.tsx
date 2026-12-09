@@ -2,7 +2,7 @@ import { JsonChannel } from '../../services/channels.service';
 import { CalendarView } from './calendar-view';
 import { useI18n } from '../../i18n';
 import styles from './channel-view.module.scss';
-import { createSignal } from 'solid-js';
+import { createEffect, createSignal, on } from 'solid-js';
 import { Button, FormItem } from '@castmill/ui-common';
 import { ChannelAutomations } from './channel-automations';
 import type { CalendarMarker } from './automation-markers';
@@ -21,6 +21,15 @@ export const ChannelView = (props: {
   const [markers, setMarkers] = createSignal<CalendarMarker[]>([]);
   const [name, setName] = createSignal(props.channel.name);
   const [saving, setSaving] = createSignal(false);
+
+  createEffect(
+    on(
+      () => props.channel.name,
+      (value, previous) => {
+        if (name() === previous) setName(value);
+      }
+    )
+  );
 
   const saveName = async (event: Event) => {
     event.preventDefault();

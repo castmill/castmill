@@ -7,6 +7,7 @@ import {
   waitFor,
 } from '@solidjs/testing-library';
 import { I18nProvider } from '../../i18n';
+import { createSignal } from 'solid-js';
 import { ChannelView } from './channel-view';
 import type { JsonChannel } from '../../services/channels.service';
 
@@ -140,5 +141,24 @@ describe('ChannelView', () => {
     expect(screen.getByLabelText('Name')).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('updates an untouched name when the channel changes without overwriting a draft', () => {
+    const [channel, setChannel] = createSignal({
+      id: 3,
+      name: 'Main',
+      timezone: 'UTC',
+    } as JsonChannel);
+    render(() => (
+      <I18nProvider>
+        <ChannelView organizationId="org" channel={channel()} canEdit />
+      </I18nProvider>
+    ));
+    const input = screen.getByLabelText('Name') as HTMLInputElement;
+    setChannel({ ...channel(), name: 'Renamed' });
+    expect(input.value).toBe('Renamed');
+    fireEvent.input(input, { target: { value: 'Draft' } });
+    setChannel({ ...channel(), name: 'Another name' });
+    expect(input.value).toBe('Draft');
   });
 });
