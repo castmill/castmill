@@ -697,7 +697,8 @@ export class Device extends EventEmitter {
             const jsonPlaylist: JsonPlaylist | void =
               await this.resourceManager.getData(
                 `${this.baseUrl}/devices/${device.id}/playlists/${entry.playlist}`,
-                1000
+                // A notification can arrive immediately after the last fetch.
+                0
               );
 
             // Check if channels changed while we were fetching - if so, discard this content
@@ -1930,6 +1931,7 @@ export class Device extends EventEmitter {
     channel.on('playlist_updated', async (message: PlaylistUpdatedMessage) => {
       this.logger.info(`Playlist ${message.playlist_id} updated`);
       this.resetPlaybackQueue();
+      this.wakeProgramming?.();
     });
 
     channel.on('automations_updated', () => {

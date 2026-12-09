@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { StorageIntegration } from '@castmill/cache';
-import { Layer } from '@castmill/player';
+import { ResourceManager, type StorageIntegration } from '@castmill/cache';
+import { Layer, Player } from '@castmill/player';
 import type { Machine } from '../interfaces/machine';
 import { Device } from './device';
 
@@ -15,6 +15,99 @@ type Internals = {
 
 describe('Device programming queue', () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it('immediately reloads updated image options and duration on notification', async () => {
+    vi.useFakeTimers();
+    const device = new Device(
+      { setTimers: vi.fn() } as unknown as Machine,
+      {} as StorageIntegration
+    );
+    const internals = device as any;
+    const listeners: Record<string, (message: any) => void> = {};
+    internals.initListeners({
+      on: (event: string, handler: (message: any) => void) => {
+        listeners[event] = handler;
+        return 1;
+      },
+    });
+    vi.spyOn(device, 'getCredentials').mockResolvedValue({
+      device: { id: 'dev-1', token: 'test', name: 'Test' },
+    } as never);
+    vi.spyOn(internals.errorReporter, 'init').mockResolvedValue(undefined);
+    vi.spyOn(internals.orientationManager, 'ready').mockResolvedValue(
+      undefined
+    );
+    vi.spyOn(internals.orientationManager, 'attach').mockImplementation(
+      (element: HTMLElement) => element
+    );
+    vi.spyOn(internals, 'fetchChannels').mockResolvedValue([
+      {
+        attrs: { name: 'Channel' },
+        getPlaylistAt: () => ({ playlist: 12 }),
+      },
+    ]);
+    vi.spyOn(internals, 'startIdleEffect').mockImplementation(() => {});
+    vi.spyOn(internals, 'startAutomations').mockImplementation(() => {});
+    vi.spyOn(internals, 'cachePlaylistMedias').mockResolvedValue(undefined);
+    vi.spyOn(ResourceManager.prototype, 'init').mockResolvedValue(undefined);
+    vi.spyOn(Player.prototype, 'play').mockImplementation(() => {});
+    vi.spyOn(Player.prototype, 'clear').mockImplementation(() => {});
+    const fromPlaylist = vi
+      .spyOn(Layer, 'fromPlaylist')
+      .mockImplementation(async () => ({ unload: vi.fn() }) as never);
+    let server = {
+      id: 12,
+      name: 'Images',
+      items: [
+        { id: 1, duration: 5000, config: { options: { autozoom: false } } },
+      ],
+    };
+    let cached = server;
+    const getData = vi
+      .spyOn(ResourceManager.prototype, 'getData')
+      .mockImplementation(async (_url, freshness) => {
+        if (freshness === 0) cached = server;
+        return cached;
+      });
+    const flush = async () => {
+      for (let i = 0; i < 30; i++) await Promise.resolve();
+    };
+    const running = device.start(document.createElement('div'));
+    try {
+      await flush();
+      expect(fromPlaylist).toHaveBeenCalledTimes(1);
+      server = {
+        ...server,
+        items: [
+          { id: 1, duration: 5000, config: { options: { autozoom: true } } },
+        ],
+      };
+      listeners.playlist_updated({ playlist_id: 12 });
+      await flush();
+      expect(fromPlaylist).toHaveBeenCalledTimes(2);
+      expect(fromPlaylist.mock.calls[1][0]).toEqual(server);
+
+      server = {
+        ...server,
+        items: [
+          { id: 1, duration: 8000, config: { options: { autozoom: true } } },
+        ],
+      };
+      listeners.playlist_updated({ playlist_id: 12 });
+      await flush();
+      expect(fromPlaylist).toHaveBeenCalledTimes(3);
+      expect(fromPlaylist.mock.calls[2][0]).toEqual(server);
+      expect(getData).toHaveBeenLastCalledWith(
+        '/devices/dev-1/playlists/12',
+        0
+      );
+    } finally {
+      internals.closing = true;
+      internals.wakeProgramming?.();
+      await running;
+      vi.useRealTimers();
+    }
+  });
 
   it('keeps looping a single queued playlist until its content changes', async () => {
     const device = new Device({} as Machine, {} as StorageIntegration);
