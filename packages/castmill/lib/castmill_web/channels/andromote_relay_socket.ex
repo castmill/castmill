@@ -153,6 +153,13 @@ defmodule CastmillWeb.AndromoteRelaySocket do
          _is_root
        )
        when not is_nil(user_id) and not is_nil(org_id) do
+    # Taken before the access check and on the database's clock, as the check
+    # is: a membership that ends between the check and the deadline lookup
+    # still counts, and gives a deadline already past (the relay closes at
+    # once) instead of none.
+    %{rows: [[checked_at]]} = Castmill.Repo.query!("SELECT statement_timestamp()")
+    checked_at = DateTime.truncate(checked_at, :second)
+
     authorized =
       case session.device_id do
         nil ->
@@ -168,26 +175,18 @@ defmodule CastmillWeb.AndromoteRelaySocket do
           end
       end
 
-    if authorized, do: membership_deadline(session, "viewer", user_id), else: :expired
+    if authorized, do: organization_deadline(org_id, user_id, checked_at), else: :expired
   end
 
   defp authorized_deadline(_session, _role, _user_id, _is_root), do: :expired
-
-  defp membership_deadline(_session, "device", _user_id), do: {:ok, nil}
-
-  defp membership_deadline(%{organization_id: org_id}, "viewer", user_id)
-       when not is_nil(org_id) and not is_nil(user_id) do
-    organization_deadline(org_id, user_id)
-  end
-
-  defp membership_deadline(_session, _role, _user_id), do: {:ok, nil}
 
   # Access can come from a membership or a grant in the session's
   # organization, in an organization above it, or in a child of either
   # (`Organizations.has_access/4`). Which one authorized the viewer is not
   # known here, so the relay closes when the first temporary membership among
-  # them ends; a viewer who still has access connects again.
-  defp organization_deadline(org_id, user_id) do
+  # them ends; a viewer who still has access connects again. Memberships that
+  # had ended before the access check authorized nothing and are left out.
+  defp organization_deadline(org_id, user_id, checked_at) do
     import Ecto.Query
 
     org_ids = organization_line(org_id, [])
@@ -196,17 +195,13 @@ defmodule CastmillWeb.AndromoteRelaySocket do
       from(ou in Castmill.Organizations.OrganizationsUsers,
         join: o in Castmill.Organizations.Organization,
         on: o.id == ou.organization_id,
-        where: ou.user_id == ^user_id and not is_nil(ou.expires_at),
+        where: ou.user_id == ^user_id and ou.expires_at > ^checked_at,
         where: o.id in ^org_ids or o.organization_id in ^org_ids,
         select: min(ou.expires_at)
       )
       |> Castmill.Repo.one()
 
-    cond do
-      is_nil(expires_at) -> {:ok, nil}
-      DateTime.compare(expires_at, DateTime.utc_now()) == :gt -> {:ok, expires_at}
-      true -> :expired
-    end
+    {:ok, expires_at}
   end
 
   # The organization and those above it.

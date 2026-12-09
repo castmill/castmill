@@ -417,6 +417,33 @@ defmodule Castmill.AndromoteTest do
       assert :error = CastmillWeb.AndromoteRelaySocket.connect(params)
     end
 
+    test "a membership that ended long ago elsewhere does not keep a permanent admin out", %{
+      device: device,
+      user: user,
+      organization: org
+    } do
+      child =
+        Castmill.OrganizationsFixtures.organization_fixture(%{
+          network_id: org.network_id,
+          organization_id: org.id,
+          name: "Child"
+        })
+
+      {:ok, _} = Castmill.Organizations.add_user(org.id, user.id, :admin)
+      {:ok, membership} = Castmill.Organizations.add_user(child.id, user.id, :member)
+      expired = DateTime.utc_now() |> DateTime.add(-3600) |> DateTime.truncate(:second)
+      membership |> Ecto.Changeset.change(expires_at: expired) |> Repo.update!()
+
+      {:ok, session} = Andromote.create_session(device.id, user.id)
+      token = Andromote.sign_relay_token(session.id, "viewer", user.id)
+
+      assert {:ok, %{membership_expires_at: nil}} =
+               CastmillWeb.AndromoteRelaySocket.connect(%{
+                 params: %{"token" => token},
+                 connect_info: %{}
+               })
+    end
+
     test "viewer relay closes at membership expiry and rejects a previously issued token", %{
       device: device,
       user: user,
