@@ -383,7 +383,7 @@ export const DeviceDisplays: Component<{
                                 ? 'devices.displays.change'
                                 : 'devices.displays.create'
                             )}
-                            color="primary"
+                            color="success"
                             disabled={busy() || (!ownWall() && capacity() < 2)}
                             onClick={startEditing}
                           />
@@ -489,7 +489,7 @@ export const DeviceDisplays: Component<{
                   <div class="device-displays-actions">
                     <Button
                       label={props.t('devices.displays.apply')}
-                      color="primary"
+                      color="success"
                       disabled={busy() || !complete()}
                       onClick={() =>
                         save({
