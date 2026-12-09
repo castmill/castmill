@@ -25,6 +25,7 @@ import {
 } from 'solid-js';
 import ProtectedRoute from './components/protected-route';
 import { organizationRoute } from './components/organization-route';
+import HomePage from './pages/home-page/home-page';
 import RootRedirect from './components/root-redirect';
 import Topbar from './components/topbar/topbar';
 import SettingsPage from './pages/settings-page/settings-page';
@@ -95,10 +96,6 @@ if (import.meta.env.DEV && !(root instanceof HTMLElement)) {
     'Root element not found. Did you forget to add it to your index.html? Or maybe the id attribute got misspelled?'
   );
 }
-
-const EmptyComponent: Component = () => {
-  return <div></div>;
-};
 
 const LoadingFallback: Component = () => {
   return <div style="min-height: 10em;"></div>;
@@ -344,10 +341,7 @@ render(() => {
                     </Suspense>
                   )}
                 >
-                  <Route
-                    path="/"
-                    component={organizationRoute(EmptyComponent)}
-                  />
+                  <Route path="/" component={organizationRoute(HomePage)} />
                   <Route
                     path="search"
                     component={organizationRoute(SearchPage)}

@@ -2139,6 +2139,15 @@
     }
   },
   "dashboard": {
+    "home": {
+      "title": "Startsida",
+      "welcome": "Välkommen tillbaka",
+      "description": "Ge liv åt dina skärmar. Hantera ditt innehåll, planera vad som spelas härnäst och håll dina skärmar anslutna.",
+      "quickLinks": "Din arbetsyta för digital skyltning",
+      "guideDescription": "Är du ny här eller behöver du en uppfräschning? Följ vår guidade rundtur från din första uppladdning till innehåll på skärmen.",
+      "startTour": "Starta en guidad rundtur",
+      "tools": "Utforska din organisation"
+    },
     "noOrganizations": {
       "title": "Inga organisationer",
       "description": "Du tillhör inte någon organisation i detta nätverk ännu. Kontakta din nätverksadministratör för att få åtkomst.",

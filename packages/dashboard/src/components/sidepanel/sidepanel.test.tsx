@@ -127,6 +127,14 @@ describe('SidePanel responsive navigation', () => {
     document.body.style.overflow = '';
   });
 
+  it('provides an organization-scoped home link', () => {
+    mockViewport(PHONE);
+    renderPanel();
+    expect(
+      screen.getByRole('link', { name: 'dashboard.home.title', hidden: true })
+    ).toHaveAttribute('href', '/org/org-1');
+  });
+
   it('maps viewport queries to layout modes', () => {
     expect(navModeFor(true, true)).toBe('drawer');
     expect(navModeFor(false, true)).toBe('rail');

@@ -2139,6 +2139,15 @@
     }
   },
   "dashboard": {
+    "home": {
+      "title": "Startseite",
+      "welcome": "Willkommen zurück",
+      "description": "Erwecken Sie Ihre Bildschirme zum Leben. Verwalten Sie Ihre Inhalte, planen Sie die nächsten Wiedergaben und halten Sie Ihre Displays verbunden.",
+      "quickLinks": "Ihr Arbeitsbereich für digitale Beschilderung",
+      "guideDescription": "Neu hier oder brauchen Sie eine Auffrischung? Folgen Sie unserer Führung vom ersten Upload bis zur Anzeige auf dem Bildschirm.",
+      "startTour": "Geführte Tour starten",
+      "tools": "Entdecken Sie Ihre Organisation"
+    },
     "noOrganizations": {
       "title": "Keine Organisationen",
       "description": "Sie gehören noch keiner Organisation in diesem Netzwerk an. Bitte kontaktieren Sie Ihren Netzwerkadministrator, um Zugang zu erhalten.",

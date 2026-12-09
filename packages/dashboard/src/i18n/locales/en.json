@@ -2139,6 +2139,15 @@
     }
   },
   "dashboard": {
+    "home": {
+      "title": "Home",
+      "welcome": "Welcome back",
+      "description": "Bring your screens to life. Manage your content, plan what plays next, and keep your displays connected.",
+      "quickLinks": "Your signage workspace",
+      "guideDescription": "New here or need a refresher? Follow our guided tour to go from your first upload to content on screen.",
+      "startTour": "Take a guided tour",
+      "tools": "Explore your organization"
+    },
     "noOrganizations": {
       "title": "No Organizations",
       "description": "You don't belong to any organization in this network yet. Please contact your network administrator to get access.",

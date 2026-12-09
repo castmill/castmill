@@ -1,0 +1,149 @@
+.home {
+  box-sizing: border-box;
+  max-width: 80em;
+  margin-inline: auto;
+  padding: clamp(1em, 4vw, 3em);
+  text-align: start;
+  color: var(--cm-text-primary);
+  overflow-wrap: anywhere;
+
+  h1 {
+    margin: 0.25em 0;
+    font-size: clamp(1.75em, 4vw, 2.5em);
+    line-height: 1.2;
+  }
+
+  h2 {
+    margin: 1.75em 0 1em;
+    font-size: 1.125em;
+  }
+}
+
+.hero {
+  padding: clamp(1.25em, 4vw, 2.5em);
+  border: 1px solid var(--cm-border-color);
+  border-radius: 1.25em;
+  background: linear-gradient(
+    120deg,
+    rgba(var(--cm-primary-rgb), 0.15),
+    var(--cm-bg-secondary)
+  );
+}
+
+.organization {
+  margin: 0;
+  color: var(--cm-text-secondary);
+  font-size: 0.875em;
+  font-weight: 600;
+}
+
+.intro {
+  max-width: 42em;
+  margin: 0.75em 0 0;
+  color: var(--cm-text-secondary);
+  line-height: 1.6;
+}
+
+.shortcuts,
+.panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 25em), 1fr));
+  gap: 1em;
+}
+
+.shortcut {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  min-width: 0;
+  padding: 1.25em;
+  border: 1px solid var(--cm-border-color);
+  border-radius: 1em;
+  background: var(--cm-bg-secondary);
+  color: var(--cm-text-primary);
+  text-decoration: none;
+  box-shadow: var(--cm-shadow-sm);
+
+  &:hover {
+    background: var(--cm-bg-hover-strong);
+    border-color: var(--cm-primary);
+  }
+}
+
+.shortcutText {
+  flex: 1;
+  min-width: 0;
+
+  strong {
+    display: block;
+    margin-bottom: 0.5em;
+  }
+
+  span {
+    color: var(--cm-text-secondary);
+    font-size: 0.875em;
+    line-height: 1.5;
+  }
+}
+
+.icon {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 2.75em;
+  height: 2.75em;
+  border-radius: 0.75em;
+  background: rgba(var(--cm-primary-rgb), 0.12);
+  color: var(--cm-primary);
+
+  svg {
+    width: 1.4em;
+    height: 1.4em;
+  }
+}
+
+.arrow {
+  flex-shrink: 0;
+  color: var(--cm-text-secondary);
+
+  :global([dir='rtl']) & {
+    transform: scaleX(-1);
+  }
+}
+
+.panels {
+  margin-top: 1.5em;
+}
+
+.panel {
+  min-width: 0;
+
+  button {
+    max-width: 100%;
+    white-space: normal;
+  }
+}
+
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75em;
+
+  a {
+    padding: 0.75em 1em;
+    border: 1px solid var(--cm-border-color);
+    border-radius: 0.5em;
+    color: var(--cm-link);
+    text-decoration: none;
+
+    &:hover {
+      background: var(--cm-bg-hover);
+    }
+  }
+}
+
+.home a:focus-visible {
+  outline: 0.2em solid var(--cm-focus-ring);
+  outline-offset: 0.2em;
+}
