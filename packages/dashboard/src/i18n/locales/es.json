@@ -1696,6 +1696,7 @@
       "noDevice": "Sin dispositivo registrado",
       "wall": "Videowall",
       "wallHelp": "Un videowall muestra el contenido de este dispositivo en varias pantallas de este PC, como una sola pantalla grande. Los dispositivos de las otras pantallas del videowall dejan de reproducir mientras exista.",
+      "noFreeScreens": "Un videowall necesita al menos dos pantallas. Conecta a este PC otra pantalla que no use otro videowall ni otra organización.",
       "wallOn": "Este dispositivo ocupa un videowall de {{grid}} en las pantallas {{screens}}.",
       "partOfWall": "Esta pantalla forma parte del videowall de {{device}}.",
       "create": "Crear un videowall",

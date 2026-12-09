@@ -1680,6 +1680,7 @@
       "noDevice": "Aucun appareil enregistré",
       "wall": "Mur vidéo",
       "wallHelp": "Un mur vidéo affiche le contenu de cet appareil sur plusieurs écrans de ce PC, comme un seul grand écran. Les appareils des autres écrans du mur cessent de diffuser tant qu'il existe.",
+      "noFreeScreens": "Un mur vidéo nécessite au moins deux écrans. Branchez sur ce PC un autre écran qui n'est utilisé ni par un autre mur vidéo ni par une autre organisation.",
       "wallOn": "Cet appareil remplit un mur de {{grid}} sur les écrans {{screens}}.",
       "partOfWall": "Cet écran fait partie du mur vidéo de {{device}}.",
       "create": "Créer un mur vidéo",

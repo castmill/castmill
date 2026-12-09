@@ -1690,6 +1690,7 @@
       "noDevice": "Kein Gerät registriert",
       "wall": "Videowand",
       "wallHelp": "Eine Videowand zeigt den Inhalt dieses Geräts über mehrere Bildschirme dieses PCs, wie ein einziger großer Bildschirm. Die Geräte auf den anderen Bildschirmen der Wand spielen nichts ab, solange sie besteht.",
+      "noFreeScreens": "Eine Videowand braucht mindestens zwei Bildschirme. Schließen Sie an diesen PC einen weiteren Bildschirm an, der nicht von einer anderen Videowand oder Organisation verwendet wird.",
       "wallOn": "Dieses Gerät füllt eine {{grid}}-Wand auf den Bildschirmen {{screens}}.",
       "partOfWall": "Dieser Bildschirm gehört zur Videowand von {{device}}.",
       "create": "Videowand erstellen",
