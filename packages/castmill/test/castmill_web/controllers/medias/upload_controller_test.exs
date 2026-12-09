@@ -186,6 +186,8 @@ defmodule CastmillWeb.UploadControllerTest do
       file = media.files[context]
       assert file.mimetype == "image/jpeg"
       assert file.size > 0
+
+
       assert {:ok, {"jpg", "image/jpeg"}} =
                FileType.from_path(Path.join(output_dir, "#{context}.jpg"))
     end
