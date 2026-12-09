@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@solidjs/testing-library';
+import { dropTargetForExternal } from '@atlaskit/pragmatic-drag-and-drop/external/adapter';
 import { UploadComponent } from './upload';
 
 vi.mock('@castmill/ui-common', () => ({
@@ -196,8 +197,49 @@ describe('UploadComponent', () => {
     ) as HTMLInputElement;
     expect(input.multiple).toBe(true);
     expect(input.accept).toContain('image/png');
+    expect(input.accept).toContain('image/webp');
     expect(input.accept).toContain('video/mp4');
     expect(document.querySelector(`label[for="${input.id}"]`)).not.toBeNull();
+  });
+
+  it('accepts and uploads a selected WebP image in image-only mode', async () => {
+    render(() => (
+      <UploadComponent
+        baseUrl="http://test.local"
+        organizationId="org-1"
+        mediaType="image"
+      />
+    ));
+
+    const input = document.querySelector(
+      'input[type="file"]'
+    ) as HTMLInputElement;
+    expect(input.accept.split(',')).toContain('image/webp');
+
+    const image = new File(['data'], 'image.webp', { type: 'image/webp' });
+    setFilesOnInput([image]);
+    expect(screen.getByText('image.webp')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
+    await waitFor(() => expect(MockXMLHttpRequest.instances).toHaveLength(1));
+    const formData = MockXMLHttpRequest.instances[0].send.mock
+      .calls[0][0] as FormData;
+    expect(formData.get('file')).toBe(image);
+  });
+
+  it('accepts a dropped WebP image', () => {
+    render(() => (
+      <UploadComponent baseUrl="http://test.local" organizationId="org-1" />
+    ));
+
+    const image = new File(['data'], 'dropped.webp', { type: 'image/webp' });
+    const options = vi.mocked(dropTargetForExternal).mock.calls[0][0];
+    options.onDrop?.({
+      source: {
+        items: [{ kind: 'file', type: 'image/webp', getAsFile: () => image }],
+      },
+    } as any);
+    expect(screen.getByText('dropped.webp')).toBeInTheDocument();
   });
 
   it('restricts the accepted files to a media type and a single file', async () => {
@@ -217,13 +259,16 @@ describe('UploadComponent', () => {
     expect(input.accept.split(',').every((t) => t.startsWith('video/'))).toBe(
       true
     );
+    expect(input.accept.split(',')).not.toContain('image/webp');
 
     setFilesOnInput([
       new File(['a'], 'image.png', { type: 'image/png' }),
+      new File(['a'], 'image.webp', { type: 'image/webp' }),
       new File(['b'], 'clip.mp4', { type: 'video/mp4' }),
     ]);
 
     expect(screen.queryByText('image.png')).toBeNull();
+    expect(screen.queryByText('image.webp')).toBeNull();
     expect(screen.getByText('clip.mp4')).toBeInTheDocument();
   });
 });

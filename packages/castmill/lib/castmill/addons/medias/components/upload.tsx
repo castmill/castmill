@@ -63,6 +63,7 @@ const supportedFileTypes = [
   'image/png',
   'image/jpeg',
   'image/gif',
+  'image/webp',
   'video/mp4',
   'video/quicktime',
   'video/x-msvideo',
