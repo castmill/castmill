@@ -830,6 +830,7 @@
   },
   "sidebar": {
     "organization": "조직",
+    "searchOrganizations": "조직 검색...",
     "channels": "채널",
     "automations": "자동화",
     "teams": "팀",

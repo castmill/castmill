@@ -830,6 +830,7 @@
   },
   "sidebar": {
     "organization": "組織",
+    "searchOrganizations": "組織を検索...",
     "channels": "チャンネル",
     "automations": "オートメーション",
     "teams": "チーム",

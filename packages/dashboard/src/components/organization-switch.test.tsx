@@ -124,13 +124,23 @@ const renderDashboard = (
   return history;
 };
 
-const selectOrganization = (id: string) =>
-  fireEvent.change(
-    screen.getByRole('combobox', { name: 'sidebar.organization' }),
-    {
-      target: { value: id },
-    }
+const organizationName = (id: string) =>
+  organizations.find((org) => org.id === id)!.name;
+
+const selectOrganization = async (id: string) => {
+  const trigger = document.getElementById('organization-selector-trigger')!;
+  if (trigger.getAttribute('aria-expanded') !== 'true') {
+    fireEvent.click(trigger);
+  }
+  fireEvent.click(
+    await screen.findByRole('option', { name: organizationName(id) })
   );
+};
+
+const expectSelectorShows = (id: string) =>
+  expect(
+    document.querySelector('#organization-selector-trigger .selected-item')
+  ).toHaveTextContent(organizationName(id));
 
 describe('organization switching with the real router and store', () => {
   const originalMatchMedia = window.matchMedia;
@@ -171,14 +181,14 @@ describe('organization switching with the real router and store', () => {
     await waitFor(() => expect(store.organizations.loading).toBe(false));
     loads.length = 0;
 
-    selectOrganization('org-2');
+    await selectOrganization('org-2');
 
     await waitFor(() =>
       expect(screen.getByTestId('path')).toHaveTextContent('/org/org-2/teams')
     );
     expect(store.organizations.selectedId).toBe('org-2');
     expect(store.organizations.selectedName).toBe('Org Two');
-    expect(screen.getByRole('combobox')).toHaveValue('org-2');
+    expectSelectorShows('org-2');
     expect(screen.getByTestId('path')).not.toHaveTextContent('itemId');
     expect(loads).toEqual([{ orgId: 'org-2', path: '/org/org-2/teams' }]);
   });
@@ -186,34 +196,30 @@ describe('organization switching with the real router and store', () => {
   it('keeps the selector and store in sync with browser back and forward', async () => {
     const history = renderDashboard();
     await waitFor(() => expect(store.organizations.loading).toBe(false));
-    selectOrganization('org-2');
+    await selectOrganization('org-2');
     await waitFor(() => expect(store.organizations.selectedId).toBe('org-2'));
 
     history.back();
-    await waitFor(() =>
-      expect(screen.getByRole('combobox')).toHaveValue('org-1')
-    );
+    await waitFor(() => expectSelectorShows('org-1'));
     expect(store.organizations.selectedId).toBe('org-1');
     history.forward();
-    await waitFor(() =>
-      expect(screen.getByRole('combobox')).toHaveValue('org-2')
-    );
+    await waitFor(() => expectSelectorShows('org-2'));
     expect(store.organizations.selectedId).toBe('org-2');
   });
 
   it('changes the selection on global settings without leaving the page', async () => {
     renderDashboard('/settings');
     await waitFor(() => expect(store.organizations.loading).toBe(false));
-    selectOrganization('org-2');
+    await selectOrganization('org-2');
     expect(store.organizations.selectedId).toBe('org-2');
     expect(screen.getByTestId('path')).toHaveTextContent('/settings');
-    expect(screen.getByRole('combobox')).toHaveValue('org-2');
+    expectSelectorShows('org-2');
   });
 
   it('navigates from network administration to the selected organization', async () => {
     renderDashboard('/network');
     await waitFor(() => expect(store.organizations.loading).toBe(false));
-    selectOrganization('org-2');
+    await selectOrganization('org-2');
     await waitFor(() =>
       expect(screen.getByTestId('path')).toHaveTextContent('/org/org-2')
     );
@@ -237,7 +243,7 @@ describe('organization switching with the real router and store', () => {
     responses.get('org-1')!('Old team');
     expect(screen.getByTestId('rows')).toHaveTextContent('Old team');
 
-    selectOrganization('org-2');
+    await selectOrganization('org-2');
     await waitFor(() => expect(mounted).toEqual(['org-1', 'org-2']));
     expect(disposed).toEqual(['org-1']);
     expect(screen.getByTestId('rows')).toBeEmptyDOMElement();
@@ -269,20 +275,20 @@ describe('organization switching with the real router and store', () => {
     });
     renderDashboard('/org/org-2/teams', ScopedPage);
     await waitFor(() => expect(mounted).toEqual(['org-2']));
-    expect(screen.getByRole('combobox')).toHaveValue('org-2');
+    expectSelectorShows('org-2');
   });
 
   it('settles on the last choice when selections change rapidly', async () => {
     renderDashboard();
     await waitFor(() => expect(store.organizations.loading).toBe(false));
-    selectOrganization('org-2');
+    await selectOrganization('org-2');
     // User input events run in separate tasks; let the router commit each event.
     await new Promise((resolve) => setTimeout(resolve, 0));
-    selectOrganization('org-1');
+    await selectOrganization('org-1');
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(store.organizations.selectedId).toBe('org-1');
     expect(screen.getByTestId('path')).toHaveTextContent('/org/org-1/teams');
-    expect(screen.getByRole('combobox')).toHaveValue('org-1');
+    expectSelectorShows('org-1');
     expect(localStorage.getItem('castmill_last_organization_id')).toBe('org-1');
   });
 
@@ -297,7 +303,7 @@ describe('organization switching with the real router and store', () => {
   it('redirects client-side navigation to an unknown organization', async () => {
     const history = renderDashboard();
     await waitFor(() => expect(store.organizations.loading).toBe(false));
-    selectOrganization('org-2');
+    await selectOrganization('org-2');
     // Let the switch settle so it cannot mask the redirect under test.
     await waitFor(() =>
       expect(screen.getByTestId('path')).toHaveTextContent('/org/org-2/teams')

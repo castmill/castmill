@@ -11,7 +11,7 @@ import {
 } from 'solid-js';
 import './sidepanel.scss';
 import PanelItem from '../panel-item/panel-item';
-import { Dropdown, useMediaQuery } from '@castmill/ui-common';
+import { ComboBox, useMediaQuery } from '@castmill/ui-common';
 import {
   NAV_COLLAPSED_QUERY,
   NAV_DRAWER_ID,
@@ -40,6 +40,11 @@ import { canPerformAction } from '../../services/permissions.service';
 import { addonAllowedForRole } from '../../utils/addon-access';
 
 const addOnBasePath = `${baseUrl}/assets/addons`;
+
+interface OrganizationOption {
+  id: string;
+  name: string;
+}
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -124,6 +129,32 @@ const SidePanel: Component<{ addons: AddOnTree }> = (props) => {
   const { t } = useI18n();
   const navigate = useNavigate();
   const location = useLocation();
+
+  const selectedOrganization = (): OrganizationOption | undefined => {
+    const org = store.organizations.data.find(
+      (o) => o.id === store.organizations.selectedId
+    );
+    return org ? { id: org.id, name: org.name } : undefined;
+  };
+
+  const organizationsKey = () =>
+    store.organizations.data.map((org) => `${org.id}:${org.name}`).join('|');
+
+  const fetchOrganizations = async (
+    page: number,
+    pageSize: number,
+    searchQuery: string
+  ) => {
+    const query = searchQuery.trim().toLocaleLowerCase();
+    const matches = store.organizations.data
+      .filter((org) => org.name.toLocaleLowerCase().includes(query))
+      .map((org) => ({ id: org.id, name: org.name }));
+    const start = (page - 1) * pageSize;
+    return {
+      count: matches.length,
+      data: matches.slice(start, start + pageSize),
+    };
+  };
 
   /*
   Addons include a "mount_point" property that is a period separated string that 
@@ -259,17 +290,24 @@ const SidePanel: Component<{ addons: AddOnTree }> = (props) => {
           </div>
         </Show>
         <div class="top">
-          <Show when={store.organizations.data.length > 0}>
-            <Dropdown
+          {/* Keyed so the list reloads when organizations are added or removed. */}
+          <Show
+            when={store.organizations.data.length > 0 && organizationsKey()}
+            keyed
+          >
+            <ComboBox<OrganizationOption>
               id="organization-selector"
-              name="organization"
               label={t('sidebar.organization')}
-              items={store.organizations.data.map((org) => ({
-                name: org.name,
-                value: org.id,
-              }))}
-              value={store.organizations.selectedId}
-              onSelectChange={(value, name) => {
+              placeholder={t('sidebar.searchOrganizations')}
+              closeLabel={t('common.close')}
+              value={selectedOrganization()}
+              fetchItems={fetchOrganizations}
+              renderItem={(org) => (
+                <span class="organization-option">{org.name}</span>
+              )}
+              onSelect={(org) => {
+                const value = org.id;
+                const name = org.name;
                 if (!value) {
                   return;
                 }

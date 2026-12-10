@@ -830,6 +830,7 @@
   },
   "sidebar": {
     "organization": "المنظمة",
+    "searchOrganizations": "بحث المنظمات...",
     "channels": "القنوات",
     "automations": "الأتمتة",
     "teams": "الفرق",

@@ -825,6 +825,7 @@
   },
   "sidebar": {
     "organization": "Organisation",
+    "searchOrganizations": "Sök organisationer...",
     "channels": "Kanaler",
     "automations": "Automatiseringar",
     "teams": "Team",
