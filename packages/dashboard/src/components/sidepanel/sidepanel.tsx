@@ -210,7 +210,13 @@ const SidePanel: Component<{ addons: AddOnTree }> = (props) => {
       return;
     }
     if (event.key !== 'Tab') return;
-    if (document.querySelector('[data-modal-overlay]')) return;
+    // Modals and the picker sheet trap focus themselves.
+    if (
+      document.querySelector('[data-modal-overlay]') ||
+      document.querySelector('[data-combobox-sheet]')
+    ) {
+      return;
+    }
 
     // Keep focus inside the open drawer.
     const items = focusables();

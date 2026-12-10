@@ -348,6 +348,31 @@ describe('SidePanel responsive navigation', () => {
     overlay.remove();
   });
 
+  it('keeps focus in the organization picker sheet inside the drawer', async () => {
+    mockViewport(PHONE);
+    renderPanel();
+    navDrawer.open();
+
+    fireEvent.click(document.getElementById('organization-selector-trigger')!);
+    const sheet = await waitFor(() => {
+      const element = document.querySelector<HTMLElement>(
+        '[data-combobox-sheet]'
+      );
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    expect(panel().contains(sheet)).toBe(false);
+
+    const search = sheet.querySelector<HTMLInputElement>(
+      '#organization-selector'
+    )!;
+    search.focus();
+    fireEvent.keyDown(search, { key: 'Tab', shiftKey: true });
+
+    expect(sheet.contains(document.activeElement)).toBe(true);
+    expect(panel().contains(document.activeElement)).toBe(false);
+  });
+
   it('preserves the original opener when the viewport changes while open', () => {
     const viewport = mockViewport(PHONE);
     renderPanel();
