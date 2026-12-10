@@ -45,6 +45,17 @@ export type VideoPlaybackControllerFactory = (
   }
 ) => VideoPlaybackController;
 
+/** `@shape` of a `fontScale` template, from its width / height ratio. */
+export type WidgetShape =
+  | 'portrait'
+  | 'square'
+  | 'landscape'
+  | 'wide'
+  | 'ultrawide';
+
+/** `@size` of a `fontScale` template: compact when its base font is under 4px. */
+export type WidgetSize = 'compact' | 'regular';
+
 export interface PlayerGlobals {
   target: 'thumbnail' | 'preview' | 'poster';
   /**
@@ -91,6 +102,13 @@ export interface PlayerGlobals {
    * an automation interruption. Errors thrown by the callback are ignored.
    */
   onItemStart?: (info: PlaylistItemStart) => void;
+  /**
+   * Read by the `@shape` binding. Set by each template for its components
+   * (undefined without `fontScale`); not meant to be provided by the host.
+   */
+  shapeAccessor?: () => WidgetShape | undefined;
+  /** Read by the `@size` binding, like `shapeAccessor`. */
+  sizeAccessor?: () => WidgetSize | undefined;
 }
 
 export function isPreviewLoadFrozen(globals: PlayerGlobals): boolean {

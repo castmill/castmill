@@ -33,7 +33,7 @@ The icons are served at URLs like:
 |--------|------|-----------|------------|-------|
 | Image | `image` | ✅ | ✅ | Dark |
 | Video | `video` | ✅ | ✅ | Dark |
-| Weather | `weather` | ✅ | ✅ | Dark |
+| Weather | `weather` | ✅ | ✅ | Brand (cobalt) |
 | Web | `web` | ✅ | ✅ | Dark |
 | Intro | `intro` | ✅ | ✅ | Dark |
 | QR Code | `qr-code` | ✅ | ✅ | Light (traditional) |
@@ -195,9 +195,10 @@ This ensures icons work correctly regardless of the deployment URL.
 ## Widget-Specific Icon Designs
 
 ### Weather Widget
-- Sun with rays (upper right)
-- Layered clouds: gray (back) + white (front)
-- Drop shadows for depth
+- Thermochrome tile: cobalt `#1F45C8` rounded tile with a darker `#163A9E` border
+- Saffron `#FFB81C` quarter-slab (sun) bleeding from the top-right, clipped to the tile, with three short rays
+- Heavy white degree ring at the bottom-left
+- Flat colour only, no filters or shadows; the small icon drops the rays
 
 ### Image Widget  
 - Picture frame with mountains and sun

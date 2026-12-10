@@ -23,7 +23,7 @@ import { TimelineWidget } from '../timeline-widget';
 import { render } from 'solid-js/web';
 import { Template, TemplateComponent } from './template';
 import { TemplateConfig } from './binding';
-import { JsonWidget } from '../../interfaces';
+import { JsonWidget, JsonWidgetFont } from '../../interfaces';
 import { JsonWidgetConfig } from '../../interfaces/json-widget-config.interface';
 import {
   isPreviewLoadFrozen,
@@ -43,7 +43,7 @@ export interface TemplateWidgetOptionsOld {
   name: string;
   template: any; // We specify any, but it should be JsonTemplate.
   config: TemplateConfig;
-  fonts?: { url: string; name: string }[];
+  fonts?: JsonWidgetFont[];
   medias: string[];
   style: JSX.CSSProperties;
   classes?: string;
@@ -51,7 +51,7 @@ export interface TemplateWidgetOptionsOld {
 export interface TemplateWidgetOptions {
   widget: JsonWidget;
   config: JsonWidgetConfig;
-  fonts?: { url: string; name: string }[];
+  fonts?: JsonWidgetFont[];
   medias?: string[];
   style?: JSX.CSSProperties;
   classes?: string;
@@ -255,6 +255,13 @@ export class TemplateWidget extends TimelineWidget {
               });
             }
             return from(fontFaces[font.name]);
+          }),
+          // An optional font must never block the widget: it renders with
+          // the fallback families of its CSS instead.
+          catchError((error) => {
+            if (!font.optional) throw error;
+            console.warn(`Optional font ${font.name} failed to load`, error);
+            return of('font:optional-failed');
           })
         )
       )

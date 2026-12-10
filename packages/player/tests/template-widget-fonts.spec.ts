@@ -1,0 +1,164 @@
+import { expect } from 'chai';
+import { afterEach, beforeEach, describe, it } from 'mocha';
+// @ts-ignore jsdom is hoisted from other workspaces without type declarations.
+import { JSDOM } from 'jsdom';
+
+import { TemplateWidget } from '../dist/index.js';
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe('TemplateWidget optional fonts', () => {
+  const g = globalThis as any;
+  const keys = [
+    'window',
+    'document',
+    'Node',
+    'HTMLElement',
+    'Element',
+    'MutationObserver',
+    'getComputedStyle',
+    'requestAnimationFrame',
+    'cancelAnimationFrame',
+    'FontFace',
+  ];
+  const saved: Record<string, unknown> = {};
+  let dom: any;
+  let added: string[];
+  let warnings: unknown[][];
+  let errors: unknown[][];
+  const { warn, error } = console;
+
+  beforeEach(() => {
+    dom = new JSDOM('<!doctype html><div id="root"></div>');
+    keys.forEach((key) => {
+      saved[key] = g[key];
+      g[key] = key === 'window' ? dom.window : dom.window[key];
+    });
+    g.document = dom.window.document;
+    g.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
+    g.requestAnimationFrame = (callback: () => void) => setTimeout(callback, 0);
+    g.cancelAnimationFrame = (id: ReturnType<typeof setTimeout>) =>
+      clearTimeout(id);
+    added = [];
+    // Fonts named "broken*" fail to load, like a missing file or bad CORS.
+    g.FontFace = class {
+      constructor(public family: string) {}
+      load() {
+        return this.family.indexOf('broken') === 0
+          ? Promise.reject(new Error('Font download failed'))
+          : Promise.resolve(this);
+      }
+    };
+    Object.defineProperty(dom.window.document, 'fonts', {
+      value: {
+        add: (font: { family: string }) => added.push(font.family),
+        delete: () => {},
+      },
+    });
+    warnings = [];
+    errors = [];
+    console.warn = (...args: unknown[]) => warnings.push(args);
+    console.error = (...args: unknown[]) => errors.push(args);
+  });
+
+  afterEach(() => {
+    console.warn = warn;
+    console.error = error;
+    keys.forEach((key) => (g[key] = saved[key]));
+  });
+
+  const render = async (
+    fonts: { name: string; url: string; optional?: boolean }[],
+    getMedia = async (url: string) => url
+  ) => {
+    const widget = new TemplateWidget({ getMedia } as any, {
+      widget: {
+        name: 'fonts',
+        template: { type: 'text', name: 'text', opts: { text: 'Ready' } },
+      } as any,
+      fonts,
+      config: { options: {}, data: {} } as any,
+      globals: { target: 'poster' },
+    });
+    const root = dom.window.document.getElementById('root');
+    let ready = false;
+    const blocks: unknown[] = [];
+    const blocking = widget.blocked$().subscribe((value) => {
+      if (value) blocks.push(value);
+    });
+    const showing = widget.show(root, 0).subscribe(() => (ready = true));
+    await flush();
+    await flush();
+    return {
+      root,
+      blocks,
+      isReady: () => ready,
+      dispose: async () => {
+        showing.unsubscribe();
+        blocking.unsubscribe();
+        await widget.unload();
+      },
+    };
+  };
+
+  it('renders when an optional font fails and loads the other fonts', async () => {
+    const shown = await render([
+      { name: 'broken-numerals', url: '/numerals.woff2', optional: true },
+      { name: 'labels', url: '/labels.woff2' },
+    ]);
+    try {
+      expect(shown.isReady()).to.equal(true);
+      expect(shown.blocks).to.have.length(0);
+      expect(shown.root.textContent).to.equal('Ready');
+      expect(added).to.deep.equal(['labels']);
+      expect(warnings).to.have.length(1);
+      expect(String(warnings[0][0])).to.contain('broken-numerals');
+      expect(errors).to.have.length(0);
+    } finally {
+      await shown.dispose();
+    }
+  });
+
+  it('renders when an optional font cannot be fetched from the cache', async () => {
+    const shown = await render(
+      [{ name: 'numerals', url: '/numerals.woff2', optional: true }],
+      async () => {
+        throw new Error('Offline');
+      }
+    );
+    try {
+      expect(shown.isReady()).to.equal(true);
+      expect(shown.blocks).to.have.length(0);
+      expect(warnings).to.have.length(1);
+    } finally {
+      await shown.dispose();
+    }
+  });
+
+  it('still blocks when a required font fails', async () => {
+    const shown = await render([
+      { name: 'numerals', url: '/numerals.woff2', optional: true },
+      { name: 'broken-labels', url: '/labels.woff2' },
+    ]);
+    try {
+      expect(shown.isReady()).to.equal(false);
+      expect(shown.blocks).to.have.length(1);
+      expect(shown.root.children.length).to.equal(0);
+      expect(warnings).to.have.length(0);
+    } finally {
+      await shown.dispose();
+    }
+  });
+
+  it('treats optional: false like a required font', async () => {
+    const shown = await render([
+      { name: 'broken-numerals', url: '/numerals.woff2', optional: false },
+    ]);
+    try {
+      expect(shown.isReady()).to.equal(false);
+      expect(shown.blocks).to.have.length(1);
+    } finally {
+      await shown.dispose();
+    }
+  });
+});

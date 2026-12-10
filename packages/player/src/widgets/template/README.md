@@ -285,6 +285,49 @@ borders in `em` (or `%` of the parent) so a design looks the same in any player 
 layout zone or dashboard preview. Avoid `px`, `rem` and viewport units (`vw`, `vh`, `vmin`):
 they don't follow the widget's size.
 
+### Responsive compositions: `@shape` and `@size`
+
+`fontScale` templates can also change their composition with two reactive globals, which
+follow every resize (including one that keeps the base font, such as 1920×1080 to 3840×1080):
+
+| global   | value       | when (r = width / height of the widget)                         |
+| -------- | ----------- | --------------------------------------------------------------- |
+| `@shape` | `portrait`  | r < 0.8                                                         |
+|          | `square`    | 0.8 ≤ r < 1.3                                                   |
+|          | `landscape` | 1.3 ≤ r ≤ 2.4                                                   |
+|          | `wide`      | 2.4 < r ≤ 4                                                     |
+|          | `ultrawide` | r > 4                                                           |
+| `@size`  | `compact`   | the base font is under 4px (smaller than about 768×432 at 16:9) |
+|          | `regular`   | otherwise                                                       |
+
+Use them anywhere a key is read, typically in `$styles` filters and `when` switches:
+
+```json
+{
+  "type": "group",
+  "style": { "position": "absolute", "left": "0", "width": "50%", "height": "100%" },
+  "$styles": [
+    { "filter": { "@shape": "portrait" }, "style": { "width": "100%", "height": "40%" } },
+    { "filter": { "@size": "compact" }, "style": { "width": "60%" } }
+  ],
+  "when": { "switch": { "key": "@size", "cases": { "compact": false, "default": true } } }
+}
+```
+
+Both are undefined without `fontScale`, before the widget has a size and on older player
+builds, so `switch` falls back to `cases.default` and filtered `$styles` do not apply. Make the
+unfiltered style and the `default` cases your main (landscape) composition, so it renders
+everywhere when the globals are missing. The values are computed from the size the template
+already observes (no new browser APIs), so they also work on legacy players.
+
+### Fonts
+
+A widget's `fonts` (`[{ "name", "url" }]`) must all load before it renders; a failed font blocks
+the item. Mark a font as an enhancement with `"optional": true`: if it fails to load, the player
+logs a warning and renders with the fallback families of the `font-family` stack (for example
+`"MyNumerals, 'Roboto Condensed', 'Arial Narrow', sans-serif"`). Older player builds ignore the
+flag and still block on a failure.
+
 ### Visibility: `filter` and `when`
 
 Any component can declare:

@@ -8,6 +8,17 @@
 import { Schema } from './schema.interface';
 import { JsonWidgetTemplate } from './json-widget-template';
 
+/**
+ * A custom font loaded with the widget. Every font must load before the widget
+ * renders, unless it is `optional`: a failed optional font is logged and the
+ * widget renders with its CSS fallback families.
+ */
+export interface JsonWidgetFont {
+  url: string;
+  name: string;
+  optional?: boolean;
+}
+
 export interface JsonWidget {
   id?: number;
   name: string;
@@ -26,7 +37,7 @@ export interface JsonWidget {
   // Whether the requesting organization owns (and may change or delete) the widget
   can_manage?: boolean;
   // Custom fonts included with the widget
-  fonts?: { url: string; name: string }[];
+  fonts?: JsonWidgetFont[];
   // Original assets definition from widget.json
   assets?: {
     icons?: Record<

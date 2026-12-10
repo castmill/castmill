@@ -35,7 +35,7 @@ Castmill includes these system widgets:
 | Image | An image from your media library |
 | Video | A video from your media library |
 | Web | A web page |
-| Weather | Current weather and forecast from Open-Meteo |
+| Weather | Current weather, the next hours and the week from Open-Meteo, coloured by temperature (see [Weather](#weather)) |
 | QR Code | A QR code for a URL or text |
 | Stock Ticker | Stock quotes from Finnhub; needs a Finnhub API key |
 | RSS News | Headlines from an RSS feed |
@@ -45,6 +45,20 @@ Castmill includes these system widgets:
 | Intro | The welcome content placed on newly registered devices |
 
 Your network administrator decides which widgets your organization can use, so your list can differ. Image, Video and Layout Widget are core widgets and are always available, because media and layouts depend on them.
+
+### Weather
+
+The Weather widget colours the whole screen by temperature and adapts its layout to landscape, portrait, square, wide and small zones. Besides **Location** and **Use Fahrenheit**, its options are:
+
+| Option | Effect |
+| --- | --- |
+| **Wind unit** | Automatic (mph with Fahrenheit, otherwise km/h), km/h, mph, m/s or knots |
+| **Theme** | **Temperature colours**, **Night** (always dark, for dim venues) or **Brand** (a dark screen with your **Accent colour** for highlights) |
+| **Content** | **Full forecast**, or **Current conditions only** for small zones and tickers |
+| **Motion** | **Full**, **Calm** (fewer animations, for low-power players) or **Still** (no ambient animation) |
+| **Display duration** | How long new items stay on screen; the full story (now, next hours, week) takes 30 seconds |
+
+Weather data comes from Open-Meteo, which is free for non-commercial use; the screen always shows its attribution. For commercial use, enter the API key of an Open-Meteo subscription in the widget's **Integrations** tab.
 
 ## Using widgets in playlists
 
