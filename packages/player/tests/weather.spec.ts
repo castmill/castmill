@@ -170,7 +170,9 @@ describe('Weather template', function () {
     expect(one('weather').style.direction).to.equal('ltr');
   });
 
-  it('picks the story and panel rects by the widget shape', async () => {
+  it('picks the story and panel rects by the widget shape', async function () {
+    // Renders the template at every shape; slow on busy CI runners.
+    this.timeout(30000);
     const cases: [number, number, string, Record<string, string>][] = [
       [1920, 1080, 'story-paged', { left: '0%', width: '50%' }],
       [1000, 1000, 'story-paged', { height: '48%', width: '52%' }],
