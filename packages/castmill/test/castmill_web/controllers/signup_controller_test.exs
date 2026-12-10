@@ -192,6 +192,7 @@ defmodule CastmillWeb.SignUpControllerTest do
 
       response = json_response(conn, 201)
       assert response["status"] == "ok"
+
       assert {:ok, user_id} =
                Phoenix.Token.verify(
                  CastmillWeb.Endpoint,

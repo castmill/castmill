@@ -280,10 +280,15 @@ describe('OrganizationsInvitationPage', () => {
           'http://localhost:4000/signups/123/users',
           expect.objectContaining({
             method: 'POST',
-            body: expect.stringContaining('"invitation_token":"test-token-123"'),
+            body: expect.stringContaining(
+              '"invitation_token":"test-token-123"'
+            ),
           })
         );
-        expect(loginUser).toHaveBeenCalledWith({ user, token: 'session-token' });
+        expect(loginUser).toHaveBeenCalledWith({
+          user,
+          token: 'session-token',
+        });
         expect(mockNavigate).toHaveBeenCalledWith('/org/123/organization');
         expect(OrganizationsService.acceptInvitation).not.toHaveBeenCalled();
       });
