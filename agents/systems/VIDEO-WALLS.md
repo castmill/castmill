@@ -9,7 +9,7 @@ File and line references were checked against `main` at commit `7d9c53fd` and wi
 - **A wall is a new organization resource** (`video_walls` + `video_wall_devices`). It is separate from the existing single-PC Castmill OS wall (`os_display_layouts`). Members are placed by **physical position and size in millimetres**. The server derives one shared canvas in px and a crop rect for each member.
 - **One channel per wall, enforced by the server.** A member's `devices_channels` rows are replaced with the wall channel. Channel fetch, the offline cache and `has_access_to_playlist` work unchanged.
 - **No leader, no barrier, no peer-to-peer LAN traffic, no new socket topic.** The server clock is the shared reference. Each member estimates its offset over its existing `devices:<id>` socket. The estimator is a port of the legacy player's clock sync, with three fixes. Every member plays the wall playlist as a pure function of time: `pos = (serverNow − origin) mod D`. Members share one LAN, so the error that matters is the error between members, and that is mostly LAN jitter. An optional local time source keeps the wall synchronized through internet outages.
-- **Every member lays out the identical canvas in px and crops it at runtime** (`Renderer.setWallViewport`). Text fitting, wrapping and pagination therefore match at the seams. Layout zones that miss a member's screen are **culled**: that member does not fetch, decode or time them.
+- **Every member lays out the identical canvas in px, crops it and scales the crop to its screen** (`Renderer.setWallViewport`). Text fitting, wrapping and pagination therefore match at the seams. Layout zones that miss a member's screen are **culled**: that member does not fetch, decode or time them.
 - **Durations are a pure function of the JSON** (`wallItemDuration`), so culling never changes a slot length. The timeline is strict in wall mode: no holds, skips or `jumpTo`. Automations are off on members.
 - **Video drift is corrected locally.** The MVP uses a learned start-latency offset and rare seeks. Phase 2 adds `playbackRate` nudges where the platform supports them.
 - **Sync quality depends on the platform, and the product says so.** Electron, Castmill OS and modern Android get about 1–2 frames. webOS and legacy players are best effort. The editor shows each member's expected tier. A filmed test pattern is the release gate.
@@ -23,7 +23,7 @@ File and line references were checked against `main` at commit `7d9c53fd` and wi
 - **Peer-to-peer LAN sync between browser players.** Browsers cannot listen on a socket. Legacy players have no native hooks. An https page is probably blocked from `ws://` LAN addresses (*to verify on devices*). This is a Phase 3 option, and only if Phase 0/1 measurements show it is needed.
 - Interactive content, live streams and web pages are not synchronized. They are allowed, with a warning.
 - Per-tile transcoding in the MVP (see §12).
-- **Inherited single-PC limits.** The 2000 px bezel limit and the 8192 px per-side limit belong only to the single-PC Castmill OS wall. Multi-player walls use mm placement and have no such limits. The only cap is a canvas-px cap that takes effect for walls about 10 m wide or more (§3).
+- **Inherited single-PC limits.** The 2000 px bezel limit and the 8192 px per-side limit belong only to the single-PC Castmill OS wall. Multi-player walls use mm placement and have no such limits. Their canvas is capped at 16384 px per side; the physical size at which that cap takes effect depends on pixel density (§3).
 
 ## 3. Geometry and wall entity
 
@@ -51,7 +51,7 @@ video_wall_devices
 
 **Derivation** (`Castmill.WallGeometry`, a pure module covered by ExUnit):
 1. Normalize positions so the minimum x and y are 0. The canvas is the bounding box, `W × H` in mm.
-2. Density per member: `d_i = res_w_i / w_mm_i`. Scale: `k = max(d_i)`, capped at `16384/W_mm` and `16384/H_mm`. The cap only takes effect for walls about 10 m or larger.
+2. Density per member: `d_i = res_w_i / w_mm_i`. Scale: `k = max(d_i)`, capped at `16384/W_mm` and `16384/H_mm`. For example, five 1200 mm-wide 3840 px panels in a row reach the cap at 6 m.
 3. `canvas = ceil(W·k) × ceil(H·k)`. Each member gets `rect = (x, y, w, h)·k` in canvas px.
 4. Players never see mm. Each member receives `wall: {canvas: {w, h}, rect, revision, content_rev, origin, switch_at, audio, trim_ms, …}`.
 
@@ -64,7 +64,7 @@ video_wall_devices
 - devices come from different organizations, a device is already in another wall, or a device drives an OS span wall (`:os_wall`);
 - the user lacks `update` on every member device or `show` on the channel.
 
-Members do not have to be contiguous. Mixed density (a per-member `scale`) comes in Phase 2, only on Full-tier members and only after the Phase 0 transform test passes. `os_displays.ex` keeps its own grid code: the cols/rows/bezel checks (L147-164) are not shared.
+Members do not have to be contiguous. MVP output scaling (§6) fills each logical screen despite the cap and the permitted density variation; larger mixed-density differences come in Phase 2, only on Full-tier members and only after the Phase 0 transform test passes. `os_displays.ex` keeps its own grid code: the cols/rows/bezel checks (L147-164) are not shared.
 
 **Saving.** One transaction with `FOR UPDATE` on the wall row, the same as `set_wall`. It replaces the members, rewrites each member's `devices_channels` to `[channel_id]` and bumps `revision` (and `geometry_rev` when geometry changed). After commit, it broadcasts to each member's `devices:<id>` topic (the existing fan-out). Removed members get `wall: nil`.
 
@@ -93,7 +93,7 @@ Members do not have to be contiguous. Mixed density (a per-member `scale`) comes
 - `devices_channels` holds only the wall channel. `Devices.add_channel`/`remove_channel` (`devices.ex:524/536`) return `{:error, :in_video_wall}` for members.
 - **Calendar resolved on the synced clock.** Use `getPlaylistAt(serverNow())` instead of `getPlaylistAt(Date.now())` (`packages/device/src/classes/device.ts:691`). Apply this to **all** devices once a server clock exists, because legacy boards with a broken RTC already pick the wrong entry today.
 - **Fix an existing bug.** `add/update/delete_channel_entry` (`resource_controller.ex:1128-1240`) broadcast nothing; the only broadcasts in that file are at L379-390 and L590. Broadcast `channel_updated` to the channel's devices, and bump any wall that uses the channel.
-- **Content version.** The `wall` config carries a `content_rev` for each playlist the wall can play: a hash of the playlist's `updated_at` and its ancestors' (plus `tiles_rev` if tiles exist). A member refetches until it holds that revision. If it cannot (offline), it plays its cached copy and reports `stale`. Without this check, a member could compute positions over a different item list and nobody would notice.
+- **Content version.** The `wall` config carries a `content_rev` for each playlist the wall can play: a hash of a canonical serialization of its complete ordered playback JSON and recursive dependencies, including referenced zone playlists, widget configurations, templates and media metadata/versions used in playback (plus `tiles_rev` if tiles exist). Include item ordering, durations and options; exclude volatile delivery credentials and unrelated timestamps. Compute the hash from the same consistent snapshot that is served to members, and recompute and notify affected walls on every relevant dependency mutation. Parent playlist timestamps alone do not capture item or widget edits. A member verifies the fetched snapshot and refetches until it holds that revision. If it cannot (offline), it plays its cached copy and reports `stale`. Live data refreshes remain subject to §11.
 
 ## 6. Crop and zone culling
 
@@ -102,13 +102,14 @@ Members do not have to be contiguous. Mixed density (a per-member `scale`) comes
 - It sets `left: −x px`, `top: −y px` and `clip: rect(y, x+w, y+h, x)` in px. The clip is constant, so a resize cannot make it stale.
   - The existing %-based `setViewport` (renderer.ts:149-197) reads the parent size once and writes the clip in px (L151-153, L177-182), so its clip goes stale after a resize.
   - `clip: rect` works on Chrome 38 because the content element is absolute. `clip-path` (L189) is ignored there.
-- The element sits inside the orientation wrapper (`packages/device/src/classes/orientation.ts:67-78`; stage `overflow:hidden` at L70, content element at L75-77). Rotated members therefore work in logical coordinates.
-- **`clearViewport()`** resets width, height, left, top, `clip`, `clip-path` and `data-clip` when a device leaves a wall.
+- A separate outer crop wrapper maps that `w × h` region to the member's reported logical resolution: `scaleX = res_w/w`, `scaleY = res_h/h`, with origin at the crop's top-left. It clips to the logical screen; the inner canvas and its layout remain unchanged. The small allowed aspect mismatch can cause slight non-uniform scaling, and the canvas cap can require upscaling. This mapping is required in the MVP, even for equal-density panels.
+- The wrappers sit inside the orientation wrapper (`packages/device/src/classes/orientation.ts:67-78`; stage `overflow:hidden` at L70, content element at L75-77). Rotated members therefore work in logical coordinates. Validate the outer transform and video-plane clipping on target hardware in Phase 0; a tier that fails needs the tile fallback before it can show spanning video correctly.
+- **`clearViewport()`** resets the crop and outer scale, including width, height, left, top, `clip`, `clip-path` and `data-clip`, when a device leaves a wall.
 - **Clean-ups.**
   - Delete the dead transform branch (renderer.ts:155-164; `useTransform = false`).
   - `restoreParent` rewrites the whole `style` attribute (clip-parent.ts:34-37), which would undo a viewport applied during a top-level transition. Make it restore only `overflow` and `perspective`, and apply wall changes only at `switch_at`.
 - **Wall region in globals.** Add `PlayerGlobals.wall = {visible: CanvasRect, box?: CanvasRect, eps, strictTimeline: true}` (player-globals.interface.ts:48-94).
-  - The device sets `box = canvas`, `visible = rect`, and `eps` = 1 screen px in canvas units.
+  - The device sets `box = canvas`, `visible = rect`, and `eps` to 1 screen px converted to canvas units per axis using the outer scale.
   - Globals already flow into nested zone playlists through `Playlist.fromJSON` (playlist.ts:256-264).
   - The presence of `wall` is what defines wall mode.
 
@@ -123,7 +124,7 @@ Members do not have to be contiguous. Mixed density (a per-member `scale`) comes
 2. **`Layer.fromJSON`** (layer.ts:132-169) computes `widgetBox = fitContain(wall.box, effectiveAspect)`. If `json.style` sets width, height, left or top (`computeWidgetStyle`, layer.ts:141), it sets `box = undefined`, and nothing below is culled.
 3. **`TemplateWidget`** sets `regionBox` only when the root component is a `LayoutComponent`. A layout nested in a group, a scroller or another component is never culled.
 4. **Zones carry their rect.** Add numeric `zone` rects to `LayoutContainer` for the `layoutRef` and `zones` formats only (layout.tsx:192-198, 53-73). Legacy `containers` and `Layer.fromPlaylist` (layer.ts:181-240) are never culled.
-5. **In `<Layout>`'s `For`** (layout.tsx:323-335), a zone whose box overlaps `visible` by no more than `eps` becomes a `CulledZone`: a hidden div that calls `onReady` and creates no Playlist, Renderer, timer, idle effect or fetch. Visible zones get `globals.wall.box = zoneBox`, so nested layouts recurse.
+5. **In `<Layout>`'s `For`** (layout.tsx:323-335), a zone whose box overlaps `visible` by no more than `eps` on either axis becomes a `CulledZone`: a hidden div that calls `onReady` and creates no Playlist, Renderer, timer, idle effect or fetch. Visible zones get `globals.wall.box = zoneBox`, so nested layouts recurse.
 6. **Other changes in wall mode:**
    - zone divs get `overflow:hidden` (L604);
    - `LayoutComponent.fromJSON` skips building its JSON-only playlists (L147-151);
@@ -255,7 +256,7 @@ It worked, and the new clock keeps its core: min-RTT selection and the midpoint 
 
 | Trigger | `switch_at` |
 |---|---|
-| Playlist edit | `origin + k·D_old`: the first cycle boundary at least 8 s ahead, rounded to a whole second. It becomes the new `origin`. There is no debounce and no mid-item restart; edits within one cycle coalesce. |
+| Playlist edit | `origin + k·D_old`: the exact first cycle boundary at least 8 s ahead. It becomes the new `origin`. If desired, round the lead-time deadline up to a whole second **before** choosing the boundary, never the boundary itself. There is no debounce and no mid-item restart; edits within one cycle coalesce. |
 | Channel change, membership change, "Resync" | `now + 8 s` |
 | Calendar boundary | the entry start, which every member knows in advance |
 
@@ -270,9 +271,10 @@ It worked, and the new clock keeps its core: min-RTT selection and the midpoint 
 
 ## 10. Video sync (`widgets/template/video.tsx`, wall mode)
 
-- **Expected position:** `exp = now() − itemStartServer`, taken from the fixed offsets, not from when the widget mounted.
-- **Start.** `play(offset)` sets `currentTime`, then calls `play()` (video.tsx:296-310), and the first frame appears 50–500 ms later. Start at `exp + startLatencyEMA`. The EMA starts at 150 ms and is learned from `play` → `playing` and `seeking` → `seeked`.
-- **Loop.** Sample every 250 ms. `err = currentTime·1000 − exp`, taken as the median of the last 5 samples.
+- **Expected position:** derive video-local elapsed time from the shared clock, traversing each enclosing playlist/layout's fixed item offsets and zone cycle modulo, then the video's timeline offset and repeat behavior. Do not use time since the top-level item start as the video position. For a looping video of duration `V`, `exp = elapsed mod V`; for example, 12 s into a 10 s video loop is 2 s even inside a 30 s layout.
+- **Start.** `play(offset)` sets `currentTime`, then calls `play()` (video.tsx:296-310), and the first frame appears 50–500 ms later. Start at `exp + startLatencyEMA`. The EMA starts at 150 ms and is learned from `play` → `playing` and `seeking` → `seeked`. Wrap latency-compensated targets modulo `V` for looping video.
+- **Loop.** Sample every 250 ms. For looping video, compare `currentTime·1000` and `exp` using the signed shortest circular difference in `[-V/2, V/2)`; otherwise use their linear difference. Use the median of the last 5 samples. Seek targets including `seekLatencyEMA` are wrapped modulo `V`.
+- **Non-looping video.** Clamp expected and latency-compensated positions to the playable duration. At the end, hold the last frame until the enclosing slot ends and stop drift correction rather than repeatedly seeking past the media end.
 
 | \|err\| | MVP (seek only) | Phase 2 (rate available) |
 |---|---|---|
@@ -323,8 +325,8 @@ It worked, and the new clock keeps its core: min-RTT selection and the midpoint 
 **Mechanics (Phase 2 only if Phase 0 fails on webOS or Crosswalk):**
 - **Table.** `media_tiles(media_id, source_file_id, spec_hash, crop px, out px, file_id, status)`, kept out of `files_medias`. Tile storage counts toward quotas the same way `Feeds.Media` does (quotas.ex:322, 351).
 - **Encoding.** One `split`/`crop` ffmpeg pass per (media, wall), with its own arguments rather than `ffmpeg_args`, because `-vf scale` (L315-316) cannot share a stream with a crop `-filter_complex`.
-  - Crop and output sizes are even and never upscaled.
-  - `-fps_mode passthrough -an`. Forcing CFR would shift frame timing relative to the audio member's poster. Keyframe alignment is unnecessary, because each member seeks its own file.
+  - Crop and encoded output sizes are even and never upscaled; the member's viewport can still scale the resulting tile to its screen (§6).
+  - Use `-fps_mode passthrough` and preserve the source audio stream, when present, in every tile with its timestamps aligned to video. The selected audio member can then play its tile's audio; the others remain muted (§8.7). Forcing CFR would shift frame timing relative to audio. Keyframe alignment is unnecessary, because each member seeks its own file.
   - Planner math uses the ffprobe dimensions of the **poster file**, stored in `files.meta`. Using the source's dimensions would put tiles about 0.75 % off, roughly 4–8 px at the seams on a 2× canvas.
   - A tile is rejected if its duration differs from `meta.duration` by more than 1 frame.
 - **Reconcile** is enqueued from the transcode **completion listener** (not `handle_process_result`, which only returns a value: video_transcoder.ex:234-247), and on wall save, playlist save and channel-entry changes.
@@ -423,12 +425,12 @@ Steady state, p95 between screens; these are estimates until measured in Phase 0
 - **Build:** the `time` handler, `ServerClock`, `clock.ts` + `origin`, and a canvas-spanning test pattern (a moving bar crossing seams plus a millisecond counter) on a hard-coded `setWallViewport`.
 - **Film it at 240 fps** on Electron, modern Android, webOS 4, webOS 3 / legacy, and Crosswalk. Use wired members, plus one Wi-Fi member to measure that risk.
 - **Gates:**
-  - a spanning `<video>` under `setWallViewport` on webOS 3/4 and Crosswalk: is the hardware plane offset and clipped? The answer decides between runtime crop and tiles for those tiers;
+  - a spanning `<video>` under the scaled `setWallViewport` on webOS 3/4 and Crosswalk: is the hardware plane scaled, offset and clipped? The answer decides between runtime crop and tiles for those tiers; test the outer scale on all MVP tiers;
   - memory at 2×1 and 2×2;
   - the measured `err_ms`;
   - analytic zone boxes match `getBoundingClientRect` within 1 px;
   - a 2×4 wall with one video per zone keeps each member at 1 decoder (2 during preloads);
-  - the transform-scale test for Phase 2 mixed density;
+  - the transform-scale test for MVP cap/density variation and Phase 2 mixed density;
   - the `ws://` LAN reachability check from https pages (information only).
 - **Ship now,** because both are useful on their own: the channel-entry push and `getPlaylistAt(serverNow)`.
 
@@ -444,6 +446,7 @@ Steady state, p95 between screens; these are estimates until measured in Phase 0
 - **Device:** `ServerClock` (periodic resync, sliding window, mono base, persisted seed); `WallController` with direct playback; `collectVisibleMedia` prefetch; first-layer prepare before `switch_at`; mute; automations off.
 - **Video:** start-latency compensation and seek-only correction.
 - **CI:** a Playwright harness with 4 pages, injected clock offsets (±10 s) and asymmetric jitter (20–200 ms). It decodes the timecode from screenshots and asserts p95.
+- **Regression cases:** item reorder/edit, widget-config edit and nested zone-playlist edit each change `content_rev`; unchanged snapshots hash identically. Check capped 5×3 UHD geometry and 2 % density variation fill every logical screen without changing inner layout; fractional-second cycles switch on exact boundaries; nested looping videos and compensated seeks wrap correctly, while non-looping videos hold at end.
 
 **Phase 2: accuracy and resilience**
 - **Accuracy:**
@@ -451,8 +454,8 @@ Steady state, p95 between screens; these are estimates until measured in Phase 0
   - the webOS rate test on hardware;
   - the `trim_ms` UI, driven by the test pattern.
 - **Resilience:** the optional local time source (SCAP `ntpServerAddress`, `castmill.conf [time]`, `clock_source` reporting).
-- **Content:** `data_at` alignment for data widgets; mixed density (`scale`), Full tier only.
-- **Poster crop tiles:** only if Phase 0 failed on webOS or Crosswalk; otherwise skip.
+- **Content:** `data_at` alignment for data widgets; larger mixed-density differences, Full tier only.
+- **Poster crop tiles:** only if Phase 0 failed on webOS or Crosswalk; otherwise skip. Test an all-tiled wall with and without source audio: only the selected member is audible and tile audio stays synchronized.
 - **Product:** wall status history, a "degraded" automation event, a `:video_walls` quota, `teams_video_walls`.
 
 **Phase 3: reach and quality (only on demand)**
@@ -471,7 +474,7 @@ Steady state, p95 between screens; these are estimates until measured in Phase 0
 6. **Offline cold start without a sample?** Play cached content (seeded or unsynced, and flagged) rather than show black.
 7. **Audio?** One chosen member (default: top-left); the others are muted.
 8. **Automations on members?** Off in the MVP; wall-level automations later.
-9. **Maximum size?** 16 members. There is no per-side or bezel limit; the canvas cap only matters for walls of about 10 m or more. The limit may be lower on legacy hardware after Phase 0.
+9. **Maximum size?** 16 members. There is no physical per-side or bezel limit; the 16384 px per-side canvas cap depends on pixel density and can apply well below 10 m (§3). The member limit may be lower on legacy hardware after Phase 0.
 10. **Tiles?** Only as the webOS/Crosswalk fallback (Phase 2, if Phase 0 fails), or for sharpness from a master (Phase 3, opt-in, N× storage).
 11. **Permissions?** Devices `show` to view a wall, and `update` on every member to change it. Team-scoped walls in Phase 2.
 12. **Local time source?** Optional (Phase 2). Recommended for sites where the wall must stay synchronized through internet outages, together with wired Ethernet for all members.
