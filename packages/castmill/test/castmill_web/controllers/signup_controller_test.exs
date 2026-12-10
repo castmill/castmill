@@ -2,6 +2,7 @@ defmodule CastmillWeb.SignUpControllerTest do
   use CastmillWeb.ConnCase
 
   import Castmill.NetworksFixtures
+  import Castmill.OrganizationsFixtures, only: [organization_fixture: 1]
   alias CastmillWeb.Router.Helpers
   alias CastmillWeb.Router.Helpers, as: Routes
 
@@ -189,9 +190,62 @@ defmodule CastmillWeb.SignUpControllerTest do
           valid_params
         )
 
-      assert json_response(conn, 201)["status"] == "ok"
+      response = json_response(conn, 201)
+      assert response["status"] == "ok"
+      assert {:ok, user_id} =
+               Phoenix.Token.verify(
+                 CastmillWeb.Endpoint,
+                 CastmillWeb.Secrets.get_dashboard_user_token_salt(),
+                 response["token"]
+               )
+
+      assert user_id == response["user"]["id"]
       # Assert the user was logged in
       assert get_session(conn, :user)
+    end
+
+    test "creates an authenticated user and accepts an organization invitation", %{
+      conn: conn,
+      signup: signup
+    } do
+      organization = organization_fixture(%{network_id: signup.network_id})
+
+      {:ok, invitation} =
+        Castmill.Organizations.create_organizations_invitation(%{
+          organization_id: organization.id,
+          email: signup.email,
+          role: :member
+        })
+
+      conn =
+        post(conn, Helpers.sign_up_path(conn, :create_user, signup.id), %{
+          "email" => signup.email,
+          "credential_id" => "invited_credential_id",
+          "public_key_spki" => Base.encode64("public_key"),
+          "invitation_token" => invitation.token
+        })
+
+      response = json_response(conn, 201)
+      user_id = response["user"]["id"]
+
+      assert {:ok, ^user_id} =
+               Phoenix.Token.verify(
+                 CastmillWeb.Endpoint,
+                 CastmillWeb.Secrets.get_dashboard_user_token_salt(),
+                 response["token"]
+               )
+
+      assert Castmill.Organizations.get_invitation(invitation.token).status == "accepted"
+      assert Castmill.Organizations.get_organizations_user(organization.id, user_id)
+
+      session =
+        build_conn()
+        |> put_req_header("origin", "https://dashboard.example.com")
+        |> put_req_header("authorization", "Bearer " <> response["token"])
+        |> get(~p"/sessions/")
+        |> json_response(200)
+
+      assert session["user"]["id"] == user_id
     end
 
     test "handles errors during user creation from signup", %{conn: conn, signup: signup} do
