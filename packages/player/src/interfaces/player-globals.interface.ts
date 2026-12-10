@@ -64,6 +64,12 @@ export interface PlayerGlobals {
    * Default: false
    */
   muted?: boolean;
+  /**
+   * Set by dashboard previews while they are paused: a template parked at the
+   * start of its item then shows its `previewTime` frame instead of the empty
+   * start of its entrance animations. Never set on devices.
+   */
+  showPreviewFrames?: boolean | (() => boolean);
   /** Keep a paused editor preview at its requested position while assets load. */
   freezePreviewDuringLoad?: boolean | (() => boolean);
   /** Set by the owning playlist: only a sole item loops back within its slot. */

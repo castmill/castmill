@@ -439,6 +439,8 @@ export const WidgetView: Component<WidgetViewProps> = (props) => {
     const playlist = Playlist.fromJSON(jsonPlaylist, resourceManager, {
       target: 'preview',
       freezePreviewDuringLoad: true,
+      // Paused, a widget parked at 0:00 shows its settled preview frame.
+      showPreviewFrames: () => !playerUI?.isPlaying,
       screenScale: previewScreenScale(() =>
         document.getElementById('player-widget')
       ),

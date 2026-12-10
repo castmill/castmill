@@ -2408,7 +2408,9 @@ const template = () =>
       ),
       colophon(),
     ],
-    { fontScale: true }
+    // Previews parked at 0:00 show the settled poster: every entrance has
+    // finished (the colophon ends at 2.2 s) and chapter 2 starts at 10 s.
+    { fontScale: true, previewTime: 2500 }
   );
 
 // ---------------------------------------------------------------------------

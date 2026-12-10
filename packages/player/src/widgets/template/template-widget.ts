@@ -384,8 +384,28 @@ export class TemplateWidget extends TimelineWidget {
     return 'template/widget';
   }
 
+  /**
+   * The frame a paused preview shows for `offset`: the template's
+   * `previewTime` when parked at the start of the item, else `offset`.
+   */
+  private previewFrame(offset: number): number {
+    const show = this.opts.globals.showPreviewFrames;
+    if (offset !== 0 || !(typeof show === 'function' ? show() : show)) {
+      return offset;
+    }
+    const time = this.opts.widget.template.previewTime;
+    if (typeof time !== 'number' || !isFinite(time) || time <= 0) return offset;
+    const duration = this.duration();
+    return duration > 0 && time >= duration ? offset : time;
+  }
+
   seek(offset: number): Observable<[number, number]> {
-    return super.seek(offset).pipe(
+    const frame = this.previewFrame(offset);
+    const seeked = super.seek(frame);
+    // Playback still starts at the requested offset (with the entrance).
+    this.offset = offset;
+    return seeked.pipe(
+      map(([, rest]): [number, number] => [offset, rest]),
       switchMap((result) =>
         this.readiness.pipe(
           // Decoder-blocked zones must reach playback so their playlists can skip.

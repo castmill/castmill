@@ -37,6 +37,10 @@ distance before any digit does.
   the redesign keep their 10 s duration. New items default to 30 s
   (`display_duration`).
 
+`previewTime: 2500` on the template root makes paused dashboard previews show
+the settled poster at 0:00 (after every entrance, before chapter 2 at 10 s);
+playback still starts with the entrance.
+
 Never fake weather: with no data the widget shows neutral "—" placeholders, a
 mild ground and a dim cloud, and no sentence. The Open-Meteo attribution (with
 the observation time) is always shown.

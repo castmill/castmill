@@ -81,6 +81,8 @@ describe('WidgetView', () => {
     Object.defineProperty(player, 'clientHeight', { value: 360 });
     const globals = mocks.fromJSON.mock.calls[0][2] as PlayerGlobals;
     expect(globals.screenScale?.()).toBe(3);
+    // The paused editor shows the widget's settled preview frame.
+    expect((globals.showPreviewFrames as () => boolean)()).toBe(true);
   });
 
   it.each([

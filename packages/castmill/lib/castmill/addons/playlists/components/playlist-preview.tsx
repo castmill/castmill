@@ -102,6 +102,8 @@ export const PlaylistPreview: Component<PlaylistPreviewProps> = (props) => {
     const playlist = Playlist.fromJSON(playlistJSON, resourceManager, {
       target: 'preview',
       freezePreviewDuringLoad: () => !previewPlayer?.isPlaying,
+      // Paused, items parked at their start show their preview frame.
+      showPreviewFrames: () => !previewPlayer?.isPlaying,
       screenScale: previewScreenScale(() => document.getElementById('player')),
     });
     let active = true;

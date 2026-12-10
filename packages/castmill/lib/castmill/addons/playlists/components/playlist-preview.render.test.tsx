@@ -129,8 +129,13 @@ describe('PlaylistPreview', () => {
     const globals = mocks.fromJSON.mock.calls[0][2];
     expect(globals.target).toBe('preview');
     expect(globals.freezePreviewDuringLoad()).toBe(true);
+    expect((globals as PlayerGlobals).showPreviewFrames).toBeTypeOf('function');
+    const showPreviewFrames = (globals as PlayerGlobals)
+      .showPreviewFrames as () => boolean;
+    expect(showPreviewFrames()).toBe(true);
     mocks.player!.isPlaying = true;
     expect(globals.freezePreviewDuringLoad()).toBe(false);
+    expect(showPreviewFrames()).toBe(false);
     // Widgets pick the design of a full screen, not of the small preview.
     const player = container.querySelector('#player') as HTMLElement;
     Object.defineProperty(player, 'clientWidth', { value: 640 });

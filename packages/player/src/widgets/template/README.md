@@ -327,6 +327,20 @@ have on that screen, so a small preview of a full-screen item stays `regular` an
 shows the same design as the device. Layout zones inside a preview inherit the scale. Devices
 leave `screenScale` unset (1). `@shape` only depends on the aspect ratio and is unaffected.
 
+### Preview time
+
+Templates whose content animates in look empty at 0:00. Set `previewTime` (milliseconds) on
+the template root to the moment the design has settled:
+
+```json
+{ "type": "group", "name": "root", "fontScale": true, "previewTime": 2500, "components": [] }
+```
+
+A dashboard preview that is paused (it passes `showPreviewFrames` in the player globals) then
+shows that frame while the item is parked at its start, without moving the playback position:
+pressing play still starts at 0 with the entrance. Devices never set `showPreviewFrames`, and
+the value is ignored when it is not before the item's end.
+
 ### Fonts
 
 A widget's `fonts` (`[{ "name", "url" }]`) must all load before it renders; a failed font blocks

@@ -111,7 +111,8 @@ describe('Weather template', function () {
   const show = async (
     payload: Record<string, any>,
     options: Record<string, any> = {},
-    [width, height] = [1920, 1080]
+    [width, height] = [1920, 1080],
+    globals: Record<string, unknown> = {}
   ) => {
     widget = new TemplateWidget(
       { getMedia: async (url: string) => url } as any,
@@ -123,7 +124,7 @@ describe('Weather template', function () {
           options: { location: { lat: 51.5, lng: -0.1 }, ...options },
           data: payload,
         } as any,
-        globals: { target: 'default' } as any,
+        globals: { target: 'default', ...globals } as any,
       }
     );
     await firstValueFrom(widget.show(root, 0));
@@ -195,6 +196,37 @@ describe('Weather template', function () {
     await show(data, {}, [640, 360]);
     expect(mounted(STORIES)).to.deep.equal([]);
     expect(text('numeral')).to.equal('18');
+  });
+
+  it('shows the settled poster in a paused preview parked at 0:00', async () => {
+    const visible = (name: string) => {
+      const style = one(name).style;
+      return style.visibility !== 'hidden' && style.opacity !== '0';
+    };
+    let paused = true;
+    await show(data, {}, [1920, 1080], { showPreviewFrames: () => paused });
+    expect(template.previewTime).to.equal(2500);
+
+    await firstValueFrom(widget!.seek(0));
+    // Every entrance has finished; only the first chapter shows.
+    expect(visible('hero-hilo')).to.equal(true);
+    expect(visible('colophon')).to.equal(true);
+    expect(visible('chapter-1')).to.equal(true);
+    expect(visible('chapter-2')).to.equal(false);
+    expect(visible('chapter-3')).to.equal(false);
+
+    // Playing, the item starts at its real beginning with the entrance.
+    paused = false;
+    await firstValueFrom(widget!.seek(0));
+    expect(visible('hero-hilo')).to.equal(false);
+    expect(visible('chapter-2')).to.equal(false);
+  });
+
+  it('starts devices at the entrance, without preview frames', async () => {
+    await show(data);
+    await firstValueFrom(widget!.seek(0));
+    expect(one('hero-hilo').style.opacity).to.equal('0');
+    expect(one('chapter-2').style.visibility).to.equal('hidden');
   });
 
   it('shows only the current conditions with content "now"', async () => {
