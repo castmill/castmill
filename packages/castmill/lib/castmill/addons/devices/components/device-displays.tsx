@@ -119,10 +119,14 @@ export const DeviceDisplays: Component<{
     view()?.walls.filter((w) => w.outputs[0] !== view()!.output) ?? [];
   const deviceName = (name: string) => output(name)?.device?.name ?? name;
 
-  /** Screens that can go into this device's wall, wherever they are now. */
+  /**
+   * Screens that can go into this device's wall, wherever they are now. The
+   * saved wall's own screens stay usable even while disconnected; this follows
+   * the saved wall, not the draft, which a resize or a cancelled edit changes.
+   */
   const usable = (o: DisplayOutput) =>
     o.name === view()!.output ||
-    cells().includes(o.name) ||
+    !!ownWall()?.outputs.includes(o.name) ||
     (o.connected &&
       !o.in_use &&
       !otherWalls().some((w) => w.outputs.includes(o.name)));

@@ -213,6 +213,61 @@ describe('DeviceDisplays', () => {
     expect(options('devices.displays.rows')).toEqual(['1', '2', '3']);
   });
 
+  it("keeps the saved wall's disconnected screen when the grid shrinks", async () => {
+    const wall = {
+      grid: '3x1',
+      outputs: ['HDMI-A-1', 'HDMI-A-4', 'HDMI-A-2'],
+      bezel: [0, 0] as [number, number],
+    };
+    mount(
+      view({
+        walls: [wall],
+        outputs: view().outputs.map((o) =>
+          o.name === 'HDMI-A-2' ? { ...o, in_use: true } : o
+        ),
+      })
+    );
+
+    fireEvent.click(await screen.findByText('devices.displays.change'));
+    const options = (label: string) =>
+      Array.from(
+        (screen.getByLabelText(label) as HTMLSelectElement).options
+      ).map((o) => o.value);
+
+    // Shrinking drops the disconnected screen from the draft…
+    fireEvent.change(screen.getByLabelText('devices.displays.columns'), {
+      target: { value: '1' },
+    });
+    // …but the original size can still be chosen again.
+    expect(options('devices.displays.columns')).toEqual(['1', '2', '3']);
+  });
+
+  it('does not count screens of a wall that was removed after a cancelled edit', async () => {
+    const wall = {
+      grid: '2x1',
+      outputs: ['HDMI-A-1', 'HDMI-A-4'],
+      bezel: [0, 0] as [number, number],
+    };
+    // Right is taken, so only the disconnected screen made a second one.
+    const outputs = view().outputs.map((o) =>
+      o.name === 'HDMI-A-2' ? { ...o, in_use: true, device: null } : o
+    );
+    vi.mocked(DevicesService.setDisplays).mockResolvedValue({
+      displays: view({ outputs, walls: [] }),
+    });
+    mount(view({ outputs, walls: [wall] }));
+
+    fireEvent.click(await screen.findByText('devices.displays.change'));
+    fireEvent.click(screen.getByText('common.cancel'));
+    fireEvent.click(await screen.findByText('devices.displays.remove'));
+
+    const create = (await screen.findByText(
+      'devices.displays.create'
+    )) as HTMLButtonElement;
+    expect(create.disabled).toBe(true);
+    expect(screen.getByText('devices.displays.noFreeScreens')).toBeTruthy();
+  });
+
   it('needs a second free screen to create a wall', async () => {
     mount(
       view({
