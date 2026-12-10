@@ -497,4 +497,71 @@ defmodule CastmillWeb.TagControllerTest do
       assert %{"error" => _} = json_response(conn, 404)
     end
   end
+
+  # ============================================================================
+  # Access by organization role
+  # ============================================================================
+
+  describe "access by organization role" do
+    # The other tests use a root token, which skips the role checks.
+    setup %{organization: org} do
+      group = tag_group_fixture(%{organization_id: org.id})
+      tag_fixture(%{organization_id: org.id, tag_group_id: group.id, name: "Lobby"})
+      :ok
+    end
+
+    defp conn_with_role(org, role) do
+      user = user_fixture(%{email: "#{role}-#{System.unique_integer([:positive])}@example.com"})
+      {:ok, _} = Castmill.Organizations.add_user(org.id, user.id, role)
+
+      Phoenix.ConnTest.build_conn()
+      |> put_req_header("accept", "application/json")
+      |> put_bearer_auth(user)
+    end
+
+    for role <- Castmill.Organizations.Role.core() do
+      test "#{role} can read tags and tag groups", %{organization: org} do
+        conn = conn_with_role(org, unquote(role))
+        media = media_fixture(%{organization_id: org.id})
+
+        assert %{"data" => [%{"name" => "Lobby"}]} =
+                 conn |> get("/dashboard/organizations/#{org.id}/tags") |> json_response(200)
+
+        assert %{"data" => [_group]} =
+                 conn
+                 |> get("/dashboard/organizations/#{org.id}/tag-groups")
+                 |> json_response(200)
+
+        assert %{"data" => []} =
+                 conn
+                 |> get("/dashboard/organizations/#{org.id}/medias/#{media.id}/tags")
+                 |> json_response(200)
+      end
+    end
+
+    for role <- Castmill.Organizations.Role.core() -- [:admin, :manager] do
+      test "#{role} cannot create tags or tag groups", %{organization: org} do
+        conn = conn_with_role(org, unquote(role))
+
+        assert conn
+               |> post("/dashboard/organizations/#{org.id}/tags", %{name: "New"})
+               |> json_response(403)
+
+        assert conn
+               |> post("/dashboard/organizations/#{org.id}/tag-groups", %{name: "New"})
+               |> json_response(403)
+      end
+    end
+
+    test "someone outside the organization cannot read its tags", %{organization: org} do
+      user = user_fixture(%{email: "outsider-#{System.unique_integer([:positive])}@example.com"})
+
+      conn =
+        Phoenix.ConnTest.build_conn()
+        |> put_req_header("accept", "application/json")
+        |> put_bearer_auth(user)
+
+      assert conn |> get("/dashboard/organizations/#{org.id}/tags") |> json_response(403)
+    end
+  end
 end

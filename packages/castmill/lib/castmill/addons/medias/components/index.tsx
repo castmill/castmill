@@ -158,19 +158,17 @@ const MediasPage: Component<AddonComponentProps> = (props) => {
 
   const loadTagGroups = async () => {
     if (!props.store.organizations.selectedId) return;
-    try {
-      const [groups, allTagsList] = await Promise.all([
-        tagsService.listTagGroups(props.store.organizations.selectedId, {
-          preloadTags: true,
-        }),
-        tagsService.listTags(props.store.organizations.selectedId),
-      ]);
-      batch(() => {
-        setTagGroups(groups);
-        setAllTags(allTagsList);
-      });
-    } catch (error) {
-      console.error('Failed to load tag groups:', error);
+    const { tags, tagGroups, error } = await tagsService.listTagsAndGroups(
+      props.store.organizations.selectedId
+    );
+    batch(() => {
+      setTagGroups(tagGroups);
+      setAllTags(tags);
+    });
+    // Without this the tag pickers would just look empty.
+    if (error) {
+      console.error('Failed to load tags:', error);
+      toast.error(t('tags.errors.loadFailed'));
     }
   };
 
@@ -1240,6 +1238,8 @@ const MediasPage: Component<AddonComponentProps> = (props) => {
                 class="media-tree-tag-btn"
                 onClick={async (e) => {
                   e.stopPropagation();
+                  // Read now: the event has no current target after an await.
+                  const anchorEl = e.currentTarget as HTMLElement;
                   const media = item as unknown as JsonMedia;
                   const orgId = props.store.organizations.selectedId;
                   // Load tags for this item if not already in the map
@@ -1261,7 +1261,7 @@ const MediasPage: Component<AddonComponentProps> = (props) => {
                   }
                   setTagPopoverTarget({
                     item: media,
-                    anchorEl: e.currentTarget as HTMLElement,
+                    anchorEl,
                   });
                 }}
                 title={t('tags.manageTags')}
