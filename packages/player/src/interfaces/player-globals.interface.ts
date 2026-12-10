@@ -107,6 +107,13 @@ export interface PlayerGlobals {
    * (undefined without `fontScale`); not meant to be provided by the host.
    */
   shapeAccessor?: () => WidgetShape | undefined;
+  /**
+   * Real screen pixels per rendered pixel, for previews drawn smaller than the
+   * screen they stand for. `@size` then follows that screen instead of the
+   * preview's own size, so a preview shows the same design as the screen.
+   * Defaults to 1 (devices). See `previewScreenScale`.
+   */
+  screenScale?: () => number;
   /** Read by the `@size` binding, like `shapeAccessor`. */
   sizeAccessor?: () => WidgetSize | undefined;
 }

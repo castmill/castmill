@@ -4,6 +4,7 @@ import { PlaylistPreview } from './playlist-preview';
 import type { PlaylistPreviewRef } from './playlist-preview';
 import styles from './widget-view.module.scss';
 import { NEVER, of, ReplaySubject, Subject, throwError } from 'rxjs';
+import type { PlayerGlobals } from '@castmill/player';
 
 const mocks = vi.hoisted(() => ({
   fromJSON: vi.fn(
@@ -70,6 +71,8 @@ vi.mock('@castmill/player', () => ({
     }
     destroy() {}
   },
+  previewScreenScale: (element: () => HTMLElement | null) => () =>
+    1920 / Math.max(element()?.clientWidth ?? 0, 1),
   Renderer: class {
     show(layer: unknown) {
       mocks.shown.push(layer);
@@ -128,6 +131,10 @@ describe('PlaylistPreview', () => {
     expect(globals.freezePreviewDuringLoad()).toBe(true);
     mocks.player!.isPlaying = true;
     expect(globals.freezePreviewDuringLoad()).toBe(false);
+    // Widgets pick the design of a full screen, not of the small preview.
+    const player = container.querySelector('#player') as HTMLElement;
+    Object.defineProperty(player, 'clientWidth', { value: 640 });
+    expect((globals as PlayerGlobals).screenScale?.()).toBe(3);
   });
 
   it('measures all layers offscreen without seeking or resetting the preview', async () => {

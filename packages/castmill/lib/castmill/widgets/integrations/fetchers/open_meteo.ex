@@ -869,7 +869,7 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
     base = %{
       "display_locale" => locale,
       "location" =>
-        truncate_location(location["address"] || translate(locale, "selected_location")),
+        truncate_location(location_name(location) || translate(locale, "selected_location")),
       "temperature" => "#{format_temperature(current["temperature_2m"])}#{temperature_unit}",
       "temperature_value" => current["temperature_2m"],
       "temperature_unit" => temperature_unit,
@@ -1570,6 +1570,20 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
   defp pad(number), do: number |> Integer.to_string() |> String.pad_leading(2, "0")
 
   defp reject_nils(map), do: Map.reject(map, fn {_key, value} -> is_nil(value) end)
+
+  # The city reads best on a screen; a full geocoded address ("Mungia, Biscay,
+  # Autonomous Community of the Basque Country, 48100, Spain") is the fallback.
+  defp location_name(location) do
+    Enum.find_value(["city", "address"], fn key ->
+      case location[key] do
+        value when is_binary(value) ->
+          if String.trim(value) != "", do: String.trim(value)
+
+        _ ->
+          nil
+      end
+    end)
+  end
 
   defp truncate_location(location) when is_binary(location) do
     if String.length(location) > 40,

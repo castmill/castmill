@@ -10,6 +10,7 @@ import {
   widgetShape,
   widgetSize,
   baseFontSize,
+  previewScreenScale,
 } from '../dist/index.js';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -101,14 +102,15 @@ describe('Template @shape and @size globals', () => {
 
   const show = async (
     fontScale = true,
-    templateJson: any = template(fontScale)
+    templateJson: any = template(fontScale),
+    globals: Record<string, unknown> = {}
   ) => {
     widget = new TemplateWidget(
       { getMedia: async (url: string) => url } as any,
       {
         widget: { name: 'shape-test', template: templateJson } as any,
         config: { options: {}, data: {} } as any,
-        globals: { target: 'poster' } as any,
+        globals: { target: 'poster', ...globals } as any,
       }
     );
     await firstValueFrom(widget.show(root, 0));
@@ -188,6 +190,52 @@ describe('Template @shape and @size globals', () => {
     await resize(1080, 1920);
     expect(named('styled')!.style.color).to.equal('blue');
     expect(named('strip')).to.equal(null);
+  });
+
+  it('gives a scaled-down preview the size of the screen it stands for', async () => {
+    let scale = 3;
+    const { el, resize } = await show(true, template(true), {
+      screenScale: () => scale,
+    });
+    await resize(640, 360);
+    // The rendered base font stays that of the preview…
+    expect(el.style.fontSize).to.equal(`${baseFontSize(640, 360)}px`);
+    // …but the design is the one of a 1920×1080 screen.
+    expect(textOf('size')).to.equal('regular');
+    expect(textOf('shape')).to.equal('landscape');
+
+    scale = 1;
+    await resize(641, 360);
+    expect(textOf('size')).to.equal('compact');
+  });
+
+  it('ignores invalid screen scales', async () => {
+    for (const scale of [0, -2, NaN, Infinity]) {
+      const { resize } = await show(true, template(true), {
+        screenScale: () => scale,
+      });
+      await resize(640, 360);
+      expect(textOf('size'), String(scale)).to.equal('compact');
+      await widget?.unload();
+      widget = undefined;
+      root.innerHTML = '';
+    }
+  });
+
+  it('computes preview scales against a 1080p screen', () => {
+    const element = (width: number, height: number) =>
+      ({ clientWidth: width, clientHeight: height }) as HTMLElement;
+    expect(previewScreenScale(() => element(640, 360))()).to.equal(3);
+    expect(previewScreenScale(() => element(360, 640))()).to.equal(3);
+    expect(previewScreenScale(() => element(3840, 2160))()).to.equal(0.5);
+    expect(previewScreenScale(() => element(0, 0))()).to.equal(1);
+    expect(previewScreenScale(() => null)()).to.equal(1);
+    expect(
+      previewScreenScale(() => element(960, 540), {
+        width: 3840,
+        height: 2160,
+      })()
+    ).to.equal(4);
   });
 
   it('leaves @shape and @size undefined without fontScale', async () => {

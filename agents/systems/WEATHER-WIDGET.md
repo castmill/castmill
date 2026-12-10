@@ -66,7 +66,8 @@ template cannot detect the device.
 
 The template uses the engine's reactive `@shape` (`portrait < 0.8 ≤ square <
 1.3 ≤ landscape ≤ 2.4 < wide ≤ 4 < ultrawide`) and `@size` (`compact` under a
-4 px base font, roughly below 768×432) globals; see
+4 px base font, roughly below 768×432 on the screen; dashboard previews pass
+`screenScale` so a small preview shows the full-screen design) globals; see
 `packages/player/src/widgets/template/README.md`. Panels (`hero-shift` >
 `hero`, `stage`, `story-paged`, `story-docked-portrait`, `story-docked-strip`)
 are absolutely positioned inside a safe box, with rects from ordered `$styles`

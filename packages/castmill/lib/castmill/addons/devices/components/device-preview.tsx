@@ -16,6 +16,7 @@ import {
   Renderer,
   Layer,
   JsonPlaylist,
+  previewScreenScale,
 } from '@castmill/player';
 import { ResourceManager, Cache, StorageDummy } from '@castmill/cache';
 import { BsEye } from 'solid-icons/bs';
@@ -336,6 +337,7 @@ export const DevicePreview: Component<{
           const layer = Layer.fromPlaylist(currentPlaylist.playlist, manager, {
             target: 'poster',
             muted: true,
+            screenScale: previewScreenScale(() => playerContainer),
           });
 
           // Add layer to the content queue

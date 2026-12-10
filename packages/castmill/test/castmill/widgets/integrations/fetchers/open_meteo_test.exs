@@ -821,6 +821,21 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteoTest do
     refute Map.has_key?(data, "feels")
   end
 
+  test "shows the city instead of the full address" do
+    location = %{
+      "address" => "Mungia, Biscay, Autonomous Community of the Basque Country, 48100, Spain",
+      "city" => "Mungia"
+    }
+
+    assert {:ok, data} = OpenMeteo.transform(full_response(), location)
+    assert data["location"] == "Mungia"
+
+    assert {:ok, data} =
+             OpenMeteo.transform(full_response(), %{"address" => "Mungia, Spain", "city" => " "})
+
+    assert data["location"] == "Mungia, Spain"
+  end
+
   test "truncates long locations to 40 characters" do
     long = String.duplicate("Llanfair ", 8)
     assert {:ok, data} = OpenMeteo.transform(full_response(), %{"address" => long})

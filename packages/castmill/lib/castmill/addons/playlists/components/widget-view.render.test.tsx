@@ -1,5 +1,5 @@
 import { cleanup, render, waitFor } from '@solidjs/testing-library';
-import type { JsonPlaylist } from '@castmill/player';
+import type { JsonPlaylist, PlayerGlobals } from '@castmill/player';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WidgetView } from './widget-view';
 
@@ -75,6 +75,12 @@ describe('WidgetView', () => {
       target: 'preview',
       freezePreviewDuringLoad: true,
     });
+    // Widgets pick the design of a full 1080p screen, not of the preview.
+    const player = container.querySelector('#player-widget') as HTMLElement;
+    Object.defineProperty(player, 'clientWidth', { value: 640 });
+    Object.defineProperty(player, 'clientHeight', { value: 360 });
+    const globals = mocks.fromJSON.mock.calls[0][2] as PlayerGlobals;
+    expect(globals.screenScale?.()).toBe(3);
   });
 
   it.each([

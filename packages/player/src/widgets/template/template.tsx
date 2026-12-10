@@ -164,6 +164,31 @@ export const widgetShape = (
 export const widgetSize = (fontSize: number | null): WidgetSize | undefined =>
   fontSize === null ? undefined : fontSize < 4 ? 'compact' : 'regular';
 
+/** The reference screen of `previewScreenScale`: a 1080p display. */
+export const PREVIEW_SCREEN = { width: 1920, height: 1080 };
+
+/**
+ * A `PlayerGlobals.screenScale` for a preview in `element`: the preview stands
+ * for a screen whose long side is the reference screen's long side (1920×1080
+ * landscape, 1080×1920 portrait), so a small preview keeps the design that
+ * screen would show. Returns 1 while the element has no size.
+ */
+export const previewScreenScale =
+  (
+    element: () => HTMLElement | null | undefined,
+    screen: { width: number; height: number } = PREVIEW_SCREEN
+  ) =>
+  (): number => {
+    const el = element();
+    const long = el ? Math.max(el.clientWidth, el.clientHeight) : 0;
+    return long > 0 ? Math.max(screen.width, screen.height) / long : 1;
+  };
+
+const screenScaleOf = (globals: PlayerGlobals): number => {
+  const scale = globals.screenScale?.();
+  return typeof scale === 'number' && isFinite(scale) && scale > 0 ? scale : 1;
+};
+
 export const Template: Component<{
   name: string;
   root: TemplateComponentTypeUnion;
@@ -202,7 +227,8 @@ export const Template: Component<{
     // Before the early return: the shape can change at the same base font
     // (1920×1080 -> 3840×1080).
     setShape(widgetShape(el.clientWidth, el.clientHeight));
-    setSize(widgetSize(size));
+    // A preview reports the size of the screen it stands for.
+    setSize(widgetSize(size * screenScaleOf(props.globals)));
     if (size === appliedSize) return;
     appliedSize = size;
     el.style.fontSize = size + 'px';

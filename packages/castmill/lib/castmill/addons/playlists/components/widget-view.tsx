@@ -21,6 +21,7 @@ import {
   JsonWidget,
   OptionsDict,
   parseAspectRatio,
+  previewScreenScale,
 } from '@castmill/player';
 import { ResourceManager, Cache, StorageDummy } from '@castmill/cache';
 
@@ -429,6 +430,9 @@ export const WidgetView: Component<WidgetViewProps> = (props) => {
     const playlist = Playlist.fromJSON(jsonPlaylist, resourceManager, {
       target: 'preview',
       freezePreviewDuringLoad: true,
+      screenScale: previewScreenScale(() =>
+        document.getElementById('player-widget')
+      ),
     });
 
     // Preserve current playback position before swapping instances

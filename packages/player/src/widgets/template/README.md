@@ -320,6 +320,13 @@ unfiltered style and the `default` cases your main (landscape) composition, so i
 everywhere when the globals are missing. The values are computed from the size the template
 already observes (no new browser APIs), so they also work on legacy players.
 
+Previews follow the screen, not their own size: a dashboard preview passes
+`screenScale: previewScreenScale(() => element)` in the player globals, which treats the
+preview as a 1080p screen (long side 1920 px). `@size` then reflects the size the widget would
+have on that screen, so a small preview of a full-screen item stays `regular` and a preview
+shows the same design as the device. Layout zones inside a preview inherit the scale. Devices
+leave `screenScale` unset (1). `@shape` only depends on the aspect ratio and is unaffected.
+
 ### Fonts
 
 A widget's `fonts` (`[{ "name", "url" }]`) must all load before it renders; a failed font blocks
