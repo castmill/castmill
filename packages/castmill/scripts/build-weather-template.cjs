@@ -353,11 +353,6 @@ const FILL = {
   width: '100%',
   height: '100%',
 };
-const CONTAIN = {
-  'background-size': 'contain',
-  'background-repeat': 'no-repeat',
-  'background-position': 'center',
-};
 
 // ---------------------------------------------------------------------------
 // Animation helpers

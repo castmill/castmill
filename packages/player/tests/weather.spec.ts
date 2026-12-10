@@ -277,7 +277,7 @@ describe('Weather template', function () {
         'field-rain',
         'field-snow',
       ])
-    ).to.be.empty;
+    ).to.deep.equal([]);
   });
 
   it('draws a slim minus in front of the digits below zero', async () => {

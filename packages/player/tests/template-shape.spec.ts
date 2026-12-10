@@ -277,9 +277,11 @@ describe('Template @shape and @size globals', () => {
 
   it('reads the accessors from a spread copy in resolveKey', () => {
     let shape: string | undefined = 'portrait';
-    const globals = {
-      ...{ shapeAccessor: () => shape, sizeAccessor: () => 'compact' },
+    const accessors = {
+      shapeAccessor: () => shape,
+      sizeAccessor: () => 'compact',
     };
+    const globals = { ...accessors };
     expect(resolveKey('@shape', {} as any, null, globals)).to.deep.equal([
       'portrait',
       undefined,
