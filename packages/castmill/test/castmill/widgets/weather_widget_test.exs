@@ -234,6 +234,14 @@ defmodule Castmill.Widgets.WeatherWidgetTest do
              })
   end
 
+  test "has no fixed aspect ratio, so it fills portrait and wide screens", %{widget: widget} do
+    Repo.update!(Ecto.Changeset.change(widget, aspect_ratio: "16:9"))
+
+    run_migration(:up)
+
+    assert Repo.get!(Widget, widget.id).aspect_ratio == nil
+  end
+
   test "down restores the previous widget and up applies the redesign again", %{widget: widget} do
     previous = @previous |> File.read!() |> Jason.decode!()
     integrations = Integrations.list_integrations(widget_id: widget.id)

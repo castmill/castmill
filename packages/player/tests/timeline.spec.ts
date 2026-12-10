@@ -741,3 +741,27 @@ describe('duration calculation', () => {
     expect(timeline.duration()).to.equal(5000);
   });
 });
+
+describe('Seeking GSAP timelines', () => {
+  it('applies zero-duration steps when seeking a fresh timeline to 0', async () => {
+    const { gsap } = await import('gsap');
+    const target = { opacity: 1, scale: 1 };
+    // A page hidden until its turn, and an entrance that starts hidden.
+    const child = gsap.timeline({ paused: true, repeat: -1 });
+    child
+      .set(target, { opacity: 0 })
+      .to(target, { opacity: 1, delay: 10, duration: 1, ease: 'none' });
+    child.from(target, { scale: 0, duration: 1 }, 0);
+
+    const timeline = new Timeline('test');
+    timeline.add({ start: 0, child: child as any });
+    timeline.seek(0);
+
+    expect(target.opacity).to.equal(0);
+    expect(target.scale).to.equal(0);
+
+    timeline.seek(10500);
+    expect(target.opacity).to.be.closeTo(0.5, 0.01);
+    expect(target.scale).to.equal(1);
+  });
+});

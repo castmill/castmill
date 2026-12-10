@@ -88,6 +88,8 @@ interface WidgetConfigProps {
   item: JsonPlaylistItem;
   organizationId: string;
   playlistId: number;
+  /** Width / height of the playlist's screen, for the preview. */
+  aspectRatio?: number;
   onSubmit: (value: {
     config: Partial<JsonWidgetConfig>;
     expandedOptions: OptionsDict;
@@ -1792,6 +1794,7 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
               baseUrl={props.baseUrl}
               socket={props.store.socket}
               paused={editingTexts()}
+              fallbackAspectRatio={props.aspectRatio}
             />
           </EditableTextStage>
         </div>

@@ -45,6 +45,8 @@ export const PlaylistItems: Component<{
   baseUrl: string;
   organizationId: string;
   playlistId: number;
+  /** Width / height of the playlist's screen, for the item editor preview. */
+  aspectRatio?: number;
   items: JsonPlaylistItem[];
   dynamicDurations?: Record<number, number>;
   onEditItem: (
@@ -523,6 +525,7 @@ export const PlaylistItems: Component<{
               processedMedias={props.processedMedias}
               organizationId={props.organizationId}
               playlistId={props.playlistId}
+              aspectRatio={props.aspectRatio}
             />
           </ErrorBoundary>
         </Modal>

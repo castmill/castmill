@@ -313,11 +313,17 @@ export class Timeline implements TimelineBasic {
         targetOffset = clamped;
       }
 
-      item.child.seek(
-        item.child instanceof gsap.core.Timeline
-          ? targetOffset / 1000
-          : targetOffset
-      );
+      if (item.child instanceof gsap.core.Timeline) {
+        const seconds = targetOffset / 1000;
+        item.child.seek(seconds);
+        // GSAP skips rendering when the playhead does not move, so a fresh
+        // timeline seeked to 0 would never apply its zero-duration `set`
+        // steps (e.g. pages hidden until their turn) and a paused preview
+        // would show every page at once. Force the frame at that time.
+        item.child.render(seconds, true, true);
+      } else {
+        item.child.seek(targetOffset);
+      }
     });
   }
 

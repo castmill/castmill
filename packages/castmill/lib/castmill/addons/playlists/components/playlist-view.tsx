@@ -1277,6 +1277,9 @@ export const PlaylistView: Component<{
               baseUrl={props.baseUrl}
               organizationId={props.organizationId}
               playlistId={props.playlistId}
+              aspectRatio={
+                getCurrentAspectRatio().width / getCurrentAspectRatio().height
+              }
               items={items()}
               dynamicDurations={dynamicDurations()}
               onEditItem={onEditItem}

@@ -669,6 +669,10 @@ defmodule Castmill.Repo.Migrations.RedesignWeatherWidget do
       widget ->
         set_widget(widget.id,
           description: @description,
+          # Responsive: the template adapts to any screen or zone shape, so a
+          # fixed ratio would letterbox it (e.g. a 16:9 box on a portrait
+          # screen). Down leaves it unset, as the 2026-08 weather widget had it.
+          aspect_ratio: nil,
           template: read_json(@template_file),
           options_schema: @options_schema,
           data_schema: @data_schema,
