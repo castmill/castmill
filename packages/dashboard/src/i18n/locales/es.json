@@ -831,6 +831,7 @@
   },
   "sidebar": {
     "organization": "Organización",
+    "searchOrganizations": "Buscar organizaciones...",
     "channels": "Canales",
     "automations": "Automatizaciones",
     "teams": "Equipos",

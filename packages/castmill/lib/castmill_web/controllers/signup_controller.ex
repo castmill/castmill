@@ -214,11 +214,18 @@ defmodule CastmillWeb.SignUpController do
            invitation_token
          ) do
       {:ok, %{id: user_id} = user} ->
+        token =
+          Phoenix.Token.sign(
+            CastmillWeb.Endpoint,
+            CastmillWeb.Secrets.get_dashboard_user_token_salt(),
+            user_id
+          )
+
         conn
         |> put_session(:user, user)
         |> SessionUtils.log_in_user(user_id)
         |> put_status(:created)
-        |> json(%{status: :ok, user: user})
+        |> json(%{status: :ok, user: user, token: token})
 
       {:error, message} when is_binary(message) ->
         conn

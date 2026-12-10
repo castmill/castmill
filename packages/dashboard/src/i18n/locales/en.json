@@ -145,6 +145,7 @@
   },
   "sidebar": {
     "organization": "Organization",
+    "searchOrganizations": "Search organizations...",
     "channels": "Channels",
     "automations": "Automations",
     "teams": "Teams",

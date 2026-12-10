@@ -830,6 +830,7 @@
   },
   "sidebar": {
     "organization": "组织",
+    "searchOrganizations": "搜索组织...",
     "channels": "频道",
     "automations": "自动化",
     "teams": "团队",
