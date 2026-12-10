@@ -331,15 +331,22 @@ export const OnboardingTour: Component<OnboardingTourProps> = (props) => {
                   </a>
                 </Show>
 
-                <Show when={!isStepCompleted(currentStep().id)}>
-                  <div class="onboarding-tour-actions">
-                    <button
-                      class="onboarding-tour-action-button primary"
-                      onClick={handleGoToAction}
-                      disabled={loading()}
-                    >
-                      {t(currentStep().actionKey)}
-                    </button>
+                <div class="onboarding-tour-actions">
+                  <Show when={isStepCompleted(currentStep().id)}>
+                    <div class="onboarding-tour-completed-badge">
+                      <span>✓ {t('onboardingTour.stepCompletedBadge')}</span>
+                    </div>
+                  </Show>
+                  <button
+                    class={`onboarding-tour-action-button ${
+                      isStepCompleted(currentStep().id) ? 'ghost' : 'primary'
+                    }`}
+                    onClick={handleGoToAction}
+                    disabled={loading()}
+                  >
+                    {t(currentStep().actionKey)}
+                  </button>
+                  <Show when={!isStepCompleted(currentStep().id)}>
                     <button
                       class="onboarding-tour-action-button secondary"
                       onClick={handleCompleteStep}
@@ -347,14 +354,8 @@ export const OnboardingTour: Component<OnboardingTourProps> = (props) => {
                     >
                       {t('onboardingTour.markComplete')}
                     </button>
-                  </div>
-                </Show>
-
-                <Show when={isStepCompleted(currentStep().id)}>
-                  <div class="onboarding-tour-completed-badge">
-                    <span>✓ {t('onboardingTour.stepCompletedBadge')}</span>
-                  </div>
-                </Show>
+                  </Show>
+                </div>
               </div>
             </Show>
           </div>

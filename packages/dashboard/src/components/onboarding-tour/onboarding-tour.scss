@@ -209,6 +209,7 @@ $animation-duration: 0.3s;
   gap: 1em;
   margin-top: 1em;
   flex-wrap: wrap;
+  align-items: center;
 }
 
 .onboarding-tour-action-button {
@@ -244,6 +245,18 @@ $animation-duration: 0.3s;
     }
   }
 
+  &.ghost {
+    background-color: transparent;
+    color: var(--cm-text-secondary);
+    border: 1px solid var(--cm-border-color);
+    font-weight: 500;
+
+    &:hover:not(:disabled) {
+      background-color: var(--cm-bg-hover);
+      color: var(--cm-text-primary);
+    }
+  }
+
   &:disabled {
     background-color: var(--cm-text-disabled);
     cursor: not-allowed;
@@ -265,7 +278,6 @@ $animation-duration: 0.3s;
   border-radius: 0.5em;
   color: $success-color;
   font-weight: 600;
-  margin-top: 1em;
   width: fit-content;
 
   span {
