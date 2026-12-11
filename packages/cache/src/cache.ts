@@ -213,21 +213,15 @@ export class Cache extends Dexie {
     return this.items.where('type').equals(type).count();
   }
 
-  /**
-   * Number of items of a given type and their total size. One cursor pass in
-   * a single read transaction: consistent totals without loading every item
-   * into memory.
-   */
+  /** Number of items of a given type and their total size. */
   async usage(type: ItemType): Promise<CacheTypeUsage> {
-    const usage: CacheTypeUsage = { items: 0, bytes: 0 };
-    await this.items
-      .where('type')
-      .equals(type)
-      .each((item) => {
-        usage.items++;
-        usage.bytes += item.size || 0;
-      });
-    return usage;
+    // Let Dexie bulk-read the metadata when supported. A cursor round trip
+    // per item can overrun the dashboard deadline on Android WebView.
+    const items = await this.items.where('type').equals(type).toArray();
+    return {
+      items: items.length,
+      bytes: items.reduce((total, item) => total + (item.size || 0), 0),
+    };
   }
 
   /**
