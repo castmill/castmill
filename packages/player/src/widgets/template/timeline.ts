@@ -54,6 +54,12 @@ export class Timeline implements TimelineBasic {
 
   intervalTimer: ReturnType<typeof setInterval> | undefined;
 
+  // The playback position while playing (set by `play`).
+  private clock?: () => number;
+
+  // Seeked or played at least once, so items added later must catch up.
+  private positioned = false;
+
   private opts: { loop?: boolean; duration?: number };
 
   private playbackDurationProvider?: () => number;
@@ -97,10 +103,20 @@ export class Timeline implements TimelineBasic {
 
     const basetime = Date.now();
     this.time = offset;
+    this.positioned = true;
     let prevPosition = 0;
 
     // If duration is 0 (e.g., empty timeline or items not yet added),
     // still proceed - items may be added dynamically (like LayoutContainers)
+
+    const clock = (time = Date.now() - basetime + offset) => {
+      const currentDuration = this.cycleDuration();
+      // Use time directly if duration is 0 or if we have repeat items
+      // (repeat items don't use modulo, they just keep playing)
+      return this.hasRepeat || currentDuration === 0
+        ? time
+        : time % currentDuration;
+    };
 
     const tick = () => {
       try {
@@ -113,12 +129,7 @@ export class Timeline implements TimelineBasic {
           return;
         }
 
-        // Use time directly if duration is 0 or if we have repeat items
-        // (repeat items don't use modulo, they just keep playing)
-        const position = (this.time =
-          this.hasRepeat || currentDuration === 0
-            ? time
-            : time % currentDuration);
+        const position = (this.time = clock(time));
 
         // Check if we have looped around.
         if (position < prevPosition) {
@@ -187,6 +198,7 @@ export class Timeline implements TimelineBasic {
 
     // Every 100 ms we will check if we need to stop or start any items.
     this.intervalTimer = setInterval(tick, 100);
+    this.clock = clock;
     tick();
   }
 
@@ -285,46 +297,48 @@ export class Timeline implements TimelineBasic {
       this.pause();
     }
     this.time = offset;
+    this.positioned = true;
 
-    this.items.forEach((item) => {
-      // Skip infinite-repeat GSAP timelines that are actively playing
-      // They handle their own looping and shouldn't be seeked externally
-      if (item.child instanceof gsap.core.Timeline) {
-        const gsapTimeline = item.child as gsap.core.Timeline;
-        if (gsapTimeline.repeat() === -1 && gsapTimeline.isActive()) {
-          return;
-        }
-      }
+    this.items.forEach((item) => this.seekItem(item, offset));
+  }
 
-      const end = item.start + (item.duration || this.childDuration(item));
-      const relativeOffset = offset - item.start;
-      if (offset < item.start) {
+  private seekItem(item: TimelineItem, offset: number) {
+    // Skip infinite-repeat GSAP timelines that are actively playing
+    // They handle their own looping and shouldn't be seeked externally
+    if (item.child instanceof gsap.core.Timeline) {
+      const gsapTimeline = item.child as gsap.core.Timeline;
+      if (gsapTimeline.repeat() === -1 && gsapTimeline.isActive()) {
         return;
       }
+    }
 
-      const hasRepeatCycle = Boolean(item.repeat && item.duration);
-      const itemDuration = item.duration || this.childDuration(item);
-      let targetOffset: number;
+    const relativeOffset = offset - item.start;
+    if (offset < item.start) {
+      return;
+    }
 
-      if (hasRepeatCycle && item.duration) {
-        targetOffset = relativeOffset % item.duration;
-      } else {
-        const clamped = Math.min(Math.max(relativeOffset, 0), itemDuration);
-        targetOffset = clamped;
-      }
+    const hasRepeatCycle = Boolean(item.repeat && item.duration);
+    const itemDuration = item.duration || this.childDuration(item);
+    let targetOffset: number;
 
-      if (item.child instanceof gsap.core.Timeline) {
-        const seconds = targetOffset / 1000;
-        item.child.seek(seconds);
-        // GSAP skips rendering when the playhead does not move, so a fresh
-        // timeline seeked to 0 would never apply its zero-duration `set`
-        // steps (e.g. pages hidden until their turn) and a paused preview
-        // would show every page at once. Force the frame at that time.
-        item.child.render(seconds, true, true);
-      } else {
-        item.child.seek(targetOffset);
-      }
-    });
+    if (hasRepeatCycle && item.duration) {
+      targetOffset = relativeOffset % item.duration;
+    } else {
+      const clamped = Math.min(Math.max(relativeOffset, 0), itemDuration);
+      targetOffset = clamped;
+    }
+
+    if (item.child instanceof gsap.core.Timeline) {
+      const seconds = targetOffset / 1000;
+      item.child.seek(seconds);
+      // GSAP skips rendering when the playhead does not move, so a fresh
+      // timeline seeked to 0 would never apply its zero-duration `set`
+      // steps (e.g. pages hidden until their turn) and a paused preview
+      // would show every page at once. Force the frame at that time.
+      item.child.render(seconds, true, true);
+    } else {
+      item.child.seek(targetOffset);
+    }
   }
 
   private childDuration(item: TimelineItem) {
@@ -368,6 +382,14 @@ export class Timeline implements TimelineBasic {
     }
     this.items.push(item);
     this.items.sort((a, b) => a.start - b.start);
+
+    // Animations mounted later (e.g. a layout swapped on resize) show the
+    // frame at the current time, also while paused, where nothing else would
+    // apply their `set` steps. While playing, the next tick plays them from
+    // that same position.
+    if (this.positioned && item.child instanceof gsap.core.Timeline) {
+      this.seekItem(item, this.clock ? this.clock() : this.time);
+    }
   }
 
   remove(item: TimelineItem) {
@@ -384,6 +406,17 @@ export class Timeline implements TimelineBasic {
     this.hasRepeat =
       this.items.some((item) => item.repeat) ||
       [...this.playing].some((item) => item.repeat);
+
+    // Emptied while stopped (e.g. the widget was unloaded): the next mount
+    // waits for its own seek or play instead of showing a stale frame.
+    if (
+      !this.intervalTimer &&
+      !this.items.length &&
+      !this.playing.size &&
+      !this.coasting.size
+    ) {
+      this.positioned = false;
+    }
   }
 
   isPlaying(item: TimelineItem) {
@@ -454,6 +487,7 @@ export class Timeline implements TimelineBasic {
     if (this.intervalTimer) {
       clearInterval(this.intervalTimer);
       this.intervalTimer = undefined;
+      this.clock = undefined;
     }
   }
 }

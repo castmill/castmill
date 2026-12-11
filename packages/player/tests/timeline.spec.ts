@@ -765,3 +765,79 @@ describe('Seeking GSAP timelines', () => {
     expect(target.scale).to.equal(1);
   });
 });
+
+describe('GSAP timelines added after positioning', () => {
+  let gsap: typeof import('gsap').gsap;
+  before(async () => {
+    gsap = (await import('gsap')).gsap;
+  });
+  afterEach(() => restore());
+
+  // A page hidden from 0 until its turn at 10 s. Not returned from an async
+  // function: GSAP timelines are thenables that resolve on completion.
+  const pagedChild = (target: { opacity: number }) =>
+    gsap
+      .timeline({ paused: true })
+      .set(target, { opacity: 0 })
+      .to(target, { opacity: 1, delay: 10, duration: 1, ease: 'none' });
+
+  it('shows the current frame of an item added while paused', async () => {
+    const timeline = new Timeline('test');
+    timeline.seek(10500);
+
+    const target = { opacity: 1 };
+    timeline.add({ start: 0, child: pagedChild(target) as any });
+    expect(target.opacity).to.be.closeTo(0.5, 0.01);
+
+    const early = { opacity: 1 };
+    timeline.seek(0);
+    timeline.add({ start: 0, child: pagedChild(early) as any });
+    expect(early.opacity).to.equal(0);
+  });
+
+  it('starts an item added while playing at the playback position', async () => {
+    const now = stub(Date, 'now').returns(0);
+    const clock = useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const timeline = new Timeline('test', { duration: 20000 });
+    timeline.play(0);
+    now.returns(10500);
+
+    const target = { opacity: 1 };
+    const child = pagedChild(target);
+    // Really playing would wake gsap's ticker, which then ticks on into
+    // later specs that swap the global window.
+    const play = stub(child, 'play');
+    timeline.add({ start: 0, child: child as any });
+    // Right away, not only on the next tick.
+    expect(target.opacity).to.be.closeTo(0.5, 0.01);
+
+    clock.tick(100);
+    expect(play.calledOnce).to.equal(true);
+    expect(child.time()).to.be.closeTo(10.5, 0.01);
+    timeline.pause();
+  });
+
+  it('leaves items added before the first seek or play alone', async () => {
+    const timeline = new Timeline('test');
+    const target = { opacity: 1 };
+    timeline.add({ start: 0, child: pagedChild(target) as any });
+    expect(target.opacity).to.equal(1);
+  });
+
+  it('leaves items mounted after an unload alone until positioned again', async () => {
+    // A widget shown again reuses its stopped timeline: the new mount must
+    // not show the frame where the previous show ended.
+    const timeline = new Timeline('test');
+    timeline.seek(10500);
+    const first = { start: 0, child: pagedChild({ opacity: 1 }) as any };
+    timeline.add(first);
+    timeline.remove(first);
+
+    const target = { opacity: 1 };
+    timeline.add({ start: 0, child: pagedChild(target) as any });
+    expect(target.opacity).to.equal(1);
+
+    timeline.seek(0);
+    expect(target.opacity).to.equal(0);
+  });
+});

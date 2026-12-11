@@ -14,7 +14,7 @@ import { JSDOM } from 'jsdom';
 import { readFileSync } from 'fs';
 import { firstValueFrom } from 'rxjs';
 
-import { TemplateWidget } from '../dist/index.js';
+import { Layer, TemplateWidget } from '../dist/index.js';
 import { resolveOption } from '../src/widgets/template/binding';
 
 const fixture = (name: string) =>
@@ -68,8 +68,6 @@ describe('Weather template', function () {
     'MutationObserver',
     'Image',
     'getComputedStyle',
-    'requestAnimationFrame',
-    'cancelAnimationFrame',
   ];
   const saved: Record<string, unknown> = {};
   let dom: any;
@@ -91,6 +89,8 @@ describe('Weather template', function () {
       onerror = null;
       src = '';
     };
+    // gsap's ticker keeps calling these between and after tests (it may go
+    // to sleep once the globals are restored), so they stay installed.
     g.requestAnimationFrame = (callback: () => void) => {
       const id = setTimeout(callback, 0);
       id.unref?.();
@@ -222,6 +222,93 @@ describe('Weather template', function () {
     await firstValueFrom(widget!.seek(0));
     expect(visible('hero-hilo')).to.equal(false);
     expect(visible('chapter-2')).to.equal(false);
+  });
+
+  it('shows the settled hero in a paused preview of a saved 10 s item', async () => {
+    // Items saved before the redesign have no display_duration, so only the
+    // entrances (2.2 s) time the content; the 10 s item still shows 2.5 s.
+    const showItem = async (
+      payload: Record<string, any>,
+      [width, height]: [number, number]
+    ) => {
+      const layer = Layer.fromJSON(
+        {
+          name: 'weather-item',
+          duration: 10000,
+          widget: { name: 'Weather widget', template },
+          config: {
+            options: { location: { lat: 51.5, lng: -0.1 } },
+            data: payload,
+          },
+        } as any,
+        { getMedia: async (url: string) => url } as any,
+        { target: 'default', showPreviewFrames: true } as any
+      );
+      widget = (layer as any).widget;
+      root.appendChild(layer.el);
+      await firstValueFrom(layer.show(0));
+      const el = root.querySelector(
+        '[data-component="template"]'
+      ) as HTMLElement;
+      Object.defineProperty(el, 'clientWidth', { get: () => width });
+      Object.defineProperty(el, 'clientHeight', { get: () => height });
+      dom.window.dispatchEvent(new dom.window.Event('resize'));
+      await settle();
+      expect(widget!.duration()).to.equal(2200);
+      await firstValueFrom(layer.seek(0));
+    };
+
+    // Legacy data: no v, so the story never mounts.
+    await showItem(oldShape, [1920, 1080]);
+    expect(mounted(STORIES)).to.deep.equal([]);
+    expect(one('hero-hilo').style.opacity).to.not.equal('0');
+    expect(one('colophon').style.opacity).to.not.equal('0');
+    await widget?.unload();
+    widget = undefined;
+    root.innerHTML = '';
+
+    // A compact zone shows only the hero, also with current data.
+    await showItem(data, [640, 360]);
+    expect(mounted(STORIES)).to.deep.equal([]);
+    expect(one('hero-hilo').style.opacity).to.not.equal('0');
+    expect(one('colophon').style.opacity).to.not.equal('0');
+  });
+
+  it('pages the story mounted by a resize in a paused preview', async () => {
+    const visible = (name: string) => {
+      const style = one(name).style;
+      return style.visibility !== 'hidden' && style.opacity !== '0';
+    };
+    let [width, height] = [1080, 1920];
+    widget = new TemplateWidget(
+      { getMedia: async (url: string) => url } as any,
+      {
+        widget: { name: 'Weather widget', template } as any,
+        config: {
+          options: { location: { lat: 51.5, lng: -0.1 } },
+          data,
+        } as any,
+        globals: { target: 'default', showPreviewFrames: true } as any,
+      }
+    );
+    await firstValueFrom(widget.show(root, 0));
+    const el = root.querySelector('[data-component="template"]') as HTMLElement;
+    Object.defineProperty(el, 'clientWidth', { get: () => width });
+    Object.defineProperty(el, 'clientHeight', { get: () => height });
+    dom.window.dispatchEvent(new dom.window.Event('resize'));
+    await settle();
+    await firstValueFrom(widget.seek(0));
+    expect(mounted(STORIES)).to.deep.equal(['story-docked-portrait']);
+
+    // Portrait to landscape mounts the paged story while paused: its new
+    // animations show the current frame, with one chapter at a time.
+    [width, height] = [1920, 1080];
+    dom.window.dispatchEvent(new dom.window.Event('resize'));
+    await settle();
+    expect(mounted(STORIES)).to.deep.equal(['story-paged']);
+    expect(visible('chapter-1')).to.equal(true);
+    expect(visible('chapter-2')).to.equal(false);
+    expect(visible('chapter-3')).to.equal(false);
   });
 
   it('starts devices at the entrance, without preview frames', async () => {

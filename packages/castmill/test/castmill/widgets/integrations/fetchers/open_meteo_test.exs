@@ -326,6 +326,38 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteoTest do
     assert Enum.map(flat["hours"], & &1["temp"]) == List.duplicate("4°", 6)
   end
 
+  test "\"Now\" takes its glyph from the current observation, not the forecast hour" do
+    # The 14:00 forecast says rain by day; at 14:15 it is clear and dark.
+    hourly =
+      hourly(%{
+        "weather_code" => codes([{14, 61}]),
+        "is_day" => List.duplicate(1, 168)
+      })
+
+    data =
+      transform!(
+        full_response(%{
+          "current" => %{"weather_code" => 0, "is_day" => 0},
+          "hourly" => hourly
+        })
+      )
+
+    [now, next | _] = data["hours"]
+    assert now["glyph"] == Glyphs.uri(0, 0, "light")
+    assert next["glyph"] == Glyphs.uri(3, 1, "light")
+
+    # Without current values the forecast hour is the fallback.
+    fallback =
+      transform!(
+        full_response(%{
+          "current" => %{"weather_code" => nil, "is_day" => nil},
+          "hourly" => hourly
+        })
+      )
+
+    assert hd(fallback["hours"])["glyph"] == Glyphs.uri(61, 1, fallback["art"])
+  end
+
   test "omits hours when the current hour is not in the hourly series" do
     data = transform!(full_response(%{"current" => %{"time" => "2026-12-20T14:15"}}))
 
@@ -631,6 +663,36 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteoTest do
                "precipitation_probability" => pops,
                "temperature_2m" => cold
              }) == {"snow_from", "Snow likely from 16:00"}
+    end
+
+    test "future onsets ignore the current-hour slot" do
+      # Clear at 14:15; only the 14:00 slot (already past) predicts weather.
+      assert headline(%{"weather_code" => 0}, %{"weather_code" => codes([{14, 95}])}) ==
+               {nil, nil}
+
+      assert headline(%{"weather_code" => 0}, %{
+               "weather_code" => codes([{14, 61}]),
+               "precipitation_probability" => put_at(List.duplicate(10, 168), [{14, 80}])
+             }) == {nil, nil}
+    end
+
+    test "no headline when an hourly code in the window is unknown" do
+      unknown_next = fn code -> codes([{14, code}, {15, nil}]) end
+
+      assert headline(%{"weather_code" => 61}, %{"weather_code" => unknown_next.(61)}) ==
+               {nil, nil}
+
+      assert headline(%{"weather_code" => 95}, %{"weather_code" => unknown_next.(95)}) ==
+               {nil, nil}
+
+      assert headline(%{"weather_code" => 45}, %{"weather_code" => unknown_next.(45)}) ==
+               {nil, nil}
+
+      # A gap later in the window counts too, as does a missing time.
+      assert headline(%{"weather_code" => 61}, %{"weather_code" => codes([{14, 61}, {25, nil}])}) ==
+               {nil, nil}
+
+      assert headline(%{}, %{"time" => put_at(hourly_times(), [{20, nil}])}) == {nil, nil}
     end
 
     test "5. fog lifting" do

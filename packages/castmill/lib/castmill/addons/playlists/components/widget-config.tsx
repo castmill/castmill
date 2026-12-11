@@ -101,6 +101,43 @@ interface WidgetConfigProps {
   onDirtyChange?: (dirty: boolean) => void;
 }
 
+/** Options whose value (in seconds) sets how long a playlist item plays. */
+export const DURATION_OPTION_KEYS = ['duration', 'display_duration'];
+
+/**
+ * The value, in seconds, for a duration option that an item already in the
+ * playlist lacks (for example one added to the widget after the item was
+ * created). Saving the item recalculates its duration from this option, so it
+ * starts from the item's current duration rather than the schema default.
+ * New items and items with a dynamic duration (0) keep the default.
+ */
+export const savedDurationOption = (
+  item: JsonPlaylistItem,
+  key: string,
+  schema: unknown
+): number | undefined => {
+  if (item.id === undefined || item.id === null) return undefined;
+  if (!DURATION_OPTION_KEYS.includes(key)) return undefined;
+  const type =
+    typeof schema === 'string'
+      ? schema
+      : (schema as FieldAttributes | undefined)?.type;
+  if (type !== 'number' && type !== 'integer') return undefined;
+  if (typeof item.duration !== 'number' || !(item.duration > 0)) {
+    return undefined;
+  }
+  // The server rejects options outside the schema's range, so a duration set
+  // outside it (for example in the playlist list) takes the nearest bound.
+  const { min, max } =
+    typeof schema === 'object' && schema !== null
+      ? (schema as FieldAttributes)
+      : ({} as Partial<FieldAttributes>);
+  let seconds = item.duration / 1000;
+  if (typeof min === 'number' && seconds < min) seconds = min;
+  if (typeof max === 'number' && seconds > max) seconds = max;
+  return seconds;
+};
+
 export const resolvePlaybackLocale = (defaultLocale?: string) =>
   defaultLocale || 'en';
 
@@ -732,10 +769,11 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
   const setDefaultOptions = (options: Record<string, any>) => {
     const entries = schemaEntries;
     for (const [key, schema] of entries) {
-      if (
-        typeof options[key] === 'undefined' &&
-        typeof (schema as FieldAttributes).default !== 'undefined'
-      ) {
+      if (typeof options[key] !== 'undefined') continue;
+      const savedDuration = savedDurationOption(props.item, key, schema);
+      if (savedDuration !== undefined) {
+        options[key] = savedDuration;
+      } else if (typeof (schema as FieldAttributes).default !== 'undefined') {
         options[key] = (schema as FieldAttributes).default;
       }
     }

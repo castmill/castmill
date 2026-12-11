@@ -1185,9 +1185,7 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
             "pop" => pop(hourly_at(hourly, "precipitation_probability", i)),
             "is_now" => k == 0
           })
-          |> Map.merge(
-            glyphs(hourly_at(hourly, "weather_code", i), hourly_at(hourly, "is_day", i), ctx.art)
-          )
+          |> Map.merge(hour_glyphs(ctx, k, i))
         end
 
       {:ok, %{"hours" => hours}}
@@ -1197,6 +1195,23 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
   end
 
   defp hours_block(_ctx), do: :skip
+
+  # Like the temperature, "Now" takes its condition and day/night from the
+  # 15-minute current observation, so it matches the hero (no rain glyph next
+  # to a clear hero, no sun after sunset); the forecast hour is a fallback.
+  defp hour_glyphs(%{hourly: hourly} = ctx, k, i) do
+    code =
+      if k == 0 and is_integer(ctx.code),
+        do: ctx.code,
+        else: hourly_at(hourly, "weather_code", i)
+
+    is_day =
+      if k == 0 and ctx.is_day in [0, 1],
+        do: ctx.is_day,
+        else: hourly_at(hourly, "is_day", i)
+
+    glyphs(code, is_day, ctx.art)
+  end
 
   # Navy glyphs suit the light grounds of the temperature theme, but the
   # template's night and brand themes are always dark, so deep days also carry
@@ -1309,9 +1324,12 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
           is_day: hourly_at(hourly, "is_day", i)
         }
       end)
-      |> Enum.filter(& &1.time)
 
-    case slots != [] && headline(ctx, slots) do
+    # The rules read a missing code as "no rain/storm/fog" (e.g. "Rain easing
+    # by …" at an unknown hour), so a headline needs the whole window known.
+    complete? = Enum.all?(slots, &(&1.time != nil and is_integer(&1.code)))
+
+    case complete? && headline(ctx, slots) do
       {key, params} ->
         {:ok,
          %{
@@ -1356,8 +1374,11 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
     end
   end
 
-  defp storm_later_rule(ctx, slots) do
-    case Enum.find(slots, &storm?(&1.code)) do
+  # Future-onset rules skip the current-hour slot: it started before now, and
+  # the current observation (checked by the "now" rules) supersedes it, so a
+  # storm or rain at 14:00 must not become "from 14:00" when it is clear at 14:15.
+  defp storm_later_rule(ctx, [_now | later]) do
+    case Enum.find(later, &storm?(&1.code)) do
       nil -> nil
       slot -> {"storms_from", time_param(slot, ctx)}
     end
@@ -1372,9 +1393,9 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
     end
   end
 
-  defp precipitation_later_rule(%{code: code} = ctx, slots) do
+  defp precipitation_later_rule(%{code: code} = ctx, [_now | later]) do
     if is_nil(precipitation_kind(code)) do
-      slots
+      later
       |> Enum.find(&(&1.pop >= 50 and precipitation_kind(&1.code) != nil))
       |> case do
         nil ->

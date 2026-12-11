@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { compileString } from 'sass';
 import type { JsonPlaylistItem } from '@castmill/player';
 import { ToastProvider } from '@castmill/ui-common';
-import { WidgetConfig } from './widget-config';
+import { WidgetConfig, savedDurationOption } from './widget-config';
 
 // The preview shows an editable text, except when rotating through listings.
 vi.mock('./widget-view', () => ({
@@ -200,6 +200,108 @@ describe('WidgetConfig unsupported option types', () => {
       })
     ).toThrow(/"city" is required but has an unsupported type/);
     warn.mockRestore();
+  });
+});
+
+// Saving recalculates the item's duration from its duration option, so a
+// missing option must not silently become the schema default.
+describe('WidgetConfig duration options missing on saved items', () => {
+  const durationItem = (
+    id: number | undefined,
+    duration: number,
+    key = 'display_duration'
+  ) =>
+    ({
+      id,
+      duration,
+      widget: {
+        id: 1,
+        name: 'Weather',
+        options_schema: {
+          theme: { type: 'string', default: 'poster', order: 1 },
+          [key]: { type: 'number', default: 30, min: 10, order: 2 },
+        },
+      },
+      config: { options: { theme: 'poster' } },
+    }) as unknown as JsonPlaylistItem;
+
+  const saveThemeChange = async (props: any) => {
+    fireEvent.input(screen.getByDisplayValue('poster'), {
+      target: { value: 'night' },
+    });
+    await waitFor(() => expect(button('common.save')).toBeEnabled());
+    fireEvent.click(button('common.save'));
+    await waitFor(() => expect(props.onSubmit).toHaveBeenCalled());
+    return props.onSubmit.mock.calls[0][0];
+  };
+
+  it.each([
+    [10000, 10],
+    [45000, 45],
+  ])(
+    'keeps an item of %i ms at %i s when another option is saved',
+    async (duration, seconds) => {
+      const props = renderConfig({ item: durationItem(5, duration) });
+
+      expect(screen.getByDisplayValue(String(seconds))).toBeInTheDocument();
+      const { config, expandedOptions } = await saveThemeChange(props);
+      expect(expandedOptions).toEqual({
+        theme: 'night',
+        display_duration: seconds,
+      });
+      expect(config.options.display_duration).toBe(seconds);
+    }
+  );
+
+  it('applies to the duration option of any widget', async () => {
+    const props = renderConfig({ item: durationItem(5, 15000, 'duration') });
+
+    const { expandedOptions } = await saveThemeChange(props);
+    expect(expandedOptions.duration).toBe(15);
+  });
+
+  it('uses the schema default for new items', () => {
+    renderConfig({ item: durationItem(undefined, 10000) });
+
+    expect(screen.getByDisplayValue('30')).toBeInTheDocument();
+  });
+
+  it('keeps a saved option value', () => {
+    const item = durationItem(5, 10000);
+    item.config.options = { theme: 'poster', display_duration: 60 };
+    renderConfig({ item });
+
+    expect(screen.getByDisplayValue('60')).toBeInTheDocument();
+  });
+
+  it('uses the default for dynamic durations and other options', () => {
+    const saved = durationItem(5, 0);
+    expect(
+      savedDurationOption(saved, 'display_duration', { type: 'number' })
+    ).toBeUndefined();
+    const item = durationItem(5, 20000);
+    expect(savedDurationOption(item, 'speed', { type: 'number' })).toBe(
+      undefined
+    );
+    expect(
+      savedDurationOption(item, 'duration', { type: 'string' })
+    ).toBeUndefined();
+    expect(savedDurationOption(item, 'duration', 'number')).toBe(20);
+  });
+
+  // The server validates options against min/max, so an out-of-range saved
+  // duration must not make the whole save fail.
+  it('keeps the saved duration within the schema range', () => {
+    const schema = { type: 'number', min: 10, max: 600 };
+    expect(
+      savedDurationOption(durationItem(5, 5000), 'display_duration', schema)
+    ).toBe(10);
+    expect(
+      savedDurationOption(durationItem(5, 900000), 'display_duration', schema)
+    ).toBe(600);
+    expect(
+      savedDurationOption(durationItem(5, 12500), 'display_duration', schema)
+    ).toBe(12.5);
   });
 });
 

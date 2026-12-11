@@ -65,6 +65,8 @@ export class TemplateWidget extends TimelineWidget {
   private config: TemplateConfig;
   private displayDuration?: number;
   private lastRuntimeDuration?: number;
+  /** How long the playlist item shows this widget, when the item fixes it. */
+  private itemDuration?: number;
   // Emits once the rendered template is ready, e.g. its videos have loaded.
   private ready$?: ReplaySubject<void>;
   private disposeRender?: () => void;
@@ -395,7 +397,9 @@ export class TemplateWidget extends TimelineWidget {
     }
     const time = this.opts.widget.template.previewTime;
     if (typeof time !== 'number' || !isFinite(time) || time <= 0) return offset;
-    const duration = this.duration();
+    // The item's own length, not the content's: entrances alone may end
+    // long before a fixed-length item does.
+    const duration = this.itemDuration || this.duration();
     return duration > 0 && time >= duration ? offset : time;
   }
 
@@ -415,6 +419,11 @@ export class TemplateWidget extends TimelineWidget {
         )
       )
     );
+  }
+
+  /** The fixed length of the playlist item that shows this widget. */
+  setItemDuration(duration: number): void {
+    this.itemDuration = duration > 0 ? duration : undefined;
   }
 
   setDurationHint(duration: number): void {

@@ -447,7 +447,7 @@ export const PlaylistView: Component<{
       config.duration ?? config.display_duration ?? null;
 
     if (durationFromConfig !== null && typeof durationFromConfig === 'number') {
-      return durationFromConfig * 1000; // Convert seconds to ms
+      return Math.round(durationFromConfig * 1000); // Convert seconds to ms
     }
 
     if (widget.template.type === 'image') {
