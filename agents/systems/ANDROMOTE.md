@@ -555,16 +555,21 @@ and the final ones are audited. An update without progress for 30 min counts
 as `failed` (`timeout`). A requested update counts as succeeded when the agent
 reports the target version (installed by other means). Sessions cannot be
 opened while an update runs (`409 updating`); the dashboard also disables
-**Connect**.
+**Connect**. Update admission, session creation and the poll's `app_update`
+write lock the installation row (`FOR UPDATE`) and re-check under the lock, so
+they cannot interleave and a slow poll never overwrites a newer request.
 
 **Agent** (`agent/update/`, state in `<state dir>/update/`, mode 0700):
 
 1. Accepts the offer only when idle; with a session open it reports `failed`.
-   `update.json` keeps the progress, so restarts resume or conclude it.
+   `update.json` keeps the progress, so restarts resume or conclude it. Agent
+   state files are replaced atomically (temp file, fsync, rename).
 2. Downloads the manifest (≤ 64 KiB, https) and the APK (≤ 64 MiB, from the
    manifest's host) to `new.apk` (0600). The manifest must be for the
    requested version with a higher `versionCode`; the size and `sha256` must
-   match.
+   match, and its v1 (JAR) signature must verify and have the same signer as
+   the APK the agent runs from (`ApkSigners`, `java.util.jar`), otherwise
+   "update is signed with another key". Only then is the new code executed.
 3. **Preflight**: runs the new APK with
    `CLASSPATH=new.apk app_process … Main --preflight --state-dir <state>`
    (3 min timeout). It reads the token, loads the classes the agent needs,
@@ -577,13 +582,16 @@ opened while an update runs (`409 updating`); the dashboard also disables
    cgroups like `launch.sh`).
 5. **Guard** (plain `sh`, independent of the new Java code; states in
    `guard.state`, log in `guard.log`): `pm install -r` of the APK staged in
-   `/data/local/tmp` (world-readable copy, removed afterwards). Failure →
+   `/data/local/tmp` (world-readable copy, removed afterwards). Every `pm`
+   call has a deadline (install 4 min, `pm path` 1 min); a hung `pm` and its
+   children are killed and the call counts as failed. Failure →
    `install_failed` (the error from `pm` is reported, for example "signed with
    another key"). Success → `installed`; the old agent restarts from the
    installed APK (or `ApkWatcher`/the app's service does).
 6. **Probation**: the new agent finds `update.json` and confirms by writing
    `ok` once it has polled the server successfully, run for 20 s, started the
-   player keep-alive and sees the app's service running. The guard waits up
+   player keep-alive and sees `AndromoteService` itself running in a live
+   process (`dumpsys activity services`, not just any app process). The guard waits up
    to 5 min for `ok`; the agent then reports `succeeded` and deletes the
    download and the backup.
 7. **Rollback** (no `ok` in time): the guard kills every agent process and
@@ -595,7 +603,8 @@ opened while an update runs (`409 updating`); the dashboard also disables
    with "reinstall failed, running from a backup copy") until the next reboot,
    when the installed (new) app's agent starts again. Fix such a version by
    releasing a newer one. If the app is missing after a failed rollback, the
-   guard reinstalls the new APK so the app and its service come back.
+   guard reinstalls the new APK so the app and its service come back. A hung
+   reinstall also ends in `pinned`, so an agent is always relaunched.
 
 The player keep-alive only pauses while the agent restarts; the player is
 never stopped. A reboot during probation kills the guard: the new agent then

@@ -6,6 +6,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.util.Map;
+import java.io.File;
 import org.junit.Test;
 
 public class PrefsAndConfigTest {
@@ -181,6 +182,38 @@ public class PrefsAndConfigTest {
     assertTrue(AppBridge.isAppCmdline("com.castmill.andromote:bg\0"));
     assertFalse(AppBridge.isAppCmdline("castmill-andromote-agent\0"));
     assertFalse(AppBridge.isAppCmdline("sh\0-c\0com.castmill.andromote\0"));
+  }
+
+  @Test
+  public void serviceRunningNeedsTheServiceInALiveProcess() {
+    String running =
+        "ACTIVITY MANAGER SERVICES (dumpsys activity services)\n"
+            + "  User 0 active services:\n"
+            + "  * ServiceRecord{a4e8546 u0 com.castmill.andromote/.AndromoteService}\n"
+            + "    intent={cmp=com.castmill.andromote/.AndromoteService}\n"
+            + "    app=ProcessRecord{fd86940 1961:com.castmill.andromote/u0a122}\n";
+    assertTrue(AppBridge.serviceRunningIn(running));
+    assertFalse(
+        AppBridge.serviceRunningIn(
+            running.replace("app=ProcessRecord{fd86940 1961:com.castmill.andromote/u0a122}", "app=null")));
+    assertFalse(
+        AppBridge.serviceRunningIn(
+            "  * ServiceRecord{1 u0 com.castmill.andromote/.OtherService}\n"
+                + "    app=ProcessRecord{2 1961:com.castmill.andromote/u0a122}\n"
+                + "  * ServiceRecord{3 u0 com.castmill.andromote/.AndromoteService}\n"
+                + "    app=null\n"));
+    assertFalse(AppBridge.serviceRunningIn("ACTIVITY MANAGER SERVICES\n  (nothing)\n"));
+    assertFalse(AppBridge.serviceRunningIn(null));
+  }
+
+  @Test
+  public void writePrivateReplacesTheFileAtomically() throws Exception {
+    File dir = java.nio.file.Files.createTempDirectory("fm").toFile();
+    File f = new File(dir, "state.json");
+    assertTrue(FileModes.writePrivate(f, "one"));
+    assertTrue(FileModes.writePrivate(f, "two"));
+    assertEquals("two", FileModes.readText(f, 100));
+    assertEquals(1, dir.list().length);
   }
 
   @Test

@@ -263,14 +263,27 @@ defmodule Castmill.Andromote do
   def heartbeat(%Installation{} = installation, params, ip \\ nil) do
     was_online = online?(installation)
     metadata = sanitize_metadata(params)
-    {app_update, update_event} = progress_update(installation, metadata, params["update_status"])
+    attrs = Map.merge(metadata, %{last_seen_at: now(), last_ip: ip})
 
-    attrs =
-      metadata
-      |> Map.merge(%{last_seen_at: now(), last_ip: ip})
-      |> then(&if(app_update, do: Map.put(&1, :app_update, app_update), else: &1))
+    # Only the app_update write needs the lock: it must not overwrite a newer
+    # request (the changeset writes changed fields only, so plain metadata
+    # updates never touch app_update).
+    {inst, app_update, update_event} =
+      if installation.app_update do
+        {:ok, result} =
+          with_locked_installation(installation.id, fn locked ->
+            {app_update, event} = progress_update(locked, metadata, params["update_status"])
+            attrs = if app_update, do: Map.put(attrs, :app_update, app_update), else: attrs
+            {:ok, inst} = update_installation(locked, attrs)
+            {:ok, {inst, app_update, event}}
+          end)
 
-    {:ok, inst} = update_installation(installation, attrs)
+        result
+      else
+        {:ok, inst} = update_installation(installation, attrs)
+        {inst, nil, nil}
+      end
+
     if update_event, do: log_update_event(inst, update_event)
     if not was_online or app_update, do: broadcast_status(inst.device_id)
     inst
@@ -431,26 +444,17 @@ defmodule Castmill.Andromote do
   def create_installation_session(installation, user_id, opts \\ [])
 
   def create_installation_session(%Installation{status: "active"} = inst, user_id, opts) do
-    if updating?(inst),
-      do: {:error, :updating},
-      else: do_create_installation_session(inst, user_id, opts)
-  end
+    # Under the installation lock, so no session is admitted while an update
+    # request is being stored (and the other way around).
+    with_locked_installation(inst.id, fn
+      %Installation{status: "active"} = inst ->
+        if updating?(inst), do: {:error, :updating}, else: insert_session(inst, user_id, opts)
 
-  def create_installation_session(_installation, _user_id, _opts), do: {:error, :not_enrolled}
-
-  defp do_create_installation_session(inst, user_id, opts) do
-    if old = open_session(inst.id), do: end_session(old, "replaced")
-
-    attrs =
-      Map.merge(audit_ids(inst), %{
-        user_id: user_id,
-        status: "requested",
-        client_ip: opts[:ip],
-        video: sanitize_video(opts[:video] || %{}, @default_video)
-      })
-
-    case %Session{} |> Session.changeset(attrs) |> Repo.insert() do
-      {:ok, session} ->
+      _ ->
+        {:error, :not_enrolled}
+    end)
+    |> case do
+      {:ok, {inst, session}} ->
         log_event(
           Map.merge(audit_ids(session), %{
             session_id: session.id,
@@ -467,10 +471,35 @@ defmodule Castmill.Andromote do
         broadcast_status(inst.device_id)
         {:ok, session}
 
-      {:error, %Ecto.Changeset{errors: errors} = changeset} ->
+      {:error, :not_found} ->
+        {:error, :not_enrolled}
+
+      {:error, %Ecto.Changeset{errors: errors}} = error ->
         if Keyword.has_key?(errors, :installation_id) and not Keyword.get(opts, :retried, false),
           do: create_installation_session(inst, user_id, Keyword.put(opts, :retried, true)),
-          else: {:error, changeset}
+          else: error
+
+      error ->
+        error
+    end
+  end
+
+  def create_installation_session(_installation, _user_id, _opts), do: {:error, :not_enrolled}
+
+  defp insert_session(inst, user_id, opts) do
+    if old = open_session(inst.id), do: end_session(old, "replaced")
+
+    attrs =
+      Map.merge(audit_ids(inst), %{
+        user_id: user_id,
+        status: "requested",
+        client_ip: opts[:ip],
+        video: sanitize_video(opts[:video] || %{}, @default_video)
+      })
+
+    case %Session{} |> Session.changeset(attrs) |> Repo.insert() do
+      {:ok, session} -> {:ok, {inst, session}}
+      error -> error
     end
   end
 
@@ -752,35 +781,17 @@ defmodule Castmill.Andromote do
   no open session and no update in progress.
   """
   def request_update(device_id, user_id) do
-    with %Installation{status: "active"} = inst <- get_installation(device_id) || :not_found,
-         true <- self_update_supported?(inst) || :not_supported,
-         true <- online?(inst) || :offline,
-         false <- updating?(inst) && :updating,
-         nil <- open_session(inst.id) && :session_open,
-         %{version: version, url: url} <-
-           Castmill.PlayerUpdates.andromote_target() || :up_to_date,
-         true <- Castmill.PlayerUpdates.newer?(version, inst.app_version) || :up_to_date do
-      at = DateTime.to_iso8601(now())
-
-      update = %{
-        "id" => Ecto.UUID.generate(),
-        "version" => version,
-        "manifest_url" => url,
-        "from_version" => inst.app_version,
-        "state" => "requested",
-        "error" => nil,
-        "requested_by" => user_id,
-        "requested_at" => at,
-        "updated_at" => at
-      }
-
-      {:ok, inst} = update_installation(inst, %{app_update: update})
+    with %Installation{} = inst <- get_installation(device_id) || :not_found,
+         # Read the bucket before taking the lock.
+         target = Castmill.PlayerUpdates.andromote_target(),
+         {:ok, inst} <- with_locked_installation(inst.id, &admit_update(&1, target, user_id)) do
+      update = inst.app_update
 
       log_event(
         Map.merge(audit_ids(inst), %{
           user_id: user_id,
           event_type: "update_requested",
-          metadata: %{"from" => inst.app_version, "to" => version}
+          metadata: %{"from" => update["from_version"], "to" => update["version"]}
         })
       )
 
@@ -788,9 +799,57 @@ defmodule Castmill.Andromote do
       broadcast_status(device_id)
       {:ok, inst}
     else
+      reason when is_atom(reason) -> {:error, reason}
+      {:error, _} = error -> error
+    end
+  end
+
+  # Called with the installation row locked, so concurrent requests, sessions
+  # and progress reports are checked against the latest state.
+  defp admit_update(inst, target, user_id) do
+    with %Installation{status: "active"} <- inst,
+         true <- self_update_supported?(inst) || :not_supported,
+         true <- online?(inst) || :offline,
+         false <- updating?(inst) && :updating,
+         nil <- open_session(inst.id) && :session_open,
+         %{version: version, url: url} <- target || :up_to_date,
+         true <- Castmill.PlayerUpdates.newer?(version, inst.app_version) || :up_to_date do
+      at = DateTime.to_iso8601(now())
+
+      update_installation(inst, %{
+        app_update: %{
+          "id" => Ecto.UUID.generate(),
+          "version" => version,
+          "manifest_url" => url,
+          "from_version" => inst.app_version,
+          "state" => "requested",
+          "error" => nil,
+          "requested_by" => user_id,
+          "requested_at" => at,
+          "updated_at" => at
+        }
+      })
+    else
       %Installation{} -> {:error, :invalid_state}
       reason when is_atom(reason) -> {:error, reason}
     end
+  end
+
+  # Runs `fun` on the installation re-read with its row locked (FOR UPDATE).
+  # `fun` returns {:ok, value} or {:error, reason}; errors roll back.
+  defp with_locked_installation(id, fun) do
+    Repo.transaction(fn ->
+      case from(i in Installation, where: i.id == ^id, lock: "FOR UPDATE") |> Repo.one() do
+        nil ->
+          Repo.rollback(:not_found)
+
+        inst ->
+          case fun.(inst) do
+            {:ok, value} -> value
+            {:error, reason} -> Repo.rollback(reason)
+          end
+      end
+    end)
   end
 
   @doc "Whether a requested update has not been picked up by the agent yet."

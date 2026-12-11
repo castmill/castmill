@@ -40,8 +40,8 @@ public class GuardScriptTest {
 
   /**
    * A fake pm. {@code installs} answers each install in turn ("ok", "gone" (fails and removes
-   * the app) or a failure text); the
-   * installed APK content is kept in {@code pm.installed}.
+   * the app), "hang" (never returns) or a failure text); the installed APK content is kept in
+   * {@code pm.installed}.
    */
   private void fakePm(String... installs) throws Exception {
     StringBuilder answers = new StringBuilder();
@@ -59,6 +59,7 @@ public class GuardScriptTest {
             + "    a=$(head -n 1 \"$R/pm.answers\"); tail -n +2 \"$R/pm.answers\" > \"$R/pm.a2\";"
             + " mv \"$R/pm.a2\" \"$R/pm.answers\"\n"
             + "    if [ \"$a\" = ok ]; then cat \"$f\" > \"$R/pm.installed\"; echo Success;"
+            + " elif [ \"$a\" = hang ]; then exec sleep 30;"
             + " elif [ \"$a\" = gone ]; then rm -f \"$R/pm.installed\"; echo 'Failure [GONE]';"
             + " else echo \"$a\"; fi ;;\n"
             + "  path) [ -f \"$R/pm.installed\" ] && echo \"package:/data/app/x/base.apk\" ;;\n"
@@ -68,9 +69,16 @@ public class GuardScriptTest {
   }
 
   private String run(int probationSeconds) throws Exception {
+    return run(probationSeconds, 20);
+  }
+
+  private String run(int probationSeconds, int installSeconds) throws Exception {
     File script = new File(dir, UpdateScripts.GUARD_SCRIPT);
     String stage = new File(tmp.getRoot(), "staged.apk").getAbsolutePath();
-    write(script, UpdateScripts.guardScript(dir.getAbsolutePath(), probationSeconds, stage, proc.getAbsolutePath()));
+    write(
+        script,
+        UpdateScripts.guardScript(
+            dir.getAbsolutePath(), probationSeconds, installSeconds, stage, proc.getAbsolutePath()));
     ProcessBuilder pb = new ProcessBuilder("/bin/sh", script.getAbsolutePath());
     pb.environment().put("PATH", bin.getAbsolutePath() + ":/usr/bin:/bin");
     pb.redirectErrorStream(true);
@@ -125,6 +133,23 @@ public class GuardScriptTest {
     fakePm("ok", "gone", "ok");
     assertEquals(UpdateScripts.G_PINNED, run(2));
     assertEquals("NEW", read(new File(tmp.getRoot(), "pm.installed")));
+    assertLaunched();
+  }
+
+  @Test
+  public void reportsAHungInstallAsFailed() throws Exception {
+    fakePm("hang");
+    assertEquals(UpdateScripts.G_INSTALL_FAILED, run(2, 2));
+    assertEquals("pm install timed out after 2s", read(new File(dir, UpdateScripts.GUARD_ERROR)));
+  }
+
+  @Test
+  public void relaunchesFromTheBackupWhenTheRollbackInstallHangs() throws Exception {
+    fakePm("ok", "hang");
+    assertEquals(UpdateScripts.G_PINNED, run(2, 2));
+    assertEquals(
+        new File(dir, UpdateScripts.ROLLBACK_APK).getAbsolutePath(),
+        read(new File(dir, UpdateScripts.ROLLBACK_PATH)));
     assertLaunched();
   }
 

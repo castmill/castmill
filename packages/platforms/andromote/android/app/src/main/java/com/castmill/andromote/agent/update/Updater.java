@@ -187,6 +187,11 @@ public final class Updater {
       setState(r, UpdateRecord.VERIFYING);
       if (apk.length() != m.size) throw new Failure("download size does not match the manifest");
       if (!sha.equals(m.sha256)) throw new Failure("download checksum does not match the manifest");
+      // The preflight runs the downloaded code as root: only run code signed like this app.
+      String current = host.currentApkPath();
+      if (current == null) throw new Failure("installed apk not found");
+      String signer = ApkSigners.mismatch(new File(current), apk);
+      if (signer != null) throw new Failure(signer);
 
       setState(r, UpdateRecord.PREFLIGHT);
       String error = preflight(apk, m.versionCode);
@@ -271,7 +276,7 @@ public final class Updater {
     FileModes.chmod(dir, 0700);
     String[] stale = {
       UpdateScripts.NEW_APK, UpdateScripts.OK_FILE, UpdateScripts.GUARD_STATE, UpdateScripts.GUARD_ERROR,
-      UpdateScripts.GUARD_PID, UpdateScripts.GUARD_LOG, UpdateScripts.ROLLBACK_PATH
+      UpdateScripts.GUARD_PID, UpdateScripts.GUARD_LOG, UpdateScripts.ROLLBACK_PATH, UpdateScripts.PM_OUT
     };
     for (String name : stale) file(name).delete();
   }
@@ -359,7 +364,7 @@ public final class Updater {
     boolean pinned = current != null && current.equals(file(UpdateScripts.ROLLBACK_APK).getAbsolutePath());
     String[] names = {
       UpdateScripts.NEW_APK, UpdateScripts.OK_FILE, UpdateScripts.GUARD_SCRIPT, UpdateScripts.GUARD_STATE,
-      UpdateScripts.GUARD_ERROR, UpdateScripts.GUARD_PID
+      UpdateScripts.GUARD_ERROR, UpdateScripts.GUARD_PID, UpdateScripts.PM_OUT
     };
     for (String name : names) file(name).delete();
     if (!pinned) {

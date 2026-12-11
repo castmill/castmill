@@ -25,6 +25,13 @@ public final class UpdateScripts {
   public static final String OK_FILE = "ok";
   public static final String ROLLBACK_PATH = "rollback.path";
   public static final String ROLLBACK_LAUNCH = "launch-rollback.sh";
+  /** Output of the guard's last pm call. */
+  public static final String PM_OUT = "pm.out";
+
+  /** How long the guard lets one {@code pm install} run before it kills it. */
+  static final int INSTALL_SECONDS = 240;
+  /** How long the guard lets {@code pm path} run. */
+  static final int PM_PATH_SECONDS = 60;
 
   // guard.state values
   public static final String G_INSTALLING = "installing";
@@ -46,10 +53,11 @@ public final class UpdateScripts {
    * @param probationSeconds how long the new agent has to write {@link #OK_FILE}
    */
   public static String guardScript(String dir, int probationSeconds) {
-    return guardScript(dir, probationSeconds, STAGED_APK, "/proc");
+    return guardScript(dir, probationSeconds, INSTALL_SECONDS, STAGED_APK, "/proc");
   }
 
-  static String guardScript(String dir, int probationSeconds, String stagedApk, String procDir) {
+  static String guardScript(
+      String dir, int probationSeconds, int installSeconds, String stagedApk, String procDir) {
     String d = RootShell.quote(dir);
     String pkg = Constants.PACKAGE;
     StringBuilder sb = new StringBuilder();
@@ -69,6 +77,34 @@ public final class UpdateScripts {
     sb.append("log() { echo \"$(date) $*\" >> \"$D/").append(GUARD_LOG).append("\"; }\n");
     sb.append("say() { echo \"$1\" > \"$D/").append(GUARD_STATE).append(".tmp\" && mv \"$D/")
         .append(GUARD_STATE).append(".tmp\" \"$D/").append(GUARD_STATE).append("\"; log \"$1\"; }\n");
+    // Runs pm with a deadline: a hung installer must not keep the guard from restoring an agent
+    // (the agents are already stopped during a rollback). On timeout it kills pm and its direct
+    // children (pm is a script running cmd on Android 7+), children first so they can be found.
+    sb.append("pm_run() {\n")
+        .append("  _t=$1; shift\n")
+        .append("  pm \"$@\" > \"$D/").append(PM_OUT).append("\" 2>&1 </dev/null &\n")
+        .append("  _c=$!\n")
+        .append("  _w=0\n")
+        .append("  while kill -0 $_c 2>/dev/null; do\n")
+        .append("    if [ $_w -ge $_t ]; then\n")
+        .append("      for _p in ").append(procDir).append("/[0-9]*; do\n")
+        .append("        [ -r \"$_p/status\" ] || continue\n")
+        .append("        while read _k _v; do\n")
+        .append("          if [ \"$_k\" = PPid: ]; then\n")
+        .append("            [ \"$_v\" = \"$_c\" ] && kill -9 \"${_p##*/}\" 2>/dev/null; break\n")
+        .append("          fi\n")
+        .append("        done < \"$_p/status\"\n")
+        .append("      done\n")
+        .append("      kill -9 $_c 2>/dev/null\n")
+        .append("      wait $_c 2>/dev/null\n")
+        .append("      echo \"pm $1 timed out after ${_t}s\" > \"$D/").append(PM_OUT).append("\"\n")
+        .append("      return 124\n")
+        .append("    fi\n")
+        .append("    sleep 1\n")
+        .append("    _w=$((_w+1))\n")
+        .append("  done\n")
+        .append("  wait $_c\n")
+        .append("}\n");
     // pm reads the APK from a world-readable staged copy; old pm versions exit 0 on failure.
     sb.append("LAST=''\n");
     sb.append("inst() {\n")
@@ -76,7 +112,8 @@ public final class UpdateScripts {
         .append("  if ! cat \"$1\" > \"$STAGE\" || ! chmod 644 \"$STAGE\"; then\n")
         .append("    rm -f \"$STAGE\"; LAST='cannot stage the apk'; log \"$LAST\"; return 1\n")
         .append("  fi\n")
-        .append("  LAST=$(pm install $2 \"$STAGE\" 2>&1)\n")
+        .append("  pm_run ").append(installSeconds).append(" install $2 \"$STAGE\"\n")
+        .append("  LAST=$(cat \"$D/").append(PM_OUT).append("\" 2>/dev/null)\n")
         .append("  rm -f \"$STAGE\"\n")
         .append("  log \"pm install $2: $LAST\"\n")
         .append("  case \"$LAST\" in *Success*) return 0 ;; esac\n")
@@ -84,7 +121,8 @@ public final class UpdateScripts {
         .append("}\n");
     sb.append("installed_path() {\n")
         .append("  p=''\n")
-        .append("  for l in $(pm path ").append(pkg).append(" 2>/dev/null); do\n")
+        .append("  pm_run ").append(PM_PATH_SECONDS).append(" path ").append(pkg).append('\n')
+        .append("  for l in $(cat \"$D/").append(PM_OUT).append("\" 2>/dev/null); do\n")
         .append("    case \"$l\" in\n")
         .append("      package:*/base.apk) p=\"${l#package:}\"; break ;;\n")
         .append("      package:*) [ -z \"$p\" ] && p=\"${l#package:}\" ;;\n")

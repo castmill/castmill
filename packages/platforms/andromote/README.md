@@ -267,8 +267,10 @@ adb shell am broadcast --user 0 -a com.castmill.andromote.SESSION_STATE \
   (also in the audit log). Look in `<state>/update/`: `update.json` (progress),
   `guard.log` (`pm install` output, rollback) and `agent.log` ("update …").
   "preflight: …" means the new version did not start or could not reach the
-  server on this device, and nothing was installed. "signed with another key"
-  means the installed app is not release-signed (install by hand). When the
+  server on this device, and nothing was installed. "update is signed with
+  another key" (checked before the preflight) or "signed with another key"
+  (from `pm`) means the installed app is not release-signed (install by hand).
+  "pm install timed out" means the installer hung and was killed. When the
   rollback could not reinstall the old APK (Android 7+ user builds refuse
   downgrades), the agent runs from `update/rollback.apk` until the next reboot;
   release a fixed, higher version. Every version must keep supporting

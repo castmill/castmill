@@ -513,7 +513,7 @@ public final class Main {
 
       @Override
       public boolean appRunning() {
-        return args.appUid < 0 || AppBridge.appProcessRunning();
+        return args.appUid < 0 || AppBridge.serviceRunning();
       }
     };
   }

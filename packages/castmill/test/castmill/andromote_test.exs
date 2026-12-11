@@ -657,6 +657,26 @@ defmodule Castmill.AndromoteTest do
       assert "update_failed" in event_types(device.id)
     end
 
+    test "a poll that read an expired update does not overwrite a retried request", %{
+      device: device,
+      user: user
+    } do
+      {:ok, inst} = Andromote.request_update(device.id, user.id)
+      old = DateTime.utc_now() |> DateTime.add(-31 * 60) |> DateTime.to_iso8601()
+
+      stale =
+        inst
+        |> Ecto.Changeset.change(app_update: Map.put(inst.app_update, "updated_at", old))
+        |> Repo.update!()
+
+      {:ok, retried} = Andromote.request_update(device.id, user.id)
+      inst = Andromote.heartbeat(stale, %{})
+
+      assert inst.app_update["id"] == retried.app_update["id"]
+      assert inst.app_update["state"] == "requested"
+      refute "update_failed" in event_types(device.id)
+    end
+
     test "a manual install completes a waiting request", %{device: device, user: user} do
       {:ok, inst} = Andromote.request_update(device.id, user.id)
       inst = Andromote.heartbeat(inst, %{"app_version" => "1.2.0"})
