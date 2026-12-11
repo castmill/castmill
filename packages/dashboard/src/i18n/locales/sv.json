@@ -1667,6 +1667,7 @@
       "noDevice": "Ingen enhet registrerad",
       "wall": "Videovägg",
       "wallHelp": "En videovägg visar den här enhetens innehåll över flera av datorns skärmar, som en enda stor skärm. Enheterna på väggens övriga skärmar slutar spela så länge väggen finns.",
+      "noFreeScreens": "En videovägg behöver minst två skärmar. Anslut en till skärm till den här datorn som inte används av en annan vägg eller organisation.",
       "wallOn": "Den här enheten fyller en vägg på {{grid}} på skärmarna {{screens}}.",
       "partOfWall": "Den här skärmen ingår i videoväggen för {{device}}.",
       "create": "Skapa en videovägg",

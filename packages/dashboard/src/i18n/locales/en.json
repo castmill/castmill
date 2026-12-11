@@ -1709,6 +1709,7 @@
       "noDevice": "No device registered",
       "wall": "Video wall",
       "wallHelp": "A video wall shows this device's content across several screens of this PC, as one large screen. Devices on the other screens of the wall stop playing while it exists.",
+      "noFreeScreens": "A video wall needs at least two screens. Connect another screen to this PC that isn't used by another wall or organization.",
       "wallOn": "This device fills a {{grid}} wall on screens {{screens}}.",
       "partOfWall": "This screen is part of the video wall of {{device}}.",
       "create": "Create a video wall",

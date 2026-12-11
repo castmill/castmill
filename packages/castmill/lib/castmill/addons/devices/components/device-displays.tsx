@@ -119,12 +119,31 @@ export const DeviceDisplays: Component<{
     view()?.walls.filter((w) => w.outputs[0] !== view()!.output) ?? [];
   const deviceName = (name: string) => output(name)?.device?.name ?? name;
 
-  /** Screens that can go into this device's wall. */
+  /**
+   * Screens that can go into this device's wall, wherever they are now. The
+   * saved wall's own screens stay usable even while disconnected; this follows
+   * the saved wall, not the draft, which a resize or a cancelled edit changes.
+   */
+  const usable = (o: DisplayOutput) =>
+    o.name === view()!.output ||
+    !!ownWall()?.outputs.includes(o.name) ||
+    (o.connected &&
+      !o.in_use &&
+      !otherWalls().some((w) => w.outputs.includes(o.name)));
+  /** Screens that can still be placed into this device's wall. */
   const free = (o: DisplayOutput) =>
-    !o.in_use &&
-    o.name !== view()!.output &&
-    !otherWalls().some((w) => w.outputs.includes(o.name)) &&
-    !cells().includes(o.name);
+    usable(o) && o.name !== view()!.output && !cells().includes(o.name);
+  /**
+   * How many screens this device's wall can have. A grid with more places
+   * than that could never be completed.
+   */
+  const capacity = () => view()?.outputs.filter(usable).length ?? 0;
+  /** The sizes of one side of the grid that fit with `other` on the other. */
+  const sizes = (other: number, current: number) =>
+    SIZES.filter((n) => n === current || n * other <= capacity()).map((n) => ({
+      value: String(n),
+      name: String(n),
+    }));
 
   const resize = (c: number, r: number) => {
     const next: (string | null)[] = Array(c * r).fill(null);
@@ -150,6 +169,7 @@ export const DeviceDisplays: Component<{
       setCells([...wall.outputs]);
       setBezel([...wall.bezel]);
     } else {
+      if (capacity() < 2) return;
       setCols(2);
       setRows(1);
       setCells([v.output, null]);
@@ -354,6 +374,11 @@ export const DeviceDisplays: Component<{
                             })
                           : props.t('devices.displays.wallHelp')}
                       </p>
+                      <Show when={canEdit() && !ownWall() && capacity() < 2}>
+                        <p class="device-displays-help" role="status">
+                          {props.t('devices.displays.noFreeScreens')}
+                        </p>
+                      </Show>
                       <Show when={canEdit()}>
                         <div class="device-displays-actions">
                           <Button
@@ -362,8 +387,8 @@ export const DeviceDisplays: Component<{
                                 ? 'devices.displays.change'
                                 : 'devices.displays.create'
                             )}
-                            color="primary"
-                            disabled={busy()}
+                            color="success"
+                            disabled={busy() || (!ownWall() && capacity() < 2)}
                             onClick={startEditing}
                           />
                           <Show when={ownWall()}>
@@ -388,10 +413,7 @@ export const DeviceDisplays: Component<{
                       label={props.t('devices.displays.columns')}
                       disabled={busy()}
                       value={String(cols())}
-                      items={SIZES.map((n) => ({
-                        value: String(n),
-                        name: String(n),
-                      }))}
+                      items={sizes(rows(), cols())}
                       onSelectChange={(value) =>
                         value && resize(Number(value), rows())
                       }
@@ -401,10 +423,7 @@ export const DeviceDisplays: Component<{
                       label={props.t('devices.displays.rows')}
                       disabled={busy()}
                       value={String(rows())}
-                      items={SIZES.map((n) => ({
-                        value: String(n),
-                        name: String(n),
-                      }))}
+                      items={sizes(cols(), rows())}
                       onSelectChange={(value) =>
                         value && resize(cols(), Number(value))
                       }
@@ -474,7 +493,7 @@ export const DeviceDisplays: Component<{
                   <div class="device-displays-actions">
                     <Button
                       label={props.t('devices.displays.apply')}
-                      color="primary"
+                      color="success"
                       disabled={busy() || !complete()}
                       onClick={() =>
                         save({
