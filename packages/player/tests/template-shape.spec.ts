@@ -209,6 +209,22 @@ describe('Template @shape and @size globals', () => {
     expect(textOf('size')).to.equal('compact');
   });
 
+  it('gives an ultrawide preview the size the device shows', async () => {
+    let preview: HTMLElement | undefined;
+    const { el, resize } = await show(true, template(true), {
+      screenScale: previewScreenScale(() => preview),
+    });
+    preview = el;
+    // A 3840×720 bar is regular on the device, but its half-size preview's
+    // own base font is compact…
+    expect(widgetSize(baseFontSize(3840, 720))).to.equal('regular');
+    expect(widgetSize(baseFontSize(1920, 360))).to.equal('compact');
+    // …so the preview follows the screen and shows the device's design.
+    await resize(1920, 360);
+    expect(textOf('size')).to.equal('regular');
+    expect(textOf('shape')).to.equal('ultrawide');
+  });
+
   it('ignores invalid screen scales', async () => {
     for (const scale of [0, -2, NaN, Infinity]) {
       const { resize } = await show(true, template(true), {
@@ -228,6 +244,12 @@ describe('Template @shape and @size globals', () => {
     expect(previewScreenScale(() => element(640, 360))()).to.equal(3);
     expect(previewScreenScale(() => element(360, 640))()).to.equal(3);
     expect(previewScreenScale(() => element(3840, 2160))()).to.equal(0.5);
+    expect(previewScreenScale(() => element(400, 400))()).to.equal(2.7);
+    // A 3840×1080 (32:9) preview at half size is that screen.
+    expect(previewScreenScale(() => element(1920, 540))()).to.equal(2);
+    // A 3840×720 bar previewed at 1920×360 keeps a 1080 px short side
+    // (the long side would give 1, a compact design the device never shows).
+    expect(previewScreenScale(() => element(1920, 360))()).to.equal(3);
     expect(previewScreenScale(() => element(0, 0))()).to.equal(1);
     expect(previewScreenScale(() => null)()).to.equal(1);
     expect(
@@ -236,6 +258,13 @@ describe('Template @shape and @size globals', () => {
         height: 2160,
       })()
     ).to.equal(4);
+    // With the real screen size the scale is exact.
+    expect(
+      previewScreenScale(() => element(1920, 360), {
+        width: 3840,
+        height: 720,
+      })()
+    ).to.equal(2);
   });
 
   it('leaves @shape and @size undefined without fontScale', async () => {

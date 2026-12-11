@@ -72,7 +72,11 @@ vi.mock('@castmill/player', () => ({
     destroy() {}
   },
   previewScreenScale: (element: () => HTMLElement | null) => () =>
-    1920 / Math.max(element()?.clientWidth ?? 0, 1),
+    1080 /
+    Math.max(
+      Math.min(element()?.clientWidth ?? 0, element()?.clientHeight ?? 0),
+      1
+    ),
   Renderer: class {
     show(layer: unknown) {
       mocks.shown.push(layer);
@@ -170,6 +174,7 @@ describe('PlaylistPreview', () => {
     // Widgets pick the design of a full screen, not of the small preview.
     const player = container.querySelector('#player') as HTMLElement;
     Object.defineProperty(player, 'clientWidth', { value: 640 });
+    Object.defineProperty(player, 'clientHeight', { value: 360 });
     expect((globals as PlayerGlobals).screenScale?.()).toBe(3);
   });
 

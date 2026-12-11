@@ -2,9 +2,9 @@ defmodule Castmill.Widgets.WeatherWidgetTest do
   @moduledoc """
   The system Weather widget ("Thermochrome"), as the RedesignWeatherWidget
   migration leaves it: optional template-only options, data defaults that keep
-  older payloads rendering, the generated template (also rendered by
-  packages/player/tests/weather.spec.ts) and the lint rules that keep that
-  template playable on Chrome 38 players.
+  older payloads rendering, the generated template (rendered with those
+  defaults by packages/player/tests/weather.spec.ts) and the lint rules that
+  keep that template playable on Chrome 38 players.
   """
   use Castmill.DataCase
 
@@ -30,6 +30,10 @@ defmodule Castmill.Widgets.WeatherWidgetTest do
 
   @template_fixture Path.expand(
                       "../../../../player/tests/fixtures/weather-template.json",
+                      __DIR__
+                    )
+  @defaults_fixture Path.expand(
+                      "../../../../player/tests/fixtures/weather-defaults.json",
                       __DIR__
                     )
   @previous Path.expand(
@@ -135,6 +139,17 @@ defmodule Castmill.Widgets.WeatherWidgetTest do
       assert schema["band"]["default"] == "mild"
       assert schema["attribution"]["default"] == "Open-Meteo"
       assert schema["temperature"]["default"] == "—"
+    end
+
+    test "defaults are the data the player renders without weather", %{widget: widget} do
+      # Resources merges these under every payload; with no data they must
+      # render the neutral scene, never a real condition.
+      defaults =
+        for {key, %{"default" => value}} <- widget.data_schema, into: %{}, do: {key, value}
+
+      assert defaults == @defaults_fixture |> File.read!() |> Jason.decode!()
+      refute Map.has_key?(defaults, "condition_key")
+      refute Map.has_key?(defaults, "weather_code")
     end
 
     test "accepts the fetcher's payload", %{widget: widget} do

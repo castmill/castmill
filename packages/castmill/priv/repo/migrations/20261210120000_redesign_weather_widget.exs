@@ -131,7 +131,9 @@ defmodule Castmill.Repo.Migrations.RedesignWeatherWidget do
   # template reads first (`temp_number`, `condition_detail`) have no default:
   # a default would hide the older keys the template falls back to. `labels`
   # and `wind_labels` are only read inside the story, and Schema rejects map
-  # defaults, so they have none either.
+  # defaults, so they have none either. Defaults never fake weather: no
+  # condition (`weather_code`, `condition_key`), so a widget without data shows
+  # the neutral scene (see WEATHER-WIDGET.md).
   @data_schema %{
     "location" => %{"type" => "string", "default" => ""},
     "temperature" => %{"type" => "string", "default" => "—"},
@@ -141,8 +143,8 @@ defmodule Castmill.Repo.Migrations.RedesignWeatherWidget do
     "humidity" => %{"type" => "string", "default" => ""},
     "wind" => %{"type" => "string", "default" => ""},
     "forecast_title" => %{"type" => "string", "default" => ""},
-    "weather_code" => %{"type" => "number", "default" => 2},
-    "condition_key" => %{"type" => "string", "default" => "partly_cloudy"},
+    "weather_code" => %{"type" => "number"},
+    "condition_key" => %{"type" => "string"},
     "forecast" => %{
       "type" => "list",
       "default" =>

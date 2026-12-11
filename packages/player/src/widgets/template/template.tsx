@@ -169,9 +169,11 @@ export const PREVIEW_SCREEN = { width: 1920, height: 1080 };
 
 /**
  * A `PlayerGlobals.screenScale` for a preview in `element`: the preview stands
- * for a screen whose long side is the reference screen's long side (1920×1080
- * landscape, 1080×1920 portrait), so a small preview keeps the design that
- * screen would show. Returns 1 while the element has no size.
+ * for a screen whose short side is the short side of `screen` (by default
+ * 1080 px: 1920×1080 landscape, 1080×1920 portrait, 1080×1080 square,
+ * 5760×1080 for a 16:3 bar), so a small preview keeps the design that screen
+ * would show. Pass the real screen size when it is known to make it exact.
+ * Returns 1 while the element has no size.
  */
 export const previewScreenScale =
   (
@@ -180,8 +182,8 @@ export const previewScreenScale =
   ) =>
   (): number => {
     const el = element();
-    const long = el ? Math.max(el.clientWidth, el.clientHeight) : 0;
-    return long > 0 ? Math.max(screen.width, screen.height) / long : 1;
+    const short = el ? Math.min(el.clientWidth, el.clientHeight) : 0;
+    return short > 0 ? Math.min(screen.width, screen.height) / short : 1;
   };
 
 const screenScaleOf = (globals: PlayerGlobals): number => {

@@ -5,6 +5,8 @@
  * database by packages/castmill/test/castmill/widgets/weather_widget_test.exs),
  * renders what the Open-Meteo fetcher delivers (fixtures/weather-data.json is
  * its real output), payloads cached before the redesign, and no data at all.
+ * Players get the data_schema defaults merged under every payload
+ * (fixtures/weather-defaults.json, checked by the same backend test).
  */
 import { expect } from 'chai';
 import { afterEach, beforeEach, describe, it } from 'mocha';
@@ -24,6 +26,7 @@ const fixture = (name: string) =>
 
 const template = fixture('weather-template.json');
 const data = fixture('weather-data.json');
+const defaults = fixture('weather-defaults.json');
 
 // The keys OpenMeteo.transform emitted before the redesign.
 const LEGACY_KEYS = [
@@ -47,9 +50,12 @@ const LEGACY_KEYS = [
   'forecast',
   'last_updated',
 ];
-const oldShape = Object.fromEntries(
-  LEGACY_KEYS.filter((key) => key in data).map((key) => [key, data[key]])
-);
+const oldShape = {
+  ...defaults,
+  ...Object.fromEntries(
+    LEGACY_KEYS.filter((key) => key in data).map((key) => [key, data[key]])
+  ),
+};
 
 const STORIES = ['story-paged', 'story-docked-portrait', 'story-docked-strip'];
 
@@ -340,7 +346,7 @@ describe('Weather template', function () {
   });
 
   it('shows neutral placeholders without any data', async () => {
-    await show({});
+    await show(defaults);
 
     // An empty numeral with a slim dash and no unit floating next to it.
     expect(text('numeral')).to.equal('');
@@ -350,8 +356,7 @@ describe('Weather template', function () {
     expect(mounted(STORIES)).to.deep.equal([]);
     expect(all('sentence')).to.have.length(0);
     expect(text('colophon-text')).to.equal('Open-Meteo');
-    // Without data_schema defaults (players merge them in production, which
-    // shows the partly-cloudy art): one dim, still cloud, no sun, moon or motion.
+    // Never fake weather: one dim, still cloud, no sun, moon, glow or motion.
     expect(mounted(['cloud-front-still'])).to.deep.equal(['cloud-front-still']);
     expect(one('cloud-front-still').style.opacity).to.equal('0.6');
     expect(
@@ -361,6 +366,7 @@ describe('Weather template', function () {
         'moon',
         'moon-still',
         'cloud-front',
+        'glow',
         'storm-cloud',
         'bolt',
         'field-rain',

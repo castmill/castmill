@@ -42,8 +42,11 @@ the settled poster at 0:00 (after every entrance, before chapter 2 at 10 s);
 playback still starts with the entrance.
 
 Never fake weather: with no data the widget shows neutral "—" placeholders, a
-mild ground and a dim cloud, and no sentence. The Open-Meteo attribution (with
-the observation time) is always shown.
+mild ground and a dim cloud, and no sentence. The backend and the dashboard
+preview merge the `data_schema` defaults under every payload, so they must
+render exactly that: no default for `condition_key` or `weather_code` (a
+missing key selects the neutral scene). The Open-Meteo attribution (with the
+observation time) is always shown.
 
 ## Options
 
@@ -191,9 +194,11 @@ also runs with `motion: "still"`.
 2. Ship the change in a **new** migration with its own frozen JSON; never edit
    a shipped migration's data file.
 3. Fetcher changes: keep existing keys, emit new keys only when computable,
-   update `data_schema` (no default for `v` or for keys the template reads
-   first), and regenerate `packages/player/tests/fixtures/weather-data.json`
-   from the fetcher output.
+   update `data_schema` (no default for `v`, for keys the template reads
+   first, or for a weather condition), and regenerate
+   `packages/player/tests/fixtures/weather-data.json` from the fetcher output
+   and `weather-defaults.json` from the `data_schema` defaults (the backend
+   test checks it).
 4. Run `mix test test/castmill/widgets`, `yarn workspace @castmill/player test`,
    then rebuild `@castmill/player`, `@castmill/device` and the legacy adapter
    (`yarn workspace @castmill/legacy-adapter-player build:server`).
