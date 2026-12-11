@@ -108,7 +108,7 @@ Members do not have to be contiguous. MVP output scaling (§6) fills each logica
 - **Clean-ups.**
   - Delete the dead transform branch (renderer.ts:155-164; `useTransform = false`).
   - `restoreParent` rewrites the whole `style` attribute (clip-parent.ts:34-37), which would undo a viewport applied during a top-level transition. Make it restore only `overflow` and `perspective`, and apply wall changes only at `switch_at`.
-- **Wall region in globals.** Add `PlayerGlobals.wall = {visible: CanvasRect, box?: CanvasRect, eps, strictTimeline: true}` (player-globals.interface.ts:48-94).
+- **Wall region in globals.** Add `PlayerGlobals.wall = {visible: CanvasRect, box?: CanvasRect, path: string[], eps, strictTimeline: true}`, where `path` identifies the current occurrence: the playlist id and item id, then the zone id, zone playlist id and item id for each nested layout (§6.3 rule 5; §12 uses it to key tiles) (player-globals.interface.ts:48-94).
   - The device sets `box = canvas`, `visible = rect`, and `eps` to 1 screen px converted to canvas units per axis using the outer scale.
   - Globals already flow into nested zone playlists through `Playlist.fromJSON` (playlist.ts:256-264).
   - The presence of `wall` is what defines wall mode.
@@ -122,15 +122,20 @@ Members do not have to be contiguous. MVP output scaling (§6) fills each logica
 ### 6.3 Culling rules
 1. **New pure helpers** in layout-utils.ts: `fitContain`, `zoneBox`, `overlaps`. `Layer.updateWidgetDimensions` (layer.ts:312-337) is refactored to use `fitContain`, so the runtime letterbox and the culling math share one implementation.
 2. **`Layer.fromJSON`** (layer.ts:132-169) computes `widgetBox = fitContain(wall.box, effectiveAspect)`. If `json.style` sets width, height, left or top (`computeWidgetStyle`, layer.ts:141), it sets `box = undefined`, and nothing below is culled.
-3. **`TemplateWidget`** sets `regionBox` only when the root component is a `LayoutComponent`. A layout nested in a group, a scroller or another component is never culled.
+3. **`TemplateWidget`** sets `regionBox` only when the root component is a `LayoutComponent` whose own `json.style` keeps the default zone-container geometry. This style is separate from the layer's `json.style` (rule 2). Item resolves its bindings (item.tsx:73-99, 213), and `<Layout>` merges it over `width/height: 100%`, `position: relative` (layout.tsx:292-300) on the div whose size the zone percentages refer to (L322). The check runs once, on the static JSON. Culling stays enabled only when:
+   - `width` and `height` are absent or the literal `'100%'`;
+   - `position` is absent or `'relative'`;
+   - every other key is purely visual: `background*`, `color`, `opacity`, `overflow`, `font*`, `text-*`, `line-height`, `letter-spacing`, `filter` or `box-shadow`.
+
+   Any other key leaves `regionBox` unset and disables culling for that layout. That covers `left`/`top`/`right`/`bottom`/`inset`, `margin*`, `padding*`, `border*`, `min-*`/`max-*`, `transform`, `zoom`, `box-sizing` and flex keys, and also covers a binding on `width`, `height` or `position`. `LayoutComponent` does not keep `$styles` (layout.tsx:88-94), so conditional styles do not apply. A layout nested in a group, a scroller or another component is never culled.
 4. **Zones carry their rect.** Add numeric `zone` rects to `LayoutContainer` for the `layoutRef` and `zones` formats only (layout.tsx:192-198, 53-73). Legacy `containers` and `Layer.fromPlaylist` (layer.ts:181-240) are never culled.
-5. **In `<Layout>`'s `For`** (layout.tsx:323-335), a zone whose box overlaps `visible` by no more than `eps` on either axis becomes a `CulledZone`: a hidden div that calls `onReady` and creates no Playlist, Renderer, timer, idle effect or fetch. Visible zones get `globals.wall.box = zoneBox`, so nested layouts recurse.
+5. **In `<Layout>`'s `For`** (layout.tsx:323-335), a zone whose box overlaps `visible` by no more than `eps` on either axis becomes a `CulledZone`: a hidden div that calls `onReady` and creates no Playlist, Renderer, timer, idle effect or fetch. Visible zones get `globals.wall.box = zoneBox` and `globals.wall.path = [...path, zoneId, zonePlaylistId, itemId]`, so nested layouts recurse.
 6. **Other changes in wall mode:**
    - zone divs get `overflow:hidden` (L604);
    - `LayoutComponent.fromJSON` skips building its JSON-only playlists (L147-151);
    - an item whose `widgetBox` misses this member is not mounted at all, and the member simply waits out its slot.
 7. **Shared zones.** A zone that spans several screens is mounted whole on every member that sees it, and each member's viewport crops it. It is the same zone box in canvas units on each, so its layout is identical.
-8. **Prefetch.** `collectVisibleMedia(playlist, wall)` walks only the visible zones. The WallController uses it to cache content ahead of `switch_at`. This also covers the device.ts:1204 TODO for walls.
+8. **Prefetch.** `collectVisibleMedia(playlist, wall)` applies the same `box`/`regionBox` rules as rendering (steps 2-6). It skips an item or zone only where rendering would skip it. It walks every zone of a layout whose layer style (rule 2) or root layout style (rule 3) disables culling. The WallController uses it to cache content ahead of `switch_at`. This also covers the device.ts:1204 TODO for walls.
 
 ## 7. Identical durations
 
@@ -268,6 +273,7 @@ It worked, and the new clock keeps its core: min-RTT selection and the midpoint 
 
   Without the prepare step, each tile loads cold, which takes 1–3 s on Crosswalk.
 - **A member that is not ready** keeps the old content and joins at the computed position once it is ready. There is no barrier, so one slow tile never stalls the others.
+- **Decoder contention (webOS).** The decoder budget never releases a playing video, so if the old content holds the decoders, the incoming layer waits in `whenLoadable()` forever. The wall controller therefore watches the incoming layer's `blocked$` for `DECODER_LIMIT_ERROR_CODE`, both during `renderer.prepare` (which today silently drops a blocked prepared layer, renderer.ts:331-341) and after `switch_at`. On such a block the member does not keep the old content. At `switch_at`, or at once if the block appears later, it unmounts the outgoing layer, which disposes its videos and releases their decoders, and shows black. It then mounts the new layer and joins at the computed position once its videos are loadable (§13). Any other reason the layer is not ready, such as a slow download, still keeps the old content.
 
 ## 10. Video sync (`widgets/template/video.tsx`, wall mode)
 
@@ -331,8 +337,10 @@ It worked, and the new clock keeps its core: min-RTT selection and the midpoint 
   - A tile is rejected if its duration differs from `meta.duration` by more than 1 frame.
 - **Reconcile** is enqueued from the transcode **completion listener** (not `handle_process_result`, which only returns a value: video_transcoder.ex:234-247), and on wall save, playlist save and channel-entry changes.
 - **Delivery:**
-  - the member's `wall` config carries `tiles: {posterUri: {uri, crop: {x, y, w, h}}}`, where `crop` is in fractions of the poster frame;
-  - in wall mode, `video.tsx` looks up its URL. If it finds a tile, it places it absolutely at `D.x + crop.x·D.w`, … with `object-fit: fill`, which works on Chrome 38;
+  - tiles belong to a **video occurrence**, not to a media. One media can appear full-canvas, in a member-local zone and in several spanning zones, and each occurrence needs its own crop, or none. The occurrence key is `globals.wall.path` (§6.1, §6.3) plus the video component's name path inside its template. The server planner builds the same key with the same `fitContain`/`zoneBox` helpers;
+  - the member's `wall` config carries `tiles: {occurrenceKey: {posterUri, geom_rev, uri, crop: {x, y, w, h}}}`. `crop` is in fractions of the poster frame. `geom_rev` hashes the wall geometry, the member rect, the occurrence's box and the video's displayed rect `V` inside that box. `spec_hash` in `media_tiles` covers the same inputs;
+  - only spanning occurrences with a known box get an entry. An occurrence whose box lies inside one member, or whose box is undefined (§6.3 rules 2-3), is never tiled, even when the same media is tiled elsewhere. The lint flags an undefined-box spanning video on tiers that need tiles;
+  - in wall mode, `video.tsx` builds its occurrence key and looks it up. It uses the tile only if `posterUri` equals its resolved URL and `geom_rev` matches its current geometry. Otherwise it plays the poster with the runtime crop and, on a tier that needs tiles, reports the member `degraded` (tile missing). A hit places the tile absolutely at `V.x + crop.x·V.w`, … with `object-fit: fill`, which works on Chrome 38. Each occurrence still loads one `<video>`, so the decoder count in §11 does not change;
   - playlist JSON stays byte-identical across members. No capability gate is needed (old players never get a `wall` config) and no template migration;
   - `content_rev` includes `tiles_rev`, and swaps happen only at a cycle boundary.
 
@@ -345,14 +353,15 @@ It worked, and the new clock keeps its core: min-RTT selection and the midpoint 
 | Cold start offline | Seed from the persisted offset (§8.3) if `Date.now()` is plausible, or from the local time source. Otherwise play the cached content unsynced and flagged. Step and re-seek on the first sample. |
 | Poor clock quality (`err > 50 ms`) | Reported per member, with an editor warning. Usually a Wi-Fi member among wired ones; recommend Ethernet. |
 | Clock step > 100 ms | One re-seek of all layers. |
-| Content not ready at `switch_at` | That tile keeps the old content and joins mid-item. |
+| Content not ready at `switch_at` | That tile keeps the old content and joins mid-item. Exception: if the decoder budget blocks the incoming layer (before or after `switch_at`), the tile releases the old content (at `switch_at`, or at once if later), shows black, and joins once the videos are loadable (§9). |
 | webOS decoder budget (2 videos) | No skip: black until loadable, then seek to `exp`. The lint warns beforehand. |
 | Crosswalk main-thread stall (0.5–2.9 s) | Ticks recompute from the clock; the next seek corrects video. |
 | Stale content on a member | `content_rev` mismatch: refetch, otherwise report `stale`. |
 | Player version skew | `cycle_ms` mismatch flagged in the dashboard. |
 | Member reports a different logical size | Wall flagged degraded ("needs review"); no silent recompute. |
 | Channel deleted | `channel_id` becomes nil, the wall goes idle (black) and the dashboard shows an error. |
-| Device deleted or moved to another org | Cascade; the wall is degraded and asks for a replacement. |
+| Device deleted | Cascade on `video_wall_devices`; `audio_device_id` falls back to the default member if it pointed at this device. The wall is degraded and asks for a replacement. |
+| Device moved to another org | No cascade runs, because only `devices.organization_id` changes. When `organization_id` changes, `Devices.update_device` detaches explicitly in one transaction. It locks the device row `FOR UPDATE`. If the device is a wall member, it also locks the wall row `FOR UPDATE`, deletes the device's `video_wall_devices` row, resets `audio_device_id` to the default member if it pointed at this device, and bumps `revision`. It then deletes all of the device's `devices_channels` rows (every channel belongs to the old org) and updates the device. The wall save takes the same device-row locks before validating orgs, so a concurrent save cannot re-add the device. After commit, the device gets `wall: nil`, the remaining members get the new config on their `devices:<id>` topics, and the wall is degraded and asks for a replacement. Old channels then no longer grant playlist access (`has_access_to_playlist`). |
 
 ## 14. Expected accuracy per platform
 
@@ -380,7 +389,7 @@ Steady state, p95 between screens; these are estimates until measured in Phase 0
 - **Backend** (`packages/castmill`):
   - a new migration, schemas `lib/castmill/video_walls/*`, context `lib/castmill/video_walls.ex`, and `lib/castmill/wall_geometry.ex` (pure; `os_displays.ex` keeps its own grid);
   - `lib/castmill_web/channels/devices_channel.ex`: the join reply, `time`, the `wall` push, `wall:status` and `:sync_wall`;
-  - `lib/castmill/devices.ex`: the add/remove_channel guard;
+  - `lib/castmill/devices.ex`: the add/remove_channel guard, and the detach transaction in `update_device` when `organization_id` changes (§13);
   - `lib/castmill_web/controllers/resource_controller.ex`: channel-entry broadcasts and the wall bump;
   - `lib/castmill_web/controllers/playlist_controller.ex`: a wall bump (with `switch_at`) instead of `playlist_updated` for members;
   - a new `video_walls_controller.ex` plus routes in `router.ex`;
