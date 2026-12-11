@@ -188,13 +188,13 @@ const DeviceView: Component<{
             onSubmit={updateDevice}
             t={t}
           />
+          <DeviceInfo device={props.device} t={t} />
           <DeviceLocation
             device={props.device}
             canEdit={canEdit()}
             onSubmit={updateDevice}
             t={t}
           />
-          <DeviceInfo device={props.device} t={t} />
         </div>
       ),
     },

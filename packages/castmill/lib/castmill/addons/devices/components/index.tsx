@@ -1061,7 +1061,7 @@ const DevicesPage: Component<AddonComponentProps> = (props) => {
                 onClick={() => setShowConfirmDialogMultiple(true)}
               >
                 <AiOutlineDelete />
-                Delete
+                {t('common.delete')}
               </button>
             </>
           )}

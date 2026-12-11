@@ -98,6 +98,7 @@ describe('DevicesPage - Delete Button Permission Tests', () => {
           'common.id': 'ID',
           'common.view': 'View',
           'common.remove': 'Remove',
+          'common.delete': 'Delete',
           'common.actions': 'Actions',
           'devices.title': 'Devices',
           'devices.addDevice': 'Add Device',
@@ -131,139 +132,60 @@ describe('DevicesPage - Delete Button Permission Tests', () => {
     vi.clearAllMocks();
   });
 
+  // Bulk delete lives in the selection action bar, which only renders
+  // while rows are selected.
+  const renderPage = async (permissions: string[]) => {
+    render(() => (
+      <DevicesPage
+        store={createMockStore(permissions)}
+        params={[{}, vi.fn()]}
+      />
+    ));
+    await waitFor(() => {
+      expect(screen.getByText('Device 1')).toBeInTheDocument();
+    });
+  };
+
+  const selectFirstDevice = () => {
+    const row = screen.getByText('Device 1').closest('tr');
+    fireEvent.click(row!.querySelector('input[type="checkbox"]')!);
+  };
+
+  const deleteButton = () => screen.queryByRole('button', { name: 'Delete' });
+
   describe('Delete Button with Full Permissions', () => {
     it('should enable delete button when user has delete permissions and devices are selected', async () => {
-      const mockStore = createMockStore(['create', 'read', 'update', 'delete']);
-
-      render(() => <DevicesPage store={mockStore} params={[{}, vi.fn()]} />);
+      await renderPage(['create', 'read', 'update', 'delete']);
+      selectFirstDevice();
 
       await waitFor(() => {
-        expect(screen.getByText('Devices')).toBeInTheDocument();
+        expect(deleteButton()).toBeInTheDocument();
       });
-
-      // Select a device by finding checkboxes
-      const checkboxes = screen.getAllByRole('checkbox');
-      if (checkboxes.length > 1) {
-        fireEvent.click(checkboxes[1]); // Click first data row checkbox
-
-        await waitFor(() => {
-          // Find the delete button in toolbar
-          const buttons = screen.getAllByRole('button');
-          const deleteButton = buttons.find(
-            (btn) =>
-              btn.querySelector('svg') && !btn.textContent?.includes('Add')
-          );
-          expect(deleteButton).toBeDefined();
-          if (deleteButton) {
-            expect(deleteButton).not.toBeDisabled();
-          }
-        });
-      }
+      expect(deleteButton()).not.toBeDisabled();
     });
 
-    it('should disable delete button when no devices are selected', async () => {
-      const mockStore = createMockStore(['create', 'read', 'update', 'delete']);
+    it('should not show delete button when no devices are selected', async () => {
+      await renderPage(['create', 'read', 'update', 'delete']);
 
-      render(() => <DevicesPage store={mockStore} params={[{}, vi.fn()]} />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Devices')).toBeInTheDocument();
-      });
-
-      // Don't select any devices
-      await waitFor(() => {
-        const buttons = screen.getAllByRole('button');
-        const deleteButton = buttons.find(
-          (btn) => btn.querySelector('svg') && !btn.textContent?.includes('Add')
-        );
-        expect(deleteButton).toBeDefined();
-        if (deleteButton) {
-          expect(deleteButton).toBeDisabled();
-        }
-      });
+      expect(deleteButton()).not.toBeInTheDocument();
     });
   });
 
   describe('Delete Button without Delete Permissions', () => {
     it('should disable delete button when user lacks delete permissions', async () => {
-      // User has all permissions except delete
-      const mockStore = createMockStore(['create', 'read', 'update']);
-
-      render(() => <DevicesPage store={mockStore} params={[{}, vi.fn()]} />);
+      await renderPage(['create', 'read', 'update']);
+      selectFirstDevice();
 
       await waitFor(() => {
-        expect(screen.getByText('Devices')).toBeInTheDocument();
+        expect(deleteButton()).toBeInTheDocument();
       });
-
-      // Try to select a device
-      const checkboxes = screen.getAllByRole('checkbox');
-      if (checkboxes.length > 1) {
-        fireEvent.click(checkboxes[1]);
-
-        await waitFor(() => {
-          // Delete button should be disabled due to lack of permissions
-          const buttons = screen.getAllByRole('button');
-          const deleteButton = buttons.find(
-            (btn) =>
-              btn.querySelector('svg') && !btn.textContent?.includes('Add')
-          );
-          expect(deleteButton).toBeDefined();
-          if (deleteButton) {
-            expect(deleteButton).toBeDisabled();
-          }
-        });
-      }
+      expect(deleteButton()).toBeDisabled();
     });
 
-    it('should disable delete button when user has no permissions and no selection', async () => {
-      const mockStore = createMockStore(['read']); // Only read permission
+    it('should not show delete button when user has no permissions and no selection', async () => {
+      await renderPage(['read']);
 
-      render(() => <DevicesPage store={mockStore} params={[{}, vi.fn()]} />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Devices')).toBeInTheDocument();
-      });
-
-      // Delete button should be disabled for both reasons
-      await waitFor(() => {
-        const buttons = screen.getAllByRole('button');
-        const deleteButton = buttons.find(
-          (btn) => btn.querySelector('svg') && !btn.textContent?.includes('Add')
-        );
-        expect(deleteButton).toBeDefined();
-        if (deleteButton) {
-          expect(deleteButton).toBeDisabled();
-        }
-      });
-    });
-
-    it('should disable delete button even when devices are selected but user lacks permission', async () => {
-      const mockStore = createMockStore(['create', 'read', 'update']); // No delete
-
-      render(() => <DevicesPage store={mockStore} params={[{}, vi.fn()]} />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Devices')).toBeInTheDocument();
-      });
-
-      // Select a device
-      const checkboxes = screen.getAllByRole('checkbox');
-      if (checkboxes.length > 1) {
-        fireEvent.click(checkboxes[1]);
-
-        await waitFor(() => {
-          // Button should still be disabled due to lack of delete permission
-          const buttons = screen.getAllByRole('button');
-          const deleteButton = buttons.find(
-            (btn) =>
-              btn.querySelector('svg') && !btn.textContent?.includes('Add')
-          );
-          expect(deleteButton).toBeDefined();
-          if (deleteButton) {
-            expect(deleteButton).toBeDisabled();
-          }
-        });
-      }
+      expect(deleteButton()).not.toBeInTheDocument();
     });
   });
 

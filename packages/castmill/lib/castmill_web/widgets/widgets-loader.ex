@@ -3,10 +3,9 @@ defmodule CastmillWeb.Widgets.WidgetsLoader do
   alias Castmill.Repo
   alias Castmill.Widgets.Widget
 
-  @json_dir Application.compile_env(:castmill, CastmillWeb.Widgets.WidgetsLoader)[:json_dir]
-
   defp default_json_dir do
-    @json_dir || raise "Set :json_dir in the CastmillWeb.Widgets.WidgetsLoader config"
+    Application.get_env(:castmill, __MODULE__, [])[:json_dir] ||
+      raise "Set :json_dir in the CastmillWeb.Widgets.WidgetsLoader config"
   end
 
   def load_and_insert_json_data(json_dir \\ default_json_dir()) do

@@ -127,7 +127,7 @@
   "lint-staged": {
     "packages/**/*.{js,jsx,ts,tsx}": [
       "oxfmt --write",
-      "oxlint --fix"
+      "oxlint --fix --no-error-on-unmatched-pattern"
     ],
     "packages/castmill/**/*.{ex,exs}": "sh -c 'cd packages/castmill && mix format \"$@\"' --",
     "packages/dashboard/src/i18n/locales/**/*.json": "sh -c 'cd packages/dashboard && yarn check-translations' --"
