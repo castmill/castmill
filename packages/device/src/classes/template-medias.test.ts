@@ -74,4 +74,16 @@ describe('getWidgetTemplateMedias', () => {
 
     expect(medias).toEqual(['https://cdn/a.jpg', 'https://cdn/b.jpg']);
   });
+
+  it('resolves root-relative fonts against the server, like the player', () => {
+    const widget = {
+      name: 'weather',
+      template: {},
+      fonts: [{ name: 'Numerals', url: '/widgets/weather/fonts/n.woff2' }],
+    };
+    expect(getWidgetTemplateMedias(widget, 'https://server.test/api')).toEqual([
+      'https://server.test/widgets/weather/fonts/n.woff2',
+    ]);
+    expect(getWidgetTemplateMedias(widget)).toEqual([]);
+  });
 });

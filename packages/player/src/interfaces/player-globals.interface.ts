@@ -95,6 +95,13 @@ export interface PlayerGlobals {
    */
   locale?: string;
   /**
+   * URL of the Castmill server. Root-relative widget font URLs (e.g.
+   * `/widgets/weather/fonts/numerals.woff2`) load from its origin, so they
+   * work on pages served from another origin (devices, the dashboard).
+   * Without it they load from the page's own origin.
+   */
+  baseUrl?: string;
+  /**
    * Reports nested playback readiness separately from the nearest item's
    * blocked state, so finite parent playback can wait without skipping it.
    */

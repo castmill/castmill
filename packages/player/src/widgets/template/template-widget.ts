@@ -24,6 +24,7 @@ import { render } from 'solid-js/web';
 import { Template, TemplateComponent } from './template';
 import { TemplateConfig } from './binding';
 import { JsonWidget, JsonWidgetFont } from '../../interfaces';
+import { resolveServerUrl } from '../../utils';
 import { JsonWidgetConfig } from '../../interfaces/json-widget-config.interface';
 import {
   isPreviewLoadFrozen,
@@ -243,14 +244,16 @@ export class TemplateWidget extends TimelineWidget {
     }
 
     const fontFaces = this.fontFaces;
+    const baseUrl = this.globals.baseUrl;
     return from(this.opts.fonts).pipe(
-      mergeMap((font) =>
-        from(this.resourceManager.getMedia(font.url)).pipe(
+      mergeMap((font) => {
+        const fontUrl = resolveServerUrl(font.url, baseUrl);
+        return from(this.resourceManager.getMedia(fontUrl)).pipe(
           mergeMap((url) => {
             if (!fontFaces[font.name]) {
               fontFaces[font.name] = this.loadFont(
                 font.name,
-                url || font.url
+                url || fontUrl
               ).catch((error) => {
                 delete fontFaces[font.name];
                 throw error;
@@ -265,8 +268,8 @@ export class TemplateWidget extends TimelineWidget {
             console.warn(`Optional font ${font.name} failed to load`, error);
             return of('font:optional-failed');
           })
-        )
-      )
+        );
+      })
     );
   }
 

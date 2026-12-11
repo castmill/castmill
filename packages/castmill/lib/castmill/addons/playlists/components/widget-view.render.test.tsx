@@ -85,7 +85,7 @@ describe('WidgetView', () => {
     expect((globals.showPreviewFrames as () => boolean)()).toBe(true);
   });
 
-  it('loads root-relative widget fonts from the Castmill server', async () => {
+  it('loads widget fonts from the Castmill server', async () => {
     vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
     const widget = {
       id: 3,
@@ -107,14 +107,12 @@ describe('WidgetView', () => {
     ));
 
     await waitFor(() => expect(mocks.fromJSON).toHaveBeenCalled());
-    expect(mocks.fromJSON.mock.calls[0][0].items[0].widget.fonts).toEqual([
-      {
-        name: 'Numerals',
-        url: 'http://localhost:4000/widgets/weather/fonts/numerals.woff2',
-      },
-      { name: 'Remote', url: 'https://cdn.test/remote.woff2' },
-    ]);
+    // The player resolves root-relative font URLs against the server.
+    expect(mocks.fromJSON.mock.calls[0][2].baseUrl).toBe(
+      'http://localhost:4000'
+    );
     // The widget being edited keeps its stored, server-relative URL.
+    expect(mocks.fromJSON.mock.calls[0][0].items[0].widget).toBe(widget);
     expect(widget.fonts[0].url).toBe('/widgets/weather/fonts/numerals.woff2');
   });
 

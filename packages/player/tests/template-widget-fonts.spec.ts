@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, it } from 'mocha';
 // @ts-ignore jsdom is hoisted from other workspaces without type declarations.
 import { JSDOM } from 'jsdom';
 
-import { TemplateWidget } from '../dist/index.js';
+import { Layer, Renderer, TemplateWidget } from '../dist/index.js';
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -24,6 +24,7 @@ describe('TemplateWidget optional fonts', () => {
   const saved: Record<string, unknown> = {};
   let dom: any;
   let added: string[];
+  let sources: string[];
   let warnings: unknown[][];
   let errors: unknown[][];
   const { warn, error } = console;
@@ -40,9 +41,15 @@ describe('TemplateWidget optional fonts', () => {
     g.cancelAnimationFrame = (id: ReturnType<typeof setTimeout>) =>
       clearTimeout(id);
     added = [];
+    sources = [];
     // Fonts named "broken*" fail to load, like a missing file or bad CORS.
     g.FontFace = class {
-      constructor(public family: string) {}
+      constructor(
+        public family: string,
+        source: string
+      ) {
+        sources.push(source);
+      }
       load() {
         return this.family.indexOf('broken') === 0
           ? Promise.reject(new Error('Font download failed'))
@@ -69,7 +76,8 @@ describe('TemplateWidget optional fonts', () => {
 
   const render = async (
     fonts: { name: string; url: string; optional?: boolean }[],
-    getMedia = async (url: string) => url
+    getMedia = async (url: string) => url,
+    globals: Record<string, unknown> = {}
   ) => {
     const widget = new TemplateWidget({ getMedia } as any, {
       widget: {
@@ -78,7 +86,7 @@ describe('TemplateWidget optional fonts', () => {
       } as any,
       fonts,
       config: { options: {}, data: {} } as any,
-      globals: { target: 'poster' },
+      globals: { target: 'poster', ...globals },
     });
     const root = dom.window.document.getElementById('root');
     let ready = false;
@@ -159,6 +167,95 @@ describe('TemplateWidget optional fonts', () => {
       expect(shown.blocks).to.have.length(1);
     } finally {
       await shown.dispose();
+    }
+  });
+
+  it('loads root-relative fonts from the Castmill server', async () => {
+    const requested: string[] = [];
+    const shown = await render(
+      [
+        { name: 'numerals', url: '/widgets/weather/fonts/n.woff2' },
+        { name: 'remote', url: 'https://cdn.test/r.woff2' },
+        { name: 'inline', url: 'data:font/woff2;base64,AAAA' },
+      ],
+      async (url) => {
+        requested.push(url);
+        return url;
+      },
+      { baseUrl: 'https://api.castmill.test/castmill' }
+    );
+    try {
+      expect(shown.isReady()).to.equal(true);
+      const expected = [
+        'https://api.castmill.test/widgets/weather/fonts/n.woff2',
+        'https://cdn.test/r.woff2',
+        'data:font/woff2;base64,AAAA',
+      ];
+      expect(requested).to.deep.equal(expected);
+      expect(sources).to.deep.equal(expected.map((url) => `url(${url})`));
+    } finally {
+      await shown.dispose();
+    }
+  });
+
+  it('loads root-relative fonts of widgets in layout zones from the server', async () => {
+    const requested: string[] = [];
+    const fontItem = {
+      name: 'weather',
+      duration: 10000,
+      widget: {
+        name: 'Weather',
+        template: { type: 'text', name: 'text', opts: { text: 'Zone' } },
+        fonts: [{ name: 'numerals', url: '/widgets/weather/fonts/n.woff2' }],
+      },
+      config: { options: {}, data: {} },
+    };
+    // A layout widget whose zone plays a widget with a font, inside the
+    // playlist layer that devices and the device preview play.
+    const layoutItem = {
+      name: 'layout',
+      duration: 10000,
+      widget: {
+        name: 'Layout',
+        template: {
+          type: 'layout',
+          name: 'layout',
+          opts: {
+            containers: [
+              {
+                playlist: { name: 'zone', items: [fontItem] },
+                style: { width: '100%', height: '100%' },
+              },
+            ],
+          },
+          style: { width: '100%', height: '100%' },
+        },
+      },
+      config: { options: {}, data: {} },
+    };
+    const layer = Layer.fromPlaylist(
+      { id: 1, name: 'main', items: [layoutItem] } as any,
+      {
+        getMedia: async (url: string) => {
+          requested.push(url);
+          return url;
+        },
+        refreshMedia: async (url: string) => url,
+      } as any,
+      { target: 'poster', baseUrl: 'http://localhost:4000' }
+    );
+    const renderer = new Renderer(dom.window.document.getElementById('root'));
+    const subscription = renderer.show(layer, 0).subscribe();
+    try {
+      for (let i = 0; i < 10 && added.length === 0; i++) await flush();
+      expect(requested).to.deep.equal([
+        'http://localhost:4000/widgets/weather/fonts/n.woff2',
+      ]);
+      expect(added).to.deep.equal(['numerals']);
+    } finally {
+      subscription.unsubscribe();
+      renderer.clear();
+      layer.unload();
     }
   });
 });

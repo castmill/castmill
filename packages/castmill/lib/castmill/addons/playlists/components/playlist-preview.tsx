@@ -23,7 +23,6 @@ import {
   JsonPlaylist,
   Renderer,
   previewScreenScale,
-  resolvePlaylistFontUrls,
 } from '@castmill/player';
 import { safeStringify } from './utils';
 import { ResourceManager, Cache, StorageDummy } from '@castmill/cache';
@@ -101,9 +100,10 @@ export const PlaylistPreview: Component<PlaylistPreviewProps> = (props) => {
     const _playlistFingerprint = safeStringify(props.playlist);
 
     let previewPlayer: PlayerUI | undefined;
-    const playlistJSON = resolvePlaylistFontUrls(props.playlist, props.baseUrl);
+    const playlistJSON = props.playlist;
     const playlist = Playlist.fromJSON(playlistJSON, resourceManager, {
       target: 'preview',
+      baseUrl: props.baseUrl,
       freezePreviewDuringLoad: () => !previewPlayer?.isPlaying,
       // Paused, items parked at their start show their preview frame.
       showPreviewFrames: () => !previewPlayer?.isPlaying,
@@ -206,6 +206,7 @@ export const PlaylistPreview: Component<PlaylistPreviewProps> = (props) => {
         const stage = document.createElement('div');
         const pl = Playlist.fromJSON(playlistJSON, resourceManager, {
           target: 'preview',
+          baseUrl: props.baseUrl,
           freezePreviewDuringLoad: true,
           screenScale: previewScreenScale(() => stage),
         });

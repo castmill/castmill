@@ -336,6 +336,7 @@ export const DevicePreview: Component<{
           // Use muted: true for browser preview to allow autoplay
           const layer = Layer.fromPlaylist(currentPlaylist.playlist, manager, {
             target: 'poster',
+            baseUrl: props.baseUrl,
             muted: true,
             screenScale: previewScreenScale(() => playerContainer),
           });

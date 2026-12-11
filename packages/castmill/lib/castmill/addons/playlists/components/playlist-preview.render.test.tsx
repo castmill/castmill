@@ -49,10 +49,7 @@ vi.mock('@castmill/cache', () => ({
   StorageDummy: class {},
 }));
 
-vi.mock('@castmill/player', async () => ({
-  resolvePlaylistFontUrls: (
-    await vi.importActual<typeof import('@castmill/player')>('@castmill/player')
-  ).resolvePlaylistFontUrls,
+vi.mock('@castmill/player', () => ({
   Playlist: {
     fromJSON: mocks.fromJSON,
   },
@@ -117,7 +114,7 @@ describe('PlaylistPreview', () => {
     });
   });
 
-  it('loads root-relative widget fonts from the Castmill server', async () => {
+  it('loads widget fonts from the Castmill server', async () => {
     const font = { name: 'Numerals', url: '/widgets/weather/fonts/n.woff2' };
     render(() => (
       <PlaylistPreview
@@ -141,11 +138,9 @@ describe('PlaylistPreview', () => {
       />
     ));
     await waitFor(() => expect(mocks.fromJSON).toHaveBeenCalled());
-    const playlist = mocks.fromJSON.mock.calls[0][0] as {
-      items: { widget: { fonts: { url: string }[] } }[];
-    };
-    expect(playlist.items[0].widget.fonts[0].url).toBe(
-      'https://api.example.test/widgets/weather/fonts/n.woff2'
+    // The player resolves root-relative font URLs against the server.
+    expect((mocks.fromJSON.mock.calls[0][2] as PlayerGlobals).baseUrl).toBe(
+      'https://api.example.test'
     );
     expect(font.url).toBe('/widgets/weather/fonts/n.woff2');
   });

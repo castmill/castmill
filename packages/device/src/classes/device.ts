@@ -20,7 +20,6 @@ import {
   isDebugOverlayEnabled,
   createIdleEffect,
   type IdleEffect,
-  resolvePlaylistFontUrls,
 } from '@castmill/player';
 import {
   ResourceManager,
@@ -528,6 +527,7 @@ export class Device extends EventEmitter {
   getPlayerGlobals(): PlayerGlobals {
     return {
       target: 'poster',
+      baseUrl: this.baseUrl,
       recoverStalledPlayback: true,
       reportError: (report) => this.errorReporter.report(report),
       createVideoPlaybackController: this.opts?.createVideoPlaybackController,
@@ -710,7 +710,6 @@ export class Device extends EventEmitter {
               continue;
             }
 
-            if (jsonPlaylist) this.resolvePlaylistFonts(jsonPlaylist);
             if (jsonPlaylist && this.isOnlyQueuedContent(jsonPlaylist)) {
               // The single queued layer already loops this content, so its
               // own transitions (including last -> first) run uninterrupted.
@@ -1023,7 +1022,6 @@ export class Device extends EventEmitter {
         1000
       );
     if (jsonPlaylist) {
-      this.resolvePlaylistFonts(jsonPlaylist);
       await this.cachePlaylistMedias(jsonPlaylist);
     }
     return jsonPlaylist;
@@ -1243,14 +1241,6 @@ export class Device extends EventEmitter {
    * Caches the media of a playlist before it is queued: the media of the item
    * options, and for a bounded time the fixed media of the widget templates.
    */
-  /**
-   * Resolves server-relative widget fonts in a fetched playlist. Done before
-   * the playlist is compared with queued content, which stores it resolved.
-   */
-  private resolvePlaylistFonts(playlist: JsonPlaylist) {
-    playlist.items = resolvePlaylistFontUrls(playlist, this.baseUrl).items;
-  }
-
   private async cachePlaylistMedias(playlist: JsonPlaylist) {
     const options: string[] = [];
     const templates: string[] = [];
@@ -1267,7 +1257,9 @@ export class Device extends EventEmitter {
           item.config.options
         ).forEach((url) => add(options, url));
       }
-      getWidgetTemplateMedias(widget).forEach((url) => add(templates, url));
+      getWidgetTemplateMedias(widget, this.baseUrl).forEach((url) =>
+        add(templates, url)
+      );
     });
 
     // Template media are also cached when shown, so a slow host must not

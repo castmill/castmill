@@ -349,6 +349,11 @@ logs a warning and renders with the fallback families of the `font-family` stack
 `"MyNumerals, 'Roboto Condensed', 'Arial Narrow', sans-serif"`). Older player builds ignore the
 flag and still block on a failure.
 
+A root-relative font URL (e.g. `/widgets/weather/fonts/numerals.woff2`) loads from the origin of
+the `baseUrl` player global, the Castmill server, so it also works for widgets in layout zones and
+on pages served from another origin (devices, dashboard previews). Without `baseUrl` it loads from
+the page's own origin; absolute, protocol-relative and `data:` URLs are used as they are.
+
 ### Visibility: `filter` and `when`
 
 Any component can declare:

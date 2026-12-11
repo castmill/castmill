@@ -1,5 +1,4 @@
 import { JSX } from 'solid-js';
-import type { JsonPlaylist, JsonWidget } from './interfaces';
 
 /**
  * Parses aspect ratio string "16:9" and returns the numeric ratio (width/height)
@@ -33,44 +32,17 @@ export const applyCss = (element: HTMLElement, css: JSX.CSSProperties) => {
 const ORIGIN = /^[a-z][a-z\d+.-]*:\/\/[^/?#]+/i;
 
 /**
- * Resolves the root-relative font URLs of a widget (e.g.
+ * Resolves a root-relative URL (e.g. the widget font
  * `/widgets/weather/fonts/numerals.woff2` or
- * `/widget_assets/acme/fonts/demi.woff2`) against the origin of `baseUrl`, so
- * they load from the Castmill server instead of the page's own origin (a
- * device's player page or the dashboard). Returns `widget` itself when nothing
- * changes, otherwise a copy.
+ * `/widget_assets/acme/fonts/demi.woff2`) against the origin of `baseUrl`, the
+ * Castmill server, so it loads from that server instead of the page's own
+ * origin (a device's player page or the dashboard). Absolute,
+ * protocol-relative (`//`) and `data:` URLs, and a missing or invalid
+ * `baseUrl`, leave `url` as it is.
  */
-export function resolveWidgetFontUrls(
-  widget: JsonWidget,
-  baseUrl?: string
-): JsonWidget {
+export function resolveServerUrl(url: string, baseUrl?: string): string {
   const origin = baseUrl ? ORIGIN.exec(baseUrl)?.[0] : undefined;
-  if (!origin || !widget?.fonts?.length) return widget;
-  let changed = false;
-  const fonts = widget.fonts.map((font) => {
-    const url = font?.url;
-    if (typeof url !== 'string' || !/^\/(?!\/)/.test(url.trim())) return font;
-    changed = true;
-    return { ...font, url: `${origin}${url.trim()}` };
-  });
-  return changed ? { ...widget, fonts } : widget;
-}
-
-/**
- * `resolveWidgetFontUrls` for the widget of every playlist item. Returns
- * `playlist` itself when nothing changes, otherwise a copy.
- */
-export function resolvePlaylistFontUrls(
-  playlist: JsonPlaylist,
-  baseUrl?: string
-): JsonPlaylist {
-  if (!playlist?.items) return playlist;
-  let changed = false;
-  const items = playlist.items.map((item) => {
-    const widget = item.widget && resolveWidgetFontUrls(item.widget, baseUrl);
-    if (widget === item.widget) return item;
-    changed = true;
-    return { ...item, widget };
-  });
-  return changed ? { ...playlist, items } : playlist;
+  if (!origin || typeof url !== 'string') return url;
+  const trimmed = url.trim();
+  return /^\/(?!\/)/.test(trimmed) ? `${origin}${trimmed}` : url;
 }
