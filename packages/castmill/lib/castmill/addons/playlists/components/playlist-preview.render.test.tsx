@@ -49,7 +49,10 @@ vi.mock('@castmill/cache', () => ({
   StorageDummy: class {},
 }));
 
-vi.mock('@castmill/player', () => ({
+vi.mock('@castmill/player', async () => ({
+  resolvePlaylistFontUrls: (
+    await vi.importActual<typeof import('@castmill/player')>('@castmill/player')
+  ).resolvePlaylistFontUrls,
   Playlist: {
     fromJSON: mocks.fromJSON,
   },
@@ -112,6 +115,39 @@ describe('PlaylistPreview', () => {
     await waitFor(() => {
       expect(queryByTestId('playlist-preview-loading')).toBeNull();
     });
+  });
+
+  it('loads root-relative widget fonts from the Castmill server', async () => {
+    const font = { name: 'Numerals', url: '/widgets/weather/fonts/n.woff2' };
+    render(() => (
+      <PlaylistPreview
+        baseUrl="https://api.example.test"
+        playlist={{
+          id: 1,
+          name: 'Test',
+          status: 'live',
+          items: [
+            {
+              id: 7,
+              duration: 10000,
+              offset: 0,
+              slack: 0,
+              name: 'weather',
+              widget: { id: 3, name: 'Weather', template: {}, fonts: [font] },
+              config: { options: {} },
+            },
+          ],
+        }}
+      />
+    ));
+    await waitFor(() => expect(mocks.fromJSON).toHaveBeenCalled());
+    const playlist = mocks.fromJSON.mock.calls[0][0] as {
+      items: { widget: { fonts: { url: string }[] } }[];
+    };
+    expect(playlist.items[0].widget.fonts[0].url).toBe(
+      'https://api.example.test/widgets/weather/fonts/n.woff2'
+    );
+    expect(font.url).toBe('/widgets/weather/fonts/n.woff2');
   });
 
   it('uses the playlist toolbar layout independently of the widget editor', async () => {

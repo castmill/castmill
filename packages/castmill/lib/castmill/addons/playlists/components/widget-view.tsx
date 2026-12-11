@@ -22,6 +22,7 @@ import {
   OptionsDict,
   parseAspectRatio,
   previewScreenScale,
+  resolveWidgetFontUrls,
 } from '@castmill/player';
 import { ResourceManager, Cache, StorageDummy } from '@castmill/cache';
 
@@ -418,7 +419,7 @@ export const WidgetView: Component<WidgetViewProps> = (props) => {
       id: 123, // Dummy ID
       duration: previewDuration, // Use duration from options, or let widget determine it
       offset: 0, // Dummy offset
-      widget: currentWidget,
+      widget: resolveWidgetFontUrls(currentWidget, props.baseUrl),
       slack: 0, // No slack for preview
       name: 'widget-layer', // Dummy name
       config: {

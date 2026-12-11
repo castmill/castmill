@@ -1346,6 +1346,7 @@ export const PlaylistView: Component<{
               >
                 <PlaylistPreview
                   playlist={playlist()!}
+                  baseUrl={props.baseUrl}
                   dynamicDurations={dynamicDurations()}
                   loadingLabel={t('common.loading')}
                   onReady={async (ref) => {

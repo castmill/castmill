@@ -1318,7 +1318,8 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
         %{
           time: parse_time(hourly_at(hourly, "time", i)),
           code: hourly_at(hourly, "weather_code", i),
-          pop: pop(hourly_at(hourly, "precipitation_probability", i)),
+          # nil when unknown: missing data is no evidence of rain or of dry.
+          pop: known_pop(hourly_at(hourly, "precipitation_probability", i)),
           temperature: temperature,
           celsius: to_celsius(temperature, ctx.fahrenheit),
           is_day: hourly_at(hourly, "is_day", i)
@@ -1396,7 +1397,7 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
   defp precipitation_later_rule(%{code: code} = ctx, [_now | later]) do
     if is_nil(precipitation_kind(code)) do
       later
-      |> Enum.find(&(&1.pop >= 50 and precipitation_kind(&1.code) != nil))
+      |> Enum.find(&(is_number(&1.pop) and &1.pop >= 50 and precipitation_kind(&1.code) != nil))
       |> case do
         nil ->
           nil
@@ -1420,8 +1421,10 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
 
   defp fog_rule(_ctx, _slots), do: nil
 
-  defp heat_rule(ctx, slots) do
-    case slots
+  # Like the onset rules, the extremes skip the current-hour slot: a peak or
+  # low at 14:00 has already passed at 14:15 and must not be announced.
+  defp heat_rule(ctx, [_now | later]) do
+    case later
          |> Enum.filter(&is_number(&1.celsius))
          |> Enum.max_by(& &1.celsius, fn -> nil end) do
       %{celsius: celsius} = slot when celsius >= 30 ->
@@ -1432,8 +1435,8 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
     end
   end
 
-  defp cold_rule(_ctx, slots) do
-    case slots
+  defp cold_rule(_ctx, [_now | later]) do
+    case later
          |> Enum.filter(&is_number(&1.celsius))
          |> Enum.min_by(& &1.celsius, fn -> nil end) do
       %{celsius: celsius} = slot when celsius <= -10 ->
@@ -1461,14 +1464,14 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
   defp clear_night_rule(_ctx, _slots), do: nil
 
   # "Dry" is only claimed when now and every slot have a known code without
-  # precipitation or storms and a rain chance under 30% (the Rain tile shows
-  # it); otherwise no headline is shown rather than a wrong one.
+  # precipitation or storms and a known rain chance under 30% (the Rain tile
+  # shows it); otherwise no headline is shown rather than a wrong one.
   defp dry_rule(%{code: code}, slots) do
     dry? = fn code ->
       is_integer(code) and not storm?(code) and is_nil(precipitation_kind(code))
     end
 
-    if dry?.(code) and Enum.all?(slots, &(dry?.(&1.code) and &1.pop < 30)),
+    if dry?.(code) and Enum.all?(slots, &(dry?.(&1.code) and is_number(&1.pop) and &1.pop < 30)),
       do: {"dry_ahead", %{}}
   end
 
@@ -1546,6 +1549,9 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
 
   defp pop(value) when is_number(value), do: round(value)
   defp pop(_value), do: 0
+
+  defp known_pop(value) when is_number(value), do: round(value)
+  defp known_pop(_value), do: nil
 
   defp first([value | _rest]), do: value
   defp first(_value), do: nil

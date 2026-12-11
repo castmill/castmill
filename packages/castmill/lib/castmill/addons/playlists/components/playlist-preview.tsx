@@ -23,6 +23,7 @@ import {
   JsonPlaylist,
   Renderer,
   previewScreenScale,
+  resolvePlaylistFontUrls,
 } from '@castmill/player';
 import { safeStringify } from './utils';
 import { ResourceManager, Cache, StorageDummy } from '@castmill/cache';
@@ -46,6 +47,8 @@ interface PlaylistPreviewProps {
   dynamicDurations?: Record<number, number>;
   loadingLabel?: string;
   onReady?: (ref: PlaylistPreviewRef) => void;
+  /** Castmill server URL; root-relative widget fonts load from it. */
+  baseUrl?: string;
 }
 
 export const resolvePlaylistDuration = (
@@ -98,7 +101,7 @@ export const PlaylistPreview: Component<PlaylistPreviewProps> = (props) => {
     const _playlistFingerprint = safeStringify(props.playlist);
 
     let previewPlayer: PlayerUI | undefined;
-    const playlistJSON = props.playlist;
+    const playlistJSON = resolvePlaylistFontUrls(props.playlist, props.baseUrl);
     const playlist = Playlist.fromJSON(playlistJSON, resourceManager, {
       target: 'preview',
       freezePreviewDuringLoad: () => !previewPlayer?.isPlaying,

@@ -225,7 +225,7 @@ describe('Device programming queue', () => {
       expect(done).toBe(true);
 
       // Relative widget fonts are loaded and cached from the server.
-      expect(widget.fonts[0].url).toBe(
+      expect(playlist.items[0].widget.fonts[0].url).toBe(
         'https://server.test/widget_assets/acme/demi.woff2'
       );
       expect(cacheMedia).toHaveBeenCalledWith(

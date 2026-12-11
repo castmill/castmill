@@ -85,6 +85,39 @@ describe('WidgetView', () => {
     expect((globals.showPreviewFrames as () => boolean)()).toBe(true);
   });
 
+  it('loads root-relative widget fonts from the Castmill server', async () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+    const widget = {
+      id: 3,
+      name: 'Weather',
+      template: {},
+      fonts: [
+        { name: 'Numerals', url: '/widgets/weather/fonts/numerals.woff2' },
+        { name: 'Remote', url: 'https://cdn.test/remote.woff2' },
+      ],
+    };
+
+    render(() => (
+      <WidgetView
+        widget={widget}
+        config={{ options: {} }}
+        options={{}}
+        baseUrl="http://localhost:4000"
+      />
+    ));
+
+    await waitFor(() => expect(mocks.fromJSON).toHaveBeenCalled());
+    expect(mocks.fromJSON.mock.calls[0][0].items[0].widget.fonts).toEqual([
+      {
+        name: 'Numerals',
+        url: 'http://localhost:4000/widgets/weather/fonts/numerals.woff2',
+      },
+      { name: 'Remote', url: 'https://cdn.test/remote.woff2' },
+    ]);
+    // The widget being edited keeps its stored, server-relative URL.
+    expect(widget.fonts[0].url).toBe('/widgets/weather/fonts/numerals.woff2');
+  });
+
   it.each([
     { aspect: '16:9', width: 600, height: 337.5 },
     { aspect: '9:16', width: 207, height: 368 },

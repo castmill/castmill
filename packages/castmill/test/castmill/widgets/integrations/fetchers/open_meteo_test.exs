@@ -674,6 +674,17 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteoTest do
                "weather_code" => codes([{14, 61}]),
                "precipitation_probability" => put_at(List.duplicate(10, 168), [{14, 80}])
              }) == {nil, nil}
+
+      # A heat peak or a bitter low confined to the 14:00 slot has passed.
+      hot = hourly()["temperature_2m"] |> put_at([{14, 33.0}])
+
+      assert headline(%{"weather_code" => 3}, %{"temperature_2m" => hot}) ==
+               {"dry_ahead", "Dry for the next 12 hours"}
+
+      cold = List.duplicate(-8.0, 168) |> put_at([{14, -15.0}])
+
+      assert headline(%{"weather_code" => 3}, %{"temperature_2m" => cold}) ==
+               {"dry_ahead", "Dry for the next 12 hours"}
     end
 
     test "no headline when an hourly code in the window is unknown" do
@@ -747,6 +758,29 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteoTest do
 
       assert headline(%{}, %{"precipitation_probability" => List.duplicate(40, 168)}) ==
                {nil, nil}
+
+      # Unknown rain chances are not a 0% chance: never "dry" without them.
+      assert headline(%{}, %{"precipitation_probability" => List.duplicate(nil, 168)}) ==
+               {nil, nil}
+
+      assert headline(%{}, %{
+               "precipitation_probability" => put_at(List.duplicate(10, 168), [{20, nil}])
+             }) == {nil, nil}
+
+      refute Map.has_key?(
+               transform!(
+                 full_response(%{
+                   "hourly" => Map.delete(hourly(), "precipitation_probability")
+                 })
+               ),
+               "headline"
+             )
+
+      # A missing chance is no evidence of rain either.
+      assert headline(%{}, %{
+               "weather_code" => codes([{17, 61}]),
+               "precipitation_probability" => put_at(List.duplicate(10, 168), [{17, nil}])
+             }) == {nil, nil}
     end
   end
 

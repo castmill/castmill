@@ -129,14 +129,17 @@ Times are `HH:mm`, or `h A` for `en` with Fahrenheit. Strings are localized in
 2. A later storm: `storms_from {time}`.
 3. Precipitation now: `rain_until`/`snow_until {time}` when it stops, else
    `rain_ongoing`/`snow_ongoing`.
-4. A slot with rain chance ≥ 50% and a precipitation code: `rain_from` /
-   `snow_from {time}` (snow for snow codes or ≤ 0.5 °C).
+4. A later slot with a known rain chance ≥ 50% and a precipitation code:
+   `rain_from` / `snow_from {time}` (snow for snow codes or ≤ 0.5 °C).
 5. Fog now that lifts: `fog_lifting {time}`.
-6. Max ≥ 30 °C: `peak_heat {temp} {time}`. 7. Min ≤ −10 °C: `bitter_cold {temp}`.
+6. Later max ≥ 30 °C: `peak_heat {temp} {time}`. 7. Later min ≤ −10 °C:
+   `bitter_cold {temp}`. Rules 2, 4, 6 and 7 skip the current-hour slot,
+   which has already started.
 8. Overcast now, clear later, by day: `clearing_by {time}`.
 9. Night and every code ≤ 1: `clear_night`.
 10. `dry_ahead` only when every code is known, none is precipitation or storm,
-    and every rain chance is under 30%; otherwise no sentence.
+    and every rain chance is known and under 30% (a missing chance is not
+    0%); otherwise no sentence.
 
 ## Template rules (enforced by the generator and `weather_widget_test.exs`)
 

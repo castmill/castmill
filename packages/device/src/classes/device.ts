@@ -20,6 +20,7 @@ import {
   isDebugOverlayEnabled,
   createIdleEffect,
   type IdleEffect,
+  resolvePlaylistFontUrls,
 } from '@castmill/player';
 import {
   ResourceManager,
@@ -64,10 +65,7 @@ import { TimerManager } from './timer-manager';
 import { OrientationManager } from './orientation';
 import { ControlConnection, reconnectDelay } from './control-connection';
 import { showDeviceToast } from './device-toast';
-import {
-  getWidgetTemplateMedias,
-  resolveWidgetFontUrls,
-} from './template-medias';
+import { getWidgetTemplateMedias } from './template-medias';
 import {
   AutomationDebugOverlay,
   AutomationEngine,
@@ -1250,9 +1248,7 @@ export class Device extends EventEmitter {
    * the playlist is compared with queued content, which stores it resolved.
    */
   private resolvePlaylistFonts(playlist: JsonPlaylist) {
-    playlist.items.forEach((item: JsonPlaylistItem) => {
-      if (item.widget) resolveWidgetFontUrls(item.widget, this.baseUrl);
-    });
+    playlist.items = resolvePlaylistFontUrls(playlist, this.baseUrl).items;
   }
 
   private async cachePlaylistMedias(playlist: JsonPlaylist) {
