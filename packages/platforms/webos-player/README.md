@@ -494,6 +494,17 @@ For development installs through SCAP application update, `node server.js
 `http://<host>:3232/application/com.lg.app.signage.ipk` (set `PORT` to change
 the port).
 
+To test IPKs published by CI, download them into a directory and pass that
+directory instead. The server serves the IPK with the highest version in its
+filename and rescans on every request, so newer downloads are picked up
+without restarting:
+
+```bash
+mkdir -p ~/castmill-ipks && cd ~/castmill-ipks
+curl -O https://update.castmill.net/webos/app/1.44.2/castmill-player-1.44.2.ipk
+node /path/to/webos-player/server.js ~/castmill-ipks
+```
+
 With the current metadata, the output is:
 
 ```text
