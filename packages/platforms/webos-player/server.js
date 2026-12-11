@@ -3,10 +3,22 @@
  * an LG display through SCAP's application update. Usage:
  *
  *   node server.js [build|latest|tpd|test]
+ *   node server.js <directory>
+ *
+ * With a directory, the IPK with the highest version in its filename (for
+ * example castmill-player-1.44.2.ipk downloaded from the update server) is
+ * served. The directory is rescanned on every request, so newly downloaded
+ * IPKs are picked up without restarting.
  *
  * Set PORT to change the default port (3232).
  */
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
+import {
+  createReadStream,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,19 +36,65 @@ const SOURCES = {
   test: { file: versionedIpk, root: join(here, 'releases/test') },
 };
 
-const name = (process.argv[2] || 'build').toLowerCase();
-const source = SOURCES[name];
-if (!source) {
+const arg = process.argv[2] || 'build';
+const source = SOURCES[arg.toLowerCase()];
+const ipkDir = source ? undefined : resolve(arg);
+if (!source && !isDirectory(ipkDir)) {
   console.error(
-    `Unknown source "${name}". Use one of: ${Object.keys(SOURCES).join(', ')}`
+    `Unknown source "${arg}". Use one of: ${Object.keys(SOURCES).join(', ')}, or a directory containing IPKs`
   );
   process.exit(1);
 }
 
-const ipkPath = join(source.root, source.file);
-if (!existsSync(ipkPath)) {
+function isDirectory(path) {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function versionOf(file) {
+  const match = file.match(/(\d+(?:\.\d+)+)(?=[^\d]*\.ipk$)/i);
+  return match ? match[1].split('.').map(Number) : [];
+}
+
+function compareVersions(a, b) {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const diff = (a[i] ?? -1) - (b[i] ?? -1);
+    if (diff) return diff;
+  }
+  return 0;
+}
+
+// Picks the IPK with the highest filename version, newest mtime on ties.
+function latestIpkIn(dir) {
+  const candidates = readdirSync(dir)
+    .filter((file) => file.toLowerCase().endsWith('.ipk'))
+    .map((file) => {
+      const path = join(dir, file);
+      const stat = statSync(path);
+      return stat.isFile()
+        ? { path, version: versionOf(file), mtime: stat.mtimeMs }
+        : undefined;
+    })
+    .filter(Boolean);
+  candidates.sort(
+    (a, b) => compareVersions(b.version, a.version) || b.mtime - a.mtime
+  );
+  return candidates[0]?.path;
+}
+
+function currentIpkPath() {
+  return ipkDir ? latestIpkIn(ipkDir) : join(source.root, source.file);
+}
+
+const initialIpk = currentIpkPath();
+if (!initialIpk || !existsSync(initialIpk)) {
   console.warn(
-    `Warning: ${ipkPath} does not exist yet. Run "yarn build && yarn package".`
+    ipkDir
+      ? `Warning: no .ipk files in ${ipkDir} yet.`
+      : `Warning: ${initialIpk} does not exist yet. Run "yarn build && yarn package".`
   );
 }
 
@@ -107,6 +165,11 @@ const server = createServer((req, res) => {
     return;
   }
   if (pathname === IPK_ROUTE) {
+    const ipkPath = currentIpkPath();
+    if (!ipkPath) {
+      res.writeHead(404).end('No IPK found');
+      return;
+    }
     console.log(`Sending ${ipkPath}`);
     sendFile(req, res, ipkPath, 'application/octet-stream');
     return;
@@ -120,6 +183,10 @@ const server = createServer((req, res) => {
 });
 
 server.listen(port, () => {
-  console.log(`Serving ${ipkPath}`);
+  console.log(
+    ipkDir
+      ? `Serving the latest IPK in ${ipkDir} (currently ${initialIpk ?? 'none'})`
+      : `Serving ${initialIpk}`
+  );
   console.log(`IPK URL: http://<this-machine-ip>:${port}${IPK_ROUTE}`);
 });
