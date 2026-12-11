@@ -12,6 +12,7 @@ import com.castmill.andromote.agent.net.PollResult;
 import com.castmill.andromote.agent.net.Urls;
 import com.castmill.andromote.agent.sys.DisplayInfo;
 import com.castmill.andromote.agent.sys.Displays;
+import com.castmill.andromote.agent.update.Updater;
 import com.castmill.andromote.agent.video.ScreenStreamer;
 import com.castmill.andromote.common.Constants;
 import com.castmill.andromote.root.ProcessRunner;
@@ -41,6 +42,9 @@ public final class Main {
   private static volatile Boolean h264Available;
   private ApkWatcher apk;
   private int missingApkChecks;
+  private Updater updater;
+  /** The update_status sent with the current poll, if any. */
+  private JSONObject sentUpdateStatus;
 
   private Main(Args args, File stateDir) {
     this.args = args;
@@ -52,6 +56,15 @@ public final class Main {
     Args args = Args.parse(argv);
     if (args.selftestDir != null) {
       System.exit(SelfTest.run(args));
+      return;
+    }
+    if (args.preflight && args.stateDir != null) {
+      try {
+        Looper.prepareMainLooper();
+      } catch (Throwable ignored) {
+        // already prepared
+      }
+      System.exit(Preflight.run(new File(args.stateDir)));
       return;
     }
     if (args.stateDir == null) {
@@ -172,6 +185,8 @@ public final class Main {
     token = loadToken();
     if (token != null) state.enrollment = "active";
     apk = ApkWatcher.current();
+    updater = new Updater(state, api, stateDir, updaterHost());
+    updater.onStart();
     // Resolve the restart path's classes now: after an update they may no longer be loadable.
     AgentLauncher.startScript(launchParams(""), 0);
     loop();
@@ -339,6 +354,7 @@ public final class Main {
     while (true) {
       try {
         restartIfUpdated();
+        updater.tick();
         if (state.baseUrl == null || state.hardwareId == null) {
           state.enrollment = "error";
           if (state.baseUrl == null && !INSECURE_URL_ERROR.equals(state.lastError)) state.lastError = "no server url";
@@ -392,6 +408,7 @@ public final class Main {
           continue;
         }
         pollBackoff.reset();
+        updater.onPollOk(sentUpdateStatus);
         state.online = true;
         state.enrollment = "active";
         state.lastError = null;
@@ -403,6 +420,7 @@ public final class Main {
           continue;
         }
         state.sessionId = null;
+        if (p.update != null) updater.offer(p.update);
         if (p.pollIntervalMs > 0) sleep(p.pollIntervalMs);
       } catch (Throwable t) {
         AgentLog.e("main loop", t);
@@ -429,7 +447,7 @@ public final class Main {
    * Restarts the agent from the new APK after an app update (called between polls, so never
    * during a remote session). Exits when the app has been uninstalled.
    */
-  private void restartIfUpdated() {
+  private synchronized void restartIfUpdated() {
     if (apk == null || !apk.changed()) return;
     ApkWatcher.Lookup l = ApkWatcher.installedPath(Constants.PACKAGE);
     if (!l.ran) return;
@@ -448,7 +466,22 @@ public final class Main {
     missingApkChecks = 0;
     if (!new java.io.File(l.path).isFile()) return;
     AgentLog.i("app updated, restarting agent from " + l.path);
-    String script = AgentLauncher.startScript(launchParams(l.path), android.os.Process.myPid());
+    restartFrom(l.path);
+  }
+
+  /** Restarts from the installed APK after a self-update (see {@link Updater}). */
+  private synchronized void restartFromInstalled() {
+    ApkWatcher.Lookup l = ApkWatcher.installedPath(Constants.PACKAGE);
+    if (l.path == null || !new java.io.File(l.path).isFile()) {
+      AgentLog.w("update installed but the app was not found");
+      return;
+    }
+    AgentLog.i("update installed, restarting agent from " + l.path);
+    restartFrom(l.path);
+  }
+
+  private void restartFrom(String path) {
+    String script = AgentLauncher.startScript(launchParams(path), android.os.Process.myPid());
     try {
       Runtime.getRuntime().exec(new String[] {"/system/bin/sh", "-c", script});
     } catch (Throwable t) {
@@ -459,6 +492,30 @@ public final class Main {
     // The script kills this process before starting the new agent; exit if it did not.
     sleep(10_000);
     System.exit(0);
+  }
+
+  private Updater.Host updaterHost() {
+    return new Updater.Host() {
+      @Override
+      public AgentLauncher.Params launchParams() {
+        return Main.this.launchParams("");
+      }
+
+      @Override
+      public String currentApkPath() {
+        return apk != null ? apk.path() : null;
+      }
+
+      @Override
+      public void restartFromInstalled() {
+        Main.this.restartFromInstalled();
+      }
+
+      @Override
+      public boolean appRunning() {
+        return args.appUid < 0 || AppBridge.appProcessRunning();
+      }
+    };
   }
 
   private EnrollResult enroll() throws Exception {
@@ -536,7 +593,7 @@ public final class Main {
 
   private JSONObject pollBody() throws Exception {
     JSONObject b = new JSONObject();
-    b.put("wait", POLL_WAIT_S);
+    b.put("wait", updater.pollWait(POLL_WAIT_S));
     JSONObject m = new JSONObject();
     m.put("app_version", state.appVersion);
     m.put("agent_version", BuildConfig.AGENT_VERSION);
@@ -545,7 +602,10 @@ public final class Main {
     m.put("capabilities", capabilities());
     JSONObject screen = screenJson();
     if (screen != null) m.put("screen", screen);
-    pollMetadata.addTo(b, m, System.currentTimeMillis());
+    JSONObject update = updater.status();
+    if (update != null) m.put("update_status", update);
+    boolean sent = pollMetadata.addTo(b, m, System.currentTimeMillis());
+    sentUpdateStatus = sent ? update : null;
     return b;
   }
 
@@ -559,6 +619,7 @@ public final class Main {
       c.put("clipboard", true);
       c.put("files", true);
       c.put("auto_quality", true);
+      c.put("self_update", true);
     } catch (Exception ignored) {
       // cannot happen
     }

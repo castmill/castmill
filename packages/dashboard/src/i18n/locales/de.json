@@ -1781,7 +1781,12 @@
         "clipboard_from_device": "Zwischenablage vom Gerät gelesen",
         "other": "Ereignis: {{type}}",
         "device_removed": "Gerät aus Castmill entfernt",
-        "device_reregistered": "Gerät erneut registriert"
+        "device_reregistered": "Gerät erneut registriert",
+        "update_requested": "Update angefordert",
+        "update_started": "Update gestartet",
+        "update_succeeded": "Aktualisiert",
+        "update_failed": "Update fehlgeschlagen",
+        "update_rolled_back": "Update zurückgesetzt"
       },
       "renamedTo": "nach {{path}}",
       "reason": "Grund: {{reason}}",
@@ -1828,7 +1833,45 @@
       },
       "tabTitle": "Fernzugriff",
       "manage": "Fernzugriff verwalten",
-      "inUseBy": "Wird von {{user}} verwendet"
+      "inUseBy": "Wird von {{user}} verwendet",
+      "update": {
+        "available": "Update verfügbar: {{version}}",
+        "upToDate": "Aktuell",
+        "manual": "Diese Version kann sich nicht aus der Ferne aktualisieren. Installiere die neue Version einmalig von Hand auf dem Gerät.",
+        "button": "Aktualisieren",
+        "confirmTitle": "Andromote auf {{version}} aktualisieren?",
+        "confirmMessage": "Das Gerät lädt die neue Version herunter und testet sie vor der Installation. Der Fernzugriff startet neu und ist etwa eine Minute lang nicht verfügbar; der Player läuft weiter. Funktioniert die neue Version nicht, wird die vorherige automatisch wiederhergestellt.",
+        "requested": "Update angefordert. Das Gerät startet es innerhalb einer Minute.",
+        "requestFailed": "Das Update konnte nicht angefordert werden.",
+        "inProgress": "Aktualisierung auf {{version}}: {{step}}…",
+        "states": {
+          "requested": "warte auf das Gerät",
+          "downloading": "Download",
+          "verifying": "Prüfung",
+          "preflight": "Test",
+          "installing": "Installation",
+          "probation": "Kontrolle der neuen Version"
+        },
+        "succeeded": "Auf {{version}} aktualisiert.",
+        "failed": "Update auf {{version}} fehlgeschlagen: {{error}}",
+        "failedNoReason": "Update auf {{version}} fehlgeschlagen.",
+        "rolledBack": "Version {{version}} hat nicht funktioniert. Version {{from}} wurde wiederhergestellt.",
+        "rolledBackWithError": "Version {{version}} hat nicht funktioniert. Der Fernzugriff läuft wieder mit Version {{from}} ({{error}}).",
+        "blocked": {
+          "noPermission": "Deine Rolle erlaubt keine Aktualisierung von Andromote.",
+          "updating": "Ein Update läuft.",
+          "sessionOpen": "Beende die Fernsitzung, um zu aktualisieren.",
+          "offline": "Andromote muss online sein, um zu aktualisieren.",
+          "busy": "Bitte warten."
+        },
+        "errors": {
+          "session_open": "Beende die Fernsitzung vor dem Update.",
+          "offline": "Andromote ist offline.",
+          "updating": "Es läuft bereits ein Update.",
+          "up_to_date": "Andromote ist bereits aktuell.",
+          "not_supported": "Diese Andromote-Version kann sich nicht aus der Ferne aktualisieren."
+        }
+      }
     },
     "nowPlaying": {
       "title": "Läuft gerade",

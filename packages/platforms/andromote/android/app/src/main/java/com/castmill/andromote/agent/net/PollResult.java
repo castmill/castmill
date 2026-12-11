@@ -15,12 +15,19 @@ public final class PollResult {
   public final SessionInfo session;
   public final long pollIntervalMs;
   public final String message;
+  /** A requested self-update (idle responses only), or null. */
+  public final UpdateOffer update;
 
   PollResult(Kind kind, SessionInfo session, long pollIntervalMs, String message) {
+    this(kind, session, pollIntervalMs, message, null);
+  }
+
+  PollResult(Kind kind, SessionInfo session, long pollIntervalMs, String message, UpdateOffer update) {
     this.kind = kind;
     this.session = session;
     this.pollIntervalMs = pollIntervalMs;
     this.message = message;
+    this.update = update;
   }
 
   public static PollResult error(String message) {
@@ -34,7 +41,9 @@ public final class PollResult {
       JSONObject json = new JSONObject(body);
       long interval = Math.max(0, Math.min(60, json.optLong("poll_interval", 1))) * 1000L;
       JSONObject s = json.optJSONObject("session");
-      if (s == null) return new PollResult(Kind.IDLE, null, interval, null);
+      if (s == null) {
+        return new PollResult(Kind.IDLE, null, interval, null, UpdateOffer.parse(json.optJSONObject("update")));
+      }
       SessionInfo info = SessionInfo.parse(s);
       if (info == null) return error("invalid session");
       return new PollResult(Kind.SESSION, info, interval, null);
@@ -79,6 +88,28 @@ public final class PollResult {
           v.optInt("max_size", 1280),
           v.optInt("bitrate", 2_000_000),
           v.optInt("fps", 24));
+    }
+  }
+
+  /** {@code "update": {id, version, manifest_url}}. */
+  public static final class UpdateOffer {
+    public final String id;
+    public final String version;
+    public final String manifestUrl;
+
+    UpdateOffer(String id, String version, String manifestUrl) {
+      this.id = id;
+      this.version = version;
+      this.manifestUrl = manifestUrl;
+    }
+
+    static UpdateOffer parse(JSONObject u) {
+      if (u == null) return null;
+      String id = u.optString("id", "");
+      String version = u.optString("version", "");
+      String url = u.optString("manifest_url", "");
+      if (id.length() == 0 || version.length() == 0 || url.length() == 0) return null;
+      return new UpdateOffer(id, version, url);
     }
   }
 }

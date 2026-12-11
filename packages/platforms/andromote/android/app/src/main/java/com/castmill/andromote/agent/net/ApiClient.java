@@ -2,7 +2,15 @@ package com.castmill.andromote.agent.net;
 
 import com.castmill.andromote.BuildConfig;
 import com.castmill.andromote.agent.AgentLog;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import okhttp3.ConnectionSpec;
 import okhttp3.MediaType;
@@ -88,6 +96,83 @@ public final class ApiClient {
       }
     } catch (Throwable t) {
       return PollResult.error(t.getClass().getSimpleName() + ": " + t.getMessage());
+    }
+  }
+
+  /** {@code GET /andromote/ping}: the HTTP status, or -1 when the server was not reached. */
+  public int ping(String baseUrl, String token) {
+    try {
+      Request req =
+          new Request.Builder()
+              .url(baseUrl + "/andromote/ping")
+              .header("Authorization", "Bearer " + token)
+              .get()
+              .build();
+      Response res = http.newCall(req).execute();
+      try {
+        return res.code();
+      } finally {
+        res.close();
+      }
+    } catch (Throwable t) {
+      AgentLog.w("ping failed: " + t.getClass().getSimpleName() + ": " + t.getMessage());
+      return -1;
+    }
+  }
+
+  /** Downloads a small text file (at most {@code max} bytes). */
+  public String fetchText(String url, int max) throws IOException {
+    Response res = http.newCall(new Request.Builder().url(url).get().build()).execute();
+    try {
+      if (res.code() != 200) throw new IOException("http " + res.code());
+      ByteArrayOutputStream out = new ByteArrayOutputStream();
+      copy(res.body(), out, max, null);
+      return out.toString("UTF-8");
+    } finally {
+      res.close();
+    }
+  }
+
+  /** Downloads {@code url} to {@code dest} (at most {@code max} bytes); returns its sha256 (hex). */
+  public String download(String url, File dest, long max) throws IOException {
+    Response res = http.newCall(new Request.Builder().url(url).get().build()).execute();
+    try {
+      if (res.code() != 200) throw new IOException("http " + res.code());
+      ResponseBody body = res.body();
+      if (body != null && body.contentLength() > max) throw new IOException("too large");
+      MessageDigest sha;
+      try {
+        sha = MessageDigest.getInstance("SHA-256");
+      } catch (Exception e) {
+        throw new IOException("sha-256 unavailable");
+      }
+      OutputStream out = new FileOutputStream(dest);
+      try {
+        copy(body, out, max, sha);
+        out.flush();
+      } finally {
+        out.close();
+      }
+      StringBuilder hex = new StringBuilder();
+      for (byte b : sha.digest()) hex.append(String.format(Locale.US, "%02x", b & 0xff));
+      return hex.toString();
+    } finally {
+      res.close();
+    }
+  }
+
+  private static void copy(ResponseBody body, OutputStream out, long max, MessageDigest sha)
+      throws IOException {
+    if (body == null) throw new IOException("empty response");
+    InputStream in = body.byteStream();
+    byte[] buf = new byte[16 * 1024];
+    long total = 0;
+    int n;
+    while ((n = in.read(buf)) > 0) {
+      total += n;
+      if (total > max) throw new IOException("too large");
+      if (sha != null) sha.update(buf, 0, n);
+      out.write(buf, 0, n);
     }
   }
 

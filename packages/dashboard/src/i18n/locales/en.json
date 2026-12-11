@@ -1796,7 +1796,12 @@
         "clipboard_from_device": "Clipboard read from device",
         "other": "Event: {{type}}",
         "device_removed": "Device removed from Castmill",
-        "device_reregistered": "Device registered again"
+        "device_reregistered": "Device registered again",
+        "update_requested": "Update requested",
+        "update_started": "Update started",
+        "update_succeeded": "Updated",
+        "update_failed": "Update failed",
+        "update_rolled_back": "Update rolled back"
       },
       "renamedTo": "to {{path}}",
       "reason": "reason: {{reason}}",
@@ -1843,7 +1848,45 @@
       },
       "tabTitle": "Remote",
       "manage": "Manage remote access",
-      "inUseBy": "In use by {{user}}"
+      "inUseBy": "In use by {{user}}",
+      "update": {
+        "available": "Update available: {{version}}",
+        "upToDate": "Up to date",
+        "manual": "This version cannot update itself remotely. Install the new version on the device once by hand.",
+        "button": "Update",
+        "confirmTitle": "Update Andromote to {{version}}?",
+        "confirmMessage": "The device downloads and tests the new version before installing it. Remote access restarts and is unavailable for about a minute; the player keeps running. If the new version does not work, the previous one is restored automatically.",
+        "requested": "Update requested. The device starts it within a minute.",
+        "requestFailed": "Could not request the update.",
+        "inProgress": "Updating to {{version}}: {{step}}…",
+        "states": {
+          "requested": "waiting for the device",
+          "downloading": "downloading",
+          "verifying": "verifying",
+          "preflight": "testing",
+          "installing": "installing",
+          "probation": "checking the new version"
+        },
+        "succeeded": "Updated to {{version}}.",
+        "failed": "Update to {{version}} failed: {{error}}",
+        "failedNoReason": "Update to {{version}} failed.",
+        "rolledBack": "Version {{version}} did not work. Version {{from}} was restored.",
+        "rolledBackWithError": "Version {{version}} did not work. Remote access runs version {{from}} again ({{error}}).",
+        "blocked": {
+          "noPermission": "Your role does not allow updating Andromote.",
+          "updating": "An update is in progress.",
+          "sessionOpen": "End the remote session to update.",
+          "offline": "Andromote must be online to update.",
+          "busy": "Please wait."
+        },
+        "errors": {
+          "session_open": "End the remote session before updating.",
+          "offline": "Andromote is offline.",
+          "updating": "An update is already in progress.",
+          "up_to_date": "Andromote is already up to date.",
+          "not_supported": "This Andromote version cannot update itself remotely."
+        }
+      }
     },
     "nowPlaying": {
       "title": "Now playing",

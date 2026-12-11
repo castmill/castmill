@@ -136,14 +136,21 @@ and the long poll for session requests.
   // Metadata below is only sent on the first poll, when it changes, after a
   // failed poll and every 30 min; the server only updates fields that are present.
   "app_version": "1.0.0", "agent_version": "1.0.0", "root_mode": "su", "id_source": "android_id",
-  "capabilities": { "h264": true, "jpeg": true, "input": true, "clipboard": true, "files": true, "auto_quality": true },
-  "screen": { "width": 1920, "height": 1080, "rotation": 0, "density": 160 } }
+  "capabilities": { "h264": true, "jpeg": true, "input": true, "clipboard": true, "files": true, "auto_quality": true, "self_update": true },
+  "screen": { "width": 1920, "height": 1080, "rotation": 0, "density": 160 },
+  // Sent with every poll while a self-update runs, and once after it ended.
+  "update_status": { "id": "uuid", "state": "preflight", "error": null } }
 // 200
 { "session": null, "poll_interval": 1 }
+{ "session": null, "poll_interval": 1,   // see "Self-update"
+  "update": { "id": "uuid", "version": "1.45.0", "manifest_url": "https://update.…/android/andromote/1.45.0/manifest.json" } }
 { "session": { "id": "uuid", "token": "…", "relay_path": "/andromote/relay/websocket",
                "video": { "codec": "h264", "max_size": 1280, "bitrate": 2000000, "fps": 24 } } }
 // 401 – bad or revoked token: the agent re-enrolls
 ```
+
+`GET /andromote/ping` (same Bearer token) returns `200 {"status":"ok"}` or
+`401`. It records nothing; a downloaded update calls it from its preflight.
 
 Enrollment rules:
 
@@ -352,8 +359,10 @@ The relay JSON-decodes only CONTROL frames that contain `"fs_` or
 `clipboard_to_device`, `clipboard_from_device` (counted, not stored
 per change). Other events: `enrollment_pending`, `enrollment_approved`,
 `enrolled` (zero-touch), `revoked`, `session_requested`, `session_started`,
-`session_ended` (with `reason` and `duration_s`), `device_removed` and
-`device_reregistered`. Each event has the installation, organization, device,
+`session_ended` (with `reason` and `duration_s`), `device_removed`,
+`device_reregistered` and the self-update events `update_requested` (with the
+user), `update_started`, `update_succeeded`, `update_failed` and
+`update_rolled_back` (metadata `from`, `to` and `error`). Each event has the installation, organization, device,
 session, user and IP where known.
 
 ## Dashboard REST API (authenticated user)
@@ -364,16 +373,18 @@ which only `admin`, `manager` and `device_manager` have.
 
 | Method | Path | Result |
 | --- | --- | --- |
-| GET | `/dashboard/devices/:device_id/andromote` | `{installation: null \| {status, online, last_seen_at, enrollment_method, app_version, agent_version, android_version, sdk_int, model, root_mode, id_source, capabilities, screen}, session: null \| {id, status, user_id, user_name, user_email, inserted_at}}` |
+| GET | `/dashboard/devices/:device_id/andromote` | `{installation: null \| {status, online, last_seen_at, enrollment_method, app_version, agent_version, android_version, sdk_int, model, root_mode, id_source, capabilities, screen, update, app_update}, session: null \| {id, status, user_id, user_name, user_email, inserted_at}}`; `update` is `{current, latest, available}` (`latest` is `null` when no version is known; `false` unless active), `app_update` the latest self-update `{state, version, from_version, error, requested_at, updated_at}` or `null` |
 | POST | `/dashboard/devices/:device_id/andromote/approve` | approves a `pending` installation |
 | DELETE | `/dashboard/devices/:device_id/andromote` | revokes the installation (ends its session) |
 | POST | `/dashboard/devices/:device_id/andromote/sessions` | `{session:{id,status}, token, relay_path, device_name}` (`device_name` names the viewer window); ends earlier sessions with `replaced` |
 | POST | `/dashboard/devices/:device_id/andromote/sessions/:id/token` | fresh viewer token for the session owner (for reconnects) |
 | DELETE | `/dashboard/devices/:device_id/andromote/sessions/:id` | ends the session (`stopped`) |
+| POST | `/dashboard/devices/:device_id/andromote/update` | requests a self-update to the newest version and returns the status; `409` with `invalid_state`, `not_supported`, `offline`, `updating`, `session_open` or `up_to_date` |
 | GET | `/dashboard/devices/:device_id/andromote/events?page=1&page_size=20` | audit events, newest first |
 | GET | `/dashboard/devices/:device_id/andromote/connections?limit=10` | `{data: [{id, status, end_reason, client_ip, started_at, ended_at, user_id, user_name, user_email}]}`: sessions that reached the device, newest first (max 50) |
 
 Errors are `{error: code}`: `409 not_enrolled`, `409 invalid_state`,
+`409 updating` (opening a session during a self-update),
 `403 not_session_owner`, `410 ended` (with `reason`) and `404 not_found`.
 Event entries are `{id, event_type, metadata, ip, session_id, user_id,
 user_name, user_email, inserted_at}` and the response is `{data, count}`.
@@ -512,10 +523,85 @@ they never appear in request logs.
    mtime, size; `ApkWatcher`) and, when it changed, resolves the new path with
    `pm path` and execs `AgentLauncher.startScript` with its own pid, which
    rewrites `launch.sh`, kills the old agent and starts the new one. Three
-   consecutive "not installed" results (uninstall) make it exit.
+   consecutive "not installed" results (uninstall) make it exit. Updates can
+   also be installed remotely (see "Self-update").
 
 8. **Player keep-alive** (`PlayerKeeper`, see below) starts with the agent,
    independent of enrollment and network.
+
+## Self-update
+
+Users with `remote_access` update Andromote from the **Remote management**
+panel: next to the app version it shows "Update available: X" with an
+**Update** button, "Up to date", or "Install manually" for agents without the
+`self_update` capability (versions before self-update need one manual
+install). Updates are one device at a time and never automatic.
+
+**Versions** come from the update host like player updates
+(`android/andromote/{version}/manifest.json`, see
+[PLAYER-UPDATES.md](PLAYER-UPDATES.md); `PlayerUpdates.andromote_update/1`).
+The status (`GET`/`andromote:status`) carries `update` and `app_update`, so a
+newly published or promoted version shows up within about a minute.
+
+**Server** (`Andromote.request_update/2`): requires an `active`, online
+installation with `self_update`, no open session, no update in progress and
+a newer version. It stores `app_update` on the installation (state
+`requested`, the target version and manifest URL), logs `update_requested` and
+wakes the long poll, which returns the target as `update` while no session is
+open. The agent reports progress in `update_status` (`downloading`,
+`verifying`, `preflight`, `installing`, `probation`, then `succeeded`,
+`failed` or `rolled_back`, with an `error`); each change updates `app_update`
+and the final ones are audited. An update without progress for 30 min counts
+as `failed` (`timeout`). A requested update counts as succeeded when the agent
+reports the target version (installed by other means). Sessions cannot be
+opened while an update runs (`409 updating`); the dashboard also disables
+**Connect**.
+
+**Agent** (`agent/update/`, state in `<state dir>/update/`, mode 0700):
+
+1. Accepts the offer only when idle; with a session open it reports `failed`.
+   `update.json` keeps the progress, so restarts resume or conclude it.
+2. Downloads the manifest (≤ 64 KiB, https) and the APK (≤ 64 MiB, from the
+   manifest's host) to `new.apk` (0600). The manifest must be for the
+   requested version with a higher `versionCode`; the size and `sha256` must
+   match.
+3. **Preflight**: runs the new APK with
+   `CLASSPATH=new.apk app_process … Main --preflight --state-dir <state>`
+   (3 min timeout). It reads the token, loads the classes the agent needs,
+   calls `/andromote/ping` with its own TLS setup and prints
+   `CM_PREFLIGHT {"ok":true,"package","version_code",…}`, exit 0. The package
+   and `version_code` must match. **Every version must keep supporting
+   `--preflight`.** Nothing is installed when it fails.
+4. Copies the APK it runs from to `rollback.apk`, writes `guard.sh` and
+   `launch-rollback.sh` and starts the guard detached (it leaves the app's
+   cgroups like `launch.sh`).
+5. **Guard** (plain `sh`, independent of the new Java code; states in
+   `guard.state`, log in `guard.log`): `pm install -r` of the APK staged in
+   `/data/local/tmp` (world-readable copy, removed afterwards). Failure →
+   `install_failed` (the error from `pm` is reported, for example "signed with
+   another key"). Success → `installed`; the old agent restarts from the
+   installed APK (or `ApkWatcher`/the app's service does).
+6. **Probation**: the new agent finds `update.json` and confirms by writing
+   `ok` once it has polled the server successfully, run for 20 s, started the
+   player keep-alive and sees the app's service running. The guard waits up
+   to 5 min for `ok`; the agent then reports `succeeded` and deletes the
+   download and the backup.
+7. **Rollback** (no `ok` in time): the guard kills every agent process and
+   reinstalls `rollback.apk` with `pm install -r -d` → `rolled_back`, and
+   starts the agent from the reinstalled APK. Android 7+ user builds refuse
+   downgrades of non-debuggable apps (and `pm uninstall -k` keeps the newer
+   version code, so it does not help). Then the new version stays installed and
+   the agent runs from `rollback.apk` (`pinned`, reported as `rolled_back`
+   with "reinstall failed, running from a backup copy") until the next reboot,
+   when the installed (new) app's agent starts again. Fix such a version by
+   releasing a newer one. If the app is missing after a failed rollback, the
+   guard reinstalls the new APK so the app and its service come back.
+
+The player keep-alive only pauses while the agent restarts; the player is
+never stopped. A reboot during probation kills the guard: the new agent then
+concludes the update itself (`succeeded` when it works). Device findings
+(rk3568, Android 11 userdebug): preflight about 3 s; `-d` downgrade works on
+userdebug and on Android 4.4–6.
 
 ## Player keep-alive
 
@@ -592,6 +678,7 @@ older trust stores lack.
 - Dashboard: `cd packages/dashboard && npx vitest run src/pages/andromote-page`
 - Addon: `cd packages/castmill/assets && npx vitest run ../lib/castmill/addons/devices/components/andromote`
 - Android unit tests: `cd packages/platforms/andromote/android && ./gradlew testDebugUnitTest`
+  (`GuardScriptTest` runs the real guard script with a fake `pm` and `/proc`)
 - Emulator (API 30 `google_apis` image): `adb root`, install the APK, then
   start the agent with `scripts/run-agent-adb.sh` and point it at the dev
   server through `10.0.2.2:4000`.

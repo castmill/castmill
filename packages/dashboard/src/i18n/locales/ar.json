@@ -1759,7 +1759,12 @@
         "clipboard_from_device": "تمت قراءة الحافظة من الجهاز",
         "other": "حدث: {{type}}",
         "device_removed": "تمت إزالة الجهاز من Castmill",
-        "device_reregistered": "تمت إعادة تسجيل الجهاز"
+        "device_reregistered": "تمت إعادة تسجيل الجهاز",
+        "update_requested": "تم طلب التحديث",
+        "update_started": "بدأ التحديث",
+        "update_succeeded": "تم التحديث",
+        "update_failed": "فشل التحديث",
+        "update_rolled_back": "تم التراجع عن التحديث"
       },
       "renamedTo": "إلى {{path}}",
       "reason": "السبب: {{reason}}",
@@ -1806,7 +1811,45 @@
       },
       "tabTitle": "عن بُعد",
       "manage": "إدارة الوصول عن بُعد",
-      "inUseBy": "قيد الاستخدام من قبل {{user}}"
+      "inUseBy": "قيد الاستخدام من قبل {{user}}",
+      "update": {
+        "available": "يتوفر تحديث: {{version}}",
+        "upToDate": "محدَّث",
+        "manual": "لا يمكن لهذا الإصدار تحديث نفسه عن بُعد. ثبّت الإصدار الجديد على الجهاز يدويًا مرة واحدة.",
+        "button": "تحديث",
+        "confirmTitle": "تحديث Andromote إلى {{version}}؟",
+        "confirmMessage": "ينزّل الجهاز الإصدار الجديد ويختبره قبل تثبيته. يُعاد تشغيل الوصول عن بُعد ولا يكون متاحًا لمدة دقيقة تقريبًا؛ ويستمر المشغّل في العمل. إذا لم يعمل الإصدار الجديد، تتم استعادة الإصدار السابق تلقائيًا.",
+        "requested": "تم طلب التحديث. يبدأه الجهاز خلال دقيقة.",
+        "requestFailed": "تعذّر طلب التحديث.",
+        "inProgress": "جارٍ التحديث إلى {{version}}: {{step}}…",
+        "states": {
+          "requested": "في انتظار الجهاز",
+          "downloading": "جارٍ التنزيل",
+          "verifying": "جارٍ التحقق",
+          "preflight": "جارٍ الاختبار",
+          "installing": "جارٍ التثبيت",
+          "probation": "جارٍ فحص الإصدار الجديد"
+        },
+        "succeeded": "تم التحديث إلى {{version}}.",
+        "failed": "فشل التحديث إلى {{version}}: {{error}}",
+        "failedNoReason": "فشل التحديث إلى {{version}}.",
+        "rolledBack": "لم يعمل الإصدار {{version}}. تمت استعادة الإصدار {{from}}.",
+        "rolledBackWithError": "لم يعمل الإصدار {{version}}. يعمل الوصول عن بُعد بالإصدار {{from}} مرة أخرى ({{error}}).",
+        "blocked": {
+          "noPermission": "لا يسمح دورك بتحديث Andromote.",
+          "updating": "يجري تحديث حاليًا.",
+          "sessionOpen": "أنهِ الجلسة عن بُعد للتحديث.",
+          "offline": "يجب أن يكون Andromote متصلًا للتحديث.",
+          "busy": "يرجى الانتظار."
+        },
+        "errors": {
+          "session_open": "أنهِ الجلسة عن بُعد قبل التحديث.",
+          "offline": "Andromote غير متصل.",
+          "updating": "يجري تحديث بالفعل.",
+          "up_to_date": "Andromote محدَّث بالفعل.",
+          "not_supported": "لا يمكن لهذا الإصدار من Andromote تحديث نفسه عن بُعد."
+        }
+      }
     },
     "nowPlaying": {
       "title": "يُعرض الآن",

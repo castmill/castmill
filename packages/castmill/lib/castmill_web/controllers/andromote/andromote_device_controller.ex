@@ -57,8 +57,13 @@ defmodule CastmillWeb.AndromoteDeviceController do
 
         session =
           case Andromote.open_session(installation_id) do
-            nil -> wait_for_session(installation_id, wait_ms(params))
-            session -> session
+            nil ->
+              if Andromote.update_waiting?(installation),
+                do: nil,
+                else: wait_for_session(installation_id, wait_ms(params))
+
+            session ->
+              session
           end
 
         Notifier.unsubscribe(topic)
@@ -73,8 +78,33 @@ defmodule CastmillWeb.AndromoteDeviceController do
             json(conn, %{session: Andromote.device_session_payload(session)})
 
           true ->
-            json(conn, %{session: nil, poll_interval: 1})
+            json(conn, idle_response(installation_id))
         end
+    end
+  end
+
+  # No session: the update to install, if one was requested (old agents ignore it).
+  defp idle_response(installation_id) do
+    case Andromote.get_installation_by_id(installation_id) do
+      %{} = installation ->
+        case Andromote.device_update_payload(installation) do
+          nil -> %{session: nil, poll_interval: 1}
+          update -> %{session: nil, poll_interval: 1, update: update}
+        end
+
+      nil ->
+        %{session: nil, poll_interval: 1}
+    end
+  end
+
+  @doc """
+  Checks a token without recording a poll. A new agent version calls it from
+  its preflight, before it is installed.
+  """
+  def ping(conn, _params) do
+    case authenticate(conn) do
+      nil -> conn |> put_status(:unauthorized) |> json(%{status: "unauthorized"})
+      _installation -> json(conn, %{status: "ok"})
     end
   end
 
@@ -83,6 +113,7 @@ defmodule CastmillWeb.AndromoteDeviceController do
   defp wait_for_session(installation_id, ms) do
     receive do
       {:andromote, "session_requested", _} -> Andromote.open_session(installation_id)
+      {:andromote, "update_requested", _} -> nil
     after
       ms -> nil
     end

@@ -22,6 +22,36 @@ export interface AndromoteInstallation {
   id_source?: string | null;
   capabilities?: Record<string, boolean> | null;
   screen?: AndromoteScreen | null;
+  /** The newest published Andromote version (false/null when unknown). */
+  update?: AndromoteUpdateInfo | false | null;
+  /** The latest remote self-update of the app. */
+  app_update?: AndromoteAppUpdate | null;
+}
+
+export interface AndromoteUpdateInfo {
+  current: string | null;
+  latest: string | null;
+  available: boolean;
+}
+
+export type AndromoteAppUpdateState =
+  | 'requested'
+  | 'downloading'
+  | 'verifying'
+  | 'preflight'
+  | 'installing'
+  | 'probation'
+  | 'succeeded'
+  | 'failed'
+  | 'rolled_back';
+
+export interface AndromoteAppUpdate {
+  state: AndromoteAppUpdateState;
+  version: string;
+  from_version?: string | null;
+  error?: string | null;
+  requested_at?: string | null;
+  updated_at?: string | null;
 }
 
 export interface AndromoteSessionSummary {

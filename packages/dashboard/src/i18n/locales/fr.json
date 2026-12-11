@@ -1771,7 +1771,12 @@
         "clipboard_from_device": "Presse-papiers lu depuis l'appareil",
         "other": "Événement : {{type}}",
         "device_removed": "Appareil supprimé de Castmill",
-        "device_reregistered": "Appareil enregistré à nouveau"
+        "device_reregistered": "Appareil enregistré à nouveau",
+        "update_requested": "Mise à jour demandée",
+        "update_started": "Mise à jour démarrée",
+        "update_succeeded": "Mis à jour",
+        "update_failed": "Échec de la mise à jour",
+        "update_rolled_back": "Mise à jour annulée"
       },
       "renamedTo": "vers {{path}}",
       "reason": "motif : {{reason}}",
@@ -1818,7 +1823,45 @@
       },
       "tabTitle": "À distance",
       "manage": "Gérer l’accès à distance",
-      "inUseBy": "Utilisé par {{user}}"
+      "inUseBy": "Utilisé par {{user}}",
+      "update": {
+        "available": "Mise à jour disponible : {{version}}",
+        "upToDate": "À jour",
+        "manual": "Cette version ne peut pas se mettre à jour à distance. Installez une fois la nouvelle version à la main sur l'appareil.",
+        "button": "Mettre à jour",
+        "confirmTitle": "Mettre à jour Andromote vers {{version}} ?",
+        "confirmMessage": "L'appareil télécharge et teste la nouvelle version avant de l'installer. L'accès à distance redémarre et reste indisponible pendant environ une minute ; le lecteur continue de fonctionner. Si la nouvelle version ne fonctionne pas, la précédente est restaurée automatiquement.",
+        "requested": "Mise à jour demandée. L'appareil la lance dans la minute.",
+        "requestFailed": "Impossible de demander la mise à jour.",
+        "inProgress": "Mise à jour vers {{version}} : {{step}}…",
+        "states": {
+          "requested": "en attente de l'appareil",
+          "downloading": "téléchargement",
+          "verifying": "vérification",
+          "preflight": "test",
+          "installing": "installation",
+          "probation": "contrôle de la nouvelle version"
+        },
+        "succeeded": "Mis à jour vers {{version}}.",
+        "failed": "La mise à jour vers {{version}} a échoué : {{error}}",
+        "failedNoReason": "La mise à jour vers {{version}} a échoué.",
+        "rolledBack": "La version {{version}} ne fonctionnait pas. La version {{from}} a été restaurée.",
+        "rolledBackWithError": "La version {{version}} ne fonctionnait pas. L'accès à distance utilise de nouveau la version {{from}} ({{error}}).",
+        "blocked": {
+          "noPermission": "Votre rôle ne permet pas de mettre à jour Andromote.",
+          "updating": "Une mise à jour est en cours.",
+          "sessionOpen": "Terminez la session à distance pour mettre à jour.",
+          "offline": "Andromote doit être en ligne pour la mise à jour.",
+          "busy": "Veuillez patienter."
+        },
+        "errors": {
+          "session_open": "Terminez la session à distance avant la mise à jour.",
+          "offline": "Andromote est hors ligne.",
+          "updating": "Une mise à jour est déjà en cours.",
+          "up_to_date": "Andromote est déjà à jour.",
+          "not_supported": "Cette version d'Andromote ne peut pas se mettre à jour à distance."
+        }
+      }
     },
     "nowPlaying": {
       "title": "En cours de lecture",

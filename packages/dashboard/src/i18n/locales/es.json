@@ -1787,7 +1787,12 @@
         "clipboard_from_device": "Portapapeles leído del dispositivo",
         "other": "Evento: {{type}}",
         "device_removed": "Dispositivo eliminado de Castmill",
-        "device_reregistered": "Dispositivo registrado de nuevo"
+        "device_reregistered": "Dispositivo registrado de nuevo",
+        "update_requested": "Actualización solicitada",
+        "update_started": "Actualización iniciada",
+        "update_succeeded": "Actualizado",
+        "update_failed": "Actualización fallida",
+        "update_rolled_back": "Actualización revertida"
       },
       "renamedTo": "a {{path}}",
       "reason": "motivo: {{reason}}",
@@ -1834,7 +1839,45 @@
       },
       "tabTitle": "Remoto",
       "manage": "Gestionar acceso remoto",
-      "inUseBy": "En uso por {{user}}"
+      "inUseBy": "En uso por {{user}}",
+      "update": {
+        "available": "Actualización disponible: {{version}}",
+        "upToDate": "Actualizado",
+        "manual": "Esta versión no puede actualizarse a distancia. Instala la nueva versión en el dispositivo una vez a mano.",
+        "button": "Actualizar",
+        "confirmTitle": "¿Actualizar Andromote a {{version}}?",
+        "confirmMessage": "El dispositivo descarga y prueba la nueva versión antes de instalarla. El acceso remoto se reinicia y no está disponible durante aproximadamente un minuto; el reproductor sigue funcionando. Si la nueva versión no funciona, se restaura automáticamente la anterior.",
+        "requested": "Actualización solicitada. El dispositivo la inicia en menos de un minuto.",
+        "requestFailed": "No se pudo solicitar la actualización.",
+        "inProgress": "Actualizando a {{version}}: {{step}}…",
+        "states": {
+          "requested": "esperando al dispositivo",
+          "downloading": "descargando",
+          "verifying": "verificando",
+          "preflight": "probando",
+          "installing": "instalando",
+          "probation": "comprobando la nueva versión"
+        },
+        "succeeded": "Actualizado a {{version}}.",
+        "failed": "La actualización a {{version}} falló: {{error}}",
+        "failedNoReason": "La actualización a {{version}} falló.",
+        "rolledBack": "La versión {{version}} no funcionó. Se restauró la versión {{from}}.",
+        "rolledBackWithError": "La versión {{version}} no funcionó. El acceso remoto vuelve a usar la versión {{from}} ({{error}}).",
+        "blocked": {
+          "noPermission": "Tu rol no permite actualizar Andromote.",
+          "updating": "Hay una actualización en curso.",
+          "sessionOpen": "Finaliza la sesión remota para actualizar.",
+          "offline": "Andromote debe estar en línea para actualizar.",
+          "busy": "Espera un momento."
+        },
+        "errors": {
+          "session_open": "Finaliza la sesión remota antes de actualizar.",
+          "offline": "Andromote está desconectado.",
+          "updating": "Ya hay una actualización en curso.",
+          "up_to_date": "Andromote ya está actualizado.",
+          "not_supported": "Esta versión de Andromote no puede actualizarse a distancia."
+        }
+      }
     },
     "nowPlaying": {
       "title": "Reproduciendo ahora",
