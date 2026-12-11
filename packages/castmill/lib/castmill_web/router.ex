@@ -258,6 +258,7 @@ defmodule CastmillWeb.Router do
 
     post("/enroll", AndromoteDeviceController, :enroll)
     post("/poll", AndromoteDeviceController, :poll)
+    get("/ping", AndromoteDeviceController, :ping)
   end
 
   # Allows starting a signup process for Passkeys
@@ -868,6 +869,7 @@ defmodule CastmillWeb.Router do
     get("/devices/:device_id/andromote", AndromoteController, :show)
     delete("/devices/:device_id/andromote", AndromoteController, :revoke)
     post("/devices/:device_id/andromote/approve", AndromoteController, :approve)
+    post("/devices/:device_id/andromote/update", AndromoteController, :update)
     get("/devices/:device_id/andromote/events", AndromoteController, :events)
     get("/devices/:device_id/andromote/connections", AndromoteController, :connections)
     post("/devices/:device_id/andromote/sessions", AndromoteController, :create_session)

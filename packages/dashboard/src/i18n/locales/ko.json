@@ -1759,7 +1759,12 @@
         "clipboard_from_device": "기기에서 클립보드 읽음",
         "other": "이벤트: {{type}}",
         "device_removed": "Castmill에서 기기가 제거됨",
-        "device_reregistered": "기기가 다시 등록됨"
+        "device_reregistered": "기기가 다시 등록됨",
+        "update_requested": "업데이트 요청됨",
+        "update_started": "업데이트 시작됨",
+        "update_succeeded": "업데이트됨",
+        "update_failed": "업데이트 실패",
+        "update_rolled_back": "업데이트 롤백됨"
       },
       "renamedTo": "→ {{path}}(으)로",
       "reason": "사유: {{reason}}",
@@ -1806,7 +1811,45 @@
       },
       "tabTitle": "원격",
       "manage": "원격 액세스 관리",
-      "inUseBy": "{{user}} 님이 사용 중"
+      "inUseBy": "{{user}} 님이 사용 중",
+      "update": {
+        "available": "업데이트 가능: {{version}}",
+        "upToDate": "최신 버전",
+        "manual": "이 버전은 원격으로 스스로 업데이트할 수 없습니다. 기기에 새 버전을 한 번 직접 설치하세요.",
+        "button": "업데이트",
+        "confirmTitle": "Andromote를 {{version}}(으)로 업데이트할까요?",
+        "confirmMessage": "기기는 새 버전을 다운로드하고 테스트한 후 설치합니다. 원격 액세스가 다시 시작되며 약 1분 동안 사용할 수 없습니다. 플레이어는 계속 실행됩니다. 새 버전이 작동하지 않으면 이전 버전이 자동으로 복원됩니다.",
+        "requested": "업데이트가 요청되었습니다. 기기가 1분 이내에 시작합니다.",
+        "requestFailed": "업데이트를 요청할 수 없습니다.",
+        "inProgress": "{{version}}(으)로 업데이트 중: {{step}}…",
+        "states": {
+          "requested": "기기 대기 중",
+          "downloading": "다운로드 중",
+          "verifying": "확인 중",
+          "preflight": "테스트 중",
+          "installing": "설치 중",
+          "probation": "새 버전 확인 중"
+        },
+        "succeeded": "{{version}}(으)로 업데이트되었습니다.",
+        "failed": "{{version}}(으)로 업데이트하지 못했습니다: {{error}}",
+        "failedNoReason": "{{version}}(으)로 업데이트하지 못했습니다.",
+        "rolledBack": "버전 {{version}}이(가) 작동하지 않았습니다. 버전 {{from}}이(가) 복원되었습니다.",
+        "rolledBackWithError": "버전 {{version}}이(가) 작동하지 않았습니다. 원격 액세스가 다시 버전 {{from}}(으)로 실행됩니다({{error}}).",
+        "blocked": {
+          "noPermission": "역할상 Andromote를 업데이트할 수 없습니다.",
+          "updating": "업데이트가 진행 중입니다.",
+          "sessionOpen": "업데이트하려면 원격 세션을 종료하세요.",
+          "offline": "업데이트하려면 Andromote가 온라인이어야 합니다.",
+          "busy": "잠시 기다려 주세요."
+        },
+        "errors": {
+          "session_open": "업데이트하기 전에 원격 세션을 종료하세요.",
+          "offline": "Andromote가 오프라인입니다.",
+          "updating": "이미 업데이트가 진행 중입니다.",
+          "up_to_date": "Andromote가 이미 최신 버전입니다.",
+          "not_supported": "이 Andromote 버전은 원격으로 스스로 업데이트할 수 없습니다."
+        }
+      }
     },
     "nowPlaying": {
       "title": "지금 재생 중",

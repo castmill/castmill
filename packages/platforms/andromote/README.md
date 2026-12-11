@@ -143,6 +143,7 @@ keep-alive stops working or Andromote is uninstalled. Check
 | `…/agent.log`, `…/agent.out`                                | logs, truncated at 1 MiB                 | 0600 |
 | `…/keepalive.json`                                          | player keep-alive "armed" flag + boot id | 0600 |
 | `…/watchdogs.json`                                          | old watchdogs disabled by Andromote      | 0600 |
+| `…/update/` (`update.json`, `new.apk`, `rollback.apk`, `guard.sh`, `guard.state`, `guard.log`, `launch-rollback.sh`) | remote self-update progress, download, backup and guard | 0700/0600 |
 
 In `adb` shell mode (uid 2000) the state directory is
 `/data/local/tmp/castmill-andromote`.
@@ -262,6 +263,21 @@ adb shell am broadcast --user 0 -a com.castmill.andromote.SESSION_STATE \
   job must keep the shell open, for example
   `adb shell "nohup sh <state-dir>/launch.sh </dev/null >/dev/null 2>&1 & sleep 5"`,
   after fixing `CLASSPATH` in `launch.sh` to the current `pm path`).
+- **Remote update failed or rolled back.** The dashboard shows the reason
+  (also in the audit log). Look in `<state>/update/`: `update.json` (progress),
+  `guard.log` (`pm install` output, rollback) and `agent.log` ("update …").
+  "preflight: …" means the new version did not start or could not reach the
+  server on this device, and nothing was installed. "update is signed with
+  another key" (checked before the preflight) or "signed with another key"
+  (from `pm`) means the installed app is not release-signed (install by hand).
+  "pm install timed out" means the installer hung and was killed. "preparing
+  the update took too long" means download, checks and preflight did not
+  finish within 20 min (slow connection) and nothing was installed. "cannot
+  persist the update state" means the state dir is not writable. When the
+  rollback could not reinstall the old APK (Android 7+ user builds refuse
+  downgrades), the agent runs from `update/rollback.apk` until the next reboot;
+  release a fixed, higher version. Every version must keep supporting
+  `--preflight` (see `agents/systems/ANDROMOTE.md`, "Self-update").
 - **Clipboard errors.** `IClipboard` checks the calling package against the
   calling uid (uid 0 fails with `Unknown package root` on 5.1), and API 29+
   blocks background access. Root agents therefore use a helper process that

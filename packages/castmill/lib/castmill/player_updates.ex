@@ -6,6 +6,7 @@ defmodule Castmill.PlayerUpdates do
   found by listing the bucket, so the names are the contract:
 
       android/app/{version}/manifest.json     Android player (with its APK)
+      android/andromote/{version}/manifest.json  Andromote (with its APK)
       webos/app/{version}/manifest.json       webOS player (with its .ipk)
       webos/firmware/{series}/{version}.epk   webOS firmware, uploaded by hand
 
@@ -36,6 +37,7 @@ defmodule Castmill.PlayerUpdates do
 
   @kinds %{
     "android-app" => "android/app/",
+    "android-andromote" => "android/andromote/",
     "webos-app" => "webos/app/",
     "webos-firmware" => "webos/firmware/"
   }
@@ -108,6 +110,11 @@ defmodule Castmill.PlayerUpdates do
           _ -> []
         end
 
+      ["android", "andromote", version, "manifest.json"] ->
+        if release_version?(version),
+          do: [{{"android-andromote", nil}, version, key}],
+          else: []
+
       ["webos", "firmware", series, file] when series != "" ->
         version = String.replace_suffix(file, ".epk", "")
 
@@ -168,6 +175,23 @@ defmodule Castmill.PlayerUpdates do
     }
   end
 
+  @doc """
+  The installed and newest Andromote versions (`current` is the version the
+  agent reports), like the `app` entry of `updates_for/1`.
+  """
+  def andromote_update(current) do
+    status("android-andromote", nil, current, index())
+  end
+
+  @doc "The newest Andromote version (its `manifest.json`), or nil."
+  @spec andromote_target() :: target | nil
+  def andromote_target, do: target("android-andromote", nil)
+
+  @doc "Whether `latest` is newer than `current` (an unknown `current` is older)."
+  def newer?(latest, current) do
+    version?(latest) and (not version?(current) or compare_versions(latest, current) == :gt)
+  end
+
   defp status(nil, _model, _current, _index), do: nil
 
   defp status(kind, model, current, index) do
@@ -179,11 +203,6 @@ defmodule Castmill.PlayerUpdates do
       latest: latest_version,
       available: not is_nil(latest_version) and newer?(latest_version, current)
     }
-  end
-
-  # An unknown installed version can't be compared: offer the newest one.
-  defp newer?(latest, current) do
-    not version?(current) or compare_versions(latest, current) == :gt
   end
 
   @doc """

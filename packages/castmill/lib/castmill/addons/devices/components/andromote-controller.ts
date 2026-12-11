@@ -9,12 +9,31 @@ import {
 import { useToast } from '@castmill/ui-common';
 import { DevicesService } from '../services/devices.service';
 import type {
+  AndromoteAppUpdate,
   AndromoteInstallation,
   AndromoteSessionSummary,
   AndromoteStatus,
 } from '../interfaces/andromote.interface';
 
 export const ANDROMOTE_POLL_MS = 15_000;
+/** Status polling while a self-update runs, to follow its progress. */
+export const ANDROMOTE_UPDATE_POLL_MS = 5_000;
+
+const UPDATE_FINAL_STATES = new Set(['succeeded', 'failed', 'rolled_back']);
+
+/** Server error codes of the update request with their own message. */
+const UPDATE_ERRORS = new Set([
+  'session_open',
+  'offline',
+  'updating',
+  'up_to_date',
+  'not_supported',
+]);
+
+/** Whether a self-update is running (requested and not finished). */
+export const andromoteUpdating = (
+  update: AndromoteAppUpdate | null | undefined
+) => !!update && !UPDATE_FINAL_STATES.has(update.state);
 
 export type AndromoteDisplayStatus =
   | 'not_installed'
@@ -97,6 +116,15 @@ export const createAndromoteController = (
     }, ANDROMOTE_POLL_MS);
     onCleanup(() => clearInterval(timer));
 
+    // Follow a running self-update more closely.
+    createEffect(() => {
+      if (!updating()) return;
+      const fast = setInterval(() => {
+        if (!options.poll || options.poll()) void refresh();
+      }, ANDROMOTE_UPDATE_POLL_MS);
+      onCleanup(() => clearInterval(fast));
+    });
+
     // Catch up when polling resumes, e.g. when the Remote tab is opened.
     if (options.poll) {
       createEffect(
@@ -137,6 +165,13 @@ export const createAndromoteController = (
     const current = status()?.session;
     return current && current.status !== 'ended' ? current : null;
   };
+
+  const appUpdate = (): AndromoteAppUpdate | null =>
+    installation()?.app_update ?? null;
+  const updating = () => andromoteUpdating(appUpdate());
+  const updateInfo = () => installation()?.update || null;
+  const selfUpdateSupported = () =>
+    installation()?.capabilities?.self_update === true;
 
   const run = async (
     action: () => Promise<unknown>,
@@ -193,6 +228,31 @@ export const createAndromoteController = (
     );
   };
 
+  const requestUpdate = async () => {
+    setBusy(true);
+    try {
+      const next = await DevicesService.updateAndromote(
+        options.baseUrl,
+        options.deviceId
+      );
+      if (!disposed && next) setStatus(next);
+      toast.success(t('devices.andromote.update.requested'));
+    } catch (error) {
+      console.error(error);
+      const code = error instanceof Error ? error.message : '';
+      toast.error(
+        t(
+          UPDATE_ERRORS.has(code)
+            ? `devices.andromote.update.errors.${code}`
+            : 'devices.andromote.update.requestFailed'
+        )
+      );
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const remoteUrl = () =>
     `${window.location.origin}/org/${encodeURIComponent(
       options.organizationId
@@ -217,7 +277,20 @@ export const createAndromoteController = (
   const canAccess = () => options.canRemoteAccess;
 
   const canOpen = () =>
-    options.canRemoteAccess && displayStatus() === 'online' && !busy();
+    options.canRemoteAccess &&
+    displayStatus() === 'online' &&
+    !busy() &&
+    !updating();
+
+  /** Why the update button is disabled, or null when it can be used. */
+  const updateBlocker = (): string | null => {
+    if (!options.canRemoteAccess) return 'noPermission';
+    if (updating()) return 'updating';
+    if (session()) return 'sessionOpen';
+    if (displayStatus() !== 'online') return 'offline';
+    if (busy()) return 'busy';
+    return null;
+  };
 
   const canApprove = () =>
     options.canRemoteAccess &&
@@ -251,6 +324,12 @@ export const createAndromoteController = (
     canOpen,
     canApprove,
     sessionUser,
+    appUpdate,
+    updating,
+    updateInfo,
+    selfUpdateSupported,
+    updateBlocker,
+    requestUpdate,
   };
 };
 

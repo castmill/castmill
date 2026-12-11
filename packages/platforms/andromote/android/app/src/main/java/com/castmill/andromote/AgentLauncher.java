@@ -14,6 +14,8 @@ public final class AgentLauncher {
     public int appUid;
     public String rootMode;
     public String baseUrl;
+    /** When set, the APK path is read from this file at launch (used by the update guard). */
+    public String apkPathFile;
   }
 
   /** The detached launch script written to {@code <state>/launch.sh}. */
@@ -39,7 +41,11 @@ public final class AgentLauncher {
         .append("  exec nsenter -t 1 -m /system/bin/sh \"$0\"\n")
         .append("fi\n");
     sb.append("cd /\n");
-    sb.append("export CLASSPATH=").append(RootShell.quote(p.apkPath)).append('\n');
+    if (p.apkPathFile != null) {
+      sb.append("export CLASSPATH=\"$(cat ").append(RootShell.quote(p.apkPathFile)).append(")\"\n");
+    } else {
+      sb.append("export CLASSPATH=").append(RootShell.quote(p.apkPath)).append('\n');
+    }
     sb.append("exec app_process /system/bin ").append(Constants.AGENT_MAIN);
     sb.append(" --hardware-id ").append(RootShell.quote(p.hardwareId == null ? "" : p.hardwareId));
     sb.append(" --state-dir ").append(RootShell.quote(p.stateDir));

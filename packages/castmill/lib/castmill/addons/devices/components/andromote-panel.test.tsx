@@ -29,6 +29,7 @@ vi.mock('../services/devices.service', () => ({
     endAndromoteSession: vi.fn(),
     listAndromoteEvents: vi.fn(),
     listAndromoteConnections: vi.fn(),
+    updateAndromote: vi.fn(),
   },
 }));
 
@@ -425,6 +426,178 @@ describe('AndromotePanel', () => {
     const session = await screen.findByTestId('andromote-session');
     expect(session).toHaveTextContent('"user":"Ada"');
     expect(session).toHaveTextContent('not a date');
+  });
+
+  describe('self-update', () => {
+    const updatable = (overrides: Record<string, any> = {}) =>
+      statusWith({
+        capabilities: { self_update: true },
+        update: { current: '1.2.0', latest: '1.3.0', available: true },
+        ...overrides,
+      });
+
+    const updateButton = () =>
+      screen.findByRole('button', { name: 'devices.andromote.update.button' });
+
+    const confirmUpdate = async () => {
+      let buttons: HTMLElement[] = [];
+      await waitFor(() => {
+        buttons = screen.getAllByRole('button', {
+          name: 'devices.andromote.update.button',
+        });
+        expect(buttons.length).toBe(2);
+      });
+      fireEvent.click(buttons[1]);
+    };
+
+    it('updates after confirmation and shows the progress', async () => {
+      service.getAndromote.mockResolvedValue(updatable());
+      service.updateAndromote.mockResolvedValue(
+        updatable({
+          app_update: { state: 'requested', version: '1.3.0' },
+        })
+      );
+      renderPanel();
+      expect(
+        await screen.findByText(
+          'devices.andromote.update.available {"version":"1.3.0"}'
+        )
+      ).toBeInTheDocument();
+      fireEvent.click(await updateButton());
+      expect(
+        await screen.findByText('devices.andromote.update.confirmMessage')
+      ).toBeInTheDocument();
+      await confirmUpdate();
+      await waitFor(() =>
+        expect(service.updateAndromote).toHaveBeenCalledWith('/api', 'device-1')
+      );
+      await waitFor(() =>
+        expect(toast.success).toHaveBeenCalledWith(
+          'devices.andromote.update.requested'
+        )
+      );
+      expect(
+        await screen.findByText(
+          'devices.andromote.update.inProgress {"version":"1.3.0","step":"devices.andromote.update.states.requested"}'
+        )
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', {
+          name: 'devices.andromote.update.button',
+        })
+      ).not.toBeInTheDocument();
+      // No remote sessions while the agent restarts.
+      expect(
+        screen.getByRole('button', { name: 'devices.andromote.open' })
+      ).toBeDisabled();
+    });
+
+    it('explains why the update cannot start', async () => {
+      service.getAndromote.mockResolvedValue({
+        ...updatable(),
+        session: {
+          id: 's1',
+          status: 'active',
+          user_id: 'u1',
+          inserted_at: '2026-01-02T10:00:00Z',
+        },
+      });
+      renderPanel();
+      const button = await updateButton();
+      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute(
+        'title',
+        'devices.andromote.update.blocked.sessionOpen'
+      );
+    });
+
+    it('asks for a manual install on agents that cannot update themselves', async () => {
+      service.getAndromote.mockResolvedValue(updatable({ capabilities: {} }));
+      renderPanel();
+      expect(
+        await screen.findByText('devices.andromote.update.manual')
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', {
+          name: 'devices.andromote.update.button',
+        })
+      ).not.toBeInTheDocument();
+    });
+
+    it('shows up to date agents and recent results', async () => {
+      service.getAndromote.mockResolvedValue(
+        updatable({
+          update: { current: '1.3.0', latest: '1.3.0', available: false },
+        })
+      );
+      renderPanel();
+      expect(
+        await screen.findByText('devices.andromote.update.upToDate')
+      ).toBeInTheDocument();
+      cleanup();
+
+      service.getAndromote.mockResolvedValue(
+        updatable({
+          app_update: {
+            state: 'rolled_back',
+            version: '1.3.0',
+            from_version: '1.2.0',
+            error: null,
+            updated_at: new Date().toISOString(),
+          },
+        })
+      );
+      renderPanel();
+      expect(
+        await screen.findByText(
+          'devices.andromote.update.rolledBack {"version":"1.3.0","from":"1.2.0","error":""}'
+        )
+      ).toBeInTheDocument();
+      // A newer version can still be tried.
+      expect(await updateButton()).toBeEnabled();
+    });
+
+    it('reports why a request was refused', async () => {
+      service.getAndromote.mockResolvedValue(updatable());
+      service.updateAndromote.mockRejectedValue(new Error('session_open'));
+      renderPanel();
+      fireEvent.click(await updateButton());
+      await confirmUpdate();
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith(
+          'devices.andromote.update.errors.session_open'
+        )
+      );
+    });
+
+    it('describes update events in the audit log', async () => {
+      service.listAndromoteEvents.mockResolvedValue({
+        data: [
+          {
+            id: 1,
+            event_type: 'update_failed',
+            inserted_at: '2026-01-02T10:00:00Z',
+            metadata: {
+              from: '1.2.0',
+              to: '1.3.0',
+              error: 'preflight: timed out',
+            },
+          },
+        ],
+        count: 1,
+      });
+      const { container } = renderPanel();
+      await screen.findByTestId('andromote-status');
+      const details = container.querySelector('details')!;
+      details.open = true;
+      fireEvent(details, new Event('toggle'));
+      expect(
+        await screen.findByText('devices.andromote.events.update_failed')
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText('1.2.0 → 1.3.0 · preflight: timed out')
+      ).toBeInTheDocument();
+    });
   });
 
   it('hides mutating actions without remote access', async () => {

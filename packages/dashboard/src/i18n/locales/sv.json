@@ -1754,7 +1754,12 @@
         "clipboard_from_device": "Urklipp läst från enheten",
         "other": "Händelse: {{type}}",
         "device_removed": "Enheten togs bort från Castmill",
-        "device_reregistered": "Enheten registrerades igen"
+        "device_reregistered": "Enheten registrerades igen",
+        "update_requested": "Uppdatering begärd",
+        "update_started": "Uppdatering startad",
+        "update_succeeded": "Uppdaterad",
+        "update_failed": "Uppdatering misslyckades",
+        "update_rolled_back": "Uppdatering återställd"
       },
       "renamedTo": "till {{path}}",
       "reason": "orsak: {{reason}}",
@@ -1801,7 +1806,45 @@
       },
       "tabTitle": "Fjärr",
       "manage": "Hantera fjärråtkomst",
-      "inUseBy": "Används av {{user}}"
+      "inUseBy": "Används av {{user}}",
+      "update": {
+        "available": "Uppdatering tillgänglig: {{version}}",
+        "upToDate": "Senaste versionen",
+        "manual": "Den här versionen kan inte uppdatera sig själv på distans. Installera den nya versionen på enheten en gång för hand.",
+        "button": "Uppdatera",
+        "confirmTitle": "Uppdatera Andromote till {{version}}?",
+        "confirmMessage": "Enheten laddar ner och testar den nya versionen innan den installeras. Fjärråtkomsten startas om och är inte tillgänglig i ungefär en minut; spelaren fortsätter att köra. Om den nya versionen inte fungerar återställs den tidigare automatiskt.",
+        "requested": "Uppdatering begärd. Enheten startar den inom en minut.",
+        "requestFailed": "Kunde inte begära uppdateringen.",
+        "inProgress": "Uppdaterar till {{version}}: {{step}}…",
+        "states": {
+          "requested": "väntar på enheten",
+          "downloading": "laddar ner",
+          "verifying": "verifierar",
+          "preflight": "testar",
+          "installing": "installerar",
+          "probation": "kontrollerar den nya versionen"
+        },
+        "succeeded": "Uppdaterad till {{version}}.",
+        "failed": "Uppdateringen till {{version}} misslyckades: {{error}}",
+        "failedNoReason": "Uppdateringen till {{version}} misslyckades.",
+        "rolledBack": "Version {{version}} fungerade inte. Version {{from}} återställdes.",
+        "rolledBackWithError": "Version {{version}} fungerade inte. Fjärråtkomsten kör version {{from}} igen ({{error}}).",
+        "blocked": {
+          "noPermission": "Din roll tillåter inte att Andromote uppdateras.",
+          "updating": "En uppdatering pågår.",
+          "sessionOpen": "Avsluta fjärrsessionen för att uppdatera.",
+          "offline": "Andromote måste vara online för att uppdatera.",
+          "busy": "Vänta."
+        },
+        "errors": {
+          "session_open": "Avsluta fjärrsessionen innan du uppdaterar.",
+          "offline": "Andromote är offline.",
+          "updating": "En uppdatering pågår redan.",
+          "up_to_date": "Andromote har redan den senaste versionen.",
+          "not_supported": "Den här versionen av Andromote kan inte uppdatera sig själv på distans."
+        }
+      }
     },
     "nowPlaying": {
       "title": "Spelas nu",

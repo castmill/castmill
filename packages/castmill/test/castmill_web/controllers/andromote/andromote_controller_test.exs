@@ -376,6 +376,166 @@ defmodule CastmillWeb.AndromoteControllerTest do
     end
   end
 
+  describe "self-update" do
+    setup %{device: device, device_token: token} do
+      previous = Application.get_env(:castmill, Castmill.PlayerUpdates)
+
+      Application.put_env(:castmill, Castmill.PlayerUpdates,
+        update_url: "https://update.example.com",
+        bucket: "updates",
+        list_keys: fn _ -> {:ok, ["android/andromote/1.2.0/manifest.json"]} end
+      )
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:castmill, Castmill.PlayerUpdates, previous),
+          else: Application.delete_env(:castmill, Castmill.PlayerUpdates)
+      end)
+
+      %{"token" => andromote_token} = enroll_active(device, token)
+      %{andromote_token: andromote_token}
+    end
+
+    defp device_poll(andromote_token, body) do
+      build_conn()
+      |> put_req_header("authorization", "Bearer #{andromote_token}")
+      |> post("/andromote/poll", body)
+      |> json_response(200)
+    end
+
+    test "request, hand-off in poll and progress", %{
+      conn: conn,
+      device: device,
+      users: users,
+      andromote_token: andromote_token
+    } do
+      device_poll(andromote_token, %{
+        "wait" => 0,
+        "app_version" => "1.1.0",
+        "capabilities" => %{"self_update" => true}
+      })
+
+      assert %{"installation" => %{"update" => %{"available" => true, "latest" => "1.2.0"}}} =
+               conn |> as(users.member) |> get(apath(device)) |> json_response(200)
+
+      # Needs remote_access.
+      assert build_conn()
+             |> as(users.member)
+             |> post(apath(device, "/update"))
+             |> json_response(403)
+
+      assert %{
+               "installation" => %{
+                 "app_update" => %{"state" => "requested", "version" => "1.2.0"}
+               }
+             } =
+               build_conn()
+               |> as(users.device_manager)
+               |> post(apath(device, "/update"))
+               |> json_response(200)
+
+      assert %{"error" => "updating"} =
+               build_conn()
+               |> as(users.admin)
+               |> post(apath(device, "/update"))
+               |> json_response(409)
+
+      assert %{"error" => "updating"} =
+               build_conn()
+               |> as(users.admin)
+               |> post(apath(device, "/sessions"))
+               |> json_response(409)
+
+      # A waiting update is returned at once, even with a long wait.
+      started = System.monotonic_time(:millisecond)
+
+      assert %{
+               "session" => nil,
+               "update" => %{
+                 "id" => id,
+                 "version" => "1.2.0",
+                 "manifest_url" =>
+                   "https://update.example.com/android/andromote/1.2.0/manifest.json"
+               }
+             } = device_poll(andromote_token, %{"wait" => 10})
+
+      assert System.monotonic_time(:millisecond) - started < 3_000
+
+      device_poll(andromote_token, %{
+        "wait" => 0,
+        "update_status" => %{"id" => id, "state" => "downloading"}
+      })
+
+      assert %{"installation" => %{"app_update" => %{"state" => "downloading"}}} =
+               build_conn() |> as(users.member) |> get(apath(device)) |> json_response(200)
+    end
+
+    test "a token rotated while waiting does not receive the update", %{
+      device: device,
+      device_token: token,
+      users: users,
+      andromote_token: old_token
+    } do
+      device_poll(old_token, %{
+        "wait" => 0,
+        "app_version" => "1.1.0",
+        "capabilities" => %{"self_update" => true}
+      })
+
+      parent = self()
+
+      task =
+        Task.async(fn ->
+          Ecto.Adapters.SQL.Sandbox.allow(Castmill.Repo, parent, self())
+
+          build_conn()
+          |> put_req_header("authorization", "Bearer #{old_token}")
+          |> post("/andromote/poll", %{"wait" => 10})
+        end)
+
+      Process.sleep(200)
+      %{"token" => new_token} = enroll_active(device, token)
+      assert new_token != old_token
+      assert {:ok, _} = Andromote.request_update(device.id, users.admin.id)
+
+      assert %{"status" => "unauthorized"} = task |> Task.await(5_000) |> json_response(401)
+    end
+
+    test "agents without self-update", %{
+      device: device,
+      users: users,
+      andromote_token: andromote_token
+    } do
+      device_poll(andromote_token, %{"wait" => 0, "app_version" => "1.1.0"})
+
+      assert %{"error" => "not_supported"} =
+               build_conn()
+               |> as(users.admin)
+               |> post(apath(device, "/update"))
+               |> json_response(409)
+    end
+
+    test "ping checks the token without recording a poll", %{
+      device: device,
+      andromote_token: andromote_token
+    } do
+      before = Andromote.get_installation(device.id).last_seen_at
+
+      assert %{"status" => "ok"} =
+               build_conn()
+               |> put_req_header("authorization", "Bearer #{andromote_token}")
+               |> get("/andromote/ping")
+               |> json_response(200)
+
+      assert build_conn()
+             |> put_req_header("authorization", "Bearer wrong-token-wrong-token")
+             |> get("/andromote/ping")
+             |> json_response(401)
+
+      assert Andromote.get_installation(device.id).last_seen_at == before
+    end
+  end
+
   describe "unregistered devices API" do
     setup %{device: device, device_token: token} do
       %{"token" => agent_token} = enroll_active(device, token)

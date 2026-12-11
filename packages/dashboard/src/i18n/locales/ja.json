@@ -1760,7 +1760,12 @@
         "clipboard_from_device": "デバイスのクリップボードを読み取りました",
         "other": "イベント: {{type}}",
         "device_removed": "デバイスが Castmill から削除されました",
-        "device_reregistered": "デバイスが再登録されました"
+        "device_reregistered": "デバイスが再登録されました",
+        "update_requested": "更新を要求",
+        "update_started": "更新を開始",
+        "update_succeeded": "更新済み",
+        "update_failed": "更新に失敗",
+        "update_rolled_back": "更新をロールバック"
       },
       "renamedTo": "→ {{path}} へ",
       "reason": "理由: {{reason}}",
@@ -1807,7 +1812,45 @@
       },
       "tabTitle": "リモート",
       "manage": "リモートアクセスを管理",
-      "inUseBy": "{{user}} が使用中"
+      "inUseBy": "{{user}} が使用中",
+      "update": {
+        "available": "更新があります: {{version}}",
+        "upToDate": "最新です",
+        "manual": "このバージョンはリモートで自己更新できません。新しいバージョンをデバイスに一度手動でインストールしてください。",
+        "button": "更新",
+        "confirmTitle": "Andromote を {{version}} に更新しますか？",
+        "confirmMessage": "デバイスは新しいバージョンをダウンロードしてテストしてからインストールします。リモートアクセスは再起動し、約 1 分間利用できません。プレーヤーは動作し続けます。新しいバージョンが動作しない場合は、以前のバージョンが自動的に復元されます。",
+        "requested": "更新を要求しました。デバイスは 1 分以内に開始します。",
+        "requestFailed": "更新を要求できませんでした。",
+        "inProgress": "{{version}} に更新中: {{step}}…",
+        "states": {
+          "requested": "デバイスを待機中",
+          "downloading": "ダウンロード中",
+          "verifying": "検証中",
+          "preflight": "テスト中",
+          "installing": "インストール中",
+          "probation": "新しいバージョンを確認中"
+        },
+        "succeeded": "{{version}} に更新しました。",
+        "failed": "{{version}} への更新に失敗しました: {{error}}",
+        "failedNoReason": "{{version}} への更新に失敗しました。",
+        "rolledBack": "バージョン {{version}} は動作しませんでした。バージョン {{from}} を復元しました。",
+        "rolledBackWithError": "バージョン {{version}} は動作しませんでした。リモートアクセスは再びバージョン {{from}} で動作しています（{{error}}）。",
+        "blocked": {
+          "noPermission": "このロールでは Andromote を更新できません。",
+          "updating": "更新中です。",
+          "sessionOpen": "更新するにはリモートセッションを終了してください。",
+          "offline": "更新するには Andromote がオンラインである必要があります。",
+          "busy": "お待ちください。"
+        },
+        "errors": {
+          "session_open": "更新する前にリモートセッションを終了してください。",
+          "offline": "Andromote はオフラインです。",
+          "updating": "すでに更新中です。",
+          "up_to_date": "Andromote はすでに最新です。",
+          "not_supported": "このバージョンの Andromote はリモートで自己更新できません。"
+        }
+      }
     },
     "nowPlaying": {
       "title": "再生中",

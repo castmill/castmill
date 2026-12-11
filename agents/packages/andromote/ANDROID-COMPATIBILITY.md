@@ -174,8 +174,21 @@ available):
    files and clipboard in both directions, quality changes, a slow network.
 6. Reboot with nobody at the device and **no host adb connection** (5.1): the
    agent must come online by itself with the same `hardware_id` as the player.
+7. Remote self-update on stage (release-signed builds, server with
+   `/andromote/ping`): update from the previous release with **Update** in the
+   Remote management panel (state ends `succeeded`, the player keeps running),
+   and check `--preflight` directly:
+   `CLASSPATH=<new apk> app_process /system/bin com.castmill.andromote.agent.Main --preflight --state-dir <state>`
+   must print `CM_PREFLIGHT {"ok":true,…}` and exit 0. Promote only after this
+   passes on 4.4/5.1 and 11.
 
 ## Known gaps
+
+- Self-update rollback on Android 7+ user builds cannot reinstall the older
+  APK (`pm install -d` is refused for non-debuggable apps, and
+  `pm uninstall -k` keeps the newer version code). The agent then runs from
+  its backup until a reboot. Verified on rk3568 11 userdebug, where `-d`
+  works; not yet verified on a user build.
 
 - Android 4.4.4 is not yet validated on hardware.
 - The loopback adb fallback assumes `localhost:5555`.

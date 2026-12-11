@@ -1759,7 +1759,12 @@
         "clipboard_from_device": "已从设备读取剪贴板",
         "other": "事件：{{type}}",
         "device_removed": "设备已从 Castmill 中移除",
-        "device_reregistered": "设备已重新注册"
+        "device_reregistered": "设备已重新注册",
+        "update_requested": "已请求更新",
+        "update_started": "更新已开始",
+        "update_succeeded": "已更新",
+        "update_failed": "更新失败",
+        "update_rolled_back": "更新已回滚"
       },
       "renamedTo": "改为 {{path}}",
       "reason": "原因：{{reason}}",
@@ -1806,7 +1811,45 @@
       },
       "tabTitle": "远程",
       "manage": "管理远程访问",
-      "inUseBy": "{{user}} 正在使用"
+      "inUseBy": "{{user}} 正在使用",
+      "update": {
+        "available": "有可用更新：{{version}}",
+        "upToDate": "已是最新版本",
+        "manual": "此版本无法远程自我更新。请在设备上手动安装一次新版本。",
+        "button": "更新",
+        "confirmTitle": "将 Andromote 更新到 {{version}}？",
+        "confirmMessage": "设备会先下载并测试新版本，然后再安装。远程访问将重新启动，大约一分钟内不可用；播放器会继续运行。如果新版本无法正常工作，将自动恢复之前的版本。",
+        "requested": "已请求更新。设备将在一分钟内开始更新。",
+        "requestFailed": "无法请求更新。",
+        "inProgress": "正在更新到 {{version}}：{{step}}…",
+        "states": {
+          "requested": "等待设备",
+          "downloading": "正在下载",
+          "verifying": "正在验证",
+          "preflight": "正在测试",
+          "installing": "正在安装",
+          "probation": "正在检查新版本"
+        },
+        "succeeded": "已更新到 {{version}}。",
+        "failed": "更新到 {{version}} 失败：{{error}}",
+        "failedNoReason": "更新到 {{version}} 失败。",
+        "rolledBack": "版本 {{version}} 无法正常工作。已恢复版本 {{from}}。",
+        "rolledBackWithError": "版本 {{version}} 无法正常工作。远程访问已重新使用版本 {{from}}（{{error}}）。",
+        "blocked": {
+          "noPermission": "您的角色不允许更新 Andromote。",
+          "updating": "正在进行更新。",
+          "sessionOpen": "请先结束远程会话再更新。",
+          "offline": "Andromote 必须在线才能更新。",
+          "busy": "请稍候。"
+        },
+        "errors": {
+          "session_open": "请在更新前结束远程会话。",
+          "offline": "Andromote 处于离线状态。",
+          "updating": "已有更新正在进行。",
+          "up_to_date": "Andromote 已是最新版本。",
+          "not_supported": "此版本的 Andromote 无法远程自我更新。"
+        }
+      }
     },
     "nowPlaying": {
       "title": "正在播放",

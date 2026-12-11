@@ -36,6 +36,9 @@ defmodule Castmill.Andromote.Installation do
     field(:hardware_id, :string)
     field(:device_name, :string)
     field(:unregistered_at, :utc_datetime)
+    # The latest self-update: %{"id", "version", "manifest_url", "from_version",
+    # "state", "error", "requested_by", "requested_at", "updated_at"}.
+    field(:app_update, :map)
 
     belongs_to(:device, Castmill.Devices.Device)
     belongs_to(:organization, Castmill.Organizations.Organization)
@@ -63,7 +66,8 @@ defmodule Castmill.Andromote.Installation do
         :organization_id,
         :hardware_id,
         :device_name,
-        :unregistered_at
+        :unregistered_at,
+        :app_update
         | @metadata_fields
       ]
     )

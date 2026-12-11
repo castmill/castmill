@@ -14,7 +14,8 @@ reads the versions from the names, so the layout is the contract:
 ```text
 android/app/{version}/castmill-player-{version}.apk
 android/app/{version}/manifest.json         # uploaded last
-android/andromote/{version}/...             # not shown in the dashboard
+android/andromote/{version}/andromote-{version}.apk
+android/andromote/{version}/manifest.json   # uploaded last
 webos/app/{version}/castmill-player-{version}.ipk
 webos/app/{version}/manifest.json           # uploaded last
 webos/firmware/{series}/{firmware version}.epk
@@ -74,6 +75,11 @@ config :castmill, Castmill.PlayerUpdates,
   as available.
 - The `update_app` and `update_firmware` commands carry the newest version as
   `target: %{version, url}`.
+- Andromote (kind `android-andromote`) uses the same rules: the target is its
+  `manifest.json`. It is not a player app, so it is not in `/updates`; the
+  Remote management panel shows it and the agent installs it itself
+  (`PlayerUpdates.andromote_update/1`, `andromote_target/0`; see
+  [ANDROMOTE.md](ANDROMOTE.md), "Self-update").
 - A player that starts an update itself (the on-screen menu) asks for it over
   the device channel: `update:target` with `%{command}` replies
   `%{target: target | nil}`.
