@@ -548,7 +548,8 @@ installation with `self_update`, no open session, no update in progress and
 a newer version. It stores `app_update` on the installation (state
 `requested`, the target version and manifest URL), logs `update_requested` and
 wakes the long poll, which returns the target as `update` while no session is
-open. The agent reports progress in `update_status` (`downloading`,
+open. A poll that waited re-checks its token before answering, so a token
+rotated or revoked meanwhile gets `401`, never the session or the update. The agent reports progress in `update_status` (`downloading`,
 `verifying`, `preflight`, `installing`, `probation`, then `succeeded`,
 `failed` or `rolled_back`, with an `error`); each change updates `app_update`
 and the final ones are audited. An update without progress for 30 min counts
@@ -572,13 +573,18 @@ they cannot interleave and a slow poll never overwrites a newer request.
    "update is signed with another key". Only then is the new code executed.
 3. **Preflight**: runs the new APK with
    `CLASSPATH=new.apk app_process … Main --preflight --state-dir <state>`
-   (3 min timeout). It reads the token, loads the classes the agent needs,
+   (3 min timeout). Download, verification and preflight together must finish
+   within 20 min (below the server's 30 min), otherwise the update fails
+   before anything is installed; each download is cancelled at that deadline,
+   however steadily it progresses. It reads the token, loads the classes the agent needs,
    calls `/andromote/ping` with its own TLS setup and prints
    `CM_PREFLIGHT {"ok":true,"package","version_code",…}`, exit 0. The package
    and `version_code` must match. **Every version must keep supporting
    `--preflight`.** Nothing is installed when it fails.
 4. Copies the APK it runs from to `rollback.apk`, writes `guard.sh` and
-   `launch-rollback.sh` and starts the guard detached (it leaves the app's
+   `launch-rollback.sh`, persists `installing` in `update.json` (the update
+   fails if that write fails, so a restarted agent never mistakes a running
+   guard for an interrupted preflight) and starts the guard detached (it leaves the app's
    cgroups like `launch.sh`).
 5. **Guard** (plain `sh`, independent of the new Java code; states in
    `guard.state`, log in `guard.log`): `pm install -r` of the APK staged in

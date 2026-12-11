@@ -120,9 +120,12 @@ public final class ApiClient {
     }
   }
 
-  /** Downloads a small text file (at most {@code max} bytes). */
-  public String fetchText(String url, int max) throws IOException {
-    Response res = http.newCall(new Request.Builder().url(url).get().build()).execute();
+  /**
+   * Downloads a small text file (at most {@code max} bytes); the whole request, including the body,
+   * must finish within {@code timeoutMs}.
+   */
+  public String fetchText(String url, int max, long timeoutMs) throws IOException {
+    Response res = timedCall(url, timeoutMs).execute();
     try {
       if (res.code() != 200) throw new IOException("http " + res.code());
       ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -133,9 +136,12 @@ public final class ApiClient {
     }
   }
 
-  /** Downloads {@code url} to {@code dest} (at most {@code max} bytes); returns its sha256 (hex). */
-  public String download(String url, File dest, long max) throws IOException {
-    Response res = http.newCall(new Request.Builder().url(url).get().build()).execute();
+  /**
+   * Downloads {@code url} to {@code dest} (at most {@code max} bytes) within {@code timeoutMs}
+   * (the whole request, including the body); returns its sha256 (hex).
+   */
+  public String download(String url, File dest, long max, long timeoutMs) throws IOException {
+    Response res = timedCall(url, timeoutMs).execute();
     try {
       if (res.code() != 200) throw new IOException("http " + res.code());
       ResponseBody body = res.body();
@@ -159,6 +165,14 @@ public final class ApiClient {
     } finally {
       res.close();
     }
+  }
+
+  private okhttp3.Call timedCall(String url, long timeoutMs) throws IOException {
+    if (timeoutMs <= 0) throw new IOException("timed out");
+    okhttp3.Call call = http.newCall(new Request.Builder().url(url).get().build());
+    // Covers connecting and reading the whole body: a slow but steady download cannot outlast it.
+    call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS);
+    return call;
   }
 
   private static void copy(ResponseBody body, OutputStream out, long max, MessageDigest sha)

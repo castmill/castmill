@@ -68,32 +68,26 @@ defmodule CastmillWeb.AndromoteDeviceController do
 
         Notifier.unsubscribe(topic)
 
-        cond do
-          # The token may have been rotated or revoked while waiting; do not hand out a
-          # relay grant for a session to a request with a stale token.
-          session && not still_authenticated?(conn, installation_id) ->
+        # The token may have been rotated or revoked while waiting: do not hand out a
+        # relay grant or an update command to a request with a stale token.
+        case reauthenticate(conn, installation_id) do
+          nil ->
             conn |> put_status(:unauthorized) |> json(%{status: "unauthorized"})
 
-          session ->
+          _installation when session != nil ->
             json(conn, %{session: Andromote.device_session_payload(session)})
 
-          true ->
-            json(conn, idle_response(installation_id))
+          installation ->
+            json(conn, idle_response(installation))
         end
     end
   end
 
   # No session: the update to install, if one was requested (old agents ignore it).
-  defp idle_response(installation_id) do
-    case Andromote.get_installation_by_id(installation_id) do
-      %{} = installation ->
-        case Andromote.device_update_payload(installation) do
-          nil -> %{session: nil, poll_interval: 1}
-          update -> %{session: nil, poll_interval: 1, update: update}
-        end
-
-      nil ->
-        %{session: nil, poll_interval: 1}
+  defp idle_response(installation) do
+    case Andromote.device_update_payload(installation) do
+      nil -> %{session: nil, poll_interval: 1}
+      update -> %{session: nil, poll_interval: 1, update: update}
     end
   end
 
@@ -124,8 +118,12 @@ defmodule CastmillWeb.AndromoteDeviceController do
 
   defp wait_ms(_), do: 0
 
-  defp still_authenticated?(conn, installation_id) do
-    match?(%{id: ^installation_id}, authenticate(conn))
+  # The installation as it is now, if the request's token still authenticates it.
+  defp reauthenticate(conn, installation_id) do
+    case authenticate(conn) do
+      %{id: ^installation_id} = installation -> installation
+      _ -> nil
+    end
   end
 
   defp authenticate(conn) do

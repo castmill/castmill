@@ -470,6 +470,37 @@ defmodule CastmillWeb.AndromoteControllerTest do
                build_conn() |> as(users.member) |> get(apath(device)) |> json_response(200)
     end
 
+    test "a token rotated while waiting does not receive the update", %{
+      device: device,
+      device_token: token,
+      users: users,
+      andromote_token: old_token
+    } do
+      device_poll(old_token, %{
+        "wait" => 0,
+        "app_version" => "1.1.0",
+        "capabilities" => %{"self_update" => true}
+      })
+
+      parent = self()
+
+      task =
+        Task.async(fn ->
+          Ecto.Adapters.SQL.Sandbox.allow(Castmill.Repo, parent, self())
+
+          build_conn()
+          |> put_req_header("authorization", "Bearer #{old_token}")
+          |> post("/andromote/poll", %{"wait" => 10})
+        end)
+
+      Process.sleep(200)
+      %{"token" => new_token} = enroll_active(device, token)
+      assert new_token != old_token
+      assert {:ok, _} = Andromote.request_update(device.id, users.admin.id)
+
+      assert %{"status" => "unauthorized"} = task |> Task.await(5_000) |> json_response(401)
+    end
+
     test "agents without self-update", %{
       device: device,
       users: users,

@@ -33,6 +33,11 @@ public final class Updater {
   static final long PROBATION_MIN_UPTIME_MS = 20_000;
   static final long PREFLIGHT_TIMEOUT_MS = 180_000;
   static final long INSTALL_TIMEOUT_MS = 10 * 60_000L;
+  /**
+   * Download, verification and preflight together; below the server's 30 min timeout for an
+   * update without progress, so the server never gives up on an update that may still install.
+   */
+  static final long PREPARE_TIMEOUT_MS = 20 * 60_000L;
 
   /** What the updater needs from the agent. */
   public interface Host {
@@ -165,8 +170,9 @@ public final class Updater {
     synchronized (this) {
       r = record;
     }
+    long deadline = System.nanoTime() / 1_000_000L + PREPARE_TIMEOUT_MS;
     try {
-      String text = api.fetchText(r.manifestUrl, UpdateManifest.MAX_MANIFEST_BYTES);
+      String text = api.fetchText(r.manifestUrl, UpdateManifest.MAX_MANIFEST_BYTES, remaining(deadline));
       UpdateManifest m;
       try {
         m = UpdateManifest.parse(text, r.manifestUrl, BuildConfig.DEBUG);
@@ -181,7 +187,7 @@ public final class Updater {
       }
       prepareDir();
       File apk = file(UpdateScripts.NEW_APK);
-      String sha = api.download(m.apkUrl, apk, UpdateManifest.MAX_APK_BYTES);
+      String sha = api.download(m.apkUrl, apk, UpdateManifest.MAX_APK_BYTES, remaining(deadline));
       FileModes.chmod(apk, 0600);
 
       setState(r, UpdateRecord.VERIFYING);
@@ -194,7 +200,7 @@ public final class Updater {
       if (signer != null) throw new Failure(signer);
 
       setState(r, UpdateRecord.PREFLIGHT);
-      String error = preflight(apk, m.versionCode);
+      String error = preflight(apk, m.versionCode, remaining(deadline));
       if (error != null) throw new Failure(error);
 
       backup();
@@ -203,8 +209,11 @@ public final class Updater {
       writeScript(UpdateScripts.ROLLBACK_LAUNCH, UpdateScripts.rollbackLaunchScript(params, dir.getAbsolutePath()));
       synchronized (this) {
         if (state.sessionId != null) throw new Failure("a remote session is open");
+        remaining(deadline);
         r.state = UpdateRecord.INSTALLING;
-        save();
+        // A new agent that found an older state would treat the update as interrupted and
+        // delete the backup the guard still needs: never start the guard without it.
+        if (!save()) throw new Failure("cannot persist the update state");
       }
       AgentLog.i("update " + r.id + ": installing " + m.version);
       Runtime.getRuntime()
@@ -247,12 +256,20 @@ public final class Updater {
     }
   }
 
-  private String preflight(File apk, int versionCode) {
+  /** Time left before {@code deadline} (monotonic ms); fails the update when it has passed. */
+  private static long remaining(long deadline) throws Failure {
+    long left = deadline - System.nanoTime() / 1_000_000L;
+    if (left <= 0) throw new Failure("preparing the update took too long");
+    return left;
+  }
+
+  private String preflight(File apk, int versionCode, long timeoutMs) {
     String cmd =
         "cd / && CLASSPATH=" + RootShell.quote(apk.getAbsolutePath())
             + " exec app_process /system/bin " + Constants.AGENT_MAIN
             + " --preflight --state-dir " + RootShell.quote(dir.getParentFile().getAbsolutePath());
-    ProcessRunner.Result res = ProcessRunner.exec(new String[] {"/system/bin/sh", "-c", cmd}, PREFLIGHT_TIMEOUT_MS);
+    ProcessRunner.Result res = ProcessRunner.exec(
+            new String[] {"/system/bin/sh", "-c", cmd}, Math.min(PREFLIGHT_TIMEOUT_MS, timeoutMs));
     if (res.timedOut) return "preflight: timed out";
     String error = UpdateFlow.preflightError(res.exitCode, res.stdout, versionCode);
     if (error != null) AgentLog.w("update preflight failed: " + res);
@@ -380,12 +397,17 @@ public final class Updater {
     return new File(dir, name);
   }
 
-  private void save() {
-    if (!dir.isDirectory() && !dir.mkdirs()) return;
+  private boolean save() {
+    if (!dir.isDirectory() && !dir.mkdirs()) {
+      AgentLog.w("cannot persist the update state");
+      return false;
+    }
     FileModes.chmod(dir, 0700);
     if (!FileModes.writePrivate(file(UpdateScripts.RECORD_FILE), record.toJson())) {
       AgentLog.w("cannot persist the update state");
+      return false;
     }
+    return true;
   }
 
   private String read(String name) {
