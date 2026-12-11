@@ -141,9 +141,16 @@ describe('Cache', () => {
       'application/json'
     );
 
-    expect(await cache.usage(ItemType.Code)).toEqual({ items: 2, bytes: 25 });
-    expect(await cache.usage(ItemType.Data)).toEqual({ items: 1, bytes: 2 });
-    expect(await cache.usage(ItemType.Media)).toEqual({ items: 0, bytes: 0 });
+    const openCursor = vi.spyOn(IDBIndex.prototype, 'openCursor');
+    try {
+      expect(await cache.usage(ItemType.Code)).toEqual({ items: 2, bytes: 25 });
+      expect(await cache.usage(ItemType.Data)).toEqual({ items: 1, bytes: 2 });
+      expect(await cache.usage(ItemType.Media)).toEqual({ items: 0, bytes: 0 });
+      expect(openCursor).not.toHaveBeenCalled();
+    } finally {
+      openCursor.mockRestore();
+      cache.close();
+    }
   });
 
   it('should delete cached items', async () => {
