@@ -128,6 +128,7 @@ When an agent connects, it receives a list of tools and an **agent guide** that 
 - medias, playlists, channels, devices and teams (`list_resources`, `get_resource`, `create_resource`, `update_resource`, `delete_resource`)
 - widgets, playlist items, channel entries and device channels
 - checking a widget definition before it is saved (`validate_widget`, with a **widget authoring** guide resource that lists the rules older players need)
+- designing your organization's own widgets: start from a starter, edit the draft, upload images and fonts, validate and publish. Each change links to the widget designer, where you can watch the agent work. Only roles that can create and edit widgets get these tools.
 - device commands, such as `refresh` or `restart_app`
 
 Anything else the dashboard can do is available through a generic `api_request` tool, restricted to the agent's own organization.

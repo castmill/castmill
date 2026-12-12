@@ -9,14 +9,14 @@ defmodule CastmillWeb.MCP.Server do
 
   Supported methods: `initialize`, `ping`, `tools/list`, `tools/call`,
   `resources/list`, `resources/read`, `resources/templates/list`,
-  `prompts/list` and the `notifications/*` notifications.
+  `prompts/list`, `prompts/get` and the `notifications/*` notifications.
   """
 
   require Logger
 
   alias Castmill.Agents
   alias Castmill.Widgets.TemplateLint
-  alias CastmillWeb.MCP.Tools
+  alias CastmillWeb.MCP.{Prompts, Tools}
 
   @supported_versions ["2025-06-18", "2025-03-26", "2024-11-05"]
   @latest_version "2025-06-18"
@@ -30,6 +30,10 @@ defmodule CastmillWeb.MCP.Server do
   @external_resource @authoring_path
   @authoring_intro File.read!(@authoring_path)
   @authoring_uri "castmill://docs/widget-authoring"
+
+  # A widget draft's outline, read with the get_widget_draft tool.
+  @draft_uri_template "castmill://widgets/{id}/draft"
+  @draft_uri ~r"\Acastmill://widgets/([A-Za-z0-9_-]+)/draft\z"
 
   @max_logged_arguments_bytes 8_000
 
@@ -194,17 +198,67 @@ defmodule CastmillWeb.MCP.Server do
      }}
   end
 
+  defp dispatch(_id, "resources/read", %{"uri" => uri}, ctx) when is_binary(uri) do
+    case Regex.run(@draft_uri, uri) do
+      [_, widget_id] -> read_draft(uri, widget_id, ctx)
+      nil -> {:error, -32002, "Resource not found"}
+    end
+  end
+
   defp dispatch(_id, "resources/read", _params, _ctx) do
     {:error, -32002, "Resource not found"}
   end
 
-  defp dispatch(_id, "resources/templates/list", _params, _ctx),
-    do: {:ok, %{"resourceTemplates" => []}}
+  defp dispatch(_id, "resources/templates/list", _params, ctx) do
+    templates =
+      if Tools.available?(ctx[:agent], "get_widget_draft") do
+        [
+          %{
+            "uriTemplate" => @draft_uri_template,
+            "name" => "widget-draft",
+            "title" => "Widget draft",
+            "description" =>
+              "The outline and revision of a widget draft you author (get_widget_draft).",
+            "mimeType" => "application/json"
+          }
+        ]
+      else
+        []
+      end
 
-  defp dispatch(_id, "prompts/list", _params, _ctx), do: {:ok, %{"prompts" => []}}
+    {:ok, %{"resourceTemplates" => templates}}
+  end
+
+  defp dispatch(_id, "prompts/list", _params, ctx),
+    do: {:ok, %{"prompts" => Prompts.list(ctx[:agent])}}
+
+  defp dispatch(_id, "prompts/get", %{"name" => name} = params, ctx) when is_binary(name) do
+    args = Map.get(params, "arguments") || %{}
+
+    case is_map(args) && Prompts.get(ctx[:agent], name, args) do
+      {:ok, result} -> {:ok, result}
+      {:error, message} -> {:error, @invalid_params, message}
+      false -> {:error, @invalid_params, "Prompt arguments must be an object"}
+    end
+  end
+
+  defp dispatch(_id, "prompts/get", _params, _ctx),
+    do: {:error, @invalid_params, "Missing prompt name"}
 
   defp dispatch(_id, method, _params, _ctx) do
     {:error, @method_not_found, "Method not found: #{method}"}
+  end
+
+  # Reads go through the tool, so they are authorized, shaped and logged like it.
+  defp read_draft(uri, widget_id, ctx) do
+    case call_tool("get_widget_draft", %{"widget_id" => widget_id}, ctx) do
+      {:ok, %{"isError" => false, "content" => [%{"text" => text}]}} ->
+        {:ok,
+         %{"contents" => [%{"uri" => uri, "mimeType" => "application/json", "text" => text}]}}
+
+      {:ok, %{"content" => [%{"text" => text}]}} ->
+        {:error, -32002, text}
+    end
   end
 
   defp call_tool(name, args, ctx) do
@@ -337,7 +391,8 @@ defmodule CastmillWeb.MCP.Server do
     Start by calling `get_context` to learn your organization, role and permissions. Read \
     the `#{@guide_uri}` resource for the domain model, recommended workflows and the API \
     endpoint catalog. Typical flow: medias -> playlists (widget items) -> channels \
-    (schedule playlists) -> devices (assign channels). Ask for confirmation before \
+    (schedule playlists) -> devices (assign channels). To design widgets, use the \
+    `design_widget` prompt or read `#{@authoring_uri}`. Ask for confirmation before \
     destructive actions (deleting resources, device commands) unless explicitly told \
     otherwise.
     """

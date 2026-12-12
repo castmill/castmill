@@ -47,7 +47,8 @@ An agent is a member of one organization with a normal role. Every tool call is 
 | --- | --- |
 | Context | `get_context`: the agent's organization, role and permissions |
 | Resources | `list_resources`, `get_resource`, `create_resource`, `update_resource`, `delete_resource` for medias, playlists, channels, devices, teams and layouts |
-| Widgets | `list_widgets`, `get_widget` |
+| Widgets | `list_widgets`, `get_widget`, `validate_widget` |
+| Widget authoring | `list_widget_starters`, `create_widget`, `get_widget_draft`, `patch_widget_draft`, `set_widget_fixture`, `upload_widget_asset`, `delete_widget_asset`, `publish_widget`, `clone_widget`, `discard_widget_draft`, `get_designer_state` |
 | Playlists | `add_playlist_item`, `update_playlist_item`, `update_playlist_item_config`, `move_playlist_item`, `remove_playlist_item` |
 | Channels | `list_channel_entries`, `add_channel_entry`, `delete_channel_entry` |
 | Devices | `list_device_channels`, `add_device_channel`, `remove_device_channel`, `send_device_command` |
@@ -56,9 +57,22 @@ An agent is a member of one organization with a normal role. Every tool call is 
 
 The server also publishes a guide for agents as the resource `castmill://docs/agent-guide`. It explains the content model, common workflows and good practices, and good clients read it before they start.
 
+### Widget authoring
+
+Agents whose role can create and edit widgets (admin, manager, editor and publisher) can design the organization's own widgets. They edit the same server-side draft as the dashboard designer, so someone with the designer open sees each change as it happens. Every change returns the draft's validation report and a `designer_url` link to the designer. Players only get a widget when the agent publishes it, and a publish that would break saved playlist items is refused.
+
+| MCP feature | Name | Use |
+| --- | --- | --- |
+| Resource | `castmill://docs/widget-authoring` | Template components, bindings, units and the rules older players need |
+| Resource template | `castmill://widgets/{id}/draft` | A draft's outline and revision |
+| Prompt | `design_widget` | From a brief to a published widget: starter, edits, validation, publish |
+| Prompt | `make_responsive` | Add portrait, square and wide layouts to a draft |
+
+`upload_widget_asset` accepts the file as base64 or a public URL. URLs on private networks are refused, and the same size limits as widget packages apply.
+
 ## Limitations
 
-- Agents cannot upload media files. They can list, rename and delete existing media and use them in playlists.
+- Agents cannot upload media files. They can list, rename and delete existing media and use them in playlists. Widget images, icons, fonts and stylesheets can be uploaded with `upload_widget_asset`.
 - Agents cannot manage agents, their secrets or the activity log.
 - Agents only see their own organization.
 - Tool results are limited to 100 KB. Use pagination (`page`, `page_size`) and `search` on lists.

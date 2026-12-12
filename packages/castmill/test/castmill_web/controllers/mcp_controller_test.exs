@@ -7,6 +7,7 @@ defmodule CastmillWeb.MCPControllerTest do
   import Castmill.ChannelsFixtures
   import Castmill.DevicesFixtures
   import Castmill.TeamsFixtures
+  import CastmillWeb.MCPHelpers
 
   alias Castmill.Agents
   alias Castmill.Organizations
@@ -22,29 +23,6 @@ defmodule CastmillWeb.MCPControllerTest do
     %{organization: organization, agent: agent, secret: secret, network: network}
   end
 
-  defp mcp(secret, payload) do
-    build_conn()
-    |> put_req_header("content-type", "application/json")
-    |> put_req_header("accept", "application/json, text/event-stream")
-    |> put_req_header("authorization", "Bearer " <> secret)
-    |> post("/mcp", Jason.encode!(payload))
-  end
-
-  defp rpc(secret, method, params \\ %{}, id \\ 1) do
-    mcp(secret, %{"jsonrpc" => "2.0", "id" => id, "method" => method, "params" => params})
-  end
-
-  defp call_tool(secret, name, arguments) do
-    conn = rpc(secret, "tools/call", %{"name" => name, "arguments" => arguments})
-    %{"result" => result} = json_response(conn, 200)
-    result
-  end
-
-  defp decode(result) do
-    refute Map.has_key?(result, "structuredContent")
-    result |> Map.fetch!("content") |> hd() |> Map.fetch!("text") |> Jason.decode!()
-  end
-
   # Inserted without a quota check: `quotas_organizations` is keyed by
   # `resource` only, so a second organization cannot get a playlists quota.
   defp foreign_playlist_fixture(organization) do
@@ -54,11 +32,6 @@ defmodule CastmillWeb.MCPControllerTest do
       organization_id: organization.id
     })
     |> Castmill.Repo.insert!()
-  end
-
-  defp tool_names(secret) do
-    %{"result" => %{"tools" => tools}} = secret |> rpc("tools/list") |> json_response(200)
-    Map.new(tools, &{&1["name"], &1})
   end
 
   describe "authentication" do

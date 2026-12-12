@@ -46,6 +46,18 @@ defmodule CastmillWeb.MCP.Tools do
 
   @max_text_length 100_000
 
+  @asset_categories ["images", "icons", "fonts", "styles"]
+  @draft_sections ~w(outline template options_schema data_schema schemas translations fonts assets fixtures settings report)
+  @create_widget_keys ~w(name description aspect_ratio starter template options_schema data_schema fonts translations fixtures active_fixture settings)
+
+  # Widget authoring writes. Their results are {revision, report (a summary),
+  # designer_url, ...}.
+  @authoring_writes ~w(patch_widget_draft set_widget_fixture upload_widget_asset delete_widget_asset discard_widget_draft)
+  # Findings listed in an authoring write's report summary.
+  @summary_findings 20
+  # get_widget_draft keeps the result below the cap by omitting the largest sections.
+  @draft_budget 90_000
+
   @id_schema %{
     "oneOf" => [%{"type" => "integer"}, %{"type" => "string"}],
     "description" => "Resource identifier"
@@ -72,6 +84,11 @@ defmodule CastmillWeb.MCP.Tools do
   Returns the names of all the tools.
   """
   def names, do: Enum.map(definitions(), & &1["name"])
+
+  @doc """
+  Whether `tools/list` advertises the tool `name` to `agent` (its role allows it).
+  """
+  def available?(agent, name), do: Enum.any?(list(agent), &(&1["name"] == name))
 
   @doc """
   Calls a tool.
@@ -119,6 +136,22 @@ defmodule CastmillWeb.MCP.Tools do
     "delete_resource" => :delete
   }
 
+  # Tools gated by one permission matrix action. The widget authoring tools mirror
+  # `CastmillWeb.WidgetAuthoringController`'s permissions.
+  @tool_permissions %{
+    "list_widget_starters" => {"widgets", :create},
+    "create_widget" => {"widgets", :create},
+    "clone_widget" => {"widgets", :create},
+    "get_widget_draft" => {"widgets", :update},
+    "patch_widget_draft" => {"widgets", :update},
+    "set_widget_fixture" => {"widgets", :update},
+    "upload_widget_asset" => {"widgets", :update},
+    "delete_widget_asset" => {"widgets", :update},
+    "publish_widget" => {"widgets", :update},
+    "discard_widget_draft" => {"widgets", :update},
+    "get_designer_state" => {"widgets", :update}
+  }
+
   # The role is read on every request so that role changes apply immediately.
   defp agent_role(agent) do
     Castmill.Organizations.get_user_role(agent.organization_id, agent.user_id)
@@ -154,6 +187,12 @@ defmodule CastmillWeb.MCP.Tools do
     end
   end
 
+  defp restrict_to_role(%{"name" => name} = tool, role, _agent)
+       when is_map_key(@tool_permissions, name) do
+    {type, action} = Map.fetch!(@tool_permissions, name)
+    if role_allows?(role, type, action), do: [tool], else: []
+  end
+
   defp restrict_to_role(tool, _role, _agent), do: [tool]
 
   defp check_role(name, args, agent) when is_map_key(@resource_tool_actions, name) do
@@ -177,6 +216,19 @@ defmodule CastmillWeb.MCP.Tools do
     else
       # Invalid types are reported by the request builder.
       :ok
+    end
+  end
+
+  defp check_role(name, _args, agent) when is_map_key(@tool_permissions, name) do
+    {type, action} = Map.fetch!(@tool_permissions, name)
+    role = agent_role(agent)
+
+    if role_allows?(role, type, action) do
+      :ok
+    else
+      {:error,
+       "The agent role '#{role}' does not allow the '#{action}' action on '#{type}', " <>
+         "which #{name} needs. Call get_context to see all permissions."}
     end
   end
 
@@ -250,6 +302,14 @@ defmodule CastmillWeb.MCP.Tools do
     end
   end
 
+  # `draft: true` reports on the widget's draft (with its active fixture's data),
+  # the report every authoring write returns, in full.
+  def build_request("validate_widget", %{"draft" => true} = args, agent) do
+    with {:ok, id} <- id_arg(args, "widget_id") do
+      {:ok, "GET", widget_path(agent, id, "/draft"), [query: %{"sections" => "report"}]}
+    end
+  end
+
   def build_request("validate_widget", args, agent) do
     data = Map.get(args, "data")
 
@@ -267,6 +327,80 @@ defmodule CastmillWeb.MCP.Tools do
 
     with {:ok, body} <- target do
       {:ok, "POST", org_path(agent, "/widgets/validate"), [body: maybe_put(body, "data", data)]}
+    end
+  end
+
+  def build_request("list_widget_starters", _args, agent) do
+    {:ok, "GET", org_path(agent, "/widgets/starters"), []}
+  end
+
+  def build_request("create_widget", args, agent) do
+    {:ok, "POST", org_path(agent, "/widgets"), [body: Map.take(args, @create_widget_keys)]}
+  end
+
+  def build_request("get_widget_draft", args, agent) do
+    with {:ok, id} <- id_arg(args, "widget_id") do
+      {:ok, "GET", widget_path(agent, id, "/draft"),
+       [query: Map.take(args, ["sections", "node_id"])]}
+    end
+  end
+
+  def build_request("patch_widget_draft", args, agent) do
+    with {:ok, id} <- id_arg(args, "widget_id"),
+         {:ok, base_revision} <- integer_arg(args, "base_revision"),
+         {:ok, ops} <- list_arg(args, "ops") do
+      {:ok, "PATCH", widget_path(agent, id, "/draft"),
+       [body: %{"base_revision" => base_revision, "ops" => ops}]}
+    end
+  end
+
+  def build_request("set_widget_fixture", args, agent) do
+    with {:ok, id} <- id_arg(args, "widget_id"),
+         {:ok, name} <- segment_arg(args, "name") do
+      {:ok, "PUT", widget_path(agent, id, "/fixtures/#{name}"),
+       [body: Map.take(args, ["options", "data", "active"])]}
+    end
+  end
+
+  def build_request("upload_widget_asset", args, agent) do
+    with {:ok, id} <- id_arg(args, "widget_id"),
+         {:ok, _category} <- enum_arg(args, "category", @asset_categories) do
+      {:ok, "POST", widget_path(agent, id, "/assets"),
+       [body: Map.take(args, ["category", "name", "filename", "content_base64", "url"])]}
+    end
+  end
+
+  def build_request("delete_widget_asset", args, agent) do
+    with {:ok, id} <- id_arg(args, "widget_id"),
+         {:ok, category} <- enum_arg(args, "category", @asset_categories),
+         {:ok, name} <- segment_arg(args, "name") do
+      {:ok, "DELETE", widget_path(agent, id, "/assets/#{category}/#{name}"), []}
+    end
+  end
+
+  def build_request("publish_widget", args, agent) do
+    with {:ok, id} <- id_arg(args, "widget_id"),
+         {:ok, base_revision} <- integer_arg(args, "base_revision") do
+      {:ok, "POST", widget_path(agent, id, "/publish"),
+       [body: %{"base_revision" => base_revision}]}
+    end
+  end
+
+  def build_request("clone_widget", args, agent) do
+    with {:ok, id} <- id_arg(args, "widget_id") do
+      {:ok, "POST", widget_path(agent, id, "/clone"), [body: Map.take(args, ["name"])]}
+    end
+  end
+
+  def build_request("discard_widget_draft", args, agent) do
+    with {:ok, id} <- id_arg(args, "widget_id") do
+      {:ok, "POST", widget_path(agent, id, "/discard"), []}
+    end
+  end
+
+  def build_request("get_designer_state", args, agent) do
+    with {:ok, id} <- id_arg(args, "widget_id") do
+      {:ok, "GET", widget_path(agent, id, "/designer"), []}
     end
   end
 
@@ -548,7 +682,104 @@ defmodule CastmillWeb.MCP.Tools do
     %{body | "data" => %{playlist | "items" => Enum.map(items, &compact_item_widget/1)}}
   end
 
+  defp transform("validate_widget", status, %{"data" => %{"report" => report}}, _ctx)
+       when status in 200..299,
+       do: report
+
+  defp transform("list_widget_starters", status, %{"data" => starters}, _ctx)
+       when status in 200..299 and is_list(starters),
+       do: Enum.map(starters, &Map.drop(&1, ["translations"]))
+
+  defp transform(name, status, %{"data" => data}, ctx)
+       when name in ["create_widget", "clone_widget"] and status in 200..299 do
+    %{"widget" => widget, "draft" => draft} = data
+
+    authoring_result(data, ctx, widget["id"])
+    |> Map.merge(%{"revision" => draft["revision"], "outline" => draft["outline"]})
+  end
+
+  # Publishing does not change the draft, so its revision is still base_revision.
+  defp transform("publish_widget", status, %{"data" => data}, ctx) when status in 200..299 do
+    {:ok, revision} = integer_arg(ctx.args, "base_revision")
+
+    data
+    |> authoring_result(ctx, ctx.args["widget_id"])
+    |> Map.put("revision", revision)
+  end
+
+  defp transform(name, status, %{"data" => data}, ctx)
+       when name in @authoring_writes and status in 200..299,
+       do: authoring_result(data, ctx, ctx.args["widget_id"])
+
+  defp transform("get_widget_draft", status, %{"data" => data}, _ctx) when status in 200..299,
+    do: fit_draft(data)
+
+  defp transform("get_designer_state", status, %{"data" => data}, ctx) when status in 200..299,
+    do: Map.put(data, "designer_url", designer_url(ctx.agent, ctx.args["widget_id"]))
+
   defp transform(_name, _status, body, _ctx), do: body
+
+  defp authoring_result(data, ctx, widget_id) do
+    data
+    |> Map.drop(["draft"])
+    |> Map.update("report", nil, &report_summary/1)
+    |> Map.put("designer_url", designer_url(ctx.agent, widget_id))
+  end
+
+  # The counts and the first findings (errors first), without the i18n fields the
+  # dashboard uses. validate_widget with draft: true returns the full report.
+  defp report_summary(%{"findings" => findings} = report) when is_list(findings) do
+    shown = Enum.take(findings, @summary_findings)
+
+    report
+    |> Map.take(["valid", "errors", "warnings"])
+    |> Map.put(
+      "findings",
+      Enum.map(shown, &Map.take(&1, ["severity", "rule", "node_id", "path", "message"]))
+    )
+    |> Map.put("more_findings", report["errors"] + report["warnings"] - length(shown))
+  end
+
+  defp report_summary(report), do: report
+
+  # The designer route of the dashboard, on the domain the network's emails link to.
+  defp designer_url(agent, widget_id) do
+    path = "/org/#{agent.organization_id}/content/widgets/#{widget_id}/design"
+
+    with %{network_id: network_id} when not is_nil(network_id) <-
+           Castmill.Organizations.get_organization(agent.organization_id),
+         %Castmill.Networks.Network{} = network <- Castmill.Networks.get_network(network_id),
+         domain when is_binary(domain) <- Castmill.Networks.public_domain(network) do
+      Castmill.Networks.dashboard_url(%{network | domain: domain}) <> path
+    else
+      _ -> path
+    end
+  end
+
+  # Replaces the largest requested sections (or node) with a note until the
+  # result fits, instead of truncating the JSON.
+  defp fit_draft(data) do
+    total = byte_size(Jason.encode!(data))
+
+    data
+    |> Enum.filter(fn {key, _} -> key in @draft_sections or key == "node" end)
+    |> Enum.map(fn {key, value} -> {key, byte_size(Jason.encode!(value))} end)
+    |> Enum.sort_by(&elem(&1, 1), :desc)
+    |> Enum.reduce({data, total}, fn {key, size}, {data, total} ->
+      if total > @draft_budget do
+        note = %{
+          "omitted" =>
+            "#{div(size, 1024)} KB, over the result size cap. Read the outline " <>
+              "and fetch subtrees with node_id, or other sections one at a time."
+        }
+
+        {Map.put(data, key, note), total - size}
+      else
+        {data, total}
+      end
+    end)
+    |> elem(0)
+  end
 
   defp drop_unloaded_fields(item) when is_map(item) do
     Map.drop(item, ["items", "entries", "organization_name", "network_name"])
@@ -662,6 +893,23 @@ defmodule CastmillWeb.MCP.Tools do
   # ---------------------------------------------------------------------------
 
   defp org_path(agent, suffix), do: "/dashboard/organizations/#{agent.organization_id}#{suffix}"
+
+  defp widget_path(agent, widget_id, suffix),
+    do: org_path(agent, "/widgets/#{widget_id}#{suffix}")
+
+  # A name used as a path segment (fixture or asset names), percent-encoded.
+  defp segment_arg(args, key) do
+    case Map.get(args, key) do
+      value when is_binary(value) and value != "" ->
+        {:ok, URI.encode(value, &URI.char_unreserved?/1)}
+
+      nil ->
+        {:error, "The '#{key}' argument is required."}
+
+      _ ->
+        {:error, "Invalid '#{key}'."}
+    end
+  end
 
   defp enum_arg(args, key, allowed) do
     value = Map.get(args, key)
@@ -914,12 +1162,19 @@ defmodule CastmillWeb.MCP.Tools do
             "and data schemas, optional sample data and the template lint (component " <>
             "types and opts, what the engine applies, Chrome 38 CSS, switch defaults, " <>
             "animations, video decoder budget, fonts, size). Pass widget_id for an " <>
-            "existing widget or an inline widget. Returns {valid, errors, warnings, " <>
-            "findings: [{severity, rule, path, node_name, message_key, params, message}]}; " <>
-            "errors block saving. Rules: resource castmill://docs/widget-authoring.",
+            "existing widget or an inline widget, or widget_id with draft: true for the " <>
+            "draft you are authoring (validated with its active fixture's data; do this " <>
+            "before publish_widget). Returns {valid, errors, warnings, findings: [{severity, " <>
+            "rule, path, node_name, message_key, params, message}]} (draft findings add " <>
+            "node_id); errors block saving and publishing. Rules: resource " <>
+            "castmill://docs/widget-authoring.",
         "inputSchema" =>
           object(%{
             "widget_id" => @id_schema,
+            "draft" => %{
+              "type" => "boolean",
+              "description" => "Validate the draft of widget_id instead of its published version"
+            },
             "widget" => %{
               "type" => "object",
               "description" => "Inline widget: {template, options_schema?, data_schema?, fonts?}",
@@ -936,6 +1191,248 @@ defmodule CastmillWeb.MCP.Tools do
               "description" => "Sample data, checked against the data schema"
             }
           }),
+        "annotations" => read_only()
+      },
+      %{
+        "name" => "list_widget_starters",
+        "title" => "List widget starters",
+        "description" =>
+          "Lists the starting points for create_widget: {id, name, description, " <>
+            "aspect_ratio}. Starters are fontScale/em templates with options, fixtures and " <>
+            "translations that pass validation; prefer one over writing a template from scratch.",
+        "inputSchema" => object(%{}),
+        "annotations" => read_only()
+      },
+      %{
+        "name" => "create_widget",
+        "title" => "Create widget",
+        "description" =>
+          "Creates an unpublished organization widget with a draft, from a 'starter' (see " <>
+            "list_widget_starters) or from inline draft sections (template, " <>
+            "options_schema, data_schema, fonts, translations, fixtures, settings). Read " <>
+            "castmill://docs/widget-authoring first: the root needs fontScale: true and " <>
+            "sizes in em, and templates must play on Chrome 38 players. Returns {widget, " <>
+            "revision, outline, report, designer_url}: the outline lists every node's $id " <>
+            "for patch_widget_draft; a draft with report errors is saved but cannot be " <>
+            "published. Share designer_url so the human can watch the design live.",
+        "inputSchema" =>
+          object(
+            %{
+              "name" => %{"type" => "string", "description" => "Widget name (made unique)"},
+              "description" => %{"type" => "string"},
+              "aspect_ratio" => %{"type" => "string", "description" => "e.g. 16:9"},
+              "starter" => %{"type" => "string", "description" => "Starter id"},
+              "template" => %{"type" => "object", "description" => "Root template node"},
+              "options_schema" => %{"type" => "object"},
+              "data_schema" => %{"type" => "object"},
+              "fonts" => %{"type" => "array", "items" => %{"type" => "object"}},
+              "translations" => %{"type" => "object"},
+              "fixtures" => %{
+                "type" => "array",
+                "items" => %{"type" => "object"},
+                "description" => "Sample data [{name, options, data}]"
+              },
+              "settings" => %{
+                "type" => "object",
+                "description" => "{description, aspect_ratio, update_interval_seconds}"
+              }
+            },
+            ["name"]
+          ),
+        "annotations" => write(false)
+      },
+      %{
+        "name" => "get_widget_draft",
+        "title" => "Get widget draft",
+        "description" =>
+          "Reads the draft of a widget you author. By default returns the compact " <>
+            "outline: a tree of {id, type, name, style (summary), bindings, children} where " <>
+            "id is the node's $id. Ask for 'sections' (template, schemas, options_schema, " <>
+            "data_schema, translations, fonts, assets, fixtures, settings, report) or one " <>
+            "node subtree with node_id (also returns node_path) instead of the whole " <>
+            "template: sections over the result size cap are omitted with a note. Always " <>
+            "returns the current revision, the base_revision for the next write.",
+        "inputSchema" =>
+          object(
+            %{
+              "widget_id" => @id_schema,
+              "sections" => %{
+                "type" => "array",
+                "items" => %{"type" => "string", "enum" => @draft_sections},
+                "description" => "Sections to return (default [\"outline\"])"
+              },
+              "node_id" => %{"type" => "string", "description" => "A node $id"}
+            },
+            ["widget_id"]
+          ),
+        "annotations" => read_only()
+      },
+      %{
+        "name" => "patch_widget_draft",
+        "title" => "Patch widget draft",
+        "description" =>
+          "Edits a draft with JSON Patch ops (add, remove, replace, move, copy, test), " <>
+            "applied atomically. Address template nodes as 'node:<$id>' or " <>
+            "'node:<$id>/<pointer>' (e.g. {op: 'replace', path: 'node:k3f9a2ab/style/color', " <>
+            "value: '#fff'}, {op: 'add', path: 'node:k3f9a2ab/components/-', value: {type: " <>
+            "'text', name: 'title', opts: {text: {key: 'options.title'}}}}); other sections " <>
+            "by pointer (/options_schema/title, /translations/en/options/title, " <>
+            "/settings/aspect_ratio). Added nodes get $ids, returned as assigned_ids; never " <>
+            "write $id or /assets. Size with em (the root's fontScale base) and bind values " <>
+            "to options.* or data.*; add the option to options_schema (and its label to " <>
+            "translations) in the same call. Pass the revision you last read as " <>
+            "base_revision: concurrent edits of other nodes are rebased, but a 409 conflict " <>
+            "means re-read with get_widget_draft and re-apply your ops on its revision. " <>
+            "Returns {revision, assigned_ids, report, designer_url}.",
+        "inputSchema" =>
+          object(
+            %{
+              "widget_id" => @id_schema,
+              "base_revision" => %{"type" => "integer", "description" => "Revision you read"},
+              "ops" => %{
+                "type" => "array",
+                "description" => "JSON Patch ops: {op, path, value?, from?}",
+                "items" => %{
+                  "type" => "object",
+                  "properties" => %{
+                    "op" => enum(~w(add remove replace move copy test), "Operation"),
+                    "path" => %{"type" => "string"},
+                    "from" => %{"type" => "string"},
+                    "value" => %{}
+                  },
+                  "required" => ["op", "path"]
+                }
+              }
+            },
+            ["widget_id", "base_revision", "ops"]
+          ),
+        "annotations" => write(false)
+      },
+      %{
+        "name" => "set_widget_fixture",
+        "title" => "Set widget fixture",
+        "description" =>
+          "Creates or updates a named fixture: sample options and data the preview and " <>
+            "validation use, checked against the draft's schemas. Omitted options/data are " <>
+            "kept; active: true makes it the fixture previews show. Returns {revision, " <>
+            "report, designer_url}.",
+        "inputSchema" =>
+          object(
+            %{
+              "widget_id" => @id_schema,
+              "name" => %{"type" => "string", "description" => "Fixture name"},
+              "options" => %{"type" => "object"},
+              "data" => %{"type" => "object"},
+              "active" => %{"type" => "boolean"}
+            },
+            ["widget_id", "name"]
+          ),
+        "annotations" => write(false)
+      },
+      %{
+        "name" => "upload_widget_asset",
+        "title" => "Upload widget asset",
+        "description" =>
+          "Uploads an image, icon, font or stylesheet to a draft from content_base64 (with " <>
+            "filename) or a public url. Caps: images 1 MB (png, jpg, webp, gif, svg), icons " <>
+            "100 KB, fonts 512 KB (woff, woff2, ttf, otf), styles 50 KB; SVGs must have no " <>
+            "scripts or external references. Counts toward the storage quota. Returns " <>
+            "{reference, revision, report, designer_url}: use reference (e.g. " <>
+            "'{{asset:images.logo}}') as an image url or font url in the template.",
+        "inputSchema" =>
+          object(
+            %{
+              "widget_id" => @id_schema,
+              "category" => enum(@asset_categories, "Asset category"),
+              "name" => %{
+                "type" => "string",
+                "description" => "Asset name (default: the file name without extension)"
+              },
+              "filename" => %{"type" => "string", "description" => "File name with extension"},
+              "content_base64" => %{"type" => "string", "description" => "Base64 file content"},
+              "url" => %{"type" => "string", "description" => "Public http(s) URL to download"}
+            },
+            ["widget_id", "category"]
+          ),
+        "annotations" => %{
+          "readOnlyHint" => false,
+          "destructiveHint" => false,
+          "openWorldHint" => true
+        }
+      },
+      %{
+        "name" => "delete_widget_asset",
+        "title" => "Delete widget asset",
+        "description" =>
+          "Removes an asset from a draft. Refused (409 asset_in_use) while the draft still " <>
+            "references it: remove those references with patch_widget_draft first.",
+        "inputSchema" =>
+          object(
+            %{
+              "widget_id" => @id_schema,
+              "category" => enum(@asset_categories, "Asset category"),
+              "name" => %{"type" => "string"}
+            },
+            ["widget_id", "category", "name"]
+          ),
+        "annotations" => write(true)
+      },
+      %{
+        "name" => "publish_widget",
+        "title" => "Publish widget",
+        "description" =>
+          "Publishes the draft as the widget's new version, which players and playlists " <>
+            "use. Call validate_widget with draft: true first and fix every error. " <>
+            "base_revision must be the draft's current revision (409 conflict otherwise). " <>
+            "Refused with 409 incompatible (listing the playlist items) when the version " <>
+            "would break saved playlist items, e.g. a removed or newly required option. " <>
+            "Returns {widget, version, revision, report, designer_url}. Publishing changes " <>
+            "what screens show: confirm with the human first unless told otherwise.",
+        "inputSchema" =>
+          object(
+            %{
+              "widget_id" => @id_schema,
+              "base_revision" => %{"type" => "integer", "description" => "Current revision"}
+            },
+            ["widget_id", "base_revision"]
+          ),
+        "annotations" => write(false)
+      },
+      %{
+        "name" => "clone_widget",
+        "title" => "Clone widget",
+        "description" =>
+          "Copies any widget available to the organization (also system and network " <>
+            "widgets, which cannot be edited) into a new unpublished organization widget " <>
+            "you can author. Returns the same as create_widget.",
+        "inputSchema" =>
+          object(
+            %{
+              "widget_id" => @id_schema,
+              "name" => %{"type" => "string", "description" => "Name of the copy"}
+            },
+            ["widget_id"]
+          ),
+        "annotations" => write(false)
+      },
+      %{
+        "name" => "discard_widget_draft",
+        "title" => "Discard widget draft",
+        "description" =>
+          "Resets the draft to the published version, dropping unpublished changes. Fails " <>
+            "for widgets that were never published. Returns {revision, report, designer_url}.",
+        "inputSchema" => object(%{"widget_id" => @id_schema}, ["widget_id"]),
+        "annotations" => write(true)
+      },
+      %{
+        "name" => "get_designer_state",
+        "title" => "Get designer state",
+        "description" =>
+          "Returns who has the widget open in the dashboard designer and what they see: " <>
+            "{revision, sessions: [{user_id, name, view: {selected (node $id), fixture, " <>
+            "shape, size, time}}], designer_url}. Use it to resolve 'this' or 'the selected " <>
+            "element' in a human's request.",
+        "inputSchema" => object(%{"widget_id" => @id_schema}, ["widget_id"]),
         "annotations" => read_only()
       },
       %{
