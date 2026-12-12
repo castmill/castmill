@@ -46,7 +46,16 @@ a permission error; ask the human to change your role if the action is required.
 | `update_resource`             | Update a media, playlist, channel, device or layout.                                          |
 | `delete_resource`             | Delete a media, playlist, channel, device, team or layout.                                    |
 | `list_widgets` / `get_widget` | Discover widgets (`list_widgets` is a summary) and their `options_schema` / `data_schema`.     |
-| `validate_widget`             | Check a widget (by `widget_id` or inline JSON) without saving: errors, warnings and paths.    |
+| `validate_widget`             | Check a widget (by `widget_id`, inline JSON, or `draft: true` for a draft) without saving.    |
+| `list_widget_starters`        | Starting points for `create_widget`.                                                          |
+| `create_widget` / `clone_widget` | New unpublished organization widget with a draft (from a starter, sections or a copy).     |
+| `get_widget_draft`            | A draft's outline (default), `sections` or one `node_id` subtree, with its `revision`.        |
+| `patch_widget_draft`          | Edit a draft with JSON Patch `ops` at `base_revision`.                                        |
+| `set_widget_fixture`          | Named sample options and data for previews and validation.                                    |
+| `upload_widget_asset` / `delete_widget_asset` | Images, icons, fonts and stylesheets of a draft (`content_base64` or `url`).  |
+| `publish_widget`              | Publish the draft as the widget players use.                                                  |
+| `discard_widget_draft`        | Reset the draft to the published version.                                                     |
+| `get_designer_state`          | Who has the designer open and what they selected.                                             |
 | `add_playlist_item`           | Append or insert a widget item in a playlist.                                                 |
 | `update_playlist_item`        | Change item attributes such as `duration` or `name`.                                          |
 | `update_playlist_item_config` | Replace the widget `options` and/or `data` of an item (an omitted field is left unchanged).   |
@@ -151,9 +160,47 @@ rules `validate_widget` checks. Templates must also play on old players
 block saving, warnings degrade rendering on some screens. Each finding has a
 JSON-pointer `path` into the widget and an English `message`.
 
+## Authoring widgets
+
+The widget authoring tools are offered to roles that can create and edit
+widgets. You edit a server-side **draft** of one of your organization's own
+widgets; players only see it after `publish_widget`. System and network
+widgets are read-only: `clone_widget` them. The `design_widget` and
+`make_responsive` prompts walk through the steps below.
+
+1. Read `castmill://docs/widget-authoring`: components, bindings, em units,
+   `@shape` breakpoints and the Chrome 38 rules.
+2. `list_widget_starters`, then `create_widget` with a `starter` (or inline
+   sections). Share the returned `designer_url`: a human with the designer
+   open sees every change live.
+3. Read the outline with `get_widget_draft` (or the resource
+   `castmill://widgets/{id}/draft`). Each node has a stable `id` (its `$id`).
+   Fetch a subtree with `node_id`, or one section at a time, rather than the
+   whole template.
+4. Edit with `patch_widget_draft`: `ops` are JSON Patch (`add`, `remove`,
+   `replace`, `move`, `copy`, `test`) whose `path` is `node:<$id>`,
+   `node:<$id>/<pointer>` or a pointer (`/options_schema/title`). Added nodes
+   get ids (`assigned_ids`). Keep `fontScale: true` on the root and size in
+   `em`; bind user-editable values to `options.*` and add the option to
+   `options_schema` and its label to `translations` in the same call.
+5. Every write returns `{revision, report, designer_url}`; `report` lists the
+   first 20 findings with their `node_id`. Pass the latest `revision` as the
+   next `base_revision`. Edits of other nodes made meanwhile are rebased; a
+   `409 conflict` means: re-read the draft and re-apply your ops.
+6. Upload images and fonts with `upload_widget_asset` (base64 or a public
+   URL) and use the returned reference, e.g. `{{asset:images.logo}}`, as the
+   image or font `url`. Add sample data with `set_widget_fixture`.
+7. `validate_widget` with `widget_id` and `draft: true` for the full report.
+   Fix every error, then confirm with the human and `publish_widget` with the
+   current revision. A `409 incompatible` lists the playlist items the new
+   version would break (e.g. a removed option); keep the option or ask.
+
+The published widget can then be added to playlists with `add_playlist_item`.
+
 ## Limitations
 
 - Agents cannot upload media files (multipart uploads are not supported by MCP).
+  Widget assets are uploaded with `upload_widget_asset`.
 - Agents cannot manage agents, credentials or the agent activity log.
 - Agents can only access their own organization.
 - Large responses are truncated; use pagination (`page`, `page_size`) and `search`.

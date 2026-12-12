@@ -46,7 +46,8 @@ Agents have their own quota (`agents`, see `QUOTAS.md`), checked by
 | ---------------------------------------------- | -------------------------------------------------------------------------------------- |
 | `Castmill.Agents`                              | Create/update/delete agents, rotate/revoke/authenticate secrets, log and list actions |
 | `CastmillWeb.MCPController`                    | Auth via `Authorization` header (401 + `www-authenticate`), 403 for blocked user/org  |
-| `CastmillWeb.MCP.Server`                       | JSON-RPC 2.0: `initialize`, `ping`, `tools/*`, `resources/*` (agent guide, widget authoring), batches, notifications |
+| `CastmillWeb.MCP.Server`                       | JSON-RPC 2.0: `initialize`, `ping`, `tools/*`, `resources/*` (agent guide, widget authoring, draft template), `prompts/*`, batches, notifications |
+| `CastmillWeb.MCP.Prompts`                      | `design_widget` and `make_responsive` prompts, listed to agents that may use their tool |
 | `CastmillWeb.MCP.Tools`                        | Tool schemas, argument validation → `{method, path, opts}`, result shaping            |
 | `CastmillWeb.MCP.Dispatcher`                   | Builds the in-process conn with a signed dashboard token, calls the Endpoint          |
 | `CastmillWeb.AgentController`                  | Management API for the dashboard (admins manage; managers read)                       |
@@ -89,6 +90,9 @@ in the path.
   returns a summary and playlist items embed a compact `{id, slug, name}` widget.
 - `tools/list` and the generic resource tools are filtered by the agent's
   current role via `Castmill.Authorization.Permissions` (read per request).
+  Tools in `@tool_permissions` (the widget authoring tools) need one matrix
+  action, are left out of `tools/list` without it and are refused before
+  dispatch. Prompts and the draft resource template follow their tool.
   This only improves discoverability and error messages; the dashboard API
   remains the authority.
 - A 403 hint must not claim a role problem: missing and foreign ids also
@@ -110,6 +114,52 @@ truncated}`, at most 200 findings in the `TemplateLint` shape plus `message`,
 which keeps results far below the 100 KB cap. See
 [WIDGET-TEMPLATE-LINT.md](./WIDGET-TEMPLATE-LINT.md).
 
+## Widget authoring tools
+
+Map to the `WidgetAuthoringController` routes (see
+[WIDGET-AUTHORING.md](./WIDGET-AUTHORING.md#dashboard-api)), gated like the
+controller: widgets `:create` for `list_widget_starters`, `create_widget` and
+`clone_widget`; `:update` for the rest (admin, manager, editor, publisher).
+
+| Tool                   | Route                                    |
+| ---------------------- | ---------------------------------------- |
+| `list_widget_starters` | `GET /widgets/starters` (no translations) |
+| `create_widget`        | `POST /widgets` (JSON, no package file)  |
+| `clone_widget`         | `POST /widgets/:id/clone`                |
+| `get_widget_draft`     | `GET /widgets/:id/draft`                 |
+| `patch_widget_draft`   | `PATCH /widgets/:id/draft`               |
+| `set_widget_fixture`   | `PUT /widgets/:id/fixtures/:name`        |
+| `upload_widget_asset`  | `POST /widgets/:id/assets` (`content_base64` or `url`) |
+| `delete_widget_asset`  | `DELETE /widgets/:id/assets/:category/:name` |
+| `publish_widget`       | `POST /widgets/:id/publish`              |
+| `discard_widget_draft` | `POST /widgets/:id/discard`              |
+| `get_designer_state`   | `GET /widgets/:id/designer`              |
+| `validate_widget` with `draft: true` | `GET /widgets/:id/draft?sections=report` |
+
+Result shaping (`Tools.transform/4`):
+
+- Writes return `{revision, report, designer_url}` plus `assigned_ids`,
+  `reference`, `widget`, `version` or `outline` when the route returns them.
+  `report` is a summary: counts and the first 20 findings as `{severity,
+  rule, node_id, path, message}`, plus `more_findings`; `validate_widget`
+  with `draft: true` returns the full report. Publishing does not change the
+  draft, so its `revision` is the `base_revision`.
+- `designer_url` is the dashboard designer route
+  `/org/<org>/content/widgets/<id>/design` on the network's public domain
+  (the one emails link to), or the bare path without a network.
+- `get_widget_draft` never truncates JSON: when the result would pass 90 KB it
+  replaces the largest requested sections (or `node`) with an `omitted` note
+  that points to `node_id`. The outline of a weather-size (240 KB) template
+  stays below the cap.
+- An asset `url` is fetched by the controller with `Castmill.SafeHttp`
+  (no private hosts, redirects re-checked) capped at the category's size
+  (`PackageProcessor.max_asset_size/1`), after `check_access/3`.
+
+Prompts `design_widget` (brief) and `make_responsive` (widget_id) render the
+workflow as one user message. The resource template
+`castmill://widgets/{id}/draft` is read through `get_widget_draft`, so it is
+authorized and logged as that tool.
+
 ## Automation tools
 
 `list_automations`, `get_automation`, `create_automation`, `update_automation`,
@@ -123,7 +173,9 @@ device manager).
 1. Add the definition and a `build_request/3` clause in `CastmillWeb.MCP.Tools`.
    The clause must map to an existing dashboard route.
 2. Document it in `priv/mcp/agent-guide.md`.
-3. Add a test in `test/castmill_web/controllers/mcp_controller_test.exs`.
+3. Add a test in `test/castmill_web/controllers/mcp_controller_test.exs`
+   (or `mcp_widget_authoring_test.exs` for authoring tools, not async because
+   of the storage fakes). JSON-RPC helpers are in `test/support/mcp_helpers.ex`.
 
 ## Dashboard
 
@@ -136,5 +188,9 @@ admins and managers. All strings are under `agents.*` in all nine locales.
 - `packages/castmill/test/castmill/agents_test.exs`
 - `packages/castmill/test/castmill_web/controllers/agent_controller_test.exs`
 - `packages/castmill/test/castmill_web/controllers/mcp_controller_test.exs`
+- `packages/castmill/test/castmill_web/controllers/mcp_widget_authoring_test.exs`:
+  one test per authoring tool, an end-to-end scenario (starter, bound text
+  node, base64 image, validate, publish, playlist item), the weather-size
+  cap, role filtering, prompts and the draft resource template
 - `packages/dashboard/src/pages/agents-page/*.test.tsx`
 - `packages/dashboard/src/services/agents.service.test.ts`

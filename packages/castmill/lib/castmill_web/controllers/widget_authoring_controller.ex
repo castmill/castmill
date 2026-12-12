@@ -15,9 +15,9 @@ defmodule CastmillWeb.WidgetAuthoringController do
 
   require Logger
 
-  alias Castmill.Organizations
+  alias Castmill.{Organizations, SafeHttp}
   alias Castmill.Plug.AuthorizeDash
-  alias Castmill.Widgets.{Authoring, WidgetDraft}
+  alias Castmill.Widgets.{Authoring, PackageProcessor, WidgetDraft}
   alias Castmill.Widgets.Authoring.{Ops, Starters}
 
   plug(AuthorizeDash)
@@ -118,9 +118,11 @@ defmodule CastmillWeb.WidgetAuthoringController do
     org |> Authoring.delete_fixture(actor_id(conn), widget_id, name) |> written(conn)
   end
 
-  # JSON `{category, name, filename, content_base64}` (agents, through the MCP
-  # Dispatcher) or multipart `{category, name, file}`. `name` defaults to the
-  # file name without its extension.
+  # JSON `{category, name, filename, content_base64}` or `{category, name,
+  # filename?, url}` (agents, through the MCP Dispatcher), or multipart
+  # `{category, name, file}`. A `url` is downloaded with `SafeHttp` (no private
+  # hosts) and capped at the category's size. `name` defaults to the file name
+  # without its extension; `filename` to the URL's last path segment.
   def upload_asset(conn, %{"organization_id" => org, "widget_id" => widget_id} = params) do
     with {:ok, filename, body} <- asset_content(params) do
       name = params["name"] || Path.rootname(Path.basename(filename))
@@ -261,8 +263,35 @@ defmodule CastmillWeb.WidgetAuthoringController do
     end
   end
 
+  defp asset_content(%{"url" => url} = params) when is_binary(url) do
+    max = PackageProcessor.max_asset_size(params["category"])
+    filename = params["filename"] || url_filename(url)
+
+    cond do
+      is_nil(max) ->
+        {:error, {:invalid_asset, "Unknown asset category"}}
+
+      not is_binary(filename) or filename == "" ->
+        {:error, {:invalid_asset, "Pass a filename: the URL has no file name"}}
+
+      true ->
+        case SafeHttp.get(url, max_body_bytes: max, accept: "*/*") do
+          {:ok, %{body: body}} -> {:ok, filename, body}
+          {:error, :feed_too_large} -> {:error, {:invalid_asset, "Asset exceeds the size cap"}}
+          {:error, reason} -> {:error, {:invalid_asset, "Could not download the URL: #{reason}"}}
+        end
+    end
+  end
+
   defp asset_content(_params),
-    do: {:error, {:invalid_asset, "Pass a file, or filename and content_base64"}}
+    do: {:error, {:invalid_asset, "Pass a file, a url, or filename and content_base64"}}
+
+  defp url_filename(url) do
+    case URI.parse(url) do
+      %URI{path: path} when is_binary(path) -> Path.basename(path)
+      _ -> nil
+    end
+  end
 
   defp error(conn, {:error, :conflict, draft}) do
     conn

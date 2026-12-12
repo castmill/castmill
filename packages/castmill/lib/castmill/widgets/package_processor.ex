@@ -284,6 +284,9 @@ defmodule Castmill.Widgets.PackageProcessor do
     end
   end
 
+  @doc "The size cap of an asset category in bytes, or nil for an unknown category."
+  def max_asset_size(category), do: Map.get(@max_file_size, category)
+
   @doc """
   Checks a single asset file (e.g. one uploaded in the widget designer) against
   the package rules: the category's allowed extensions and size cap, content

@@ -3,20 +3,21 @@
 Organizations create and edit their own widgets in the dashboard designer and
 through MCP tools. Both edit a **server-side draft**; players only see a
 widget's **published** version. This document covers the backend: the context
-(`Castmill.Widgets.Authoring`), its dashboard routes and the designer channel.
-MCP tools and the designer UI build on them.
+(`Castmill.Widgets.Authoring`), its dashboard routes, the designer channel and
+the MCP tools that map onto those routes. The designer UI builds on them.
 
-| Piece                    | Location                                                                                     |
-| ------------------------ | -------------------------------------------------------------------------------------------- |
-| Context                  | `Castmill.Widgets.Authoring` (`lib/castmill/widgets/authoring.ex`)                           |
-| Op language (pure)       | `Castmill.Widgets.Authoring.Ops`                                                             |
-| Starters                 | `Castmill.Widgets.Authoring.Starters`, `priv/widget_starters/*.json`                         |
-| Draft and op log schemas | `Castmill.Widgets.WidgetDraft`, `WidgetDraftOp` (`widget_draft.ex`)                          |
-| Shared op cases          | `packages/player/tests/fixtures/widget-ops-cases.json`                                       |
-| Validation               | `Castmill.Widgets.Validation` ([WIDGET-TEMPLATE-LINT.md](./WIDGET-TEMPLATE-LINT.md))         |
-| Versions, assets, notify | `Castmill.Widgets.Packages` ([WIDGET-SCOPES.md](./WIDGET-SCOPES.md#network-widget-packages)) |
-| Dashboard routes         | `CastmillWeb.WidgetAuthoringController`                                                      |
-| Live sync and presence   | `CastmillWeb.WidgetDesignerChannel`, `CastmillWeb.Presence`                                  |
+| Piece                    | Location                                                                                                           |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| Context                  | `Castmill.Widgets.Authoring` (`lib/castmill/widgets/authoring.ex`)                                                 |
+| Op language (pure)       | `Castmill.Widgets.Authoring.Ops`                                                                                   |
+| Starters                 | `Castmill.Widgets.Authoring.Starters`, `priv/widget_starters/*.json`                                               |
+| Draft and op log schemas | `Castmill.Widgets.WidgetDraft`, `WidgetDraftOp` (`widget_draft.ex`)                                                |
+| Shared op cases          | `packages/player/tests/fixtures/widget-ops-cases.json`                                                             |
+| Validation               | `Castmill.Widgets.Validation` ([WIDGET-TEMPLATE-LINT.md](./WIDGET-TEMPLATE-LINT.md))                               |
+| Versions, assets, notify | `Castmill.Widgets.Packages` ([WIDGET-SCOPES.md](./WIDGET-SCOPES.md#network-widget-packages))                       |
+| Dashboard routes         | `CastmillWeb.WidgetAuthoringController`                                                                            |
+| Live sync and presence   | `CastmillWeb.WidgetDesignerChannel`, `CastmillWeb.Presence`                                                        |
+| MCP tools and prompts    | `CastmillWeb.MCP.Tools`, `CastmillWeb.MCP.Prompts` ([AI-AGENTS-MCP.md](./AI-AGENTS-MCP.md#widget-authoring-tools)) |
 
 ## Who may author
 
@@ -271,7 +272,7 @@ widgets are `404` for draft routes.
 | `POST /:id/clone`                                       | `name?`                                                                                                                                                                                                | `201 {widget, draft, report}`                                                                     |
 | `PUT /:id/fixtures/:name`                               | `options?`, `data?`, `active?`                                                                                                                                                                         | `{revision, assigned_ids, report}`                                                                |
 | `DELETE /:id/fixtures/:name`                            |                                                                                                                                                                                                        | `{revision, assigned_ids, report}`                                                                |
-| `POST /:id/assets`                                      | `category`, `name?` (default: file name), and `filename` + `content_base64` (JSON, works through the MCP Dispatcher) or a multipart `file`                                                             | `{revision, reference, report}`                                                                   |
+| `POST /:id/assets`                                      | `category`, `name?` (default: file name), and `filename` + `content_base64` or `url` + `filename?` (JSON, works through the MCP Dispatcher), or a multipart `file`                                     | `{revision, reference, report}`                                                                   |
 | `DELETE /:id/assets/:category/:name`                    |                                                                                                                                                                                                        | `{revision, report}`                                                                              |
 | `GET /:id/designer`                                     |                                                                                                                                                                                                        | `{revision, sessions: [{user_id, name, view}]}`                                                   |
 
@@ -317,10 +318,26 @@ actor_name}`. `ops` is nil for discard and publish (refetch the draft);
   `WidgetDesignerChannel.designer_state/1` (and `GET /:id/designer`) returns
   the sessions, so an agent can act on "this".
 
+An asset `url` is downloaded with `Castmill.SafeHttp` (no private or
+reserved hosts, every redirect re-checked), streamed and stopped at the
+category's size cap (`PackageProcessor.max_asset_size/1`); `filename`
+defaults to the URL's last path segment. The download runs after
+`check_access/3`, then goes through the same `put_asset/7` checks as a file.
+
+## MCP tools
+
+Agents author through MCP tools that map one to one onto the routes above
+(`list_widget_starters`, `create_widget`, `get_widget_draft`,
+`patch_widget_draft`, `set_widget_fixture`, `upload_widget_asset`,
+`delete_widget_asset`, `publish_widget`, `clone_widget`,
+`discard_widget_draft`, `get_designer_state`, and `validate_widget` with
+`draft: true`), plus the `design_widget` and `make_responsive` prompts and the
+resource template `castmill://widgets/{id}/draft`. Writes return `{revision,
+report summary, designer_url}`. See
+[AI-AGENTS-MCP.md](./AI-AGENTS-MCP.md#widget-authoring-tools).
+
 ## Not yet built
 
-- The MCP tools (they map onto the routes above through the Dispatcher), with
-  asset upload from a URL through `SafeHttp`.
 - The TypeScript `applyOps` mirror, which will run `widget-ops-cases.json`.
 - The designer UI.
 
@@ -338,5 +355,7 @@ actor_name}`. `ops` is nil for discard and publish (refetch the draft);
   permissions, read-only system widgets, outline and sections, 409 conflict,
   publish incompatibility, clone names and slugs, fixtures, assets (asset
   rules, in-use refusal, quota, deletion with the widget).
+- `test/castmill_web/controllers/mcp_widget_authoring_test.exs`: the MCP
+  tools, including asset upload from a URL (`SafeHttp.FakeClient`).
 - `test/castmill_web/channels/widget_designer_channel_test.exs`: join
   authorization, `draft` pushes, presence and view state.
