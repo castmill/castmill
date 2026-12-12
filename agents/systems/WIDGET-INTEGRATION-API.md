@@ -35,18 +35,21 @@ GET /organizations/:organization_id/widgets/:widget_id/integrations
   "data": [
     {
       "id": 123,
-      "widget_id": "weather-widget",
-      "name": "openweather",
-      "description": "OpenWeather API Integration",
+      "widget_id": "<id of the weather widget>",
+      "name": "open-meteo",
+      "description": "Free weather forecasts from Open-Meteo",
       "integration_type": "pull",
       "credential_scope": "organization",
-      "pull_endpoint": "https://api.openweathermap.org/data/2.5/weather",
-      "pull_interval_seconds": 1800,
+      "pull_endpoint": "https://api.open-meteo.com/v1/forecast",
+      "pull_interval_seconds": 900,
       "credential_schema": {
-        "api_key": {
-          "type": "string",
-          "required": true,
-          "label": "API Key"
+        "auth_type": "optional",
+        "fields": {
+          "apikey": {
+            "label": "Commercial API Key",
+            "type": "password",
+            "required": false
+          }
         }
       },
       "is_active": true
@@ -72,26 +75,23 @@ GET /organizations/:organization_id/widget-integrations/:integration_id
 {
   "data": {
     "id": 123,
-    "name": "openweather",
-    "description": "OpenWeather API Integration",
+    "name": "open-meteo",
+    "description": "Free weather forecasts from Open-Meteo",
     "integration_type": "pull",
     "credential_scope": "organization",
-    "config_schema": {
-      "units": {
-        "type": "string",
-        "enum": ["metric", "imperial"],
-        "default": "metric"
-      }
-    },
+    "config_schema": {},
     "credential_schema": {
-      "api_key": {
-        "type": "string",
-        "required": true,
-        "sensitive": true
+      "auth_type": "optional",
+      "fields": {
+        "apikey": {
+          "label": "Commercial API Key",
+          "type": "password",
+          "required": false
+        }
       }
     },
-    "pull_endpoint": "https://api.openweathermap.org/data/2.5/weather",
-    "pull_interval_seconds": 1800
+    "pull_endpoint": "https://api.open-meteo.com/v1/forecast",
+    "pull_interval_seconds": 900
   }
 }
 ```
@@ -399,38 +399,34 @@ Integration doesn't support webhooks:
 **Create Integration:**
 ```json
 {
-  "widget_id": "weather-widget",
-  "name": "openweather",
-  "description": "OpenWeather API Integration",
+  "widget_id": "<id of the weather widget>",
+  "name": "open-meteo",
+  "description": "Free weather forecasts from Open-Meteo",
   "integration_type": "pull",
   "credential_scope": "organization",
   "credential_schema": {
-    "api_key": {
-      "type": "string",
-      "required": true,
-      "label": "OpenWeather API Key",
-      "sensitive": true,
-      "help": "Get your API key from openweathermap.org"
+    "auth_type": "optional",
+    "fields": {
+      "apikey": {
+        "label": "Commercial API Key",
+        "type": "password",
+        "required": false,
+        "description": "Optional. Open-Meteo is free for non-commercial use. For commercial use, enter the API key from your Open-Meteo subscription."
+      }
     }
   },
-  "config_schema": {
-    "units": {
-      "type": "string",
-      "enum": ["metric", "imperial"],
-      "default": "metric",
-      "label": "Temperature Units"
-    }
-  },
-  "pull_endpoint": "https://api.openweathermap.org/data/2.5/weather",
-  "pull_interval_seconds": 1800,
+  "pull_endpoint": "https://api.open-meteo.com/v1/forecast",
+  "pull_interval_seconds": 900,
   "pull_config": {
-    "rate_limit": 60,
-    "timeout": 5000
-  }
+    "auth_type": "optional",
+    "fetcher_module": "Castmill.Widgets.Integrations.Fetchers.OpenMeteo"
+  },
+  "discriminator_type": "widget_option",
+  "discriminator_key": "location,fahrenheit,display_locale"
 }
 ```
 
-**Set Organization Credentials:**
+**Set Organization Credentials** (optional for Open-Meteo; only commercial use needs a key):
 ```bash
 curl -X POST \
   https://api.castmill.com/dashboard/organizations/org-123/widget-integrations/1/credentials \
@@ -438,7 +434,7 @@ curl -X POST \
   -H "Content-Type: application/json" \
   -d '{
     "credentials": {
-      "api_key": "your-openweather-api-key"
+      "apikey": "your-open-meteo-api-key"
     }
   }'
 ```

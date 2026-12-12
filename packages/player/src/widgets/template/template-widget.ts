@@ -23,7 +23,8 @@ import { TimelineWidget } from '../timeline-widget';
 import { render } from 'solid-js/web';
 import { Template, TemplateComponent } from './template';
 import { TemplateConfig } from './binding';
-import { JsonWidget } from '../../interfaces';
+import { JsonWidget, JsonWidgetFont } from '../../interfaces';
+import { resolveServerUrl } from '../../utils';
 import { JsonWidgetConfig } from '../../interfaces/json-widget-config.interface';
 import {
   isPreviewLoadFrozen,
@@ -43,7 +44,7 @@ export interface TemplateWidgetOptionsOld {
   name: string;
   template: any; // We specify any, but it should be JsonTemplate.
   config: TemplateConfig;
-  fonts?: { url: string; name: string }[];
+  fonts?: JsonWidgetFont[];
   medias: string[];
   style: JSX.CSSProperties;
   classes?: string;
@@ -51,7 +52,7 @@ export interface TemplateWidgetOptionsOld {
 export interface TemplateWidgetOptions {
   widget: JsonWidget;
   config: JsonWidgetConfig;
-  fonts?: { url: string; name: string }[];
+  fonts?: JsonWidgetFont[];
   medias?: string[];
   style?: JSX.CSSProperties;
   classes?: string;
@@ -65,6 +66,8 @@ export class TemplateWidget extends TimelineWidget {
   private config: TemplateConfig;
   private displayDuration?: number;
   private lastRuntimeDuration?: number;
+  /** How long the playlist item shows this widget, when the item fixes it. */
+  private itemDuration?: number;
   // Emits once the rendered template is ready, e.g. its videos have loaded.
   private ready$?: ReplaySubject<void>;
   private disposeRender?: () => void;
@@ -241,23 +244,32 @@ export class TemplateWidget extends TimelineWidget {
     }
 
     const fontFaces = this.fontFaces;
+    const baseUrl = this.globals.baseUrl;
     return from(this.opts.fonts).pipe(
-      mergeMap((font) =>
-        from(this.resourceManager.getMedia(font.url)).pipe(
+      mergeMap((font) => {
+        const fontUrl = resolveServerUrl(font.url, baseUrl);
+        return from(this.resourceManager.getMedia(fontUrl)).pipe(
           mergeMap((url) => {
             if (!fontFaces[font.name]) {
               fontFaces[font.name] = this.loadFont(
                 font.name,
-                url || font.url
+                url || fontUrl
               ).catch((error) => {
                 delete fontFaces[font.name];
                 throw error;
               });
             }
             return from(fontFaces[font.name]);
+          }),
+          // An optional font must never block the widget: it renders with
+          // the fallback families of its CSS instead.
+          catchError((error) => {
+            if (!font.optional) throw error;
+            console.warn(`Optional font ${font.name} failed to load`, error);
+            return of('font:optional-failed');
           })
-        )
-      )
+        );
+      })
     );
   }
 
@@ -377,8 +389,30 @@ export class TemplateWidget extends TimelineWidget {
     return 'template/widget';
   }
 
+  /**
+   * The frame a paused preview shows for `offset`: the template's
+   * `previewTime` when parked at the start of the item, else `offset`.
+   */
+  private previewFrame(offset: number): number {
+    const show = this.opts.globals.showPreviewFrames;
+    if (offset !== 0 || !(typeof show === 'function' ? show() : show)) {
+      return offset;
+    }
+    const time = this.opts.widget.template.previewTime;
+    if (typeof time !== 'number' || !isFinite(time) || time <= 0) return offset;
+    // The item's own length, not the content's: entrances alone may end
+    // long before a fixed-length item does.
+    const duration = this.itemDuration || this.duration();
+    return duration > 0 && time >= duration ? offset : time;
+  }
+
   seek(offset: number): Observable<[number, number]> {
-    return super.seek(offset).pipe(
+    const frame = this.previewFrame(offset);
+    const seeked = super.seek(frame);
+    // Playback still starts at the requested offset (with the entrance).
+    this.offset = offset;
+    return seeked.pipe(
+      map(([, rest]): [number, number] => [offset, rest]),
       switchMap((result) =>
         this.readiness.pipe(
           // Decoder-blocked zones must reach playback so their playlists can skip.
@@ -388,6 +422,11 @@ export class TemplateWidget extends TimelineWidget {
         )
       )
     );
+  }
+
+  /** The fixed length of the playlist item that shows this widget. */
+  setItemDuration(duration: number): void {
+    this.itemDuration = duration > 0 ? duration : undefined;
   }
 
   setDurationHint(duration: number): void {

@@ -28,3 +28,21 @@ export const applyCss = (element: HTMLElement, css: JSX.CSSProperties) => {
     }
   }
 };
+
+const ORIGIN = /^[a-z][a-z\d+.-]*:\/\/[^/?#]+/i;
+
+/**
+ * Resolves a root-relative URL (e.g. the widget font
+ * `/widgets/weather/fonts/numerals.woff2` or
+ * `/widget_assets/acme/fonts/demi.woff2`) against the origin of `baseUrl`, the
+ * Castmill server, so it loads from that server instead of the page's own
+ * origin (a device's player page or the dashboard). Absolute,
+ * protocol-relative (`//`) and `data:` URLs, and a missing or invalid
+ * `baseUrl`, leave `url` as it is.
+ */
+export function resolveServerUrl(url: string, baseUrl?: string): string {
+  const origin = baseUrl ? ORIGIN.exec(baseUrl)?.[0] : undefined;
+  if (!origin || typeof url !== 'string') return url;
+  const trimmed = url.trim();
+  return /^\/(?!\/)/.test(trimmed) ? `${origin}${trimmed}` : url;
+}

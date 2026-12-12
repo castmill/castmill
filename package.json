@@ -61,6 +61,7 @@
     "build:device": "cd packages/device && yarn build",
     "build:dashboard": "cd packages/dashboard && yarn build",
     "build:widged": "cd packages/widged && yarn build",
+    "build:weather-template": "node packages/castmill/scripts/build-weather-template.cjs",
     "build:website": "yarn run build:cache && yarn run build:player && cd packages/website && yarn build",
     "dev:website": "cd packages/website && yarn start",
     "build:platforms:android": "cd packages/platforms/android-player && yarn build",

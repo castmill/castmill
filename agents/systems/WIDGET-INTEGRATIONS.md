@@ -34,7 +34,7 @@ Defines integration capabilities for a widget type.
 ```elixir
 schema "widget_integrations" do
   field :widget_id, references(:widgets)
-  field :name, :string                    # Integration name (e.g., "openweather")
+  field :name, :string                    # Integration name (e.g., "open-meteo")
   field :description, :string
   
   # Integration type: "pull", "push", or "both"
@@ -493,34 +493,34 @@ Body: <integration-specific payload>
 
 ### Weather Widget (Organization Credentials, PULL)
 
+The system weather widget uses Open-Meteo; see [WEATHER-WIDGET.md](./WEATHER-WIDGET.md) for its data contract.
+
 ```json
 {
-  "widget_id": "weather-widget",
-  "name": "openweather",
-  "description": "OpenWeather API Integration",
+  "widget_id": "<id of the weather widget>",
+  "name": "open-meteo",
+  "description": "Free weather forecasts from Open-Meteo",
   "integration_type": "pull",
   "credential_scope": "organization",
   "credential_schema": {
-    "api_key": {
-      "type": "string",
-      "required": true,
-      "label": "OpenWeather API Key",
-      "sensitive": true
+    "auth_type": "optional",
+    "fields": {
+      "apikey": {
+        "label": "Commercial API Key",
+        "type": "password",
+        "required": false,
+        "description": "Optional. Open-Meteo is free for non-commercial use. For commercial use, enter the API key from your Open-Meteo subscription."
+      }
     }
   },
-  "config_schema": {
-    "units": {
-      "type": "string",
-      "enum": ["metric", "imperial"],
-      "default": "metric"
-    }
-  },
-  "pull_endpoint": "https://api.openweathermap.org/data/2.5/weather",
-  "pull_interval_seconds": 1800,
+  "pull_endpoint": "https://api.open-meteo.com/v1/forecast",
+  "pull_interval_seconds": 900,
   "pull_config": {
-    "rate_limit": 60,
-    "timeout": 5000
-  }
+    "auth_type": "optional",
+    "fetcher_module": "Castmill.Widgets.Integrations.Fetchers.OpenMeteo"
+  },
+  "discriminator_type": "widget_option",
+  "discriminator_key": "location,fahrenheit,display_locale"
 }
 ```
 

@@ -1,0 +1,58 @@
+{
+  "art": "light",
+  "attribution": "Open-Meteo",
+  "band": "mild",
+  "condition": "",
+  "feels_like": "",
+  "forecast": [
+    {
+      "condition_key": "weather_unavailable",
+      "date": "",
+      "day": "—",
+      "icon": "",
+      "temperature": "—"
+    },
+    {
+      "condition_key": "weather_unavailable",
+      "date": "",
+      "day": "—",
+      "icon": "",
+      "temperature": "—"
+    },
+    {
+      "condition_key": "weather_unavailable",
+      "date": "",
+      "day": "—",
+      "icon": "",
+      "temperature": "—"
+    },
+    {
+      "condition_key": "weather_unavailable",
+      "date": "",
+      "day": "—",
+      "icon": "",
+      "temperature": "—"
+    },
+    {
+      "condition_key": "weather_unavailable",
+      "date": "",
+      "day": "—",
+      "icon": "",
+      "temperature": "—"
+    }
+  ],
+  "forecast_title": "",
+  "freezing": 0,
+  "hail": 0,
+  "headline": "",
+  "hilo": "",
+  "humidity": "",
+  "icon": "",
+  "intensity": 2,
+  "is_day": 1,
+  "last_updated": 0,
+  "location": "",
+  "phase": "day",
+  "temperature": "—",
+  "wind": ""
+}

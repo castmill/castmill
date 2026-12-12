@@ -447,7 +447,7 @@ export const PlaylistView: Component<{
       config.duration ?? config.display_duration ?? null;
 
     if (durationFromConfig !== null && typeof durationFromConfig === 'number') {
-      return durationFromConfig * 1000; // Convert seconds to ms
+      return Math.round(durationFromConfig * 1000); // Convert seconds to ms
     }
 
     if (widget.template.type === 'image') {
@@ -1277,6 +1277,9 @@ export const PlaylistView: Component<{
               baseUrl={props.baseUrl}
               organizationId={props.organizationId}
               playlistId={props.playlistId}
+              aspectRatio={
+                getCurrentAspectRatio().width / getCurrentAspectRatio().height
+              }
               items={items()}
               dynamicDurations={dynamicDurations()}
               onEditItem={onEditItem}
@@ -1343,6 +1346,7 @@ export const PlaylistView: Component<{
               >
                 <PlaylistPreview
                   playlist={playlist()!}
+                  baseUrl={props.baseUrl}
                   dynamicDurations={dynamicDurations()}
                   loadingLabel={t('common.loading')}
                   onReady={async (ref) => {

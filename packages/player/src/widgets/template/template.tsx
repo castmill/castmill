@@ -1,4 +1,4 @@
-import { Component, JSX, onCleanup, onMount } from 'solid-js';
+import { Component, JSX, createSignal, onCleanup, onMount } from 'solid-js';
 import { ResourceManager } from '@castmill/cache';
 
 import { Item } from './item';
@@ -16,7 +16,11 @@ import { QRCodeComponent } from './qr-code';
 import { Timeline } from './timeline';
 import { observeElementResize } from './text-autofit';
 import { ComponentAnimation } from './animation';
-import { PlayerGlobals } from '../../interfaces/player-globals.interface';
+import {
+  PlayerGlobals,
+  WidgetShape,
+  WidgetSize,
+} from '../../interfaces/player-globals.interface';
 
 export type TemplateComponentTypeUnion =
   | TextComponent
@@ -136,6 +140,57 @@ export const baseFontSize = (width: number, height: number): number | null =>
       Math.min(width / BASE_FONT.width, height / BASE_FONT.height)
     : null;
 
+/**
+ * The `@shape` global of a `fontScale` template: its width / height ratio r
+ * as portrait (r < 0.8), square (< 1.3), landscape (<= 2.4), wide (<= 4) or
+ * ultrawide. Undefined until the widget has a size.
+ */
+export const widgetShape = (
+  width: number,
+  height: number
+): WidgetShape | undefined => {
+  if (!(width > 0 && height > 0)) return undefined;
+  const ratio = width / height;
+  if (ratio < 0.8) return 'portrait';
+  if (ratio < 1.3) return 'square';
+  if (ratio <= 2.4) return 'landscape';
+  return ratio <= 4 ? 'wide' : 'ultrawide';
+};
+
+/**
+ * The `@size` global: compact when the base font is under 4px (smaller than
+ * about 768×432 at 16:9), so templates can drop detail on small zones.
+ */
+export const widgetSize = (fontSize: number | null): WidgetSize | undefined =>
+  fontSize === null ? undefined : fontSize < 4 ? 'compact' : 'regular';
+
+/** The reference screen of `previewScreenScale`: a 1080p display. */
+export const PREVIEW_SCREEN = { width: 1920, height: 1080 };
+
+/**
+ * A `PlayerGlobals.screenScale` for a preview in `element`: the preview stands
+ * for a screen whose short side is the short side of `screen` (by default
+ * 1080 px: 1920×1080 landscape, 1080×1920 portrait, 1080×1080 square,
+ * 5760×1080 for a 16:3 bar), so a small preview keeps the design that screen
+ * would show. Pass the real screen size when it is known to make it exact.
+ * Returns 1 while the element has no size.
+ */
+export const previewScreenScale =
+  (
+    element: () => HTMLElement | null | undefined,
+    screen: { width: number; height: number } = PREVIEW_SCREEN
+  ) =>
+  (): number => {
+    const el = element();
+    const short = el ? Math.min(el.clientWidth, el.clientHeight) : 0;
+    return short > 0 ? Math.min(screen.width, screen.height) / short : 1;
+  };
+
+const screenScaleOf = (globals: PlayerGlobals): number => {
+  const scale = globals.screenScale?.();
+  return typeof scale === 'number' && isFinite(scale) && scale > 0 ? scale : 1;
+};
+
 export const Template: Component<{
   name: string;
   root: TemplateComponentTypeUnion;
@@ -153,6 +208,16 @@ export const Template: Component<{
   let rootRef: HTMLDivElement | undefined;
   let stopObserving: (() => void) | undefined;
   let appliedSize: number | null = null;
+  // `@shape` and `@size`; they stay undefined without `fontScale`.
+  const [shape, setShape] = createSignal<WidgetShape | undefined>();
+  const [size, setSize] = createSignal<WidgetSize | undefined>();
+  // Accessors survive copies of the globals (e.g. per page) and stay reactive
+  // where bindings are evaluated (`$styles` memos, `when`). They also replace
+  // any accessors inherited from an enclosing template.
+  const globals: PlayerGlobals = Object.assign({}, props.globals, {
+    shapeAccessor: shape,
+    sizeAccessor: size,
+  });
 
   // Writes only on changes: the style write is itself observed without
   // ResizeObserver, so this must settle.
@@ -160,7 +225,13 @@ export const Template: Component<{
     const el = rootRef;
     if (!el) return;
     const size = baseFontSize(el.clientWidth, el.clientHeight);
-    if (size === null || size === appliedSize) return;
+    if (size === null) return;
+    // Before the early return: the shape can change at the same base font
+    // (1920×1080 -> 3840×1080).
+    setShape(widgetShape(el.clientWidth, el.clientHeight));
+    // A preview reports the size of the screen it stands for.
+    setSize(widgetSize(size * screenScaleOf(props.globals)));
+    if (size === appliedSize) return;
     appliedSize = size;
     el.style.fontSize = size + 'px';
     const resizeEvent = document.createEvent('Event');
@@ -201,7 +272,7 @@ export const Template: Component<{
         timeline={props.timeline}
         resourceManager={props.resourceManager}
         onReady={props.onReady}
-        globals={props.globals}
+        globals={globals}
       />
     </div>
   );

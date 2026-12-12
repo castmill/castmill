@@ -53,6 +53,22 @@ describe('WidgetView aspect ratio helpers', () => {
     ).toBeNull();
   });
 
+  it("uses the playlist's aspect ratio for a widget without one", () => {
+    const weather = {
+      id: 1,
+      name: 'Weather',
+      template: {} as JsonWidgetTemplate,
+    };
+    expect(getWidgetViewAspectRatio(weather, {}, 9 / 16)).toBeCloseTo(9 / 16);
+    // A widget's own fixed ratio still wins.
+    expect(
+      getWidgetViewAspectRatio({ ...weather, aspect_ratio: '1:1' }, {}, 9 / 16)
+    ).toBe(1);
+    // Invalid fallbacks are ignored.
+    expect(getWidgetViewAspectRatio(weather, {}, 0)).toBeNull();
+    expect(getWidgetViewAspectRatio(weather, {}, NaN)).toBeNull();
+  });
+
   it('fills the available container when there is no fixed aspect ratio', () => {
     expect(
       getWidgetViewContainerStyle({ width: 360, height: 640 }, null)

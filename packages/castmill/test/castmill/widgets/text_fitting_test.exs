@@ -15,7 +15,15 @@ defmodule Castmill.Widgets.TextFittingTest do
     texts =
       Widget
       |> Repo.all()
-      |> Enum.flat_map(&texts(&1.template))
+      |> Enum.flat_map(fn
+        # The redesigned weather numeral and unit have fixed sizes by design
+        # (their containers hug them, so fitting would shrink them).
+        %{slug: "weather", template: template} ->
+          template |> texts() |> Enum.reject(&(&1["name"] in ["numeral", "unit"]))
+
+        widget ->
+          texts(widget.template)
+      end)
 
     assert length(texts) > 10
     assert Enum.all?(texts, &is_map(&1["opts"]["autofit"])), "every text declares autofit"
