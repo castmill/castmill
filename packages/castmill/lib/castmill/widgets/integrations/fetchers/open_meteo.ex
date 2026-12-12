@@ -262,6 +262,8 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
       "headline_storms_from" => "Storms likely from {time}",
       "headline_rain_until" => "Rain easing by {time}",
       "headline_snow_until" => "Snow easing by {time}",
+      "headline_rain_to_snow" => "Rain turning to snow by {time}",
+      "headline_snow_to_rain" => "Snow turning to rain by {time}",
       "headline_rain_ongoing" => "Rain for the next hours",
       "headline_snow_ongoing" => "Snow for the next hours",
       "headline_rain_from" => "Rain likely from {time}",
@@ -312,6 +314,8 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
       "headline_storms_from" => "Tormentas probables desde {time}",
       "headline_rain_until" => "Lluvia hasta {time}",
       "headline_snow_until" => "Nieve hasta {time}",
+      "headline_rain_to_snow" => "Lluvia que pasa a nieve hacia las {time}",
+      "headline_snow_to_rain" => "Nieve que pasa a lluvia hacia las {time}",
       "headline_rain_ongoing" => "Lluvia en las próximas horas",
       "headline_snow_ongoing" => "Nieve en las próximas horas",
       "headline_rain_from" => "Lluvia probable desde {time}",
@@ -362,6 +366,8 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
       "headline_storms_from" => "Risk för åska från {time}",
       "headline_rain_until" => "Regnet avtar till {time}",
       "headline_snow_until" => "Snöfallet avtar till {time}",
+      "headline_rain_to_snow" => "Regnet övergår i snö till {time}",
+      "headline_snow_to_rain" => "Snön övergår i regn till {time}",
       "headline_rain_ongoing" => "Regn de närmaste timmarna",
       "headline_snow_ongoing" => "Snö de närmaste timmarna",
       "headline_rain_from" => "Regn väntas från {time}",
@@ -412,6 +418,8 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
       "headline_storms_from" => "Gewitter ab {time} wahrscheinlich",
       "headline_rain_until" => "Regen lässt bis {time} nach",
       "headline_snow_until" => "Schneefall lässt bis {time} nach",
+      "headline_rain_to_snow" => "Regen geht bis {time} in Schnee über",
+      "headline_snow_to_rain" => "Schnee geht bis {time} in Regen über",
       "headline_rain_ongoing" => "Regen in den nächsten Stunden",
       "headline_snow_ongoing" => "Schnee in den nächsten Stunden",
       "headline_rain_from" => "Regen ab {time} wahrscheinlich",
@@ -462,6 +470,8 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
       "headline_storms_from" => "Orages probables dès {time}",
       "headline_rain_until" => "Pluie jusqu’à {time}",
       "headline_snow_until" => "Neige jusqu’à {time}",
+      "headline_rain_to_snow" => "Pluie se changeant en neige vers {time}",
+      "headline_snow_to_rain" => "Neige se changeant en pluie vers {time}",
       "headline_rain_ongoing" => "Pluie dans les prochaines heures",
       "headline_snow_ongoing" => "Neige dans les prochaines heures",
       "headline_rain_from" => "Pluie probable dès {time}",
@@ -512,6 +522,8 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
       "headline_storms_from" => "{time}起可能有雷暴",
       "headline_rain_until" => "降雨将于{time}前减弱",
       "headline_snow_until" => "降雪将于{time}前减弱",
+      "headline_rain_to_snow" => "{time}前雨转雪",
+      "headline_snow_to_rain" => "{time}前雪转雨",
       "headline_rain_ongoing" => "未来数小时有雨",
       "headline_snow_ongoing" => "未来数小时有雪",
       "headline_rain_from" => "{time}起可能下雨",
@@ -562,6 +574,8 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
       "headline_storms_from" => "عواصف محتملة من {time}",
       "headline_rain_until" => "يهدأ المطر بحلول {time}",
       "headline_snow_until" => "يهدأ الثلج بحلول {time}",
+      "headline_rain_to_snow" => "يتحول المطر إلى ثلج بحلول {time}",
+      "headline_snow_to_rain" => "يتحول الثلج إلى مطر بحلول {time}",
       "headline_rain_ongoing" => "أمطار خلال الساعات القادمة",
       "headline_snow_ongoing" => "ثلوج خلال الساعات القادمة",
       "headline_rain_from" => "مطر محتمل من {time}",
@@ -612,6 +626,8 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
       "headline_storms_from" => "{time}부터 뇌우 가능성",
       "headline_rain_until" => "{time}쯤 비 그침",
       "headline_snow_until" => "{time}쯤 눈 그침",
+      "headline_rain_to_snow" => "{time}쯤 비가 눈으로 바뀜",
+      "headline_snow_to_rain" => "{time}쯤 눈이 비로 바뀜",
       "headline_rain_ongoing" => "앞으로 몇 시간 동안 비",
       "headline_snow_ongoing" => "앞으로 몇 시간 동안 눈",
       "headline_rain_from" => "{time}부터 비 가능성",
@@ -662,6 +678,8 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
       "headline_storms_from" => "{time}頃から雷雨の可能性",
       "headline_rain_until" => "{time}頃に雨がやむ見込み",
       "headline_snow_until" => "{time}頃に雪がやむ見込み",
+      "headline_rain_to_snow" => "{time}頃に雨が雪に変わる見込み",
+      "headline_snow_to_rain" => "{time}頃に雪が雨に変わる見込み",
       "headline_rain_ongoing" => "この先数時間は雨",
       "headline_snow_ongoing" => "この先数時間は雪",
       "headline_rain_from" => "{time}頃から雨の可能性",
@@ -1385,14 +1403,19 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
     end
   end
 
+  # Ends at the first hour whose kind differs: rain turning into snow is not
+  # "rain for the next hours", and "rain easing" must not wait for the snow.
   defp precipitation_now_rule(%{code: code} = ctx, [_now | later]) do
     if kind = precipitation_kind(code) do
-      case Enum.find(later, &is_nil(precipitation_kind(&1.code))) do
+      case Enum.find(later, &(precipitation_kind(&1.code) != kind)) do
         nil -> {kind <> "_ongoing", %{}}
-        slot -> {kind <> "_until", time_param(slot, ctx)}
+        slot -> {kind <> transition(precipitation_kind(slot.code)), time_param(slot, ctx)}
       end
     end
   end
+
+  defp transition(nil), do: "_until"
+  defp transition(next_kind), do: "_to_" <> next_kind
 
   defp precipitation_later_rule(%{code: code} = ctx, [_now | later]) do
     if is_nil(precipitation_kind(code)) do
