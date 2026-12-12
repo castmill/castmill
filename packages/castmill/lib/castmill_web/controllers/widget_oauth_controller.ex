@@ -28,7 +28,8 @@ defmodule CastmillWeb.WidgetOAuthController do
 
   - `integration_id`: The widget integration ID (in path)
   - `organization_id`: The organization ID (user must belong to this org)
-  - `widget_config_id`: (optional) For widget-scoped credentials
+  - `widget_config_id`: (optional) For widget-scoped credentials; must be a config
+    of the integration's widget in the organization (404 otherwise)
   - `redirect_url`: (optional) URL to redirect after OAuth completes
 
   ### Callback Endpoint (unified)
@@ -75,6 +76,8 @@ defmodule CastmillWeb.WidgetOAuthController do
          :ok <- authorize_user_for_organization(conn, organization_id),
          {:ok, integration} <- get_integration(integration_id),
          :ok <- ensure_widget_available(organization_id, integration),
+         :ok <-
+           ensure_widget_config_in_organization(organization_id, integration, widget_config_id),
          {:ok, oauth_config} <- get_oauth_config(integration),
          {:ok, client_credentials} <- get_client_credentials(integration, organization_id) do
       {client_id, _client_secret} = client_credentials
@@ -122,6 +125,11 @@ defmodule CastmillWeb.WidgetOAuthController do
         |> put_status(:not_found)
         |> json(%{error: "Integration not found"})
 
+      {:error, :widget_config_not_found} ->
+        conn
+        |> put_status(:not_found)
+        |> json(%{error: "Widget config not found"})
+
       {:error, :missing_oauth_config} ->
         conn
         |> put_status(:bad_request)
@@ -150,6 +158,20 @@ defmodule CastmillWeb.WidgetOAuthController do
     if Castmill.Widgets.available?(organization_id, integration.widget_id),
       do: :ok,
       else: {:error, :integration_not_found}
+  end
+
+  # Credentials may only be stored for a config of the integration's widget that
+  # belongs to the organization; any other config is reported as not found.
+  defp ensure_widget_config_in_organization(_organization_id, _integration, nil), do: :ok
+
+  defp ensure_widget_config_in_organization(organization_id, integration, widget_config_id) do
+    if Castmill.Widgets.get_organization_widget_config(
+         organization_id,
+         integration.widget_id,
+         widget_config_id
+       ),
+       do: :ok,
+       else: {:error, :widget_config_not_found}
   end
 
   @doc """

@@ -148,6 +148,10 @@ defmodule CastmillWeb.WidgetOAuthController do
     
     # Fetch integration and its credential_schema
     integration = Integrations.get_integration!(integration_id)
+
+    # The user must belong to organization_id, the widget must be available to it,
+    # and a widget_config_id (if given) must be a config of the integration's widget
+    # in that organization (Widgets.get_organization_widget_config/3), else 404.
     oauth_config = integration.credential_schema["oauth2"]
     
     # Generate authorization URL from schema
@@ -254,12 +258,13 @@ const OAuth2Config: Component<{...}> = (props) => {
     const redirectUrl = window.location.href;
     
     // Use generic OAuth route with integration ID
-    const authUrl = `/auth/widget-integrations/${integration.id}/authorize?` + 
-      new URLSearchParams({
-        widget_config_id: props.widgetConfigId || '',
-        organization_id: props.store.organizations.selectedId,
-        redirect_url: redirectUrl,
-      }).toString();
+    const params = new URLSearchParams({
+      organization_id: props.store.organizations.selectedId,
+      redirect_url: redirectUrl,
+    });
+    // Only send widget_config_id when there is one: an empty value is rejected.
+    if (props.widgetConfigId) params.set('widget_config_id', props.widgetConfigId);
+    const authUrl = `/auth/widget-integrations/${integration.id}/authorize?${params}`;
     
     window.location.href = authUrl;
   };
