@@ -96,6 +96,11 @@ defmodule CastmillWeb.OrganizationController do
     {:ok, Organizations.has_access(organization_id, actor_id, "widgets", :show)}
   end
 
+  # A dry run that saves nothing, so whoever can see widgets may validate them.
+  def check_access(actor_id, :validate_widget, %{"organization_id" => organization_id}) do
+    {:ok, Organizations.has_access(organization_id, actor_id, "widgets", :show)}
+  end
+
   def check_access(actor_id, :create_widget, %{"organization_id" => organization_id}) do
     if Organizations.has_access(organization_id, actor_id, "widgets", :create) do
       {:ok, true}
@@ -423,6 +428,31 @@ defmodule CastmillWeb.OrganizationController do
     end
   end
 
+  # Validates a widget definition without saving it (see Castmill.Widgets.Validation):
+  # an available widget by `widget_id`, or an inline `widget` (template, options_schema,
+  # data_schema, fonts). Optional `data` is sample data for the data schema.
+  def validate_widget(conn, %{"organization_id" => organization_id} = params) do
+    widget =
+      case params do
+        %{"widget_id" => id} -> Castmill.Widgets.get_available_widget(organization_id, id)
+        %{"widget" => widget} when is_map(widget) -> widget
+        _ -> :invalid
+      end
+
+    case widget do
+      nil ->
+        conn |> put_status(:not_found) |> json(%{errors: %{detail: "Widget not found"}})
+
+      :invalid ->
+        conn
+        |> put_status(:bad_request)
+        |> json(%{errors: %{detail: "Pass a widget_id or a widget object"}})
+
+      widget ->
+        json(conn, Castmill.Widgets.Validation.report(widget, data: params["data"]))
+    end
+  end
+
   def create_widget(conn, %{"organization_id" => organization_id, "widget" => widget_file}) do
     alias Castmill.Widgets.PackageProcessor
 
@@ -560,18 +590,15 @@ defmodule CastmillWeb.OrganizationController do
   # Likely template mistakes that are not errors, e.g. a format text missing its
   # {"fmt": …} wrapper, are returned to the uploader as "template_warnings".
   defp with_template_warnings(widget) do
-    case Castmill.Widgets.TemplateBindings.check(widget.template) do
-      {_errors, []} ->
+    case Castmill.Widgets.Validation.template_warnings(widget) do
+      [] ->
         widget
 
-      {_errors, warnings} ->
+      warnings ->
         widget
         |> Jason.encode!()
         |> Jason.decode!()
-        |> Map.put(
-          "template_warnings",
-          Enum.map(warnings, &Castmill.Widgets.TemplateBindings.describe/1)
-        )
+        |> Map.put("template_warnings", warnings)
     end
   end
 

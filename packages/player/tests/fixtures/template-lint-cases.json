@@ -1,0 +1,1263 @@
+{
+  "$comment": "Shared TemplateLint cases: run by packages/castmill/test/castmill/widgets/template_lint_test.exs and packages/player/tests/template-lint.spec.ts. Both implementations must return exactly `expected` (message_key is always templateLint.<rule>).",
+  "cases": [
+    {
+      "name": "a clean fontScale template has no findings",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "fontScale": true,
+          "previewTime": 2500,
+          "style": {
+            "width": "100%",
+            "height": "100%",
+            "font-size": "1em",
+            "font-family": "'Brand', sans-serif"
+          },
+          "components": [
+            {
+              "type": "text",
+              "name": "title",
+              "opts": {
+                "text": {
+                  "key": "options.title",
+                  "default": ""
+                },
+                "autofit": {
+                  "baseSize": 4,
+                  "maxSize": 4
+                }
+              },
+              "style": {
+                "position": "absolute",
+                "left": "5%",
+                "top": "5%",
+                "width": "90%",
+                "height": "10em",
+                "white-space": "nowrap"
+              },
+              "$styles": [
+                {
+                  "filter": {
+                    "@shape": "portrait"
+                  },
+                  "style": {
+                    "top": "20%"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "group",
+              "name": "badge",
+              "animations": [
+                {
+                  "init": {
+                    "repeat": -1,
+                    "yoyo": true
+                  },
+                  "coast": true,
+                  "decorative": true,
+                  "keyframes": [
+                    {
+                      "to": {
+                        "y": "-0.5em",
+                        "duration": 2,
+                        "ease": "sine.inOut"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "components": [
+                {
+                  "type": "image",
+                  "name": "logo",
+                  "opts": {
+                    "url": "https://example.com/logo.png",
+                    "size": "contain"
+                  },
+                  "style": {
+                    "width": "8em",
+                    "height": "8em"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "paginated-list",
+              "name": "clips",
+              "opts": {
+                "items": {
+                  "key": "data.clips"
+                },
+                "activeOnly": true,
+                "pageSize": 1
+              },
+              "component": {
+                "type": "video",
+                "name": "clip",
+                "opts": {
+                  "url": {
+                    "key": "$.url"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "data_schema": {
+          "clips": {
+            "type": "list",
+            "items": {
+              "type": "map",
+              "schema": {
+                "url": "url"
+              }
+            }
+          }
+        },
+        "fonts": [
+          {
+            "name": "Brand",
+            "url": "/fonts/brand.woff2",
+            "optional": true
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "name": "unknown types stop the walk; deprecated list still lints its child",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "marquee",
+              "name": "m",
+              "opts": {}
+            },
+            {
+              "name": "untyped"
+            },
+            {
+              "type": "list",
+              "name": "legacy",
+              "opts": {
+                "items": []
+              },
+              "component": {
+                "type": "text",
+                "name": "row",
+                "opts": {
+                  "text": "x"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "unknown-type",
+          "path": "/template/components/0",
+          "node_name": "m",
+          "params": {
+            "type": "marquee"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "unknown-type",
+          "path": "/template/components/1",
+          "node_name": "untyped",
+          "params": {
+            "type": null
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "deprecated-type",
+          "path": "/template/components/2",
+          "node_name": "legacy",
+          "params": {
+            "replacement": "paginated-list",
+            "type": "list"
+          }
+        }
+      ]
+    },
+    {
+      "name": "children, opts and keys",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "context": {
+            "key": "data.item"
+          },
+          "fontScale": "yes",
+          "components": [
+            {
+              "type": "scroller",
+              "name": "ticker",
+              "opts": {
+                "items": [],
+                "direction": "left",
+                "bounce": true
+              }
+            },
+            {
+              "type": "image",
+              "name": "pic",
+              "components": [],
+              "editable": {
+                "key": "x",
+                "label": "X"
+              }
+            },
+            {
+              "type": "group",
+              "name": "inner",
+              "fontScale": true,
+              "components": {
+                "0": {
+                  "type": "text"
+                }
+              }
+            },
+            {
+              "type": "text",
+              "name": "t",
+              "opts": {
+                "text": "hi",
+                "chars": true,
+                "autofit": {
+                  "minSize": 1
+                }
+              }
+            },
+            "not a node"
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "warning",
+          "rule": "unknown-opt",
+          "path": "/template/components/0/opts/bounce",
+          "node_name": "ticker",
+          "params": {
+            "opt": "bounce",
+            "type": "scroller"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "children",
+          "path": "/template/components/0/component",
+          "node_name": "ticker",
+          "params": {
+            "expected": "one component object",
+            "type": "scroller"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "unknown-key",
+          "path": "/template/components/1/components",
+          "node_name": "pic",
+          "params": {
+            "key": "components",
+            "type": "image"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "unknown-key",
+          "path": "/template/components/1/editable",
+          "node_name": "pic",
+          "params": {
+            "key": "editable",
+            "type": "image"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "missing-opts",
+          "path": "/template/components/1/opts",
+          "node_name": "pic",
+          "params": {
+            "type": "image"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "unknown-key",
+          "path": "/template/components/2/fontScale",
+          "node_name": "inner",
+          "params": {
+            "key": "fontScale",
+            "type": "group"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "children",
+          "path": "/template/components/2/components",
+          "node_name": "inner",
+          "params": {
+            "expected": "a components array",
+            "type": "group"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "unknown-opt",
+          "path": "/template/components/3/opts/chars",
+          "node_name": "t",
+          "params": {
+            "opt": "chars",
+            "type": "text"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "autofit-min-size",
+          "path": "/template/components/3/opts/autofit/minSize",
+          "node_name": "t",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "children",
+          "path": "/template/components/4",
+          "node_name": "root",
+          "params": {
+            "expected": "a components array",
+            "type": "group"
+          }
+        }
+      ]
+    },
+    {
+      "name": "engine honesty: $styles and animations where the engine drops them",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "$styles": {
+            "filter": {}
+          },
+          "components": [
+            {
+              "type": "image",
+              "name": "pic",
+              "opts": {
+                "url": "a.png"
+              },
+              "$styles": [
+                {
+                  "filter": {
+                    "@shape": "portrait"
+                  },
+                  "style": {
+                    "top": "0"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "video",
+              "name": "vid",
+              "opts": {
+                "url": "a.mp4"
+              },
+              "animations": [
+                {
+                  "keyframes": [
+                    {
+                      "to": {
+                        "x": 10,
+                        "duration": 1
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "name": "t",
+              "opts": {
+                "text": "x"
+              },
+              "$styles": [
+                {
+                  "filter": "portrait",
+                  "style": {}
+                },
+                {
+                  "filter": {
+                    "@shape": "wide"
+                  }
+                },
+                "x"
+              ]
+            },
+            {
+              "type": "group",
+              "name": "g",
+              "animations": {
+                "keyframes": []
+              }
+            },
+            {
+              "type": "group",
+              "name": "g2",
+              "animations": [
+                {
+                  "keyframes": []
+                },
+                {
+                  "keyframes": [
+                    {
+                      "delay": 1
+                    }
+                  ]
+                },
+                "x"
+              ]
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "styles-shape",
+          "path": "/template/$styles",
+          "node_name": "root",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "styles-ignored",
+          "path": "/template/components/0/$styles",
+          "node_name": "pic",
+          "params": {
+            "type": "image"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "animations-ignored",
+          "path": "/template/components/1/animations",
+          "node_name": "vid",
+          "params": {
+            "type": "video"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "styles-shape",
+          "path": "/template/components/2/$styles/0",
+          "node_name": "t",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "styles-shape",
+          "path": "/template/components/2/$styles/1",
+          "node_name": "t",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "styles-shape",
+          "path": "/template/components/2/$styles/2",
+          "node_name": "t",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "animation-shape",
+          "path": "/template/components/3/animations",
+          "node_name": "g",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "animation-shape",
+          "path": "/template/components/4/animations/0",
+          "node_name": "g2",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "animation-shape",
+          "path": "/template/components/4/animations/1",
+          "node_name": "g2",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "animation-shape",
+          "path": "/template/components/4/animations/2",
+          "node_name": "g2",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "name": "Chrome 38 CSS, gap and fontScale units",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "fontScale": true,
+          "style": {
+            "display": "grid",
+            "gap": "1em",
+            "aspect-ratio": "16 / 9",
+            "color": "#ff000080",
+            "width": {
+              "concat": [
+                {
+                  "key": "options.grid_width",
+                  "default": 10
+                },
+                "px"
+              ]
+            },
+            "background": "url(data:image/png;base64,AAAA16px) no-repeat, linear-gradient(red, var(--x))",
+            "height": "calc(100% - 2rem)",
+            "position": "sticky",
+            "top": "max(1em, 2%)"
+          },
+          "components": [
+            {
+              "type": "text",
+              "name": "t",
+              "opts": {
+                "text": "x"
+              },
+              "$styles": [
+                {
+                  "filter": {
+                    "@size": "compact"
+                  },
+                  "style": {
+                    "filter": "blur(2px)",
+                    "font-size": "12px"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/aspect-ratio",
+          "node_name": "root",
+          "params": {
+            "feature": "aspect-ratio",
+            "property": "aspect-ratio"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/background",
+          "node_name": "root",
+          "params": {
+            "feature": "var()",
+            "property": "background"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/color",
+          "node_name": "root",
+          "params": {
+            "feature": "#rrggbbaa",
+            "property": "color"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/display",
+          "node_name": "root",
+          "params": {
+            "feature": "grid",
+            "property": "display"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "css-degraded",
+          "path": "/template/style/gap",
+          "node_name": "root",
+          "params": {
+            "feature": "gap",
+            "property": "gap"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "font-scale-unit",
+          "path": "/template/style/height",
+          "node_name": "root",
+          "params": {
+            "feature": "px/rem/viewport unit",
+            "property": "height"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "css-degraded",
+          "path": "/template/style/position",
+          "node_name": "root",
+          "params": {
+            "feature": "sticky",
+            "property": "position"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/top",
+          "node_name": "root",
+          "params": {
+            "feature": "clamp()/min()/max()",
+            "property": "top"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "font-scale-unit",
+          "path": "/template/style/width",
+          "node_name": "root",
+          "params": {
+            "feature": "px/rem/viewport unit",
+            "property": "width"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/0/$styles/0/style/filter",
+          "node_name": "t",
+          "params": {
+            "feature": "filter",
+            "property": "filter"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "font-scale-unit",
+          "path": "/template/components/0/$styles/0/style/filter",
+          "node_name": "t",
+          "params": {
+            "feature": "px/rem/viewport unit",
+            "property": "filter"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "font-scale-unit",
+          "path": "/template/components/0/$styles/0/style/font-size",
+          "node_name": "t",
+          "params": {
+            "feature": "px/rem/viewport unit",
+            "property": "font-size"
+          }
+        }
+      ]
+    },
+    {
+      "name": "px is fine without fontScale; font stacks need a generic fallback",
+      "widget": {
+        "template": {
+          "type": "text",
+          "name": "t",
+          "opts": {
+            "text": "x"
+          },
+          "style": {
+            "font-size": "24px",
+            "font-family": "\"Brand Sans\""
+          },
+          "$styles": [
+            {
+              "filter": {
+                "@shape": "portrait"
+              },
+              "style": {
+                "font-family": "Brand, 'Serif'"
+              }
+            }
+          ]
+        },
+        "fonts": [
+          {
+            "name": "Brand Sans",
+            "url": "/fonts/b.woff2"
+          },
+          {
+            "name": "Other",
+            "url": "/fonts/o.woff2",
+            "optional": false
+          },
+          {
+            "name": "Ok",
+            "url": "/o.woff2",
+            "optional": true
+          }
+        ]
+      },
+      "expected": [
+        {
+          "severity": "warning",
+          "rule": "font-stack",
+          "path": "/template/style/font-family",
+          "node_name": "t",
+          "params": {
+            "value": "\"Brand Sans\""
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "font-required",
+          "path": "/fonts/0",
+          "node_name": null,
+          "params": {
+            "name": "Brand Sans"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "font-required",
+          "path": "/fonts/1",
+          "node_name": null,
+          "params": {
+            "name": "Other"
+          }
+        }
+      ]
+    },
+    {
+      "name": "switch defaults, filter values and data keys",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "filter": {
+            "data.mode": "live",
+            "options.size": {
+              "gte": 3
+            }
+          },
+          "when": {
+            "switch": {
+              "key": "data.state",
+              "cases": {
+                "on": true
+              }
+            }
+          },
+          "style": {
+            "color": {
+              "switch": {
+                "key": "options.theme",
+                "cases": {
+                  "dark": "#fff",
+                  "default": {
+                    "switch": {
+                      "key": "@shape",
+                      "cases": {
+                        "portrait": "#000"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "background": {
+              "switch": "data.bg"
+            }
+          },
+          "components": [
+            {
+              "type": "text",
+              "name": "t",
+              "opts": {
+                "text": {
+                  "fmt": "{data.price | number:2} {data.currency} {options.unit} {{data.literal}}"
+                }
+              },
+              "$styles": [
+                {
+                  "filter": {
+                    "data.flags": [1, 2]
+                  },
+                  "style": {
+                    "color": "red"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "data_schema": {
+          "mode": "string",
+          "price": "number"
+        }
+      },
+      "data": {
+        "currency": "SEK"
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "filter-value",
+          "path": "/template/filter/options.size",
+          "node_name": "root",
+          "params": {
+            "key": "options.size"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "switch-default",
+          "path": "/template/style/background/switch",
+          "node_name": "root",
+          "params": {
+            "key": null
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "switch-default",
+          "path": "/template/style/color/switch/cases/default/switch",
+          "node_name": "root",
+          "params": {
+            "key": "@shape"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "switch-default",
+          "path": "/template/when/switch",
+          "node_name": "root",
+          "params": {
+            "key": "data.state"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "filter-value",
+          "path": "/template/components/0/$styles/0/filter/data.flags",
+          "node_name": "t",
+          "params": {
+            "key": "data.flags"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "unbound-data-key",
+          "path": "/template/when/switch/key",
+          "node_name": null,
+          "params": {
+            "key": "state"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "unbound-data-key",
+          "path": "/template/components/0/$styles/0/filter/data.flags",
+          "node_name": null,
+          "params": {
+            "key": "flags"
+          }
+        }
+      ]
+    },
+    {
+      "name": "data keys are not checked without a data schema or sample data",
+      "widget": {
+        "template": {
+          "type": "text",
+          "name": "t",
+          "opts": {
+            "text": {
+              "key": "data.anything"
+            }
+          }
+        },
+        "data_schema": {}
+      },
+      "expected": []
+    },
+    {
+      "name": "animation rules",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "text",
+              "name": "title",
+              "opts": {
+                "text": "x"
+              },
+              "animations": [
+                {
+                  "keyframes": [
+                    {
+                      "from": {
+                        "autoAlpha": 0,
+                        "duration": 1
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "group",
+              "name": "spin",
+              "style": {
+                "transform": {
+                  "concat": [
+                    "rotate(",
+                    {
+                      "key": "data.deg",
+                      "default": 0
+                    },
+                    "deg)"
+                  ]
+                },
+                "background-image": "url(data:image/svg+xml;base64,AAAA)"
+              },
+              "animations": [
+                {
+                  "init": {
+                    "repeat": -1,
+                    "repeatDelay": 1
+                  },
+                  "start": 500,
+                  "keyframes": [
+                    {
+                      "to": {
+                        "rotation": 360,
+                        "width": "10em",
+                        "duration": 10
+                      }
+                    },
+                    {
+                      "set": {
+                        "boxShadow": "none",
+                        "width": "5em"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "group",
+              "name": "maybe",
+              "when": {
+                "key": "options.show"
+              },
+              "components": [
+                {
+                  "type": "group",
+                  "name": "pop",
+                  "animations": [
+                    {
+                      "init": {
+                        "repeat": 0
+                      },
+                      "keyframes": [
+                        {
+                          "from": {
+                            "scale": 0,
+                            "duration": 0.5
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "init": {
+                        "repeat": 2
+                      },
+                      "keyframes": [
+                        {
+                          "to": {
+                            "y": 5,
+                            "duration": 1
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "image",
+              "name": "logo",
+              "opts": {
+                "url": "a.png"
+              },
+              "animations": []
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "warning",
+          "rule": "animated-text",
+          "path": "/template/components/0/animations",
+          "node_name": "title",
+          "params": {}
+        },
+        {
+          "severity": "warning",
+          "rule": "animation-transform-style",
+          "path": "/template/components/1/animations",
+          "node_name": "spin",
+          "params": {}
+        },
+        {
+          "severity": "warning",
+          "rule": "animated-data-uri",
+          "path": "/template/components/1/animations",
+          "node_name": "spin",
+          "params": {}
+        },
+        {
+          "severity": "warning",
+          "rule": "perpetual-loop",
+          "path": "/template/components/1/animations/0",
+          "node_name": "spin",
+          "params": {
+            "problem": "coast"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "perpetual-loop",
+          "path": "/template/components/1/animations/0",
+          "node_name": "spin",
+          "params": {
+            "problem": "start"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "perpetual-loop",
+          "path": "/template/components/1/animations/0",
+          "node_name": "spin",
+          "params": {
+            "problem": "repeatDelay"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "animation-property",
+          "path": "/template/components/1/animations/0",
+          "node_name": "spin",
+          "params": {
+            "property": "width"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "animation-property",
+          "path": "/template/components/1/animations/0",
+          "node_name": "spin",
+          "params": {
+            "property": "boxShadow"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "one-shot-conditioned",
+          "path": "/template/components/2/components/0/animations/0",
+          "node_name": "pop",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "name": "videos in lists need one active page",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "scroller",
+              "name": "s",
+              "opts": {
+                "items": []
+              },
+              "component": {
+                "type": "video",
+                "name": "v1",
+                "opts": {
+                  "url": "a.mp4"
+                }
+              }
+            },
+            {
+              "type": "paginated-list",
+              "name": "all",
+              "opts": {
+                "items": [],
+                "pageSize": 1
+              },
+              "component": {
+                "type": "group",
+                "name": "card",
+                "components": [
+                  {
+                    "type": "video",
+                    "name": "v2",
+                    "opts": {
+                      "url": "a.mp4"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paginated-list",
+              "name": "bound",
+              "opts": {
+                "items": [],
+                "activeOnly": {
+                  "key": "options.a"
+                },
+                "pageSize": 1
+              },
+              "component": {
+                "type": "video",
+                "name": "v3",
+                "opts": {
+                  "url": "a.mp4"
+                }
+              }
+            },
+            {
+              "type": "paginated-list",
+              "name": "ok",
+              "opts": {
+                "items": [],
+                "activeOnly": true,
+                "pageSize": 1
+              },
+              "component": {
+                "type": "scroller",
+                "name": "inner",
+                "opts": {
+                  "items": []
+                },
+                "component": {
+                  "type": "video",
+                  "name": "v4",
+                  "opts": {
+                    "url": "a.mp4"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "video-in-list",
+          "path": "/template/components/0/component",
+          "node_name": "v1",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "video-in-list",
+          "path": "/template/components/1/component/components/0",
+          "node_name": "v2",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "video-in-list",
+          "path": "/template/components/2/component",
+          "node_name": "v3",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "video-in-list",
+          "path": "/template/components/3/component/component",
+          "node_name": "v4",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "name": "a template that is not an object",
+      "widget": {
+        "template": "group"
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "unknown-type",
+          "path": "/template",
+          "node_name": null,
+          "params": {
+            "type": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "JSON pointer escaping",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "a/b~c": 1
+        }
+      },
+      "expected": [
+        {
+          "severity": "warning",
+          "rule": "unknown-key",
+          "path": "/template/a~1b~0c",
+          "node_name": "root",
+          "params": {
+            "key": "a/b~c",
+            "type": "group"
+          }
+        }
+      ]
+    }
+  ]
+}

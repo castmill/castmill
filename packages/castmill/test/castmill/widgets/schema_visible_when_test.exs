@@ -148,7 +148,10 @@ defmodule Castmill.Widgets.SchemaVisibleWhenTest do
     defp changeset(attrs) do
       Widget.changeset(
         %Widget{},
-        Map.merge(%{name: "Visible when #{System.unique_integer()}", template: %{}}, attrs)
+        Map.merge(
+          %{name: "Visible when #{System.unique_integer()}", template: %{"type" => "group"}},
+          attrs
+        )
       )
     end
 

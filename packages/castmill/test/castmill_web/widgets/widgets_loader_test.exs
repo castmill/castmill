@@ -63,7 +63,7 @@ defmodule CastmillWeb.Widgets.WidgetsLoaderTest do
       Jason.encode!(%{
         name: ctx.name,
         description: "Refreshed definition",
-        template: %{"components" => []},
+        template: %{"type" => "group", "components" => []},
         restricted: true
       })
     )

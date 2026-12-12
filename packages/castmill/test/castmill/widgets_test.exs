@@ -783,7 +783,7 @@ defmodule Castmill.WidgetsTest do
           name: "Text Widget",
           slug: "text-widget",
           description: "A simple text widget",
-          template: %{},
+          template: %{"type" => "group"},
           options_schema: %{},
           data_schema: %{}
         })
@@ -793,7 +793,7 @@ defmodule Castmill.WidgetsTest do
           name: "Image Widget",
           slug: "image-widget",
           description: "An image display widget",
-          template: %{},
+          template: %{"type" => "group"},
           options_schema: %{},
           data_schema: %{}
         })
@@ -803,7 +803,7 @@ defmodule Castmill.WidgetsTest do
           name: "Video Widget",
           slug: "video-widget",
           description: "A video player widget",
-          template: %{},
+          template: %{"type" => "group"},
           options_schema: %{},
           data_schema: %{}
         })
@@ -905,7 +905,7 @@ defmodule Castmill.WidgetsTest do
         Widgets.create_widget(%{
           name: "Counter Widget 1",
           slug: "counter-widget-1",
-          template: %{},
+          template: %{"type" => "group"},
           options_schema: %{},
           data_schema: %{}
         })
@@ -914,7 +914,7 @@ defmodule Castmill.WidgetsTest do
         Widgets.create_widget(%{
           name: "Counter Widget 2",
           slug: "counter-widget-2",
-          template: %{},
+          template: %{"type" => "group"},
           options_schema: %{},
           data_schema: %{}
         })
@@ -952,7 +952,7 @@ defmodule Castmill.WidgetsTest do
         Widgets.create_organization_widget(organization.id, %{
           name: "Usage Test Widget",
           slug: "usage-test-widget",
-          template: %{},
+          template: %{"type" => "group"},
           options_schema: %{},
           data_schema: %{}
         })
@@ -1003,7 +1003,7 @@ defmodule Castmill.WidgetsTest do
         Widgets.create_organization_widget(organization.id, %{
           name: "Delete Test Widget",
           slug: "delete-test-widget",
-          template: %{},
+          template: %{"type" => "group"},
           options_schema: %{},
           data_schema: %{}
         })

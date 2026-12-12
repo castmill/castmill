@@ -103,6 +103,7 @@ defmodule Castmill.Widgets.Widget do
     |> unique_constraint(:name)
     |> unique_constraint(:slug)
     |> validate_template_bindings()
+    |> validate_template_lint()
     |> validate_schema(:options_schema, choices: true, visible_when: true)
     |> validate_schema(:data_schema)
     |> validate_choices_provider()
@@ -138,6 +139,16 @@ defmodule Castmill.Widgets.Widget do
         :ok -> []
         {:error, messages} -> Enum.map(messages, &{:template, &1})
       end
+    end)
+  end
+
+  # Rejects templates players cannot render as written (the error tier of
+  # Castmill.Widgets.TemplateLint; warnings are reported on upload instead).
+  defp validate_template_lint(changeset) do
+    validate_change(changeset, :template, fn :template, template ->
+      %{template: template}
+      |> Castmill.Widgets.TemplateLint.errors()
+      |> Enum.map(&{:template, Castmill.Widgets.TemplateLint.describe(&1)})
     end)
   end
 

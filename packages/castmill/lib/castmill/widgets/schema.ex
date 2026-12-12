@@ -420,6 +420,9 @@ defmodule Castmill.Widgets.Schema do
     end
   end
 
+  defp validate_field(_map, field),
+    do: {:halt, {:error, "Field #{inspect(field)} has no type"}}
+
   defp validate_complex_field(map, field, validator, expected_type, required_keys \\ []) do
     optional_keys = [
       "type",

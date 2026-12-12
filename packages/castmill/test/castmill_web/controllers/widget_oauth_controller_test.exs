@@ -46,7 +46,7 @@ defmodule CastmillWeb.WidgetOAuthControllerTest do
       widget_fixture(%{
         name: "OAuth Test Widget #{System.unique_integer([:positive])}",
         slug: "oauth-test-widget-#{System.unique_integer([:positive])}",
-        template: %{"type" => "text", "text" => "{{data.value}}"},
+        template: %{"type" => "text", "opts" => %{"text" => "{{data.value}}"}},
         options_schema: %{},
         data_schema: %{},
         small_icon: nil,
