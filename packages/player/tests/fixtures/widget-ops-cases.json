@@ -1,0 +1,414 @@
+{
+  "$comment": "Widget draft op cases, shared by Castmill.Widgets.Authoring.Ops (packages/castmill/test/castmill/widgets/authoring/ops_test.exs) and the designer's TypeScript applyOps. Each case applies `ops` to `document`: either it fails at op index `error`, or the JSON pointers in `values` hold those values, those in `absent` do not exist, and the write touched (wrote) exactly the keys `touched` and read the other keys `reads`, in order (keys are JSON pointers anchored to the deepest node: `#<$id>/...`). Docs: agents/systems/WIDGET-AUTHORING.md.",
+  "document": {
+    "template": {
+      "$id": "root",
+      "type": "group",
+      "name": "root",
+      "fontScale": true,
+      "components": [
+        {
+          "$id": "a",
+          "type": "text",
+          "name": "title",
+          "opts": {
+            "text": "A"
+          },
+          "style": {
+            "color": "red"
+          }
+        },
+        {
+          "$id": "b",
+          "type": "group",
+          "name": "box",
+          "components": [
+            {
+              "$id": "c",
+              "type": "text",
+              "name": "body",
+              "opts": {
+                "text": "C"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "options_schema": {},
+    "data_schema": {},
+    "translations": {},
+    "fonts": [],
+    "assets": {},
+    "fixtures": [
+      {
+        "name": "Default",
+        "options": {},
+        "data": {}
+      }
+    ],
+    "active_fixture": "Default",
+    "settings": {}
+  },
+  "cases": [
+    {
+      "name": "replace by JSON pointer",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/template/components/0/style/color",
+          "value": "blue"
+        }
+      ],
+      "values": {
+        "/template/components/0/style/color": "blue"
+      },
+      "touched": ["#a/style/color"],
+      "reads": ["#root/components"]
+    },
+    {
+      "name": "replace by node address",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "node:a/style/color",
+          "value": "blue"
+        }
+      ],
+      "values": {
+        "/template/components/0/style/color": "blue"
+      },
+      "touched": ["#a/style/color"],
+      "reads": []
+    },
+    {
+      "name": "add a key to a node",
+      "ops": [
+        {
+          "op": "add",
+          "path": "node:c/style",
+          "value": {
+            "color": "red"
+          }
+        }
+      ],
+      "values": {
+        "/template/components/1/components/0/style": {
+          "color": "red"
+        }
+      },
+      "touched": ["#c/style"],
+      "reads": []
+    },
+    {
+      "name": "append a node touches the array",
+      "ops": [
+        {
+          "op": "add",
+          "path": "/template/components/-",
+          "value": {
+            "$id": "d",
+            "type": "text",
+            "opts": {
+              "text": "D"
+            }
+          }
+        }
+      ],
+      "values": {
+        "/template/components/2/$id": "d"
+      },
+      "touched": ["#root/components"],
+      "reads": []
+    },
+    {
+      "name": "a stale-able index path reads the arrays it goes through",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/template/components/1/components/0/opts/text",
+          "value": "X"
+        }
+      ],
+      "values": {
+        "/template/components/1/components/0/opts/text": "X"
+      },
+      "touched": ["#c/opts/text"],
+      "reads": ["#root/components", "#b/components"]
+    },
+    {
+      "name": "insert a node before others",
+      "ops": [
+        {
+          "op": "add",
+          "path": "node:root/components/0",
+          "value": {
+            "$id": "d",
+            "type": "text",
+            "opts": {
+              "text": "D"
+            }
+          }
+        }
+      ],
+      "values": {
+        "/template/components/0/$id": "d",
+        "/template/components/1/$id": "a"
+      },
+      "touched": ["#root/components"],
+      "reads": []
+    },
+    {
+      "name": "remove a node",
+      "ops": [
+        {
+          "op": "remove",
+          "path": "node:a"
+        }
+      ],
+      "values": {
+        "/template/components/0/$id": "b"
+      },
+      "absent": ["/template/components/1"],
+      "touched": ["#root/components"],
+      "reads": []
+    },
+    {
+      "name": "remove a key",
+      "ops": [
+        {
+          "op": "remove",
+          "path": "node:a/style/color"
+        }
+      ],
+      "values": {
+        "/template/components/0/style": {}
+      },
+      "touched": ["#a/style/color"],
+      "reads": []
+    },
+    {
+      "name": "replacing a node writes the nodes inside it",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "node:b",
+          "value": { "type": "group", "components": [] }
+        }
+      ],
+      "values": {
+        "/template/components/1/components": []
+      },
+      "touched": ["#b", "#c"],
+      "reads": []
+    },
+    {
+      "name": "move a node keeps its $id",
+      "ops": [
+        {
+          "op": "move",
+          "from": "node:c",
+          "path": "/template/components/-"
+        }
+      ],
+      "values": {
+        "/template/components/2/$id": "c",
+        "/template/components/1/components": []
+      },
+      "touched": ["#b/components", "#root/components"],
+      "reads": []
+    },
+    {
+      "name": "copy a fixture and rename it",
+      "ops": [
+        {
+          "op": "copy",
+          "from": "/fixtures/0",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "replace",
+          "path": "/fixtures/1/name",
+          "value": "Copy"
+        }
+      ],
+      "values": {
+        "/fixtures/0/name": "Default",
+        "/fixtures/1/name": "Copy"
+      },
+      "touched": ["/fixtures", "/fixtures/1/name"],
+      "reads": ["/fixtures/0"]
+    },
+    {
+      "name": "test guards a write",
+      "ops": [
+        {
+          "op": "test",
+          "path": "node:a/opts/text",
+          "value": "A"
+        },
+        {
+          "op": "replace",
+          "path": "node:a/opts/text",
+          "value": "B"
+        }
+      ],
+      "values": {
+        "/template/components/0/opts/text": "B"
+      },
+      "touched": ["#a/opts/text"],
+      "reads": []
+    },
+    {
+      "name": "escaped pointer segments",
+      "ops": [
+        {
+          "op": "add",
+          "path": "/translations/a~1b~0c",
+          "value": 1
+        }
+      ],
+      "values": {
+        "/translations/a~1b~0c": 1
+      },
+      "touched": ["/translations/a~1b~0c"],
+      "reads": []
+    },
+    {
+      "name": "settings and active fixture",
+      "ops": [
+        {
+          "op": "add",
+          "path": "/settings/aspect_ratio",
+          "value": "9:16"
+        },
+        {
+          "op": "replace",
+          "path": "/active_fixture",
+          "value": "Default"
+        }
+      ],
+      "values": {
+        "/settings/aspect_ratio": "9:16"
+      },
+      "touched": ["/settings/aspect_ratio", "/active_fixture"],
+      "reads": []
+    },
+    {
+      "name": "a failed test fails the write",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "node:a/opts/text",
+          "value": "B"
+        },
+        {
+          "op": "test",
+          "path": "node:a/opts/text",
+          "value": "A"
+        }
+      ],
+      "error": 1
+    },
+    {
+      "name": "$id is read-only",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "node:a/$id",
+          "value": "z"
+        }
+      ],
+      "error": 0
+    },
+    {
+      "name": "the asset manifest is read-only",
+      "ops": [
+        {
+          "op": "add",
+          "path": "/assets/images",
+          "value": {}
+        }
+      ],
+      "error": 0
+    },
+    {
+      "name": "unknown section",
+      "ops": [
+        {
+          "op": "add",
+          "path": "/name",
+          "value": "x"
+        }
+      ],
+      "error": 0
+    },
+    {
+      "name": "the whole draft can't be replaced",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "",
+          "value": {}
+        }
+      ],
+      "error": 0
+    },
+    {
+      "name": "unknown node",
+      "ops": [
+        {
+          "op": "remove",
+          "path": "node:zz"
+        }
+      ],
+      "error": 0
+    },
+    {
+      "name": "index out of range",
+      "ops": [
+        {
+          "op": "add",
+          "path": "/template/components/3",
+          "value": {
+            "type": "group"
+          }
+        }
+      ],
+      "error": 0
+    },
+    {
+      "name": "replace needs an existing value",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "node:c/style",
+          "value": {}
+        }
+      ],
+      "error": 0
+    },
+    {
+      "name": "move into itself",
+      "ops": [
+        {
+          "op": "move",
+          "from": "node:b",
+          "path": "node:b/components/-"
+        }
+      ],
+      "error": 0
+    },
+    {
+      "name": "unknown op",
+      "ops": [
+        {
+          "op": "merge",
+          "path": "/settings",
+          "value": {}
+        }
+      ],
+      "error": 0
+    }
+  ]
+}

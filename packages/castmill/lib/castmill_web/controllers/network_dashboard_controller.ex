@@ -187,11 +187,7 @@ defmodule CastmillWeb.NetworkDashboardController do
          {:ok, result} <-
            Packages.install(network_id, upload, uploaded_by: conn.assigns[:current_user].id) do
       # Players and automation payloads using the widget refetch the new version.
-      unless result.created do
-        result.widget.id
-        |> Packages.using_playlists()
-        |> Enum.each(&CastmillWeb.PlaylistController.notify_devices_of_playlist_update/1)
-      end
+      unless result.created, do: Packages.notify_playlists(result.widget.id)
 
       conn
       |> put_status(if(result.created, do: :created, else: :ok))

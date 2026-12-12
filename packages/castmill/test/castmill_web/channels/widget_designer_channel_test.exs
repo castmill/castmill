@@ -1,0 +1,125 @@
+defmodule CastmillWeb.WidgetDesignerChannelTest do
+  use CastmillWeb.ChannelCase, async: false
+
+  import Castmill.NetworksFixtures
+  import Castmill.OrganizationsFixtures
+  import Castmill.PlaylistsFixtures
+  import Phoenix.ConnTest, only: [build_conn: 0, get: 2, json_response: 2]
+  import Plug.Conn, only: [assign: 3]
+
+  alias Castmill.{Organizations, Repo}
+  alias Castmill.Widgets.Authoring
+  alias CastmillWeb.WidgetDesignerChannel
+
+  setup do
+    network = network_fixture()
+    organization = organization_fixture(%{network_id: network.id})
+
+    users =
+      Map.new([:manager, :member], fn role ->
+        user = user_fixture(%{network_id: network.id})
+        {:ok, _} = Organizations.set_user_role(organization.id, user.id, role)
+        {role, user}
+      end)
+
+    {:ok, %{widget: widget}} =
+      Authoring.create_widget(organization.id, users.manager.id, %{
+        "name" => "Designer #{System.unique_integer([:positive])}",
+        "starter" => "announcement"
+      })
+
+    %{organization: organization, users: users, widget: widget}
+  end
+
+  defp join_as(user, widget_id) do
+    CastmillWeb.UserSocket
+    |> socket(user.id, %{user: user})
+    |> subscribe_and_join(WidgetDesignerChannel, "widget_designer:#{widget_id}")
+  end
+
+  test "only authors of the organization's own widgets may join", ctx do
+    assert {:ok, _, _} = join_as(ctx.users.manager, ctx.widget.id)
+    assert {:error, %{reason: "unauthorized"}} = join_as(ctx.users.member, ctx.widget.id)
+    assert {:error, %{reason: "unauthorized"}} = join_as(ctx.users.manager, widget_fixture().id)
+    assert {:error, %{reason: "unauthorized"}} = join_as(ctx.users.manager, "nope")
+
+    other = organization_fixture(%{network_id: ctx.organization.network_id, name: "Other"})
+
+    {:ok, %{widget: foreign}} =
+      Authoring.create_widget(other.id, nil, %{"name" => "Foreign", "starter" => "blank"})
+
+    assert {:error, %{reason: "unauthorized"}} = join_as(ctx.users.manager, foreign.id)
+  end
+
+  test "pushes every draft write with its revision, ops and actor", ctx do
+    {:ok, _, socket} = join_as(ctx.users.manager, ctx.widget.id)
+    ops = [%{"op" => "replace", "path" => "/settings/aspect_ratio", "value" => "1:1"}]
+
+    {:ok, _} =
+      Authoring.apply_ops(ctx.organization.id, ctx.users.manager.id, ctx.widget.id, 0, ops)
+
+    actor_id = ctx.users.manager.id
+    actor_name = ctx.users.manager.name
+
+    assert_push "draft", %{revision: 1, ops: ^ops, actor_id: ^actor_id, actor_name: ^actor_name}
+
+    # A member who lost authoring rights stops receiving writes.
+    {:ok, _} = Organizations.set_user_role(ctx.organization.id, actor_id, :member)
+    assert {:stop, :normal, _} = WidgetDesignerChannel.handle_info({:widget_draft, %{}}, socket)
+  end
+
+  test "tracks open designers and their view state", ctx do
+    {:ok, _, socket} = join_as(ctx.users.manager, ctx.widget.id)
+    assert_push "presence_state", _
+
+    ref =
+      push(socket, "view", %{
+        "selected" => "k3f9a2ab",
+        "fixture" => "Default",
+        "shape" => "portrait",
+        "size" => "1080x1920",
+        "time" => 1500,
+        "ignored" => "x",
+        "fixture_too_long" => String.duplicate("x", 500)
+      })
+
+    assert_reply ref, :ok
+    user_id = ctx.users.manager.id
+
+    assert [
+             %{
+               user_id: ^user_id,
+               view:
+                 %{
+                   "selected" => "k3f9a2ab",
+                   "fixture" => "Default",
+                   "shape" => "portrait",
+                   "size" => "1080x1920",
+                   "time" => 1500
+                 } = view
+             }
+           ] = WidgetDesignerChannel.designer_state(ctx.widget.id)
+
+    assert map_size(view) == 5
+
+    # The dashboard route reads it too (e.g. for MCP's get_designer_state).
+    conn =
+      build_conn()
+      |> assign(:current_user, Repo.reload!(ctx.users.manager))
+      |> get("/dashboard/organizations/#{ctx.organization.id}/widgets/#{ctx.widget.id}/designer")
+
+    assert %{
+             "data" => %{
+               "revision" => 0,
+               "sessions" => [%{"view" => %{"selected" => "k3f9a2ab"}}]
+             }
+           } =
+             json_response(conn, 200)
+
+    Process.unlink(socket.channel_pid)
+    ref = leave(socket)
+    assert_reply ref, :ok
+    Process.sleep(50)
+    assert WidgetDesignerChannel.designer_state(ctx.widget.id) == []
+  end
+end

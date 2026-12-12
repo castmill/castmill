@@ -304,8 +304,8 @@ defmodule Castmill.Quotas do
   end
 
   @doc """
-  Bytes stored by all organizations of a network: their media files and
-  copied feed media.
+  Bytes stored by all organizations of a network: their media files, copied
+  feed media and widget designer assets.
   """
   def get_network_storage_used(network_id) do
     media_bytes =
@@ -321,7 +321,8 @@ defmodule Castmill.Quotas do
       )
       |> Repo.one()
 
-    media_bytes + Castmill.Feeds.Media.network_storage_used(network_id)
+    media_bytes + Castmill.Feeds.Media.network_storage_used(network_id) +
+      Castmill.Widgets.Authoring.network_storage_used(network_id)
   end
 
   @doc """
@@ -351,6 +352,7 @@ defmodule Castmill.Quotas do
       size -> size
     end
     |> Kernel.+(Castmill.Feeds.Media.storage_used(organization_id))
+    |> Kernel.+(Castmill.Widgets.Authoring.storage_used(organization_id))
   end
 
   def get_quota_used_for_organization(organization_id, Castmill.Organizations.OrganizationsUsers) do

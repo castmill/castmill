@@ -1,0 +1,204 @@
+defmodule Castmill.Widgets.Authoring.OpsTest do
+  use ExUnit.Case, async: true
+
+  alias Castmill.Widgets.Authoring.Ops
+
+  @cases Path.expand("../../../../../player/tests/fixtures/widget-ops-cases.json", __DIR__)
+  @fixture @cases |> File.read!() |> Jason.decode!()
+
+  defp at(document, pointer) do
+    {:ok, segs} = Ops.resolve(document, pointer)
+
+    Enum.reduce_while(segs, {:ok, document}, fn seg, {:ok, value} ->
+      case value do
+        %{} -> if Map.has_key?(value, seg), do: {:cont, {:ok, value[seg]}}, else: {:halt, :error}
+        list when is_list(list) -> fetch_index(list, seg)
+        _ -> {:halt, :error}
+      end
+    end)
+  end
+
+  defp fetch_index(list, seg) do
+    case Integer.parse(seg) do
+      {index, ""} when index < length(list) -> {:cont, {:ok, Enum.at(list, index)}}
+      _ -> {:halt, :error}
+    end
+  end
+
+  defp ids(template), do: for({_segs, node} <- Ops.nodes(template), do: node["$id"])
+
+  describe "shared cases (same results as the designer's applyOps)" do
+    for test_case <- @fixture["cases"] do
+      @test_case test_case
+      test @test_case["name"] do
+        result = Ops.apply_ops(@fixture["document"], @test_case["ops"])
+
+        case @test_case do
+          %{"error" => index} ->
+            assert {:error, {:invalid_op, ^index, message}} = result
+            assert is_binary(message)
+
+          _ ->
+            assert {:ok, %{document: document, touched: touched, reads: reads}} = result
+            assert touched == @test_case["touched"]
+            assert reads == @test_case["reads"]
+
+            for {pointer, value} <- @test_case["values"] || %{} do
+              assert at(document, pointer) == {:ok, value}, pointer
+            end
+
+            for pointer <- @test_case["absent"] || [] do
+              assert at(document, pointer) == :error, pointer
+            end
+        end
+      end
+    end
+  end
+
+  describe "$ids" do
+    setup do
+      %{document: @fixture["document"]}
+    end
+
+    test "added nodes without $id get unique ones", %{document: document} do
+      node = %{
+        "type" => "group",
+        "components" => [%{"type" => "text", "opts" => %{"text" => "x"}}]
+      }
+
+      assert {:ok, %{document: document, assigned_ids: [id1, id2] = assigned}} =
+               Ops.apply_ops(document, [
+                 %{"op" => "add", "path" => "/template/components/-", "value" => node}
+               ])
+
+      assert Enum.all?(assigned, &Regex.match?(~r/^[a-z2-7]{8}$/, &1))
+      assert id1 != id2
+      assert at(document, "/template/components/2/$id") == {:ok, id1}
+      assert at(document, "node:#{id2}/opts/text") == {:ok, "x"}
+    end
+
+    test "a copied node gets a new $id; the original keeps its own", %{document: document} do
+      assert {:ok, %{document: document, assigned_ids: [new_c]}} =
+               Ops.apply_ops(document, [
+                 %{"op" => "copy", "from" => "node:c", "path" => "/template/components/0"}
+               ])
+
+      assert at(document, "/template/components/0/$id") == {:ok, new_c}
+      assert at(document, "/template/components/2/components/0/$id") == {:ok, "c"}
+      assert ids(document["template"]) == Enum.uniq(ids(document["template"]))
+    end
+
+    test "copying a group renews the $ids of its whole subtree", %{document: document} do
+      assert {:ok, %{document: document, assigned_ids: [_, _] = assigned}} =
+               Ops.apply_ops(document, [
+                 %{"op" => "copy", "from" => "node:b", "path" => "/template/components/-"}
+               ])
+
+      refute "b" in assigned or "c" in assigned
+      assert length(Enum.uniq(ids(document["template"]))) == 6
+    end
+
+    test "added nodes keep free $ids and replaced nodes may keep theirs", %{document: document} do
+      assert {:ok, %{document: document, assigned_ids: []}} =
+               Ops.apply_ops(document, [
+                 %{
+                   "op" => "add",
+                   "path" => "/template/components/-",
+                   "value" => %{"$id" => "free", "type" => "group"}
+                 },
+                 %{
+                   "op" => "replace",
+                   "path" => "node:a",
+                   "value" => %{"$id" => "a", "type" => "text", "opts" => %{"text" => "new"}}
+                 }
+               ])
+
+      assert at(document, "node:free/type") == {:ok, "group"}
+      assert at(document, "node:a/opts/text") == {:ok, "new"}
+    end
+
+    test "a taken or invalid $id is replaced", %{document: document} do
+      assert {:ok, %{document: document, assigned_ids: [id1, id2]}} =
+               Ops.apply_ops(document, [
+                 %{
+                   "op" => "add",
+                   "path" => "/template/components/-",
+                   "value" => %{"$id" => "a", "type" => "group"}
+                 },
+                 %{
+                   "op" => "add",
+                   "path" => "/template/components/-",
+                   "value" => %{"$id" => "bad id!", "type" => "group"}
+                 }
+               ])
+
+      assert at(document, "/template/components/0/$id") == {:ok, "a"}
+      assert at(document, "/template/components/2/$id") == {:ok, id1}
+      assert at(document, "/template/components/3/$id") == {:ok, id2}
+    end
+
+    test "a node moved into the template from elsewhere can't duplicate a $id",
+         %{document: document} do
+      assert {:ok, %{document: document, assigned_ids: [new_id]}} =
+               Ops.apply_ops(document, [
+                 %{"op" => "copy", "from" => "node:a", "path" => "/fixtures/0/data/saved"},
+                 %{
+                   "op" => "move",
+                   "from" => "/fixtures/0/data/saved",
+                   "path" => "/template/components/-"
+                 }
+               ])
+
+      assert at(document, "/template/components/2/$id") == {:ok, new_id}
+      assert ids(document["template"]) == Enum.uniq(ids(document["template"]))
+    end
+
+    test "replacing a node also writes the nodes inside it", %{document: document} do
+      assert {:ok, %{touched: touched}} =
+               Ops.apply_ops(document, [
+                 %{"op" => "replace", "path" => "node:b", "value" => %{"type" => "group"}}
+               ])
+
+      # A concurrent edit of a node inside the replaced one does not rebase.
+      assert Ops.overlap?(touched, ["#c/opts/text"])
+    end
+
+    test "assign_ids/1 and strip_ids/1" do
+      template = %{
+        "type" => "group",
+        "components" => [
+          %{
+            "type" => "paginated-list",
+            "opts" => %{"items" => []},
+            "component" => %{"type" => "text"}
+          }
+        ]
+      }
+
+      {with_ids, assigned} = Ops.assign_ids(template)
+      assert length(assigned) == 3
+      assert ids(with_ids) == assigned
+      assert Ops.strip_ids(with_ids) == template
+    end
+
+    test "node_id_at/2 finds the deepest node of a pointer", %{document: document} do
+      nodes = Ops.nodes(document["template"])
+
+      assert Ops.node_id_at(nodes, "/template/components/1/components/0/style/color") == "c"
+      assert Ops.node_id_at(nodes, "/template/components/1/name") == "b"
+      assert Ops.node_id_at(nodes, "/template") == "root"
+      assert Ops.node_id_at(nodes, "/options_schema/x") == nil
+    end
+  end
+
+  test "overlap?/2 compares pointers by prefix" do
+    assert Ops.overlap?(["/template/components"], ["/template/components/1/style"])
+    assert Ops.overlap?(["/template/components/1/style/color"], ["/template/components/1"])
+    assert Ops.overlap?(["/settings/x"], [""])
+    assert Ops.overlap?(["#a/style"], ["#a"])
+    refute Ops.overlap?(["#a/style"], ["#ab/style", "#root/components"])
+    refute Ops.overlap?(["/template/components/1/style"], ["/template/components/10/style"])
+    refute Ops.overlap?(["/settings/aspect_ratio"], ["/fixtures/0/data"])
+    refute Ops.overlap?(["/a"], [])
+  end
+end

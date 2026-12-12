@@ -149,6 +149,8 @@ defmodule Castmill.Application do
       CastmillWeb.ChallengeStore,
       # Andromote remote-management relays, signaling and session reaper
       Castmill.Andromote.Supervisor,
+      # Who has the widget designer open (and their view state)
+      CastmillWeb.Presence,
       # Start the Endpoint (http/https)
       CastmillWeb.Endpoint
     ]

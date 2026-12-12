@@ -66,6 +66,7 @@ agents/
 - **[WIDGET-ASSETS.md](./systems/WIDGET-ASSETS.md)** - Widget asset management architecture (icons, fonts, images)
 - **[WIDGET-SCOPES.md](./systems/WIDGET-SCOPES.md)** - Widget availability per system, network and organization
 - **[WIDGET-TEMPLATE-LINT.md](./systems/WIDGET-TEMPLATE-LINT.md)** - Shared template lint (Elixir + TypeScript) for engine and Chrome 38 rules
+- **[WIDGET-AUTHORING.md](./systems/WIDGET-AUTHORING.md)** - Organization widget drafts, ops, publish, clone and starters (designer and MCP backend)
 - **[LAYOUT-WIDGETS.md](./systems/LAYOUT-WIDGETS.md)** - Layout widgets with circular reference prevention
 - **[AUTOMATIONS.md](./systems/AUTOMATIONS.md)** - Automations: pluggable event sources and actions (clock → interrupt)
 - **[ANDROMOTE.md](./systems/ANDROMOTE.md)** - Unattended remote control, file transfer and clipboard for rooted Android players

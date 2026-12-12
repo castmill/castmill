@@ -81,6 +81,8 @@ export const WidgetsService = {
       ...sortOptions,
       page_size: page_size.toString(),
       page: page.toString(),
+      // Also list unpublished designer drafts (hidden from playlists).
+      drafts: 'true',
     } as Record<string, string>;
 
     if (search) {

@@ -1,0 +1,339 @@
+{
+  "id": "announcement",
+  "order": 3,
+  "name": "Announcement",
+  "description": "A title and message with an accent bar, for notices and news.",
+  "aspect_ratio": "16:9",
+  "template": {
+    "type": "group",
+    "name": "root",
+    "fontScale": true,
+    "previewTime": 1000,
+    "style": {
+      "position": "relative",
+      "width": "100%",
+      "height": "100%",
+      "overflow": "hidden",
+      "box-sizing": "border-box",
+      "font-family": "Helvetica, Arial, sans-serif",
+      "background": {
+        "key": "options.background",
+        "default": "#111827"
+      }
+    },
+    "components": [
+      {
+        "type": "group",
+        "name": "accent-bar",
+        "style": {
+          "position": "absolute",
+          "left": "0",
+          "top": "0",
+          "width": "2%",
+          "height": "100%",
+          "background": {
+            "key": "options.accent",
+            "default": "#f59e0b"
+          }
+        }
+      },
+      {
+        "type": "group",
+        "name": "content",
+        "style": {
+          "position": "absolute",
+          "left": "10%",
+          "top": "12%",
+          "width": "80%",
+          "height": "76%"
+        },
+        "animations": [
+          {
+            "keyframes": [
+              {
+                "from": {
+                  "opacity": 0,
+                  "yPercent": 6,
+                  "duration": 0.8,
+                  "ease": "power2.out"
+                }
+              }
+            ]
+          }
+        ],
+        "components": [
+          {
+            "type": "text",
+            "name": "title",
+            "opts": {
+              "text": {
+                "key": "options.title",
+                "default": "Announcement"
+              },
+              "autofit": {
+                "maxSize": 10
+              }
+            },
+            "style": {
+              "height": "30%",
+              "color": {
+                "key": "options.accent",
+                "default": "#f59e0b"
+              },
+              "font-weight": "700",
+              "line-height": "1.1em"
+            }
+          },
+          {
+            "type": "text",
+            "name": "message",
+            "opts": {
+              "text": {
+                "key": "options.message",
+                "default": ""
+              },
+              "autofit": {
+                "maxSize": 6
+              }
+            },
+            "style": {
+              "height": "62%",
+              "margin-top": "4%",
+              "color": {
+                "key": "options.text_color",
+                "default": "#f9fafb"
+              },
+              "line-height": "1.3em"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "options_schema": {
+    "title": {
+      "type": "string",
+      "default": "Announcement",
+      "order": 1
+    },
+    "message": {
+      "type": "string",
+      "default": "Share news, notices and reminders with everyone here.",
+      "order": 2
+    },
+    "accent": {
+      "type": "color",
+      "default": "#f59e0b",
+      "order": 3
+    },
+    "background": {
+      "type": "color",
+      "default": "#111827",
+      "order": 4
+    },
+    "text_color": {
+      "type": "color",
+      "default": "#f9fafb",
+      "order": 5
+    }
+  },
+  "fixtures": [
+    {
+      "name": "Default",
+      "options": {},
+      "data": {}
+    }
+  ],
+  "translations": {
+    "en": {
+      "name": "Announcement",
+      "description": "A title and message with an accent bar, for notices and news.",
+      "options": {
+        "title": {
+          "label": "Title"
+        },
+        "message": {
+          "label": "Message"
+        },
+        "accent": {
+          "label": "Accent color"
+        },
+        "background": {
+          "label": "Background"
+        },
+        "text_color": {
+          "label": "Text color"
+        }
+      }
+    },
+    "es": {
+      "name": "Anuncio",
+      "description": "Un título y un mensaje con una barra de acento, para avisos y noticias.",
+      "options": {
+        "title": {
+          "label": "Título"
+        },
+        "message": {
+          "label": "Mensaje"
+        },
+        "accent": {
+          "label": "Color de acento"
+        },
+        "background": {
+          "label": "Fondo"
+        },
+        "text_color": {
+          "label": "Color del texto"
+        }
+      }
+    },
+    "sv": {
+      "name": "Tillkännagivande",
+      "description": "En titel och ett meddelande med en accentlist, för notiser och nyheter.",
+      "options": {
+        "title": {
+          "label": "Titel"
+        },
+        "message": {
+          "label": "Meddelande"
+        },
+        "accent": {
+          "label": "Accentfärg"
+        },
+        "background": {
+          "label": "Bakgrund"
+        },
+        "text_color": {
+          "label": "Textfärg"
+        }
+      }
+    },
+    "de": {
+      "name": "Ankündigung",
+      "description": "Titel und Nachricht mit Akzentleiste, für Hinweise und Neuigkeiten.",
+      "options": {
+        "title": {
+          "label": "Titel"
+        },
+        "message": {
+          "label": "Nachricht"
+        },
+        "accent": {
+          "label": "Akzentfarbe"
+        },
+        "background": {
+          "label": "Hintergrund"
+        },
+        "text_color": {
+          "label": "Textfarbe"
+        }
+      }
+    },
+    "fr": {
+      "name": "Annonce",
+      "description": "Un titre et un message avec une barre d'accent, pour les avis et les actualités.",
+      "options": {
+        "title": {
+          "label": "Titre"
+        },
+        "message": {
+          "label": "Message"
+        },
+        "accent": {
+          "label": "Couleur d'accent"
+        },
+        "background": {
+          "label": "Arrière-plan"
+        },
+        "text_color": {
+          "label": "Couleur du texte"
+        }
+      }
+    },
+    "zh": {
+      "name": "公告",
+      "description": "带强调条的标题和消息，适用于通知和新闻。",
+      "options": {
+        "title": {
+          "label": "标题"
+        },
+        "message": {
+          "label": "消息"
+        },
+        "accent": {
+          "label": "强调色"
+        },
+        "background": {
+          "label": "背景"
+        },
+        "text_color": {
+          "label": "文字颜色"
+        }
+      }
+    },
+    "ar": {
+      "name": "إعلان",
+      "description": "عنوان ورسالة مع شريط تمييز، للإشعارات والأخبار.",
+      "options": {
+        "title": {
+          "label": "العنوان"
+        },
+        "message": {
+          "label": "الرسالة"
+        },
+        "accent": {
+          "label": "لون التمييز"
+        },
+        "background": {
+          "label": "الخلفية"
+        },
+        "text_color": {
+          "label": "لون النص"
+        }
+      }
+    },
+    "ko": {
+      "name": "공지",
+      "description": "강조 막대가 있는 제목과 메시지로, 공지와 소식에 적합합니다.",
+      "options": {
+        "title": {
+          "label": "제목"
+        },
+        "message": {
+          "label": "메시지"
+        },
+        "accent": {
+          "label": "강조 색상"
+        },
+        "background": {
+          "label": "배경"
+        },
+        "text_color": {
+          "label": "텍스트 색상"
+        }
+      }
+    },
+    "ja": {
+      "name": "お知らせ",
+      "description": "アクセントバー付きのタイトルとメッセージ。告知やニュースに。",
+      "options": {
+        "title": {
+          "label": "タイトル"
+        },
+        "message": {
+          "label": "メッセージ"
+        },
+        "accent": {
+          "label": "アクセントカラー"
+        },
+        "background": {
+          "label": "背景"
+        },
+        "text_color": {
+          "label": "文字色"
+        }
+      }
+    }
+  },
+  "fonts": []
+}

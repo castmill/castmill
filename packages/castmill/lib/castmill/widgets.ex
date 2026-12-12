@@ -51,19 +51,30 @@ defmodule Castmill.Widgets do
 
   @doc """
   Lists the widgets available to an organization (see `available_query/1`).
+
+  Unpublished widgets (designer drafts that were never published) are left out
+  unless `params` has `drafts: true` (the organization's widget list).
   """
   def list_available_widgets(organization_id, params \\ %{}) do
     organization_id
     |> available_query()
+    |> published_unless_drafts(params)
     |> list_from(params)
     |> Enum.map(&put_access(&1, organization_id))
   end
 
   @doc """
-  Counts the widgets available to an organization.
+  Counts the widgets available to an organization (same `drafts` option).
   """
   def count_available_widgets(organization_id, params \\ %{}),
-    do: organization_id |> available_query() |> count_from(params)
+    do:
+      organization_id
+      |> available_query()
+      |> published_unless_drafts(params)
+      |> count_from(params)
+
+  defp published_unless_drafts(query, %{drafts: true}), do: query
+  defp published_unless_drafts(query, _params), do: where(query, [widget: w], w.published)
 
   defp list_from(query, %{
          page: page,
@@ -387,7 +398,8 @@ defmodule Castmill.Widgets do
   def get_available_widget_by_slug(_organization_id, _slug), do: nil
 
   @doc """
-  Whether a widget is available to an organization.
+  Whether an organization can use a widget (e.g. in a playlist): it is available
+  to the organization and published.
 
   Pass `lock: true` inside a transaction to hold a share lock on the widget row, so a
   concurrent scope change cannot revoke it before dependent rows are written.
@@ -402,7 +414,10 @@ defmodule Castmill.Widgets do
         end
 
         query =
-          organization_id |> available_query() |> where([w], w.id == ^id) |> select([w], w.id)
+          organization_id
+          |> available_query()
+          |> where([w], w.id == ^id and w.published)
+          |> select([w], w.id)
 
         Repo.one(query) != nil
 
@@ -461,8 +476,11 @@ defmodule Castmill.Widgets do
   @doc """
   Creates a widget owned by an organization. Scope fields in `attrs` are ignored, so
   an uploaded package cannot declare itself a system or network widget.
+
+  Options: `published: false` creates it unpublished, hidden from playlists until
+  its first publish (`Castmill.Widgets.Authoring`).
   """
-  def create_organization_widget(organization_id, attrs) do
+  def create_organization_widget(organization_id, attrs, opts \\ []) do
     attrs =
       Map.drop(
         attrs,
@@ -470,7 +488,7 @@ defmodule Castmill.Widgets do
           [:is_system, :network_id, :organization_id, :restricted]
       )
 
-    %Widget{}
+    %Widget{published: Keyword.get(opts, :published, true)}
     |> Widget.changeset(attrs)
     |> Widget.scope_changeset(%{
       is_system: false,

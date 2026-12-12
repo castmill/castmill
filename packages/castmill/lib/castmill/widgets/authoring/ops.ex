@@ -1,0 +1,473 @@
+defmodule Castmill.Widgets.Authoring.Ops do
+  @moduledoc """
+  The operation language of widget drafts, shared by the designer, the server and
+  MCP (see `agents/systems/WIDGET-AUTHORING.md`). Pure functions over a draft
+  document (`Castmill.Widgets.WidgetDraft.document/1`).
+
+  Ops are a JSON Patch (RFC 6902) subset: `add`, `remove`, `replace`, `move`,
+  `copy` and `test`. A path (and `from`) is a JSON pointer into the document
+  (`/template/components/0/style/color`, `/fixtures/0/data/title`) or a node
+  address: `node:<$id>` or `node:<$id>/<pointer>` (`node:k3f9a2/style/color`),
+  resolved against the document as it is when the op runs.
+
+  Every template node carries a stable, unique `$id`, managed here: ops can't
+  write `$id` keys, and nodes that `add`, `copy` or `replace` put in the template
+  get a new `$id` when they have none or a taken one (a copy never steals the
+  original's). The asset manifest (`/assets`) is read-only: the asset API manages it.
+
+  Besides the new document, applying ops returns the keys they wrote and read,
+  which `Castmill.Widgets.Authoring` compares to rebase writes based on an older
+  revision: a write commutes with the writes since its base when none of its keys
+  is a prefix of (or equal to) one of theirs. A key is the JSON pointer of what
+  was written or read, anchored to the deepest template node containing it
+  (`#k3f9a2/style/color`, `#k3f9a2` for the whole node, `/settings/aspect_ratio`
+  outside the template), so edits to a node commute with moves of it. A change
+  that shifts an array (an `add` or `remove` of an element) writes the whole
+  array (`#<parent $id>/components`). Reads are what an op depends on without
+  changing it: `test` and `copy` sources, and every array an index in its path
+  goes through (indexes written against an older revision may now point
+  elsewhere; node addresses don't).
+  """
+
+  alias Castmill.Widgets.WidgetDraft
+
+  @read_only_sections ["assets"]
+  @id_pattern ~r/^[A-Za-z0-9_-]{1,32}$/
+
+  @doc """
+  Applies `ops` in order. Returns `{:ok, %{document, touched, reads, assigned_ids}}`
+  (`touched`: the keys written, `reads`: the other keys read, `assigned_ids`: the
+  `$id`s given to new nodes), or `{:error, {:invalid_op, index, message}}` for the
+  first op that fails.
+  """
+  def apply_ops(document, ops) when is_list(ops) do
+    ops
+    |> Enum.with_index()
+    |> Enum.reduce_while({:ok, document, [], [], []}, fn {op, index},
+                                                         {:ok, doc, writes, reads, ids} ->
+      case apply_op(doc, op) do
+        {:ok, doc, op_writes, op_reads, op_ids} ->
+          {:cont, {:ok, doc, writes ++ op_writes, reads ++ op_reads, ids ++ op_ids}}
+
+        {:error, message} ->
+          {:halt, {:error, {:invalid_op, index, message}}}
+      end
+    end)
+    |> case do
+      {:ok, doc, writes, reads, ids} ->
+        writes = Enum.uniq(writes)
+
+        {:ok,
+         %{document: doc, touched: writes, reads: Enum.uniq(reads) -- writes, assigned_ids: ids}}
+
+      error ->
+        error
+    end
+  end
+
+  def apply_ops(_document, _ops), do: {:error, {:invalid_op, nil, "ops must be a list"}}
+
+  defp apply_op(doc, %{"op" => "add", "path" => path} = op) when is_map_key(op, "value") do
+    with {:ok, segs, fixed} <- target(doc, path),
+         {:ok, new_doc, landed, written} <- add(doc, segs, op["value"]) do
+      ensure_ids(new_doc, landed, writes(doc, segs, written), index_reads(doc, segs, fixed))
+    end
+  end
+
+  defp apply_op(doc, %{"op" => "remove", "path" => path}) do
+    with {:ok, segs, fixed} <- target(doc, path),
+         {:ok, new_doc, written} <- remove(doc, segs) do
+      {:ok, new_doc, [key(doc, written)], index_reads(doc, segs, fixed), []}
+    end
+  end
+
+  defp apply_op(doc, %{"op" => "replace", "path" => path} = op) when is_map_key(op, "value") do
+    with {:ok, segs, fixed} <- target(doc, path),
+         {:ok, _old} <- fetch(doc, segs),
+         {:ok, new_doc} <- update_parent(doc, segs, &put_existing(&1, &2, op["value"])) do
+      ensure_ids(new_doc, segs, writes(doc, segs, segs), index_reads(doc, segs, fixed))
+    end
+  end
+
+  defp apply_op(doc, %{"op" => "move", "from" => from, "path" => path}) do
+    with {:ok, from_segs, from_fixed} <- target(doc, from),
+         {:ok, value} <- fetch(doc, from_segs),
+         {:ok, to_segs, _fixed} <- target(doc, path),
+         :ok <- not_into_itself(from_segs, to_segs),
+         {:ok, removed_doc, removed} <- remove(doc, from_segs),
+         # The destination is resolved again once the value is removed (RFC 6902).
+         {:ok, to_segs, to_fixed} <- target(removed_doc, path),
+         {:ok, new_doc, landed, added} <- add(removed_doc, to_segs, value) do
+      # Moved nodes keep their $ids, unless the value came from outside the
+      # template with ids the template already has.
+      ensure_ids(
+        new_doc,
+        landed,
+        [key(doc, removed) | writes(removed_doc, to_segs, added)],
+        index_reads(doc, from_segs, from_fixed) ++ index_reads(removed_doc, to_segs, to_fixed)
+      )
+    end
+  end
+
+  defp apply_op(doc, %{"op" => "copy", "from" => from, "path" => path}) do
+    with {:ok, from_segs, from_fixed} <- locate(doc, from),
+         {:ok, value} <- fetch(doc, from_segs),
+         {:ok, to_segs, to_fixed} <- target(doc, path),
+         {:ok, new_doc, landed, added} <- add(doc, to_segs, value) do
+      reads =
+        [key(doc, from_segs) | index_reads(doc, from_segs, from_fixed)] ++
+          index_reads(doc, to_segs, to_fixed)
+
+      ensure_ids(new_doc, landed, writes(doc, to_segs, added), reads)
+    end
+  end
+
+  defp apply_op(doc, %{"op" => "test", "path" => path} = op) when is_map_key(op, "value") do
+    with {:ok, segs, fixed} <- locate(doc, path),
+         {:ok, value} <- fetch(doc, segs) do
+      if value == op["value"],
+        do: {:ok, doc, [], [key(doc, segs) | index_reads(doc, segs, fixed)], []},
+        else: {:error, "test failed at #{path}"}
+    end
+  end
+
+  defp apply_op(_doc, %{"op" => op}) when op in ~w(add remove replace move copy test),
+    do: {:error, "#{op} is missing its path, from or value"}
+
+  defp apply_op(_doc, _op),
+    do: {:error, "op must be add, remove, replace, move, copy or test"}
+
+  defp not_into_itself(from, to) do
+    if from != to and prefix?(from, to),
+      do: {:error, "can't move a value into itself"},
+      else: :ok
+  end
+
+  # --- Paths and keys -------------------------------------------------------------
+
+  @doc """
+  Resolves a path (JSON pointer or node address) to its segments in `document`.
+  """
+  def resolve(document, path) do
+    with {:ok, segs, _fixed} <- locate(document, path), do: {:ok, segs}
+  end
+
+  # The segments of a path and how many leading ones a node address fixed
+  # (0 for JSON pointers).
+  defp locate(document, "node:" <> address) do
+    {id, pointer} =
+      case String.split(address, "/", parts: 2) do
+        [id] -> {id, ""}
+        [id, rest] -> {id, "/" <> rest}
+      end
+
+    with {:ok, sub} <- parse_pointer(pointer) do
+      case Enum.find(nodes(document["template"]), fn {_segs, node} -> node["$id"] == id end) do
+        {segs, _node} -> {:ok, segs ++ sub, length(segs)}
+        nil -> {:error, "no node with $id #{id}"}
+      end
+    end
+  end
+
+  defp locate(_document, pointer) when is_binary(pointer) do
+    case parse_pointer(pointer) do
+      {:ok, [section | _] = segs} ->
+        if section in WidgetDraft.sections(),
+          do: {:ok, segs, 0},
+          else: {:error, "unknown draft section #{section}"}
+
+      {:ok, []} ->
+        {:error, "ops can't replace the whole draft"}
+
+      error ->
+        error
+    end
+  end
+
+  defp locate(_document, _path), do: {:error, "path must be a string"}
+
+  # A path an op writes: never a $id or the read-only asset manifest.
+  defp target(doc, path) do
+    with {:ok, segs, fixed} <- locate(doc, path) do
+      cond do
+        hd(segs) in @read_only_sections -> {:error, "#{hd(segs)} is managed by the asset API"}
+        "$id" in segs -> {:error, "$id is managed by the server"}
+        true -> {:ok, segs, fixed}
+      end
+    end
+  end
+
+  defp parse_pointer(""), do: {:ok, []}
+
+  defp parse_pointer("/" <> rest) do
+    {:ok,
+     rest
+     |> String.split("/")
+     |> Enum.map(&(&1 |> String.replace("~1", "/") |> String.replace("~0", "~")))}
+  end
+
+  defp parse_pointer(pointer), do: {:error, "invalid path #{pointer}"}
+
+  @doc "The JSON pointer of path segments."
+  def pointer(segs),
+    do:
+      Enum.map_join(
+        segs,
+        &("/" <> (&1 |> String.replace("~", "~0") |> String.replace("/", "~1")))
+      )
+
+  # The key of path segments in `doc`: anchored to the deepest template node
+  # containing them.
+  defp key(doc, ["template" | _] = segs) do
+    case doc["template"] |> nodes() |> deepest(segs) do
+      {node_segs, %{"$id" => id}} -> "#" <> id <> pointer(Enum.drop(segs, length(node_segs)))
+      _ -> pointer(segs)
+    end
+  end
+
+  defp key(_doc, segs), do: pointer(segs)
+
+  # The keys a write at `segs` touched (`written`: what `add`/`replace` changed).
+  # Overwriting a value also writes every template node inside it, so the write
+  # conflicts with edits of those nodes (their keys are anchored to them).
+  defp writes(doc, segs, written) when written == segs and hd(segs) == "template" do
+    inner =
+      for {node_segs, %{"$id" => id}} <- nodes(doc["template"]),
+          prefix?(segs, node_segs),
+          do: "#" <> id
+
+    [key(doc, written) | inner]
+  end
+
+  defp writes(doc, _segs, written), do: [key(doc, written)]
+
+  # The keys of the arrays the path's indexes (after the `fixed` segments a node
+  # address resolved) go through.
+  defp index_reads(doc, segs, fixed) do
+    for i <- fixed..(length(segs) - 1)//1,
+        container = Enum.take(segs, i),
+        match?({:ok, list} when is_list(list), fetch(doc, container)),
+        do: key(doc, container)
+  end
+
+  @doc """
+  Whether two sets of keys overlap: one is a prefix of (or equal to) another.
+  The key `""` (the whole draft) overlaps everything.
+  """
+  def overlap?(keys, other) do
+    other = Enum.map(other, &String.split(&1, "/"))
+
+    Enum.any?(keys, fn key ->
+      segs = String.split(key, "/")
+      Enum.any?(other, &(&1 == [""] or segs == [""] or prefix?(&1, segs) or prefix?(segs, &1)))
+    end)
+  end
+
+  defp prefix?(prefix, segs), do: Enum.take(segs, length(prefix)) == prefix
+
+  # --- JSON Patch primitives ------------------------------------------------------
+
+  @doc "The value at `segs` (from `resolve/2`): `{:ok, value}` or `{:error, message}`."
+  def fetch(value, []), do: {:ok, value}
+
+  def fetch(map, [key | rest]) when is_map(map) do
+    case Map.fetch(map, key) do
+      {:ok, child} -> fetch(child, rest)
+      :error -> {:error, "path not found"}
+    end
+  end
+
+  def fetch(list, [key | rest]) when is_list(list) do
+    with {:ok, index} <- index(key, length(list) - 1), do: fetch(Enum.at(list, index), rest)
+  end
+
+  def fetch(_value, _segs), do: {:error, "path not found"}
+
+  # Adds `value` at `segs`. Returns the document, the segments where the value
+  # landed (an appended "-" becomes its index) and what the add touched.
+  defp add(doc, segs, value) do
+    {parent_segs, [last]} = Enum.split(segs, -1)
+
+    with {:ok, parent} <- fetch(doc, parent_segs) do
+      case parent do
+        list when is_list(list) ->
+          with {:ok, index} <-
+                 if(last == "-", do: {:ok, length(list)}, else: index(last, length(list))),
+               {:ok, doc} <- update(doc, parent_segs, &{:ok, List.insert_at(&1, index, value)}) do
+            {:ok, doc, parent_segs ++ [Integer.to_string(index)], parent_segs}
+          end
+
+        map when is_map(map) ->
+          with {:ok, doc} <- update(doc, parent_segs, &{:ok, Map.put(&1, last, value)}) do
+            {:ok, doc, segs, segs}
+          end
+
+        _ ->
+          {:error, "path not found"}
+      end
+    end
+  end
+
+  # Removes the value at `segs`. Returns the document and what it touched.
+  defp remove(doc, segs) do
+    {parent_segs, [last]} = Enum.split(segs, -1)
+
+    with {:ok, _value} <- fetch(doc, segs),
+         {:ok, parent} <- fetch(doc, parent_segs),
+         {:ok, doc} <-
+           update(doc, parent_segs, fn
+             list when is_list(list) -> {:ok, List.delete_at(list, String.to_integer(last))}
+             map -> {:ok, Map.delete(map, last)}
+           end) do
+      {:ok, doc, if(is_list(parent), do: parent_segs, else: segs)}
+    end
+  end
+
+  defp put_existing(list, key, value) when is_list(list) do
+    with {:ok, index} <- index(key, length(list) - 1),
+         do: {:ok, List.replace_at(list, index, value)}
+  end
+
+  defp put_existing(map, key, value) when is_map(map), do: {:ok, Map.put(map, key, value)}
+
+  defp update_parent(doc, segs, fun) do
+    {parent_segs, [last]} = Enum.split(segs, -1)
+    update(doc, parent_segs, &fun.(&1, last))
+  end
+
+  defp update(value, [], fun), do: fun.(value)
+
+  defp update(map, [key | rest], fun) when is_map(map) do
+    with {:ok, child} <- fetch(map, [key]),
+         {:ok, child} <- update(child, rest, fun),
+         do: {:ok, Map.put(map, key, child)}
+  end
+
+  defp update(list, [key | rest], fun) when is_list(list) do
+    with {:ok, index} <- index(key, length(list) - 1),
+         {:ok, child} <- update(Enum.at(list, index), rest, fun),
+         do: {:ok, List.replace_at(list, index, child)}
+  end
+
+  defp update(_value, _segs, _fun), do: {:error, "path not found"}
+
+  defp index(key, max) do
+    with true <- is_binary(key) and Regex.match?(~r/^(0|[1-9][0-9]*)$/, key),
+         index when index <= max <- String.to_integer(key) do
+      {:ok, index}
+    else
+      _ -> {:error, "invalid array index #{key}"}
+    end
+  end
+
+  # --- Template nodes and $ids ----------------------------------------------------
+
+  @doc """
+  The template's nodes in traversal order (depth first, children by index), as
+  `{segments, node}` with segments from the document root (`["template", ...]`).
+  """
+  def nodes(template), do: template |> walk(["template"], []) |> Enum.reverse()
+
+  defp walk(%{} = node, segs, acc) do
+    acc = [{segs, node} | acc]
+
+    acc =
+      case node["components"] do
+        children when is_list(children) ->
+          children
+          |> Enum.with_index()
+          |> Enum.reduce(acc, fn {child, index}, acc ->
+            walk(child, segs ++ ["components", Integer.to_string(index)], acc)
+          end)
+
+        _ ->
+          acc
+      end
+
+    case node["component"] do
+      %{} = child -> walk(child, segs ++ ["component"], acc)
+      _ -> acc
+    end
+  end
+
+  defp walk(_value, _segs, acc), do: acc
+
+  @doc """
+  Gives every template node without a valid, unique `$id` a new one. Returns
+  `{template, assigned_ids}`.
+  """
+  def assign_ids(template) do
+    {:ok, %{"template" => template}, [], [], ids} =
+      ensure_ids(%{"template" => template}, ["template"], [], [])
+
+    {template, ids}
+  end
+
+  # New ids for the nodes at or under `segs` that have none or one that is taken,
+  # by nodes elsewhere or earlier in the subtree.
+  defp ensure_ids(doc, ["template" | _] = segs, writes, reads) do
+    {inside, outside} = Enum.split_with(nodes(doc["template"]), fn {s, _} -> prefix?(segs, s) end)
+    taken = MapSet.new(outside, fn {_segs, node} -> node["$id"] end)
+
+    {doc, _taken, ids} =
+      Enum.reduce(inside, {doc, taken, []}, fn {node_segs, node}, {doc, taken, ids} ->
+        id = node["$id"]
+
+        if is_binary(id) and Regex.match?(@id_pattern, id) and not MapSet.member?(taken, id) do
+          {doc, MapSet.put(taken, id), ids}
+        else
+          id = new_id(taken)
+          {:ok, doc} = update(doc, node_segs, &{:ok, Map.put(&1, "$id", id)})
+          {doc, MapSet.put(taken, id), [id | ids]}
+        end
+      end)
+
+    {:ok, doc, writes, reads, Enum.reverse(ids)}
+  end
+
+  defp ensure_ids(doc, _segs, writes, reads), do: {:ok, doc, writes, reads, []}
+
+  defp new_id(taken) do
+    id = 5 |> :crypto.strong_rand_bytes() |> Base.encode32(case: :lower, padding: false)
+    if MapSet.member?(taken, id), do: new_id(taken), else: id
+  end
+
+  @doc "The template without `$id`s, as players get it."
+  def strip_ids(%{} = node) do
+    node
+    |> Map.delete("$id")
+    |> then(fn
+      %{"components" => children} = node when is_list(children) ->
+        Map.put(node, "components", Enum.map(children, &strip_ids/1))
+
+      node ->
+        node
+    end)
+    |> then(fn
+      %{"component" => %{} = child} = node -> Map.put(node, "component", strip_ids(child))
+      node -> node
+    end)
+  end
+
+  def strip_ids(value), do: value
+
+  @doc """
+  The `$id` of the deepest node (of `nodes/1`) containing a JSON pointer, or nil.
+  """
+  def node_id_at(nodes, "/template" <> _ = pointer) do
+    {:ok, segs} = parse_pointer(pointer)
+
+    case deepest(nodes, segs) do
+      {_segs, node} -> node["$id"]
+      nil -> nil
+    end
+  end
+
+  def node_id_at(_nodes, _pointer), do: nil
+
+  defp deepest(nodes, segs) do
+    nodes
+    |> Enum.filter(fn {node_segs, _node} -> prefix?(node_segs, segs) end)
+    |> Enum.max_by(fn {node_segs, _node} -> length(node_segs) end, fn -> nil end)
+  end
+end

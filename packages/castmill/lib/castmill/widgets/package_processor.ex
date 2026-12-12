@@ -284,6 +284,71 @@ defmodule Castmill.Widgets.PackageProcessor do
     end
   end
 
+  @doc """
+  Checks a single asset file (e.g. one uploaded in the widget designer) against
+  the package rules: the category's allowed extensions and size cap, content
+  that matches the extension (magic bytes; text for CSS and SVG), and no active
+  content in SVGs. `filename` gives the extension. Returns
+  `{:ok, content_type}` or `{:error, message}`.
+  """
+  def validate_asset(category, filename, body) when is_binary(filename) and is_binary(body) do
+    ext = filename |> Path.extname() |> String.downcase()
+
+    cond do
+      not Map.has_key?(@allowed_extensions, category) ->
+        {:error, "Unknown asset category (use #{Enum.join(Map.keys(@allowed_extensions), ", ")})"}
+
+      ext not in @allowed_extensions[category] ->
+        {:error,
+         "#{category} must be one of #{Enum.join(@allowed_extensions[category], ", ")} files"}
+
+      byte_size(body) > @max_file_size[category] ->
+        {:error, "Asset exceeds maximum size of #{format_size(@max_file_size[category])}"}
+
+      not content_matches?(ext, body) ->
+        {:error, "The file content does not match its #{ext} extension"}
+
+      ext == ".svg" and not safe_svg?(body) ->
+        {:error, "SVG files must not contain scripts, event handlers or external references"}
+
+      true ->
+        {:ok, get_mime_type(ext)}
+    end
+  end
+
+  def validate_asset(_category, _filename, _body), do: {:error, "Invalid asset"}
+
+  defp content_matches?(".png", <<0x89, "PNG", 13, 10, 26, 10, _::binary>>), do: true
+  defp content_matches?(ext, <<0xFF, 0xD8, 0xFF, _::binary>>) when ext in ~w(.jpg .jpeg), do: true
+  defp content_matches?(".gif", <<"GIF8", v, "a", _::binary>>) when v in [?7, ?9], do: true
+  defp content_matches?(".webp", <<"RIFF", _::32, "WEBP", _::binary>>), do: true
+  defp content_matches?(".ico", <<0, 0, 1, 0, _::binary>>), do: true
+  defp content_matches?(".woff", <<"wOFF", _::binary>>), do: true
+  defp content_matches?(".woff2", <<"wOF2", _::binary>>), do: true
+  defp content_matches?(".ttf", <<0, 1, 0, 0, _::binary>>), do: true
+  defp content_matches?(".ttf", <<"true", _::binary>>), do: true
+  defp content_matches?(".otf", <<"OTTO", _::binary>>), do: true
+  defp content_matches?(".css", body), do: String.valid?(body)
+  defp content_matches?(".svg", body), do: String.valid?(body) and body =~ ~r/<svg[\s>]/i
+  defp content_matches?(_ext, _body), do: false
+
+  # SVGs are refused rather than rewritten when they could run code or load
+  # other resources: they are served from public storage as they are.
+  @unsafe_svg [
+    ~r/<\s*(script|foreignobject|iframe|embed|object|audio|video)\b/i,
+    ~r/<!(doctype|entity)/i,
+    ~r/<\?xml-stylesheet/i,
+    ~r/[\s\/"']on[a-z]+\s*=/i,
+    ~r/javascript\s*:/i,
+    ~r/@import/i,
+    ~r/url\s*\(\s*["']?\s*(?!#|data:image\/)/i,
+    ~r/href\s*=\s*(?!["']\s*(#|data:image\/))/i,
+    # Animations can set a link's target, which the checks above don't see.
+    ~r/attributename\s*=\s*["']?\s*(xlink:)?href/i
+  ]
+
+  defp safe_svg?(body), do: not Enum.any?(@unsafe_svg, &Regex.match?(&1, body))
+
   defp get_asset_category(path) do
     cond do
       String.contains?(path, "/icons/") -> "icons"

@@ -514,6 +514,23 @@ defmodule CastmillWeb.Router do
       :validate_widget
     )
 
+    # Widget authoring: starters, drafts, publish, clone, fixtures, assets and
+    # designer state (see agents/systems/WIDGET-AUTHORING.md). POST /widgets
+    # without a package file creates a widget with a draft.
+    scope "/organizations/:organization_id/widgets" do
+      get("/starters", WidgetAuthoringController, :starters)
+      get("/:widget_id/draft", WidgetAuthoringController, :show_draft)
+      patch("/:widget_id/draft", WidgetAuthoringController, :patch_draft)
+      post("/:widget_id/publish", WidgetAuthoringController, :publish)
+      post("/:widget_id/discard", WidgetAuthoringController, :discard)
+      post("/:widget_id/clone", WidgetAuthoringController, :clone)
+      put("/:widget_id/fixtures/:name", WidgetAuthoringController, :put_fixture)
+      delete("/:widget_id/fixtures/:name", WidgetAuthoringController, :delete_fixture)
+      post("/:widget_id/assets", WidgetAuthoringController, :upload_asset)
+      delete("/:widget_id/assets/:category/:name", WidgetAuthoringController, :delete_asset)
+      get("/:widget_id/designer", WidgetAuthoringController, :designer_state)
+    end
+
     # Get a widget by ID
     get(
       "/organizations/:organization_id/widgets/:widget_id",

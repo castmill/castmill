@@ -126,8 +126,7 @@ defmodule CastmillWeb.OrganizationController do
   end
 
   def check_access(actor_id, :update_widget, %{"organization_id" => organization_id}) do
-    # Only admins can update widgets for now
-    {:ok, Organizations.is_admin?(organization_id, actor_id)}
+    {:ok, Organizations.has_access(organization_id, actor_id, "widgets", :update)}
   end
 
   def check_access(actor_id, :list_members, %{"organization_id" => organization_id}) do
@@ -388,6 +387,13 @@ defmodule CastmillWeb.OrganizationController do
     end
   end
 
+  defp can_author_widgets?(conn, organization_id) do
+    case conn.assigns[:current_actor] || conn.assigns[:current_user] do
+      %{id: actor_id} -> Organizations.has_access(organization_id, actor_id, "widgets", :update)
+      _ -> false
+    end
+  end
+
   # Lists the widgets available to the organization: its own, its network's and system
   # widgets (restricted ones only when enabled for it).
   def list_widgets(conn, %{"organization_id" => organization_id} = params) do
@@ -397,7 +403,9 @@ defmodule CastmillWeb.OrganizationController do
       page_size: String.to_integer(params["page_size"] || "10"),
       search: params["search"],
       key: params["key"] || "name",
-      direction: params["direction"] || "ascending"
+      direction: params["direction"] || "ascending",
+      # The widgets page also lists unpublished designer drafts, to authors only.
+      drafts: params["drafts"] == "true" and can_author_widgets?(conn, organization_id)
     }
 
     widgets = Castmill.Widgets.list_available_widgets(organization_id, query_params)
@@ -453,7 +461,10 @@ defmodule CastmillWeb.OrganizationController do
     end
   end
 
-  def create_widget(conn, %{"organization_id" => organization_id, "widget" => widget_file}) do
+  def create_widget(conn, %{
+        "organization_id" => organization_id,
+        "widget" => %Plug.Upload{} = widget_file
+      }) do
     alias Castmill.Widgets.PackageProcessor
 
     case PackageProcessor.process_upload(widget_file) do
@@ -469,6 +480,10 @@ defmodule CastmillWeb.OrganizationController do
         render_create_widget_error(conn, error)
     end
   end
+
+  # Without a package file: a new widget with a draft, from a starter or the
+  # given sections (same widgets :create permission).
+  def create_widget(conn, params), do: CastmillWeb.WidgetAuthoringController.create(conn, params)
 
   defp create_widget_from_package(conn, organization_id, widget_data, assets) do
     # Get the slug from widget data (or generate one from name)
@@ -678,9 +693,11 @@ defmodule CastmillWeb.OrganizationController do
   def delete_widget(conn, %{"organization_id" => organization_id, "widget_id" => widget_id}) do
     with widget when not is_nil(widget) <-
            Castmill.Widgets.get_organization_widget(organization_id, widget_id),
+         asset_keys = Castmill.Widgets.Packages.asset_keys(widget.id),
          {:ok, _} <- Castmill.Widgets.delete_widget_with_cascade(widget) do
-      # Also delete the widget's assets
+      # Also delete the widget's assets: package uploads and designer uploads
       Castmill.Widgets.AssetStorage.delete_assets(widget.slug)
+      Castmill.Widgets.Packages.release_assets(widget.slug, asset_keys)
       send_resp(conn, :no_content, "")
     else
       nil ->

@@ -1,0 +1,390 @@
+{
+  "id": "big-number",
+  "order": 8,
+  "name": "Big number",
+  "description": "A key figure from your data, with its change.",
+  "aspect_ratio": "16:9",
+  "template": {
+    "type": "group",
+    "name": "root",
+    "fontScale": true,
+    "previewTime": 1000,
+    "style": {
+      "position": "relative",
+      "width": "100%",
+      "height": "100%",
+      "overflow": "hidden",
+      "box-sizing": "border-box",
+      "font-family": "Helvetica, Arial, sans-serif",
+      "background": {
+        "key": "options.background",
+        "default": "#18181b"
+      }
+    },
+    "components": [
+      {
+        "type": "group",
+        "name": "panel",
+        "style": {
+          "position": "absolute",
+          "left": "8%",
+          "top": "10%",
+          "width": "84%",
+          "height": "80%"
+        },
+        "animations": [
+          {
+            "keyframes": [
+              {
+                "from": {
+                  "opacity": 0,
+                  "yPercent": 6,
+                  "duration": 0.8,
+                  "ease": "power2.out"
+                }
+              }
+            ]
+          }
+        ],
+        "components": [
+          {
+            "type": "text",
+            "name": "label",
+            "opts": {
+              "text": {
+                "key": "options.label",
+                "default": ""
+              },
+              "autofit": {
+                "maxSize": 7
+              }
+            },
+            "style": {
+              "height": "18%",
+              "color": {
+                "key": "options.text_color",
+                "default": "#e4e4e7"
+              },
+              "white-space": "nowrap"
+            }
+          },
+          {
+            "type": "text",
+            "name": "value",
+            "opts": {
+              "text": {
+                "concat": [
+                  {
+                    "fmt": "{data.value | number}"
+                  },
+                  {
+                    "key": "options.unit",
+                    "default": ""
+                  }
+                ]
+              },
+              "autofit": {
+                "maxSize": 36
+              }
+            },
+            "style": {
+              "height": "52%",
+              "color": {
+                "key": "options.accent",
+                "default": "#a3e635"
+              },
+              "font-weight": "700",
+              "white-space": "nowrap"
+            }
+          },
+          {
+            "type": "text",
+            "name": "change",
+            "when": {
+              "key": "data.change"
+            },
+            "opts": {
+              "text": {
+                "concat": [
+                  {
+                    "cond": {
+                      "key": "data.change",
+                      "gte": 0,
+                      "then": "▲ ",
+                      "else": "▼ "
+                    }
+                  },
+                  {
+                    "fmt": "{data.change | number:1} %"
+                  }
+                ]
+              },
+              "autofit": {
+                "maxSize": 7
+              }
+            },
+            "style": {
+              "height": "18%",
+              "margin-top": "4%",
+              "color": {
+                "cond": {
+                  "key": "data.change",
+                  "gte": 0,
+                  "then": "#22c55e",
+                  "else": "#ef4444"
+                }
+              },
+              "white-space": "nowrap"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "options_schema": {
+    "label": {
+      "type": "string",
+      "default": "Visitors today",
+      "order": 1
+    },
+    "unit": {
+      "type": "string",
+      "default": "",
+      "order": 2
+    },
+    "accent": {
+      "type": "color",
+      "default": "#a3e635",
+      "order": 3
+    },
+    "background": {
+      "type": "color",
+      "default": "#18181b",
+      "order": 4
+    },
+    "text_color": {
+      "type": "color",
+      "default": "#e4e4e7",
+      "order": 5
+    }
+  },
+  "data_schema": {
+    "value": {
+      "type": "number",
+      "default": 0
+    },
+    "change": {
+      "type": "number"
+    }
+  },
+  "fixtures": [
+    {
+      "name": "Growing",
+      "options": {},
+      "data": {
+        "value": 12840,
+        "change": 4.2
+      }
+    },
+    {
+      "name": "Falling",
+      "options": {},
+      "data": {
+        "value": 9310,
+        "change": -3.1
+      }
+    }
+  ],
+  "translations": {
+    "en": {
+      "name": "Big number",
+      "description": "A key figure from your data, with its change.",
+      "options": {
+        "label": {
+          "label": "Label"
+        },
+        "unit": {
+          "label": "Unit"
+        },
+        "accent": {
+          "label": "Accent color"
+        },
+        "background": {
+          "label": "Background"
+        },
+        "text_color": {
+          "label": "Text color"
+        }
+      }
+    },
+    "es": {
+      "name": "Cifra destacada",
+      "description": "Una cifra clave de tus datos, con su variación.",
+      "options": {
+        "label": {
+          "label": "Etiqueta"
+        },
+        "unit": {
+          "label": "Unidad"
+        },
+        "accent": {
+          "label": "Color de acento"
+        },
+        "background": {
+          "label": "Fondo"
+        },
+        "text_color": {
+          "label": "Color del texto"
+        }
+      }
+    },
+    "sv": {
+      "name": "Nyckeltal",
+      "description": "Ett nyckeltal från dina data, med dess förändring.",
+      "options": {
+        "label": {
+          "label": "Etikett"
+        },
+        "unit": {
+          "label": "Enhet"
+        },
+        "accent": {
+          "label": "Accentfärg"
+        },
+        "background": {
+          "label": "Bakgrund"
+        },
+        "text_color": {
+          "label": "Textfärg"
+        }
+      }
+    },
+    "de": {
+      "name": "Kennzahl",
+      "description": "Eine Kennzahl aus Ihren Daten, mit ihrer Veränderung.",
+      "options": {
+        "label": {
+          "label": "Beschriftung"
+        },
+        "unit": {
+          "label": "Einheit"
+        },
+        "accent": {
+          "label": "Akzentfarbe"
+        },
+        "background": {
+          "label": "Hintergrund"
+        },
+        "text_color": {
+          "label": "Textfarbe"
+        }
+      }
+    },
+    "fr": {
+      "name": "Chiffre clé",
+      "description": "Un chiffre clé de vos données, avec son évolution.",
+      "options": {
+        "label": {
+          "label": "Libellé"
+        },
+        "unit": {
+          "label": "Unité"
+        },
+        "accent": {
+          "label": "Couleur d'accent"
+        },
+        "background": {
+          "label": "Arrière-plan"
+        },
+        "text_color": {
+          "label": "Couleur du texte"
+        }
+      }
+    },
+    "zh": {
+      "name": "关键数字",
+      "description": "来自数据的关键数字及其变化。",
+      "options": {
+        "label": {
+          "label": "标签"
+        },
+        "unit": {
+          "label": "单位"
+        },
+        "accent": {
+          "label": "强调色"
+        },
+        "background": {
+          "label": "背景"
+        },
+        "text_color": {
+          "label": "文字颜色"
+        }
+      }
+    },
+    "ar": {
+      "name": "رقم بارز",
+      "description": "رقم رئيسي من بياناتك مع مقدار تغيّره.",
+      "options": {
+        "label": {
+          "label": "التسمية"
+        },
+        "unit": {
+          "label": "الوحدة"
+        },
+        "accent": {
+          "label": "لون التمييز"
+        },
+        "background": {
+          "label": "الخلفية"
+        },
+        "text_color": {
+          "label": "لون النص"
+        }
+      }
+    },
+    "ko": {
+      "name": "핵심 지표",
+      "description": "데이터의 핵심 수치와 변화량입니다.",
+      "options": {
+        "label": {
+          "label": "레이블"
+        },
+        "unit": {
+          "label": "단위"
+        },
+        "accent": {
+          "label": "강조 색상"
+        },
+        "background": {
+          "label": "배경"
+        },
+        "text_color": {
+          "label": "텍스트 색상"
+        }
+      }
+    },
+    "ja": {
+      "name": "大きな数値",
+      "description": "データの主要な数値とその変化。",
+      "options": {
+        "label": {
+          "label": "ラベル"
+        },
+        "unit": {
+          "label": "単位"
+        },
+        "accent": {
+          "label": "アクセントカラー"
+        },
+        "background": {
+          "label": "背景"
+        },
+        "text_color": {
+          "label": "文字色"
+        }
+      }
+    }
+  },
+  "fonts": []
+}

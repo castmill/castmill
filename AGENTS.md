@@ -31,6 +31,7 @@ agents/
 | Widget Assets                        | `agents/systems/WIDGET-ASSETS.md`       |
 | Widget Scopes (tenant isolation)     | `agents/systems/WIDGET-SCOPES.md`       |
 | Widget template lint (old players)   | `agents/systems/WIDGET-TEMPLATE-LINT.md` |
+| Widget authoring (drafts, publish)   | `agents/systems/WIDGET-AUTHORING.md`    |
 | Notifications                        | `agents/systems/notifications.md`       |
 | AI Agents & MCP Server               | `agents/systems/AI-AGENTS-MCP.md`       |
 | Automations (event-driven actions)   | `agents/systems/AUTOMATIONS.md`         |
