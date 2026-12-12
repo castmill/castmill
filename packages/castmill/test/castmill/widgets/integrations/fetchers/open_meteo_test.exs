@@ -643,6 +643,27 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteoTest do
                {"snow_ongoing", "Snow for the next hours"}
     end
 
+    test "3b. precipitation changing kind" do
+      # Rain until 16:00, then snow for the rest of the window: not "rain ongoing".
+      assert headline(%{"weather_code" => 61}, %{
+               "weather_code" => List.duplicate(61, 16) ++ List.duplicate(71, 152)
+             }) == {"rain_to_snow", "Rain turning to snow by 16:00"}
+
+      # Rain until 16:00, snow until 20:00, then dry: the rain ends at 16:00, not 20:00.
+      assert headline(%{"weather_code" => 63}, %{
+               "weather_code" => codes(Enum.map(14..15, &{&1, 63}) ++ Enum.map(16..19, &{&1, 73}))
+             }) == {"rain_to_snow", "Rain turning to snow by 16:00"}
+
+      assert headline(%{"weather_code" => 71}, %{
+               "weather_code" => codes([{14, 71}, {15, 71}, {16, 61}])
+             }) == {"snow_to_rain", "Snow turning to rain by 16:00"}
+
+      # Showers and steady rain are the same kind.
+      assert headline(%{"weather_code" => 80}, %{
+               "weather_code" => codes([{14, 80}, {15, 61}])
+             }) == {"rain_until", "Rain easing by 16:00"}
+    end
+
     test "4. precipitation later" do
       pops = List.duplicate(10, 168) |> put_at([{17, 40}, {19, 70}, {16, 60}])
 

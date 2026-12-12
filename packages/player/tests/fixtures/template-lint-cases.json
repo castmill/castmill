@@ -1,5 +1,5 @@
 {
-  "$comment": "Shared TemplateLint cases: run by packages/castmill/test/castmill/widgets/template_lint_test.exs and packages/player/tests/template-lint.spec.ts. Both implementations must return exactly `expected` (message_key is always templateLint.<rule>).",
+  "$comment": "Shared TemplateLint cases: run by packages/castmill/test/castmill/widgets/template_lint_test.exs and packages/player/tests/template-lint.spec.ts. Both implementations must return exactly `expected` (message_key is always templateLint.<rule>) and, when a case has `messages`, those English descriptions.",
   "cases": [
     {
       "name": "a clean fontScale template has no findings",
@@ -1255,6 +1255,385 @@
           "params": {
             "key": "a/b~c",
             "type": "group"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a single-page list inside a scroller is repeated with its videos",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "scroller",
+              "name": "s",
+              "opts": {
+                "items": []
+              },
+              "component": {
+                "type": "paginated-list",
+                "name": "page",
+                "opts": {
+                  "items": [],
+                  "activeOnly": true,
+                  "pageSize": 1
+                },
+                "component": {
+                  "type": "video",
+                  "name": "v1",
+                  "opts": {
+                    "url": "a.mp4"
+                  }
+                }
+              }
+            },
+            {
+              "type": "paginated-list",
+              "name": "outer",
+              "opts": {
+                "items": [],
+                "activeOnly": true,
+                "pageSize": 1
+              },
+              "component": {
+                "type": "paginated-list",
+                "name": "inner",
+                "opts": {
+                  "items": [],
+                  "activeOnly": true,
+                  "pageSize": 1
+                },
+                "component": {
+                  "type": "video",
+                  "name": "v2",
+                  "opts": {
+                    "url": "a.mp4"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "video-in-list",
+          "path": "/template/components/0/component/component",
+          "node_name": "v1",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "name": "an unknown type that is not a string",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": {
+                "kind": "x"
+              },
+              "name": "object"
+            },
+            {
+              "type": ["x", 1],
+              "name": "array"
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "unknown-type",
+          "path": "/template/components/0",
+          "node_name": "object",
+          "params": {
+            "type": {
+              "kind": "x"
+            }
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "unknown-type",
+          "path": "/template/components/1",
+          "node_name": "array",
+          "params": {
+            "type": ["x", 1]
+          }
+        }
+      ],
+      "messages": [
+        "/template/components/0: Unknown component type {\"kind\":\"x\"}: the player cannot render this template.",
+        "/template/components/1: Unknown component type [\"x\",1]: the player cannot render this template."
+      ]
+    },
+    {
+      "name": "only the values a binding can render are checked as CSS",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "group",
+              "name": "cond-operand",
+              "style": {
+                "display": {
+                  "cond": {
+                    "key": "options.layout",
+                    "eq": "grid",
+                    "then": "flex",
+                    "else": "block"
+                  }
+                }
+              }
+            },
+            {
+              "type": "group",
+              "name": "cond-branch",
+              "style": {
+                "display": {
+                  "cond": {
+                    "key": "options.layout",
+                    "eq": "x",
+                    "then": "flex",
+                    "else": "grid"
+                  }
+                }
+              }
+            },
+            {
+              "type": "group",
+              "name": "default",
+              "style": {
+                "display": {
+                  "key": "options.display",
+                  "default": "grid"
+                }
+              }
+            },
+            {
+              "type": "group",
+              "name": "first",
+              "style": {
+                "display": {
+                  "first": [
+                    {
+                      "key": "options.display"
+                    },
+                    "-ms-grid"
+                  ]
+                }
+              }
+            },
+            {
+              "type": "group",
+              "name": "switch-case-name",
+              "style": {
+                "display": {
+                  "switch": {
+                    "key": "options.layout",
+                    "cases": {
+                      "grid": "flex",
+                      "default": "block"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "group",
+              "name": "switch-case",
+              "style": {
+                "display": {
+                  "switch": {
+                    "key": "options.layout",
+                    "cases": {
+                      "a": "grid",
+                      "default": "block"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "group",
+              "name": "concat",
+              "style": {
+                "display": {
+                  "concat": [
+                    "inline-",
+                    {
+                      "key": "options.d",
+                      "default": "grid"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "group",
+              "name": "list-metadata",
+              "style": {
+                "display": {
+                  "list": {
+                    "key": "options.grid",
+                    "where": [
+                      {
+                        "key": "$.k",
+                        "eq": "grid"
+                      }
+                    ],
+                    "sort": "grid",
+                    "item": "$",
+                    "join": " "
+                  }
+                }
+              }
+            },
+            {
+              "type": "group",
+              "name": "list-items",
+              "style": {
+                "display": {
+                  "list": {
+                    "items": [
+                      "block",
+                      {
+                        "key": "options.d",
+                        "default": "grid"
+                      }
+                    ],
+                    "join": " "
+                  }
+                }
+              }
+            },
+            {
+              "type": "group",
+              "name": "fmt",
+              "style": {
+                "display": {
+                  "fmt": "{options.d} grid"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/1/style/display",
+          "node_name": "cond-branch",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/2/style/display",
+          "node_name": "default",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/3/style/display",
+          "node_name": "first",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/5/style/display",
+          "node_name": "switch-case",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/6/style/display",
+          "node_name": "concat",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/8/style/display",
+          "node_name": "list-items",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/9/style/display",
+          "node_name": "fmt",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        }
+      ]
+    },
+    {
+      "name": "keyword bans apply only to the properties they belong to",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "display": "inline-grid",
+            "font-family": "'Grid Sans', 'sticky notes', sans-serif",
+            "position": "sticky",
+            "transition-property": "grid"
+          }
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/display",
+          "node_name": "root",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "css-degraded",
+          "path": "/template/style/position",
+          "node_name": "root",
+          "params": {
+            "property": "position",
+            "feature": "sticky"
           }
         }
       ]
