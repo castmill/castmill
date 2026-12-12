@@ -22,6 +22,10 @@ defmodule Castmill.Widgets.TemplateLintTest do
 
         assert project(findings) == @test_case["expected"]
 
+        if messages = @test_case["messages"] do
+          assert Enum.map(findings, &TemplateLint.describe/1) == messages
+        end
+
         for finding <- findings do
           assert finding.message_key == "templateLint." <> finding.rule
 
@@ -119,6 +123,72 @@ defmodule Castmill.Widgets.TemplateLintTest do
              Validation.report(widget)
 
     assert message =~ "has no type"
+  end
+
+  test "Validation.report reports sample data of the wrong type instead of crashing" do
+    widget = %{"template" => %{"type" => "group"}, "data_schema" => %{"flag" => "boolean"}}
+
+    assert %{valid: false, findings: [%{rule: "data", message: message}]} =
+             Validation.report(widget, data: %{"flag" => "yes"})
+
+    assert message =~ "flag"
+  end
+
+  test "Validation.report skips sample data when the data schema is invalid" do
+    widget = %{"template" => %{"type" => "group"}, "data_schema" => %{"flag" => "bool"}}
+
+    assert %{findings: [%{rule: "data-schema"}]} =
+             Validation.report(widget, data: %{"flag" => "yes"})
+  end
+
+  test "Validation.report cuts long values echoed in findings" do
+    long = String.duplicate("a", 60_000)
+    template = %{"type" => "group", "style" => %{"font-family" => long}}
+
+    assert %{truncated: false, findings: [%{rule: "font-stack"} = finding]} =
+             Validation.report(%{"template" => template})
+
+    assert String.length(finding.params["value"]) == 500
+    assert byte_size(finding.message) < 1_000
+  end
+
+  test "Validation.report cuts long node names" do
+    template = %{"type" => "group", "name" => String.duplicate("n", 120_000), "bogus" => 1}
+
+    assert %{truncated: false, findings: [%{rule: "unknown-key", node_name: name}]} =
+             Validation.report(%{"template" => template})
+
+    assert String.length(name) == 500
+  end
+
+  test "Validation.report turns a malformed schema into a finding" do
+    # A list as a field type, and non-string defaults for url/color fields.
+    for schema <- [
+          %{"a" => ["string"]},
+          %{"a" => %{"type" => "url", "default" => 1}},
+          %{"a" => %{"type" => "color", "default" => %{}}}
+        ] do
+      widget = %{"template" => %{"type" => "group"}, "data_schema" => schema}
+
+      assert %{findings: [%{rule: "data-schema", message: message}]} =
+               Validation.report(widget)
+
+      assert is_binary(message)
+    end
+  end
+
+  test "Validation.report keeps its findings within the byte budget" do
+    # 100 unknown keys whose JSON pointers alone are 2 KB each.
+    template =
+      Map.new(1..100, &{"x#{&1}" <> String.duplicate("k", 2_000), 1})
+      |> Map.put("type", "group")
+
+    report = Validation.report(%{"template" => template})
+
+    assert report.warnings == 100
+    assert report.truncated
+    assert length(report.findings) in 1..99
+    assert byte_size(Jason.encode!(report)) < 100_000
   end
 
   describe "Validation.template_warnings" do

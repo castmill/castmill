@@ -232,6 +232,24 @@ defmodule Castmill.WidgetsTest do
       {:ok, %{"field_a" => "abc", "field_b" => 123}} = Schema.validate_data(schema, data)
     end
 
+    test "validate_data/2 returns errors for every type mismatch" do
+      for {type, value} <- [
+            {"boolean", "yes"},
+            {"color", 1},
+            {"url", true},
+            {"city", 1},
+            {%{"type" => "map", "schema" => %{"a" => "string"}}, "x"},
+            {%{"type" => "list", "items" => "boolean"}, ["yes"]},
+            {%{"type" => "unknown"}, 1}
+          ] do
+        assert {:error, message} = Schema.validate_data(%{"f" => type}, %{"f" => value})
+        assert is_binary(message)
+      end
+
+      assert {:error, _} = Schema.validate_data(%{"f" => "string"}, ["not", "a", "map"])
+      assert {:ok, %{}} = Schema.validate_data(nil, %{"f" => 1})
+    end
+
     test "validate_data/1 validates data and fills in defaults" do
       schema = %{
         "field_a" => %{"type" => "string", "required" => true},

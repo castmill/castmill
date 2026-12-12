@@ -1,5 +1,5 @@
 {
-  "$comment": "Template lint rule table, shared by Castmill.Widgets.TemplateLint (Elixir) and lintTemplate (@castmill/player/lint). Edit it here; both read it. Cases: packages/player/tests/fixtures/template-lint-cases.json. Docs: agents/systems/WIDGET-TEMPLATE-LINT.md.",
+  "$comment": "Template lint rule table, shared by Castmill.Widgets.TemplateLint (Elixir) and lintTemplate (@castmill/player/lint). Edit it here; both read it. A css value pattern with `properties` only applies to those properties. Cases: packages/player/tests/fixtures/template-lint-cases.json. Docs: agents/systems/WIDGET-TEMPLATE-LINT.md.",
   "version": 1,
   "nodeKeys": [
     "type",
@@ -113,7 +113,11 @@
         "grid-row"
       ],
       "values": [
-        { "name": "grid", "pattern": "\\bgrid\\b" },
+        {
+          "name": "grid",
+          "pattern": "\\bgrid\\b",
+          "properties": ["display"]
+        },
         { "name": "var()", "pattern": "var\\(" },
         { "name": "clamp()/min()/max()", "pattern": "\\b(clamp|min|max)\\(" },
         { "name": "conic-gradient", "pattern": "conic-gradient" },
@@ -125,7 +129,13 @@
     },
     "css-degraded": {
       "properties": ["gap", "row-gap", "column-gap"],
-      "values": [{ "name": "sticky", "pattern": "\\bsticky\\b" }]
+      "values": [
+        {
+          "name": "sticky",
+          "pattern": "\\bsticky\\b",
+          "properties": ["position"]
+        }
+      ]
     },
     "font-scale-unit": {
       "fontScaleOnly": true,
