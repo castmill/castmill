@@ -351,6 +351,67 @@ defmodule CastmillWeb.WidgetOAuthControllerTest do
     end
   end
 
+  describe "authorize/2 with a widget_config_id" do
+    test "signs the organization's own config into the state", %{
+      conn: conn,
+      organization: organization,
+      widget: widget,
+      integration: integration,
+      user: user
+    } do
+      widget_config = config_in(organization, widget)
+      conn = authorize(conn, user, integration, organization, widget_config.id)
+
+      %{"state" => state} = URI.decode_query(URI.parse(redirected_to(conn, 302)).query)
+      assert {:ok, context} = GenericOAuth.validate_state(state)
+      assert context.widget_config_id == widget_config.id
+    end
+
+    test "returns 404 for a config of another organization", %{
+      conn: conn,
+      organization: organization,
+      widget: widget,
+      integration: integration,
+      user: user
+    } do
+      widget_config = config_in(organization_fixture(), widget)
+      conn = authorize(conn, user, integration, organization, widget_config.id)
+
+      assert json_response(conn, 404)["error"] == "Widget config not found"
+    end
+
+    test "returns 404 for a config of another widget", %{
+      conn: conn,
+      organization: organization,
+      integration: integration,
+      user: user
+    } do
+      other_widget =
+        widget_fixture(%{
+          name: "Other widget #{System.unique_integer([:positive])}",
+          slug: "other-widget-#{System.unique_integer([:positive])}",
+          template: %{"type" => "group"}
+        })
+
+      widget_config = config_in(organization, other_widget)
+      conn = authorize(conn, user, integration, organization, widget_config.id)
+
+      assert json_response(conn, 404)["error"] == "Widget config not found"
+    end
+
+    test "returns 404 for a nonexistent or malformed config", %{
+      conn: conn,
+      organization: organization,
+      integration: integration,
+      user: user
+    } do
+      for widget_config_id <- [Ecto.UUID.generate(), "not-a-uuid", ""] do
+        response = authorize(conn, user, integration, organization, widget_config_id)
+        assert json_response(response, 404)["error"] == "Widget config not found"
+      end
+    end
+  end
+
   describe "callback_unified/2" do
     test "handles OAuth error from provider", %{
       conn: conn,
@@ -533,6 +594,21 @@ defmodule CastmillWeb.WidgetOAuthControllerTest do
       assert context.integration_id == integration.id
       assert context.organization_id == organization.id
     end
+  end
+
+  defp config_in(organization, widget) do
+    playlist = playlist_fixture(%{organization_id: organization.id})
+    item = playlist_item_fixture(%{playlist_id: playlist.id, offset: 0, duration: 1000})
+    widget_config_fixture(%{widget_id: widget.id, playlist_item_id: item.id, options: %{}})
+  end
+
+  defp authorize(conn, user, integration, organization, widget_config_id) do
+    conn
+    |> log_in_user(user)
+    |> get("/auth/widget-integrations/#{integration.id}/authorize", %{
+      "organization_id" => organization.id,
+      "widget_config_id" => widget_config_id
+    })
   end
 
   # Helper to log in a user via session
