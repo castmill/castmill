@@ -1386,6 +1386,299 @@
       "copy": "复制 JSON",
       "copied": "已复制 JSON",
       "copyFailed": "无法复制 JSON。"
+    },
+    "designer": {
+      "design": "设计",
+      "clone": "克隆后编辑",
+      "back": "返回小组件",
+      "name": "小组件名称",
+      "undo": "撤销",
+      "redo": "重做",
+      "shape": "预览形状",
+      "shapes": {
+        "16x9": "横向 (16:9)",
+        "9x16": "纵向 (9:16)",
+        "1x1": "方形 (1:1)",
+        "21x9": "超宽 (21:9)"
+      },
+      "publish": "发布",
+      "publishBlocked": "请先修复错误再发布",
+      "published": "已发布为版本 {{version}}",
+      "publishErrors": {
+        "conflict": "发布期间草稿已更改。请检查后重新发布。",
+        "incompatible": "发布会导致使用此小组件的 {{count}} 个播放列表项目失效。请保持其选项有效后重试。",
+        "invalid": "草稿有错误。请先修复再发布。",
+        "failed": "发布失败。请重试。"
+      },
+      "readonly": "此小组件由系统或您的网络提供，无法更改。请克隆它来设计您自己的版本。",
+      "editSelected": "编辑 {{name}}",
+      "presence": "同时在编辑：{{names}}",
+      "status": {
+        "loading": "正在加载…",
+        "saving": "正在保存…",
+        "saved": "已保存 · 修订 {{revision}}",
+        "error": "未保存，正在重试…",
+        "remote": "{{name}} 正在编辑…"
+      },
+      "panes": {
+        "canvas": "画布",
+        "layers": "图层",
+        "inspector": "属性",
+        "widget": "小组件设置"
+      },
+      "types": {
+        "text": "文本",
+        "image": "图片",
+        "group": "框",
+        "qr-code": "二维码",
+        "image-carousel": "图片轮播",
+        "scroller": "滚动字幕",
+        "paginated-list": "列表",
+        "list": "列表",
+        "video": "视频",
+        "web": "网页",
+        "layout": "布局区域"
+      },
+      "defaults": {
+        "text": "在此输入文字",
+        "item": "项目 {{n}}"
+      },
+      "layers": {
+        "title": "图层",
+        "add": "添加",
+        "duplicate": "复制",
+        "remove": "删除",
+        "moveUp": "上移",
+        "moveDown": "下移"
+      },
+      "canvas": {
+        "toolbar": "画布工具",
+        "zoomIn": "放大",
+        "zoomOut": "缩小",
+        "zoomFit": "缩放以适应",
+        "fit": "适应"
+      },
+      "inspector": {
+        "empty": "在画布或图层中选择一个元素进行编辑。",
+        "name": "元素名称",
+        "content": "内容",
+        "layout": "布局",
+        "style": "样式",
+        "visibility": "可见性",
+        "motion": "动画效果",
+        "noContent": "此元素在这里没有可编辑的内容。"
+      },
+      "source": {
+        "fixed": "固定",
+        "option": "选项",
+        "data": "数据",
+        "makeOption": "设为选项",
+        "dataKey": "数据字段",
+        "format": "格式",
+        "advanced": "此值使用高级绑定。请在专家模式中编辑。"
+      },
+      "formats": {
+        "none": "原样",
+        "number": "数字",
+        "number1": "数字，1 位小数",
+        "number2": "数字，2 位小数",
+        "date": "日期",
+        "time": "时间",
+        "weekday": "星期",
+        "upper": "大写",
+        "lower": "小写",
+        "capitalize": "首字母大写"
+      },
+      "content": {
+        "text": "文本",
+        "image": "图片地址",
+        "fit": "图片适配",
+        "fit_cover": "填满框（裁剪）",
+        "fit_contain": "显示完整图片",
+        "qr": "二维码内容",
+        "qrColor": "二维码颜色",
+        "qrBackground": "二维码背景"
+      },
+      "layout": {
+        "anchor": "在父元素中的位置",
+        "anchors": {
+          "top-start": "左上",
+          "top-center": "顶部居中",
+          "top-end": "右上",
+          "middle-start": "左侧居中",
+          "middle-center": "居中",
+          "middle-end": "右侧居中",
+          "bottom-start": "左下",
+          "bottom-center": "底部居中",
+          "bottom-end": "右下"
+        },
+        "fill": "填满父元素",
+        "x": "水平偏移",
+        "y": "垂直偏移",
+        "width": "宽度",
+        "height": "高度"
+      },
+      "units": {
+        "label": "单位",
+        "s": "秒"
+      },
+      "style": {
+        "color": "文字颜色",
+        "background": "背景",
+        "fontSize": "字号",
+        "fontWeight": "字重",
+        "weight_400": "常规",
+        "weight_600": "半粗",
+        "weight_700": "粗体",
+        "align": "对齐",
+        "align_left": "左对齐",
+        "align_center": "居中",
+        "align_right": "右对齐",
+        "radius": "圆角半径",
+        "padding": "内边距"
+      },
+      "color": {
+        "picker": "选择颜色",
+        "opacity": "不透明度",
+        "value": "颜色值"
+      },
+      "visibility": {
+        "show": "显示此元素",
+        "always": "始终",
+        "present": "有值时",
+        "equals": "值等于…时",
+        "advanced": "自定义条件",
+        "key": "值",
+        "value": "等于"
+      },
+      "motion": {
+        "preset": "动画",
+        "custom": "自定义动画（请在专家模式中编辑）",
+        "delay": "开始延迟",
+        "groupName": "{{name}}（动画）",
+        "presets": {
+          "none": "无",
+          "custom": "自定义",
+          "fade-in": "淡入",
+          "fade-up": "淡入并上升",
+          "slide-in": "滑入",
+          "zoom-in": "放大进入",
+          "float": "漂浮（循环）",
+          "rotate": "旋转（循环）",
+          "ken-burns": "Ken Burns 平移缩放"
+        }
+      },
+      "panels": {
+        "title": "小组件设置",
+        "options": "选项",
+        "samples": "示例数据",
+        "assets": "文件",
+        "settings": "设置"
+      },
+      "options": {
+        "empty": "还没有选项。在属性上使用“设为选项”，让播放列表编辑者可以更改它。",
+        "fields": "选项字段",
+        "preview": "播放列表编辑者看到的内容",
+        "remove": "删除选项 {{key}}",
+        "types": {
+          "string": "文本",
+          "number": "数字",
+          "boolean": "是/否",
+          "color": "颜色",
+          "url": "网址",
+          "list": "列表",
+          "ref": "媒体或播放列表",
+          "location": "位置",
+          "map": "字段组",
+          "other": "其他"
+        }
+      },
+      "samples": {
+        "title": "示例数据集",
+        "add": "添加示例",
+        "newName": "示例",
+        "defaultName": "默认",
+        "name": "示例名称",
+        "remove": "删除此示例",
+        "data": "示例数据 (JSON)",
+        "empty": "还没有示例数据。"
+      },
+      "json": {
+        "invalid": "请输入有效的 JSON 对象。"
+      },
+      "assets": {
+        "category": "文件类型",
+        "categories": {
+          "images": "图片",
+          "icons": "图标",
+          "fonts": "字体",
+          "styles": "样式表"
+        },
+        "upload": "上传文件",
+        "uploaded": "已上传。引用方式：{{reference}}",
+        "empty": "还没有上传文件。",
+        "copy": "复制引用",
+        "copied": "已复制 {{reference}}",
+        "copyFailed": "无法复制引用",
+        "remove": "删除 {{name}}",
+        "errors": {
+          "invalid_asset": "文件被拒绝：{{message}}",
+          "quota_exceeded": "您的存储配额已用完。",
+          "network_storage_exceeded": "您的网络存储上限已用完。",
+          "asset_in_use": "小组件仍在使用此文件。请先删除其引用。",
+          "failed": "文件操作失败。请重试。"
+        }
+      },
+      "settings": {
+        "description": "描述",
+        "aspectRatio": "宽高比",
+        "aspectRatioHint": "播放列表显示此小组件时的形状。",
+        "liquid": "适应任意形状",
+        "updateInterval": "数据刷新间隔",
+        "displayDuration": "默认显示时长",
+        "automatic": "自动"
+      },
+      "problems": {
+        "title": "问题",
+        "none": "未发现问题。小组件可以发布。",
+        "noneShort": "没有问题",
+        "badge": "{{errors}} 个错误 · {{warnings}} 个警告",
+        "summary": "{{errors}} 个错误会阻止发布；{{warnings}} 个警告值得查看。",
+        "error": "错误",
+        "warning": "警告",
+        "show": "显示",
+        "fix": "修复",
+        "truncated": "仅列出前面的问题。"
+      },
+      "notices": {
+        "conflictDropped": "其他人同时更改了相同内容。您的最后一次更改未被应用。",
+        "editRejected": "无法应用该更改。",
+        "undoFailed": "由于小组件已更改，该步骤无法再撤销。",
+        "saveFailed": "保存失败。您的更改已保留并将重试。",
+        "loadFailed": "无法加载小组件。",
+        "renameFailed": "无法重命名小组件。该名称可能已被使用。",
+        "cloneFailed": "无法克隆小组件。"
+      },
+      "new": {
+        "title": "新建小组件",
+        "pickStarter": "从模板开始。之后可以更改任何内容。",
+        "details": "为小组件命名并选择其形状。",
+        "name": "名称",
+        "create": "创建并设计",
+        "createFailed": "无法创建小组件。请尝试其他名称。",
+        "loadFailed": "无法加载模板。"
+      },
+      "retry": "重试",
+      "checklist": {
+        "title": "快速入门",
+        "progress": "已完成 {{done}}/{{total}}",
+        "done": "已完成",
+        "dismiss": "隐藏清单",
+        "content": "编辑内容",
+        "option": "添加一个选项",
+        "portrait": "检查竖屏视图",
+        "publish": "发布小组件"
+      }
     }
   },
   "devices": {
@@ -2824,5 +3117,41 @@
       }
     },
     "unregisteredNotice": "此设备已从 Castmill 中移除。重新注册后即可正常管理。"
+  },
+  "templateLint": {
+    "unknown-type": "未知元素类型 {{type}}：屏幕无法显示此小组件。",
+    "children": "{{type}} 需要 {{expected}}。",
+    "missing-opts": "{{type}} 需要其设置 (opts)。",
+    "unknown-key": "{{type}} 会忽略 {{key}}。",
+    "unknown-opt": "{{type}} 会忽略设置 {{opt}}。",
+    "deprecated-type": "{{type}} 已过时；请改用 {{replacement}}。",
+    "styles-ignored": "{{type}} 会忽略按形状设置的样式。请将其放在外围的框上。",
+    "styles-shape": "每个按形状设置的样式都需要样式，并可选地需要过滤条件。",
+    "animations-ignored": "{{type}} 从不播放动画。请为外围的框添加动画。",
+    "animation-shape": "动画需要步骤（from、to 或 set）。",
+    "css-unsupported": "{{property}}：{{feature}} 在旧屏幕 (Chrome 38) 上无效。",
+    "css-degraded": "{{property}}：旧屏幕 (Chrome 38) 会忽略 {{feature}}。请使用外边距或简单定位。",
+    "font-scale-unit": "{{property}}：{{feature}} 不会随屏幕缩放。请使用 em 或 %。",
+    "switch-default": "按 {{key}} 的选择没有默认值。",
+    "filter-value": "{{key}} 的过滤条件只能比较文本、数字、是/否或空值。",
+    "unbound-data-key": "data.{{key}} 不在数据结构或示例数据中。",
+    "animated-text": "请为文本外围的框添加动画，而不是文本本身。",
+    "animation-transform-style": "动画会覆盖此元素的变换。请将其中之一移到外围的框上。",
+    "animation-property": "在旧屏幕上为 {{property}} 添加动画很慢。只为移动和不透明度添加动画。",
+    "animated-data-uri": "请将内嵌图片放在动画框内部，而不是框本身上。",
+    "perpetual-loop": "无限循环动画必须在项目之间持续播放（{{problem}}）。",
+    "one-shot-conditioned": "稍后出现的元素上的入场动画可能永远不会播放。",
+    "video-in-list": "列表中的视频需要每页一个视频，且只加载当前页（屏幕最多同时解码两个视频）。",
+    "autofit-min-size": "最小字号会让长文本滚动。请改为把框做得足够大。",
+    "template-size": "小组件大小为 {{bytes}} 字节；请保持在 {{limit}} 以下。",
+    "font-required": "字体 {{name}} 加载失败时会阻止小组件显示。请将其标记为可选。",
+    "font-stack": "字体列表 {{value}} 缺少通用备选字体，例如 sans-serif。"
+  },
+  "widgetValidation": {
+    "bindings": "{{at}} 处的绑定问题：{{message}}",
+    "options-schema": "选项结构问题：{{message}}",
+    "data-schema": "数据结构问题：{{message}}",
+    "data": "示例数据与数据结构不匹配：{{message}}",
+    "asset": "无法解析文件引用：{{message}}"
   }
 }

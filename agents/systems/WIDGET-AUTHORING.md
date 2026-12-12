@@ -13,6 +13,7 @@ MCP tools and the designer UI build on them.
 | Starters                 | `Castmill.Widgets.Authoring.Starters`, `priv/widget_starters/*.json`                         |
 | Draft and op log schemas | `Castmill.Widgets.WidgetDraft`, `WidgetDraftOp` (`widget_draft.ex`)                          |
 | Shared op cases          | `packages/player/tests/fixtures/widget-ops-cases.json`                                       |
+| TypeScript op mirror     | `applyOps` in `@castmill/player/lint` (`src/widgets/template/authoring/ops.ts`)              |
 | Validation               | `Castmill.Widgets.Validation` ([WIDGET-TEMPLATE-LINT.md](./WIDGET-TEMPLATE-LINT.md))         |
 | Versions, assets, notify | `Castmill.Widgets.Packages` ([WIDGET-SCOPES.md](./WIDGET-SCOPES.md#network-widget-packages)) |
 | Dashboard routes         | `CastmillWeb.WidgetAuthoringController`                                                      |
@@ -120,6 +121,16 @@ other. The anchoring has these effects:
   that array changed. A node-addressed op does not, because it is resolved
   against the current draft.
 - `discard_draft/3` touches `""` (everything).
+
+### TypeScript mirror
+
+`applyOps(document, ops)` from `@castmill/player/lint` applies ops with the same
+semantics (paths, `$id` assignment, errors, `touched` and `reads` keys) without
+mutating the document, so the designer applies its own and remote ops locally.
+It returns `{ok: true, document, touched, reads, assignedIds}` or
+`{ok: false, index, message}`. Also exported: `templateNodes`, `resolvePath`,
+`nodeIdAt`, `assignIds`, `stripIds` and `newId`. `tests/widget-ops.spec.ts`
+runs the shared cases against it (the parity test; keep both in step).
 
 ## Publish
 
@@ -262,7 +273,7 @@ widgets are `404` for draft routes.
 
 | Route                                                   | Body / query                                                                                                                                                                                           | Response `data`                                                                                   |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
-| `GET /starters`                                         |                                                                                                                                                                                                        | `[{id, name, description, aspect_ratio, translations}]`                                           |
+| `GET /starters`                                         | `preview=true` adds each starter's `preview` (`template`, schemas, `fonts`, `fixture`)                                                                                                                 | `[{id, name, description, aspect_ratio, translations}]`                                           |
 | `POST /` (no `widget` file; a file is a package upload) | `name`, `description?`, `aspect_ratio?`, `starter` or draft sections                                                                                                                                   | `201 {widget, draft, report}`                                                                     |
 | `GET /:id/draft`                                        | `sections` (comma list or array: `outline`, `template`, `options_schema`, `data_schema`, `schemas`, `translations`, `fonts`, `assets`, `fixtures`, `settings`, `report`; default `outline`), `node_id` | `{widget_id, revision, active_fixture, updated_by_id, updated_at, <sections>, node?, node_path?}` |
 | `PATCH /:id/draft`                                      | `base_revision`, `ops`                                                                                                                                                                                 | `{revision, assigned_ids, report}`                                                                |
@@ -300,7 +311,7 @@ written by publish, through `Widget.changeset/2` and its validation.
 `widget_designer:<widget_id>` (the PubSub topic writes are broadcast on,
 `Authoring.topic/1`).
 
-- **Join:** the widget must be an organization widget, and the user must have
+- **Join:** the reply is `%{user_id}`. The widget must be an organization widget, and the user must have
   widgets `:update` in that organization (`Organizations.has_access/4`, which
   also refuses expired memberships). Access is checked again for every pushed
   write, so a user who loses it stops receiving them.
@@ -317,12 +328,148 @@ actor_name}`. `ops` is nil for discard and publish (refetch the draft);
   `WidgetDesignerChannel.designer_state/1` (and `GET /:id/designer`) returns
   the sessions, so an agent can act on "this".
 
+## Designer building blocks
+
+Shared pieces the designer UI is built from:
+
+- ui-common `TreeView` (layers), `UnitInput` (em, %, s) and `ColorField`
+  (rgba output for Chrome 38), see `agents/packages/ui-common/README.md`.
+- `SchemaForm` (`addons/common/components/schema-form`): the options form
+  rendered from an `options_schema`, also used by the playlist item's
+  `WidgetConfig`; its pure helpers are in `schema-utils.ts`.
+- `WidgetView` (playlists addon) mounts by element refs, so several previews
+  can share a page (`[data-preview-player]`, `[data-preview-controls]`). Its
+  `designer` prop sets the player's `designer` global (rendered components get
+  `data-cm-id` from node `$id`s), and `onRendered(element)` reports the root
+  element of each shown render.
+
+## Designer UI (simple mode)
+
+The widgets addon (`addons/widgets/components/designer/`, one folder per
+area) is the dashboard client of this API.
+
+| Path                                        | What                                                         |
+| ------------------------------------------- | ------------------------------------------------------------ |
+| `/org/:orgId/content/widgets/new`           | List plus the "New widget" dialog (`new-widget/`)            |
+| `/org/:orgId/content/widgets/:id/design`    | The designer (`shell/designer-page.tsx`)                     |
+
+`routes.ts` parses and builds these paths; the addon's default export renders
+the designer for `/design` and the list otherwise. The list's toolbar has
+"New widget" (green) next to "Upload widget", and rows get "Design" (own
+widgets, `widgets:update`) and "Clone to edit" (`widgets:create`).
+
+- **New widget:** `GET /starters?preview=true` adds each starter's
+  `preview` (`template`, schemas, `fonts`, active `fixture`), so the dialog
+  shows live, paused `WidgetView` thumbnails. Then name and aspect ratio,
+  `POST /` with `starter`, and the designer opens.
+- **Document store** (`store/draft-store.ts`): the draft plus pending edits.
+  Every edit is ops, applied locally with `applyOps` and sent debounced
+  (300 ms), one `PATCH` at a time against the confirmed revision. Ops address
+  nodes as `node:<$id>` and set existing values with `replace`; new nodes get
+  their `$id`s on the client (`withFreshIds`), so both documents agree (a
+  response with `assigned_ids` refetches). A `409` refetches and re-applies
+  the unsent edits behind `test` guards of the values they replaced, so a
+  concurrent change of the same value drops ours (with a notice). Undo/redo
+  keep inverse ops (`model/inverse.ts`, node-addressed); typing in one field
+  coalesces into one step. Other `4xx` drop the edit; network errors retry.
+- **Live sync** (`store/designer-channel.ts`): `draft` pushes apply in place
+  when they follow the confirmed revision (buffered while a `PATCH` is in
+  flight, refetch on a gap or `ops: nil`); changed nodes flash in the canvas
+  and layers, and the top bar shows "<name> is editing…". The join reply is
+  `%{user_id}`, which tells this tab's presence apart; other sessions are
+  listed. The view state (`selected`, `fixture`, `shape`) is pushed,
+  throttled.
+- **Canvas** (`canvas/`): `WidgetView` with the `designer` global, the
+  active fixture (`previewOptions`/`previewData`: schema defaults under the
+  fixture, `{{asset:}}` resolved) and the chosen shape (16:9, 9:16, 1:1,
+  21:9). Click selects the deepest `[data-cm-id]`; repeated list items all
+  outline. Style-only edits of literal values on nodes without `$styles`
+  patch the rendered elements (`style-patch.ts`) instead of rebuilding; other
+  edits rebuild after 150 ms. Fine pointers move (CSS transform while
+  dragging) and resize the selection, committing one edit on pointerup:
+  position in % of the containing block, size in em (`geometry.ts`), other
+  anchors cleared. Coarse pointers use the inspector fields instead.
+- **Layers:** ui-common `TreeView` (drag, Alt+arrows, steppers on touch) and
+  an "Add" `MenuButton` (`model/node-factory.ts`: text, image, box, QR code,
+  carousel, ticker, list). New nodes go into the selection if it takes
+  children, else after it.
+- **Inspector** (`inspector/`, curated, Chrome 38-safe): Content (text,
+  image, QR) with a source switch — fixed, option ("Make it an option" adds an
+  `options_schema` field with the current value as default and binds
+  `{key: "options.x", default}`), or data (a data schema or fixture key, with
+  an fmt formatter); Layout (nine anchors built from left/right/top/bottom and
+  `margin: auto` centring, fill, % offsets, em/% sizes); Style (colours via
+  `ColorField`, font size/weight, alignment, radius, padding); Visibility
+  (always, present `{key}`, equals: a `switch` with `default: false`); Motion
+  (entrances, float, rotate on groups — other nodes are wrapped in a group
+  first — and image Ken Burns; entrances set the root `previewTime`).
+- **Widget panels** (`panels/`, ui-common `Tabs`): Options (field list and
+  the `SchemaForm` playlist editors see, editing the active fixture's
+  options), Sample data (fixtures as ops: add, rename, remove, activate, JSON
+  data), Files (asset upload/delete, copy `{{asset:…}}`), Settings
+  (description, aspect ratio, update interval, `display_duration` default).
+- **Problems** (`problems/`): the report in a `Drawer`, messages from
+  `message_key` (`templateLint.*`, `widgetValidation.*` in the dashboard
+  locales) with the server's English text as fallback, "Show" for findings
+  with a `node_id` and "Fix" where mechanical (`model/fixes.ts`: wrap in a
+  group for `$styles`/animations, switch default, px to em, optional font,
+  generic font fallback, drop `autofit.minSize`).
+- **Publish** flushes, then `POST /publish` at the confirmed revision; a
+  conflict refetches, `incompatible` reports the item count and `invalid`
+  opens Problems.
+- **Layout:** wide screens (`useWideLayout`, 60em) show Layers | Canvas |
+  Inspector/Widget; narrower ones use Canvas/Layers/Inspector/Widget tabs and
+  keep the canvas mounted; phones edit the selection in a `Modal` bottom
+  sheet. The shell follows the page direction (RTL in Arabic); the canvas
+  stage is always `dir="ltr"`, so the widget renders as on a player and arrow
+  nudges are not mirrored.
+- **Keyboard** (`shell/shortcuts.ts`, a pure `shortcutFor(event)` map; the
+  listener is on `document` and acts while the focus is in the designer or on
+  `body`, e.g. after a canvas click, never in portalled dialogs or menus):
+  Ctrl/Cmd+Z undo, Shift+Ctrl/Cmd+Z or Ctrl/Cmd+Y redo (not in text fields,
+  which keep their own undo), Ctrl/Cmd+D duplicate, Delete/Backspace delete,
+  Escape deselect, arrows nudge (Shift: ten steps). Editing keys are ignored
+  inside widgets with their own key handling (tree, tabs, menus, radio
+  groups, sliders, toolbars), except Delete and Ctrl/Cmd+D in the layers
+  tree. Nudges (`nudgeStyle` in `canvas/geometry.ts`) move `left`/`top`, or
+  `right`/`bottom` inverted, in the unit they use (0.5 %, 0.1 em, 1 px) and
+  coalesce into one undo step per node; nodes without offsets don't move.
+  The root is never moved, duplicated or deleted.
+- **States:** loading shows ui-common `LoadingOverlay` (with its new `label`,
+  announced as a status); a failed load shows an error `Notice` with "Try
+  again"; widgets without a draft (system, network) offer "Clone to edit".
+  Empty panels (no selection, options, fixtures, files or problems) explain
+  what to do.
+- **Getting-started checklist** (`shell/checklist.ts`, ui-common
+  `ChecklistCard` above the canvas): edit content (a local edit of a node's
+  `opts`), add an option (a local write under `/options_schema`), check
+  portrait (the 9:16 shape), publish (the widget is published). Steps are
+  remembered per viewer and widget in `localStorage`
+  (`castmill.widgetDesigner.checklist.<id>`, guarded by try/catch) with the
+  dismissal; option, portrait and content steps are buttons that go there.
+- **Performance:** `store/performance.test.ts` loads the weather template
+  (about 570 nodes) and checks that a style edit, the node re-index and the
+  in-place canvas patch take under one frame (median under 16 ms; about 5 ms
+  locally), and that the patch applies without a rebuild.
+
+Not in simple mode yet: `$styles` breakpoint targeting (geometry writes the
+base style), the side-by-side multi-shape view, copy/paste of nodes, the
+expert code editor (a textarea with `JsonHighlight`), the schema builder, and
+translations.
+
+The designer changes no player code. Player changes for it are the
+`designer` global (tags rendered nodes with `data-cm-id`) and `PlayerUI`
+taking an element; without the global, device bundles only gain that
+inactive tagging branch (`PlayerUI` is not in the device bundle). The op
+mirror stays in `@castmill/player/lint`, out of the main entry.
+
+User documentation: `packages/website/docs/dashboard/widget-designer.md`.
+
 ## Not yet built
 
 - The MCP tools (they map onto the routes above through the Dispatcher), with
   asset upload from a URL through `SafeHttp`.
-- The TypeScript `applyOps` mirror, which will run `widget-ops-cases.json`.
-- The designer UI.
+- Designer expert mode.
 
 ## Tests
 

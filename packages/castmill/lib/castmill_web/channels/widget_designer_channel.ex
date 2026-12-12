@@ -2,7 +2,8 @@ defmodule CastmillWeb.WidgetDesignerChannel do
   @moduledoc """
   Live sync of the widget designer: `widget_designer:<widget_id>`, for the
   organization's own widgets and users who may author them (widgets
-  `:update`). See `agents/systems/WIDGET-AUTHORING.md`.
+  `:update`). See `agents/systems/WIDGET-AUTHORING.md`. The join reply is
+  `%{user_id}`, so clients can tell their own presence apart.
 
     * Pushes `"draft"` after every draft write (`Castmill.Widgets.Authoring`
       broadcasts on this topic): `%{widget_id, revision, ops, actor_id,
@@ -28,7 +29,9 @@ defmodule CastmillWeb.WidgetDesignerChannel do
            Widgets.get_widget(id),
          true <- authorized?(organization_id, socket.assigns.user.id) do
       send(self(), :after_join)
-      {:ok, assign(socket, widget_id: id, organization_id: organization_id)}
+      # The user id lets the client tell its own presence apart.
+      {:ok, %{user_id: socket.assigns.user.id},
+       assign(socket, widget_id: id, organization_id: organization_id)}
     else
       _ -> {:error, %{reason: "unauthorized"}}
     end

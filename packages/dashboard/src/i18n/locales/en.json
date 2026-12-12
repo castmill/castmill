@@ -1423,6 +1423,299 @@
       "copy": "Copy JSON",
       "copied": "JSON copied",
       "copyFailed": "Could not copy the JSON."
+    },
+    "designer": {
+      "design": "Design",
+      "clone": "Clone to edit",
+      "back": "Back to widgets",
+      "name": "Widget name",
+      "undo": "Undo",
+      "redo": "Redo",
+      "shape": "Preview shape",
+      "shapes": {
+        "16x9": "Landscape (16:9)",
+        "9x16": "Portrait (9:16)",
+        "1x1": "Square (1:1)",
+        "21x9": "Ultrawide (21:9)"
+      },
+      "publish": "Publish",
+      "publishBlocked": "Fix the errors before publishing",
+      "published": "Published as version {{version}}",
+      "publishErrors": {
+        "conflict": "The draft changed while publishing. Check it and publish again.",
+        "incompatible": "Publishing would break {{count}} playlist items that use this widget. Keep their options valid and try again.",
+        "invalid": "The draft has errors. Fix them before publishing.",
+        "failed": "Publishing failed. Try again."
+      },
+      "readonly": "This widget is provided by the system or your network and can't be changed. Clone it to design your own version.",
+      "editSelected": "Edit {{name}}",
+      "presence": "Also editing: {{names}}",
+      "status": {
+        "loading": "Loading…",
+        "saving": "Saving…",
+        "saved": "Saved · rev {{revision}}",
+        "error": "Not saved, retrying…",
+        "remote": "{{name}} is editing…"
+      },
+      "panes": {
+        "canvas": "Canvas",
+        "layers": "Layers",
+        "inspector": "Inspector",
+        "widget": "Widget"
+      },
+      "types": {
+        "text": "Text",
+        "image": "Image",
+        "group": "Box",
+        "qr-code": "QR code",
+        "image-carousel": "Image carousel",
+        "scroller": "Ticker",
+        "paginated-list": "List",
+        "list": "List",
+        "video": "Video",
+        "web": "Web page",
+        "layout": "Layout zones"
+      },
+      "defaults": {
+        "text": "Your text here",
+        "item": "Item {{n}}"
+      },
+      "layers": {
+        "title": "Layers",
+        "add": "Add",
+        "duplicate": "Duplicate",
+        "remove": "Delete",
+        "moveUp": "Move up",
+        "moveDown": "Move down"
+      },
+      "canvas": {
+        "toolbar": "Canvas tools",
+        "zoomIn": "Zoom in",
+        "zoomOut": "Zoom out",
+        "zoomFit": "Zoom to fit",
+        "fit": "Fit"
+      },
+      "inspector": {
+        "empty": "Select an element on the canvas or in Layers to edit it.",
+        "name": "Element name",
+        "content": "Content",
+        "layout": "Layout",
+        "style": "Style",
+        "visibility": "Visibility",
+        "motion": "Motion",
+        "noContent": "This element has no content to edit here."
+      },
+      "source": {
+        "fixed": "Fixed",
+        "option": "Option",
+        "data": "Data",
+        "makeOption": "Make it an option",
+        "dataKey": "Data field",
+        "format": "Format",
+        "advanced": "This value uses an advanced binding. Edit it in expert mode."
+      },
+      "formats": {
+        "none": "As is",
+        "number": "Number",
+        "number1": "Number, 1 decimal",
+        "number2": "Number, 2 decimals",
+        "date": "Date",
+        "time": "Time",
+        "weekday": "Weekday",
+        "upper": "UPPERCASE",
+        "lower": "lowercase",
+        "capitalize": "Capitalized"
+      },
+      "content": {
+        "text": "Text",
+        "image": "Image address",
+        "fit": "Image fit",
+        "fit_cover": "Fill the box (crop)",
+        "fit_contain": "Show the whole image",
+        "qr": "QR code content",
+        "qrColor": "Code colour",
+        "qrBackground": "Code background"
+      },
+      "layout": {
+        "anchor": "Position in the parent",
+        "anchors": {
+          "top-start": "Top left",
+          "top-center": "Top centre",
+          "top-end": "Top right",
+          "middle-start": "Middle left",
+          "middle-center": "Centre",
+          "middle-end": "Middle right",
+          "bottom-start": "Bottom left",
+          "bottom-center": "Bottom centre",
+          "bottom-end": "Bottom right"
+        },
+        "fill": "Fill the parent",
+        "x": "Horizontal offset",
+        "y": "Vertical offset",
+        "width": "Width",
+        "height": "Height"
+      },
+      "units": {
+        "label": "Unit",
+        "s": "sec"
+      },
+      "style": {
+        "color": "Text colour",
+        "background": "Background",
+        "fontSize": "Font size",
+        "fontWeight": "Font weight",
+        "weight_400": "Regular",
+        "weight_600": "Semibold",
+        "weight_700": "Bold",
+        "align": "Alignment",
+        "align_left": "Left",
+        "align_center": "Centre",
+        "align_right": "Right",
+        "radius": "Corner radius",
+        "padding": "Inner spacing"
+      },
+      "color": {
+        "picker": "Pick a colour",
+        "opacity": "Opacity",
+        "value": "Colour value"
+      },
+      "visibility": {
+        "show": "Show this element",
+        "always": "Always",
+        "present": "When a value is present",
+        "equals": "When a value equals…",
+        "advanced": "Custom condition",
+        "key": "Value",
+        "value": "Equals"
+      },
+      "motion": {
+        "preset": "Animation",
+        "custom": "Custom animation (edit it in expert mode)",
+        "delay": "Start after",
+        "groupName": "{{name}} (animated)",
+        "presets": {
+          "none": "None",
+          "custom": "Custom",
+          "fade-in": "Fade in",
+          "fade-up": "Fade in and rise",
+          "slide-in": "Slide in",
+          "zoom-in": "Zoom in",
+          "float": "Float (loop)",
+          "rotate": "Rotate (loop)",
+          "ken-burns": "Ken Burns pan and zoom"
+        }
+      },
+      "panels": {
+        "title": "Widget settings",
+        "options": "Options",
+        "samples": "Sample data",
+        "assets": "Files",
+        "settings": "Settings"
+      },
+      "options": {
+        "empty": "No options yet. Use “Make it an option” on a property to let playlist editors change it.",
+        "fields": "Option fields",
+        "preview": "What playlist editors see",
+        "remove": "Remove option {{key}}",
+        "types": {
+          "string": "Text",
+          "number": "Number",
+          "boolean": "Yes/no",
+          "color": "Colour",
+          "url": "Web address",
+          "list": "List",
+          "ref": "Media or playlist",
+          "location": "Location",
+          "map": "Group of fields",
+          "other": "Other"
+        }
+      },
+      "samples": {
+        "title": "Sample data sets",
+        "add": "Add sample",
+        "newName": "Sample",
+        "defaultName": "Default",
+        "name": "Sample name",
+        "remove": "Remove this sample",
+        "data": "Sample data (JSON)",
+        "empty": "No sample data yet."
+      },
+      "json": {
+        "invalid": "Enter a valid JSON object."
+      },
+      "assets": {
+        "category": "File type",
+        "categories": {
+          "images": "Images",
+          "icons": "Icons",
+          "fonts": "Fonts",
+          "styles": "Style sheets"
+        },
+        "upload": "Upload file",
+        "uploaded": "Uploaded. Reference it as {{reference}}",
+        "empty": "No files uploaded yet.",
+        "copy": "Copy reference",
+        "copied": "Copied {{reference}}",
+        "copyFailed": "Couldn't copy the reference",
+        "remove": "Delete {{name}}",
+        "errors": {
+          "invalid_asset": "The file was refused: {{message}}",
+          "quota_exceeded": "Your storage quota is used up.",
+          "network_storage_exceeded": "Your network's storage limit is used up.",
+          "asset_in_use": "The widget still uses this file. Remove its references first.",
+          "failed": "The file operation failed. Try again."
+        }
+      },
+      "settings": {
+        "description": "Description",
+        "aspectRatio": "Aspect ratio",
+        "aspectRatioHint": "The shape playlists show this widget in.",
+        "liquid": "Fits any shape",
+        "updateInterval": "Refresh data every",
+        "displayDuration": "Default display time",
+        "automatic": "Automatic"
+      },
+      "problems": {
+        "title": "Problems",
+        "none": "No problems found. The widget is ready to publish.",
+        "noneShort": "No problems",
+        "badge": "{{errors}} errors · {{warnings}} warnings",
+        "summary": "{{errors}} errors block publishing; {{warnings}} warnings are worth a look.",
+        "error": "Error",
+        "warning": "Warning",
+        "show": "Show",
+        "fix": "Fix",
+        "truncated": "Only the first problems are listed."
+      },
+      "notices": {
+        "conflictDropped": "Someone else changed the same thing at the same time. Your last change was not applied.",
+        "editRejected": "That change couldn't be applied.",
+        "undoFailed": "That step can't be undone anymore because the widget changed.",
+        "saveFailed": "Saving failed. Your changes are kept and will be retried.",
+        "loadFailed": "The widget couldn't be loaded.",
+        "renameFailed": "The widget couldn't be renamed. The name may be taken.",
+        "cloneFailed": "The widget couldn't be cloned."
+      },
+      "new": {
+        "title": "New widget",
+        "pickStarter": "Start from a template. You can change everything later.",
+        "details": "Name your widget and choose its shape.",
+        "name": "Name",
+        "create": "Create and design",
+        "createFailed": "The widget couldn't be created. Try another name.",
+        "loadFailed": "The templates couldn't be loaded."
+      },
+      "retry": "Try again",
+      "checklist": {
+        "title": "Get started",
+        "progress": "{{done}} of {{total}} done",
+        "done": "done",
+        "dismiss": "Hide checklist",
+        "content": "Edit some content",
+        "option": "Add an option",
+        "portrait": "Check the portrait view",
+        "publish": "Publish the widget"
+      }
     }
   },
   "devices": {
@@ -2819,5 +3112,41 @@
       }
     },
     "unregisteredNotice": "This device was removed from Castmill. Register it again to manage it normally."
+  },
+  "templateLint": {
+    "unknown-type": "Unknown element type {{type}}: screens can't show this widget.",
+    "children": "A {{type}} needs {{expected}}.",
+    "missing-opts": "A {{type}} needs its settings (opts).",
+    "unknown-key": "{{key}} is ignored on a {{type}}.",
+    "unknown-opt": "The setting {{opt}} is ignored by a {{type}}.",
+    "deprecated-type": "{{type}} is outdated; use {{replacement}} instead.",
+    "styles-ignored": "A {{type}} ignores shape-specific styles. Put them on a box around it.",
+    "styles-shape": "Each shape-specific style needs a style and, optionally, a filter.",
+    "animations-ignored": "A {{type}} never plays animations. Animate a box around it.",
+    "animation-shape": "An animation needs steps (from, to or set).",
+    "css-unsupported": "{{property}}: {{feature}} doesn't work on older screens (Chrome 38).",
+    "css-degraded": "{{property}}: {{feature}} is ignored by older screens (Chrome 38). Use margins or simple positioning.",
+    "font-scale-unit": "{{property}}: {{feature}} doesn't scale with the screen. Use em or %.",
+    "switch-default": "The choice on {{key}} has no default.",
+    "filter-value": "The filter on {{key}} can only compare text, numbers, yes/no or empty values.",
+    "unbound-data-key": "data.{{key}} isn't in the data schema or the sample data.",
+    "animated-text": "Animate a box around the text instead of the text itself.",
+    "animation-transform-style": "The animation overrides this element's transform. Move one of them to a box around it.",
+    "animation-property": "Animating {{property}} is slow on older screens. Animate movement and opacity only.",
+    "animated-data-uri": "Put inline images inside the animated box, not on it.",
+    "perpetual-loop": "Endless animations must keep playing between items ({{problem}}).",
+    "one-shot-conditioned": "An entrance animation on an element that appears later may never play.",
+    "video-in-list": "Videos in lists need one page per video with only the active page loaded (screens decode two videos at most).",
+    "autofit-min-size": "A minimum text size makes long text scroll. Make the box big enough instead.",
+    "template-size": "The widget is {{bytes}} bytes; keep it under {{limit}}.",
+    "font-required": "The font {{name}} blocks the widget if it fails to load. Mark it optional.",
+    "font-stack": "The font list {{value}} has no generic fallback such as sans-serif."
+  },
+  "widgetValidation": {
+    "bindings": "Binding problem at {{at}}: {{message}}",
+    "options-schema": "Options schema problem: {{message}}",
+    "data-schema": "Data schema problem: {{message}}",
+    "data": "The sample data doesn't match the data schema: {{message}}",
+    "asset": "A file reference can't be resolved: {{message}}"
   }
 }

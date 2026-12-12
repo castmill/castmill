@@ -38,7 +38,8 @@ defmodule CastmillWeb.WidgetDesignerChannelTest do
   end
 
   test "only authors of the organization's own widgets may join", ctx do
-    assert {:ok, _, _} = join_as(ctx.users.manager, ctx.widget.id)
+    assert {:ok, reply, _} = join_as(ctx.users.manager, ctx.widget.id)
+    assert reply == %{user_id: ctx.users.manager.id}
     assert {:error, %{reason: "unauthorized"}} = join_as(ctx.users.member, ctx.widget.id)
     assert {:error, %{reason: "unauthorized"}} = join_as(ctx.users.manager, widget_fixture().id)
     assert {:error, %{reason: "unauthorized"}} = join_as(ctx.users.manager, "nope")

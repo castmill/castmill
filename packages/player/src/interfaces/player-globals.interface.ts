@@ -129,6 +129,13 @@ export interface PlayerGlobals {
   screenScale?: () => number;
   /** Read by the `@size` binding, like `shapeAccessor`. */
   sizeAccessor?: () => WidgetSize | undefined;
+  /**
+   * Set by the widget designer's preview: the root element of every rendered
+   * template component gets a `data-cm-id` attribute with its node's `$id`
+   * (repeated list items share their template node's), so the designer maps
+   * elements to nodes exactly. Never set on devices.
+   */
+  designer?: boolean;
 }
 
 export function isPreviewLoadFrozen(globals: PlayerGlobals): boolean {

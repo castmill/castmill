@@ -1,0 +1,139 @@
+import { expect } from 'chai';
+import { describe, it } from 'mocha';
+// @ts-ignore Node built-ins have no type declarations in this package.
+import { readFileSync } from 'fs';
+
+import {
+  applyOps,
+  assignIds,
+  nodeIdAt,
+  resolvePath,
+  stripIds,
+  templateNodes,
+} from '../dist/lint.js';
+import * as player from '../dist/index.js';
+
+const { document, cases } = JSON.parse(
+  readFileSync(
+    new URL('./fixtures/widget-ops-cases.json', import.meta.url),
+    'utf8'
+  )
+);
+
+const MISSING = Symbol('missing');
+
+const at = (doc: any, path: string) => {
+  const segs = resolvePath(doc, path);
+  if (!segs) return MISSING;
+  let value = doc;
+  for (const seg of segs) {
+    if (Array.isArray(value)) {
+      if (!/^\d+$/.test(seg) || Number(seg) >= value.length) return MISSING;
+      value = value[Number(seg)];
+    } else if (value && typeof value === 'object' && seg in value) {
+      value = value[seg];
+    } else {
+      return MISSING;
+    }
+  }
+  return value;
+};
+
+const ids = (template: any) =>
+  templateNodes(template).map(({ node }: any) => node.$id);
+
+describe('widget draft ops', () => {
+  describe('shared cases (same results as Castmill.Widgets.Authoring.Ops)', () => {
+    for (const testCase of cases) {
+      it(testCase.name, () => {
+        const before = JSON.stringify(document);
+        const result = applyOps(document, testCase.ops);
+        // Pure: the input document is never changed.
+        expect(JSON.stringify(document)).to.equal(before);
+
+        if ('error' in testCase) {
+          expect(result.ok).to.equal(false);
+          if (!result.ok) {
+            expect(result.index).to.equal(testCase.error);
+            expect(result.message).to.be.a('string');
+          }
+          return;
+        }
+
+        expect(result.ok, (result as any).message).to.equal(true);
+        if (!result.ok) return;
+        expect(result.touched).to.deep.equal(testCase.touched);
+        expect(result.reads).to.deep.equal(testCase.reads);
+        for (const [path, value] of Object.entries(testCase.values || {})) {
+          expect(at(result.document, path), path).to.deep.equal(value);
+        }
+        for (const path of testCase.absent || []) {
+          expect(at(result.document, path), path).to.equal(MISSING);
+        }
+      });
+    }
+  });
+
+  describe('$ids', () => {
+    it('gives added nodes without $id unique ones', () => {
+      const result = applyOps(document, [
+        {
+          op: 'add',
+          path: '/template/components/-',
+          value: {
+            type: 'group',
+            components: [{ type: 'text', opts: { text: 'x' } }],
+          },
+        },
+      ]);
+      expect(result.ok).to.equal(true);
+      if (!result.ok) return;
+      const [id1, id2] = result.assignedIds;
+      expect(result.assignedIds).to.have.length(2);
+      for (const id of result.assignedIds) expect(id).to.match(/^[a-z2-7]{8}$/);
+      expect(id1).to.not.equal(id2);
+      expect(at(result.document, '/template/components/2/$id')).to.equal(id1);
+      expect(at(result.document, `node:${id2}/opts/text`)).to.equal('x');
+    });
+
+    it('gives a copied node a new $id and keeps the original', () => {
+      const result = applyOps(document, [
+        { op: 'copy', from: 'node:a', path: '/template/components/-' },
+      ]);
+      expect(result.ok).to.equal(true);
+      if (!result.ok) return;
+      expect(at(result.document, '/template/components/0/$id')).to.equal('a');
+      expect(at(result.document, '/template/components/2/$id')).to.equal(
+        result.assignedIds[0]
+      );
+      expect(new Set(ids(result.document.template)).size).to.equal(5);
+    });
+
+    it('assigns missing and duplicate ids, and strips them', () => {
+      const template = {
+        type: 'group',
+        components: [
+          { $id: 'dup', type: 'text' },
+          { $id: 'dup', type: 'text' },
+        ],
+      };
+      const { template: assigned, assignedIds } = assignIds(template);
+      expect(assignedIds).to.have.length(2);
+      expect(new Set(ids(assigned)).size).to.equal(3);
+      expect(ids(assigned)[1]).to.equal('dup');
+      expect(JSON.stringify(stripIds(assigned))).to.not.contain('$id');
+      expect(template.components[1].$id).to.equal('dup');
+    });
+
+    it('finds the deepest node of a pointer', () => {
+      expect(
+        nodeIdAt(document, '/template/components/1/components/0/opts/text')
+      ).to.equal('c');
+      expect(nodeIdAt(document, '/settings')).to.equal(null);
+    });
+  });
+
+  it('is not part of the device bundle', () => {
+    expect((player as any).applyOps).to.equal(undefined);
+  });
+});

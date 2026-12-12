@@ -1408,6 +1408,299 @@
       "copy": "JSON kopieren",
       "copied": "JSON kopiert",
       "copyFailed": "Das JSON konnte nicht kopiert werden."
+    },
+    "designer": {
+      "design": "Gestalten",
+      "clone": "Zum Bearbeiten klonen",
+      "back": "Zurück zu den Widgets",
+      "name": "Name des Widgets",
+      "undo": "Rückgängig",
+      "redo": "Wiederholen",
+      "shape": "Form der Vorschau",
+      "shapes": {
+        "16x9": "Querformat (16:9)",
+        "9x16": "Hochformat (9:16)",
+        "1x1": "Quadratisch (1:1)",
+        "21x9": "Ultrabreit (21:9)"
+      },
+      "publish": "Veröffentlichen",
+      "publishBlocked": "Beheben Sie die Fehler vor dem Veröffentlichen",
+      "published": "Als Version {{version}} veröffentlicht",
+      "publishErrors": {
+        "conflict": "Der Entwurf hat sich beim Veröffentlichen geändert. Prüfen Sie ihn und veröffentlichen Sie erneut.",
+        "incompatible": "Das Veröffentlichen würde {{count}} Playlist-Einträge beschädigen, die dieses Widget verwenden. Halten Sie ihre Optionen gültig und versuchen Sie es erneut.",
+        "invalid": "Der Entwurf enthält Fehler. Beheben Sie sie vor dem Veröffentlichen.",
+        "failed": "Veröffentlichen fehlgeschlagen. Versuchen Sie es erneut."
+      },
+      "readonly": "Dieses Widget stammt vom System oder Ihrem Netzwerk und kann nicht geändert werden. Klonen Sie es, um eine eigene Version zu gestalten.",
+      "editSelected": "{{name}} bearbeiten",
+      "presence": "Bearbeitet ebenfalls: {{names}}",
+      "status": {
+        "loading": "Wird geladen…",
+        "saving": "Wird gespeichert…",
+        "saved": "Gespeichert · Rev. {{revision}}",
+        "error": "Nicht gespeichert, neuer Versuch…",
+        "remote": "{{name}} bearbeitet…"
+      },
+      "panes": {
+        "canvas": "Arbeitsfläche",
+        "layers": "Ebenen",
+        "inspector": "Eigenschaften",
+        "widget": "Widget-Einstellungen"
+      },
+      "types": {
+        "text": "Textelement",
+        "image": "Bild",
+        "group": "Rahmen",
+        "qr-code": "QR-Code",
+        "image-carousel": "Bilderkarussell",
+        "scroller": "Laufschrift",
+        "paginated-list": "Liste",
+        "list": "Liste",
+        "video": "Video",
+        "web": "Webseite",
+        "layout": "Layoutzonen"
+      },
+      "defaults": {
+        "text": "Ihr Text hier",
+        "item": "Eintrag {{n}}"
+      },
+      "layers": {
+        "title": "Ebenen",
+        "add": "Hinzufügen",
+        "duplicate": "Duplizieren",
+        "remove": "Löschen",
+        "moveUp": "Nach oben",
+        "moveDown": "Nach unten"
+      },
+      "canvas": {
+        "toolbar": "Werkzeuge der Arbeitsfläche",
+        "zoomIn": "Vergrößern",
+        "zoomOut": "Verkleinern",
+        "zoomFit": "An Ansicht anpassen",
+        "fit": "Angepasst"
+      },
+      "inspector": {
+        "empty": "Wählen Sie ein Element auf der Arbeitsfläche oder unter Ebenen aus, um es zu bearbeiten.",
+        "name": "Name des Elements",
+        "content": "Inhalt",
+        "layout": "Anordnung",
+        "style": "Stil",
+        "visibility": "Sichtbarkeit",
+        "motion": "Bewegung",
+        "noContent": "Dieses Element hat hier keinen bearbeitbaren Inhalt."
+      },
+      "source": {
+        "fixed": "Fest",
+        "option": "Einstellung",
+        "data": "Datenfeld",
+        "makeOption": "Als Einstellung anbieten",
+        "dataKey": "Datenschlüssel",
+        "format": "Formatierung",
+        "advanced": "Dieser Wert nutzt eine erweiterte Bindung. Bearbeiten Sie ihn im Expertenmodus."
+      },
+      "formats": {
+        "none": "Unverändert",
+        "number": "Zahl",
+        "number1": "Zahl, 1 Nachkommastelle",
+        "number2": "Zahl, 2 Nachkommastellen",
+        "date": "Datum",
+        "time": "Uhrzeit",
+        "weekday": "Wochentag",
+        "upper": "GROSSBUCHSTABEN",
+        "lower": "kleinbuchstaben",
+        "capitalize": "Großer Anfangsbuchstabe"
+      },
+      "content": {
+        "text": "Textinhalt",
+        "image": "Bildadresse",
+        "fit": "Bildanpassung",
+        "fit_cover": "Rahmen füllen (zuschneiden)",
+        "fit_contain": "Ganzes Bild zeigen",
+        "qr": "Inhalt des QR-Codes",
+        "qrColor": "Farbe des Codes",
+        "qrBackground": "Hintergrund des Codes"
+      },
+      "layout": {
+        "anchor": "Position im übergeordneten Element",
+        "anchors": {
+          "top-start": "Oben links",
+          "top-center": "Oben mittig",
+          "top-end": "Oben rechts",
+          "middle-start": "Mitte links",
+          "middle-center": "Mitte",
+          "middle-end": "Mitte rechts",
+          "bottom-start": "Unten links",
+          "bottom-center": "Unten mittig",
+          "bottom-end": "Unten rechts"
+        },
+        "fill": "Übergeordnetes Element füllen",
+        "x": "Horizontaler Abstand",
+        "y": "Vertikaler Abstand",
+        "width": "Breite",
+        "height": "Höhe"
+      },
+      "units": {
+        "label": "Einheit",
+        "s": "Sek."
+      },
+      "style": {
+        "color": "Textfarbe",
+        "background": "Hintergrund",
+        "fontSize": "Schriftgröße",
+        "fontWeight": "Schriftstärke",
+        "weight_400": "Normal",
+        "weight_600": "Halbfett",
+        "weight_700": "Fett",
+        "align": "Ausrichtung",
+        "align_left": "Links",
+        "align_center": "Mittig",
+        "align_right": "Rechts",
+        "radius": "Eckenradius",
+        "padding": "Innenabstand"
+      },
+      "color": {
+        "picker": "Farbe wählen",
+        "opacity": "Deckkraft",
+        "value": "Farbwert"
+      },
+      "visibility": {
+        "show": "Dieses Element zeigen",
+        "always": "Immer",
+        "present": "Wenn ein Wert vorhanden ist",
+        "equals": "Wenn ein Wert gleich ist…",
+        "advanced": "Eigene Bedingung",
+        "key": "Wert",
+        "value": "Gleich"
+      },
+      "motion": {
+        "preset": "Animationsart",
+        "custom": "Eigene Animation (im Expertenmodus bearbeiten)",
+        "delay": "Starten nach",
+        "groupName": "{{name}} (animiert)",
+        "presets": {
+          "none": "Keine",
+          "custom": "Eigene",
+          "fade-in": "Einblenden",
+          "fade-up": "Einblenden und aufsteigen",
+          "slide-in": "Hineingleiten",
+          "zoom-in": "Hineinzoomen",
+          "float": "Schweben (Schleife)",
+          "rotate": "Drehen (Schleife)",
+          "ken-burns": "Ken-Burns-Schwenk und -Zoom"
+        }
+      },
+      "panels": {
+        "title": "Widget-Einstellungen",
+        "options": "Optionen",
+        "samples": "Beispieldaten",
+        "assets": "Dateien",
+        "settings": "Einstellungen"
+      },
+      "options": {
+        "empty": "Noch keine Optionen. Nutzen Sie „Als Einstellung anbieten“ bei einer Eigenschaft, damit Playlist-Redakteure sie ändern können.",
+        "fields": "Optionsfelder",
+        "preview": "Was Playlist-Redakteure sehen",
+        "remove": "Option {{key}} entfernen",
+        "types": {
+          "string": "Textwert",
+          "number": "Zahl",
+          "boolean": "Ja/Nein",
+          "color": "Farbe",
+          "url": "Webadresse",
+          "list": "Liste",
+          "ref": "Medium oder Playlist",
+          "location": "Standort",
+          "map": "Feldgruppe",
+          "other": "Sonstiges"
+        }
+      },
+      "samples": {
+        "title": "Beispieldatensätze",
+        "add": "Beispiel hinzufügen",
+        "newName": "Beispiel",
+        "defaultName": "Standard",
+        "name": "Name des Beispiels",
+        "remove": "Dieses Beispiel entfernen",
+        "data": "Beispieldaten (JSON)",
+        "empty": "Noch keine Beispieldaten."
+      },
+      "json": {
+        "invalid": "Geben Sie ein gültiges JSON-Objekt ein."
+      },
+      "assets": {
+        "category": "Dateityp",
+        "categories": {
+          "images": "Bilder",
+          "icons": "Symbole",
+          "fonts": "Schriften",
+          "styles": "Stylesheets"
+        },
+        "upload": "Datei hochladen",
+        "uploaded": "Hochgeladen. Verweisen Sie darauf mit {{reference}}",
+        "empty": "Noch keine Dateien hochgeladen.",
+        "copy": "Verweis kopieren",
+        "copied": "{{reference}} kopiert",
+        "copyFailed": "Der Verweis konnte nicht kopiert werden",
+        "remove": "{{name}} löschen",
+        "errors": {
+          "invalid_asset": "Die Datei wurde abgelehnt: {{message}}",
+          "quota_exceeded": "Ihr Speicherkontingent ist aufgebraucht.",
+          "network_storage_exceeded": "Das Speicherlimit Ihres Netzwerks ist erreicht.",
+          "asset_in_use": "Das Widget verwendet diese Datei noch. Entfernen Sie zuerst die Verweise.",
+          "failed": "Der Dateivorgang ist fehlgeschlagen. Versuchen Sie es erneut."
+        }
+      },
+      "settings": {
+        "description": "Beschreibung",
+        "aspectRatio": "Seitenverhältnis",
+        "aspectRatioHint": "Die Form, in der Playlists dieses Widget zeigen.",
+        "liquid": "Passt zu jeder Form",
+        "updateInterval": "Daten aktualisieren alle",
+        "displayDuration": "Standardanzeigedauer",
+        "automatic": "Automatisch"
+      },
+      "problems": {
+        "title": "Probleme",
+        "none": "Keine Probleme gefunden. Das Widget kann veröffentlicht werden.",
+        "noneShort": "Keine Probleme",
+        "badge": "{{errors}} Fehler · {{warnings}} Warnungen",
+        "summary": "{{errors}} Fehler verhindern das Veröffentlichen; {{warnings}} Warnungen sollten Sie prüfen.",
+        "error": "Fehler",
+        "warning": "Warnung",
+        "show": "Zeigen",
+        "fix": "Beheben",
+        "truncated": "Nur die ersten Probleme werden angezeigt."
+      },
+      "notices": {
+        "conflictDropped": "Jemand anderes hat gleichzeitig dasselbe geändert. Ihre letzte Änderung wurde nicht übernommen.",
+        "editRejected": "Diese Änderung konnte nicht übernommen werden.",
+        "undoFailed": "Dieser Schritt kann nicht mehr rückgängig gemacht werden, weil sich das Widget geändert hat.",
+        "saveFailed": "Speichern fehlgeschlagen. Ihre Änderungen bleiben erhalten und werden erneut gespeichert.",
+        "loadFailed": "Das Widget konnte nicht geladen werden.",
+        "renameFailed": "Das Widget konnte nicht umbenannt werden. Der Name ist eventuell vergeben.",
+        "cloneFailed": "Das Widget konnte nicht geklont werden."
+      },
+      "new": {
+        "title": "Neues Widget",
+        "pickStarter": "Beginnen Sie mit einer Vorlage. Sie können später alles ändern.",
+        "details": "Benennen Sie Ihr Widget und wählen Sie seine Form.",
+        "name": "Bezeichnung",
+        "create": "Erstellen und gestalten",
+        "createFailed": "Das Widget konnte nicht erstellt werden. Versuchen Sie einen anderen Namen.",
+        "loadFailed": "Die Vorlagen konnten nicht geladen werden."
+      },
+      "retry": "Erneut versuchen",
+      "checklist": {
+        "title": "Erste Schritte",
+        "progress": "{{done}} von {{total}} erledigt",
+        "done": "erledigt",
+        "dismiss": "Checkliste ausblenden",
+        "content": "Inhalt bearbeiten",
+        "option": "Eine Option hinzufügen",
+        "portrait": "Hochformat prüfen",
+        "publish": "Widget veröffentlichen"
+      }
     }
   },
   "devices": {
@@ -2819,5 +3112,41 @@
       }
     },
     "unregisteredNotice": "Dieses Gerät wurde aus Castmill entfernt. Registrieren Sie es erneut, um es normal zu verwalten."
+  },
+  "templateLint": {
+    "unknown-type": "Unbekannter Elementtyp {{type}}: Bildschirme können dieses Widget nicht anzeigen.",
+    "children": "Ein {{type}} benötigt {{expected}}.",
+    "missing-opts": "Ein {{type}} benötigt seine Einstellungen (opts).",
+    "unknown-key": "{{key}} wird bei einem {{type}} ignoriert.",
+    "unknown-opt": "Die Einstellung {{opt}} wird von einem {{type}} ignoriert.",
+    "deprecated-type": "{{type}} ist veraltet; verwenden Sie {{replacement}}.",
+    "styles-ignored": "Ein {{type}} ignoriert formabhängige Stile. Setzen Sie sie auf einen Rahmen darum.",
+    "styles-shape": "Jeder formabhängige Stil braucht einen Stil und optional einen Filter.",
+    "animations-ignored": "Ein {{type}} spielt nie Animationen ab. Animieren Sie einen Rahmen darum.",
+    "animation-shape": "Eine Animation braucht Schritte (from, to oder set).",
+    "css-unsupported": "{{property}}: {{feature}} funktioniert auf älteren Bildschirmen (Chrome 38) nicht.",
+    "css-degraded": "{{property}}: {{feature}} wird von älteren Bildschirmen (Chrome 38) ignoriert. Verwenden Sie Ränder oder einfache Positionierung.",
+    "font-scale-unit": "{{property}}: {{feature}} skaliert nicht mit dem Bildschirm. Verwenden Sie em oder %.",
+    "switch-default": "Die Auswahl nach {{key}} hat keinen Standardwert.",
+    "filter-value": "Der Filter auf {{key}} kann nur Text, Zahlen, Ja/Nein oder leere Werte vergleichen.",
+    "unbound-data-key": "data.{{key}} ist weder im Datenschema noch in den Beispieldaten.",
+    "animated-text": "Animieren Sie einen Rahmen um den Text statt des Textes selbst.",
+    "animation-transform-style": "Die Animation überschreibt die Transformation dieses Elements. Verschieben Sie eines davon in einen Rahmen darum.",
+    "animation-property": "{{property}} zu animieren ist auf älteren Bildschirmen langsam. Animieren Sie nur Bewegung und Deckkraft.",
+    "animated-data-uri": "Platzieren Sie eingebettete Bilder im animierten Rahmen, nicht darauf.",
+    "perpetual-loop": "Endlose Animationen müssen zwischen Einträgen weiterlaufen ({{problem}}).",
+    "one-shot-conditioned": "Eine Einblendanimation auf einem später erscheinenden Element wird eventuell nie abgespielt.",
+    "video-in-list": "Videos in Listen brauchen eine Seite pro Video, wobei nur die aktive Seite geladen wird (Bildschirme dekodieren höchstens zwei Videos).",
+    "autofit-min-size": "Eine minimale Textgröße lässt langen Text scrollen. Machen Sie den Rahmen stattdessen groß genug.",
+    "template-size": "Das Widget ist {{bytes}} Byte groß; bleiben Sie unter {{limit}}.",
+    "font-required": "Die Schrift {{name}} blockiert das Widget, wenn sie nicht lädt. Markieren Sie sie als optional.",
+    "font-stack": "Die Schriftliste {{value}} hat keine generische Ersatzschrift wie sans-serif."
+  },
+  "widgetValidation": {
+    "bindings": "Bindungsproblem bei {{at}}: {{message}}",
+    "options-schema": "Problem im Optionsschema: {{message}}",
+    "data-schema": "Problem im Datenschema: {{message}}",
+    "data": "Die Beispieldaten passen nicht zum Datenschema: {{message}}",
+    "asset": "Ein Dateiverweis kann nicht aufgelöst werden: {{message}}"
   }
 }

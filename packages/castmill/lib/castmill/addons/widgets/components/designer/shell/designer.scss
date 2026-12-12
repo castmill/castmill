@@ -1,0 +1,281 @@
+.widget-designer {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  /* Fills the addon area below the dashboard top bar. */
+  height: calc(100vh - 5em);
+  min-height: 28em;
+  margin: var(--cm-page-gutter, 2em);
+  margin-block-start: 0.5em;
+  border: 1px solid var(--cm-border-color);
+  border-radius: 0.5em;
+  background: var(--cm-bg-primary);
+  color: var(--cm-text-primary);
+  overflow: hidden;
+
+  &__notice {
+    margin: 1em;
+
+    p {
+      margin: 0 0 0.75em;
+    }
+  }
+
+  &__loading {
+    position: relative;
+    flex: 1;
+    min-height: 12em;
+    font-size: 0.5em;
+  }
+
+  &__checklist {
+    flex-shrink: 0;
+    margin: 0.5em;
+  }
+
+  &__tabs,
+  &__side-switch {
+    display: flex;
+    flex-shrink: 0;
+    overflow-x: auto;
+    border-block-end: 1px solid var(--cm-border-subtle);
+    background: var(--cm-bg-secondary);
+  }
+
+  &__tab {
+    flex: 1 0 auto;
+    min-height: 2.75em;
+    padding: 0.5em 1em;
+    border: 0;
+    border-block-end: 2px solid transparent;
+    background: transparent;
+    color: var(--cm-text-secondary);
+    font: inherit;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--cm-bg-hover);
+    }
+
+    &.is-active {
+      border-block-end-color: var(--cm-primary);
+      color: var(--cm-text-primary);
+      font-weight: 600;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--cm-focus-ring);
+      outline-offset: -2px;
+    }
+  }
+
+  &__body {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+
+    > .is-hidden {
+      display: none;
+    }
+  }
+
+  &__layers,
+  &__canvas,
+  &__side {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  &__layers,
+  &__side {
+    background: var(--cm-bg-primary);
+  }
+
+  &__canvas {
+    flex: 1;
+  }
+
+  &__body:not(.is-wide) {
+    > * {
+      flex: 1;
+    }
+  }
+
+  &__body.is-wide {
+    .widget-designer__layers {
+      flex: 0 0 16em;
+      border-inline-end: 1px solid var(--cm-border-color);
+    }
+
+    .widget-designer__side {
+      flex: 0 0 22em;
+      border-inline-start: 1px solid var(--cm-border-color);
+    }
+  }
+
+  &__side-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 0 0.75em;
+  }
+
+  &__edit {
+    display: flex;
+    justify-content: center;
+    padding: 0.5em;
+    border-block-end: 1px solid var(--cm-border-subtle);
+  }
+}
+
+.widget-designer__sheet {
+  width: 30em;
+  max-width: 100%;
+}
+
+.designer-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5em 1em;
+  padding: 0.5em 0.75em;
+  border-block-end: 1px solid var(--cm-border-color);
+  background: var(--cm-bg-secondary);
+
+  &__start,
+  &__end {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5em;
+    min-width: 0;
+  }
+
+  &__start {
+    flex: 1 1 18em;
+  }
+
+  &__name {
+    flex: 1 1 8em;
+    min-width: 0;
+    max-width: 20em;
+    min-height: 2.25em;
+    padding: 0.25em 0.5em;
+    border: 1px solid transparent;
+    border-radius: 0.375em;
+    background: transparent;
+    color: var(--cm-text-primary);
+    font: inherit;
+    font-size: 1.1em;
+    font-weight: 600;
+
+    &:hover {
+      border-color: var(--cm-border-color);
+    }
+
+    &:focus-visible {
+      border-color: var(--cm-primary);
+      outline: none;
+      background: var(--cm-bg-input);
+    }
+  }
+
+  &__status,
+  &__presence {
+    font-size: 0.85em;
+    color: var(--cm-text-secondary);
+    white-space: nowrap;
+  }
+
+  &__presence {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35em;
+    max-width: 16em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--cm-info);
+  }
+
+  &__badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35em;
+    min-height: 2.25em;
+    padding: 0.25em 0.75em;
+    border: 1px solid var(--cm-border-color);
+    border-radius: 1em;
+    background: var(--cm-bg-primary);
+    color: var(--cm-success);
+    font: inherit;
+    font-size: 0.85em;
+    cursor: pointer;
+
+    &.has-warnings {
+      color: var(--cm-warning);
+    }
+
+    &.has-errors {
+      border-color: var(--cm-error);
+      color: var(--cm-error);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--cm-focus-ring);
+      outline-offset: 1px;
+    }
+  }
+
+  &__shapes {
+    display: flex;
+    border: 1px solid var(--cm-border-color);
+    border-radius: 0.375em;
+    overflow: hidden;
+  }
+
+  &__shape {
+    min-width: 2.75em;
+    min-height: 2.25em;
+    padding: 0.25em 0.5em;
+    border: 0;
+    background: var(--cm-bg-primary);
+    color: var(--cm-text-secondary);
+    font: inherit;
+    font-size: 0.8em;
+    cursor: pointer;
+
+    & + & {
+      border-inline-start: 1px solid var(--cm-border-color);
+    }
+
+    &.is-active {
+      background: rgba(var(--cm-primary-rgb), 0.15);
+      color: var(--cm-text-primary);
+      font-weight: 600;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--cm-focus-ring);
+      outline-offset: -2px;
+    }
+  }
+
+  // 2.75em of the bar's font size: these buttons use smaller text.
+  @media (pointer: coarse) {
+    &__name {
+      min-height: 2.5em;
+    }
+
+    &__badge {
+      min-height: 3.25em;
+    }
+
+    &__shape {
+      min-width: 3.45em;
+      min-height: 3.45em;
+    }
+  }
+}

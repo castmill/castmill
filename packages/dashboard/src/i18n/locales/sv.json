@@ -1381,6 +1381,299 @@
       "copy": "Kopiera JSON",
       "copied": "JSON kopierad",
       "copyFailed": "Det gick inte att kopiera JSON."
+    },
+    "designer": {
+      "design": "Formge",
+      "clone": "Klona för att redigera",
+      "back": "Tillbaka till widgets",
+      "name": "Widgetens namn",
+      "undo": "Ångra",
+      "redo": "Gör om",
+      "shape": "Förhandsvisningens form",
+      "shapes": {
+        "16x9": "Liggande (16:9)",
+        "9x16": "Stående (9:16)",
+        "1x1": "Kvadratisk (1:1)",
+        "21x9": "Ultrabred (21:9)"
+      },
+      "publish": "Publicera",
+      "publishBlocked": "Åtgärda felen innan du publicerar",
+      "published": "Publicerad som version {{version}}",
+      "publishErrors": {
+        "conflict": "Utkastet ändrades medan det publicerades. Kontrollera det och publicera igen.",
+        "incompatible": "Publiceringen skulle förstöra {{count}} spellisteobjekt som använder widgeten. Håll deras alternativ giltiga och försök igen.",
+        "invalid": "Utkastet har fel. Åtgärda dem innan du publicerar.",
+        "failed": "Publiceringen misslyckades. Försök igen."
+      },
+      "readonly": "Den här widgeten kommer från systemet eller ditt nätverk och kan inte ändras. Klona den för att formge en egen version.",
+      "editSelected": "Redigera {{name}}",
+      "presence": "Redigerar också: {{names}}",
+      "status": {
+        "loading": "Laddar…",
+        "saving": "Sparar…",
+        "saved": "Sparad · rev. {{revision}}",
+        "error": "Inte sparad, försöker igen…",
+        "remote": "{{name}} redigerar…"
+      },
+      "panes": {
+        "canvas": "Arbetsyta",
+        "layers": "Lager",
+        "inspector": "Egenskaper",
+        "widget": "Widgetinställningar"
+      },
+      "types": {
+        "text": "Textruta",
+        "image": "Bild",
+        "group": "Ruta",
+        "qr-code": "QR-kod",
+        "image-carousel": "Bildkarusell",
+        "scroller": "Rullande text",
+        "paginated-list": "Lista",
+        "list": "Lista",
+        "video": "Video",
+        "web": "Webbsida",
+        "layout": "Layoutzoner"
+      },
+      "defaults": {
+        "text": "Din text här",
+        "item": "Punkt {{n}}"
+      },
+      "layers": {
+        "title": "Lager",
+        "add": "Lägg till",
+        "duplicate": "Duplicera",
+        "remove": "Ta bort",
+        "moveUp": "Flytta upp",
+        "moveDown": "Flytta ned"
+      },
+      "canvas": {
+        "toolbar": "Verktyg för arbetsytan",
+        "zoomIn": "Zooma in",
+        "zoomOut": "Zooma ut",
+        "zoomFit": "Anpassa till vyn",
+        "fit": "Anpassad"
+      },
+      "inspector": {
+        "empty": "Välj ett element på arbetsytan eller i Lager för att redigera det.",
+        "name": "Elementets namn",
+        "content": "Innehåll",
+        "layout": "Placering",
+        "style": "Stil",
+        "visibility": "Synlighet",
+        "motion": "Rörelse",
+        "noContent": "Elementet har inget innehåll att redigera här."
+      },
+      "source": {
+        "fixed": "Fast",
+        "option": "Alternativ",
+        "data": "Datafält",
+        "makeOption": "Gör till ett alternativ",
+        "dataKey": "Datanyckel",
+        "format": "Formatering",
+        "advanced": "Värdet använder en avancerad koppling. Redigera det i expertläget."
+      },
+      "formats": {
+        "none": "Som det är",
+        "number": "Tal",
+        "number1": "Tal, 1 decimal",
+        "number2": "Tal, 2 decimaler",
+        "date": "Datum",
+        "time": "Tid",
+        "weekday": "Veckodag",
+        "upper": "VERSALER",
+        "lower": "gemener",
+        "capitalize": "Inledande versal"
+      },
+      "content": {
+        "text": "Texten",
+        "image": "Bildadress",
+        "fit": "Bildanpassning",
+        "fit_cover": "Fyll rutan (beskär)",
+        "fit_contain": "Visa hela bilden",
+        "qr": "QR-kodens innehåll",
+        "qrColor": "Kodens färg",
+        "qrBackground": "Kodens bakgrund"
+      },
+      "layout": {
+        "anchor": "Position i föräldern",
+        "anchors": {
+          "top-start": "Uppe till vänster",
+          "top-center": "Uppe i mitten",
+          "top-end": "Uppe till höger",
+          "middle-start": "Mitten till vänster",
+          "middle-center": "Mitten",
+          "middle-end": "Mitten till höger",
+          "bottom-start": "Nere till vänster",
+          "bottom-center": "Nere i mitten",
+          "bottom-end": "Nere till höger"
+        },
+        "fill": "Fyll föräldern",
+        "x": "Vågrät förskjutning",
+        "y": "Lodrät förskjutning",
+        "width": "Bredd",
+        "height": "Höjd"
+      },
+      "units": {
+        "label": "Enhet",
+        "s": "sek"
+      },
+      "style": {
+        "color": "Textfärg",
+        "background": "Bakgrund",
+        "fontSize": "Teckenstorlek",
+        "fontWeight": "Teckenvikt",
+        "weight_400": "Normal",
+        "weight_600": "Halvfet",
+        "weight_700": "Fet",
+        "align": "Justering",
+        "align_left": "Vänster",
+        "align_center": "Mitten",
+        "align_right": "Höger",
+        "radius": "Hörnradie",
+        "padding": "Inre marginal"
+      },
+      "color": {
+        "picker": "Välj en färg",
+        "opacity": "Opacitet",
+        "value": "Färgvärde"
+      },
+      "visibility": {
+        "show": "Visa elementet",
+        "always": "Alltid",
+        "present": "När ett värde finns",
+        "equals": "När ett värde är lika med…",
+        "advanced": "Anpassat villkor",
+        "key": "Värde",
+        "value": "Lika med"
+      },
+      "motion": {
+        "preset": "Animering",
+        "custom": "Anpassad animering (redigera den i expertläget)",
+        "delay": "Starta efter",
+        "groupName": "{{name}} (animerad)",
+        "presets": {
+          "none": "Ingen",
+          "custom": "Anpassad",
+          "fade-in": "Tona in",
+          "fade-up": "Tona in och stig",
+          "slide-in": "Glid in",
+          "zoom-in": "Zooma in",
+          "float": "Sväva (slinga)",
+          "rotate": "Rotera (slinga)",
+          "ken-burns": "Ken Burns-panorering och zoom"
+        }
+      },
+      "panels": {
+        "title": "Widgetinställningar",
+        "options": "Alternativ",
+        "samples": "Exempeldata",
+        "assets": "Filer",
+        "settings": "Inställningar"
+      },
+      "options": {
+        "empty": "Inga alternativ ännu. Använd ”Gör till ett alternativ” på en egenskap så att spellisteredaktörer kan ändra den.",
+        "fields": "Alternativfält",
+        "preview": "Det spellisteredaktörer ser",
+        "remove": "Ta bort alternativet {{key}}",
+        "types": {
+          "string": "Textvärde",
+          "number": "Tal",
+          "boolean": "Ja/nej",
+          "color": "Färg",
+          "url": "Webbadress",
+          "list": "Lista",
+          "ref": "Media eller spellista",
+          "location": "Plats",
+          "map": "Fältgrupp",
+          "other": "Annat"
+        }
+      },
+      "samples": {
+        "title": "Uppsättningar med exempeldata",
+        "add": "Lägg till exempel",
+        "newName": "Exempel",
+        "defaultName": "Standard",
+        "name": "Exemplets namn",
+        "remove": "Ta bort exemplet",
+        "data": "Exempeldata (JSON)",
+        "empty": "Ingen exempeldata ännu."
+      },
+      "json": {
+        "invalid": "Ange ett giltigt JSON-objekt."
+      },
+      "assets": {
+        "category": "Filtyp",
+        "categories": {
+          "images": "Bilder",
+          "icons": "Ikoner",
+          "fonts": "Typsnitt",
+          "styles": "Stilmallar"
+        },
+        "upload": "Ladda upp fil",
+        "uploaded": "Uppladdad. Referera till den som {{reference}}",
+        "empty": "Inga filer uppladdade ännu.",
+        "copy": "Kopiera referens",
+        "copied": "Kopierade {{reference}}",
+        "copyFailed": "Det gick inte att kopiera referensen",
+        "remove": "Ta bort {{name}}",
+        "errors": {
+          "invalid_asset": "Filen nekades: {{message}}",
+          "quota_exceeded": "Din lagringskvot är slut.",
+          "network_storage_exceeded": "Nätverkets lagringsgräns är nådd.",
+          "asset_in_use": "Widgeten använder fortfarande filen. Ta bort referenserna först.",
+          "failed": "Filåtgärden misslyckades. Försök igen."
+        }
+      },
+      "settings": {
+        "description": "Beskrivning",
+        "aspectRatio": "Bildförhållande",
+        "aspectRatioHint": "Formen som spellistor visar widgeten i.",
+        "liquid": "Passar alla former",
+        "updateInterval": "Uppdatera data var",
+        "displayDuration": "Standardvisningstid",
+        "automatic": "Automatisk"
+      },
+      "problems": {
+        "title": "Problem",
+        "none": "Inga problem hittades. Widgeten är redo att publiceras.",
+        "noneShort": "Inga problem",
+        "badge": "{{errors}} fel · {{warnings}} varningar",
+        "summary": "{{errors}} fel hindrar publicering; {{warnings}} varningar är värda att titta på.",
+        "error": "Fel",
+        "warning": "Varning",
+        "show": "Visa",
+        "fix": "Åtgärda",
+        "truncated": "Endast de första problemen visas."
+      },
+      "notices": {
+        "conflictDropped": "Någon annan ändrade samma sak samtidigt. Din senaste ändring tillämpades inte.",
+        "editRejected": "Ändringen kunde inte tillämpas.",
+        "undoFailed": "Det steget kan inte längre ångras eftersom widgeten ändrats.",
+        "saveFailed": "Det gick inte att spara. Ändringarna behålls och sparas igen.",
+        "loadFailed": "Widgeten kunde inte laddas.",
+        "renameFailed": "Widgeten kunde inte byta namn. Namnet kan vara upptaget.",
+        "cloneFailed": "Widgeten kunde inte klonas."
+      },
+      "new": {
+        "title": "Ny widget",
+        "pickStarter": "Börja från en mall. Du kan ändra allt senare.",
+        "details": "Namnge widgeten och välj dess form.",
+        "name": "Namn",
+        "create": "Skapa och formge",
+        "createFailed": "Widgeten kunde inte skapas. Prova ett annat namn.",
+        "loadFailed": "Mallarna kunde inte laddas."
+      },
+      "retry": "Försök igen",
+      "checklist": {
+        "title": "Kom igång",
+        "progress": "{{done}} av {{total}} klara",
+        "done": "klar",
+        "dismiss": "Dölj checklistan",
+        "content": "Redigera innehåll",
+        "option": "Lägg till ett alternativ",
+        "portrait": "Kontrollera stående läge",
+        "publish": "Publicera widgeten"
+      }
     }
   },
   "devices": {
@@ -2819,5 +3112,41 @@
       }
     },
     "unregisteredNotice": "Den här enheten har tagits bort från Castmill. Registrera den igen för att hantera den som vanligt."
+  },
+  "templateLint": {
+    "unknown-type": "Okänd elementtyp {{type}}: skärmar kan inte visa widgeten.",
+    "children": "En {{type}} behöver {{expected}}.",
+    "missing-opts": "En {{type}} behöver sina inställningar (opts).",
+    "unknown-key": "{{key}} ignoreras på en {{type}}.",
+    "unknown-opt": "Inställningen {{opt}} ignoreras av en {{type}}.",
+    "deprecated-type": "{{type}} är föråldrad; använd {{replacement}}.",
+    "styles-ignored": "En {{type}} ignorerar formspecifika stilar. Lägg dem på en ruta runt den.",
+    "styles-shape": "Varje formspecifik stil behöver en stil och eventuellt ett filter.",
+    "animations-ignored": "En {{type}} spelar aldrig animeringar. Animera en ruta runt den.",
+    "animation-shape": "En animering behöver steg (from, to eller set).",
+    "css-unsupported": "{{property}}: {{feature}} fungerar inte på äldre skärmar (Chrome 38).",
+    "css-degraded": "{{property}}: {{feature}} ignoreras av äldre skärmar (Chrome 38). Använd marginaler eller enkel positionering.",
+    "font-scale-unit": "{{property}}: {{feature}} skalas inte med skärmen. Använd em eller %.",
+    "switch-default": "Valet efter {{key}} saknar standardvärde.",
+    "filter-value": "Filtret på {{key}} kan bara jämföra text, tal, ja/nej eller tomma värden.",
+    "unbound-data-key": "data.{{key}} finns inte i dataschemat eller exempeldatan.",
+    "animated-text": "Animera en ruta runt texten i stället för själva texten.",
+    "animation-transform-style": "Animeringen skriver över elementets transform. Flytta en av dem till en ruta runt det.",
+    "animation-property": "Att animera {{property}} är långsamt på äldre skärmar. Animera bara rörelse och opacitet.",
+    "animated-data-uri": "Lägg inbäddade bilder inuti den animerade rutan, inte på den.",
+    "perpetual-loop": "Oändliga animeringar måste fortsätta mellan objekt ({{problem}}).",
+    "one-shot-conditioned": "En entréanimering på ett element som visas senare kanske aldrig spelas.",
+    "video-in-list": "Videor i listor behöver en sida per video där bara den aktiva sidan laddas (skärmar avkodar högst två videor).",
+    "autofit-min-size": "En minsta textstorlek får lång text att rulla. Gör rutan tillräckligt stor i stället.",
+    "template-size": "Widgeten är {{bytes}} byte; håll den under {{limit}}.",
+    "font-required": "Typsnittet {{name}} blockerar widgeten om det inte laddas. Markera det som valfritt.",
+    "font-stack": "Typsnittslistan {{value}} saknar en generisk reserv som sans-serif."
+  },
+  "widgetValidation": {
+    "bindings": "Kopplingsproblem vid {{at}}: {{message}}",
+    "options-schema": "Problem i alternativschemat: {{message}}",
+    "data-schema": "Problem i dataschemat: {{message}}",
+    "data": "Exempeldatan matchar inte dataschemat: {{message}}",
+    "asset": "En filreferens kan inte lösas: {{message}}"
   }
 }

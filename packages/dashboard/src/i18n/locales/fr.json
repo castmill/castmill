@@ -1398,6 +1398,299 @@
       "copy": "Copier le JSON",
       "copied": "JSON copié",
       "copyFailed": "Impossible de copier le JSON."
+    },
+    "designer": {
+      "design": "Concevoir",
+      "clone": "Cloner pour modifier",
+      "back": "Retour aux widgets",
+      "name": "Nom du widget",
+      "undo": "Annuler",
+      "redo": "Rétablir",
+      "shape": "Format de l’aperçu",
+      "shapes": {
+        "16x9": "Paysage (16:9)",
+        "9x16": "Format portrait (9:16)",
+        "1x1": "Carré (1:1)",
+        "21x9": "Ultra-large (21:9)"
+      },
+      "publish": "Publier",
+      "publishBlocked": "Corrigez les erreurs avant de publier",
+      "published": "Publié en version {{version}}",
+      "publishErrors": {
+        "conflict": "Le brouillon a changé pendant la publication. Vérifiez-le et publiez à nouveau.",
+        "incompatible": "La publication casserait {{count}} éléments de playlist qui utilisent ce widget. Gardez leurs options valides et réessayez.",
+        "invalid": "Le brouillon contient des erreurs. Corrigez-les avant de publier.",
+        "failed": "La publication a échoué. Réessayez."
+      },
+      "readonly": "Ce widget est fourni par le système ou votre réseau et ne peut pas être modifié. Clonez-le pour concevoir votre propre version.",
+      "editSelected": "Modifier {{name}}",
+      "presence": "Modifie aussi : {{names}}",
+      "status": {
+        "loading": "Chargement…",
+        "saving": "Enregistrement…",
+        "saved": "Enregistré · rév. {{revision}}",
+        "error": "Non enregistré, nouvel essai…",
+        "remote": "{{name}} est en train de modifier…"
+      },
+      "panes": {
+        "canvas": "Canevas",
+        "layers": "Calques",
+        "inspector": "Propriétés",
+        "widget": "Réglages du widget"
+      },
+      "types": {
+        "text": "Texte",
+        "image": "Image",
+        "group": "Bloc",
+        "qr-code": "Code QR",
+        "image-carousel": "Carrousel d’images",
+        "scroller": "Bandeau défilant",
+        "paginated-list": "Liste",
+        "list": "Liste",
+        "video": "Vidéo",
+        "web": "Page web",
+        "layout": "Zones de mise en page"
+      },
+      "defaults": {
+        "text": "Votre texte ici",
+        "item": "Élément {{n}}"
+      },
+      "layers": {
+        "title": "Calques",
+        "add": "Ajouter",
+        "duplicate": "Dupliquer",
+        "remove": "Supprimer",
+        "moveUp": "Monter",
+        "moveDown": "Descendre"
+      },
+      "canvas": {
+        "toolbar": "Outils du canevas",
+        "zoomIn": "Zoom avant",
+        "zoomOut": "Zoom arrière",
+        "zoomFit": "Ajuster à la vue",
+        "fit": "Ajusté"
+      },
+      "inspector": {
+        "empty": "Sélectionnez un élément sur le canevas ou dans Calques pour le modifier.",
+        "name": "Nom de l’élément",
+        "content": "Contenu",
+        "layout": "Disposition",
+        "style": "Apparence",
+        "visibility": "Visibilité",
+        "motion": "Mouvement",
+        "noContent": "Cet élément n’a pas de contenu à modifier ici."
+      },
+      "source": {
+        "fixed": "Fixe",
+        "option": "Réglage",
+        "data": "Données",
+        "makeOption": "En faire une option",
+        "dataKey": "Champ de données",
+        "format": "Mise en forme",
+        "advanced": "Cette valeur utilise une liaison avancée. Modifiez-la en mode expert."
+      },
+      "formats": {
+        "none": "Tel quel",
+        "number": "Nombre",
+        "number1": "Nombre, 1 décimale",
+        "number2": "Nombre, 2 décimales",
+        "date": "Date du jour",
+        "time": "Heure",
+        "weekday": "Jour de la semaine",
+        "upper": "MAJUSCULES",
+        "lower": "minuscules",
+        "capitalize": "Initiale en majuscule"
+      },
+      "content": {
+        "text": "Texte affiché",
+        "image": "Adresse de l’image",
+        "fit": "Ajustement de l’image",
+        "fit_cover": "Remplir le bloc (recadrer)",
+        "fit_contain": "Afficher toute l’image",
+        "qr": "Contenu du code QR",
+        "qrColor": "Couleur du code",
+        "qrBackground": "Fond du code"
+      },
+      "layout": {
+        "anchor": "Position dans le parent",
+        "anchors": {
+          "top-start": "En haut à gauche",
+          "top-center": "En haut au centre",
+          "top-end": "En haut à droite",
+          "middle-start": "Au milieu à gauche",
+          "middle-center": "Au centre",
+          "middle-end": "Au milieu à droite",
+          "bottom-start": "En bas à gauche",
+          "bottom-center": "En bas au centre",
+          "bottom-end": "En bas à droite"
+        },
+        "fill": "Remplir le parent",
+        "x": "Décalage horizontal",
+        "y": "Décalage vertical",
+        "width": "Largeur",
+        "height": "Hauteur"
+      },
+      "units": {
+        "label": "Unité",
+        "s": "s"
+      },
+      "style": {
+        "color": "Couleur du texte",
+        "background": "Arrière-plan",
+        "fontSize": "Taille de police",
+        "fontWeight": "Graisse",
+        "weight_400": "Normale",
+        "weight_600": "Demi-gras",
+        "weight_700": "Gras",
+        "align": "Alignement",
+        "align_left": "Gauche",
+        "align_center": "Centré",
+        "align_right": "Droite",
+        "radius": "Arrondi des coins",
+        "padding": "Marge intérieure"
+      },
+      "color": {
+        "picker": "Choisir une couleur",
+        "opacity": "Opacité",
+        "value": "Valeur de couleur"
+      },
+      "visibility": {
+        "show": "Afficher cet élément",
+        "always": "Toujours",
+        "present": "Quand une valeur est présente",
+        "equals": "Quand une valeur est égale à…",
+        "advanced": "Condition personnalisée",
+        "key": "Valeur",
+        "value": "Égale à"
+      },
+      "motion": {
+        "preset": "Animation prédéfinie",
+        "custom": "Animation personnalisée (modifiez-la en mode expert)",
+        "delay": "Démarrer après",
+        "groupName": "{{name}} (animé)",
+        "presets": {
+          "none": "Aucune",
+          "custom": "Personnalisée",
+          "fade-in": "Fondu entrant",
+          "fade-up": "Fondu et montée",
+          "slide-in": "Glissement",
+          "zoom-in": "Zoom entrant",
+          "float": "Flottement (boucle)",
+          "rotate": "Rotation (boucle)",
+          "ken-burns": "Effet Ken Burns"
+        }
+      },
+      "panels": {
+        "title": "Réglages du widget",
+        "options": "Options du widget",
+        "samples": "Données d’exemple",
+        "assets": "Fichiers",
+        "settings": "Réglages"
+      },
+      "options": {
+        "empty": "Aucune option pour l’instant. Utilisez « En faire une option » sur une propriété pour que les éditeurs de playlists puissent la changer.",
+        "fields": "Champs d’options",
+        "preview": "Ce que voient les éditeurs de playlists",
+        "remove": "Supprimer l’option {{key}}",
+        "types": {
+          "string": "Texte",
+          "number": "Nombre",
+          "boolean": "Oui/non",
+          "color": "Couleur",
+          "url": "Adresse web",
+          "list": "Liste",
+          "ref": "Média ou playlist",
+          "location": "Lieu",
+          "map": "Groupe de champs",
+          "other": "Autre"
+        }
+      },
+      "samples": {
+        "title": "Jeux de données d’exemple",
+        "add": "Ajouter un exemple",
+        "newName": "Exemple",
+        "defaultName": "Par défaut",
+        "name": "Nom de l’exemple",
+        "remove": "Supprimer cet exemple",
+        "data": "Données d’exemple (JSON)",
+        "empty": "Aucune donnée d’exemple pour l’instant."
+      },
+      "json": {
+        "invalid": "Saisissez un objet JSON valide."
+      },
+      "assets": {
+        "category": "Type de fichier",
+        "categories": {
+          "images": "Fichiers image",
+          "icons": "Icônes",
+          "fonts": "Polices",
+          "styles": "Feuilles de style"
+        },
+        "upload": "Téléverser un fichier",
+        "uploaded": "Téléversé. Faites-y référence avec {{reference}}",
+        "empty": "Aucun fichier téléversé pour l’instant.",
+        "copy": "Copier la référence",
+        "copied": "{{reference}} copié",
+        "copyFailed": "Impossible de copier la référence",
+        "remove": "Supprimer {{name}}",
+        "errors": {
+          "invalid_asset": "Le fichier a été refusé : {{message}}",
+          "quota_exceeded": "Votre quota de stockage est épuisé.",
+          "network_storage_exceeded": "La limite de stockage de votre réseau est atteinte.",
+          "asset_in_use": "Le widget utilise encore ce fichier. Supprimez d’abord ses références.",
+          "failed": "L’opération sur le fichier a échoué. Réessayez."
+        }
+      },
+      "settings": {
+        "description": "Description du widget",
+        "aspectRatio": "Rapport d’aspect",
+        "aspectRatioHint": "Le format dans lequel les playlists affichent ce widget.",
+        "liquid": "S’adapte à tout format",
+        "updateInterval": "Actualiser les données toutes les",
+        "displayDuration": "Durée d’affichage par défaut",
+        "automatic": "Automatique"
+      },
+      "problems": {
+        "title": "Problèmes",
+        "none": "Aucun problème trouvé. Le widget est prêt à être publié.",
+        "noneShort": "Aucun problème",
+        "badge": "{{errors}} erreurs · {{warnings}} avertissements",
+        "summary": "{{errors}} erreurs bloquent la publication ; {{warnings}} avertissements méritent un coup d’œil.",
+        "error": "Erreur",
+        "warning": "Avertissement",
+        "show": "Afficher",
+        "fix": "Corriger",
+        "truncated": "Seuls les premiers problèmes sont listés."
+      },
+      "notices": {
+        "conflictDropped": "Quelqu’un d’autre a modifié la même chose en même temps. Votre dernière modification n’a pas été appliquée.",
+        "editRejected": "Cette modification n’a pas pu être appliquée.",
+        "undoFailed": "Cette étape ne peut plus être annulée car le widget a changé.",
+        "saveFailed": "L’enregistrement a échoué. Vos modifications sont conservées et seront renvoyées.",
+        "loadFailed": "Le widget n’a pas pu être chargé.",
+        "renameFailed": "Le widget n’a pas pu être renommé. Le nom est peut-être déjà pris.",
+        "cloneFailed": "Le widget n’a pas pu être cloné."
+      },
+      "new": {
+        "title": "Nouveau widget",
+        "pickStarter": "Partez d’un modèle. Vous pourrez tout changer ensuite.",
+        "details": "Nommez votre widget et choisissez son format.",
+        "name": "Nom",
+        "create": "Créer et concevoir",
+        "createFailed": "Le widget n’a pas pu être créé. Essayez un autre nom.",
+        "loadFailed": "Les modèles n’ont pas pu être chargés."
+      },
+      "retry": "Réessayer",
+      "checklist": {
+        "title": "Premiers pas",
+        "progress": "{{done}} sur {{total}} terminées",
+        "done": "terminé",
+        "dismiss": "Masquer la liste",
+        "content": "Modifier du contenu",
+        "option": "Ajouter une option",
+        "portrait": "Vérifier la vue portrait",
+        "publish": "Publier le widget"
+      }
     }
   },
   "devices": {
@@ -2836,5 +3129,41 @@
       }
     },
     "unregisteredNotice": "Cet appareil a été supprimé de Castmill. Enregistrez-le à nouveau pour le gérer normalement."
+  },
+  "templateLint": {
+    "unknown-type": "Type d’élément inconnu {{type}} : les écrans ne peuvent pas afficher ce widget.",
+    "children": "Un {{type}} nécessite {{expected}}.",
+    "missing-opts": "Un {{type}} a besoin de ses réglages (opts).",
+    "unknown-key": "{{key}} est ignoré sur un {{type}}.",
+    "unknown-opt": "Le réglage {{opt}} est ignoré par un {{type}}.",
+    "deprecated-type": "{{type}} est obsolète ; utilisez {{replacement}}.",
+    "styles-ignored": "Un {{type}} ignore les styles par format. Placez-les sur un bloc qui l’entoure.",
+    "styles-shape": "Chaque style par format nécessite un style et, éventuellement, un filtre.",
+    "animations-ignored": "Un {{type}} ne joue jamais d’animations. Animez un bloc qui l’entoure.",
+    "animation-shape": "Une animation nécessite des étapes (from, to ou set).",
+    "css-unsupported": "{{property}} : {{feature}} ne fonctionne pas sur les anciens écrans (Chrome 38).",
+    "css-degraded": "{{property}} : {{feature}} est ignoré par les anciens écrans (Chrome 38). Utilisez des marges ou un positionnement simple.",
+    "font-scale-unit": "{{property}} : {{feature}} ne s’adapte pas à l’écran. Utilisez em ou %.",
+    "switch-default": "Le choix selon {{key}} n’a pas de valeur par défaut.",
+    "filter-value": "Le filtre sur {{key}} ne peut comparer que du texte, des nombres, oui/non ou des valeurs vides.",
+    "unbound-data-key": "data.{{key}} n’est ni dans le schéma de données ni dans les données d’exemple.",
+    "animated-text": "Animez un bloc autour du texte plutôt que le texte lui-même.",
+    "animation-transform-style": "L’animation remplace la transformation de cet élément. Déplacez l’une des deux vers un bloc qui l’entoure.",
+    "animation-property": "Animer {{property}} est lent sur les anciens écrans. N’animez que le mouvement et l’opacité.",
+    "animated-data-uri": "Placez les images intégrées dans le bloc animé, pas dessus.",
+    "perpetual-loop": "Les animations sans fin doivent continuer entre les éléments ({{problem}}).",
+    "one-shot-conditioned": "Une animation d’entrée sur un élément qui apparaît plus tard risque de ne jamais être jouée.",
+    "video-in-list": "Les vidéos dans les listes nécessitent une page par vidéo et seule la page active chargée (les écrans décodent deux vidéos au maximum).",
+    "autofit-min-size": "Une taille de texte minimale fait défiler les textes longs. Agrandissez plutôt le bloc.",
+    "template-size": "Le widget fait {{bytes}} octets ; restez sous {{limit}}.",
+    "font-required": "La police {{name}} bloque le widget si elle ne se charge pas. Marquez-la comme facultative.",
+    "font-stack": "La liste de polices {{value}} n’a pas de police générique de secours comme sans-serif."
+  },
+  "widgetValidation": {
+    "bindings": "Problème de liaison à {{at}} : {{message}}",
+    "options-schema": "Problème dans le schéma des options : {{message}}",
+    "data-schema": "Problème dans le schéma de données : {{message}}",
+    "data": "Les données d’exemple ne correspondent pas au schéma de données : {{message}}",
+    "asset": "Une référence de fichier ne peut pas être résolue : {{message}}"
   }
 }

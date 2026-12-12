@@ -1387,6 +1387,299 @@
       "copy": "JSON をコピー",
       "copied": "JSON をコピーしました",
       "copyFailed": "JSON をコピーできませんでした。"
+    },
+    "designer": {
+      "design": "デザイン",
+      "clone": "複製して編集",
+      "back": "ウィジェットに戻る",
+      "name": "ウィジェット名",
+      "undo": "元に戻す",
+      "redo": "やり直す",
+      "shape": "プレビューの形",
+      "shapes": {
+        "16x9": "横長 (16:9)",
+        "9x16": "縦長 (9:16)",
+        "1x1": "正方形 (1:1)",
+        "21x9": "ウルトラワイド (21:9)"
+      },
+      "publish": "公開",
+      "publishBlocked": "公開する前にエラーを修正してください",
+      "published": "バージョン {{version}} として公開しました",
+      "publishErrors": {
+        "conflict": "公開中に下書きが変更されました。確認してからもう一度公開してください。",
+        "incompatible": "公開すると、このウィジェットを使うプレイリスト項目 {{count}} 件が壊れます。オプションを有効に保ってから再試行してください。",
+        "invalid": "下書きにエラーがあります。公開する前に修正してください。",
+        "failed": "公開できませんでした。もう一度お試しください。"
+      },
+      "readonly": "このウィジェットはシステムまたはネットワークが提供しているため変更できません。複製して独自のバージョンをデザインしてください。",
+      "editSelected": "{{name}} を編集",
+      "presence": "ほかに編集中: {{names}}",
+      "status": {
+        "loading": "読み込み中…",
+        "saving": "保存中…",
+        "saved": "保存済み · リビジョン {{revision}}",
+        "error": "未保存、再試行中…",
+        "remote": "{{name}} さんが編集中…"
+      },
+      "panes": {
+        "canvas": "キャンバス",
+        "layers": "レイヤー",
+        "inspector": "プロパティ",
+        "widget": "ウィジェット設定"
+      },
+      "types": {
+        "text": "テキスト",
+        "image": "画像",
+        "group": "ボックス",
+        "qr-code": "QR コード",
+        "image-carousel": "画像カルーセル",
+        "scroller": "ティッカー",
+        "paginated-list": "リスト",
+        "list": "リスト",
+        "video": "動画",
+        "web": "Web ページ",
+        "layout": "レイアウトゾーン"
+      },
+      "defaults": {
+        "text": "ここにテキストを入力",
+        "item": "項目 {{n}}"
+      },
+      "layers": {
+        "title": "レイヤー",
+        "add": "追加",
+        "duplicate": "複製",
+        "remove": "削除",
+        "moveUp": "上へ移動",
+        "moveDown": "下へ移動"
+      },
+      "canvas": {
+        "toolbar": "キャンバスツール",
+        "zoomIn": "拡大",
+        "zoomOut": "縮小",
+        "zoomFit": "全体を表示",
+        "fit": "全体"
+      },
+      "inspector": {
+        "empty": "編集するには、キャンバスまたはレイヤーで要素を選択してください。",
+        "name": "要素名",
+        "content": "コンテンツ",
+        "layout": "レイアウト",
+        "style": "スタイル",
+        "visibility": "表示条件",
+        "motion": "モーション",
+        "noContent": "この要素にはここで編集できるコンテンツがありません。"
+      },
+      "source": {
+        "fixed": "固定",
+        "option": "オプション",
+        "data": "データ",
+        "makeOption": "オプションにする",
+        "dataKey": "データ項目",
+        "format": "書式",
+        "advanced": "この値は高度なバインディングを使用しています。エキスパートモードで編集してください。"
+      },
+      "formats": {
+        "none": "そのまま",
+        "number": "数値",
+        "number1": "数値（小数1桁）",
+        "number2": "数値（小数2桁）",
+        "date": "日付",
+        "time": "時刻",
+        "weekday": "曜日",
+        "upper": "大文字",
+        "lower": "小文字",
+        "capitalize": "先頭を大文字"
+      },
+      "content": {
+        "text": "テキスト",
+        "image": "画像のアドレス",
+        "fit": "画像の合わせ方",
+        "fit_cover": "ボックスを埋める（切り抜き）",
+        "fit_contain": "画像全体を表示",
+        "qr": "QR コードの内容",
+        "qrColor": "コードの色",
+        "qrBackground": "コードの背景"
+      },
+      "layout": {
+        "anchor": "親要素内の位置",
+        "anchors": {
+          "top-start": "左上",
+          "top-center": "上中央",
+          "top-end": "右上",
+          "middle-start": "左中央",
+          "middle-center": "中央",
+          "middle-end": "右中央",
+          "bottom-start": "左下",
+          "bottom-center": "下中央",
+          "bottom-end": "右下"
+        },
+        "fill": "親要素いっぱいに広げる",
+        "x": "横方向のオフセット",
+        "y": "縦方向のオフセット",
+        "width": "幅",
+        "height": "高さ"
+      },
+      "units": {
+        "label": "単位",
+        "s": "秒"
+      },
+      "style": {
+        "color": "文字色",
+        "background": "背景",
+        "fontSize": "フォントサイズ",
+        "fontWeight": "フォントの太さ",
+        "weight_400": "標準",
+        "weight_600": "やや太字",
+        "weight_700": "太字",
+        "align": "配置",
+        "align_left": "左揃え",
+        "align_center": "中央揃え",
+        "align_right": "右揃え",
+        "radius": "角の丸み",
+        "padding": "内側の余白"
+      },
+      "color": {
+        "picker": "色を選択",
+        "opacity": "不透明度",
+        "value": "色の値"
+      },
+      "visibility": {
+        "show": "この要素を表示",
+        "always": "常に",
+        "present": "値があるとき",
+        "equals": "値が一致するとき…",
+        "advanced": "カスタム条件",
+        "key": "値",
+        "value": "一致する値"
+      },
+      "motion": {
+        "preset": "アニメーション",
+        "custom": "カスタムアニメーション（エキスパートモードで編集）",
+        "delay": "開始までの時間",
+        "groupName": "{{name}}（アニメーション）",
+        "presets": {
+          "none": "なし",
+          "custom": "カスタム",
+          "fade-in": "フェードイン",
+          "fade-up": "フェードインして上昇",
+          "slide-in": "スライドイン",
+          "zoom-in": "ズームイン",
+          "float": "浮遊（ループ）",
+          "rotate": "回転（ループ）",
+          "ken-burns": "Ken Burns パンとズーム"
+        }
+      },
+      "panels": {
+        "title": "ウィジェット設定",
+        "options": "オプション",
+        "samples": "サンプルデータ",
+        "assets": "ファイル",
+        "settings": "設定"
+      },
+      "options": {
+        "empty": "オプションはまだありません。プロパティで「オプションにする」を使うと、プレイリスト編集者が変更できるようになります。",
+        "fields": "オプション項目",
+        "preview": "プレイリスト編集者に表示される内容",
+        "remove": "オプション {{key}} を削除",
+        "types": {
+          "string": "テキスト",
+          "number": "数値",
+          "boolean": "はい/いいえ",
+          "color": "色",
+          "url": "Web アドレス",
+          "list": "リスト",
+          "ref": "メディアまたはプレイリスト",
+          "location": "場所",
+          "map": "項目グループ",
+          "other": "その他"
+        }
+      },
+      "samples": {
+        "title": "サンプルデータセット",
+        "add": "サンプルを追加",
+        "newName": "サンプル",
+        "defaultName": "既定",
+        "name": "サンプル名",
+        "remove": "このサンプルを削除",
+        "data": "サンプルデータ (JSON)",
+        "empty": "サンプルデータはまだありません。"
+      },
+      "json": {
+        "invalid": "有効な JSON オブジェクトを入力してください。"
+      },
+      "assets": {
+        "category": "ファイルの種類",
+        "categories": {
+          "images": "画像",
+          "icons": "アイコン",
+          "fonts": "フォント",
+          "styles": "スタイルシート"
+        },
+        "upload": "ファイルをアップロード",
+        "uploaded": "アップロードしました。{{reference}} で参照できます",
+        "empty": "アップロードされたファイルはまだありません。",
+        "copy": "参照をコピー",
+        "copied": "{{reference}} をコピーしました",
+        "copyFailed": "参照をコピーできませんでした",
+        "remove": "{{name}} を削除",
+        "errors": {
+          "invalid_asset": "ファイルが拒否されました: {{message}}",
+          "quota_exceeded": "ストレージの割り当てを使い切りました。",
+          "network_storage_exceeded": "ネットワークのストレージ上限に達しました。",
+          "asset_in_use": "ウィジェットがまだこのファイルを使用しています。先に参照を削除してください。",
+          "failed": "ファイル操作に失敗しました。もう一度お試しください。"
+        }
+      },
+      "settings": {
+        "description": "説明",
+        "aspectRatio": "アスペクト比",
+        "aspectRatioHint": "プレイリストでこのウィジェットを表示する形です。",
+        "liquid": "どの形にも合わせる",
+        "updateInterval": "データの更新間隔",
+        "displayDuration": "既定の表示時間",
+        "automatic": "自動"
+      },
+      "problems": {
+        "title": "問題",
+        "none": "問題は見つかりませんでした。ウィジェットを公開できます。",
+        "noneShort": "問題なし",
+        "badge": "エラー {{errors}} 件 · 警告 {{warnings}} 件",
+        "summary": "エラー {{errors}} 件のため公開できません。警告 {{warnings}} 件も確認してください。",
+        "error": "エラー",
+        "warning": "警告",
+        "show": "表示",
+        "fix": "修正",
+        "truncated": "最初の問題のみを表示しています。"
+      },
+      "notices": {
+        "conflictDropped": "ほかの人が同時に同じ箇所を変更しました。最後の変更は適用されませんでした。",
+        "editRejected": "その変更を適用できませんでした。",
+        "undoFailed": "ウィジェットが変更されたため、この操作は元に戻せません。",
+        "saveFailed": "保存できませんでした。変更は保持され、再試行されます。",
+        "loadFailed": "ウィジェットを読み込めませんでした。",
+        "renameFailed": "ウィジェットの名前を変更できませんでした。名前が使用中の可能性があります。",
+        "cloneFailed": "ウィジェットを複製できませんでした。"
+      },
+      "new": {
+        "title": "新しいウィジェット",
+        "pickStarter": "テンプレートから始めましょう。あとですべて変更できます。",
+        "details": "ウィジェットに名前を付けて形を選んでください。",
+        "name": "名前",
+        "create": "作成してデザイン",
+        "createFailed": "ウィジェットを作成できませんでした。別の名前をお試しください。",
+        "loadFailed": "テンプレートを読み込めませんでした。"
+      },
+      "retry": "再試行",
+      "checklist": {
+        "title": "はじめに",
+        "progress": "{{total}} 件中 {{done}} 件完了",
+        "done": "完了",
+        "dismiss": "チェックリストを隠す",
+        "content": "コンテンツを編集する",
+        "option": "オプションを追加する",
+        "portrait": "縦向き表示を確認する",
+        "publish": "ウィジェットを公開する"
+      }
     }
   },
   "devices": {
@@ -2825,5 +3118,41 @@
       }
     },
     "unregisteredNotice": "このデバイスは Castmill から削除されました。通常どおり管理するには再登録してください。"
+  },
+  "templateLint": {
+    "unknown-type": "不明な要素タイプ {{type}}: 画面にこのウィジェットを表示できません。",
+    "children": "{{type}} には {{expected}} が必要です。",
+    "missing-opts": "{{type}} には設定 (opts) が必要です。",
+    "unknown-key": "{{type}} では {{key}} は無視されます。",
+    "unknown-opt": "{{type}} は設定 {{opt}} を無視します。",
+    "deprecated-type": "{{type}} は古い形式です。{{replacement}} を使用してください。",
+    "styles-ignored": "{{type}} は形ごとのスタイルを無視します。外側のボックスに設定してください。",
+    "styles-shape": "形ごとのスタイルには、スタイルと任意のフィルターが必要です。",
+    "animations-ignored": "{{type}} はアニメーションを再生しません。外側のボックスをアニメーションさせてください。",
+    "animation-shape": "アニメーションにはステップ (from、to、set) が必要です。",
+    "css-unsupported": "{{property}}: {{feature}} は古い画面 (Chrome 38) では動作しません。",
+    "css-degraded": "{{property}}: 古い画面 (Chrome 38) は {{feature}} を無視します。余白かシンプルな配置を使用してください。",
+    "font-scale-unit": "{{property}}: {{feature}} は画面サイズに合わせて拡大縮小されません。em または % を使用してください。",
+    "switch-default": "{{key}} による選択に既定値がありません。",
+    "filter-value": "{{key}} のフィルターで比較できるのは、テキスト、数値、はい/いいえ、空の値だけです。",
+    "unbound-data-key": "data.{{key}} がデータスキーマにもサンプルデータにもありません。",
+    "animated-text": "テキスト自体ではなく、テキストを囲むボックスをアニメーションさせてください。",
+    "animation-transform-style": "アニメーションがこの要素の変形を上書きします。どちらかを外側のボックスに移してください。",
+    "animation-property": "{{property}} のアニメーションは古い画面では低速です。移動と不透明度だけをアニメーションさせてください。",
+    "animated-data-uri": "埋め込み画像はアニメーションするボックスの上ではなく内側に置いてください。",
+    "perpetual-loop": "無限アニメーションは項目の切り替え中も再生し続ける必要があります ({{problem}})。",
+    "one-shot-conditioned": "あとから表示される要素の登場アニメーションは再生されない場合があります。",
+    "video-in-list": "リスト内の動画は 1 ページに 1 本とし、表示中のページだけを読み込む必要があります（画面が同時にデコードできる動画は最大 2 本です）。",
+    "autofit-min-size": "最小文字サイズを指定すると長いテキストがスクロールします。代わりにボックスを十分な大きさにしてください。",
+    "template-size": "ウィジェットのサイズは {{bytes}} バイトです。{{limit}} 未満に抑えてください。",
+    "font-required": "フォント {{name}} の読み込みに失敗するとウィジェットが表示されません。任意に設定してください。",
+    "font-stack": "フォントリスト {{value}} に sans-serif などの汎用フォールバックがありません。"
+  },
+  "widgetValidation": {
+    "bindings": "{{at}} のバインディングの問題: {{message}}",
+    "options-schema": "オプションスキーマの問題: {{message}}",
+    "data-schema": "データスキーマの問題: {{message}}",
+    "data": "サンプルデータがデータスキーマと一致しません: {{message}}",
+    "asset": "ファイル参照を解決できません: {{message}}"
   }
 }

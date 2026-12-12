@@ -1,5 +1,10 @@
 import { cleanup, render, waitFor } from '@solidjs/testing-library';
-import type { JsonPlaylist, PlayerGlobals } from '@castmill/player';
+import type {
+  JsonPlaylist,
+  JsonWidget,
+  JsonWidgetConfig,
+  PlayerGlobals,
+} from '@castmill/player';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WidgetView } from './widget-view';
 
@@ -12,6 +17,8 @@ const mocks = vi.hoisted(() => ({
     ) => ({})
   ),
   cacheInit: vi.fn(async () => {}),
+  playerHosts: [] as unknown[],
+  controlsHosts: [] as unknown[],
 }));
 
 vi.mock('@castmill/cache', () => ({
@@ -31,9 +38,22 @@ vi.mock('@castmill/player', async () => {
     ...actual,
     Playlist: { fromJSON: mocks.fromJSON },
     PlayerUIControls: class {
+      constructor(host: unknown) {
+        mocks.controlsHosts.push(host);
+      }
       destroy() {}
     },
     PlayerUI: class {
+      ui = document.createElement('div');
+      shown$ = {
+        subscribe: (next: () => void) => {
+          next();
+          return { unsubscribe() {} };
+        },
+      };
+      constructor(host: unknown) {
+        mocks.playerHosts.push(host);
+      }
       seek() {
         return {
           subscribe: ({ complete }: { complete: () => void }) => complete(),
@@ -46,11 +66,17 @@ vi.mock('@castmill/player', async () => {
 });
 
 afterEach(() => {
+  mocks.playerHosts.length = 0;
+  mocks.controlsHosts.length = 0;
   cleanup();
   vi.restoreAllMocks();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
+
+// A minimal widget and config for the preview.
+const widget = { id: 1, name: 'Image', template: {} } as unknown as JsonWidget;
+const config = { options: {} } as unknown as JsonWidgetConfig;
 
 describe('WidgetView', () => {
   it.each([
@@ -68,7 +94,7 @@ describe('WidgetView', () => {
       <WidgetView widget={widget} config={{ options: {} }} options={{}} />
     ));
 
-    expect(container.querySelector('#player-widget')).not.toBeNull();
+    expect(container.querySelector('[data-preview-player]')).not.toBeNull();
     await waitFor(() => expect(mocks.fromJSON).toHaveBeenCalled());
     expect(mocks.fromJSON.mock.calls[0][0].items[0].widget).toEqual(widget);
     expect(mocks.fromJSON.mock.calls[0][2]).toMatchObject({
@@ -76,7 +102,9 @@ describe('WidgetView', () => {
       freezePreviewDuringLoad: true,
     });
     // Widgets pick the design of a full 1080p screen, not of the preview.
-    const player = container.querySelector('#player-widget') as HTMLElement;
+    const player = container.querySelector(
+      '[data-preview-player]'
+    ) as HTMLElement;
     Object.defineProperty(player, 'clientWidth', { value: 640 });
     Object.defineProperty(player, 'clientHeight', { value: 360 });
     const globals = mocks.fromJSON.mock.calls[0][2] as PlayerGlobals;
@@ -150,9 +178,12 @@ describe('WidgetView', () => {
           options={{}}
         />
       ));
-      const player = container.querySelector<HTMLElement>('#player-widget')!;
-      const controls =
-        container.querySelector<HTMLElement>('#controls-widget')!;
+      const player = container.querySelector<HTMLElement>(
+        '[data-preview-player]'
+      )!;
+      const controls = container.querySelector<HTMLElement>(
+        '[data-preview-controls]'
+      )!;
       const frame = player.parentElement!;
       const available = frame.parentElement!;
       frame.style.paddingBottom = '32px';
@@ -172,4 +203,50 @@ describe('WidgetView', () => {
       expect(controls.parentElement).toBe(frame);
     }
   );
+
+  it('mounts each preview in its own elements, so previews can share a page', async () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+
+    const { container } = render(() => (
+      <>
+        <WidgetView widget={widget} config={config} options={{}} />
+        <WidgetView widget={widget} config={config} options={{}} />
+      </>
+    ));
+
+    await waitFor(() => expect(mocks.playerHosts).toHaveLength(2));
+    const players = container.querySelectorAll('[data-preview-player]');
+    const controls = container.querySelectorAll('[data-preview-controls]');
+    expect(mocks.playerHosts).toEqual([...players]);
+    expect(mocks.controlsHosts).toEqual([...controls]);
+    expect(container.querySelector('[id]')).toBeNull();
+  });
+
+  it('renders designer node ids and reports each shown render', async () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+    const onRendered = vi.fn();
+
+    render(() => (
+      <WidgetView
+        widget={widget}
+        config={config}
+        options={{}}
+        designer
+        onRendered={onRendered}
+      />
+    ));
+
+    await waitFor(() => expect(onRendered).toHaveBeenCalledTimes(1));
+    expect(mocks.fromJSON.mock.calls[0][2]).toMatchObject({ designer: true });
+    expect(onRendered.mock.calls[0][0]).toBeInstanceOf(HTMLElement);
+  });
+
+  it('leaves the designer global off for other previews', async () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+    render(() => <WidgetView widget={widget} config={config} options={{}} />);
+    await waitFor(() => expect(mocks.fromJSON).toHaveBeenCalled());
+    expect(
+      (mocks.fromJSON.mock.calls[0][2] as PlayerGlobals).designer
+    ).toBeFalsy();
+  });
 });

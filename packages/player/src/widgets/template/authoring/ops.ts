@@ -1,0 +1,587 @@
+/**
+ * The operation language of widget drafts (see
+ * agents/systems/WIDGET-AUTHORING.md): a TypeScript mirror of
+ * `Castmill.Widgets.Authoring.Ops`, so the designer applies its own and remote
+ * ops locally with the server's semantics. Both must give the same results for
+ * `tests/fixtures/widget-ops-cases.json`.
+ *
+ * Ops are a JSON Patch (RFC 6902) subset: `add`, `remove`, `replace`, `move`,
+ * `copy` and `test`. A path (and `from`) is a JSON pointer into the draft
+ * document (`/template/components/0/style/color`) or a node address:
+ * `node:<$id>` or `node:<$id>/<pointer>`, resolved when the op runs.
+ *
+ * Functions are pure: the input document is never mutated.
+ *
+ * Exported from `@castmill/player/lint`, never from the main entry, so devices
+ * do not bundle it.
+ */
+
+export type DraftOp =
+  | { op: 'add' | 'replace' | 'test'; path: string; value: unknown }
+  | { op: 'remove'; path: string }
+  | { op: 'move' | 'copy'; from: string; path: string };
+
+export type DraftDocument = Record<string, unknown>;
+
+export type ApplyOpsResult =
+  | {
+      ok: true;
+      document: DraftDocument;
+      /** Keys written (JSON pointers anchored to the deepest node: `#<$id>/...`). */
+      touched: string[];
+      /** Other keys read. */
+      reads: string[];
+      /** `$id`s given to new nodes. */
+      assignedIds: string[];
+    }
+  | { ok: false; index: number | null; message: string };
+
+/** The draft document's sections (`WidgetDraft.sections/0`). */
+export const DRAFT_SECTIONS = [
+  'template',
+  'options_schema',
+  'data_schema',
+  'translations',
+  'fonts',
+  'assets',
+  'fixtures',
+  'active_fixture',
+  'settings',
+];
+
+const READ_ONLY_SECTIONS = ['assets'];
+const ID_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
+const INDEX_PATTERN = /^(0|[1-9][0-9]*)$/;
+const OPS = ['add', 'remove', 'replace', 'move', 'copy', 'test'];
+
+type Segs = string[];
+type Json = any;
+type Step<T> = { ok: true; value: T } | { ok: false; message: string };
+type OpResult = {
+  doc: Json;
+  writes: string[];
+  reads: string[];
+  ids: string[];
+};
+
+class OpError extends Error {}
+
+const fail = (message: string): never => {
+  throw new OpError(message);
+};
+
+const isMap = (value: unknown): value is Record<string, Json> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const has = (map: object, key: string) =>
+  Object.prototype.hasOwnProperty.call(map, key);
+
+const prefix = (pre: Segs, segs: Segs) =>
+  pre.length <= segs.length && pre.every((seg, i) => segs[i] === seg);
+
+/** Applies `ops` in order; the first failing op fails the whole write. */
+export function applyOps(
+  document: DraftDocument,
+  ops: unknown
+): ApplyOpsResult {
+  if (!Array.isArray(ops)) {
+    return { ok: false, index: null, message: 'ops must be a list' };
+  }
+  let doc: Json = document;
+  const writes: string[] = [];
+  const reads: string[] = [];
+  const ids: string[] = [];
+  for (let index = 0; index < ops.length; index++) {
+    try {
+      const result = applyOp(doc, ops[index]);
+      doc = result.doc;
+      writes.push(...result.writes);
+      reads.push(...result.reads);
+      ids.push(...result.ids);
+    } catch (error) {
+      if (error instanceof OpError) {
+        return { ok: false, index, message: error.message };
+      }
+      throw error;
+    }
+  }
+  const touched = uniq(writes);
+  return {
+    ok: true,
+    document: doc,
+    touched,
+    reads: uniq(reads).filter((key) => touched.indexOf(key) < 0),
+    assignedIds: ids,
+  };
+}
+
+function applyOp(doc: Json, op: Json): OpResult {
+  const name = isMap(op) ? op.op : undefined;
+  if (OPS.indexOf(name) < 0) {
+    fail('op must be add, remove, replace, move, copy or test');
+  }
+  const needs = (...keys: string[]) => {
+    if (!keys.every((key) => has(op, key))) {
+      fail(`${name} is missing its path, from or value`);
+    }
+  };
+
+  switch (name) {
+    case 'add': {
+      needs('path', 'value');
+      const { segs, fixed } = target(doc, op.path);
+      const added = add(doc, segs, op.value);
+      return ensureIds(
+        added.doc,
+        added.landed,
+        writesOf(doc, segs, added.written),
+        indexReads(doc, segs, fixed)
+      );
+    }
+    case 'remove': {
+      needs('path');
+      const { segs, fixed } = target(doc, op.path);
+      const removed = remove(doc, segs);
+      return {
+        doc: removed.doc,
+        writes: [key(doc, removed.written)],
+        reads: indexReads(doc, segs, fixed),
+        ids: [],
+      };
+    }
+    case 'replace': {
+      needs('path', 'value');
+      const { segs, fixed } = target(doc, op.path);
+      unwrap(fetch(doc, segs));
+      const newDoc = update(doc, segs.slice(0, -1), (parent) =>
+        putExisting(parent, segs[segs.length - 1], op.value)
+      );
+      return ensureIds(
+        newDoc,
+        segs,
+        writesOf(doc, segs, segs),
+        indexReads(doc, segs, fixed)
+      );
+    }
+    case 'move': {
+      needs('from', 'path');
+      const from = target(doc, op.from);
+      const value = unwrap(fetch(doc, from.segs));
+      const to = target(doc, op.path);
+      if (!sameSegs(from.segs, to.segs) && prefix(from.segs, to.segs)) {
+        fail("can't move a value into itself");
+      }
+      const removed = remove(doc, from.segs);
+      // The destination is resolved again once the value is removed (RFC 6902).
+      const dest = target(removed.doc, op.path);
+      const added = add(removed.doc, dest.segs, value);
+      // Moved nodes keep their $ids, unless the value came from outside the
+      // template with ids the template already has.
+      return ensureIds(
+        added.doc,
+        added.landed,
+        [
+          key(doc, removed.written),
+          ...writesOf(removed.doc, dest.segs, added.written),
+        ],
+        [
+          ...indexReads(doc, from.segs, from.fixed),
+          ...indexReads(removed.doc, dest.segs, dest.fixed),
+        ]
+      );
+    }
+    case 'copy': {
+      needs('from', 'path');
+      const from = locate(doc, op.from);
+      const value = unwrap(fetch(doc, from.segs));
+      const to = target(doc, op.path);
+      const added = add(doc, to.segs, value);
+      return ensureIds(
+        added.doc,
+        added.landed,
+        writesOf(doc, to.segs, added.written),
+        [
+          key(doc, from.segs),
+          ...indexReads(doc, from.segs, from.fixed),
+          ...indexReads(doc, to.segs, to.fixed),
+        ]
+      );
+    }
+    default: {
+      needs('path', 'value');
+      const { segs, fixed } = locate(doc, op.path);
+      const value = unwrap(fetch(doc, segs));
+      if (!jsonEqual(value, op.value)) fail(`test failed at ${op.path}`);
+      return {
+        doc,
+        writes: [],
+        reads: [key(doc, segs), ...indexReads(doc, segs, fixed)],
+        ids: [],
+      };
+    }
+  }
+}
+
+// --- Paths and keys -----------------------------------------------------------
+
+/**
+ * Resolves a path (JSON pointer or node address) to its segments in
+ * `document`, or null when it doesn't resolve.
+ */
+export function resolvePath(
+  document: DraftDocument,
+  path: string
+): Segs | null {
+  try {
+    return locate(document, path).segs;
+  } catch (error) {
+    if (error instanceof OpError) return null;
+    throw error;
+  }
+}
+
+/** The segments of a path and how many leading ones a node address fixed. */
+function locate(doc: Json, path: unknown): { segs: Segs; fixed: number } {
+  if (typeof path !== 'string') return fail('path must be a string');
+
+  if (path.indexOf('node:') === 0) {
+    const address = path.slice(5);
+    const slash = address.indexOf('/');
+    const id = slash < 0 ? address : address.slice(0, slash);
+    const sub = parsePointer(slash < 0 ? '' : address.slice(slash));
+    const found = templateNodes(doc.template).find(
+      ({ node }) => node.$id === id
+    );
+    if (!found) return fail(`no node with $id ${id}`);
+    return { segs: found.segs.concat(sub), fixed: found.segs.length };
+  }
+
+  const segs = parsePointer(path);
+  if (segs.length === 0) return fail("ops can't replace the whole draft");
+  if (DRAFT_SECTIONS.indexOf(segs[0]) < 0) {
+    return fail(`unknown draft section ${segs[0]}`);
+  }
+  return { segs, fixed: 0 };
+}
+
+/** A path an op writes: never a $id or the read-only asset manifest. */
+function target(doc: Json, path: unknown) {
+  const located = locate(doc, path);
+  if (READ_ONLY_SECTIONS.indexOf(located.segs[0]) >= 0) {
+    fail(`${located.segs[0]} is managed by the asset API`);
+  }
+  if (located.segs.indexOf('$id') >= 0) fail('$id is managed by the server');
+  return located;
+}
+
+function parsePointer(pointer: string): Segs {
+  if (pointer === '') return [];
+  if (pointer[0] !== '/') return fail(`invalid path ${pointer}`);
+  return pointer
+    .slice(1)
+    .split('/')
+    .map((seg) => seg.replace(/~1/g, '/').replace(/~0/g, '~'));
+}
+
+/** The JSON pointer of path segments. */
+export const pointer = (segs: Segs): string =>
+  segs
+    .map((seg) => '/' + seg.replace(/~/g, '~0').replace(/\//g, '~1'))
+    .join('');
+
+/** The key of path segments: anchored to the deepest template node containing them. */
+function key(doc: Json, segs: Segs): string {
+  if (segs[0] === 'template') {
+    const node = deepest(templateNodes(doc.template), segs);
+    if (node && has(node.node, '$id')) {
+      return '#' + node.node.$id + pointer(segs.slice(node.segs.length));
+    }
+  }
+  return pointer(segs);
+}
+
+/**
+ * The keys a write at `segs` touched (`written`: what add/replace changed).
+ * Overwriting a value also writes every template node inside it.
+ */
+function writesOf(doc: Json, segs: Segs, written: Segs): string[] {
+  if (sameSegs(written, segs) && segs[0] === 'template') {
+    const inner = templateNodes(doc.template)
+      .filter(
+        ({ segs: nodeSegs, node }) => has(node, '$id') && prefix(segs, nodeSegs)
+      )
+      .map(({ node }) => '#' + node.$id);
+    return [key(doc, written), ...inner];
+  }
+  return [key(doc, written)];
+}
+
+/** The keys of the arrays the path's indexes (after `fixed` segments) go through. */
+function indexReads(doc: Json, segs: Segs, fixed: number): string[] {
+  const keys: string[] = [];
+  for (let i = fixed; i <= segs.length - 1; i++) {
+    const container = segs.slice(0, i);
+    const found = fetch(doc, container);
+    if (found.ok && Array.isArray(found.value)) keys.push(key(doc, container));
+  }
+  return keys;
+}
+
+// --- JSON Patch primitives ----------------------------------------------------
+
+function fetch(value: Json, segs: Segs): Step<Json> {
+  let current = value;
+  for (const seg of segs) {
+    if (isMap(current)) {
+      if (!has(current, seg)) return { ok: false, message: 'path not found' };
+      current = current[seg];
+    } else if (Array.isArray(current)) {
+      const index = parseIndex(seg, current.length - 1);
+      if (!index.ok) return index;
+      current = current[index.value];
+    } else {
+      return { ok: false, message: 'path not found' };
+    }
+  }
+  return { ok: true, value: current };
+}
+
+function unwrap<T>(step: Step<T>): T {
+  if (!step.ok) return fail(step.message);
+  return step.value;
+}
+
+function parseIndex(seg: string, max: number): Step<number> {
+  if (INDEX_PATTERN.test(seg) && parseInt(seg, 10) <= max) {
+    return { ok: true, value: parseInt(seg, 10) };
+  }
+  return { ok: false, message: `invalid array index ${seg}` };
+}
+
+/** Adds `value` at `segs`: where it landed (`-` becomes its index) and what it touched. */
+function add(doc: Json, segs: Segs, value: Json) {
+  const parentSegs = segs.slice(0, -1);
+  const last = segs[segs.length - 1];
+  const parent = unwrap(fetch(doc, parentSegs));
+
+  if (Array.isArray(parent)) {
+    const index =
+      last === '-' ? parent.length : unwrap(parseIndex(last, parent.length));
+    const newDoc = update(doc, parentSegs, (list: Json[]) => {
+      const copy = list.slice();
+      copy.splice(index, 0, value);
+      return copy;
+    });
+    return {
+      doc: newDoc,
+      landed: parentSegs.concat(String(index)),
+      written: parentSegs,
+    };
+  }
+  if (isMap(parent)) {
+    const newDoc = update(doc, parentSegs, (map) => ({
+      ...map,
+      [last]: value,
+    }));
+    return { doc: newDoc, landed: segs, written: segs };
+  }
+  return fail('path not found');
+}
+
+/** Removes the value at `segs`: the document and what it touched. */
+function remove(doc: Json, segs: Segs) {
+  unwrap(fetch(doc, segs));
+  const parentSegs = segs.slice(0, -1);
+  const last = segs[segs.length - 1];
+  const parent = unwrap(fetch(doc, parentSegs));
+  const newDoc = update(doc, parentSegs, (container) => {
+    if (Array.isArray(container)) {
+      const copy = container.slice();
+      copy.splice(parseInt(last, 10), 1);
+      return copy;
+    }
+    const copy = { ...container };
+    delete copy[last];
+    return copy;
+  });
+  return { doc: newDoc, written: Array.isArray(parent) ? parentSegs : segs };
+}
+
+function putExisting(container: Json, last: string, value: Json): Json {
+  if (Array.isArray(container)) {
+    const index = unwrap(parseIndex(last, container.length - 1));
+    const copy = container.slice();
+    copy[index] = value;
+    return copy;
+  }
+  return { ...container, [last]: value };
+}
+
+/** A copy of `value` with `fun` applied at `segs` (copying only that path). */
+function update(value: Json, segs: Segs, fun: (value: Json) => Json): Json {
+  if (segs.length === 0) return fun(value);
+  const [seg, ...rest] = segs;
+  if (isMap(value)) {
+    if (!has(value, seg)) return fail('path not found');
+    return { ...value, [seg]: update(value[seg], rest, fun) };
+  }
+  if (Array.isArray(value)) {
+    const index = unwrap(parseIndex(seg, value.length - 1));
+    const copy = value.slice();
+    copy[index] = update(value[index], rest, fun);
+    return copy;
+  }
+  return fail('path not found');
+}
+
+// --- Template nodes and $ids --------------------------------------------------
+
+export interface TemplateNodeEntry {
+  /** Segments from the document root (`['template', ...]`). */
+  segs: Segs;
+  node: Record<string, Json>;
+}
+
+/**
+ * The template's nodes in traversal order (depth first, children by index,
+ * then a list's or scroller's `component`).
+ */
+export function templateNodes(template: unknown): TemplateNodeEntry[] {
+  const out: TemplateNodeEntry[] = [];
+  const walk = (node: unknown, segs: Segs) => {
+    if (!isMap(node)) return;
+    out.push({ segs, node });
+    if (Array.isArray(node.components)) {
+      node.components.forEach((child: unknown, index: number) =>
+        walk(child, segs.concat('components', String(index)))
+      );
+    }
+    if (isMap(node.component)) walk(node.component, segs.concat('component'));
+  };
+  walk(template, ['template']);
+  return out;
+}
+
+function deepest(nodes: TemplateNodeEntry[], segs: Segs) {
+  let best: TemplateNodeEntry | undefined;
+  for (const entry of nodes) {
+    if (
+      prefix(entry.segs, segs) &&
+      (!best || entry.segs.length > best.segs.length)
+    ) {
+      best = entry;
+    }
+  }
+  return best;
+}
+
+/** The `$id` of the deepest node containing a JSON pointer, or null. */
+export function nodeIdAt(document: DraftDocument, path: string): string | null {
+  const segs = resolvePath(document, path);
+  if (!segs || segs[0] !== 'template') return null;
+  const node = deepest(templateNodes(document.template), segs);
+  return node && typeof node.node.$id === 'string' ? node.node.$id : null;
+}
+
+/** Gives every template node without a valid, unique `$id` a new one. */
+export function assignIds(template: Json): {
+  template: Json;
+  assignedIds: string[];
+} {
+  const result = ensureIds({ template }, ['template'], [], []);
+  return { template: result.doc.template, assignedIds: result.ids };
+}
+
+/**
+ * New ids for the nodes at or under `segs` that have none or one that is
+ * taken, by nodes elsewhere or earlier in the subtree.
+ */
+function ensureIds(
+  doc: Json,
+  segs: Segs,
+  writes: string[],
+  reads: string[]
+): OpResult {
+  if (segs[0] !== 'template') return { doc, writes, reads, ids: [] };
+  const all = templateNodes(doc.template);
+  const inside = all.filter((entry) => prefix(segs, entry.segs));
+  const taken: Record<string, true> = {};
+  for (const entry of all) {
+    if (!prefix(segs, entry.segs) && typeof entry.node.$id === 'string') {
+      taken[entry.node.$id] = true;
+    }
+  }
+  const ids: string[] = [];
+  for (const entry of inside) {
+    const id = entry.node.$id;
+    if (typeof id === 'string' && ID_PATTERN.test(id) && !taken[id]) {
+      taken[id] = true;
+    } else {
+      const fresh = newId(taken);
+      doc = update(doc, entry.segs, (node) => ({ ...node, $id: fresh }));
+      taken[fresh] = true;
+      ids.push(fresh);
+    }
+  }
+  return { doc, writes, reads, ids };
+}
+
+const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
+
+/** 8 lower-case base32 characters (40 random bits), like the server's. */
+export function newId(taken: Record<string, true> = {}): string {
+  let id = '';
+  const bytes = new Uint8Array(5);
+  const crypto = (globalThis as any).crypto;
+  if (crypto && crypto.getRandomValues) crypto.getRandomValues(bytes);
+  else for (let i = 0; i < 5; i++) bytes[i] = Math.floor(Math.random() * 256);
+  let bits = 0;
+  let buffer = 0;
+  for (let i = 0; i < 5; i++) {
+    buffer = (buffer << 8) | bytes[i];
+    bits += 8;
+    while (bits >= 5) {
+      id += BASE32[(buffer >> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  return taken[id] ? newId(taken) : id;
+}
+
+/** The template without `$id`s, as players get it. */
+export function stripIds(node: Json): Json {
+  if (!isMap(node)) return node;
+  const { $id: _id, ...rest } = node;
+  if (Array.isArray(rest.components))
+    rest.components = rest.components.map(stripIds);
+  if (isMap(rest.component)) rest.component = stripIds(rest.component);
+  return rest;
+}
+
+// --- Helpers ------------------------------------------------------------------
+
+const uniq = (keys: string[]) =>
+  keys.filter((key, index) => keys.indexOf(key) === index);
+
+const sameSegs = (a: Segs, b: Segs) =>
+  a.length === b.length && a.every((seg, i) => b[i] === seg);
+
+/** Structural equality of JSON values (Elixir's `==` on decoded JSON). */
+export function jsonEqual(a: Json, b: Json): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a)) {
+    return (
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, i) => jsonEqual(item, b[i]))
+    );
+  }
+  if (isMap(a) && isMap(b)) {
+    const keys = Object.keys(a);
+    return (
+      keys.length === Object.keys(b).length &&
+      keys.every((k) => has(b, k) && jsonEqual(a[k], b[k]))
+    );
+  }
+  return false;
+}

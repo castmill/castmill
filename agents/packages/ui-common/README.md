@@ -361,6 +361,62 @@ the icon, e.g. `BsWifiOff` for an offline device). Errors use
 sibling spacing rules. Use it instead of hand-made callouts;
 `EntityCardNotice` is only for problems inside an `EntityListCard`.
 
+### TreeView
+
+`TreeView<T>` (`components/tree-view/`) is a generic, accessible tree (ARIA
+`tree`, flat rows with `aria-level`/`aria-setsize`/`aria-posinset`, one tab
+stop). Pass `items`, `getId`, `getChildren`, `renderItem(item, state)` and
+`labels` (`tree`, `moveUp`, `moveDown`). Selection is controlled
+(`selectedId`, `onSelect`); expansion is internal (`defaultExpanded`, true by
+default) or controlled (`expandedIds` + `onExpandedChange`). Keyboard: arrows,
+Home/End, Enter/Space; Right/Left expand, collapse and go to the child or
+parent, swapped in RTL. `onHover(id | null)` reports pointer hover.
+
+With `onMove(id, { parentId, index })` rows reorder by pragmatic drag and drop
+on fine pointers (`@atlaskit/pragmatic-drag-and-drop-hitbox/tree-item`: above,
+below, into items that `acceptsChildren`), by Alt+Up/Down, and with move
+up/down buttons on the selected row on coarse pointers (touch drags scroll).
+`index` is the position among the new parent's children once the item is
+removed, as JSON Patch `move` resolves it. `canMove(item)` locks items (e.g. a
+root). The pure helpers `flattenTree` and `resolveTreeDrop` are exported for
+tests and custom drop targets. `@atlaskit/*` stays external in the build, so
+apps use one drag-and-drop instance.
+
+### UnitInput and ColorField
+
+Compact inspector fields sharing one look (`components/_field-control.scss`,
+2.75em touch targets on coarse pointers):
+
+- `UnitInput`: a number with a CSS unit. Commits on Enter or blur, Arrow keys
+  step (`step`, ×10 with Shift), clamps to `min`/`max` and rounds to
+  `precision`. With several `units` a picker converts the value
+  (`convertCssQuantity`: `s`↔`ms`, and `em`/`%`/`px` through px with
+  `context: { fontSize, percentBase }`). `unitText` relabels units
+  (e.g. "s" → a localized "sec").
+- `ColorField`: a native colour picker, an opacity slider (`alpha`, default
+  true), a CSS text field and optional `swatches`. `onChange` gets
+  Chrome 38-safe CSS: `#rrggbb`, or `rgba(r, g, b, a)` when translucent, never
+  `#rrggbbaa`. Values it can't parse (bindings, names) show as text.
+  `labels` names the picker, slider, text field and swatches.
+
+Helpers in `utils/`: `parseCssQuantity`, `formatCssQuantity`,
+`roundQuantity`, `convertCssQuantity`, `toSeconds` (`css-units.ts`) and
+`parseCssColor`, `formatCssColor`, `rgbToHex` (`css-color.ts`).
+
+### ChecklistCard
+
+A dismissible "getting started" card (`components/checklist-card/`): a title,
+progress text and bar, and a list of `items` (`{id, label, done, action?}`).
+Items with an `action` are buttons that take the user to the step. `labels`
+gives the dismiss button's name, the "done" text announced after finished
+steps and `progress(done, total)`. The caller remembers the dismissal
+(`onDismiss`), e.g. per viewer in `localStorage`. Theme tokens only; the
+dismiss button and steps are 2.75em on coarse pointers. Used by the widget
+designer.
+
+`LoadingOverlay` takes an optional `label`: the overlay is then a
+`role="status"` with that accessible name.
+
 ### TableViewRef Interface
 
 Provides methods to interact with the table programmatically.
@@ -521,6 +577,12 @@ return {
 
 ## Testing Components
 
+`@castmill/ui-common/testing` has `mockMatchMedia` (viewport and pointer
+queries), `setTheme('light' | 'dark')` / `THEMES` (sets `data-theme` on
+`<html>`), and `colorLiterals(css)`, which lists colour literals outside
+`var(...)` in compiled CSS: assert it is empty so styles only use `--cm-*`
+tokens and work in both themes.
+
 The package uses Vitest with a custom setup file (`test-setup.ts`). When writing tests:
 
 ```typescript
@@ -572,6 +634,12 @@ import {
   Filter,
   ToolBar,
   CircularProgress,
+
+  // Inspector fields and trees
+  TreeView,
+  UnitInput,
+  ColorField,
+  ChecklistCard,
 
   // Metrics
   MetricGauge,
