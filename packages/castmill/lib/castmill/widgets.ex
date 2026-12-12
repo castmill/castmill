@@ -1161,6 +1161,26 @@ defmodule Castmill.Widgets do
   end
 
   @doc """
+  Gets a config of the given widget whose playlist belongs to the organization,
+  otherwise nil (also for IDs that are not UUIDs).
+  """
+  def get_organization_widget_config(organization_id, widget_id, widget_config_id) do
+    with {:ok, organization_id} <- Ecto.UUID.cast(organization_id),
+         {:ok, widget_config_id} <- Ecto.UUID.cast(widget_config_id) do
+      from(wc in WidgetConfig,
+        join: pi in assoc(wc, :playlist_item),
+        join: p in assoc(pi, :playlist),
+        where:
+          wc.id == ^widget_config_id and wc.widget_id == ^widget_id and
+            p.organization_id == ^organization_id
+      )
+      |> Repo.one()
+    else
+      :error -> nil
+    end
+  end
+
+  @doc """
   Gets the organization ID for a widget config.
 
   Traces through: WidgetConfig -> PlaylistItem -> Playlist -> Organization
