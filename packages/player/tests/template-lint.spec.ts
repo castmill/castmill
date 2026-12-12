@@ -32,6 +32,11 @@ describe('template lint', () => {
       it(testCase.name, () => {
         const findings = lintTemplate(testCase.widget, { data: testCase.data });
         expect(project(findings)).to.deep.equal(testCase.expected);
+        if (testCase.messages) {
+          expect(findings.map(describeLintFinding)).to.deep.equal(
+            testCase.messages
+          );
+        }
         for (const finding of findings) {
           expect(finding.message_key).to.equal(`templateLint.${finding.rule}`);
           expect(finding.severity).to.equal(

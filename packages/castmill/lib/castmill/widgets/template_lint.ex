@@ -31,8 +31,8 @@ defmodule Castmill.Widgets.TemplateLint do
              |> Enum.sort_by(&elem(&1, 0))
              |> Enum.map(fn {id, rule} ->
                values =
-                 for %{"name" => name, "pattern" => pattern} <- rule["values"] || [],
-                     do: {name, pattern}
+                 for %{"name" => name, "pattern" => pattern} = value <- rule["values"] || [],
+                     do: {name, pattern, value["properties"]}
 
                {id, rule["properties"] || [], values, rule["fontScaleOnly"] == true}
              end)
@@ -53,7 +53,14 @@ defmodule Castmill.Widgets.TemplateLint do
     widget = normalize(widget)
     template = widget["template"]
     font_scale = is_map(template) and template["fontScale"] == true
-    ctx = %{conditioned: false, list: nil, font_scale: font_scale, root: true, css: css_rules()}
+
+    ctx = %{
+      conditioned: false,
+      multi_list: false,
+      font_scale: font_scale,
+      root: true,
+      css: css_rules()
+    }
 
     {findings, data_keys} =
       if is_map(template) do
@@ -90,7 +97,7 @@ defmodule Castmill.Widgets.TemplateLint do
     css =
       for {id, properties, values, font_scale_only} <- @css_rules do
         scope = if font_scale_only, do: " (with `fontScale` only)", else: ""
-        features = code_list(properties ++ Enum.map(values, &elem(&1, 0)))
+        features = code_list(properties ++ Enum.map(values, &value_feature/1))
         "- `#{id}`#{scope}: #{features}"
       end
 
@@ -124,6 +131,11 @@ defmodule Castmill.Widgets.TemplateLint do
     )
   end
 
+  defp value_feature({name, _pattern, nil}), do: name
+
+  defp value_feature({name, _pattern, properties}),
+    do: "#{name} (in #{Enum.join(properties, ", ")})"
+
   defp code_list(items), do: Enum.map_join(items || [], ", ", &"`#{&1}`")
   defp yes_no(true), do: "yes"
   defp yes_no(_), do: "no"
@@ -151,6 +163,8 @@ defmodule Castmill.Widgets.TemplateLint do
 
   defp param_text(nil), do: "null"
   defp param_text(value) when is_binary(value), do: value
+  # Params echo template values, which can be any JSON (e.g. an object as `type`).
+  defp param_text(value) when is_map(value) or is_list(value), do: Jason.encode!(value)
   defp param_text(value), do: to_string(value)
 
   defp normalize(%{__struct__: _} = widget), do: widget |> Map.from_struct() |> normalize()
@@ -338,13 +352,17 @@ defmodule Castmill.Widgets.TemplateLint do
 
   defp css_features(prop, texts, properties, values) do
     if(prop in properties, do: [prop], else: []) ++
-      for {name, regex} <- values, Enum.any?(texts, &Regex.match?(regex, &1)), do: name
+      for {name, regex, only} <- values,
+          only == nil or prop in only,
+          Enum.any?(texts, &Regex.match?(regex, &1)),
+          do: name
   end
 
   # Regexes cannot live in module attributes, so they are compiled once per check.
   defp css_rules do
     for {id, properties, values, font_scale_only} <- @css_rules do
-      {id, properties, Enum.map(values, fn {name, p} -> {name, Regex.compile!(p)} end),
+      {id, properties,
+       Enum.map(values, fn {name, p, only} -> {name, Regex.compile!(p), only} end),
        font_scale_only}
     end
   end
@@ -362,18 +380,36 @@ defmodule Castmill.Widgets.TemplateLint do
     family in @generic_fonts
   end
 
-  # String values of a style value, bindings included, except binding key paths.
+  # The strings a style value can render: literals and the value-producing parts of
+  # bindings (defaults, cases, branches...), in the engine's precedence (`resolveOption`
+  # in binding.ts), never key paths or comparison operands. Other maps (`list` items)
+  # are resolved deeply, so all their values count.
   defp strings(value) when is_binary(value), do: [value]
-
-  defp strings(value) when is_map(value),
-    do:
-      value
-      |> sorted_entries()
-      |> Enum.reject(&(elem(&1, 0) == "key"))
-      |> Enum.flat_map(&strings(elem(&1, 1)))
-
   defp strings(value) when is_list(value), do: Enum.flat_map(value, &strings/1)
+  defp strings(%{"fmt" => fmt}) when is_binary(fmt), do: [fmt]
+
+  defp strings(%{"list" => list}) when is_map(list),
+    do: strings([list["items"], list["item"], list["join"]])
+
+  defp strings(%{"first" => first}) when is_list(first), do: strings(first)
+
+  defp strings(%{"switch" => switch}),
+    do:
+      if(is_map(switch) and is_map(switch["cases"]),
+        do: strings(Map.values(switch["cases"])),
+        else: []
+      )
+
+  defp strings(%{"cond" => cond}),
+    do: if(is_map(cond), do: strings([cond["then"], cond["else"]]), else: [])
+
+  defp strings(%{"concat" => parts}) when is_list(parts), do: strings(parts)
+  defp strings(%{"key" => _} = binding), do: strings(binding["default"])
+  defp strings(value) when is_map(value), do: strings(Map.values(value))
   defp strings(_value), do: []
+
+  defp style_values(style) when is_map(style), do: Map.values(style)
+  defp style_values(_style), do: []
 
   # --- bindings -------------------------------------------------------------------
 
@@ -486,7 +522,10 @@ defmodule Castmill.Widgets.TemplateLint do
           finding("animation-transform-style", anim_path, node)
         )
         |> add_if(
-          Enum.any?(strings(node["style"]), &String.contains?(&1, "data:image")),
+          node["style"]
+          |> style_values()
+          |> strings()
+          |> Enum.any?(&String.contains?(&1, "data:image")),
           finding("animated-data-uri", anim_path, node)
         )
         |> then(fn acc ->
@@ -555,20 +594,18 @@ defmodule Castmill.Widgets.TemplateLint do
 
   # --- media and children ---------------------------------------------------------
 
-  defp video(acc, node, spec, path, ctx) do
-    is_video = spec["video"] == true
+  defp video(acc, node, spec, path, ctx),
+    do:
+      add_if(acc, spec["video"] == true and ctx.multi_list, finding("video-in-list", path, node))
 
-    case ctx.list do
-      {list_spec, list_opts} when is_video ->
-        single_page? =
-          list_spec["list"] == true and is_map(list_opts) and list_opts["activeOnly"] == true and
-            list_opts["pageSize"] == 1
+  # A list or scroller that can show more than one child at a time (scrollers duplicate
+  # their items). Only a paginated list showing one active page of one item cannot.
+  defp multi_list?(spec, opts) do
+    single_page? =
+      spec["list"] == true and is_map(opts) and opts["activeOnly"] == true and
+        opts["pageSize"] == 1
 
-        add_if(acc, not single_page?, finding("video-in-list", path, node))
-
-      _ ->
-        acc
-    end
+    (spec["list"] == true or spec["scroller"] == true) and not single_page?
   end
 
   defp children(acc, node, type, spec, path, ctx) do
@@ -576,11 +613,8 @@ defmodule Castmill.Widgets.TemplateLint do
       ctx
       | root: false,
         conditioned: ctx.conditioned or conditioned?(node),
-        list:
-          if(spec["list"] == true or spec["scroller"] == true,
-            do: {spec, node["opts"]},
-            else: ctx.list
-          )
+        # Every ancestor counts: a single-page list inside a scroller is still repeated.
+        multi_list: ctx.multi_list or multi_list?(spec, node["opts"])
     }
 
     case spec["children"] do

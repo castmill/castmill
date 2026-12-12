@@ -67,6 +67,18 @@ Notes on the choices:
   scene) are not generic and stay in `weather_widget_test.exs` / the docs.
 - `unbound-data-key` only runs when a `data_schema` or sample data exists and
   checks the first path segment after `data.`.
+- CSS checks read only what a style value can render: literals and the
+  value-producing parts of bindings (`key` default, `switch` cases, `cond`
+  then/else, `first`, `concat`, `fmt`, `list` items/item/join), never key
+  paths or comparison operands.
+- A CSS value pattern with `properties` in `rules.json` only applies to those
+  properties (`grid` to `display`, `sticky` to `position`), so a font named
+  "Grid Sans" is fine.
+- `video-in-list` looks at every list/scroller ancestor: a single-page list
+  (`activeOnly: true`, `pageSize: 1`) inside a scroller or another list is
+  still repeated.
+- Params echo template values as given (any JSON); English messages print
+  objects and arrays as JSON.
 
 ## Where it runs
 
@@ -80,7 +92,10 @@ Notes on the choices:
 - `POST /dashboard/organizations/:id/widgets/validate` (body `widget_id` or
   `widget`, optional `data`) returns
   `{valid, errors, warnings, findings, truncated}` from
-  `Validation.report/2`; at most 200 findings, errors first. Binding and
+  `Validation.report/2`; at most 200 findings, errors first, whole findings
+  within 80,000 bytes of JSON (MCP results are capped at 100,000), string
+  params and node names cut to 500 characters, `truncated` when any were left out. Sample
+  `data` is only checked when the data schema is valid. Binding and
   schema problems use the same shape with rules `bindings`,
   `options-schema`, `data-schema` and `data` (`message_key`
   `widgetValidation.<rule>`). The MCP `validate_widget` tool maps to it.
