@@ -59,6 +59,8 @@ defmodule Castmill.Widgets.Schema do
     Regex.match?(~r/^https?:\/\/[^\s$.?#].[^\s]*$/, value)
   end
 
+  def is_url(_value), do: false
+
   # Color validation using a regular expression
   # Accepts hex colors (#RGB, #RRGGBB) and rgba/rgb functional notation
   def is_color(value) when is_binary(value) do
@@ -67,6 +69,8 @@ defmodule Castmill.Widgets.Schema do
 
     Regex.match?(hex_regex, value) or Regex.match?(rgba_regex, value)
   end
+
+  def is_color(_value), do: false
 
   # Define a map of validations for simple types
   @type_validations %{
@@ -128,7 +132,8 @@ defmodule Castmill.Widgets.Schema do
 
       {_field, value}, _acc ->
         case @type_validations[value] do
-          nil -> {:halt, {:error, "Field's type '#{value}' is not a recognized type"}}
+          # The type can be any JSON value, e.g. a list, which cannot be interpolated.
+          nil -> {:halt, {:error, "Field's type '#{type_text(value)}' is not a recognized type"}}
           _ -> {:cont, {:ok, nil}}
         end
     end)
@@ -139,6 +144,9 @@ defmodule Castmill.Widgets.Schema do
   end
 
   def validate_schema(_schema, _opts), do: {:error, "Schema is not a non-empty map"}
+
+  defp type_text(type) when is_binary(type), do: type
+  defp type_text(type), do: inspect(type)
 
   @doc """
   Returns the `choices` attribute of a top-level schema field, or nil.
@@ -551,6 +559,12 @@ defmodule Castmill.Widgets.Schema do
       field_h: "medias",
     }}
   """
+  # A missing schema has no fields.
+  def validate_data(nil, data), do: validate_data(%{}, data)
+
+  def validate_data(schema, data) when not is_map(schema) or not is_map(data),
+    do: {:error, "Data must be an object matching a schema object"}
+
   def validate_data(schema, data) do
     schema
     |> Enum.reduce_while({:ok, %{}}, fn {field, field_schema}, {:ok, acc_data} ->
@@ -806,5 +820,11 @@ defmodule Castmill.Widgets.Schema do
 
   defp validate_data_field(_value, "number", _field, _acc_data) do
     {:halt, {:error, "Value is not a number"}}
+  end
+
+  # Any other mismatch (e.g. "yes" for a boolean, or a malformed field schema).
+  defp validate_data_field(_value, field_schema, field, _acc_data) do
+    type = if is_map(field_schema), do: field_schema["type"], else: field_schema
+    {:halt, {:error, "Field #{inspect(field)} does not match its #{inspect(type)} schema"}}
   end
 end

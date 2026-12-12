@@ -53,7 +53,8 @@ interface ComponentSpec {
 
 interface CssRule {
   properties?: string[];
-  values?: { name: string; pattern: string }[];
+  /** A value pattern with `properties` only applies to those properties. */
+  values?: { name: string; pattern: string; properties?: string[] }[];
   fontScaleOnly?: boolean;
 }
 
@@ -83,9 +84,10 @@ const CSS_RULES = Object.keys(RULES.css)
     return {
       id,
       properties: rule.properties || [],
-      values: (rule.values || []).map(({ name, pattern }) => ({
+      values: (rule.values || []).map(({ name, pattern, properties }) => ({
         name,
         regex: new RegExp(pattern),
+        only: properties,
       })),
       fontScaleOnly: rule.fontScaleOnly === true,
     };
@@ -96,7 +98,8 @@ type DataKey = [string, string];
 
 interface Ctx {
   conditioned: boolean;
-  list: { spec: ComponentSpec; opts: Json } | null;
+  /** Some list or scroller ancestor can show several children at once. */
+  multiList: boolean;
   fontScale: boolean;
   root: boolean;
 }
@@ -153,7 +156,7 @@ export const lintTemplate = (
   if (isObject(template)) {
     walk(template, '/template', acc, {
       conditioned: false,
-      list: null,
+      multiList: false,
       fontScale: template.fontScale === true,
       root: true,
     });
@@ -174,8 +177,14 @@ export const lintTemplate = (
 /** An English description of a finding: `path: message`. */
 export const describeLintFinding = ({ rule, path, params }: LintFinding) =>
   `${path}: ${RULES.rules[rule].message.replace(/\{(\w+)\}/g, (whole, name) =>
-    has(params, name) ? String(params[name]) : whole
+    has(params, name) ? paramText(params[name]) : whole
   )}`;
+
+// Params echo template values, which can be any JSON (e.g. an object as `type`).
+const paramText = (value: unknown) =>
+  value !== null && typeof value === 'object'
+    ? JSON.stringify(value)
+    : String(value);
 
 // --- nodes ---------------------------------------------------------------------
 
@@ -378,18 +387,34 @@ const styleMaps = (
   ),
 ];
 
-/** String values of a style value, bindings included, except binding key paths. */
+/**
+ * The strings a style value can render: literals and the value-producing parts
+ * of bindings (defaults, cases, branches...), in the precedence of
+ * `resolveOption` (binding.ts), never key paths or comparison operands. Other
+ * objects (`list` items) are resolved deeply, so all their values count.
+ */
 const strings = (value: Json): string[] => {
   if (typeof value === 'string') return [value];
   if (Array.isArray(value))
     return value.reduce<string[]>((a, v) => a.concat(strings(v)), []);
-  if (isObject(value)) {
-    return sortedKeys(value)
-      .filter((key) => key !== 'key')
-      .reduce<string[]>((a, key) => a.concat(strings(value[key])), []);
-  }
-  return [];
+  if (!isObject(value)) return [];
+  if (typeof value.fmt === 'string') return [value.fmt];
+  const { list, first, switch: sw, cond, concat } = value;
+  if (isObject(list)) return strings([list.items, list.item, list.join]);
+  if (Array.isArray(first)) return strings(first);
+  if (has(value, 'switch'))
+    return isObject(sw) && isObject(sw.cases)
+      ? strings(objectValues(sw.cases))
+      : [];
+  if (has(value, 'cond'))
+    return isObject(cond) ? strings([cond.then, cond.else]) : [];
+  if (Array.isArray(concat)) return strings(concat);
+  if (has(value, 'key')) return strings(value.default);
+  return strings(objectValues(value));
 };
+
+const objectValues = (object: Json): Json[] =>
+  isObject(object) ? Object.keys(object).map((key) => object[key]) : [];
 
 const genericFallback = (value: string) => {
   const families = value.split(',');
@@ -421,7 +446,11 @@ const css = (
         const features = [
           ...(rule.properties.indexOf(prop) >= 0 ? [prop] : []),
           ...rule.values
-            .filter(({ regex }) => texts.some((text) => regex.test(text)))
+            .filter(
+              ({ regex, only }) =>
+                (!only || only.indexOf(prop) >= 0) &&
+                texts.some((text) => regex.test(text))
+            )
             .map(({ name }) => name),
         ];
         for (const feature of features) {
@@ -555,7 +584,9 @@ const animations = (
   ) {
     acc.findings.push(finding('animation-transform-style', animPath, node));
   }
-  if (strings(node.style).some((s) => s.indexOf('data:image') >= 0)) {
+  if (
+    strings(objectValues(node.style)).some((s) => s.indexOf('data:image') >= 0)
+  ) {
     acc.findings.push(finding('animated-data-uri', animPath, node));
   }
   list.forEach((animation: Json, i: number) =>
@@ -622,14 +653,22 @@ const video = (
   acc: Acc,
   ctx: Ctx
 ) => {
-  if (spec.video !== true || !ctx.list) return;
-  const { spec: listSpec, opts: listOpts } = ctx.list;
+  if (spec.video === true && ctx.multiList)
+    acc.findings.push(finding('video-in-list', path, node));
+};
+
+/**
+ * A list or scroller that can show more than one child at a time (scrollers
+ * duplicate their items). Only a paginated list showing one active page of
+ * one item cannot.
+ */
+const isMultiList = (spec: ComponentSpec, opts: Json) => {
   const singlePage =
-    listSpec.list === true &&
-    isObject(listOpts) &&
-    listOpts.activeOnly === true &&
-    listOpts.pageSize === 1;
-  if (!singlePage) acc.findings.push(finding('video-in-list', path, node));
+    spec.list === true &&
+    isObject(opts) &&
+    opts.activeOnly === true &&
+    opts.pageSize === 1;
+  return (spec.list === true || spec.scroller === true) && !singlePage;
 };
 
 const children = (
@@ -644,10 +683,8 @@ const children = (
     ...ctx,
     root: false,
     conditioned: ctx.conditioned || conditionedNode(node),
-    list:
-      spec.list === true || spec.scroller === true
-        ? { spec, opts: node.opts }
-        : ctx.list,
+    // Every ancestor counts: a single-page list inside a scroller is repeated.
+    multiList: ctx.multiList || isMultiList(spec, node.opts),
   };
   const childrenFinding = (...segments: (string | number)[]) =>
     finding('children', join(path, ...segments), node, {
