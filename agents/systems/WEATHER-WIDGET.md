@@ -130,7 +130,8 @@ Times are `HH:mm`, or `h A` for `en` with Fahrenheit. Strings are localized in
 
 1. Storm now: `storms_until {time}` when it ends, else `storms_ongoing`.
 2. A later storm: `storms_from {time}`.
-3. Precipitation now: `rain_until`/`snow_until {time}` when it stops, else
+3. Precipitation now: `rain_to_snow`/`snow_to_rain {time}` at the first hour
+   it changes kind, `rain_until`/`snow_until {time}` when it stops, else
    `rain_ongoing`/`snow_ongoing`.
 4. A later slot with a known rain chance ≥ 50% and a precipitation code:
    `rain_from` / `snow_from {time}` (snow for snow codes or ≤ 0.5 °C).
