@@ -49,8 +49,7 @@
     left: 0;
     pointer-events: none;
 
-    :global(#playerui-controls-controls-widget),
-    :global(#playerui-controls-controls) {
+    :global(.playerui-controls) {
       bottom: -2em !important;
       left: 50%;
       width: min(
@@ -64,8 +63,7 @@
         min-width: 0;
       }
 
-      :global(#seek-controls-widget),
-      :global(#seek-controls) {
+      :global(.playerui-seek) {
         flex: 1;
         min-width: 1em;
       }

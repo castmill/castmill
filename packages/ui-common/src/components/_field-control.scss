@@ -1,0 +1,64 @@
+// Shared look of compact inspector fields (UnitInput, ColorField): a small
+// label above a bordered control row. Colours come from --cm-* tokens.
+
+@mixin field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25em;
+  min-width: 0;
+
+  &[data-disabled] {
+    opacity: 0.55;
+  }
+}
+
+@mixin label {
+  color: var(--cm-text-secondary);
+  font-size: 0.8em;
+  font-weight: 600;
+}
+
+@mixin control {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 2.25em;
+  overflow: hidden;
+  border: 1px solid var(--cm-border-color);
+  border-radius: 0.3em;
+  background: var(--cm-bg-input);
+
+  &:hover {
+    border-color: var(--cm-border-strong);
+  }
+
+  &:focus-within {
+    border-color: var(--cm-primary);
+  }
+
+  // Touch targets.
+  @media (pointer: coarse) {
+    min-height: 2.75em;
+  }
+}
+
+@mixin input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  padding: 0.35em 0.6em;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--cm-text-primary);
+  font: inherit;
+
+  &::placeholder {
+    color: var(--cm-text-placeholder);
+  }
+
+  &:disabled {
+    color: var(--cm-text-disabled);
+    cursor: not-allowed;
+  }
+}

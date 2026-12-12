@@ -6,7 +6,7 @@ description: See which widgets your organization can use, connect widgets to ext
 
 # Widgets
 
-Widgets are the building blocks of playlists. Every playlist item is a widget with its own options: an image, a video, a web page, a weather forecast, a news feed and so on. This page explains how to work with the widgets available to your organization. To build your own widgets, see [Building widgets](/docs/developers/widgets/overview).
+Widgets are the building blocks of playlists. Every playlist item is a widget with its own options: an image, a video, a web page, a weather forecast, a news feed and so on. This page explains how to work with the widgets available to your organization. To create your own widgets visually, use the [widget designer](/docs/dashboard/widget-designer); to write them by hand, see [Building widgets](/docs/developers/widgets/overview).
 
 ## The widgets list
 

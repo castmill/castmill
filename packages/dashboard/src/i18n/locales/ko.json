@@ -1386,6 +1386,299 @@
       "copy": "JSON 복사",
       "copied": "JSON이 복사되었습니다",
       "copyFailed": "JSON을 복사할 수 없습니다."
+    },
+    "designer": {
+      "design": "디자인",
+      "clone": "복제하여 편집",
+      "back": "위젯으로 돌아가기",
+      "name": "위젯 이름",
+      "undo": "실행 취소",
+      "redo": "다시 실행",
+      "shape": "미리보기 형태",
+      "shapes": {
+        "16x9": "가로 (16:9)",
+        "9x16": "세로 (9:16)",
+        "1x1": "정사각형 (1:1)",
+        "21x9": "울트라와이드 (21:9)"
+      },
+      "publish": "게시",
+      "publishBlocked": "게시하기 전에 오류를 수정하세요",
+      "published": "버전 {{version}}(으)로 게시됨",
+      "publishErrors": {
+        "conflict": "게시하는 동안 초안이 변경되었습니다. 확인한 후 다시 게시하세요.",
+        "incompatible": "게시하면 이 위젯을 사용하는 재생 목록 항목 {{count}}개가 손상됩니다. 해당 옵션을 유효하게 유지한 후 다시 시도하세요.",
+        "invalid": "초안에 오류가 있습니다. 게시하기 전에 수정하세요.",
+        "failed": "게시하지 못했습니다. 다시 시도하세요."
+      },
+      "readonly": "이 위젯은 시스템 또는 네트워크에서 제공하므로 변경할 수 없습니다. 복제하여 나만의 버전을 디자인하세요.",
+      "editSelected": "{{name}} 편집",
+      "presence": "함께 편집 중: {{names}}",
+      "status": {
+        "loading": "불러오는 중…",
+        "saving": "저장 중…",
+        "saved": "저장됨 · 리비전 {{revision}}",
+        "error": "저장되지 않음, 다시 시도 중…",
+        "remote": "{{name}}님이 편집 중…"
+      },
+      "panes": {
+        "canvas": "캔버스",
+        "layers": "레이어",
+        "inspector": "속성",
+        "widget": "위젯 설정"
+      },
+      "types": {
+        "text": "텍스트",
+        "image": "이미지",
+        "group": "상자",
+        "qr-code": "QR 코드",
+        "image-carousel": "이미지 캐러셀",
+        "scroller": "자막 띠",
+        "paginated-list": "목록",
+        "list": "목록",
+        "video": "동영상",
+        "web": "웹 페이지",
+        "layout": "레이아웃 영역"
+      },
+      "defaults": {
+        "text": "여기에 텍스트 입력",
+        "item": "항목 {{n}}"
+      },
+      "layers": {
+        "title": "레이어",
+        "add": "추가",
+        "duplicate": "복제",
+        "remove": "삭제",
+        "moveUp": "위로 이동",
+        "moveDown": "아래로 이동"
+      },
+      "canvas": {
+        "toolbar": "캔버스 도구",
+        "zoomIn": "확대",
+        "zoomOut": "축소",
+        "zoomFit": "화면에 맞추기",
+        "fit": "맞춤"
+      },
+      "inspector": {
+        "empty": "편집하려면 캔버스나 레이어에서 요소를 선택하세요.",
+        "name": "요소 이름",
+        "content": "콘텐츠",
+        "layout": "레이아웃",
+        "style": "스타일",
+        "visibility": "표시 여부",
+        "motion": "모션",
+        "noContent": "이 요소에는 여기서 편집할 콘텐츠가 없습니다."
+      },
+      "source": {
+        "fixed": "고정",
+        "option": "옵션",
+        "data": "데이터",
+        "makeOption": "옵션으로 만들기",
+        "dataKey": "데이터 필드",
+        "format": "형식",
+        "advanced": "이 값은 고급 바인딩을 사용합니다. 전문가 모드에서 편집하세요."
+      },
+      "formats": {
+        "none": "그대로",
+        "number": "숫자",
+        "number1": "숫자, 소수점 1자리",
+        "number2": "숫자, 소수점 2자리",
+        "date": "날짜",
+        "time": "시간",
+        "weekday": "요일",
+        "upper": "대문자",
+        "lower": "소문자",
+        "capitalize": "첫 글자 대문자"
+      },
+      "content": {
+        "text": "텍스트",
+        "image": "이미지 주소",
+        "fit": "이미지 맞춤",
+        "fit_cover": "상자 채우기(자르기)",
+        "fit_contain": "이미지 전체 표시",
+        "qr": "QR 코드 내용",
+        "qrColor": "코드 색상",
+        "qrBackground": "코드 배경"
+      },
+      "layout": {
+        "anchor": "부모 안에서의 위치",
+        "anchors": {
+          "top-start": "왼쪽 위",
+          "top-center": "가운데 위",
+          "top-end": "오른쪽 위",
+          "middle-start": "왼쪽 가운데",
+          "middle-center": "가운데",
+          "middle-end": "오른쪽 가운데",
+          "bottom-start": "왼쪽 아래",
+          "bottom-center": "가운데 아래",
+          "bottom-end": "오른쪽 아래"
+        },
+        "fill": "부모 채우기",
+        "x": "가로 오프셋",
+        "y": "세로 오프셋",
+        "width": "너비",
+        "height": "높이"
+      },
+      "units": {
+        "label": "단위",
+        "s": "초"
+      },
+      "style": {
+        "color": "텍스트 색상",
+        "background": "배경",
+        "fontSize": "글꼴 크기",
+        "fontWeight": "글꼴 두께",
+        "weight_400": "보통",
+        "weight_600": "약간 굵게",
+        "weight_700": "굵게",
+        "align": "정렬",
+        "align_left": "왼쪽",
+        "align_center": "가운데",
+        "align_right": "오른쪽",
+        "radius": "모서리 반경",
+        "padding": "안쪽 여백"
+      },
+      "color": {
+        "picker": "색상 선택",
+        "opacity": "불투명도",
+        "value": "색상 값"
+      },
+      "visibility": {
+        "show": "이 요소 표시",
+        "always": "항상",
+        "present": "값이 있을 때",
+        "equals": "값이 같을 때…",
+        "advanced": "사용자 지정 조건",
+        "key": "값",
+        "value": "같은 값"
+      },
+      "motion": {
+        "preset": "애니메이션",
+        "custom": "사용자 지정 애니메이션(전문가 모드에서 편집)",
+        "delay": "시작 지연",
+        "groupName": "{{name}} (애니메이션)",
+        "presets": {
+          "none": "없음",
+          "custom": "사용자 지정",
+          "fade-in": "페이드 인",
+          "fade-up": "페이드 인하며 올라오기",
+          "slide-in": "슬라이드 인",
+          "zoom-in": "줌 인",
+          "float": "떠다니기(반복)",
+          "rotate": "회전(반복)",
+          "ken-burns": "Ken Burns 패닝 및 확대"
+        }
+      },
+      "panels": {
+        "title": "위젯 설정",
+        "options": "옵션",
+        "samples": "샘플 데이터",
+        "assets": "파일",
+        "settings": "설정"
+      },
+      "options": {
+        "empty": "아직 옵션이 없습니다. 속성에서 '옵션으로 만들기'를 사용하면 재생 목록 편집자가 변경할 수 있습니다.",
+        "fields": "옵션 필드",
+        "preview": "재생 목록 편집자에게 보이는 화면",
+        "remove": "옵션 {{key}} 제거",
+        "types": {
+          "string": "텍스트",
+          "number": "숫자",
+          "boolean": "예/아니요",
+          "color": "색상",
+          "url": "웹 주소",
+          "list": "목록",
+          "ref": "미디어 또는 재생 목록",
+          "location": "위치",
+          "map": "필드 그룹",
+          "other": "기타"
+        }
+      },
+      "samples": {
+        "title": "샘플 데이터 세트",
+        "add": "샘플 추가",
+        "newName": "샘플",
+        "defaultName": "기본",
+        "name": "샘플 이름",
+        "remove": "이 샘플 제거",
+        "data": "샘플 데이터 (JSON)",
+        "empty": "아직 샘플 데이터가 없습니다."
+      },
+      "json": {
+        "invalid": "유효한 JSON 객체를 입력하세요."
+      },
+      "assets": {
+        "category": "파일 유형",
+        "categories": {
+          "images": "이미지",
+          "icons": "아이콘",
+          "fonts": "글꼴",
+          "styles": "스타일시트"
+        },
+        "upload": "파일 업로드",
+        "uploaded": "업로드했습니다. {{reference}}(으)로 참조하세요",
+        "empty": "아직 업로드한 파일이 없습니다.",
+        "copy": "참조 복사",
+        "copied": "{{reference}} 복사됨",
+        "copyFailed": "참조를 복사하지 못했습니다",
+        "remove": "{{name}} 삭제",
+        "errors": {
+          "invalid_asset": "파일이 거부되었습니다: {{message}}",
+          "quota_exceeded": "저장 용량 할당량을 모두 사용했습니다.",
+          "network_storage_exceeded": "네트워크 저장 한도를 모두 사용했습니다.",
+          "asset_in_use": "위젯이 아직 이 파일을 사용합니다. 먼저 참조를 제거하세요.",
+          "failed": "파일 작업에 실패했습니다. 다시 시도하세요."
+        }
+      },
+      "settings": {
+        "description": "설명",
+        "aspectRatio": "화면 비율",
+        "aspectRatioHint": "재생 목록에서 이 위젯을 표시하는 형태입니다.",
+        "liquid": "모든 형태에 맞춤",
+        "updateInterval": "데이터 새로 고침 간격",
+        "displayDuration": "기본 표시 시간",
+        "automatic": "자동"
+      },
+      "problems": {
+        "title": "문제",
+        "none": "문제가 없습니다. 위젯을 게시할 수 있습니다.",
+        "noneShort": "문제 없음",
+        "badge": "오류 {{errors}}개 · 경고 {{warnings}}개",
+        "summary": "오류 {{errors}}개가 게시를 막고 있으며, 경고 {{warnings}}개는 확인해 볼 만합니다.",
+        "error": "오류",
+        "warning": "경고",
+        "show": "보기",
+        "fix": "수정",
+        "truncated": "처음 몇 개의 문제만 표시됩니다."
+      },
+      "notices": {
+        "conflictDropped": "다른 사람이 동시에 같은 부분을 변경했습니다. 마지막 변경 사항이 적용되지 않았습니다.",
+        "editRejected": "해당 변경 사항을 적용할 수 없습니다.",
+        "undoFailed": "위젯이 변경되어 이 단계를 더 이상 실행 취소할 수 없습니다.",
+        "saveFailed": "저장하지 못했습니다. 변경 사항은 유지되며 다시 시도합니다.",
+        "loadFailed": "위젯을 불러오지 못했습니다.",
+        "renameFailed": "위젯 이름을 바꾸지 못했습니다. 이미 사용 중인 이름일 수 있습니다.",
+        "cloneFailed": "위젯을 복제하지 못했습니다."
+      },
+      "new": {
+        "title": "새 위젯",
+        "pickStarter": "템플릿에서 시작하세요. 나중에 모든 것을 변경할 수 있습니다.",
+        "details": "위젯 이름을 정하고 형태를 선택하세요.",
+        "name": "이름",
+        "create": "만들고 디자인하기",
+        "createFailed": "위젯을 만들지 못했습니다. 다른 이름을 사용해 보세요.",
+        "loadFailed": "템플릿을 불러오지 못했습니다."
+      },
+      "retry": "다시 시도",
+      "checklist": {
+        "title": "시작하기",
+        "progress": "{{total}}개 중 {{done}}개 완료",
+        "done": "완료",
+        "dismiss": "체크리스트 숨기기",
+        "content": "콘텐츠 편집하기",
+        "option": "옵션 추가하기",
+        "portrait": "세로 보기 확인하기",
+        "publish": "위젯 게시하기"
+      }
     }
   },
   "devices": {
@@ -2824,5 +3117,41 @@
       }
     },
     "unregisteredNotice": "이 기기는 Castmill에서 제거되었습니다. 정상적으로 관리하려면 다시 등록하세요."
+  },
+  "templateLint": {
+    "unknown-type": "알 수 없는 요소 유형 {{type}}: 화면에서 이 위젯을 표시할 수 없습니다.",
+    "children": "{{type}}에는 {{expected}}이(가) 필요합니다.",
+    "missing-opts": "{{type}}에는 설정(opts)이 필요합니다.",
+    "unknown-key": "{{type}}에서는 {{key}}이(가) 무시됩니다.",
+    "unknown-opt": "{{type}}은(는) 설정 {{opt}}을(를) 무시합니다.",
+    "deprecated-type": "{{type}}은(는) 더 이상 사용되지 않습니다. {{replacement}}을(를) 사용하세요.",
+    "styles-ignored": "{{type}}은(는) 형태별 스타일을 무시합니다. 감싸는 상자에 지정하세요.",
+    "styles-shape": "각 형태별 스타일에는 스타일과 선택적인 필터가 필요합니다.",
+    "animations-ignored": "{{type}}은(는) 애니메이션을 재생하지 않습니다. 감싸는 상자에 애니메이션을 지정하세요.",
+    "animation-shape": "애니메이션에는 단계(from, to 또는 set)가 필요합니다.",
+    "css-unsupported": "{{property}}: {{feature}}은(는) 구형 화면(Chrome 38)에서 작동하지 않습니다.",
+    "css-degraded": "{{property}}: 구형 화면(Chrome 38)은 {{feature}}을(를) 무시합니다. 여백이나 단순한 위치 지정을 사용하세요.",
+    "font-scale-unit": "{{property}}: {{feature}}은(는) 화면에 맞춰 크기가 바뀌지 않습니다. em 또는 %를 사용하세요.",
+    "switch-default": "{{key}} 기준 선택에 기본값이 없습니다.",
+    "filter-value": "{{key}} 필터는 텍스트, 숫자, 예/아니요 또는 빈 값만 비교할 수 있습니다.",
+    "unbound-data-key": "data.{{key}}이(가) 데이터 스키마나 샘플 데이터에 없습니다.",
+    "animated-text": "텍스트 자체 대신 텍스트를 감싸는 상자에 애니메이션을 지정하세요.",
+    "animation-transform-style": "애니메이션이 이 요소의 변환을 덮어씁니다. 둘 중 하나를 감싸는 상자로 옮기세요.",
+    "animation-property": "{{property}} 애니메이션은 구형 화면에서 느립니다. 이동과 불투명도만 애니메이션하세요.",
+    "animated-data-uri": "인라인 이미지는 애니메이션 상자 위가 아니라 안에 넣으세요.",
+    "perpetual-loop": "무한 애니메이션은 항목 사이에도 계속 재생되어야 합니다({{problem}}).",
+    "one-shot-conditioned": "나중에 나타나는 요소의 등장 애니메이션은 재생되지 않을 수 있습니다.",
+    "video-in-list": "목록의 동영상은 동영상마다 한 페이지가 필요하며 활성 페이지만 로드해야 합니다(화면은 최대 두 개의 동영상만 디코딩합니다).",
+    "autofit-min-size": "최소 글자 크기를 지정하면 긴 텍스트가 스크롤됩니다. 대신 상자를 충분히 크게 만드세요.",
+    "template-size": "위젯 크기가 {{bytes}}바이트입니다. {{limit}} 미만으로 유지하세요.",
+    "font-required": "글꼴 {{name}}을(를) 불러오지 못하면 위젯이 표시되지 않습니다. 선택 사항으로 표시하세요.",
+    "font-stack": "글꼴 목록 {{value}}에 sans-serif 같은 일반 대체 글꼴이 없습니다."
+  },
+  "widgetValidation": {
+    "bindings": "{{at}}의 바인딩 문제: {{message}}",
+    "options-schema": "옵션 스키마 문제: {{message}}",
+    "data-schema": "데이터 스키마 문제: {{message}}",
+    "data": "샘플 데이터가 데이터 스키마와 일치하지 않습니다: {{message}}",
+    "asset": "파일 참조를 확인할 수 없습니다: {{message}}"
   }
 }

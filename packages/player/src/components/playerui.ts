@@ -22,7 +22,7 @@ import playIcon from '../icons/play.png';
 
 const controlsTemplate = (id: string) => `
 <div>
-  <div id="playerui-controls-${id}" style="z-index: 10000;
+  <div id="playerui-controls-${id}" class="playerui-controls" style="z-index: 10000;
     position: absolute;
     bottom: 0;
     width: 100%;
@@ -37,6 +37,7 @@ const controlsTemplate = (id: string) => `
       <span id="time-${id}" style="margin:0 0.5em; text-align: right; white-space: nowrap; flex-shrink: 0; font-variant-numeric: tabular-nums;"></span>
       <input
           id="seek-${id}"
+          class="playerui-seek"
           style="
             width: 80%;
             -webkit-appearance: none;
@@ -55,7 +56,7 @@ const controlsTemplate = (id: string) => `
       <label>Loop</label>
     </div>
   </div>
-  <div id="play-${id}" style="
+  <div id="play-${id}" class="playerui-play" style="
       display: flex;
       position: absolute; 
       top: 0; left: 0; right: 0; bottom: 0;
@@ -95,6 +96,23 @@ export function isPlayerShortcutTarget(target: EventTarget | null): boolean {
   if (isTextInputTarget(target)) return true;
   const element = target as Element | null;
   return !!element?.closest?.('button, [role="button"]');
+}
+
+let hostCount = 0;
+
+/**
+ * Where a player UI mounts: the element with id `host`, or `host` itself. The
+ * elements it creates get ids suffixed with the host's id, or with a unique
+ * one for an element without id, so several players can share a page.
+ */
+function resolveHost(host: string | HTMLElement): {
+  element: Element | null;
+  id: string;
+} {
+  if (typeof host === 'string') {
+    return { element: document.querySelector(`#${host}`), id: host };
+  }
+  return { element: host, id: host.id || `playerui-${++hostCount}` };
 }
 
 function createPlayerElement(id: string): HTMLDivElement {
@@ -142,13 +160,15 @@ export class PlayerUIControls {
     loop: HTMLInputElement;
   };
 
+  /** @param host The element to mount in, or its id. */
   constructor(
-    private id: string,
+    host: string | HTMLElement,
     opts: { position?: PlayerUIControlsPosition } = {}
   ) {
-    this.controls = <HTMLDivElement>htmlToElement(controlsTemplate(this.id));
+    const { element, id } = resolveHost(host);
+    this.controls = <HTMLDivElement>htmlToElement(controlsTemplate(id));
 
-    document.querySelector(`#${id}`)?.appendChild(this.controls);
+    element?.appendChild(this.controls);
 
     this.elements = {
       controls: this.controls.querySelector(
@@ -319,17 +339,19 @@ export class PlayerUI {
   private loopSubscription?: Subscription;
   private playSubscription?: Subscription;
 
+  /** @param host The element to mount in, or its id. */
   constructor(
-    private id: string,
+    host: string | HTMLElement,
     private playlist: Playlist,
     private opts: PlayerUIOptions = {}
   ) {
     // Set initial time from options (for editor mode to skip intro animations)
     this.time = opts.initialSeekPosition ?? 0;
 
-    this.ui = createPlayerElement(this.id);
+    const { element, id } = resolveHost(host);
+    this.ui = createPlayerElement(id);
 
-    document.querySelector(`#${id}`)?.appendChild(this.ui);
+    element?.appendChild(this.ui);
 
     const renderer = (this.renderer = new Renderer(this.ui));
 

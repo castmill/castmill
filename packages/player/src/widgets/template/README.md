@@ -348,6 +348,14 @@ shows that frame while the item is parked at its start, without moving the playb
 pressing play still starts at 0 with the entrance. Devices never set `showPreviewFrames`, and
 the value is ignored when it is not before the item's end.
 
+### Designer node ids
+
+The widget designer edits drafts whose template nodes carry a stable `$id`. Its preview sets the
+`designer: true` player global; the player then puts `data-cm-id="<$id>"` on the root element of
+every rendered component (each repeated list or scroller item gets its template node's id), so
+the designer maps clicks and selections between the DOM and the template exactly. Without the
+global (devices, playlist previews) nothing is added, and published templates have no `$id`s.
+
 ### Fonts
 
 A widget's `fonts` (`[{ "name", "url" }]`) must all load before it renders; a failed font blocks

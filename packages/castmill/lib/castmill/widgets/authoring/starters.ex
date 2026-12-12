@@ -27,8 +27,12 @@ defmodule Castmill.Widgets.Authoring.Starters do
   The starters, in display order, without their draft sections:
   `%{id, name, description, aspect_ratio, translations}` (translations of the
   name and description only).
+
+  With `preview: true`, each also has `preview`: what a live thumbnail
+  renders (`template`, `options_schema`, `data_schema`, `fonts` and the active
+  `fixture`).
   """
-  def list do
+  def list(opts \\ []) do
     Enum.map(@starters, fn starter ->
       starter
       |> Map.take(~w(id name description aspect_ratio))
@@ -38,7 +42,19 @@ defmodule Castmill.Widgets.Authoring.Starters do
           {locale, Map.take(t, ~w(name description))}
         end)
       )
+      |> then(&if(opts[:preview], do: Map.put(&1, "preview", preview(starter)), else: &1))
     end)
+  end
+
+  defp preview(starter) do
+    fixtures = starter["fixtures"] || []
+
+    starter
+    |> Map.take(~w(template options_schema data_schema fonts))
+    |> Map.put(
+      "fixture",
+      Enum.find(fixtures, &(&1["name"] == starter["active_fixture"])) || List.first(fixtures)
+    )
   end
 
   @doc "A starter by id: `{:ok, starter}` or `:error`."

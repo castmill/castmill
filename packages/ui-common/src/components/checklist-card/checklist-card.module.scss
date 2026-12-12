@@ -1,0 +1,154 @@
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+  padding: 0.85em 1em;
+  border: 1px solid var(--cm-border-color);
+  border-radius: 0.6em;
+  background: var(--cm-bg-elevated);
+  color: var(--cm-text-primary);
+  box-shadow: var(--cm-shadow-sm);
+  min-width: 0;
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5em;
+}
+
+.heading {
+  flex: 1 1 auto;
+  min-width: 0;
+
+  h3 {
+    margin: 0;
+    font-size: 0.95em;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+}
+
+.progress {
+  margin: 0.15em 0 0;
+  font-size: 0.8em;
+  color: var(--cm-text-secondary);
+}
+
+.dismiss {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 2em;
+  height: 2em;
+  margin: -0.35em;
+  margin-inline-start: 0;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--cm-text-secondary);
+  font-size: 1.1em;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--cm-bg-hover);
+    color: var(--cm-text-primary);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--cm-focus-ring);
+    outline-offset: 1px;
+  }
+
+  @media (pointer: coarse) {
+    width: 2.75em;
+    height: 2.75em;
+  }
+}
+
+.bar {
+  height: 0.3em;
+  border-radius: 0.15em;
+  background: var(--cm-bg-sunken);
+  overflow: hidden;
+
+  span {
+    display: block;
+    height: 100%;
+    background: var(--cm-success);
+    transition: width 0.3s ease;
+  }
+}
+
+.items {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15em;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  width: 100%;
+  min-height: 2.25em;
+  padding: 0.25em 0.4em;
+  border: none;
+  border-radius: 0.4em;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.88em;
+  text-align: start;
+
+  @media (pointer: coarse) {
+    min-height: 2.75em;
+  }
+}
+
+button.step {
+  cursor: pointer;
+
+  &:hover {
+    background: var(--cm-bg-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--cm-focus-ring);
+    outline-offset: -2px;
+  }
+}
+
+.mark {
+  display: flex;
+  flex-shrink: 0;
+  color: var(--cm-text-tertiary);
+
+  .item[data-done] & {
+    color: var(--cm-success);
+  }
+}
+
+.label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+
+  .item[data-done] & {
+    color: var(--cm-text-secondary);
+    text-decoration: line-through;
+  }
+}
+
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

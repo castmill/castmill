@@ -1,0 +1,65 @@
+.designer-layers {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+
+  &__header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5em;
+    padding: 0.5em 0.75em;
+    border-block-end: 1px solid var(--cm-border-subtle);
+
+    h3 {
+      margin: 0;
+      font-size: 0.95em;
+      font-weight: 600;
+      color: var(--cm-text-primary);
+    }
+  }
+
+  &__actions {
+    display: flex;
+    align-items: center;
+    gap: 0.25em;
+  }
+
+  &__tree {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 0.25em 0;
+  }
+
+  &__row {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+    min-width: 0;
+
+    &.is-remote {
+      color: var(--cm-warning);
+    }
+  }
+
+  &__name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: inherit;
+  }
+
+  &__type {
+    flex-shrink: 0;
+    font-size: 0.8em;
+    color: var(--cm-text-tertiary);
+  }
+}
+
+.designer-node-icon {
+  flex-shrink: 0;
+  color: var(--cm-text-secondary);
+}

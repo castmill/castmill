@@ -1,0 +1,95 @@
+.new-widget-modal {
+  width: 52em;
+  max-width: 100%;
+}
+
+.new-widget {
+  &__loading {
+    color: var(--cm-text-secondary);
+  }
+
+  &__starters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75em;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+
+    > li {
+      flex: 1 1 14em;
+      min-width: 0;
+    }
+  }
+
+  &__starter {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35em;
+    width: 100%;
+    height: 100%;
+    padding: 0.5em;
+    border: 1px solid var(--cm-border-color);
+    border-radius: 0.5em;
+    background: var(--cm-bg-secondary);
+    color: var(--cm-text-primary);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+
+    &:hover {
+      border-color: var(--cm-primary);
+      background: var(--cm-bg-hover);
+    }
+
+    &.is-selected {
+      border-color: var(--cm-primary);
+      background: rgba(var(--cm-primary-rgb), 0.12);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--cm-focus-ring);
+      outline-offset: 2px;
+    }
+  }
+
+  &__thumb {
+    position: relative;
+    height: 7.5em;
+    overflow: hidden;
+    border-radius: 0.375em;
+    background: var(--cm-bg-sunken);
+    pointer-events: none;
+
+    // Thumbnails show the settled frame only: no player controls.
+    [data-preview-controls] {
+      display: none;
+    }
+
+    [class*='widgetFrame'] {
+      padding-bottom: 0;
+    }
+  }
+
+  &__starter-name {
+    font-weight: 600;
+  }
+
+  &__starter-description {
+    font-size: 0.85em;
+    color: var(--cm-text-secondary);
+  }
+
+  &__form {
+    display: flex;
+    flex-direction: column;
+    gap: 1em;
+  }
+
+  &__actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5em;
+  }
+}
