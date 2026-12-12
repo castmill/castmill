@@ -1,0 +1,604 @@
+defmodule Castmill.Widgets.AuthoringTest do
+  use Castmill.DataCase, async: false
+
+  import Castmill.ChannelsFixtures
+  import Castmill.DevicesFixtures
+  import Castmill.NetworksFixtures
+  import Castmill.OrganizationsFixtures
+  import Castmill.PlaylistsFixtures
+
+  alias Castmill.{Repo, Resources, Widgets}
+  alias Castmill.Widgets.{Authoring, Packages, Widget, WidgetDraft, WidgetDraftOp, WidgetPackage}
+  alias Castmill.Widgets.Authoring.Ops
+
+  setup do
+    network = network_fixture()
+    organization = organization_fixture(%{network_id: network.id})
+    user = user_fixture(%{organization_id: organization.id})
+    %{network: network, organization: organization, user: user}
+  end
+
+  defp create(ctx, attrs \\ %{}) do
+    attrs = Map.merge(%{"name" => "Promo #{System.unique_integer([:positive])}"}, attrs)
+
+    attrs =
+      if Map.has_key?(attrs, "template"),
+        do: attrs,
+        else: Map.put_new(attrs, "starter", "announcement")
+
+    {:ok, result} = Authoring.create_widget(ctx.organization.id, ctx.user.id, attrs)
+    result
+  end
+
+  defp ops(ctx, widget, base, ops),
+    do: Authoring.apply_ops(ctx.organization.id, ctx.user.id, widget.id, base, ops)
+
+  defp ids(template), do: for({_segs, node} <- Ops.nodes(template), do: node["$id"])
+
+  # A published organization widget whose items save a "title" option.
+  defp published_widget(ctx, attrs \\ %{}) do
+    widget_fixture(
+      Map.merge(
+        %{
+          is_system: false,
+          organization_id: ctx.organization.id,
+          template: %{
+            "type" => "group",
+            "name" => "root",
+            "components" => [%{"type" => "text", "name" => "t", "opts" => %{"text" => "Hi"}}]
+          },
+          options_schema: %{"title" => %{"type" => "string", "default" => "Hi"}}
+        },
+        attrs
+      )
+    )
+  end
+
+  describe "create_widget/3" do
+    test "creates an unpublished organization widget with a draft from a starter", ctx do
+      %{widget: widget, draft: draft, report: report} =
+        create(ctx, %{"name" => "Lobby notice", "description" => "Front desk"})
+
+      assert widget.organization_id == ctx.organization.id
+      assert widget.published == false
+      assert widget.name == "Lobby notice"
+      assert widget.slug == "lobby-notice"
+      assert widget.description == "Front desk"
+
+      assert draft.widget_id == widget.id
+      assert draft.revision == 0
+      assert draft.updated_by_id == ctx.user.id
+      assert draft.settings["description"] == "Front desk"
+      assert draft.settings["aspect_ratio"] == "16:9"
+      assert draft.active_fixture == "Default"
+      assert draft.options_schema["title"]["type"] == "string"
+
+      # Every node has a unique $id; the starter's name is not the widget's.
+      node_ids = ids(draft.template)
+      assert length(node_ids) == 5 and Enum.all?(node_ids, &is_binary/1)
+      assert node_ids == Enum.uniq(node_ids)
+      refute Map.has_key?(draft.translations["es"], "name")
+      assert draft.translations["es"]["options"]["title"]["label"] == "Título"
+
+      assert report.valid and report.errors == 0 and report.warnings == 0
+    end
+
+    test "makes names and slugs unique", ctx do
+      %{widget: first} = create(ctx, %{"name" => "Menu board"})
+      other = organization_fixture(%{network_id: ctx.network.id, name: "Other"})
+
+      {:ok, %{widget: second}} =
+        Authoring.create_widget(other.id, ctx.user.id, %{
+          "name" => "Menu board",
+          "starter" => "blank"
+        })
+
+      assert {first.name, first.slug} == {"Menu board", "menu-board"}
+      assert {second.name, second.slug} == {"Menu board (2)", "menu-board-2"}
+    end
+
+    test "saves a draft with validation errors, which the report locates", ctx do
+      template = %{
+        "type" => "group",
+        "components" => [%{"type" => "group", "style" => %{"display" => "grid"}}]
+      }
+
+      %{draft: draft, report: report} = create(ctx, %{"template" => template})
+
+      refute report.valid
+      [_root, child_id] = ids(draft.template)
+
+      assert %{
+               rule: "css-unsupported",
+               node_id: ^child_id,
+               path: "/template/components/0/style/display"
+             } =
+               Enum.find(report.findings, &(&1.severity == :error))
+    end
+
+    test "rejects unknown starters and malformed documents", ctx do
+      org = ctx.organization.id
+
+      assert {:error, :unknown_starter} =
+               Authoring.create_widget(org, ctx.user.id, %{"name" => "x", "starter" => "nope"})
+
+      assert {:error, {:invalid_document, _}} =
+               Authoring.create_widget(org, ctx.user.id, %{"name" => "x", "template" => "html"})
+
+      assert {:error, {:invalid_document, _}} =
+               Authoring.create_widget(org, ctx.user.id, %{
+                 "name" => "x",
+                 "template" => %{"type" => "group"},
+                 "fixtures" => [%{"name" => "a"}, %{"name" => "a"}]
+               })
+
+      assert {:error, %Ecto.Changeset{}} =
+               Authoring.create_widget(org, ctx.user.id, %{"starter" => "blank"})
+    end
+
+    test "unpublished widgets are hidden from playlists but listed as drafts", ctx do
+      %{widget: widget} = create(ctx)
+      org = ctx.organization.id
+
+      refute widget.id in Enum.map(Widgets.list_available_widgets(org), & &1.id)
+      assert widget.id in Enum.map(Widgets.list_available_widgets(org, %{drafts: true}), & &1.id)
+
+      assert Widgets.count_available_widgets(org, %{drafts: true}) ==
+               Widgets.count_available_widgets(org) + 1
+
+      refute Widgets.available?(org, widget.id)
+      playlist = playlist_fixture(%{organization_id: org})
+
+      assert {:error, :not_found} =
+               Resources.insert_item_into_playlist(playlist.id, nil, widget.id, 0, 1000)
+    end
+  end
+
+  describe "get_draft/2" do
+    test "creates the draft of a published widget on first access", ctx do
+      widget = published_widget(ctx, %{description: "Hello", aspect_ratio: "9:16"})
+
+      assert {:ok, draft} = Authoring.get_draft(ctx.organization.id, widget.id)
+      assert draft.revision == 0
+      assert Ops.strip_ids(draft.template) == widget.template
+      assert length(Enum.uniq(ids(draft.template))) == 2
+      assert draft.fixtures == [%{"name" => "Default", "options" => %{}, "data" => %{}}]
+
+      assert draft.settings == %{
+               "description" => "Hello",
+               "aspect_ratio" => "9:16",
+               "update_interval_seconds" => 60
+             }
+
+      assert {:ok, %WidgetDraft{id: id}} = Authoring.get_draft(ctx.organization.id, widget.id)
+      assert id == draft.id
+    end
+
+    test "only the owner organization has drafts", ctx do
+      system = widget_fixture()
+      other = organization_fixture(%{network_id: ctx.network.id, name: "Other"})
+      %{widget: widget} = create(ctx)
+
+      assert {:error, :not_found} = Authoring.get_draft(ctx.organization.id, system.id)
+      assert {:error, :not_found} = Authoring.get_draft(other.id, widget.id)
+      assert {:error, :not_found} = Authoring.get_draft(ctx.organization.id, "nope")
+    end
+  end
+
+  describe "apply_ops/5" do
+    setup ctx do
+      %{widget: widget, draft: draft} = create(ctx)
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "widget_designer:#{widget.id}")
+      %{widget: widget, draft: draft}
+    end
+
+    test "applies ops atomically, logs and broadcasts the write", ctx do
+      ops = [
+        %{"op" => "replace", "path" => "/options_schema/title/default", "value" => "Welcome"},
+        %{"op" => "add", "path" => "/template/components/-", "value" => %{"type" => "group"}}
+      ]
+
+      assert {:ok, %{draft: draft, report: report, assigned_ids: [new_id]}} =
+               ops(ctx, ctx.widget, 0, ops)
+
+      assert draft.revision == 1
+      assert draft.options_schema["title"]["default"] == "Welcome"
+      assert List.last(draft.template["components"])["$id"] == new_id
+      assert report.valid
+
+      assert [%WidgetDraftOp{revision: 1, touched: touched, actor_id: actor}] =
+               Repo.all(WidgetDraftOp)
+
+      assert touched == ["/options_schema/title/default", "##{draft.template["$id"]}/components"]
+      assert actor == ctx.user.id
+
+      widget_id = ctx.widget.id
+      user_id = ctx.user.id
+
+      assert_receive {:widget_draft,
+                      %{widget_id: ^widget_id, revision: 1, ops: ^ops, actor_id: ^user_id}}
+
+      # Players never see drafts.
+      assert Repo.get!(Widget, ctx.widget.id).template == %{"type" => "group", "components" => []}
+    end
+
+    test "a failing op writes nothing", ctx do
+      assert {:error, {:invalid_op, 1, _}} =
+               ops(ctx, ctx.widget, 0, [
+                 %{"op" => "replace", "path" => "/settings/aspect_ratio", "value" => "1:1"},
+                 %{"op" => "remove", "path" => "/settings/missing"}
+               ])
+
+      assert {:error, {:invalid_document, _}} =
+               ops(ctx, ctx.widget, 0, [
+                 %{"op" => "add", "path" => "/settings/update_interval_seconds", "value" => 1}
+               ])
+
+      assert {:error, {:invalid_op, nil, _}} = ops(ctx, ctx.widget, "0", [])
+      assert Repo.get!(WidgetDraft, ctx.draft.id).revision == 0
+      refute_received {:widget_draft, _}
+    end
+
+    test "rebases a stale write whose paths are disjoint from the writes since", ctx do
+      [_root, _bar, content | _] = ids(ctx.draft.template)
+
+      {:ok, _} =
+        ops(ctx, ctx.widget, 0, [
+          %{"op" => "replace", "path" => "/settings/aspect_ratio", "value" => "1:1"}
+        ])
+
+      {:ok, _} =
+        ops(ctx, ctx.widget, 1, [
+          %{"op" => "add", "path" => "/template/components/0", "value" => %{"type" => "group"}}
+        ])
+
+      # Based on revision 0, addressed by node: still where it was meant to go.
+      assert {:ok, %{draft: draft}} =
+               ops(ctx, ctx.widget, 0, [
+                 %{"op" => "add", "path" => "node:#{content}/style/opacity", "value" => "0.9"},
+                 %{"op" => "replace", "path" => "/options_schema/title/default", "value" => "Hi"}
+               ])
+
+      assert draft.revision == 3
+      assert draft.settings["aspect_ratio"] == "1:1"
+      assert Enum.at(draft.template["components"], 2)["style"]["opacity"] == "0.9"
+    end
+
+    test "a stale write that touches what changed since is a conflict", ctx do
+      {:ok, _} =
+        ops(ctx, ctx.widget, 0, [
+          %{"op" => "replace", "path" => "/options_schema/title/default", "value" => "A"}
+        ])
+
+      assert {:error, :conflict, %WidgetDraft{revision: 1} = current} =
+               ops(ctx, ctx.widget, 0, [
+                 %{
+                   "op" => "replace",
+                   "path" => "/options_schema/title",
+                   "value" => %{"type" => "string"}
+                 }
+               ])
+
+      assert current.options_schema["title"]["default"] == "A"
+    end
+
+    test "a stale pointer into an array that changed since is a conflict", ctx do
+      {:ok, _} =
+        ops(ctx, ctx.widget, 0, [%{"op" => "remove", "path" => "/template/components/0"}])
+
+      # /template/components/0 was the accent bar at revision 0; it is now the content.
+      assert {:error, :conflict, %WidgetDraft{revision: 1}} =
+               ops(ctx, ctx.widget, 0, [
+                 %{
+                   "op" => "add",
+                   "path" => "/template/components/0/style/opacity",
+                   "value" => "1"
+                 }
+               ])
+
+      # An op that no longer applies to the current draft is a conflict too.
+      assert {:error, :conflict, %WidgetDraft{revision: 1}} =
+               ops(ctx, ctx.widget, 0, [
+                 %{
+                   "op" => "add",
+                   "path" => "/template/components/1/style/opacity",
+                   "value" => "1"
+                 }
+               ])
+    end
+
+    test "writes based on revisions too old (or in the future) are conflicts", ctx do
+      {:ok, _} =
+        ops(ctx, ctx.widget, 0, [
+          %{"op" => "replace", "path" => "/settings/aspect_ratio", "value" => "1:1"}
+        ])
+
+      Repo.delete_all(WidgetDraftOp)
+      edit = [%{"op" => "replace", "path" => "/options_schema/title/default", "value" => "B"}]
+
+      assert {:error, :conflict, %WidgetDraft{revision: 1}} = ops(ctx, ctx.widget, 0, edit)
+      assert {:error, :conflict, %WidgetDraft{revision: 1}} = ops(ctx, ctx.widget, 5, edit)
+      assert {:ok, %{draft: %{revision: 2}}} = ops(ctx, ctx.widget, 1, edit)
+    end
+
+    test "keeps the last 100 writes", ctx do
+      for revision <- 0..101 do
+        {:ok, _} =
+          ops(ctx, ctx.widget, revision, [
+            %{
+              "op" => "replace",
+              "path" => "/options_schema/title/default",
+              "value" => "#{revision}"
+            }
+          ])
+      end
+
+      revisions = Repo.all(from(o in WidgetDraftOp, select: o.revision, order_by: o.revision))
+      assert revisions == Enum.to_list(3..102)
+    end
+
+    test "other organizations can't write the draft", ctx do
+      other = organization_fixture(%{network_id: ctx.network.id, name: "Other"})
+
+      assert {:error, :not_found} =
+               Authoring.apply_ops(other.id, ctx.user.id, ctx.widget.id, 0, [])
+    end
+  end
+
+  describe "publish/4" do
+    test "publishes the compiled draft as a new version", ctx do
+      %{widget: widget, draft: draft} = create(ctx, %{"starter" => "headline-image"})
+      key = "widget-assets/#{widget.slug}/0123456789abcdef/images/logo.png"
+      logo = "https://cdn.test/" <> key
+
+      # The asset manifest is written by the asset API; placeholders stay in the draft.
+      draft
+      |> Ecto.Changeset.change(
+        assets: %{
+          "images" => %{"logo" => %{"path" => "images/logo.png", "url" => logo, "key" => key}}
+        },
+        asset_keys: [key]
+      )
+      |> Repo.update!()
+
+      {:ok, %{draft: draft}} =
+        ops(ctx, widget, 0, [
+          %{
+            "op" => "add",
+            "path" => "/options_schema/image/default",
+            "value" => "{{asset:images.logo}}"
+          }
+        ])
+
+      assert {:ok, %{widget: published, version: 1, report: %{valid: true}}} =
+               Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+
+      assert published.published
+      assert published.options_schema["image"]["default"] == logo
+      refute published.template |> Jason.encode!() |> String.contains?("$id")
+      assert published.template == Ops.strip_ids(draft.template)
+      assert published.aspect_ratio == "16:9"
+      assert Widgets.available?(ctx.organization.id, widget.id)
+
+      package = Repo.get_by!(WidgetPackage, widget_id: widget.id, version: 1)
+      assert package.asset_keys == [key]
+      assert package.uploaded_by_id == ctx.user.id
+      source = Jason.decode!(package.content)
+      assert source["options_schema"]["image"]["default"] == "{{asset:images.logo}}"
+      assert source["slug"] == widget.slug
+      refute package.content =~ "$id"
+
+      # The draft is kept as it was.
+      assert Repo.get!(WidgetDraft, draft.id).revision == draft.revision
+    end
+
+    test "refuses drafts with validation errors or unknown assets", ctx do
+      %{widget: widget} = create(ctx)
+
+      {:ok, %{draft: draft}} =
+        ops(ctx, widget, 0, [
+          %{"op" => "add", "path" => "/template/style/display", "value" => "grid"}
+        ])
+
+      assert {:error, {:invalid, %{valid: false, errors: 1}}} =
+               Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+
+      {:ok, %{draft: draft, report: report}} =
+        ops(ctx, widget, draft.revision, [
+          %{"op" => "remove", "path" => "/template/style/display"},
+          %{
+            "op" => "add",
+            "path" => "/template/style/background-image",
+            "value" => "url({{asset:images.x}})"
+          }
+        ])
+
+      assert [%{rule: "asset", severity: :error}] = report.findings
+
+      assert {:error, "Unknown asset reference {{asset:images.x}}"} =
+               Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+
+      refute Repo.get!(Widget, widget.id).published
+    end
+
+    test "refuses a stale revision", ctx do
+      %{widget: widget} = create(ctx)
+
+      {:ok, _} =
+        ops(ctx, widget, 0, [
+          %{"op" => "add", "path" => "/settings/aspect_ratio", "value" => "1:1"}
+        ])
+
+      assert {:error, :conflict, %WidgetDraft{revision: 1}} =
+               Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, 0)
+    end
+
+    test "refuses versions that break saved playlist items and notifies devices", ctx do
+      widget = published_widget(ctx)
+      playlist = playlist_fixture(%{organization_id: ctx.organization.id, name: "Lobby"})
+
+      {:ok, _} =
+        Resources.insert_item_into_playlist(playlist.id, nil, widget.id, 0, 1000, %{
+          "title" => "Hi"
+        })
+
+      {:ok, draft} = Authoring.get_draft(ctx.organization.id, widget.id)
+
+      {:ok, %{draft: draft}} =
+        ops(ctx, widget, draft.revision, [
+          %{
+            "op" => "add",
+            "path" => "/options_schema/count",
+            "value" => %{"type" => "number", "required" => true}
+          }
+        ])
+
+      assert {:error, {:incompatible, [%{playlist_id: playlist_id}]}} =
+               Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+
+      assert playlist_id == playlist.id
+      refute Map.has_key?(Repo.get!(Widget, widget.id).options_schema, "count")
+
+      channel =
+        channel_fixture(%{
+          organization_id: ctx.organization.id,
+          timezone: "UTC",
+          default_playlist_id: playlist.id
+        })
+
+      {:ok, registration} = device_registration_fixture()
+
+      {:ok, {device, _token}} =
+        Castmill.Devices.register_device(ctx.organization.id, registration.pincode, %{
+          name: "Lobby"
+        })
+
+      {:ok, _} = Castmill.Devices.add_channel(device.id, channel.id)
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{device.id}")
+
+      {:ok, %{draft: draft}} =
+        ops(ctx, widget, draft.revision, [
+          %{"op" => "replace", "path" => "/options_schema/count/required", "value" => false}
+        ])
+
+      assert {:ok, %{version: 1}} =
+               Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+
+      assert_receive %{event: "playlist_updated", playlist_id: ^playlist_id}
+    end
+  end
+
+  describe "discard_draft/3" do
+    test "resets the draft to the published version", ctx do
+      widget = published_widget(ctx)
+      {:ok, draft} = Authoring.get_draft(ctx.organization.id, widget.id)
+      edit = [%{"op" => "replace", "path" => "/options_schema/title/default", "value" => "B"}]
+      {:ok, _} = ops(ctx, widget, 0, edit)
+
+      assert {:ok, %{draft: discarded}} =
+               Authoring.discard_draft(ctx.organization.id, ctx.user.id, widget.id)
+
+      assert discarded.revision == 2
+      assert discarded.options_schema == widget.options_schema
+      assert Ops.strip_ids(discarded.template) == widget.template
+
+      # Every write based on an older revision now conflicts.
+      assert {:error, :conflict, _} =
+               ops(ctx, widget, draft.revision + 1, [
+                 %{"op" => "add", "path" => "/settings/aspect_ratio", "value" => "1:1"}
+               ])
+    end
+
+    test "never-published widgets have nothing to reset to", ctx do
+      %{widget: widget} = create(ctx)
+
+      assert {:error, :not_published} =
+               Authoring.discard_draft(ctx.organization.id, ctx.user.id, widget.id)
+
+      assert {:error, :not_found} =
+               Authoring.discard_draft(ctx.organization.id, ctx.user.id, widget_fixture().id)
+    end
+  end
+
+  describe "clone/4" do
+    test "clones an available system widget into an unpublished organization widget", ctx do
+      source =
+        widget_fixture(%{
+          name: "Clock #{System.unique_integer([:positive])}",
+          meta: %{"note" => "x"},
+          translations: %{"es" => %{"name" => "Reloj"}}
+        })
+
+      assert {:ok, %{widget: clone, draft: draft, report: %{valid: true}}} =
+               Authoring.clone(ctx.organization.id, ctx.user.id, source.id)
+
+      assert clone.organization_id == ctx.organization.id
+      assert clone.published == false
+      assert clone.name == source.name <> " (2)"
+      assert clone.slug != source.slug
+      assert clone.meta == nil
+      assert Ops.strip_ids(draft.template) == source.template
+      assert draft.translations == source.translations
+
+      {:ok, %{widget: named}} =
+        Authoring.clone(ctx.organization.id, ctx.user.id, source.id, "Mine")
+
+      assert named.name == "Mine"
+    end
+
+    test "clones the organization's draft of its own widget, sharing its assets", ctx do
+      %{widget: widget, draft: draft} = create(ctx)
+      Repo.update!(Ecto.Changeset.change(draft, asset_keys: ["widget-assets/x/1/a.png"]))
+
+      {:ok, _} =
+        ops(ctx, widget, 0, [
+          %{"op" => "replace", "path" => "/options_schema/title/default", "value" => "Edited"}
+        ])
+
+      assert {:ok, %{draft: cloned}} =
+               Authoring.clone(ctx.organization.id, ctx.user.id, widget.id)
+
+      assert cloned.options_schema["title"]["default"] == "Edited"
+      assert cloned.asset_keys == ["widget-assets/x/1/a.png"]
+    end
+
+    test "widgets that are not available can't be cloned", ctx do
+      other = organization_fixture(%{network_id: ctx.network.id, name: "Other"})
+      %{widget: widget} = create(ctx)
+      assert {:error, :not_found} = Authoring.clone(other.id, ctx.user.id, widget.id)
+    end
+  end
+
+  test "assets a draft uses are not released", ctx do
+    %{widget: widget, draft: draft} = create(ctx)
+    key = "widget-assets/#{widget.slug}/0123456789abcdef/images/a.png"
+    Repo.update!(Ecto.Changeset.change(draft, asset_keys: [key]))
+    test = self()
+
+    Packages.release_assets(widget.slug, [key],
+      delete: fn key -> send(test, {:deleted, key}) && :ok end
+    )
+
+    refute_received {:deleted, ^key}
+
+    Repo.delete_all(WidgetDraft)
+
+    Packages.release_assets(widget.slug, [key],
+      delete: fn key -> send(test, {:deleted, key}) && :ok end
+    )
+
+    assert_received {:deleted, ^key}
+  end
+
+  test "the outline of a weather-size template stays compact" do
+    weather =
+      Path.expand("../../../../player/tests/fixtures/weather-template.json", __DIR__)
+      |> File.read!()
+      |> Jason.decode!()
+
+    {template, _ids} = Ops.assign_ids(weather)
+
+    # Agents get it by default, through the MCP result size cap (100 KB).
+    assert byte_size(Jason.encode!(Authoring.outline(template))) < 80_000
+  end
+end

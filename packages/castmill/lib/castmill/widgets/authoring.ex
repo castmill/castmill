@@ -1,0 +1,972 @@
+defmodule Castmill.Widgets.Authoring do
+  @moduledoc """
+  Organization widget authoring (the dashboard designer and MCP tools): a
+  server-side draft per widget, edited only through ops, and published as a new
+  version of the widget. Players only ever see published versions. See
+  `agents/systems/WIDGET-AUTHORING.md`.
+
+    * Only an organization's own widgets have drafts; system and network widgets
+      are cloned instead (`clone/4`). Callers authorize the actor (widgets
+      `:create`/`:update`); functions here check that the organization owns the
+      widget.
+    * `apply_ops/5` is the only write path of a draft's document (see
+      `Castmill.Widgets.Authoring.Ops`). Each write increments the revision; a
+      write based on an older revision is rebased when what it touches is
+      disjoint from the writes since, otherwise it fails with
+      `{:error, :conflict, current_draft}`.
+    * Every write returns the draft's validation report (`report/1`) and is
+      broadcast on `widget_designer:<widget_id>`.
+    * `publish/4` compiles the draft (strips `$id`s, resolves `{{asset:...}}`
+      placeholders), refuses it if it has validation errors or would break saved
+      playlist items, saves the widget and a package version, and notifies the
+      playlists using it (`Castmill.Widgets.Packages`).
+    * New widgets are unpublished, so playlists can't use them before their
+      first publish.
+  """
+  import Ecto.Query, only: [from: 2]
+
+  alias Castmill.Repo
+  alias Castmill.Widgets
+
+  alias Castmill.Widgets.{
+    PackageProcessor,
+    Packages,
+    Validation,
+    Widget,
+    WidgetDraft,
+    WidgetDraftOp,
+    WidgetPackage
+  }
+
+  alias Castmill.Widgets.Authoring.{Ops, Starters}
+
+  # Writes kept to rebase on; a write based on an older revision conflicts.
+  @kept_ops 100
+  @default_fixture "Default"
+  @settings ~w(description aspect_ratio update_interval_seconds)
+  # The template of a widget until its first publish (players never get it).
+  @unpublished_template %{"type" => "group", "components" => []}
+
+  @doc """
+  Creates an unpublished organization widget and its draft. `attrs` (string or
+  atom keys): `name` (made unique), optional `description` and `aspect_ratio`,
+  and either `starter` (a `Starters` id) or the draft's `template`,
+  `options_schema`, `data_schema`, `fonts`, `translations`, `fixtures`,
+  `active_fixture` and `settings`.
+
+  The draft is saved even when it has validation errors (it can't be published
+  until they are fixed). Returns `{:ok, %{widget, draft, report}}` or
+  `{:error, reason}` (`:unknown_starter`, `{:invalid_document, message}`, a changeset).
+  """
+  def create_widget(organization_id, actor_id, attrs) do
+    attrs = Map.new(attrs, fn {key, value} -> {to_string(key), value} end)
+
+    with {:ok, document} <- initial_document(attrs),
+         :ok <- validate_document(document) do
+      Repo.transaction(fn ->
+        name = unique_name(attrs["name"])
+
+        widget_attrs = %{
+          "name" => name,
+          "slug" => unique_slug(name),
+          "description" => document["settings"]["description"],
+          "aspect_ratio" => document["settings"]["aspect_ratio"],
+          "template" => @unpublished_template
+        }
+
+        with {:ok, widget} <-
+               Widgets.create_organization_widget(organization_id, widget_attrs, published: false),
+             {:ok, draft} <- insert_draft(widget, document, [], actor_id) do
+          {widget, draft}
+        else
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
+      |> case do
+        {:ok, {widget, draft}} -> {:ok, %{widget: widget, draft: draft, report: report(draft)}}
+        error -> error
+      end
+    end
+  end
+
+  defp initial_document(%{"starter" => starter_id} = attrs) when is_binary(starter_id) do
+    case Starters.get(starter_id) do
+      {:ok, starter} ->
+        {:ok, put_settings(Starters.document(starter), attrs)}
+
+      :error ->
+        {:error, :unknown_starter}
+    end
+  end
+
+  defp initial_document(attrs) do
+    document = %{
+      "template" => attrs["template"],
+      "options_schema" => attrs["options_schema"] || %{},
+      "data_schema" => attrs["data_schema"] || %{},
+      "translations" => attrs["translations"] || %{},
+      "fonts" => attrs["fonts"] || [],
+      "assets" => %{},
+      "fixtures" => attrs["fixtures"] || [default_fixture()],
+      "active_fixture" => attrs["active_fixture"],
+      "settings" => attrs["settings"] || %{}
+    }
+
+    {:ok, put_settings(document, attrs)}
+  end
+
+  # The name, description and aspect ratio given at creation; the first fixture
+  # is active by default. Malformed sections are left for validate_document/1.
+  defp put_settings(document, attrs) do
+    document
+    |> Map.update!("settings", fn
+      %{} = settings -> Map.merge(settings, Map.take(attrs, ["description", "aspect_ratio"]))
+      settings -> settings
+    end)
+    |> Map.update!("active_fixture", fn
+      nil ->
+        case document["fixtures"] do
+          [%{"name" => name} | _] -> name
+          _ -> nil
+        end
+
+      name ->
+        name
+    end)
+  end
+
+  @doc """
+  The draft of an organization's own widget, created from its published version
+  on first access. Returns `{:ok, draft}` or `{:error, :not_found}`.
+  """
+  def get_draft(organization_id, widget_id) do
+    case Widgets.get_organization_widget(organization_id, widget_id) do
+      %Widget{} = widget -> {:ok, ensure_draft(widget)}
+      nil -> {:error, :not_found}
+    end
+  end
+
+  @doc """
+  Applies `ops` (see `Castmill.Widgets.Authoring.Ops`) to the draft of an
+  organization's widget, atomically, as `actor_id`. `base_revision` is the
+  revision the ops were made on.
+
+  Returns `{:ok, %{draft, report, assigned_ids}}` (`assigned_ids`: the `$id`s
+  given to added nodes), `{:error, :conflict, current_draft}` (the ops touch what
+  changed since `base_revision`, or it is too old to rebase on),
+  `{:error, :not_found}`, `{:error, {:invalid_op, index, message}}` or
+  `{:error, {:invalid_document, message}}`.
+  """
+  def apply_ops(organization_id, actor_id, widget_id, base_revision, ops)
+      when is_integer(base_revision) do
+    with {:ok, draft} <- get_draft(organization_id, widget_id) do
+      Repo.transaction(fn ->
+        draft = lock_draft(draft)
+
+        with {:ok, since} <- writes_since(draft, base_revision),
+             {:ok, %{document: document, touched: touched, reads: reads, assigned_ids: ids}} <-
+               apply_to(draft, base_revision, ops),
+             :ok <- validate_document(document),
+             :ok <- if(Ops.overlap?(touched ++ reads, since), do: :conflict, else: :ok),
+             {:ok, draft} <- write(draft, document, ops, touched, actor_id) do
+          {draft, ids}
+        else
+          :conflict -> Repo.rollback({:conflict, draft})
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
+      |> case do
+        {:ok, {draft, ids}} ->
+          broadcast(draft, ops, actor_id)
+          {:ok, %{draft: draft, report: report(draft), assigned_ids: ids}}
+
+        {:error, {:conflict, draft}} ->
+          {:error, :conflict, draft}
+
+        error ->
+          error
+      end
+    end
+  end
+
+  def apply_ops(_organization_id, _actor_id, _widget_id, _base_revision, _ops),
+    do: {:error, {:invalid_op, nil, "base_revision must be an integer"}}
+
+  # Ops based on an older revision that no longer apply were made on what changed.
+  defp apply_to(draft, base_revision, ops) do
+    case Ops.apply_ops(WidgetDraft.document(draft), ops) do
+      {:error, _reason} when draft.revision != base_revision -> :conflict
+      result -> result
+    end
+  end
+
+  # The pointers the writes after `base_revision` touched, or :conflict when some
+  # of them are no longer kept (or the revision is in the future).
+  defp writes_since(%WidgetDraft{revision: revision}, revision), do: {:ok, []}
+
+  defp writes_since(%WidgetDraft{} = draft, base_revision)
+       when base_revision < draft.revision do
+    touched =
+      Repo.all(
+        from(o in WidgetDraftOp,
+          where: o.draft_id == ^draft.id and o.revision > ^base_revision,
+          select: o.touched
+        )
+      )
+
+    if length(touched) == draft.revision - base_revision,
+      do: {:ok, List.flatten(touched)},
+      else: :conflict
+  end
+
+  defp writes_since(_draft, _base_revision), do: :conflict
+
+  @doc """
+  Resets the draft of an organization's published widget to its published
+  version (a write that conflicts with every older revision). Returns
+  `{:ok, %{draft, report}}`, `{:error, :not_found}` or `{:error, :not_published}`.
+  """
+  def discard_draft(organization_id, actor_id, widget_id) do
+    with %Widget{published: true} = widget <-
+           Widgets.get_organization_widget(organization_id, widget_id) || {:error, :not_found},
+         draft = ensure_draft(widget),
+         {:ok, {draft, dropped_keys}} <-
+           Repo.transaction(fn ->
+             draft = lock_draft(draft)
+             {document, asset_keys} = published_document(widget)
+
+             case write(draft, document, [], [""], actor_id, asset_keys: asset_keys) do
+               {:ok, updated} -> {updated, draft.asset_keys -- asset_keys}
+               {:error, reason} -> Repo.rollback(reason)
+             end
+           end) do
+      Packages.release_assets(widget.slug, dropped_keys)
+      broadcast(draft, nil, actor_id)
+      {:ok, %{draft: draft, report: report(draft)}}
+    else
+      %Widget{} -> {:error, :not_published}
+      error -> error
+    end
+  end
+
+  @doc """
+  Publishes revision `base_revision` of the draft of an organization's widget as
+  its new version, as `actor_id`: compiles it, validates it (errors block),
+  checks the saved playlist items still fit the new options and data schemas,
+  saves the widget and a package version (the draft as a `widget.json` with its
+  placeholders and asset manifest), then notifies the playlists using it.
+
+  Returns `{:ok, %{widget, version, report}}` or `{:error, reason}`:
+  `:not_found`, `{:invalid, report}` (validation errors), `{:incompatible, items}`
+  (see `Packages.incompatible_items/2`), a changeset or an asset message; or
+  `{:error, :conflict, current_draft}` when the draft is not at `base_revision`.
+  """
+  def publish(organization_id, actor_id, widget_id, base_revision) do
+    with {:ok, draft} <- get_draft(organization_id, widget_id) do
+      widget = Widgets.get_widget(draft.widget_id)
+
+      Repo.transaction(fn ->
+        # Lock order: slug (assets), widget (playlist items hold a share lock on
+        # it while saving their options), draft.
+        Packages.lock_slug(widget.slug)
+        Widgets.lock_widget!(widget.id)
+        widget = Repo.get!(Widget, widget.id)
+        draft = lock_draft(draft)
+
+        with :ok <- if(draft.revision == base_revision, do: :ok, else: :conflict),
+             {:ok, attrs} <- compile(WidgetDraft.document(draft)),
+             report = report(draft),
+             :ok <- if(report.valid, do: :ok, else: {:error, {:invalid, report}}),
+             changeset =
+               widget
+               |> Widget.changeset(attrs)
+               |> Ecto.Changeset.put_change(:published, true),
+             :ok <- compatible(widget, changeset),
+             {:ok, widget} <- Repo.update(changeset),
+             {:ok, version, pruned_keys} <-
+               Packages.record_version(widget, package(widget, draft), actor_id) do
+          {widget, draft, version, report, pruned_keys}
+        else
+          :conflict -> Repo.rollback({:conflict, draft})
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
+      |> case do
+        {:ok, {widget, draft, version, report, pruned_keys}} ->
+          Packages.release_assets(widget.slug, pruned_keys)
+          Packages.notify_playlists(widget.id)
+          broadcast(draft, nil, actor_id, %{published_version: version})
+
+          {:ok,
+           %{
+             widget: Widgets.put_access(widget, organization_id),
+             version: version,
+             report: report
+           }}
+
+        {:error, {:conflict, draft}} ->
+          {:error, :conflict, draft}
+
+        error ->
+          error
+      end
+    end
+  end
+
+  defp compatible(widget, changeset) do
+    case Packages.incompatible_items(widget.id, Ecto.Changeset.apply_changes(changeset)) do
+      [] -> :ok
+      items -> {:error, {:incompatible, items}}
+    end
+  end
+
+  # The source package of a version: the draft as a widget.json, keeping its
+  # asset placeholders and manifest.
+  defp package(widget, draft) do
+    document = WidgetDraft.document(draft)
+
+    content =
+      document
+      |> Map.take(~w(options_schema data_schema translations fonts assets))
+      |> Map.merge(Map.take(document["settings"], @settings))
+      |> Map.merge(%{
+        "name" => widget.name,
+        "slug" => widget.slug,
+        "template" => Ops.strip_ids(document["template"])
+      })
+      |> Jason.encode!(pretty: true)
+
+    %{
+      filename: "#{widget.slug}.json",
+      content_type: "application/json",
+      size: byte_size(content),
+      sha256: :crypto.hash(:sha256, content) |> Base.encode16(case: :lower),
+      content: content,
+      asset_keys: draft.asset_keys
+    }
+  end
+
+  @doc """
+  Clones a widget available to the organization (system, network or its own)
+  into a new unpublished organization widget with a draft: the organization's
+  draft of its own widget, else the published version. The name (default: the
+  source's) and slug are made unique. Assets are shared by storage key (they are
+  content-addressed and kept while any draft or version uses them). The clone
+  does not take over the source's integration (`meta`).
+
+  Returns `{:ok, %{widget, draft, report}}`, `{:error, :not_found}` or a changeset.
+  """
+  def clone(organization_id, actor_id, widget_id, name \\ nil) do
+    case Widgets.get_available_widget(organization_id, widget_id) do
+      nil ->
+        {:error, :not_found}
+
+      source ->
+        {document, asset_keys} =
+          case source.can_manage && Repo.get_by(WidgetDraft, widget_id: source.id) do
+            %WidgetDraft{} = draft -> {WidgetDraft.document(draft), draft.asset_keys}
+            _ -> published_document(source)
+          end
+
+        Repo.transaction(fn ->
+          name = unique_name(name || source.name)
+
+          widget_attrs = %{
+            "name" => name,
+            "slug" => unique_slug(name),
+            "description" => document["settings"]["description"],
+            "aspect_ratio" => document["settings"]["aspect_ratio"],
+            "icon" => source.icon,
+            "small_icon" => source.small_icon,
+            "template" => @unpublished_template
+          }
+
+          with {:ok, widget} <-
+                 Widgets.create_organization_widget(organization_id, widget_attrs,
+                   published: false
+                 ),
+               {:ok, draft} <- insert_draft(widget, document, asset_keys, actor_id) do
+            {widget, draft}
+          else
+            {:error, reason} -> Repo.rollback(reason)
+          end
+        end)
+        |> case do
+          {:ok, {widget, draft}} -> {:ok, %{widget: widget, draft: draft, report: report(draft)}}
+          error -> error
+        end
+    end
+  end
+
+  @doc """
+  The validation report of a draft (`Castmill.Widgets.Validation.report/2` of its
+  compiled widget, with the active fixture's data as sample data). Findings in
+  the template also have the `node_id` (`$id`) of the node they are in.
+  Unresolvable asset placeholders are an `asset` error.
+  """
+  def report(%WidgetDraft{} = draft) do
+    document = WidgetDraft.document(draft)
+    fixture = Enum.find(draft.fixtures, &(&1["name"] == draft.active_fixture))
+
+    {widget, asset_findings} =
+      case compile(document) do
+        {:ok, attrs} ->
+          {attrs, []}
+
+        {:error, message} ->
+          {Map.update!(document, "template", &Ops.strip_ids/1),
+           [
+             %{
+               severity: :error,
+               rule: "asset",
+               path: "/assets",
+               node_name: nil,
+               message_key: "widgetValidation.asset",
+               params: %{"message" => message},
+               message: message
+             }
+           ]}
+      end
+
+    report = Validation.report(widget, data: fixture && fixture["data"])
+    nodes = Ops.nodes(draft.template)
+
+    %{
+      report
+      | valid: report.valid and asset_findings == [],
+        errors: report.errors + length(asset_findings),
+        findings:
+          Enum.map(
+            asset_findings ++ report.findings,
+            &Map.put(&1, :node_id, Ops.node_id_at(nodes, &1.path))
+          )
+    }
+  end
+
+  # The widget fields a draft publishes: no $ids, asset placeholders replaced
+  # with the URLs of the manifest's entries (`{path, url}`), settings.
+  defp compile(document) do
+    urls =
+      for {_category, %{} = entries} <- document["assets"],
+          {_name, %{"path" => path, "url" => url}} <- entries,
+          into: %{},
+          do: {path, url}
+
+    document
+    |> Map.take(~w(options_schema data_schema translations fonts assets))
+    |> Map.merge(Map.take(document["settings"], @settings))
+    |> Map.put("template", Ops.strip_ids(document["template"]))
+    |> PackageProcessor.resolve_asset_references(&Map.get(urls, &1))
+  end
+
+  # --- Fixtures ----------------------------------------------------------------
+
+  @doc """
+  Creates or updates the fixture (sample data) `name` of a draft, as ops on the
+  current revision. `attrs`: `options` and `data` (each kept when not given;
+  validated against the draft's options and data schemas) and `active` (make it
+  the active fixture). Returns what `apply_ops/5` returns, or
+  `{:error, {:invalid_fixture, message}}`.
+  """
+  def put_fixture(organization_id, actor_id, widget_id, name, attrs) when is_binary(name) do
+    with {:ok, draft} <- get_draft(organization_id, widget_id) do
+      index = Enum.find_index(draft.fixtures, &(&1["name"] == name))
+      current = (index && Enum.at(draft.fixtures, index)) || default_fixture()
+
+      fixture = %{
+        "name" => name,
+        "options" => Map.get(attrs, "options", current["options"]) || %{},
+        "data" => Map.get(attrs, "data", current["data"]) || %{}
+      }
+
+      with :ok <- validate_fixture(draft.options_schema, fixture["options"], "options"),
+           :ok <- validate_fixture(draft.data_schema, fixture["data"], "data") do
+        ops =
+          if index,
+            do: fixture_guard(index, name) ++ [replace("/fixtures/#{index}", fixture)],
+            else: [%{"op" => "add", "path" => "/fixtures/-", "value" => fixture}]
+
+        ops = if attrs["active"] == true, do: ops ++ [replace("/active_fixture", name)], else: ops
+        apply_ops(organization_id, actor_id, widget_id, draft.revision, ops)
+      end
+    end
+  end
+
+  @doc """
+  Removes the fixture `name` of a draft (the first remaining one becomes active
+  if it was). Returns what `apply_ops/5` returns, or `{:error, :not_found}`.
+  """
+  def delete_fixture(organization_id, actor_id, widget_id, name) do
+    with {:ok, draft} <- get_draft(organization_id, widget_id),
+         index when is_integer(index) <-
+           Enum.find_index(draft.fixtures, &(&1["name"] == name)) || {:error, :not_found} do
+      active =
+        if draft.active_fixture == name,
+          do: [
+            replace(
+              "/active_fixture",
+              Enum.find_value(draft.fixtures, &(&1["name"] != name && &1["name"]))
+            )
+          ],
+          else: []
+
+      ops = fixture_guard(index, name) ++ [%{"op" => "remove", "path" => "/fixtures/#{index}"}]
+      apply_ops(organization_id, actor_id, widget_id, draft.revision, ops ++ active)
+    end
+  end
+
+  defp fixture_guard(index, name),
+    do: [%{"op" => "test", "path" => "/fixtures/#{index}/name", "value" => name}]
+
+  defp replace(path, value), do: %{"op" => "replace", "path" => path, "value" => value}
+
+  defp validate_fixture(schema, value, section) when is_map(value) do
+    case Castmill.Widgets.Schema.validate_data(schema || %{}, value) do
+      {:ok, _} -> :ok
+      {:error, message} -> {:error, {:invalid_fixture, "#{section}: #{message}"}}
+    end
+  end
+
+  defp validate_fixture(_schema, _value, section),
+    do: {:error, {:invalid_fixture, "#{section} must be an object"}}
+
+  # --- Assets ------------------------------------------------------------------
+
+  @doc """
+  Uploads an asset to a draft as `{{asset:category.name}}`, replacing one of the
+  same name. `filename` gives the extension. The file is checked like package
+  assets (`PackageProcessor.validate_asset/3`), counted toward the organization's
+  storage quota, and stored in public storage under a content-hash key. The
+  manifest write is an op on `/assets` (broadcast like other writes).
+
+  Returns `{:ok, %{draft, report, reference}}` or `{:error, reason}`:
+  `:not_found`, `{:invalid_asset, message}`, `:quota_exceeded`,
+  `:network_storage_exceeded` or a storage error.
+  """
+  def put_asset(organization_id, actor_id, widget_id, category, name, filename, body) do
+    with {:ok, draft} <- get_draft(organization_id, widget_id),
+         :ok <- valid_asset_name(name),
+         {:ok, content_type} <-
+           invalid_asset(PackageProcessor.validate_asset(category, filename, body)),
+         :ok <- Castmill.Quotas.check_storage(organization_id, byte_size(body)) do
+      slug = Widgets.get_widget(draft.widget_id).slug
+      ext = filename |> Path.extname() |> String.downcase()
+      path = "assets/#{category}/#{Path.basename(name, ext)}#{ext}"
+
+      Repo.transaction(fn ->
+        Packages.lock_slug(slug)
+        draft = lock_draft(draft)
+
+        with {:ok, url, key} <- Packages.store_asset(slug, path, body, content_type) do
+          entry = %{"path" => path, "url" => url, "key" => key, "size" => byte_size(body)}
+          {op, assets} = put_manifest(draft.assets, category, name, entry)
+          old_key = asset_entry(draft.assets, category, name)["key"]
+
+          case write_assets(draft, assets, op, category, name, old_key, key, actor_id) do
+            {:ok, result} -> result
+            {:error, reason} -> Repo.rollback({reason, key})
+          end
+        else
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
+      |> case do
+        {:ok, {draft, op, dropped}} ->
+          Packages.release_assets(slug, dropped)
+          broadcast(draft, [op], actor_id)
+
+          {:ok,
+           %{draft: draft, report: report(draft), reference: "{{asset:#{category}.#{name}}}"}}
+
+        # The stored file is unused when the write fails.
+        {:error, {reason, key}} when is_binary(key) ->
+          Packages.release_assets(slug, [key])
+          {:error, reason}
+
+        error ->
+          error
+      end
+    end
+  end
+
+  @doc """
+  Removes the asset `category.name` from a draft, refusing while the draft still
+  references it (`{:error, :asset_in_use}`). Its file is deleted once no draft or
+  kept version uses it. Returns `{:ok, %{draft, report}}` or `{:error, reason}`.
+  """
+  def delete_asset(organization_id, actor_id, widget_id, category, name) do
+    with {:ok, draft} <- get_draft(organization_id, widget_id),
+         %{} <- asset_entry(draft.assets, category, name) || {:error, :not_found} do
+      slug = Widgets.get_widget(draft.widget_id).slug
+      reference = ~r/\{\{\s*asset:#{Regex.escape(category)}\.#{Regex.escape(name)}\s*\}\}/
+
+      Repo.transaction(fn ->
+        draft = lock_draft(draft)
+        entry = asset_entry(draft.assets, category, name)
+
+        cond do
+          is_nil(entry) ->
+            Repo.rollback(:not_found)
+
+          WidgetDraft.document(draft) |> Map.delete("assets") |> Jason.encode!() =~ reference ->
+            Repo.rollback(:asset_in_use)
+
+          true ->
+            assets = Map.update!(draft.assets, category, &Map.delete(&1, name))
+            op = %{"op" => "remove", "path" => Ops.pointer(["assets", category, name])}
+
+            case write_assets(draft, assets, op, category, name, entry["key"], nil, actor_id) do
+              {:ok, result} -> result
+              {:error, reason} -> Repo.rollback(reason)
+            end
+        end
+      end)
+      |> case do
+        {:ok, {draft, op, dropped}} ->
+          Packages.release_assets(slug, dropped)
+          broadcast(draft, [op], actor_id)
+          {:ok, %{draft: draft, report: report(draft)}}
+
+        error ->
+          error
+      end
+    end
+  end
+
+  defp asset_entry(assets, category, name) do
+    case assets[category] do
+      %{} = entries -> entries[name]
+      _ -> nil
+    end
+  end
+
+  defp valid_asset_name(name) when is_binary(name) do
+    if name =~ ~r/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$/,
+      do: :ok,
+      else: {:error, {:invalid_asset, "name must be letters, digits, _, - or . (64 at most)"}}
+  end
+
+  defp valid_asset_name(_name), do: {:error, {:invalid_asset, "name is required"}}
+
+  defp invalid_asset({:error, message}), do: {:error, {:invalid_asset, message}}
+  defp invalid_asset(ok), do: ok
+
+  # The manifest with `entry` as `category.name`, and the op that wrote it.
+  defp put_manifest(assets, category, name, entry) do
+    case assets[category] do
+      %{} = entries ->
+        op = if Map.has_key?(entries, name), do: "replace", else: "add"
+
+        {%{"op" => op, "path" => Ops.pointer(["assets", category, name]), "value" => entry},
+         Map.put(assets, category, Map.put(entries, name, entry))}
+
+      _ ->
+        {%{
+           "op" => "add",
+           "path" => Ops.pointer(["assets", category]),
+           "value" => %{name => entry}
+         }, Map.put(assets, category, %{name => entry})}
+    end
+  end
+
+  # Writes the manifest; `old_key` leaves the draft's asset keys when no other
+  # entry uses it. Returns `{:ok, {draft, op, dropped_keys}}`.
+  defp write_assets(draft, assets, op, category, name, old_key, new_key, actor_id) do
+    used = for {_c, %{} = entries} <- assets, {_n, %{"key" => key}} <- entries, do: key
+    dropped = if old_key && old_key not in used, do: [old_key], else: []
+    asset_keys = Enum.uniq((draft.asset_keys -- dropped) ++ List.wrap(new_key))
+    document = %{WidgetDraft.document(draft) | "assets" => assets}
+    touched = [Ops.pointer(["assets", category, name])]
+
+    with {:ok, draft} <- write(draft, document, [op], touched, actor_id, asset_keys: asset_keys),
+         do: {:ok, {draft, op, dropped}}
+  end
+
+  @doc """
+  Bytes of the assets uploaded to the organization's widget drafts (counted in
+  its storage quota; a file shared by drafts counts once).
+  """
+  def storage_used(organization_id),
+    do:
+      asset_bytes(
+        from(d in WidgetDraft,
+          join: w in assoc(d, :widget),
+          where: w.organization_id == ^organization_id,
+          select: d.assets
+        )
+      )
+
+  @doc "Bytes of the assets uploaded to the widget drafts of a network's organizations."
+  def network_storage_used(network_id),
+    do:
+      asset_bytes(
+        from(d in WidgetDraft,
+          join: w in assoc(d, :widget),
+          join: o in Castmill.Organizations.Organization,
+          on: o.id == w.organization_id,
+          where: o.network_id == ^network_id,
+          select: d.assets
+        )
+      )
+
+  defp asset_bytes(query) do
+    for(
+      %{} = assets <- Repo.all(query),
+      {_category, %{} = entries} <- assets,
+      {_name, %{"key" => key, "size" => size}} <- entries,
+      is_integer(size),
+      uniq: true,
+      do: {key, size}
+    )
+    |> Enum.map(&elem(&1, 1))
+    |> Enum.sum()
+  end
+
+  # --- Outline -----------------------------------------------------------------
+
+  @doc """
+  A compact tree of a template for agents and the designer's layers panel: per
+  node its `id` (`$id`), `type`, `name`, a short `style` summary, the
+  `bindings` (`options.*`, `data.*` and `@` keys) it reads, and `children`.
+  """
+  def outline(%{} = node) do
+    own = Map.drop(node, ["components", "component"])
+
+    children =
+      case node do
+        %{"components" => children} when is_list(children) -> children
+        %{"component" => %{} = child} -> [child]
+        _ -> []
+      end
+
+    %{"id" => node["$id"], "type" => node["type"]}
+    |> put_present("name", node["name"])
+    |> put_present("style", style_summary(node["style"]))
+    |> put_present(
+      "bindings",
+      own |> bindings([]) |> Enum.reverse() |> Enum.uniq() |> Enum.take(12)
+    )
+    |> put_present("children", for(%{} = child <- children, do: outline(child)))
+  end
+
+  @fmt_key ~r/\{\s*((?:options|data)\.[A-Za-z0-9_.\[\]-]+|@[A-Za-z_]+)/
+
+  defp bindings(%{"key" => key} = map, acc) when is_binary(key),
+    do: map |> Map.delete("key") |> bindings([key | acc])
+
+  defp bindings(%{"fmt" => fmt} = map, acc) when is_binary(fmt) do
+    keys = for [_, key] <- Regex.scan(@fmt_key, fmt), do: key
+    map |> Map.delete("fmt") |> bindings(Enum.reverse(keys) ++ acc)
+  end
+
+  defp bindings(%{} = map, acc),
+    do: Enum.reduce(map, acc, fn {_k, v}, acc -> bindings(v, acc) end)
+
+  defp bindings(list, acc) when is_list(list), do: Enum.reduce(list, acc, &bindings/2)
+  defp bindings(_value, acc), do: acc
+
+  defp style_summary(%{} = style) when map_size(style) > 0 do
+    summary =
+      Enum.map_join(style, "; ", fn
+        {key, value} when is_binary(value) or is_number(value) -> "#{key}:#{value}"
+        {key, %{"key" => binding}} -> "#{key}:{#{binding}}"
+        {key, _value} -> "#{key}:…"
+      end)
+
+    if String.length(summary) > 48, do: String.slice(summary, 0, 47) <> "…", else: summary
+  end
+
+  defp style_summary(_style), do: nil
+
+  defp put_present(map, _key, value) when value in [nil, []], do: map
+  defp put_present(map, key, value), do: Map.put(map, key, value)
+
+  # --- Drafts ------------------------------------------------------------------
+
+  defp ensure_draft(%Widget{} = widget) do
+    case Repo.get_by(WidgetDraft, widget_id: widget.id) do
+      %WidgetDraft{} = draft ->
+        draft
+
+      nil ->
+        {document, asset_keys} = published_document(widget)
+        # A concurrent first access may insert it first.
+        insert_draft(widget, document, asset_keys, nil, on_conflict: :nothing)
+        Repo.get_by!(WidgetDraft, widget_id: widget.id)
+    end
+  end
+
+  defp insert_draft(widget, document, asset_keys, actor_id, opts \\ []) do
+    {template, _ids} = Ops.assign_ids(document["template"])
+
+    %WidgetDraft{widget_id: widget.id, asset_keys: asset_keys, updated_by_id: actor_id}
+    |> Ecto.Changeset.change(document_changes(%{document | "template" => template}))
+    |> Repo.insert(opts)
+  end
+
+  # The draft document of a widget's published version, and the asset keys its
+  # latest package version uses.
+  defp published_document(%Widget{} = widget) do
+    document = %{
+      "template" => widget.template,
+      "options_schema" => widget.options_schema || %{},
+      "data_schema" => widget.data_schema || %{},
+      "translations" => widget.translations || %{},
+      "fonts" => widget.fonts || [],
+      "assets" => widget.assets || %{},
+      "fixtures" => [default_fixture()],
+      "active_fixture" => @default_fixture,
+      "settings" => %{
+        "description" => widget.description,
+        "aspect_ratio" => widget.aspect_ratio,
+        "update_interval_seconds" => widget.update_interval_seconds
+      }
+    }
+
+    asset_keys =
+      Repo.one(
+        from(p in WidgetPackage,
+          where: p.widget_id == ^widget.id,
+          order_by: [desc: p.version],
+          limit: 1,
+          select: p.asset_keys
+        )
+      ) || []
+
+    {document, asset_keys}
+  end
+
+  defp default_fixture, do: %{"name" => @default_fixture, "options" => %{}, "data" => %{}}
+
+  defp lock_draft(%WidgetDraft{id: id}),
+    do: Repo.one!(from(d in WidgetDraft, where: d.id == ^id, lock: "FOR UPDATE"))
+
+  # Saves a new revision and logs the write, keeping the last @kept_ops.
+  defp write(draft, document, ops, touched, actor_id, changes \\ []) do
+    revision = draft.revision + 1
+
+    with {:ok, draft} <-
+           draft
+           |> Ecto.Changeset.change(document_changes(document))
+           |> Ecto.Changeset.change([revision: revision, updated_by_id: actor_id] ++ changes)
+           |> Repo.update(),
+         {:ok, _op} <-
+           Repo.insert(%WidgetDraftOp{
+             draft_id: draft.id,
+             revision: revision,
+             ops: ops,
+             touched: touched,
+             actor_id: actor_id
+           }) do
+      Repo.delete_all(
+        from(o in WidgetDraftOp,
+          where: o.draft_id == ^draft.id and o.revision <= ^(revision - @kept_ops)
+        )
+      )
+
+      {:ok, draft}
+    end
+  end
+
+  defp document_changes(document),
+    do: Map.new(WidgetDraft.sections(), &{String.to_existing_atom(&1), document[&1]})
+
+  # Agents are users, so the actor's name also tells "Edited by <agent>".
+  defp broadcast(draft, ops, actor_id, extra \\ %{}) do
+    actor_name =
+      actor_id &&
+        Repo.one(from(u in Castmill.Accounts.User, where: u.id == ^actor_id, select: u.name))
+
+    Phoenix.PubSub.broadcast(
+      Castmill.PubSub,
+      topic(draft.widget_id),
+      {:widget_draft,
+       Map.merge(
+         %{
+           widget_id: draft.widget_id,
+           revision: draft.revision,
+           ops: ops,
+           actor_id: actor_id,
+           actor_name: actor_name
+         },
+         extra
+       )}
+    )
+  end
+
+  @doc "The PubSub topic (and designer channel) of a widget's draft writes."
+  def topic(widget_id), do: "widget_designer:#{widget_id}"
+
+  # The shape every draft keeps; what the content means is checked by the report.
+  defp validate_document(document) do
+    settings = document["settings"]
+    fixtures = document["fixtures"]
+
+    cond do
+      not (is_map(document["template"]) and is_binary(document["template"]["type"])) ->
+        {:error, {:invalid_document, "template must be a component with a type"}}
+
+      (section =
+         Enum.find(
+           ~w(options_schema data_schema translations assets settings),
+           &(not is_map(document[&1]))
+         )) !=
+          nil ->
+        {:error, {:invalid_document, "#{section} must be an object"}}
+
+      not (is_list(document["fonts"]) and Enum.all?(document["fonts"], &is_map/1)) ->
+        {:error, {:invalid_document, "fonts must be a list of objects"}}
+
+      not (is_list(fixtures) and Enum.all?(fixtures, &(is_map(&1) and is_binary(&1["name"])))) or
+          length(Enum.uniq_by(fixtures, & &1["name"])) != length(fixtures) ->
+        {:error, {:invalid_document, "fixtures must be objects with unique names"}}
+
+      not (is_nil(document["active_fixture"]) or is_binary(document["active_fixture"])) ->
+        {:error, {:invalid_document, "active_fixture must be a fixture name"}}
+
+      (key = Enum.find(Map.keys(settings), &(&1 not in @settings))) != nil ->
+        {:error, {:invalid_document, "unknown setting #{key}"}}
+
+      not Enum.all?(
+        ["description", "aspect_ratio"],
+        &(is_nil(settings[&1]) or is_binary(settings[&1]))
+      ) ->
+        {:error, {:invalid_document, "description and aspect_ratio must be strings"}}
+
+      not (is_nil(settings["update_interval_seconds"]) or
+               (is_integer(settings["update_interval_seconds"]) and
+                  settings["update_interval_seconds"] in 5..3600)) ->
+        {:error, {:invalid_document, "update_interval_seconds must be 5 to 3600"}}
+
+      true ->
+        :ok
+    end
+  end
+
+  # --- Names and slugs (both are globally unique) ---------------------------------
+
+  defp unique_name(name) when is_binary(name) do
+    name = String.trim(name)
+    taken? = &Repo.exists?(from(w in Widget, where: w.name == ^&1))
+
+    if name == "" or not taken?.(name),
+      do: name,
+      else: Enum.find(Stream.map(2..1_000_000, &"#{name} (#{&1})"), &(not taken?.(&1)))
+  end
+
+  defp unique_name(_name), do: nil
+
+  defp unique_slug(name) do
+    base =
+      case Packages.slugify(name) do
+        "" -> "widget"
+        slug -> String.slice(slug, 0, 60)
+      end
+
+    taken? = &Repo.exists?(from(w in Widget, where: w.slug == ^&1))
+
+    if taken?.(base),
+      do: Enum.find(Stream.map(2..1_000_000, &"#{base}-#{&1}"), &(not taken?.(&1))),
+      else: base
+  end
+end

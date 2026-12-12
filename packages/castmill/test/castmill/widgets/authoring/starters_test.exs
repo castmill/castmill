@@ -1,0 +1,80 @@
+defmodule Castmill.Widgets.Authoring.StartersTest do
+  use ExUnit.Case, async: true
+
+  alias Castmill.Widgets.{TemplateLint, Validation}
+  alias Castmill.Widgets.Authoring.Starters
+
+  @locales ~w(en es sv de fr zh ar ko ja)
+  @required ~w(blank headline-image announcement clock ticker image-carousel qr-call-to-action big-number)
+
+  test "lists the starters in order, without their draft sections" do
+    starters = Starters.list()
+    ids = Enum.map(starters, & &1["id"])
+
+    assert Enum.all?(@required, &(&1 in ids))
+    assert hd(ids) == "blank"
+
+    for starter <- starters do
+      assert Map.keys(starter) |> Enum.sort() ==
+               ~w(aspect_ratio description id name translations)
+
+      assert Map.keys(starter["translations"]) |> Enum.sort() == Enum.sort(@locales)
+    end
+  end
+
+  test "an unknown starter is an error" do
+    assert Starters.get("nope") == :error
+  end
+
+  for %{"id" => id} <- Starters.list() do
+    @id id
+    describe "starter #{id}" do
+      test "is a fontScale template without lint findings" do
+        {:ok, starter} = Starters.get(@id)
+        assert starter["template"]["fontScale"] == true
+
+        for fixture <- starter["fixtures"] do
+          assert TemplateLint.check(starter, data: fixture["data"]) == []
+        end
+      end
+
+      test "validates with each of its fixtures" do
+        {:ok, starter} = Starters.get(@id)
+        assert [_ | _] = starter["fixtures"]
+
+        for fixture <- starter["fixtures"] do
+          report = Validation.report(starter, data: fixture["data"])
+          assert report.valid, inspect(report.findings)
+          assert report.findings == []
+        end
+      end
+
+      test "has translations of its name, description and option labels in every locale" do
+        {:ok, starter} = Starters.get(@id)
+        options = Map.keys(starter["options_schema"] || %{}) |> Enum.sort()
+
+        for locale <- @locales do
+          t = starter["translations"][locale]
+          assert is_binary(t["name"]) and t["name"] != "", "#{locale} name"
+          assert is_binary(t["description"]) and t["description"] != "", "#{locale} description"
+
+          labels = t["options"] || %{}
+          assert Map.keys(labels) |> Enum.sort() == options, "#{locale} options"
+          assert Enum.all?(labels, fn {_key, %{"label" => label}} -> label != "" end)
+        end
+      end
+
+      test "previews entrance animations after they finish" do
+        {:ok, starter} = Starters.get(@id)
+        template = starter["template"]
+
+        animated? =
+          template
+          |> Castmill.Widgets.Authoring.Ops.nodes()
+          |> Enum.any?(fn {_segs, node} -> node["animations"] not in [nil, []] end)
+
+        if animated?, do: assert(is_integer(template["previewTime"]))
+      end
+    end
+  end
+end

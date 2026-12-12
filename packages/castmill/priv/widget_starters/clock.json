@@ -1,0 +1,297 @@
+{
+  "id": "clock",
+  "order": 4,
+  "name": "Clock and date",
+  "description": "The current time and date in the playlist's language.",
+  "aspect_ratio": "16:9",
+  "template": {
+    "type": "group",
+    "name": "root",
+    "fontScale": true,
+    "style": {
+      "position": "relative",
+      "width": "100%",
+      "height": "100%",
+      "overflow": "hidden",
+      "box-sizing": "border-box",
+      "font-family": "Helvetica, Arial, sans-serif",
+      "background": {
+        "key": "options.background",
+        "default": "#020617"
+      },
+      "display": "flex",
+      "flex-direction": "column",
+      "align-items": "center",
+      "justify-content": "center"
+    },
+    "components": [
+      {
+        "type": "text",
+        "name": "time",
+        "opts": {
+          "text": {
+            "switch": {
+              "key": "options.time_format",
+              "cases": {
+                "12h": {
+                  "fmt": "{@now | date:'h:mm A'}"
+                },
+                "default": {
+                  "fmt": "{@now | date:'HH:mm'}"
+                }
+              }
+            }
+          },
+          "autofit": {
+            "maxSize": 40
+          }
+        },
+        "style": {
+          "width": "90%",
+          "height": "50%",
+          "flex-shrink": "0",
+          "color": {
+            "key": "options.text_color",
+            "default": "#e2e8f0"
+          },
+          "font-weight": "700",
+          "text-align": "center",
+          "white-space": "nowrap"
+        }
+      },
+      {
+        "type": "text",
+        "name": "date",
+        "when": {
+          "key": "options.show_date",
+          "default": true
+        },
+        "opts": {
+          "text": {
+            "fmt": "{@now | date:'dddd D MMMM'}"
+          },
+          "autofit": {
+            "maxSize": 8
+          }
+        },
+        "style": {
+          "width": "90%",
+          "height": "14%",
+          "flex-shrink": "0",
+          "margin-top": "2em",
+          "color": {
+            "key": "options.text_color",
+            "default": "#e2e8f0"
+          },
+          "text-align": "center",
+          "white-space": "nowrap"
+        }
+      }
+    ]
+  },
+  "options_schema": {
+    "time_format": {
+      "type": "string",
+      "enum": [
+        "24h",
+        "12h"
+      ],
+      "default": "24h",
+      "order": 1
+    },
+    "show_date": {
+      "type": "boolean",
+      "default": true,
+      "order": 2
+    },
+    "background": {
+      "type": "color",
+      "default": "#020617",
+      "order": 3
+    },
+    "text_color": {
+      "type": "color",
+      "default": "#e2e8f0",
+      "order": 4
+    }
+  },
+  "fixtures": [
+    {
+      "name": "Default",
+      "options": {},
+      "data": {}
+    },
+    {
+      "name": "12-hour",
+      "options": {
+        "time_format": "12h"
+      },
+      "data": {}
+    }
+  ],
+  "translations": {
+    "en": {
+      "name": "Clock and date",
+      "description": "The current time and date in the playlist's language.",
+      "options": {
+        "time_format": {
+          "label": "Time format"
+        },
+        "show_date": {
+          "label": "Show date"
+        },
+        "background": {
+          "label": "Background"
+        },
+        "text_color": {
+          "label": "Text color"
+        }
+      }
+    },
+    "es": {
+      "name": "Reloj y fecha",
+      "description": "La hora y la fecha actuales en el idioma de la lista de reproducción.",
+      "options": {
+        "time_format": {
+          "label": "Formato de hora"
+        },
+        "show_date": {
+          "label": "Mostrar fecha"
+        },
+        "background": {
+          "label": "Fondo"
+        },
+        "text_color": {
+          "label": "Color del texto"
+        }
+      }
+    },
+    "sv": {
+      "name": "Klocka och datum",
+      "description": "Aktuell tid och datum på spellistans språk.",
+      "options": {
+        "time_format": {
+          "label": "Tidsformat"
+        },
+        "show_date": {
+          "label": "Visa datum"
+        },
+        "background": {
+          "label": "Bakgrund"
+        },
+        "text_color": {
+          "label": "Textfärg"
+        }
+      }
+    },
+    "de": {
+      "name": "Uhr und Datum",
+      "description": "Aktuelle Uhrzeit und Datum in der Sprache der Playlist.",
+      "options": {
+        "time_format": {
+          "label": "Zeitformat"
+        },
+        "show_date": {
+          "label": "Datum anzeigen"
+        },
+        "background": {
+          "label": "Hintergrund"
+        },
+        "text_color": {
+          "label": "Textfarbe"
+        }
+      }
+    },
+    "fr": {
+      "name": "Horloge et date",
+      "description": "L'heure et la date actuelles dans la langue de la playlist.",
+      "options": {
+        "time_format": {
+          "label": "Format de l'heure"
+        },
+        "show_date": {
+          "label": "Afficher la date"
+        },
+        "background": {
+          "label": "Arrière-plan"
+        },
+        "text_color": {
+          "label": "Couleur du texte"
+        }
+      }
+    },
+    "zh": {
+      "name": "时钟和日期",
+      "description": "以播放列表语言显示的当前时间和日期。",
+      "options": {
+        "time_format": {
+          "label": "时间格式"
+        },
+        "show_date": {
+          "label": "显示日期"
+        },
+        "background": {
+          "label": "背景"
+        },
+        "text_color": {
+          "label": "文字颜色"
+        }
+      }
+    },
+    "ar": {
+      "name": "الساعة والتاريخ",
+      "description": "الوقت والتاريخ الحاليان بلغة قائمة التشغيل.",
+      "options": {
+        "time_format": {
+          "label": "تنسيق الوقت"
+        },
+        "show_date": {
+          "label": "إظهار التاريخ"
+        },
+        "background": {
+          "label": "الخلفية"
+        },
+        "text_color": {
+          "label": "لون النص"
+        }
+      }
+    },
+    "ko": {
+      "name": "시계와 날짜",
+      "description": "재생 목록 언어로 표시되는 현재 시간과 날짜입니다.",
+      "options": {
+        "time_format": {
+          "label": "시간 형식"
+        },
+        "show_date": {
+          "label": "날짜 표시"
+        },
+        "background": {
+          "label": "배경"
+        },
+        "text_color": {
+          "label": "텍스트 색상"
+        }
+      }
+    },
+    "ja": {
+      "name": "時計と日付",
+      "description": "プレイリストの言語で現在の時刻と日付を表示します。",
+      "options": {
+        "time_format": {
+          "label": "時刻の形式"
+        },
+        "show_date": {
+          "label": "日付を表示"
+        },
+        "background": {
+          "label": "背景"
+        },
+        "text_color": {
+          "label": "文字色"
+        }
+      }
+    }
+  },
+  "fonts": []
+}

@@ -21,7 +21,8 @@ defmodule Castmill.Widgets.Widget do
              :assets,
              :translations,
              :scope,
-             :can_manage
+             :can_manage,
+             :published
            ]}
   schema "widgets" do
     field(:name, :string)
@@ -49,6 +50,10 @@ defmodule Castmill.Widgets.Widget do
     belongs_to(:network, Castmill.Networks.Network, type: Ecto.UUID)
     belongs_to(:organization, Castmill.Organizations.Organization, type: Ecto.UUID)
     field(:restricted, :boolean, default: false)
+
+    # Widgets authored in the designer stay unpublished (hidden from playlists)
+    # until their draft is first published (see Castmill.Widgets.Authoring).
+    field(:published, :boolean, default: true)
 
     many_to_many(:enabled_organizations, Castmill.Organizations.Organization,
       join_through: Castmill.Widgets.WidgetOrganization,

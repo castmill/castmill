@@ -130,4 +130,70 @@ defmodule CastmillWeb.OrganizationWidgetsControllerTest do
       assert json_response(conn, 401)
     end
   end
+
+  describe "widget authors and drafts" do
+    setup do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+
+      users =
+        for role <- [:admin, :manager, :member], into: %{} do
+          user = user_fixture(%{network_id: network.id})
+          {:ok, _} = Organizations.set_user_role(organization.id, user.id, role)
+          {role, user}
+        end
+
+      {:ok, %{widget: draft_widget}} =
+        Castmill.Widgets.Authoring.create_widget(organization.id, users.admin.id, %{
+          "name" => "Draft #{System.unique_integer([:positive])}",
+          "starter" => "blank"
+        })
+
+      published =
+        widget_fixture(%{
+          is_system: false,
+          organization_id: organization.id,
+          name: "Published #{System.unique_integer([:positive])}"
+        })
+
+      %{organization: organization, users: users, draft: draft_widget, published: published}
+    end
+
+    test "managers update the organization's widgets like admins; members can't", ctx do
+      for {role, status} <- [admin: 200, manager: 200, member: 403] do
+        conn =
+          build_conn()
+          |> assign(:current_user, ctx.users[role])
+          |> patch(
+            "/dashboard/organizations/#{ctx.organization.id}/widgets/#{ctx.published.id}",
+            %{
+              "name" => "Renamed by #{role} #{System.unique_integer([:positive])}"
+            }
+          )
+
+        assert conn.status == status, "#{role}"
+      end
+    end
+
+    test "lists unpublished widgets only to authors who ask for drafts", ctx do
+      list = fn query, role ->
+        build_conn()
+        |> assign(:current_user, ctx.users[role])
+        |> get("/dashboard/organizations/#{ctx.organization.id}/widgets", query)
+        |> json_response(200)
+        |> Map.fetch!("data")
+        |> Enum.map(&{&1["id"], &1["published"]})
+      end
+
+      params = %{"page_size" => "100"}
+      drafts = Map.put(params, "drafts", "true")
+      has_draft? = &Enum.any?(&1, fn {id, _} -> id == ctx.draft.id end)
+      assert {ctx.published.id, true} in list.(params, :manager)
+      refute has_draft?.(list.(params, :manager))
+      assert {ctx.draft.id, false} in list.(drafts, :manager)
+      # Members can't author, so they never see unpublished drafts.
+      refute has_draft?.(list.(drafts, :member))
+      assert {ctx.published.id, true} in list.(drafts, :member)
+    end
+  end
 end

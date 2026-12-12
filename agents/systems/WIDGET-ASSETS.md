@@ -386,6 +386,14 @@ defmodule Castmill.Widgets.AssetSecurityValidator do
 end
 ```
 
+### Designer Uploads
+
+Assets uploaded one at a time in the widget designer (or by MCP agents) use the
+same rules as package assets (`PackageProcessor.validate_asset/3`, which also
+checks magic bytes and refuses SVGs with active content), go to public storage
+under content-hash keys (`Packages.store_asset/5`) and count toward the storage
+quota. See [WIDGET-AUTHORING.md](./WIDGET-AUTHORING.md#assets).
+
 ### Storage and URL Resolution
 
 Assets are stored with relative paths and resolved at runtime:

@@ -10,7 +10,7 @@ never see another agency's templates.
 | ------------ | ----------------------------------------- | -------------------------------------------- | ---------------------------------- |
 | System       | `is_system = true`, no owner              | Every organization                           | Migrations, seeds, widget loader   |
 | Network      | `network_id`                              | Organizations of that network                | Network admins (`/network/widgets`, uploads), SaaS addons |
-| Organization | `organization_id`                         | That organization only                       | Its admins (dashboard upload)      |
+| Organization | `organization_id`                         | That organization only                       | Its admins and managers (upload, designer) |
 | Unassigned   | `is_system = false`, no owner             | No organization                              | Root admin (assign a scope)        |
 
 A system or network widget with `restricted = true` is only available to the
@@ -29,9 +29,15 @@ system widgets have no owner, and organization widgets cannot be restricted.
   `get_widget/1`.
 - Dashboard endpoints (`/dashboard/organizations/:id/widgets...`) require membership
   (`widgets` `:list`/`:show`) and return 404 for widgets that are not available.
-- Organizations can only update (name/description) and delete widgets they own
-  (`get_organization_widget/2`). Organization uploads always create organization widgets; scope
-  fields in a `widget.json` are ignored.
+- Organizations can only update (name/description), author (drafts, see
+  [WIDGET-AUTHORING.md](./WIDGET-AUTHORING.md)) and delete widgets they own
+  (`get_organization_widget/2`); admins and managers may (widgets `:update` in
+  `Permissions`). System and network widgets are cloned instead.
+- Widgets created in the designer are unpublished (`published = false`) until
+  their first publish: `available?/3` (playlist insertion) refuses them and the
+  widget list leaves them out unless `drafts=true` (the widgets page).
+- Organization uploads always create organization widgets; scope fields in a
+  `widget.json` are ignored.
 - Playlist items can only use widgets available to the playlist's organization
   (`Resources.insert_item_into_playlist/6` checks with a share lock).
 - Integration endpoints and OAuth start check that the integration's widget is

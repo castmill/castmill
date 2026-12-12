@@ -1,0 +1,342 @@
+# Widget Authoring
+
+Organizations create and edit their own widgets in the dashboard designer and
+through MCP tools. Both edit a **server-side draft**; players only see a
+widget's **published** version. This document covers the backend: the context
+(`Castmill.Widgets.Authoring`), its dashboard routes and the designer channel.
+MCP tools and the designer UI build on them.
+
+| Piece                    | Location                                                                                     |
+| ------------------------ | -------------------------------------------------------------------------------------------- |
+| Context                  | `Castmill.Widgets.Authoring` (`lib/castmill/widgets/authoring.ex`)                           |
+| Op language (pure)       | `Castmill.Widgets.Authoring.Ops`                                                             |
+| Starters                 | `Castmill.Widgets.Authoring.Starters`, `priv/widget_starters/*.json`                         |
+| Draft and op log schemas | `Castmill.Widgets.WidgetDraft`, `WidgetDraftOp` (`widget_draft.ex`)                          |
+| Shared op cases          | `packages/player/tests/fixtures/widget-ops-cases.json`                                       |
+| Validation               | `Castmill.Widgets.Validation` ([WIDGET-TEMPLATE-LINT.md](./WIDGET-TEMPLATE-LINT.md))         |
+| Versions, assets, notify | `Castmill.Widgets.Packages` ([WIDGET-SCOPES.md](./WIDGET-SCOPES.md#network-widget-packages)) |
+| Dashboard routes         | `CastmillWeb.WidgetAuthoringController`                                                      |
+| Live sync and presence   | `CastmillWeb.WidgetDesignerChannel`, `CastmillWeb.Presence`                                  |
+
+## Who may author
+
+- Only an organization's **own** widgets have drafts (`get_organization_widget/2`).
+  System and network widgets stay read-only for organizations: `clone/4` them.
+- Admins and managers author (widgets `:create`/`:update` in
+  `Castmill.Authorization.Permissions`; editors and publishers have them too).
+  The context checks ownership. Callers check the role:
+  `WidgetAuthoringController.check_access/3` (also for MCP, through the
+  Dispatcher) and the designer channel's join. `PATCH /organizations/:id/widgets/:id` now follows the matrix
+  (`has_access(..., "widgets", :update)`) instead of admins only.
+
+## Draft document
+
+One `widget_drafts` row per widget. Its document, addressed by ops, has these
+sections (`WidgetDraft.sections/0`):
+
+| Section          | Content                                                                      |
+| ---------------- | ---------------------------------------------------------------------------- |
+| `template`       | The template; every node has a stable, unique `$id` (8 base32 characters)    |
+| `options_schema` | As on the widget                                                             |
+| `data_schema`    | As on the widget                                                             |
+| `translations`   | As on the widget (`{locale: {name, description, options: {key: {label}}}}`)  |
+| `fonts`          | `[{name, url, optional}]`; URLs may be `{{asset:fonts.x}}`                   |
+| `assets`         | The asset manifest `{category: {name: {path, url, key}}}`, read-only for ops |
+| `fixtures`       | Sample data `[{name, options, data}]` (unique names)                         |
+| `active_fixture` | The fixture previews and validation use                                      |
+| `settings`       | `description`, `aspect_ratio`, `update_interval_seconds` (5-3600)            |
+
+The widget's `name` stays on the widget row (it is globally unique; rename with
+the existing `PATCH`). `revision` increments on every write. `asset_keys` lists
+the public storage keys the manifest uses; `Packages.release_assets/3` keeps a
+key while any draft or kept version uses it. `updated_by_id` records the last
+writer. Agents are users, so it also records an agent.
+
+`{{asset:category.name}}` placeholders stay as written in the draft. They are
+resolved at publish, and in the validation report, from the manifest entries'
+`url` (`PackageProcessor.resolve_asset_references/2`, the same resolver uploads
+use). So players only ever get absolute URLs, and device pre-caching and legacy
+players work unchanged.
+
+## Ops: the only write path
+
+`Authoring.apply_ops(org, actor, widget_id, base_revision, ops)` is the only
+way to change a draft's document. Ops are a JSON Patch (RFC 6902) subset:
+`add`, `remove`, `replace`, `move`, `copy`, `test`. A `path` (and `from`) is
+either:
+
+- a JSON pointer into the document (`/template/components/0/style/color`,
+  `/fixtures/0/data/title`), or
+- a node address: `node:<$id>` or `node:<$id>/<pointer>`
+  (`node:k3f9a2ab/style/color`).
+
+Rules (`Ops`):
+
+- A write is atomic. The first failing op fails the write as
+  `{:invalid_op, index, message}`. A document that loses its shape, such as a
+  template without `type`, an unknown setting or duplicate fixture names, is
+  `{:invalid_document, message}`.
+- Ops can't write `$id` keys or `/assets` (the asset API manages it), and can't
+  replace the whole draft.
+- `add`, `copy` and `replace` give a new `$id` to nodes that have none or a
+  taken one, so a copy never steals the original's. Results report these as
+  `assigned_ids`. `move` keeps ids, except ids the template already has
+  (a value moved in from outside the template).
+- Every write runs `Validation.report/2` on the compiled draft, with the active
+  fixture's data as sample data, and returns it. Template findings get a
+  `node_id`. An unresolvable placeholder is an `asset` error. Drafts with errors
+  are saved; they can't be published.
+- Every write is broadcast on PubSub `widget_designer:<widget_id>` as
+  `{:widget_draft, %{widget_id, revision, ops, actor_id, actor_name}}`. `ops`
+  is nil for discard and publish, which also adds `published_version`. The
+  designer channel pushes it (see below).
+
+### Revisions, rebase and conflicts
+
+The draft row is locked (`FOR UPDATE`) for each write. Each write is logged in
+`widget_draft_ops` with the keys it **touched**; the last 100 writes are kept.
+
+When `base_revision` is older than the draft, the ops apply to the current
+draft if their keys are disjoint from the keys touched since `base_revision`.
+Otherwise the result is `{:error, :conflict, current_draft}`, and the client
+re-applies its pending ops on the new revision, guarded by `test`. A revision
+that is no longer logged, a future revision, or ops that no longer apply also
+conflict.
+
+Keys are JSON pointers **anchored to the deepest template node** that contains
+them: `#k3f9a2ab/style/color`, `#k3f9a2ab` for a whole node, `/settings/x`
+outside the template. Two keys overlap when one is a segment prefix of the
+other. The anchoring has these effects:
+
+- Edits of different nodes, or of a node that was moved, commute.
+- Adding or removing an array element writes the whole array
+  (`#<parent>/components`).
+- Overwriting a value (`replace`, or `add`/`copy`/`move` onto an existing key)
+  also writes every node inside it (`#<id>`), so replacing a node conflicts
+  with concurrent edits of its descendants.
+- Ops also **read** keys, which are compared but not logged: `test` and `copy`
+  sources, and every array an index in the path goes through. A stale
+  pointer-addressed op (`/template/components/1/...`) therefore conflicts once
+  that array changed. A node-addressed op does not, because it is resolved
+  against the current draft.
+- `discard_draft/3` touches `""` (everything).
+
+## Publish
+
+`Authoring.publish(org, actor, widget_id, base_revision)` takes the slug's
+asset lock, the widget row lock (which playlist items share while saving their
+options) and the draft lock, in that order. Then it:
+
+1. refuses a draft that is not at `base_revision` (`{:error, :conflict, draft}`);
+2. compiles it: strips `$id`s, resolves placeholders, and maps settings to widget fields;
+3. refuses validation errors (`{:invalid, report}`);
+4. refuses versions that would break saved playlist items
+   (`Packages.incompatible_items/2`, `{:incompatible, items}`);
+5. saves the widget (`Widget.changeset`, `published: true`) and records a
+   package version (`Packages.record_version/3`). The version's content is the
+   draft as a `widget.json` with placeholders and manifest, plus `asset_keys`;
+6. after commit, releases the assets of pruned versions and notifies the
+   playlists using the widget (`Packages.notify_playlists/1`, the same path as
+   network package updates).
+
+The draft is kept as it is. `discard_draft/3` resets it to the published
+version; a never-published widget has nothing to reset to (`:not_published`).
+
+## Unpublished widgets
+
+`create_widget/3` and `clone/4` create widgets with `published = false` and a
+placeholder template that is never played.
+
+- `Widgets.available?/3` requires `published`, so playlist insertion
+  (`Resources.insert_item_into_playlist`) refuses them.
+- `list_available_widgets/2` and `count_available_widgets/2` leave them out
+  unless `drafts: true`. `GET /organizations/:id/widgets?drafts=true` is used
+  only by the widgets page (`widgets.service.ts`). The playlist widget chooser
+  and MCP `list_widgets` use the default.
+- `published` is part of the widget JSON.
+
+## Create and clone
+
+- `create_widget(org, actor, attrs)` takes `name` and optional `description`
+  and `aspect_ratio`, plus either `starter` or the draft sections (`template`,
+  `options_schema`, `data_schema`, `fonts`, `translations`, `fixtures`,
+  `active_fixture`, `settings`).
+- Names and slugs are made unique globally (`Name (2)`, `name-2`), so a name
+  taken by another organization neither fails nor leaks.
+- A starter's own name and description are not copied into the widget's
+  translations.
+- `clone(org, actor, widget_id, name \\ nil)` works on any widget available to
+  the organization. It copies the organization's draft of its own widget, else
+  the published version, into a new unpublished widget.
+  - Assets are shared by storage key: content-hash keys are immutable, and the
+    clone's draft `asset_keys` keep them alive.
+  - The clone does not take over the source's `meta` (its integration). Only
+    static, option and feed data carry over.
+
+## Starters
+
+`priv/widget_starters/*.json`, read at compile time. There are eight: Blank,
+Headline + image, Announcement, Clock and date, Ticker (scroller), Image
+carousel, QR call to action, Big number.
+
+Each starter is a `fontScale`/em template with no lint findings (errors or
+warnings). Each one also has:
+
+- options;
+- fixtures (inline SVG sample images, so previews need no third-party hosts);
+- `previewTime` when it has entrance animations;
+- translations of its name, description and option labels in the nine
+  dashboard locales.
+
+`Starters.list/0` returns `{id, name, description, aspect_ratio, translations}`.
+`get/1` and `document/1` return the draft sections.
+
+To add a starter:
+
+1. Add a JSON file with a unique `id` and `order`.
+2. Run `test/castmill/widgets/authoring/starters_test.exs`. It checks the lint,
+   validation with every fixture, translations in every locale and
+   `previewTime`.
+
+## API summary
+
+| Function                                                                                         | Returns                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `create_widget(org, actor, attrs)`                                                               | `{:ok, %{widget, draft, report}}`, `{:error, :unknown_starter \| {:invalid_document, msg} \| changeset}`                                                      |
+| `get_draft(org, widget_id)`                                                                      | `{:ok, draft}`, `{:error, :not_found}`                                                                                                                        |
+| `apply_ops(org, actor, widget_id, base_revision, ops)`                                           | `{:ok, %{draft, report, assigned_ids}}`, `{:error, :conflict, draft}`, `{:error, :not_found \| {:invalid_op, i, msg} \| {:invalid_document, msg}}`            |
+| `discard_draft(org, actor, widget_id)`                                                           | `{:ok, %{draft, report}}`, `{:error, :not_found \| :not_published}`                                                                                           |
+| `publish(org, actor, widget_id, base_revision)`                                                  | `{:ok, %{widget, version, report}}`, `{:error, :conflict, draft}`, `{:error, :not_found \| {:invalid, report} \| {:incompatible, items} \| changeset \| msg}` |
+| `clone(org, actor, widget_id, name \\ nil)`                                                      | `{:ok, %{widget, draft, report}}`, `{:error, :not_found \| changeset}`                                                                                        |
+| `put_fixture(org, actor, widget_id, name, attrs)`, `delete_fixture(org, actor, widget_id, name)` | as `apply_ops/5`, or `{:error, {:invalid_fixture, msg} \| :not_found}`                                                                                        |
+| `put_asset(org, actor, widget_id, category, name, filename, body)`                               | `{:ok, %{draft, report, reference}}`, `{:error, :not_found \| {:invalid_asset, msg} \| :quota_exceeded \| :network_storage_exceeded \| reason}`               |
+| `delete_asset(org, actor, widget_id, category, name)`                                            | `{:ok, %{draft, report}}`, `{:error, :not_found \| :asset_in_use}`                                                                                            |
+| `outline(template)`                                                                              | compact node tree                                                                                                                                             |
+| `storage_used(org)`, `network_storage_used(network)`                                             | bytes of designer assets                                                                                                                                      |
+| `report(draft)`                                                                                  | `Validation.report/2` map, with `node_id` on findings                                                                                                         |
+
+## Fixtures
+
+`put_fixture(org, actor, widget_id, name, attrs)` creates or updates a fixture
+(`options` and `data` are kept when not given; `active: true` makes it the
+active fixture) and `delete_fixture/4` removes one (the first remaining fixture
+becomes active). Both validate against the draft's schemas
+(`Schema.validate_data/2`, `{:invalid_fixture, message}`) and write through
+`apply_ops/5` on the current revision, guarded by a `test` of the fixture's
+name, so they log, rebase and broadcast like any write.
+
+## Assets
+
+`put_asset(org, actor, widget_id, category, name, filename, body)` uploads a
+file the template references as `{{asset:category.name}}`:
+
+1. `PackageProcessor.validate_asset/3` applies the package asset rules: the
+   category's extensions and size cap (images 1 MB, icons 100 KB, fonts 512 KB,
+   styles 50 KB), content that matches the extension (magic bytes; UTF-8 text
+   for CSS and SVG), and SVGs without active content or external references
+   (they are refused, not rewritten).
+2. `Quotas.check_storage/2`: designer assets count toward the organization's
+   `storage` quota and the network's storage limit (`Authoring.storage_used/1`
+   and `network_storage_used/1` sum the draft manifests' `size`, one per
+   storage key).
+3. `Packages.store_asset/5` stores it in public storage under a content-hash
+   key (`widget-assets/<slug>/<hash>/<category>/<file>`), holding the slug lock.
+4. The manifest entry `{path, url, key, size}` is written with an
+   `add`/`replace` op on `/assets/...`, logged and broadcast like any write
+   (ops can't write `/assets`; only the server does). The key joins the
+   draft's `asset_keys`; a replaced file's key leaves it.
+
+`delete_asset/5` refuses while the draft (any section but `assets`) still
+contains the placeholder (`:asset_in_use`). Files are deleted by
+`Packages.release_assets/3` once no draft, kept version or saved playlist item
+uses them. Deleting an organization widget releases the keys of its draft and
+versions (`Packages.asset_keys/1`).
+
+## Dashboard API
+
+`CastmillWeb.WidgetAuthoringController`, under
+`/dashboard/organizations/:organization_id/widgets`. Authorization follows the
+permission matrix (`AuthorizeDash` plus `check_access/3`): `:create` for
+starters, create and clone; `:update` for everything else. System and network
+widgets are `404` for draft routes.
+
+| Route                                                   | Body / query                                                                                                                                                                                           | Response `data`                                                                                   |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `GET /starters`                                         |                                                                                                                                                                                                        | `[{id, name, description, aspect_ratio, translations}]`                                           |
+| `POST /` (no `widget` file; a file is a package upload) | `name`, `description?`, `aspect_ratio?`, `starter` or draft sections                                                                                                                                   | `201 {widget, draft, report}`                                                                     |
+| `GET /:id/draft`                                        | `sections` (comma list or array: `outline`, `template`, `options_schema`, `data_schema`, `schemas`, `translations`, `fonts`, `assets`, `fixtures`, `settings`, `report`; default `outline`), `node_id` | `{widget_id, revision, active_fixture, updated_by_id, updated_at, <sections>, node?, node_path?}` |
+| `PATCH /:id/draft`                                      | `base_revision`, `ops`                                                                                                                                                                                 | `{revision, assigned_ids, report}`                                                                |
+| `POST /:id/publish`                                     | `base_revision`                                                                                                                                                                                        | `{widget, version, report}`                                                                       |
+| `POST /:id/discard`                                     |                                                                                                                                                                                                        | `{revision, report}`                                                                              |
+| `POST /:id/clone`                                       | `name?`                                                                                                                                                                                                | `201 {widget, draft, report}`                                                                     |
+| `PUT /:id/fixtures/:name`                               | `options?`, `data?`, `active?`                                                                                                                                                                         | `{revision, assigned_ids, report}`                                                                |
+| `DELETE /:id/fixtures/:name`                            |                                                                                                                                                                                                        | `{revision, assigned_ids, report}`                                                                |
+| `POST /:id/assets`                                      | `category`, `name?` (default: file name), and `filename` + `content_base64` (JSON, works through the MCP Dispatcher) or a multipart `file`                                                             | `{revision, reference, report}`                                                                   |
+| `DELETE /:id/assets/:category/:name`                    |                                                                                                                                                                                                        | `{revision, report}`                                                                              |
+| `GET /:id/designer`                                     |                                                                                                                                                                                                        | `{revision, sessions: [{user_id, name, view}]}`                                                   |
+
+`widget` in responses is a summary (`id, name, slug, description,
+aspect_ratio, published, scope, can_manage`). The outline is a tree of
+`{id, type, name, style, bindings, children}` (`Authoring.outline/1`): `style`
+is a summary of at most 48 characters, `bindings` the `options.*`, `data.*` and
+`@` keys the node reads.
+
+Errors are `{code, error}`:
+
+| Status | `code`                                                                                                                                                                                                                                                                  |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `bad_request` (unknown `sections`)                                                                                                                                                                                                                                      |
+| 404    | `not_found`, `node_not_found`                                                                                                                                                                                                                                           |
+| 409    | `conflict` (with the current `revision`), `incompatible` (`total` and the first 20 `items`), `asset_in_use`                                                                                                                                                             |
+| 422    | `invalid_op` (with `index`), `invalid_document`, `invalid_fixture`, `invalid_asset`, `invalid` (publish with validation errors; with `report`), `invalid_widget` (changeset `errors`), `unknown_starter`, `not_published`, `quota_exceeded`, `network_storage_exceeded` |
+
+`PATCH /organizations/:id/widgets/:id` still changes only `name` and
+`description` (`Widget.organization_update_changeset/2`); templates are only
+written by publish, through `Widget.changeset/2` and its validation.
+
+## Designer channel
+
+`CastmillWeb.WidgetDesignerChannel` on the user socket, topic
+`widget_designer:<widget_id>` (the PubSub topic writes are broadcast on,
+`Authoring.topic/1`).
+
+- **Join:** the widget must be an organization widget, and the user must have
+  widgets `:update` in that organization (`Organizations.has_access/4`, which
+  also refuses expired memberships). Access is checked again for every pushed
+  write, so a user who loses it stops receiving them.
+- **`draft` push** after every write: `{widget_id, revision, ops, actor_id,
+actor_name}`. `ops` is nil for discard and publish (refetch the draft);
+  publish adds `published_version`. Clients apply `ops` in place when
+  `revision` is theirs + 1, and refetch otherwise.
+- **Presence** (`CastmillWeb.Presence`, Phoenix.Presence, so it works across
+  nodes): each open designer is tracked under its user id with
+  `%{name, view}`; clients get `presence_state` and `presence_diff`.
+- **View state:** clients push `view` with `selected` (node `$id`), `fixture`,
+  `shape`, `size` and `time`. Other keys are dropped, and values must be short
+  scalars. Throttle `time` on the client.
+  `WidgetDesignerChannel.designer_state/1` (and `GET /:id/designer`) returns
+  the sessions, so an agent can act on "this".
+
+## Not yet built
+
+- The MCP tools (they map onto the routes above through the Dispatcher), with
+  asset upload from a URL through `SafeHttp`.
+- The TypeScript `applyOps` mirror, which will run `widget-ops-cases.json`.
+- The designer UI.
+
+## Tests
+
+- `test/castmill/widgets/authoring_test.exs`: create, drafts, ops, rebase and
+  conflicts, publish (compile, validation, compatibility, notifications),
+  discard, clone, unpublished visibility, and draft asset keys.
+- `test/castmill/widgets/authoring/ops_test.exs`: shared op cases, `$id` rules
+  and key overlap.
+- `test/castmill/widgets/authoring/starters_test.exs`
+- `test/castmill_web/controllers/organization_widgets_controller_test.exs`:
+  managers update widgets, and `drafts=true` listing.
+- `test/castmill_web/controllers/widget_authoring_controller_test.exs`: role
+  permissions, read-only system widgets, outline and sections, 409 conflict,
+  publish incompatibility, clone names and slugs, fixtures, assets (asset
+  rules, in-use refusal, quota, deletion with the widget).
+- `test/castmill_web/channels/widget_designer_channel_test.exs`: join
+  authorization, `draft` pushes, presence and view state.

@@ -1,0 +1,416 @@
+{
+  "id": "qr-call-to-action",
+  "order": 7,
+  "name": "QR call to action",
+  "description": "A message with a QR code that opens a link.",
+  "aspect_ratio": "16:9",
+  "template": {
+    "type": "group",
+    "name": "root",
+    "fontScale": true,
+    "previewTime": 1000,
+    "style": {
+      "position": "relative",
+      "width": "100%",
+      "height": "100%",
+      "overflow": "hidden",
+      "box-sizing": "border-box",
+      "font-family": "Helvetica, Arial, sans-serif",
+      "background": {
+        "key": "options.background",
+        "default": "#0b1120"
+      }
+    },
+    "components": [
+      {
+        "type": "group",
+        "name": "copy",
+        "style": {
+          "position": "absolute",
+          "left": "7%",
+          "top": "10%",
+          "width": "50%",
+          "height": "80%"
+        },
+        "$styles": [
+          {
+            "filter": {
+              "@shape": "portrait"
+            },
+            "style": {
+              "left": "8%",
+              "top": "6%",
+              "width": "84%",
+              "height": "42%"
+            }
+          }
+        ],
+        "animations": [
+          {
+            "keyframes": [
+              {
+                "from": {
+                  "opacity": 0,
+                  "yPercent": 6,
+                  "duration": 0.8,
+                  "ease": "power2.out"
+                }
+              }
+            ]
+          }
+        ],
+        "components": [
+          {
+            "type": "text",
+            "name": "headline",
+            "opts": {
+              "text": {
+                "key": "options.headline",
+                "default": "Scan to learn more"
+              },
+              "autofit": {
+                "maxSize": 10
+              }
+            },
+            "style": {
+              "height": "45%",
+              "color": {
+                "key": "options.accent",
+                "default": "#38bdf8"
+              },
+              "font-weight": "700",
+              "line-height": "1.1em"
+            }
+          },
+          {
+            "type": "text",
+            "name": "message",
+            "opts": {
+              "text": {
+                "key": "options.message",
+                "default": ""
+              },
+              "autofit": {
+                "maxSize": 5
+              }
+            },
+            "style": {
+              "height": "45%",
+              "margin-top": "6%",
+              "color": {
+                "key": "options.text_color",
+                "default": "#f8fafc"
+              },
+              "line-height": "1.3em"
+            }
+          }
+        ]
+      },
+      {
+        "type": "group",
+        "name": "code",
+        "style": {
+          "position": "absolute",
+          "left": "62%",
+          "top": "15%",
+          "width": "31%",
+          "height": "70%",
+          "padding": "2em",
+          "box-sizing": "border-box",
+          "background": "#ffffff",
+          "border-radius": "1em"
+        },
+        "$styles": [
+          {
+            "filter": {
+              "@shape": "portrait"
+            },
+            "style": {
+              "left": "20%",
+              "top": "52%",
+              "width": "60%",
+              "height": "40%"
+            }
+          }
+        ],
+        "components": [
+          {
+            "type": "qr-code",
+            "name": "qr",
+            "opts": {
+              "content": {
+                "key": "options.url",
+                "default": "https://example.com"
+              },
+              "foregroundColor": "#000000",
+              "backgroundColor": "#ffffff"
+            },
+            "style": {
+              "width": "100%",
+              "height": "100%"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "options_schema": {
+    "headline": {
+      "type": "string",
+      "default": "Scan to learn more",
+      "order": 1
+    },
+    "message": {
+      "type": "string",
+      "default": "Point your phone camera at the code.",
+      "order": 2
+    },
+    "url": {
+      "type": "url",
+      "default": "https://example.com",
+      "required": true,
+      "order": 3
+    },
+    "accent": {
+      "type": "color",
+      "default": "#38bdf8",
+      "order": 4
+    },
+    "background": {
+      "type": "color",
+      "default": "#0b1120",
+      "order": 5
+    },
+    "text_color": {
+      "type": "color",
+      "default": "#f8fafc",
+      "order": 6
+    }
+  },
+  "fixtures": [
+    {
+      "name": "Default",
+      "options": {},
+      "data": {}
+    }
+  ],
+  "translations": {
+    "en": {
+      "name": "QR call to action",
+      "description": "A message with a QR code that opens a link.",
+      "options": {
+        "headline": {
+          "label": "Headline"
+        },
+        "message": {
+          "label": "Message"
+        },
+        "url": {
+          "label": "Link"
+        },
+        "accent": {
+          "label": "Accent color"
+        },
+        "background": {
+          "label": "Background"
+        },
+        "text_color": {
+          "label": "Text color"
+        }
+      }
+    },
+    "es": {
+      "name": "Llamada a la acción con QR",
+      "description": "Un mensaje con un código QR que abre un enlace.",
+      "options": {
+        "headline": {
+          "label": "Titular"
+        },
+        "message": {
+          "label": "Mensaje"
+        },
+        "url": {
+          "label": "Enlace"
+        },
+        "accent": {
+          "label": "Color de acento"
+        },
+        "background": {
+          "label": "Fondo"
+        },
+        "text_color": {
+          "label": "Color del texto"
+        }
+      }
+    },
+    "sv": {
+      "name": "QR-uppmaning",
+      "description": "Ett meddelande med en QR-kod som öppnar en länk.",
+      "options": {
+        "headline": {
+          "label": "Rubrik"
+        },
+        "message": {
+          "label": "Meddelande"
+        },
+        "url": {
+          "label": "Länk"
+        },
+        "accent": {
+          "label": "Accentfärg"
+        },
+        "background": {
+          "label": "Bakgrund"
+        },
+        "text_color": {
+          "label": "Textfärg"
+        }
+      }
+    },
+    "de": {
+      "name": "QR-Handlungsaufruf",
+      "description": "Eine Nachricht mit einem QR-Code, der einen Link öffnet.",
+      "options": {
+        "headline": {
+          "label": "Überschrift"
+        },
+        "message": {
+          "label": "Nachricht"
+        },
+        "url": {
+          "label": "Link"
+        },
+        "accent": {
+          "label": "Akzentfarbe"
+        },
+        "background": {
+          "label": "Hintergrund"
+        },
+        "text_color": {
+          "label": "Textfarbe"
+        }
+      }
+    },
+    "fr": {
+      "name": "Appel à l'action QR",
+      "description": "Un message avec un code QR qui ouvre un lien.",
+      "options": {
+        "headline": {
+          "label": "Titre"
+        },
+        "message": {
+          "label": "Message"
+        },
+        "url": {
+          "label": "Lien"
+        },
+        "accent": {
+          "label": "Couleur d'accent"
+        },
+        "background": {
+          "label": "Arrière-plan"
+        },
+        "text_color": {
+          "label": "Couleur du texte"
+        }
+      }
+    },
+    "zh": {
+      "name": "二维码行动号召",
+      "description": "附带可打开链接的二维码的消息。",
+      "options": {
+        "headline": {
+          "label": "标题"
+        },
+        "message": {
+          "label": "消息"
+        },
+        "url": {
+          "label": "链接"
+        },
+        "accent": {
+          "label": "强调色"
+        },
+        "background": {
+          "label": "背景"
+        },
+        "text_color": {
+          "label": "文字颜色"
+        }
+      }
+    },
+    "ar": {
+      "name": "دعوة لاتخاذ إجراء برمز QR",
+      "description": "رسالة مع رمز QR يفتح رابطًا.",
+      "options": {
+        "headline": {
+          "label": "العنوان"
+        },
+        "message": {
+          "label": "الرسالة"
+        },
+        "url": {
+          "label": "الرابط"
+        },
+        "accent": {
+          "label": "لون التمييز"
+        },
+        "background": {
+          "label": "الخلفية"
+        },
+        "text_color": {
+          "label": "لون النص"
+        }
+      }
+    },
+    "ko": {
+      "name": "QR 행동 유도",
+      "description": "링크를 여는 QR 코드가 있는 메시지입니다.",
+      "options": {
+        "headline": {
+          "label": "헤드라인"
+        },
+        "message": {
+          "label": "메시지"
+        },
+        "url": {
+          "label": "링크"
+        },
+        "accent": {
+          "label": "강조 색상"
+        },
+        "background": {
+          "label": "배경"
+        },
+        "text_color": {
+          "label": "텍스트 색상"
+        }
+      }
+    },
+    "ja": {
+      "name": "QRコードで行動を促す",
+      "description": "リンクを開くQRコード付きのメッセージ。",
+      "options": {
+        "headline": {
+          "label": "見出し"
+        },
+        "message": {
+          "label": "メッセージ"
+        },
+        "url": {
+          "label": "リンク"
+        },
+        "accent": {
+          "label": "アクセントカラー"
+        },
+        "background": {
+          "label": "背景"
+        },
+        "text_color": {
+          "label": "文字色"
+        }
+      }
+    }
+  },
+  "fonts": []
+}

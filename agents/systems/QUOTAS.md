@@ -44,8 +44,9 @@ organizations cannot exceed it together.
 `networks.max_storage_mb` (`nil` means no limit) caps the storage of all a
 network's organizations together: their media files and copied feed media.
 `Castmill.Quotas.check_storage/2` checks it together with the organization's
-`storage` quota; uploads and feed media copies use it, and it returns
-`{:error, :quota_exceeded}` or `{:error, :network_storage_exceeded}`. Set it with
+`storage` quota; uploads, feed media copies and widget designer assets use
+it, and it returns `{:error, :quota_exceeded}` or
+`{:error, :network_storage_exceeded}`. Set it with
 `Castmill.Networks.set_storage_limit/2` (trusted code only, like the device
 limit); `Castmill.Quotas.get_network_storage_used/1` returns the bytes in use.
 
@@ -140,7 +141,8 @@ Castmill.Quotas.has_organization_enough_quota?(organization_id, resource, amount
 Castmill.Quotas.has_network_enough_quota?(network_id, resource, amount)
 
 # Get current usage for a resource (count for most resources, bytes for :storage;
-# storage includes media files and copied data feed media)
+# storage includes media files, copied data feed media and widget designer
+# assets, see WIDGET-AUTHORING.md)
 Castmill.Quotas.get_quota_used_for_organization(organization_id, schema_module)
 Castmill.Quotas.get_quota_used_for_organization(organization_id, :storage)
 ```

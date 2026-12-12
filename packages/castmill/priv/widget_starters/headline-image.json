@@ -1,0 +1,379 @@
+{
+  "id": "headline-image",
+  "order": 2,
+  "name": "Headline + image",
+  "description": "A headline and short text next to an image; stacks in portrait.",
+  "aspect_ratio": "16:9",
+  "template": {
+    "type": "group",
+    "name": "root",
+    "fontScale": true,
+    "previewTime": 1000,
+    "style": {
+      "position": "relative",
+      "width": "100%",
+      "height": "100%",
+      "overflow": "hidden",
+      "box-sizing": "border-box",
+      "font-family": "Helvetica, Arial, sans-serif",
+      "background": {
+        "key": "options.background",
+        "default": "#0f172a"
+      }
+    },
+    "components": [
+      {
+        "type": "group",
+        "name": "media",
+        "style": {
+          "position": "absolute",
+          "left": "0",
+          "top": "0",
+          "width": "50%",
+          "height": "100%",
+          "overflow": "hidden"
+        },
+        "$styles": [
+          {
+            "filter": {
+              "@shape": "portrait"
+            },
+            "style": {
+              "width": "100%",
+              "height": "50%"
+            }
+          }
+        ],
+        "components": [
+          {
+            "type": "image",
+            "name": "image",
+            "opts": {
+              "url": {
+                "key": "options.image"
+              },
+              "size": "cover"
+            },
+            "style": {
+              "width": "100%",
+              "height": "100%"
+            }
+          }
+        ]
+      },
+      {
+        "type": "group",
+        "name": "copy",
+        "style": {
+          "position": "absolute",
+          "left": "50%",
+          "top": "0",
+          "width": "50%",
+          "height": "100%",
+          "padding": "6em",
+          "box-sizing": "border-box"
+        },
+        "$styles": [
+          {
+            "filter": {
+              "@shape": "portrait"
+            },
+            "style": {
+              "left": "0",
+              "top": "50%",
+              "width": "100%",
+              "height": "50%"
+            }
+          }
+        ],
+        "animations": [
+          {
+            "keyframes": [
+              {
+                "from": {
+                  "opacity": 0,
+                  "yPercent": 6,
+                  "duration": 0.8,
+                  "ease": "power2.out"
+                }
+              }
+            ]
+          }
+        ],
+        "components": [
+          {
+            "type": "text",
+            "name": "headline",
+            "opts": {
+              "text": {
+                "key": "options.headline",
+                "default": "Your headline here"
+              },
+              "autofit": {
+                "maxSize": 9
+              }
+            },
+            "style": {
+              "height": "55%",
+              "color": {
+                "key": "options.text_color",
+                "default": "#ffffff"
+              },
+              "font-weight": "700",
+              "line-height": "1.1em"
+            }
+          },
+          {
+            "type": "text",
+            "name": "body",
+            "opts": {
+              "text": {
+                "key": "options.body",
+                "default": ""
+              },
+              "autofit": {
+                "maxSize": 4.5
+              }
+            },
+            "style": {
+              "height": "35%",
+              "margin-top": "5%",
+              "color": {
+                "key": "options.text_color",
+                "default": "#ffffff"
+              },
+              "line-height": "1.3em"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "options_schema": {
+    "headline": {
+      "type": "string",
+      "default": "Your headline here",
+      "order": 1
+    },
+    "body": {
+      "type": "string",
+      "default": "Add a short text that supports the headline.",
+      "order": 2
+    },
+    "image": {
+      "type": "url",
+      "order": 3
+    },
+    "background": {
+      "type": "color",
+      "default": "#0f172a",
+      "order": 4
+    },
+    "text_color": {
+      "type": "color",
+      "default": "#ffffff",
+      "order": 5
+    }
+  },
+  "fixtures": [
+    {
+      "name": "Default",
+      "options": {
+        "image": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNjAgOTAiPjxkZWZzPjxsaW5lYXJHcmFkaWVudCBpZD0iZyIgeDE9IjAiIHkxPSIwIiB4Mj0iMSIgeTI9IjEiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iIzBlYTVlOSIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzFlM2E4YSIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPjxyZWN0IHdpZHRoPSIxNjAiIGhlaWdodD0iOTAiIGZpbGw9InVybCgjZykiLz48L3N2Zz4="
+      },
+      "data": {}
+    }
+  ],
+  "translations": {
+    "en": {
+      "name": "Headline + image",
+      "description": "A headline and short text next to an image; stacks in portrait.",
+      "options": {
+        "headline": {
+          "label": "Headline"
+        },
+        "body": {
+          "label": "Text"
+        },
+        "image": {
+          "label": "Image"
+        },
+        "background": {
+          "label": "Background"
+        },
+        "text_color": {
+          "label": "Text color"
+        }
+      }
+    },
+    "es": {
+      "name": "Titular e imagen",
+      "description": "Un titular y un texto breve junto a una imagen; se apila en vertical.",
+      "options": {
+        "headline": {
+          "label": "Titular"
+        },
+        "body": {
+          "label": "Texto"
+        },
+        "image": {
+          "label": "Imagen"
+        },
+        "background": {
+          "label": "Fondo"
+        },
+        "text_color": {
+          "label": "Color del texto"
+        }
+      }
+    },
+    "sv": {
+      "name": "Rubrik och bild",
+      "description": "En rubrik och kort text bredvid en bild; staplas i stående format.",
+      "options": {
+        "headline": {
+          "label": "Rubrik"
+        },
+        "body": {
+          "label": "Text"
+        },
+        "image": {
+          "label": "Bild"
+        },
+        "background": {
+          "label": "Bakgrund"
+        },
+        "text_color": {
+          "label": "Textfärg"
+        }
+      }
+    },
+    "de": {
+      "name": "Überschrift und Bild",
+      "description": "Eine Überschrift und kurzer Text neben einem Bild; im Hochformat untereinander.",
+      "options": {
+        "headline": {
+          "label": "Überschrift"
+        },
+        "body": {
+          "label": "Text"
+        },
+        "image": {
+          "label": "Bild"
+        },
+        "background": {
+          "label": "Hintergrund"
+        },
+        "text_color": {
+          "label": "Textfarbe"
+        }
+      }
+    },
+    "fr": {
+      "name": "Titre et image",
+      "description": "Un titre et un court texte à côté d'une image ; empilés en portrait.",
+      "options": {
+        "headline": {
+          "label": "Titre"
+        },
+        "body": {
+          "label": "Texte"
+        },
+        "image": {
+          "label": "Image"
+        },
+        "background": {
+          "label": "Arrière-plan"
+        },
+        "text_color": {
+          "label": "Couleur du texte"
+        }
+      }
+    },
+    "zh": {
+      "name": "标题和图片",
+      "description": "图片旁的标题和简短文字；竖屏时上下排列。",
+      "options": {
+        "headline": {
+          "label": "标题"
+        },
+        "body": {
+          "label": "正文"
+        },
+        "image": {
+          "label": "图片"
+        },
+        "background": {
+          "label": "背景"
+        },
+        "text_color": {
+          "label": "文字颜色"
+        }
+      }
+    },
+    "ar": {
+      "name": "عنوان وصورة",
+      "description": "عنوان ونص قصير بجانب صورة؛ يتراصّان في الوضع الرأسي.",
+      "options": {
+        "headline": {
+          "label": "العنوان"
+        },
+        "body": {
+          "label": "النص"
+        },
+        "image": {
+          "label": "الصورة"
+        },
+        "background": {
+          "label": "الخلفية"
+        },
+        "text_color": {
+          "label": "لون النص"
+        }
+      }
+    },
+    "ko": {
+      "name": "헤드라인과 이미지",
+      "description": "이미지 옆의 헤드라인과 짧은 텍스트로, 세로 화면에서는 위아래로 배치됩니다.",
+      "options": {
+        "headline": {
+          "label": "헤드라인"
+        },
+        "body": {
+          "label": "본문"
+        },
+        "image": {
+          "label": "이미지"
+        },
+        "background": {
+          "label": "배경"
+        },
+        "text_color": {
+          "label": "텍스트 색상"
+        }
+      }
+    },
+    "ja": {
+      "name": "見出しと画像",
+      "description": "画像の横に見出しと短い文章。縦向きでは縦に並びます。",
+      "options": {
+        "headline": {
+          "label": "見出し"
+        },
+        "body": {
+          "label": "本文"
+        },
+        "image": {
+          "label": "画像"
+        },
+        "background": {
+          "label": "背景"
+        },
+        "text_color": {
+          "label": "文字色"
+        }
+      }
+    }
+  },
+  "fonts": []
+}

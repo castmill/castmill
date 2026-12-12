@@ -213,7 +213,7 @@ defmodule Castmill.Widgets.Packages do
              else: {:ok, nil}
            ),
          {:ok, _} <- Integrations.sync_integration_from_meta(widget),
-         {:ok, version, pruned_keys} <- record_package(widget, package, opts[:uploaded_by]) do
+         {:ok, version, pruned_keys} <- record_version(widget, package, opts[:uploaded_by]) do
       {:ok, %{widget: widget, created: created?, version: version, warnings: warnings(widget)},
        pruned_keys}
     end
@@ -237,8 +237,12 @@ defmodule Castmill.Widgets.Packages do
     end
   end
 
-  # A transaction lock on the slug, for every node.
-  defp lock_slug(slug) do
+  @doc """
+  Takes a transaction lock on a widget slug's assets: storing, committing and
+  releasing them hold it, so cleanup never deletes an asset that a concurrent
+  write stored but has not committed yet.
+  """
+  def lock_slug(slug) do
     Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", ["widget-package:#{slug}"])
   end
 
@@ -246,15 +250,10 @@ defmodule Castmill.Widgets.Packages do
   def managed?(%Widget{meta: %{"managed_by" => by}}) when is_binary(by) and by != "", do: true
   def managed?(_widget), do: false
 
-  # Same content, same key: unchanged assets are stored once.
   defp store_assets(slug, %{files: files}, store) when map_size(files) > 0 do
     Enum.reduce_while(files, {:ok, %{}, []}, fn {path, info}, {:ok, urls, keys} ->
-      body = File.read!(info.path)
-      hash = :crypto.hash(:sha256, body) |> Base.encode16(case: :lower) |> binary_part(0, 16)
-      key = "widget-assets/#{slug}/#{hash}/#{String.replace_prefix(path, "assets/", "")}"
-
-      case store.(key, body, info.type) do
-        {:ok, url} ->
+      case store_asset(slug, path, File.read!(info.path), info.type, store) do
+        {:ok, url, key} ->
           {:cont, {:ok, Map.put(urls, path, url), [key | keys]}}
 
         {:error, reason} ->
@@ -265,7 +264,26 @@ defmodule Castmill.Widgets.Packages do
 
   defp store_assets(_slug, _assets, _store), do: {:ok, %{}, []}
 
-  defp release_assets(slug, keys, opts) do
+  @doc """
+  Stores one asset of a widget (`path` as in its package, e.g.
+  `assets/images/logo.png`) in public storage under a content-hash key: same
+  content, same key, so unchanged assets are stored once and a key's content
+  never changes. Call it holding `lock_slug/1`. Returns `{:ok, url, key}` or
+  `{:error, reason}`.
+  """
+  def store_asset(slug, path, body, content_type, store \\ &Castmill.PublicStorage.put/3) do
+    hash = :crypto.hash(:sha256, body) |> Base.encode16(case: :lower) |> binary_part(0, 16)
+    key = "widget-assets/#{slug}/#{hash}/#{String.replace_prefix(path, "assets/", "")}"
+
+    with {:ok, url} <- store.(key, body, content_type), do: {:ok, url, key}
+  end
+
+  @doc """
+  Deletes the assets among `keys` that no kept version, widget draft or saved
+  playlist item of the slug's widget uses (call it after the transaction that
+  stopped using them commits). Takes the `:delete` option of `install/3`.
+  """
+  def release_assets(slug, keys, opts \\ []) do
     delete = Keyword.get(opts, :delete, &Castmill.PublicStorage.delete/1)
 
     Repo.transaction(fn ->
@@ -279,6 +297,14 @@ defmodule Castmill.Widgets.Packages do
           select: p.asset_keys
         )
         |> Repo.all()
+        |> Kernel.++(
+          Repo.all(
+            from(d in Castmill.Widgets.WidgetDraft,
+              where: fragment("? && ?", d.asset_keys, type(^keys, {:array, :string})),
+              select: d.asset_keys
+            )
+          )
+        )
         |> List.flatten()
         |> MapSet.new()
 
@@ -313,6 +339,25 @@ defmodule Castmill.Widgets.Packages do
     end)
 
     :ok
+  end
+
+  @doc """
+  The public storage keys a widget's kept versions and draft use (release them
+  with `release_assets/3` after deleting the widget).
+  """
+  def asset_keys(widget_id) do
+    from(p in WidgetPackage, where: p.widget_id == ^widget_id, select: p.asset_keys)
+    |> Repo.all()
+    |> Kernel.++(
+      Repo.all(
+        from(d in Castmill.Widgets.WidgetDraft,
+          where: d.widget_id == ^widget_id,
+          select: d.asset_keys
+        )
+      )
+    )
+    |> List.flatten()
+    |> Enum.uniq()
   end
 
   defp defer_assets(_slug, []), do: :ok
@@ -506,8 +551,14 @@ defmodule Castmill.Widgets.Packages do
   defp validate_saved_data(_schema, nil), do: {:ok, nil}
   defp validate_saved_data(schema, data), do: Schema.validate_data(schema, data)
 
-  # Returns the asset keys of the versions it no longer keeps.
-  defp record_package(widget, package, uploaded_by) do
+  @doc """
+  Records `package` (`filename`, `content_type`, `size`, `sha256`, `content`,
+  `asset_keys`) as the next version of `widget` and drops the versions it no
+  longer keeps. Run it in the transaction that saves the version, holding the
+  slug's lock. Returns `{:ok, version, pruned_keys}`: release the asset keys of
+  the dropped versions with `release_assets/3` after commit.
+  """
+  def record_version(widget, package, uploaded_by) do
     version =
       (Repo.one(
          from(p in WidgetPackage, where: p.widget_id == ^widget.id, select: max(p.version))
@@ -597,14 +648,7 @@ defmodule Castmill.Widgets.Packages do
           with %Widget{network_id: ^network_id} = widget <- lock_widget(widget.id),
                false <- managed?(widget),
                [] <- using_organizations(widget.id) do
-            keys =
-              Repo.all(
-                from(p in WidgetPackage, where: p.widget_id == ^widget.id, select: p.asset_keys)
-              )
-              |> List.flatten()
-
-            keys = keys ++ deferred_asset_keys(slug)
-            keys = Enum.uniq(keys)
+            keys = Enum.uniq(asset_keys(widget.id) ++ deferred_asset_keys(slug))
 
             defer_assets(slug, keys)
 
@@ -636,6 +680,16 @@ defmodule Castmill.Widgets.Packages do
     Repo.one(from(w in Widget, where: w.id == ^widget_id, lock: "FOR UPDATE"))
   end
 
+  @doc """
+  Notifies the playlists using `widget_id` (their devices and automations) that
+  the widget changed, after a new version commits.
+  """
+  def notify_playlists(widget_id) do
+    widget_id
+    |> using_playlists()
+    |> Enum.each(&CastmillWeb.PlaylistController.notify_devices_of_playlist_update/1)
+  end
+
   @doc "The IDs of the playlists with items of `widget_id`."
   def using_playlists(widget_id) do
     from(wc in WidgetConfig,
@@ -665,7 +719,8 @@ defmodule Castmill.Widgets.Packages do
     |> Repo.all()
   end
 
-  defp slugify(name) when is_binary(name) do
+  @doc "A slug for a widget name (lowercase letters, digits and dashes; may be empty)."
+  def slugify(name) when is_binary(name) do
     name
     |> String.downcase()
     |> String.replace(~r/[^a-z0-9\s-]/, "")
@@ -673,5 +728,5 @@ defmodule Castmill.Widgets.Packages do
     |> String.trim("-")
   end
 
-  defp slugify(_name), do: ""
+  def slugify(_name), do: ""
 end
