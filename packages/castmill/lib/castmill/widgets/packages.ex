@@ -536,10 +536,7 @@ defmodule Castmill.Widgets.Packages do
     end
   end
 
-  defp warnings(widget) do
-    {_errors, warnings} = Widgets.TemplateBindings.check(widget.template)
-    Enum.map(warnings, &Widgets.TemplateBindings.describe/1)
-  end
+  defp warnings(widget), do: Widgets.Validation.template_warnings(widget)
 
   @doc "The kept versions of a widget's package, newest first, without their content."
   def list_versions(widget_id) do

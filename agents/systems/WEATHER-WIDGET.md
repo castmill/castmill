@@ -147,6 +147,11 @@ Times are `HH:mm`, or `h A` for `en` with Fahrenheit. Strings are localized in
 
 ## Template rules (enforced by the generator and `weather_widget_test.exs`)
 
+`weather_widget_test.exs` runs the shared template lint
+([WIDGET-TEMPLATE-LINT.md](./WIDGET-TEMPLATE-LINT.md)) and requires no
+findings at all, warnings included; the 30 s chapter period (R1) is the only
+weather-specific check left in the test.
+
 - **R1 Phase-locked loops.** Every timed entry is
   `{"init": {"repeat": -1}, "coast": true, "keyframes": [...]}` with no
   `start` and no `repeatDelay`. Chapter (non-decorative) loops last exactly
@@ -180,7 +185,8 @@ also runs with `motion: "still"`.
 - Template: about 238 KB minified. This is above the design's 120 KB
   estimate, because it carries three story layouts (paged, docked portrait,
   docked strip) and two branches (animated and still) per glyph layer; the
-  server test caps it at 240 KB so it cannot grow unnoticed.
+  lint's 240 KB size warning, which the server test treats as a failure,
+  keeps it from growing unnoticed.
 - The optional numeral font (`CastmillWeatherNumerals`, an OFL Barlow
   Condensed Bold subset, about 3 KB WOFF2) falls back to Roboto Condensed /
   Arial Narrow. Players older than the optional-font support block the item

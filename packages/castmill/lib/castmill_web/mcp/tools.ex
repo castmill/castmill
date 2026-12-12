@@ -250,6 +250,26 @@ defmodule CastmillWeb.MCP.Tools do
     end
   end
 
+  def build_request("validate_widget", args, agent) do
+    data = Map.get(args, "data")
+
+    target =
+      case args do
+        %{"widget_id" => _} ->
+          with {:ok, id} <- id_arg(args, "widget_id"), do: {:ok, %{"widget_id" => id}}
+
+        %{"widget" => widget} when is_map(widget) ->
+          {:ok, %{"widget" => widget}}
+
+        _ ->
+          {:error, "Pass either 'widget_id' or a 'widget' object."}
+      end
+
+    with {:ok, body} <- target do
+      {:ok, "POST", org_path(agent, "/widgets/validate"), [body: maybe_put(body, "data", data)]}
+    end
+  end
+
   def build_request("add_playlist_item", args, agent) do
     with {:ok, playlist_id} <- id_arg(args, "playlist_id"),
          {:ok, widget_id} <- id_arg(args, "widget_id"),
@@ -884,6 +904,38 @@ defmodule CastmillWeb.MCP.Tools do
         "title" => "Get widget",
         "description" => "Gets a widget, including its options and data schemas.",
         "inputSchema" => object(%{"widget_id" => @id_schema}, ["widget_id"]),
+        "annotations" => read_only()
+      },
+      %{
+        "name" => "validate_widget",
+        "title" => "Validate widget",
+        "description" =>
+          "Checks a widget definition without saving it: template bindings, the options " <>
+            "and data schemas, optional sample data and the template lint (component " <>
+            "types and opts, what the engine applies, Chrome 38 CSS, switch defaults, " <>
+            "animations, video decoder budget, fonts, size). Pass widget_id for an " <>
+            "existing widget or an inline widget. Returns {valid, errors, warnings, " <>
+            "findings: [{severity, rule, path, node_name, message_key, params, message}]}; " <>
+            "errors block saving. Rules: resource castmill://docs/widget-authoring.",
+        "inputSchema" =>
+          object(%{
+            "widget_id" => @id_schema,
+            "widget" => %{
+              "type" => "object",
+              "description" => "Inline widget: {template, options_schema?, data_schema?, fonts?}",
+              "properties" => %{
+                "template" => %{"type" => "object"},
+                "options_schema" => %{"type" => "object"},
+                "data_schema" => %{"type" => "object"},
+                "fonts" => %{"type" => "array", "items" => %{"type" => "object"}}
+              },
+              "required" => ["template"]
+            },
+            "data" => %{
+              "type" => "object",
+              "description" => "Sample data, checked against the data schema"
+            }
+          }),
         "annotations" => read_only()
       },
       %{

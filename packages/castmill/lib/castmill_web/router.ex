@@ -508,6 +508,12 @@ defmodule CastmillWeb.Router do
     get("/organizations/:organization_id/widgets", OrganizationController, :list_widgets)
     post("/organizations/:organization_id/widgets", OrganizationController, :create_widget)
 
+    post(
+      "/organizations/:organization_id/widgets/validate",
+      OrganizationController,
+      :validate_widget
+    )
+
     # Get a widget by ID
     get(
       "/organizations/:organization_id/widgets/:widget_id",

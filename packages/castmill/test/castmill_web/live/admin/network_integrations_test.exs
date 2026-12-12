@@ -26,7 +26,7 @@ defmodule CastmillWeb.Live.Admin.NetworkIntegrationsTest do
       Widgets.create_widget(%{
         name: "Spotify Widget #{System.unique_integer([:positive])}",
         slug: "spotify-#{System.unique_integer([:positive])}",
-        template: %{"html" => "<div>Spotify</div>"},
+        template: %{"type" => "group"},
         is_system: true
       })
 
@@ -311,7 +311,7 @@ defmodule CastmillWeb.Live.Admin.NetworkIntegrationsTest do
         Widgets.create_widget(%{
           name: "Weather #{System.unique_integer([:positive])}",
           slug: "weather-#{System.unique_integer([:positive])}",
-          template: %{"html" => "<div>Weather</div>"},
+          template: %{"type" => "group"},
           is_system: true
         })
 
@@ -351,7 +351,7 @@ defmodule CastmillWeb.Live.Admin.NetworkIntegrationsTest do
         Widgets.create_widget(%{
           name: "Weather #{System.unique_integer([:positive])}",
           slug: "weather-#{System.unique_integer([:positive])}",
-          template: %{"html" => "<div>Weather</div>"},
+          template: %{"type" => "group"},
           is_system: true
         })
 

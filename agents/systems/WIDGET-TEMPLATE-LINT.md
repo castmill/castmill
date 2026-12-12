@@ -1,0 +1,130 @@
+# Widget Template Lint
+
+Checks a widget definition (`template`, `fonts`, `data_schema`) against what
+the template engine renders and what the oldest supported players (Android
+5.1 Crosswalk = Chrome 38, old WebOS) accept. One rule table, two
+implementations that must agree:
+
+| Piece                    | Location                                                            |
+| ------------------------ | ------------------------------------------------------------------- |
+| Rule table (data)        | `packages/player/src/widgets/template/lint/rules.json`             |
+| Elixir                   | `Castmill.Widgets.TemplateLint` (`lib/castmill/widgets/template_lint.ex`) |
+| TypeScript               | `lintTemplate` in `@castmill/player/lint` (`src/widgets/template/lint/index.ts`) |
+| Shared cases             | `packages/player/tests/fixtures/template-lint-cases.json`          |
+| Combined dry run         | `Castmill.Widgets.Validation` (bindings + schemas + lint)           |
+
+The Elixir module reads `rules.json` at compile time (`@external_resource`),
+so the backend build needs the player package next to it (the root
+`Dockerfile` copies the whole repository).
+
+## Report shape
+
+```json
+{ "severity": "error", "rule": "css-unsupported",
+  "path": "/template/components/0/style/display", "node_name": "title",
+  "message_key": "templateLint.css-unsupported",
+  "params": { "property": "display", "feature": "grid" } }
+```
+
+- `path` is a JSON pointer into the widget (`/template/...`, `/fonts/0`).
+- `message_key` is `templateLint.<rule>` for future localized UIs; English
+  messages come from `rules.json` (`TemplateLint.describe/1` and `message/1`,
+  `describeLintFinding`), with `{param}` placeholders.
+- Findings come in traversal order: depth first, children by index, map keys
+  sorted, a fixed rule order per node; widget-level findings (unbound data
+  keys, size, fonts) last. Both implementations must keep this order.
+
+## Severity
+
+**Errors** break rendering as written: the player throws, drops the
+composition, or the CSS is invalid on Chrome 38 (the declaration is dropped,
+collapsing layout or colour). **Warnings** degrade rendering or are ignored.
+
+| Category  | Errors                                                     | Warnings                                                                   |
+| --------- | ---------------------------------------------------------- | -------------------------------------------------------------------------- |
+| structure | `unknown-type`, `children`, `missing-opts`                 | `unknown-key`, `unknown-opt`, `deprecated-type`                            |
+| engine    | `styles-ignored`, `styles-shape`, `animation-shape`        | `animations-ignored`                                                       |
+| css       | `css-unsupported` (grid, `var()`, `clamp/min/max()`, `#rrggbbaa`, `aspect-ratio`, `inset`, unprefixed `filter`, ...) | `css-degraded` (`gap`, `sticky`), `font-scale-unit` (px/rem/vw under `fontScale`) |
+| bindings  | `switch-default`, `filter-value`                           | `unbound-data-key`                                                         |
+| animation |                                                            | `animated-text`, `animation-transform-style`, `animation-property`, `animated-data-uri`, `perpetual-loop`, `one-shot-conditioned` |
+| media     | `video-in-list` (two decoders at most)                     |                                                                            |
+| text      |                                                            | `autofit-min-size`                                                         |
+| size      |                                                            | `template-size` (240 KB of JSON)                                           |
+| fonts     |                                                            | `font-required`, `font-stack`                                              |
+
+Notes on the choices:
+
+- Engine honesty was verified against the player: only `group` and `text`
+  pass `$styles` through `fromJSON` (`styles-ignored` is an error because the
+  designed breakpoint never applies); only `group`, `text`, `image`,
+  `qr-code` and `web` call `applyAnimations` (ignored animations are only
+  decoration, so a warning). Every type except `group` dereferences `opts`.
+- `gap` is a warning: three shipped system widgets (location demo, RSS news,
+  stock ticker) use it, and Chrome 38 only loses the spacing.
+- `switch-default` is an error: `@shape`/`@size` are undefined on old players,
+  so a switch on them without `default` renders nothing exactly there.
+- Weather-specific conventions (30 s chapter loops, the 4-layer budget per
+  scene) are not generic and stay in `weather_widget_test.exs` / the docs.
+- `unbound-data-key` only runs when a `data_schema` or sample data exists and
+  checks the first path segment after `data.`.
+- CSS checks read only what a style value can render: literals and the
+  value-producing parts of bindings (`key` default, `switch` cases, `cond`
+  then/else, `first`, `concat`, `fmt`, `list` items/item/join), never key
+  paths or comparison operands.
+- A CSS value pattern with `properties` in `rules.json` only applies to those
+  properties (`grid` to `display`, `sticky` to `position`), so a font named
+  "Grid Sans" is fine.
+- `video-in-list` looks at every list/scroller ancestor: a single-page list
+  (`activeOnly: true`, `pageSize: 1`) inside a scroller or another list is
+  still repeated.
+- Params echo template values as given (any JSON); English messages print
+  objects and arrays as JSON.
+
+## Where it runs
+
+- `Widget.changeset/2` adds the **errors** as `:template` errors, so
+  package uploads, network packages, `widgets-loader` system widgets and
+  `Widgets.create_widget/1` reject templates players cannot render. It only
+  runs when the template changes.
+- Upload responses (`POST /organizations/:id/widgets`, network packages)
+  return the **warnings** with the binding warnings as `template_warnings`
+  (`Validation.template_warnings/1`).
+- `POST /dashboard/organizations/:id/widgets/validate` (body `widget_id` or
+  `widget`, optional `data`) returns
+  `{valid, errors, warnings, findings, truncated}` from
+  `Validation.report/2`; at most 200 findings, errors first, whole findings
+  within 80,000 bytes of JSON (MCP results are capped at 100,000), string
+  params and node names cut to 500 characters, `truncated` when any were left out. Sample
+  `data` is only checked when the data schema is valid. Binding and
+  schema problems use the same shape with rules `bindings`,
+  `options-schema`, `data-schema` and `data` (`message_key`
+  `widgetValidation.<rule>`). The MCP `validate_widget` tool maps to it.
+- The MCP resource `castmill://docs/widget-authoring` is
+  `priv/mcp/widget-authoring.md` plus `TemplateLint.rules_markdown/0`
+  (components, rules, CSS lists generated from `rules.json`).
+- The dashboard designer will import `@castmill/player/lint` for live
+  feedback. The subpath is a separate Vite entry (`dist/lint.js`); it is not
+  exported from `src/index.ts`, so `dist/index.js`, which devices bundle,
+  does not change.
+
+## Changing rules
+
+1. Edit `rules.json` (severity, message, lists) or both implementations for
+   new logic, keeping the traversal and rule order identical.
+2. Add or update a case in `template-lint-cases.json`; every rule except
+   `template-size` must appear in some case (both test suites check).
+3. Run `MIX_ENV=test mix test test/castmill/widgets/template_lint_test.exs`
+   (also asserts that every widget in the test database has no errors) and
+   `yarn workspace @castmill/player build && npx mocha tests/template-lint.spec.ts`
+   in `packages/player`.
+4. A new error rejects existing widgets when their template next changes,
+   and `widgets-loader` then skips the shipped JSON widgets (migrations write
+   system widgets without the changeset): check every system widget first or
+   make the rule a warning.
+
+## Tests
+
+- `packages/castmill/test/castmill/widgets/template_lint_test.exs`
+- `packages/castmill/test/castmill/widgets/weather_widget_test.exs`
+- `packages/castmill/test/castmill_web/controllers/mcp_controller_test.exs`
+- `packages/player/tests/template-lint.spec.ts`

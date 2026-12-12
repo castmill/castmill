@@ -132,7 +132,7 @@ defmodule Castmill.Widgets.ScopeTest do
       Widgets.create_organization_widget(ctx.org_a.id, %{
         "name" => "Sneaky",
         "slug" => "sneaky",
-        "template" => %{},
+        "template" => %{"type" => "group"},
         "is_system" => true,
         "network_id" => ctx.network.id,
         "restricted" => true
@@ -150,7 +150,7 @@ defmodule Castmill.Widgets.ScopeTest do
         "name" => "Renamed",
         "is_system" => true,
         "organization_id" => ctx.org_b.id,
-        "template" => %{"type" => "text"}
+        "template" => %{"type" => "text", "opts" => %{"text" => ""}}
       })
 
     assert widget.name == "Renamed"

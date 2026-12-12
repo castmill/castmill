@@ -4,7 +4,10 @@ AI agents (Claude, Copilot, Cursor, ...) control Castmill through a
 [Model Context Protocol](https://modelcontextprotocol.io) server at `POST /mcp`.
 Human documentation: `packages/website/docs/dashboard/ai-agents.md`.
 Agent-facing guide (served as the MCP resource `castmill://docs/agent-guide`):
-`packages/castmill/priv/mcp/agent-guide.md`.
+`packages/castmill/priv/mcp/agent-guide.md`. Widget authoring guide (resource
+`castmill://docs/widget-authoring`): `priv/mcp/widget-authoring.md` plus the
+rule catalogue generated from the template lint table (see
+`WIDGET-TEMPLATE-LINT.md`), so it cannot drift from the checks.
 
 ## Design principles
 
@@ -43,7 +46,7 @@ Agents have their own quota (`agents`, see `QUOTAS.md`), checked by
 | ---------------------------------------------- | -------------------------------------------------------------------------------------- |
 | `Castmill.Agents`                              | Create/update/delete agents, rotate/revoke/authenticate secrets, log and list actions |
 | `CastmillWeb.MCPController`                    | Auth via `Authorization` header (401 + `www-authenticate`), 403 for blocked user/org  |
-| `CastmillWeb.MCP.Server`                       | JSON-RPC 2.0: `initialize`, `ping`, `tools/*`, `resources/*`, batches, notifications |
+| `CastmillWeb.MCP.Server`                       | JSON-RPC 2.0: `initialize`, `ping`, `tools/*`, `resources/*` (agent guide, widget authoring), batches, notifications |
 | `CastmillWeb.MCP.Tools`                        | Tool schemas, argument validation → `{method, path, opts}`, result shaping            |
 | `CastmillWeb.MCP.Dispatcher`                   | Builds the in-process conn with a signed dashboard token, calls the Endpoint          |
 | `CastmillWeb.AgentController`                  | Management API for the dashboard (admins manage; managers read)                       |
@@ -94,6 +97,18 @@ in the path.
 - Resources an agent creates record the agent's own user as their creator
   (`created_by`), not the person who prompted it; resource lists return each
   item's creator `{id, name}`.
+
+## Widget tools
+
+`list_widgets` and `get_widget` map to `GET .../widgets[/:id]`.
+`validate_widget` maps to `POST /dashboard/organizations/:org/widgets/validate`
+(any role that may show widgets; saves nothing) with either `widget_id` (an
+available widget) or an inline `widget` (`template`, `options_schema`,
+`data_schema`, `fonts`) and optional sample `data`. It returns
+`Castmill.Widgets.Validation.report/2`: `{valid, errors, warnings, findings,
+truncated}`, at most 200 findings in the `TemplateLint` shape plus `message`,
+which keeps results far below the 100 KB cap. See
+[WIDGET-TEMPLATE-LINT.md](./WIDGET-TEMPLATE-LINT.md).
 
 ## Automation tools
 

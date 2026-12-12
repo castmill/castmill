@@ -1,0 +1,334 @@
+{
+  "$comment": "Template lint rule table, shared by Castmill.Widgets.TemplateLint (Elixir) and lintTemplate (@castmill/player/lint). Edit it here; both read it. A css value pattern with `properties` only applies to those properties. Cases: packages/player/tests/fixtures/template-lint-cases.json. Docs: agents/systems/WIDGET-TEMPLATE-LINT.md.",
+  "version": 1,
+  "nodeKeys": [
+    "type",
+    "name",
+    "style",
+    "$styles",
+    "filter",
+    "when",
+    "animations",
+    "opts"
+  ],
+  "rootKeys": ["fontScale", "previewTime"],
+  "components": {
+    "group": {
+      "keys": ["components", "context"],
+      "children": "components",
+      "opts": ["limit"],
+      "styles": true,
+      "animations": true
+    },
+    "text": {
+      "keys": ["editable"],
+      "opts": ["text", "autofit"],
+      "requiresOpts": true,
+      "styles": true,
+      "animations": true
+    },
+    "image": {
+      "opts": [
+        "url",
+        "src",
+        "fallbackUrl",
+        "fallback",
+        "size",
+        "autozoom",
+        "duration",
+        "motion"
+      ],
+      "requiresOpts": true,
+      "animations": true
+    },
+    "video": {
+      "opts": ["url", "size", "muted", "loop"],
+      "requiresOpts": true,
+      "video": true
+    },
+    "web": {
+      "opts": ["url", "duration"],
+      "requiresOpts": true,
+      "animations": true
+    },
+    "qr-code": {
+      "opts": [
+        "content",
+        "foregroundColor",
+        "backgroundColor",
+        "errorCorrectionLevel",
+        "duration"
+      ],
+      "requiresOpts": true,
+      "animations": true
+    },
+    "paginated-list": {
+      "keys": ["component"],
+      "children": "component",
+      "opts": [
+        "items",
+        "pageDuration",
+        "pageSize",
+        "activeOnly",
+        "resume",
+        "transition",
+        "transitionDuration"
+      ],
+      "requiresOpts": true,
+      "list": true
+    },
+    "list": { "deprecated": "paginated-list" },
+    "scroller": {
+      "keys": ["component"],
+      "children": "component",
+      "opts": ["items", "direction", "speed", "gap", "delay"],
+      "requiresOpts": true,
+      "scroller": true
+    },
+    "image-carousel": {
+      "opts": ["images", "imageDuration", "transition"],
+      "requiresOpts": true
+    },
+    "layout": {
+      "opts": ["layoutRef", "zones", "aspectRatio", "containers"],
+      "requiresOpts": true
+    }
+  },
+  "css": {
+    "css-unsupported": {
+      "properties": [
+        "aspect-ratio",
+        "inset",
+        "backdrop-filter",
+        "mix-blend-mode",
+        "filter",
+        "clip-path",
+        "mask",
+        "animation",
+        "grid-template-columns",
+        "grid-template-rows",
+        "grid-template-areas",
+        "grid-area",
+        "grid-column",
+        "grid-row"
+      ],
+      "values": [
+        {
+          "name": "grid",
+          "pattern": "\\bgrid\\b",
+          "properties": ["display"]
+        },
+        { "name": "var()", "pattern": "var\\(" },
+        { "name": "clamp()/min()/max()", "pattern": "\\b(clamp|min|max)\\(" },
+        { "name": "conic-gradient", "pattern": "conic-gradient" },
+        {
+          "name": "#rrggbbaa",
+          "pattern": "#[0-9a-fA-F]{8}\\b|#[0-9a-fA-F]{4}\\b"
+        }
+      ]
+    },
+    "css-degraded": {
+      "properties": ["gap", "row-gap", "column-gap"],
+      "values": [
+        {
+          "name": "sticky",
+          "pattern": "\\bsticky\\b",
+          "properties": ["position"]
+        }
+      ]
+    },
+    "font-scale-unit": {
+      "fontScaleOnly": true,
+      "values": [
+        {
+          "name": "px/rem/viewport unit",
+          "pattern": "\\d(px|rem|vw|vh|vmin|vmax)\\b|^(px|rem|vw|vh|vmin|vmax)$"
+        }
+      ]
+    }
+  },
+  "genericFontFamilies": [
+    "serif",
+    "sans-serif",
+    "monospace",
+    "cursive",
+    "fantasy",
+    "system-ui",
+    "inherit",
+    "initial"
+  ],
+  "animationProperties": [
+    "x",
+    "y",
+    "xPercent",
+    "yPercent",
+    "scale",
+    "scaleX",
+    "scaleY",
+    "rotation",
+    "rotate",
+    "rotationX",
+    "rotationY",
+    "rotationZ",
+    "rotateX",
+    "rotateY",
+    "rotateZ",
+    "skewX",
+    "skewY",
+    "translateX",
+    "translateY",
+    "z",
+    "transformPerspective",
+    "opacity",
+    "autoAlpha",
+    "transformOrigin",
+    "duration",
+    "delay",
+    "ease",
+    "repeat",
+    "yoyo",
+    "yoyoEase",
+    "repeatDelay",
+    "stagger",
+    "immediateRender",
+    "overwrite"
+  ],
+  "limits": { "templateBytes": 240000 },
+  "rules": {
+    "unknown-type": {
+      "severity": "error",
+      "category": "structure",
+      "message": "Unknown component type {type}: the player cannot render this template."
+    },
+    "children": {
+      "severity": "error",
+      "category": "structure",
+      "message": "A {type} needs {expected}."
+    },
+    "missing-opts": {
+      "severity": "error",
+      "category": "structure",
+      "message": "A {type} needs an opts object."
+    },
+    "unknown-key": {
+      "severity": "warning",
+      "category": "structure",
+      "message": "{key} is not read on a {type} node and is ignored."
+    },
+    "unknown-opt": {
+      "severity": "warning",
+      "category": "structure",
+      "message": "opts.{opt} is not read by a {type} and is ignored."
+    },
+    "deprecated-type": {
+      "severity": "warning",
+      "category": "structure",
+      "message": "{type} is deprecated; use {replacement}."
+    },
+    "styles-ignored": {
+      "severity": "error",
+      "category": "engine",
+      "message": "A {type} ignores $styles; put them on a wrapper group."
+    },
+    "styles-shape": {
+      "severity": "error",
+      "category": "engine",
+      "message": "Each $styles entry needs a style object and, optionally, a filter object."
+    },
+    "animations-ignored": {
+      "severity": "warning",
+      "category": "engine",
+      "message": "A {type} never plays its animations; animate a wrapper group."
+    },
+    "animation-shape": {
+      "severity": "error",
+      "category": "engine",
+      "message": "An animation needs a keyframes array of from, to or set steps."
+    },
+    "css-unsupported": {
+      "severity": "error",
+      "category": "css",
+      "message": "{property}: {feature} is not supported by Chrome 38 players."
+    },
+    "css-degraded": {
+      "severity": "warning",
+      "category": "css",
+      "message": "{property}: {feature} is ignored by Chrome 38 players; use margins or static positioning."
+    },
+    "font-scale-unit": {
+      "severity": "warning",
+      "category": "css",
+      "message": "{property}: {feature} does not follow fontScale; use em or %."
+    },
+    "switch-default": {
+      "severity": "error",
+      "category": "bindings",
+      "message": "The switch on {key} has no default case."
+    },
+    "filter-value": {
+      "severity": "error",
+      "category": "bindings",
+      "message": "Filter {key} compares with strict equality and can only match a string, number, boolean or null."
+    },
+    "unbound-data-key": {
+      "severity": "warning",
+      "category": "bindings",
+      "message": "data.{key} is not in the data schema."
+    },
+    "animated-text": {
+      "severity": "warning",
+      "category": "animation",
+      "message": "Animate a wrapper group instead of the text."
+    },
+    "animation-transform-style": {
+      "severity": "warning",
+      "category": "animation",
+      "message": "The animation overrides this node's transform style; move one of them to a wrapper group."
+    },
+    "animation-property": {
+      "severity": "warning",
+      "category": "animation",
+      "message": "Animating {property} repaints every frame on old players; animate transforms and opacity only."
+    },
+    "animated-data-uri": {
+      "severity": "warning",
+      "category": "animation",
+      "message": "Put inline images on a static child of the animated group."
+    },
+    "perpetual-loop": {
+      "severity": "warning",
+      "category": "animation",
+      "message": "Endless loops need coast: true and no start or repeatDelay ({problem})."
+    },
+    "one-shot-conditioned": {
+      "severity": "warning",
+      "category": "animation",
+      "message": "A one-shot animation under when or filter may mount late and never play."
+    },
+    "video-in-list": {
+      "severity": "error",
+      "category": "media",
+      "message": "Videos in lists need a paginated-list with activeOnly: true and pageSize: 1 (two video decoders at most)."
+    },
+    "autofit-min-size": {
+      "severity": "warning",
+      "category": "text",
+      "message": "autofit.minSize scrolls text that does not fit; size the box so the text fits instead."
+    },
+    "template-size": {
+      "severity": "warning",
+      "category": "size",
+      "message": "The template is {bytes} bytes; keep it under {limit}."
+    },
+    "font-required": {
+      "severity": "warning",
+      "category": "fonts",
+      "message": "Font {name} blocks the item if it fails to load; mark it optional."
+    },
+    "font-stack": {
+      "severity": "warning",
+      "category": "fonts",
+      "message": "font-family {value} has no generic fallback such as sans-serif."
+    }
+  }
+}
