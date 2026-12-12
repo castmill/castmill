@@ -33,6 +33,7 @@ agents/
 | Notifications                        | `agents/systems/notifications.md`       |
 | AI Agents & MCP Server               | `agents/systems/AI-AGENTS-MCP.md`       |
 | Automations (event-driven actions)   | `agents/systems/AUTOMATIONS.md`         |
+| Weather widget (Thermochrome)        | `agents/systems/WEATHER-WIDGET.md`      |
 | White-label email branding           | `agents/systems/EMAIL-BRANDING.md`      |
 | Castmill OS platform (Linux OS)      | `agents/systems/CASTMILL-OS.md`         |
 | Andromote (Android remote control)   | `agents/systems/ANDROMOTE.md`           |

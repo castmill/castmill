@@ -21,6 +21,7 @@ import {
   JsonWidget,
   OptionsDict,
   parseAspectRatio,
+  previewScreenScale,
 } from '@castmill/player';
 import { ResourceManager, Cache, StorageDummy } from '@castmill/cache';
 
@@ -47,6 +48,11 @@ interface WidgetViewProps {
   previewData?: Record<string, any> | null;
   /** Stops playback, e.g. while texts are edited in the preview. */
   paused?: boolean;
+  /**
+   * Width / height of the screen the item plays on (the playlist's), used
+   * when neither a layout option nor the widget fixes an aspect ratio.
+   */
+  fallbackAspectRatio?: number;
 }
 
 /**
@@ -119,7 +125,8 @@ export const applyWidgetMaxItemsFilter = (
 
 export const getWidgetViewAspectRatio = (
   widget: JsonWidget,
-  options?: OptionsDict
+  options?: OptionsDict,
+  fallback?: number
 ): number | null => {
   if (options) {
     for (const value of Object.values(options)) {
@@ -137,7 +144,10 @@ export const getWidgetViewAspectRatio = (
     }
   }
 
-  return parseAspectRatio(widget.aspect_ratio);
+  return (
+    parseAspectRatio(widget.aspect_ratio) ??
+    (fallback && isFinite(fallback) && fallback > 0 ? fallback : null)
+  );
 };
 
 export const getWidgetViewContainerStyle = (
@@ -428,7 +438,13 @@ export const WidgetView: Component<WidgetViewProps> = (props) => {
 
     const playlist = Playlist.fromJSON(jsonPlaylist, resourceManager, {
       target: 'preview',
+      baseUrl: props.baseUrl,
       freezePreviewDuringLoad: true,
+      // Paused, a widget parked at 0:00 shows its settled preview frame.
+      showPreviewFrames: () => !playerUI?.isPlaying,
+      screenScale: previewScreenScale(() =>
+        document.getElementById('player-widget')
+      ),
     });
 
     // Preserve current playback position before swapping instances
@@ -545,7 +561,11 @@ export const WidgetView: Component<WidgetViewProps> = (props) => {
     return {
       ...getWidgetViewContainerStyle(
         size,
-        getWidgetViewAspectRatio(props.widget, props.options)
+        getWidgetViewAspectRatio(
+          props.widget,
+          props.options,
+          props.fallbackAspectRatio
+        )
       ),
       '--preview-available-width': size.width > 0 ? `${size.width}px` : '100%',
     };

@@ -83,6 +83,22 @@ that font update dispatches a window resize and can letterbox the layer.
 Without `ResizeObserver`, observing afterward misses the initial inline-size
 change and leaves portrait widgets with landscape-sized text.
 
+The same measurement sets the reactive `@shape` (`portrait`, `square`,
+`landscape`, `wide`, `ultrawide`) and `@size` (`compact` below a 4px base font,
+else `regular`) globals of `fontScale` templates, before the unchanged-font
+early return so a ratio change at the same base font still updates them. They
+add no browser APIs (the observer falls back to window resize plus a style
+`MutationObserver`). They are undefined on older builds and without
+`fontScale`, so templates must keep the landscape composition in unfiltered
+styles and `switch` defaults. The first value is set while the layer is still
+hidden, so the default-to-real switch is not visible.
+
+Widget fonts marked `"optional": true` never block an item: a failed load (or
+cache fetch) is logged with `console.warn` and the text uses the CSS fallback
+families. Required fonts still block. Older player builds ignore the flag, so
+keep an optional font's file small and reachable over the legacy XHR and
+`file://` paths (CORS) before relying on it.
+
 The legacy adapter player displays English-only UI on Android, WebOS, and
 Electron. Keep startup and diagnostics strings in English; do not add locale
 files or language selection to `packages/platforms/legacy-adapter-player/`.

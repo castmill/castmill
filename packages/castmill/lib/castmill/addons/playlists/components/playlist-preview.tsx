@@ -22,6 +22,7 @@ import {
   PlayerUIControls,
   JsonPlaylist,
   Renderer,
+  previewScreenScale,
 } from '@castmill/player';
 import { safeStringify } from './utils';
 import { ResourceManager, Cache, StorageDummy } from '@castmill/cache';
@@ -45,6 +46,8 @@ interface PlaylistPreviewProps {
   dynamicDurations?: Record<number, number>;
   loadingLabel?: string;
   onReady?: (ref: PlaylistPreviewRef) => void;
+  /** Castmill server URL; root-relative widget fonts load from it. */
+  baseUrl?: string;
 }
 
 export const resolvePlaylistDuration = (
@@ -100,7 +103,11 @@ export const PlaylistPreview: Component<PlaylistPreviewProps> = (props) => {
     const playlistJSON = props.playlist;
     const playlist = Playlist.fromJSON(playlistJSON, resourceManager, {
       target: 'preview',
+      baseUrl: props.baseUrl,
       freezePreviewDuringLoad: () => !previewPlayer?.isPlaying,
+      // Paused, items parked at their start show their preview frame.
+      showPreviewFrames: () => !previewPlayer?.isPlaying,
+      screenScale: previewScreenScale(() => document.getElementById('player')),
     });
     let active = true;
     let cancelPriming: (() => void) | undefined;
@@ -196,11 +203,13 @@ export const PlaylistPreview: Component<PlaylistPreviewProps> = (props) => {
         );
         if (dynamicLayerIndices.length === 0) return getOffsets();
 
+        const stage = document.createElement('div');
         const pl = Playlist.fromJSON(playlistJSON, resourceManager, {
           target: 'preview',
+          baseUrl: props.baseUrl,
           freezePreviewDuringLoad: true,
+          screenScale: previewScreenScale(() => stage),
         });
-        const stage = document.createElement('div');
         const bounds = playerContainer.getBoundingClientRect();
         Object.assign(stage.style, {
           position: 'fixed',

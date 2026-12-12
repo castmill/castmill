@@ -4,6 +4,7 @@ import { PlaylistPreview } from './playlist-preview';
 import type { PlaylistPreviewRef } from './playlist-preview';
 import styles from './widget-view.module.scss';
 import { NEVER, of, ReplaySubject, Subject, throwError } from 'rxjs';
+import type { PlayerGlobals } from '@castmill/player';
 
 const mocks = vi.hoisted(() => ({
   fromJSON: vi.fn(
@@ -70,6 +71,12 @@ vi.mock('@castmill/player', () => ({
     }
     destroy() {}
   },
+  previewScreenScale: (element: () => HTMLElement | null) => () =>
+    1080 /
+    Math.max(
+      Math.min(element()?.clientWidth ?? 0, element()?.clientHeight ?? 0),
+      1
+    ),
   Renderer: class {
     show(layer: unknown) {
       mocks.shown.push(layer);
@@ -111,6 +118,37 @@ describe('PlaylistPreview', () => {
     });
   });
 
+  it('loads widget fonts from the Castmill server', async () => {
+    const font = { name: 'Numerals', url: '/widgets/weather/fonts/n.woff2' };
+    render(() => (
+      <PlaylistPreview
+        baseUrl="https://api.example.test"
+        playlist={{
+          id: 1,
+          name: 'Test',
+          status: 'live',
+          items: [
+            {
+              id: 7,
+              duration: 10000,
+              offset: 0,
+              slack: 0,
+              name: 'weather',
+              widget: { id: 3, name: 'Weather', template: {}, fonts: [font] },
+              config: { options: {} },
+            },
+          ],
+        }}
+      />
+    ));
+    await waitFor(() => expect(mocks.fromJSON).toHaveBeenCalled());
+    // The player resolves root-relative font URLs against the server.
+    expect((mocks.fromJSON.mock.calls[0][2] as PlayerGlobals).baseUrl).toBe(
+      'https://api.example.test'
+    );
+    expect(font.url).toBe('/widgets/weather/fonts/n.woff2');
+  });
+
   it('uses the playlist toolbar layout independently of the widget editor', async () => {
     const { container } = render(() => (
       <PlaylistPreview
@@ -126,8 +164,18 @@ describe('PlaylistPreview', () => {
     const globals = mocks.fromJSON.mock.calls[0][2];
     expect(globals.target).toBe('preview');
     expect(globals.freezePreviewDuringLoad()).toBe(true);
+    expect((globals as PlayerGlobals).showPreviewFrames).toBeTypeOf('function');
+    const showPreviewFrames = (globals as PlayerGlobals)
+      .showPreviewFrames as () => boolean;
+    expect(showPreviewFrames()).toBe(true);
     mocks.player!.isPlaying = true;
     expect(globals.freezePreviewDuringLoad()).toBe(false);
+    expect(showPreviewFrames()).toBe(false);
+    // Widgets pick the design of a full screen, not of the small preview.
+    const player = container.querySelector('#player') as HTMLElement;
+    Object.defineProperty(player, 'clientWidth', { value: 640 });
+    Object.defineProperty(player, 'clientHeight', { value: 360 });
+    expect((globals as PlayerGlobals).screenScale?.()).toBe(3);
   });
 
   it('measures all layers offscreen without seeking or resetting the preview', async () => {

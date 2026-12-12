@@ -240,7 +240,8 @@ export const isAnyBinding = (value: any): boolean =>
 /**
  * Resolves a key path. "$.path" (or "$") reads the current context, such as a
  * list item; "@name" reads a player global ("@now" is the current time in
- * milliseconds, re-evaluated every minute); anything else reads the template
+ * milliseconds, re-evaluated every minute; "@shape" and "@size" follow the
+ * size of a `fontScale` template); anything else reads the template
  * config (`options.…`, `data.…`).
  */
 export const resolveKey = (
@@ -266,6 +267,16 @@ export const resolveKey = (
     const name = key.slice(1);
     if (name === 'now') {
       return [now(), undefined];
+    }
+    if (name === 'shape' || name === 'size') {
+      // Reactive: read through the template's signal accessors.
+      const accessor =
+        globals && globals[name === 'shape' ? 'shapeAccessor' : 'sizeAccessor'];
+      const value = typeof accessor === 'function' ? accessor() : undefined;
+      return [
+        value,
+        value === undefined ? new Error(`Unknown global ${key}`) : undefined,
+      ];
     }
     const value = globals ? globals[name] : undefined;
     return [

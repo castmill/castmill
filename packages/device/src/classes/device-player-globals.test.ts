@@ -51,4 +51,10 @@ describe('Device player globals', () => {
       context,
     });
   });
+
+  it('loads root-relative widget fonts from the device server', () => {
+    const device = create();
+    (device as unknown as { baseUrl: string }).baseUrl = 'https://server.test';
+    expect(device.getPlayerGlobals().baseUrl).toBe('https://server.test');
+  });
 });

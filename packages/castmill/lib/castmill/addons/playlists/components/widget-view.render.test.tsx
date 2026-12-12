@@ -1,5 +1,5 @@
 import { cleanup, render, waitFor } from '@solidjs/testing-library';
-import type { JsonPlaylist } from '@castmill/player';
+import type { JsonPlaylist, PlayerGlobals } from '@castmill/player';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WidgetView } from './widget-view';
 
@@ -75,6 +75,45 @@ describe('WidgetView', () => {
       target: 'preview',
       freezePreviewDuringLoad: true,
     });
+    // Widgets pick the design of a full 1080p screen, not of the preview.
+    const player = container.querySelector('#player-widget') as HTMLElement;
+    Object.defineProperty(player, 'clientWidth', { value: 640 });
+    Object.defineProperty(player, 'clientHeight', { value: 360 });
+    const globals = mocks.fromJSON.mock.calls[0][2] as PlayerGlobals;
+    expect(globals.screenScale?.()).toBe(3);
+    // The paused editor shows the widget's settled preview frame.
+    expect((globals.showPreviewFrames as () => boolean)()).toBe(true);
+  });
+
+  it('loads widget fonts from the Castmill server', async () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+    const widget = {
+      id: 3,
+      name: 'Weather',
+      template: {},
+      fonts: [
+        { name: 'Numerals', url: '/widgets/weather/fonts/numerals.woff2' },
+        { name: 'Remote', url: 'https://cdn.test/remote.woff2' },
+      ],
+    };
+
+    render(() => (
+      <WidgetView
+        widget={widget}
+        config={{ options: {} }}
+        options={{}}
+        baseUrl="http://localhost:4000"
+      />
+    ));
+
+    await waitFor(() => expect(mocks.fromJSON).toHaveBeenCalled());
+    // The player resolves root-relative font URLs against the server.
+    expect(mocks.fromJSON.mock.calls[0][2].baseUrl).toBe(
+      'http://localhost:4000'
+    );
+    // The widget being edited keeps its stored, server-relative URL.
+    expect(mocks.fromJSON.mock.calls[0][0].items[0].widget).toBe(widget);
+    expect(widget.fonts[0].url).toBe('/widgets/weather/fonts/numerals.woff2');
   });
 
   it.each([

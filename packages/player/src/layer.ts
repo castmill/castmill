@@ -255,6 +255,9 @@ export class Layer extends EventEmitter {
     this._duration = opts?.duration || 0;
     this.slack = opts?.slack || 0;
     this.widget = opts?.widget;
+    if (this._duration && this.widget instanceof TemplateWidget) {
+      this.widget.setItemDuration(this._duration);
+    }
     this.widgetAspectRatio = parseAspectRatio(opts?.widgetAspectRatio);
 
     this.el = document.createElement('div');

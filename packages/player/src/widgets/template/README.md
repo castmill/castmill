@@ -285,6 +285,77 @@ borders in `em` (or `%` of the parent) so a design looks the same in any player 
 layout zone or dashboard preview. Avoid `px`, `rem` and viewport units (`vw`, `vh`, `vmin`):
 they don't follow the widget's size.
 
+### Responsive compositions: `@shape` and `@size`
+
+`fontScale` templates can also change their composition with two reactive globals, which
+follow every resize (including one that keeps the base font, such as 1920×1080 to 3840×1080):
+
+| global   | value       | when (r = width / height of the widget)                         |
+| -------- | ----------- | --------------------------------------------------------------- |
+| `@shape` | `portrait`  | r < 0.8                                                         |
+|          | `square`    | 0.8 ≤ r < 1.3                                                   |
+|          | `landscape` | 1.3 ≤ r ≤ 2.4                                                   |
+|          | `wide`      | 2.4 < r ≤ 4                                                     |
+|          | `ultrawide` | r > 4                                                           |
+| `@size`  | `compact`   | the base font is under 4px (smaller than about 768×432 at 16:9) |
+|          | `regular`   | otherwise                                                       |
+
+Use them anywhere a key is read, typically in `$styles` filters and `when` switches:
+
+```json
+{
+  "type": "group",
+  "style": { "position": "absolute", "left": "0", "width": "50%", "height": "100%" },
+  "$styles": [
+    { "filter": { "@shape": "portrait" }, "style": { "width": "100%", "height": "40%" } },
+    { "filter": { "@size": "compact" }, "style": { "width": "60%" } }
+  ],
+  "when": { "switch": { "key": "@size", "cases": { "compact": false, "default": true } } }
+}
+```
+
+Both are undefined without `fontScale`, before the widget has a size and on older player
+builds, so `switch` falls back to `cases.default` and filtered `$styles` do not apply. Make the
+unfiltered style and the `default` cases your main (landscape) composition, so it renders
+everywhere when the globals are missing. The values are computed from the size the template
+already observes (no new browser APIs), so they also work on legacy players.
+
+Previews follow the screen, not their own size: a dashboard preview passes
+`screenScale: previewScreenScale(() => element)` in the player globals, which treats the
+preview as a screen with a 1080 px short side (1920×1080, 1080×1920, or 5760×1080 for a 16:3
+bar). `@size` then reflects the size the widget would have on that screen, so a small preview
+of a full-screen item stays `regular` and a preview shows the same design as the device, also
+for ultrawide bars. Pass the real screen size as the second argument when it is known. Layout
+zones inside a preview inherit the scale. Devices leave `screenScale` unset (1). `@shape` only
+depends on the aspect ratio and is unaffected.
+
+### Preview time
+
+Templates whose content animates in look empty at 0:00. Set `previewTime` (milliseconds) on
+the template root to the moment the design has settled:
+
+```json
+{ "type": "group", "name": "root", "fontScale": true, "previewTime": 2500, "components": [] }
+```
+
+A dashboard preview that is paused (it passes `showPreviewFrames` in the player globals) then
+shows that frame while the item is parked at its start, without moving the playback position:
+pressing play still starts at 0 with the entrance. Devices never set `showPreviewFrames`, and
+the value is ignored when it is not before the item's end.
+
+### Fonts
+
+A widget's `fonts` (`[{ "name", "url" }]`) must all load before it renders; a failed font blocks
+the item. Mark a font as an enhancement with `"optional": true`: if it fails to load, the player
+logs a warning and renders with the fallback families of the `font-family` stack (for example
+`"MyNumerals, 'Roboto Condensed', 'Arial Narrow', sans-serif"`). Older player builds ignore the
+flag and still block on a failure.
+
+A root-relative font URL (e.g. `/widgets/weather/fonts/numerals.woff2`) loads from the origin of
+the `baseUrl` player global, the Castmill server, so it also works for widgets in layout zones and
+on pages served from another origin (devices, dashboard previews). Without `baseUrl` it loads from
+the page's own origin; absolute, protocol-relative and `data:` URLs are used as they are.
+
 ### Visibility: `filter` and `when`
 
 Any component can declare:

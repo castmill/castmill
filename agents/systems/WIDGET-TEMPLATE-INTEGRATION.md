@@ -114,9 +114,8 @@ Defines the structure of data that the template expects:
     ]
   },
   options_schema: %{
-    "latitude" => %{"type" => "number", "required" => true},
-    "longitude" => %{"type" => "number", "required" => true},
-    "units" => %{"type" => "string", "default" => "metric"}
+    "location" => %{"type" => "location", "required" => true},
+    "fahrenheit" => %{"type" => "boolean", "default" => false}
   },
   data_schema: %{
     "temperature" => %{"type" => "number", "required" => true},
@@ -128,40 +127,51 @@ Defines the structure of data that the template expects:
 
 2. **Integration Definition** (created once per third-party service)
 ```elixir
-# OpenWeather integration for the weather widget
+# The real definition lives in
+# priv/repo/migrations/20260803090000_implement_weather_widget.exs.
+alias Castmill.Widgets.Integrations
+
+weather_widget = Castmill.Widgets.get_widget_by_slug("weather")
+
 {:ok, integration} = Integrations.create_integration(%{
-  widget_id: widget.id,
-  name: "openweather",
-  description: "OpenWeather API Integration",
+  widget_id: weather_widget.id,
+  name: "open-meteo",
+  description: "Free weather forecasts from Open-Meteo",
   integration_type: "pull",
   credential_scope: "organization",
-  
-  # Credentials needed from third-party
+
+  # Open-Meteo is free for non-commercial use, so the key is optional. With a
+  # key the fetcher calls the commercial customer-api endpoint.
   credential_schema: %{
-    "api_key" => %{
-      "type" => "string",
-      "required" => true,
-      "sensitive" => true,
-      "label" => "OpenWeather API Key"
+    "auth_type" => "optional",
+    "fields" => %{
+      "apikey" => %{
+        "label" => "Commercial API Key",
+        "type" => "password",
+        "required" => false
+      }
     }
   },
-  
-  # Configuration for the integration
-  pull_endpoint: "https://api.openweathermap.org/data/2.5/weather",
-  pull_interval_seconds: 1800,
+
+  # PULL configuration: one fetch per distinct location, unit and locale.
+  pull_endpoint: "https://api.open-meteo.com/v1/forecast",
+  pull_interval_seconds: 900,
   pull_config: %{
-    "fetcher_module" => "Castmill.Widgets.Integrations.Fetchers.OpenWeather",
-    "timeout" => 5000
-  }
+    "auth_type" => "optional",
+    "fetcher_module" => "Castmill.Widgets.Integrations.Fetchers.OpenMeteo"
+  },
+  discriminator_type: "widget_option",
+  discriminator_key: "location,fahrenheit,display_locale"
 })
 ```
 
 3. **Organization Sets Credentials** (once per organization)
 ```bash
+# Optional for Open-Meteo: only commercial use needs a key.
 POST /organizations/org-123/widget-integrations/1/credentials
 {
   "credentials": {
-    "api_key": "abcdef123456"
+    "apikey": "your-open-meteo-api-key"
   }
 }
 ```
@@ -180,36 +190,62 @@ playlist_item = create_playlist_item(%{
   widget.id,
   playlist_item.id,
   %{
-    "latitude" => 59.3293,   # Stockholm
-    "longitude" => 18.0686,
-    "units" => "metric"
+    "location" => %{"lat" => 59.3293, "lng" => 18.0686, "address" => "Stockholm"},
+    "fahrenheit" => false
   }
 )
 ```
 
 5. **Integration Fetches Data** (automatically, periodically)
 ```elixir
-# System calls the fetcher module
-defmodule Castmill.Widgets.Integrations.Fetchers.OpenWeather do
-  def fetch(credentials, options) do
-    # Fetch from API using credentials and options
-    url = "https://api.openweathermap.org/data/2.5/weather?" <>
-          "lat=#{options["latitude"]}&" <>
-          "lon=#{options["longitude"]}&" <>
-          "units=#{options["units"]}&" <>
-          "appid=#{credentials["api_key"]}"
-    
-    {:ok, response} = HTTPoison.get(url)
-    {:ok, api_data} = Jason.decode(response.body)
-    
-    # Transform to match widget's data_schema
-    {:ok, %{
-      "temperature" => api_data["main"]["temp"],
-      "condition" => api_data["weather"] |> List.first() |> Map.get("main"),
-      "location" => api_data["name"],
-      "humidity" => api_data["main"]["humidity"],
-      "wind_speed" => api_data["wind"]["speed"]
-    }}
+# A simplified version of
+# packages/castmill/lib/castmill/widgets/integrations/fetchers/open_meteo.ex
+# (the real one also builds the hours, the week, the forecast sentence and the
+# localized labels; see agents/systems/WEATHER-WIDGET.md).
+
+defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
+  @moduledoc """
+  Fetches current conditions from Open-Meteo and transforms them to match the
+  weather widget's data schema.
+  """
+
+  @behaviour Castmill.Widgets.Integrations.Fetcher
+
+  @impl true
+  def fetch(credentials, %{"location" => %{"lat" => lat, "lng" => lng}} = options) do
+    {endpoint, key_params} =
+      case credentials["apikey"] do
+        key when is_binary(key) and key != "" ->
+          {"https://customer-api.open-meteo.com/v1/forecast", %{"apikey" => key}}
+
+        _ ->
+          {"https://api.open-meteo.com/v1/forecast", %{}}
+      end
+
+    params =
+      Map.merge(key_params, %{
+        "latitude" => lat,
+        "longitude" => lng,
+        "current" => "temperature_2m,weather_code,is_day",
+        "timezone" => "auto",
+        "temperature_unit" => if(options["fahrenheit"], do: "fahrenheit", else: "celsius")
+      })
+
+    with {:ok, %HTTPoison.Response{status_code: 200, body: body}} <-
+           HTTPoison.get(endpoint <> "?" <> URI.encode_query(params)),
+         {:ok, %{"current" => current}} <- Jason.decode(body) do
+      # Transform the API response to match the widget's data_schema
+      {:ok,
+       %{
+         "temperature_value" => current["temperature_2m"],
+         "weather_code" => current["weather_code"],
+         "is_day" => current["is_day"]
+       }, credentials}
+    else
+      {:ok, %HTTPoison.Response{status_code: status}} -> {:error, {:http_error, status}, credentials}
+      {:error, reason} -> {:error, reason, credentials}
+      _ -> {:error, :unexpected_response, credentials}
+    end
   end
 end
 ```
@@ -407,17 +443,17 @@ Integration can reference uploaded media:
 A widget can have multiple integration options:
 
 ```elixir
-# OpenWeather integration
-{:ok, openweather} = Integrations.create_integration(%{
+# Open-Meteo integration (the one the system weather widget uses)
+{:ok, open_meteo} = Integrations.create_integration(%{
   widget_id: widget.id,
-  name: "openweather",
+  name: "open-meteo",
   ...
 })
 
-# WeatherAPI.com integration (alternative)
-{:ok, weatherapi} = Integrations.create_integration(%{
+# A hypothetical alternative provider
+{:ok, other} = Integrations.create_integration(%{
   widget_id: widget.id,
-  name: "weatherapi",
+  name: "another-weather-provider",
   ...
 })
 ```
