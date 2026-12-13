@@ -69,7 +69,12 @@ Notes on the choices:
   `image-carousel` `images` must be arrays). Null and bindings always pass: a
   binding's value is only known on the player, so the `qr-code` treats any
   non-string result as no content, and iterated options resolve through
-  `resolveArrayOption`, which renders any non-array as empty.
+  `resolveArrayOption`, which renders any non-array as empty. A type
+  `array of <type>s` also checks each entry of a literal array (no null or
+  binding entries): `layout` `containers` and `zones` are `array of
+  objects`, since the player reads `container.playlist` and `zone.rect`; the
+  player skips non-object entries of a bound array (`resolveArrayOption`'s
+  `isItem` filter) and zones without an object `rect` (`renderableZones`).
 - `gap` is a warning: three shipped system widgets (location demo, RSS news,
   stock ticker) use it, and Chrome 38 only loses the spacing.
 - `malformed-binding` is an error: the player calls `resolveKey(key)`

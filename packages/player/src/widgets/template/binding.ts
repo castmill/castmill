@@ -435,18 +435,25 @@ export const resolveOption = (
   return option;
 };
 
+/** A JSON object: not null and not an array. */
+export const isPlainObject = (value: unknown): value is Record<string, any> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
 /**
  * Resolves an option the player iterates (list items, layout containers):
- * anything but an array, such as a binding to an object, renders as empty.
+ * anything but an array, such as a binding to an object, renders as empty,
+ * and entries failing `isItem` (when given) are skipped.
  */
 export const resolveArrayOption = (
   option: any,
   config: TemplateConfig,
   context: any,
-  globals: { [index: string]: any }
+  globals: { [index: string]: any },
+  isItem?: (item: unknown) => boolean
 ): any[] => {
   const value = resolveOption(option, config, context, globals);
-  return Array.isArray(value) ? value : [];
+  if (!Array.isArray(value)) return [];
+  return isItem ? value.filter(isItem) : value;
 };
 
 const isEmptyValue = (value: unknown) =>

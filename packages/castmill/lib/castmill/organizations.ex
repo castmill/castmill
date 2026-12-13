@@ -444,31 +444,13 @@ defmodule Castmill.Organizations do
       |> Repo.all()
       |> Enum.map(&{"feed_media", %{"key" => &1}})
 
-    widgets =
-      from(w in Castmill.Widgets.Widget,
-        where: w.organization_id == ^organization_id,
-        select: {w.id, w.slug}
+    widget_objects =
+      widget_stored_objects(
+        from(w in Castmill.Widgets.Widget, where: w.organization_id == ^organization_id),
+        from(a in Castmill.Widgets.WidgetStoredAsset,
+          where: a.organization_id == ^organization_id
+        )
       )
-      |> Repo.all()
-
-    widget_assets = Enum.map(widgets, fn {_id, slug} -> {"widget_assets", %{"slug" => slug}} end)
-
-    # Designer uploads and the own widgets' version/draft assets (their
-    # records cascade with the organization) may be shared with widgets that
-    # outlive it, so they are released by reference.
-    designer_assets =
-      from(a in Castmill.Widgets.WidgetStoredAsset,
-        where: a.organization_id == ^organization_id,
-        select: a.key
-      )
-      |> Repo.all()
-      |> Kernel.++(
-        Enum.flat_map(widgets, fn {id, _slug} -> Castmill.Widgets.Packages.asset_keys(id) end)
-      )
-      |> Enum.uniq()
-      |> Enum.group_by(&Castmill.Widgets.Packages.key_owner/1)
-      |> Enum.reject(fn {slug, _keys} -> is_nil(slug) end)
-      |> Enum.map(fn {slug, keys} -> {"widget_asset_keys", %{"slug" => slug, "keys" => keys}} end)
 
     # Ready and failed medias' staged inputs are already deleted.
     staged_uploads =
@@ -481,7 +463,33 @@ defmodule Castmill.Organizations do
       |> Repo.all()
       |> Enum.map(&{"staged_upload", %{"uri" => &1}})
 
-    files ++ feed_media ++ widget_assets ++ designer_assets ++ staged_uploads
+    files ++ feed_media ++ widget_objects ++ staged_uploads
+  end
+
+  @doc false
+  # The stored objects to record (`Castmill.StorageCleanups`) before deleting
+  # the widgets of the query `widgets` and the widget designer uploads of the
+  # query `stored_assets` (e.g. with their organization or network): the
+  # widgets' assets, and the uploads and their version/draft assets. Those may
+  # be shared with widgets that outlive them, so they are released by
+  # reference (`Castmill.Widgets.Packages.release_assets/3`).
+  def widget_stored_objects(widgets, stored_assets) do
+    widgets = widgets |> select([w], {w.id, w.slug}) |> Repo.all()
+    widget_assets = Enum.map(widgets, fn {_id, slug} -> {"widget_assets", %{"slug" => slug}} end)
+
+    designer_assets =
+      stored_assets
+      |> select([a], a.key)
+      |> Repo.all()
+      |> Kernel.++(
+        Enum.flat_map(widgets, fn {id, _slug} -> Castmill.Widgets.Packages.asset_keys(id) end)
+      )
+      |> Enum.uniq()
+      |> Enum.group_by(&Castmill.Widgets.Packages.key_owner/1)
+      |> Enum.reject(fn {slug, _keys} -> is_nil(slug) end)
+      |> Enum.map(fn {slug, keys} -> {"widget_asset_keys", %{"slug" => slug, "keys" => keys}} end)
+
+    widget_assets ++ designer_assets
   end
 
   @doc """

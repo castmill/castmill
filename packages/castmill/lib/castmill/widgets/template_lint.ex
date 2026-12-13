@@ -312,12 +312,12 @@ defmodule Castmill.Widgets.TemplateLint do
         acc =
           for opt <- sorted_keys(types),
               Map.has_key?(opts, opt),
-              not opt_type?(opts[opt], types[opt]),
+              at <- opt_type_errors(opts[opt], types[opt]),
               reduce: acc do
             acc ->
               add(
                 acc,
-                finding("opt-type", join(path, ["opts", opt]), node, %{
+                finding("opt-type", join(path, ["opts", opt | at]), node, %{
                   "opt" => opt,
                   "type" => type,
                   "expected" => types[opt]
@@ -343,13 +343,37 @@ defmodule Castmill.Widgets.TemplateLint do
     end
   end
 
-  # A literal opt the player reads as `expected` (unset or a binding always passes).
-  defp opt_type?(nil, _expected), do: true
+  # The paths (relative to the opt) where a literal opt is not what the player
+  # reads as `expected`: [[]] for the opt itself, [[i]] for its entry i. Unset
+  # or a binding always passes; `array of <type>s` also requires each literal
+  # entry to be a <type>, since the entries of a literal array do not resolve
+  # bindings.
+  defp opt_type_errors(nil, _expected), do: []
 
-  defp opt_type?(value, expected),
-    do: typeof(value) == expected or (is_map(value) and binding_kind(value) != nil)
+  defp opt_type_errors(value, expected) do
+    entry =
+      case Regex.run(~r/^array of (.+)s$/, expected) do
+        [_, type] -> type
+        nil -> nil
+      end
+
+    cond do
+      is_map(value) and binding_kind(value) != nil ->
+        []
+
+      typeof(value) != if(entry, do: "array", else: expected) ->
+        [[]]
+
+      entry ->
+        for {item, i} <- Enum.with_index(value), typeof(item) != entry, do: [i]
+
+      true ->
+        []
+    end
+  end
 
   # JavaScript's `typeof` of a decoded JSON value, with arrays as "array".
+  defp typeof(nil), do: "null"
   defp typeof(value) when is_list(value), do: "array"
   defp typeof(value) when is_binary(value), do: "string"
   defp typeof(value) when is_number(value), do: "number"

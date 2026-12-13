@@ -80,7 +80,8 @@ defmodule Castmill.Widgets.Authoring.Starters do
         end),
       "fonts" => starter["fonts"] || [],
       "assets" => %{},
-      "fixtures" => Enum.map(starter["fixtures"] || [], &with_defaults(&1, starter)),
+      "fixtures" =>
+        Enum.map(starter["fixtures"] || [], &with_defaults(&1, starter["options_schema"])),
       "active_fixture" => starter["active_fixture"],
       "settings" => %{
         "description" => nil,
@@ -90,15 +91,25 @@ defmodule Castmill.Widgets.Authoring.Starters do
     }
   end
 
-  # The preview resolves options from the fixture (and the bindings' own
-  # defaults), not from the options schema, so a fixture carries the schema
-  # defaults of the options it does not set.
-  defp with_defaults(fixture, starter) do
-    case Schema.validate_data(starter["options_schema"], fixture["options"] || %{},
-           embedded_images: true
-         ) do
-      {:ok, options} -> Map.put(fixture, "options", options)
+  @doc """
+  A fixture with the `options_schema` defaults of the options it does not set
+  (its own values are kept). The preview resolves options from the fixture (and
+  the bindings' own defaults), not from the options schema. A fixture whose
+  options don't match the schema is returned as it is.
+  """
+  def with_defaults(fixture, options_schema) do
+    options = fixture["options"] || %{}
+
+    case Schema.validate_data(options_schema, options, embedded_images: true) do
+      {:ok, validated} -> Map.put(fixture, "options", keep_unknown(options, validated))
       {:error, _} -> fixture
     end
   end
+
+  # The validated options (the fixture's values with the defaults, nested ones
+  # too) plus the values validation leaves out, such as unknown keys.
+  defp keep_unknown(raw, validated) when is_map(raw) and is_map(validated),
+    do: Map.merge(raw, validated, fn _key, raw, validated -> keep_unknown(raw, validated) end)
+
+  defp keep_unknown(_raw, validated), do: validated
 end
