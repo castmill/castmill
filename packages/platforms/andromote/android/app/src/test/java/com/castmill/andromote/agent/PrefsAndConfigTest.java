@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.util.Map;
 import java.io.File;
@@ -69,10 +70,131 @@ public class PrefsAndConfigTest {
   }
 
   @Test
-  public void detectsBinaryXml() {
-    assertTrue(PrefsXml.isBinaryXml(new byte[] {'A', 'B', 'X', 0}));
-    assertFalse(PrefsXml.isBinaryXml("<?xml".getBytes()));
-    assertFalse(PrefsXml.isBinaryXml(null));
+  public void parsesSsaidFromAbx() throws Exception {
+    AbxWriter w = new AbxWriter();
+    w.token(0, 1); // START_DOCUMENT, null
+    w.startTag("settings");
+    w.attrInt("version", -1);
+    for (String[] s :
+        new String[][] {
+          {"0", "userkey", "ABCDEF", "android"},
+          {"3", "10120", "3a6f296abd6077f0", "com.castmill.android.app"},
+          {"4", "10169", "q\"&<é", "com.castmill.andromote"}
+        }) {
+      w.startTag("setting");
+      w.attrString("id", s[0]);
+      w.attrString("name", s[1]);
+      w.attrString("value", s[2]);
+      w.attrInterned("package", s[3]);
+      w.attrBool("defaultSysSet", false);
+      w.endTag("setting");
+    }
+    w.endTag("settings");
+    w.token(1, 1); // END_DOCUMENT, null
+    byte[] abx = w.bytes();
+
+    assertTrue(AbxXml.isAbx(abx));
+    String xml = AbxXml.toXml(abx);
+    assertTrue(xml, xml.startsWith("<settings version=\"-1\"><setting id=\"0\""));
+    assertEquals("3a6f296abd6077f0", PrefsXml.ssaidFor(xml, "com.castmill.android.app"));
+    assertEquals("q\"&<é", PrefsXml.ssaidFor(xml, "com.castmill.andromote"));
+    assertNull(PrefsXml.ssaidFor(xml, "com.other"));
+  }
+
+  @Test
+  public void abxTypedValuesAndErrors() throws Exception {
+    AbxWriter w = new AbxWriter();
+    w.startTag("a");
+    w.out.write(0xf | (4 << 4)); // ATTRIBUTE, bytes hex
+    w.interned("h");
+    w.out.writeShort(2);
+    w.out.write(new byte[] {(byte) 0xab, 0x01});
+    w.out.write(0xf | (5 << 4)); // ATTRIBUTE, bytes base64
+    w.interned("b");
+    w.out.writeShort(4);
+    w.out.write("abcd".getBytes("UTF-8"));
+    w.out.write(0xf | (8 << 4)); // ATTRIBUTE, long
+    w.interned("l");
+    w.out.writeLong(1L << 40);
+    w.token(4, 2); // TEXT, string
+    w.out.writeUTF("x<y");
+    w.endTag("a");
+    assertEquals("<a h=\"ab01\" b=\"YWJjZA==\" l=\"1099511627776\">x&lt;y</a>", AbxXml.toXml(w.bytes()));
+
+    assertFalse(AbxXml.isAbx("<?xml".getBytes()));
+    assertFalse(AbxXml.isAbx(new byte[] {'A', 'B', 'X'}));
+    assertFalse(AbxXml.isAbx(null));
+    byte[] truncated = java.util.Arrays.copyOf(w.bytes(), 9);
+    try {
+      AbxXml.toXml(truncated);
+      fail("truncated ABX must not parse");
+    } catch (java.io.IOException expected) {
+      // EOF or a bad interned reference
+    }
+  }
+
+  /** Writes ABX like Android's BinaryXmlSerializer. */
+  static final class AbxWriter {
+    final java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+    final java.io.DataOutputStream out = new java.io.DataOutputStream(buf);
+    final java.util.List<String> table = new java.util.ArrayList<String>();
+
+    AbxWriter() throws java.io.IOException {
+      out.write(new byte[] {'A', 'B', 'X', 0});
+    }
+
+    void token(int event, int type) throws java.io.IOException {
+      out.write(event | (type << 4));
+    }
+
+    void interned(String s) throws java.io.IOException {
+      int i = table.indexOf(s);
+      if (i >= 0) {
+        out.writeShort(i);
+      } else {
+        table.add(s);
+        out.writeShort(0xffff);
+        out.writeUTF(s);
+      }
+    }
+
+    void startTag(String name) throws java.io.IOException {
+      token(2, 3);
+      interned(name);
+    }
+
+    void endTag(String name) throws java.io.IOException {
+      token(3, 3);
+      interned(name);
+    }
+
+    void attrString(String name, String value) throws java.io.IOException {
+      token(15, 2);
+      interned(name);
+      out.writeUTF(value);
+    }
+
+    void attrInterned(String name, String value) throws java.io.IOException {
+      token(15, 3);
+      interned(name);
+      interned(value);
+    }
+
+    void attrInt(String name, int value) throws java.io.IOException {
+      token(15, 6);
+      interned(name);
+      out.writeInt(value);
+    }
+
+    void attrBool(String name, boolean value) throws java.io.IOException {
+      token(15, value ? 12 : 13);
+      interned(name);
+    }
+
+    byte[] bytes() throws java.io.IOException {
+      out.flush();
+      return buf.toByteArray();
+    }
   }
 
   @Test

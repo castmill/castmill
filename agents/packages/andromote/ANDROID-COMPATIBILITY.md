@@ -1,8 +1,9 @@
-# Andromote – Android 4.4 / 5.1 / 11 Compatibility
+# Andromote – Android 4.4 / 5.1 / 11 / 14 Compatibility
 
 Andromote (`packages/platforms/andromote`) must keep working unattended on rooted
 players running **Android 4.4.4 (API 19)**, **5.1.1 (API 22)** and **11 (API 30)**
-from a single APK. This document lists what each version needs, why the code
+from a single APK. Android 14 (API 34) and later are supported through the
+fallbacks described below (validated on an emulator only). This document lists what each version needs, why the code
 looks the way it does, and what to check before shipping a change.
 
 See also: `agents/systems/ANDROMOTE.md` (architecture, protocol, lifecycle) and
@@ -15,6 +16,7 @@ See also: `agents/systems/ANDROMOTE.md` (architecture, protocol, lifecycle) and
 | 5.1.1 (API 22, x86) | Intel `cht_cr_rvp` | loopback adb only (AOSP `su` allows uid 0/2000) | single-client adbd, Intel MFX H.264 encoder quirk, minimal toolbox |
 | 11 (API 30) | Android 11 player | `su` usable by apps | app data isolation (mount namespaces), adbd TCP port 5566 |
 | 4.4.4 (API 19) | – | – | **Not yet validated on hardware**; covered by build settings and code paths only |
+| 14 (API 34) | Emulator `sdk_gphone64_arm64` (UE1A, userdebug) | `adb root` | self-test on both capture paths and mock E2E only; **not yet validated on hardware** |
 
 ## Golden rules
 
@@ -24,7 +26,7 @@ See also: `agents/systems/ANDROMOTE.md` (architecture, protocol, lifecycle) and
 2. **Lint `NewApi` is a hard error** (`abortOnError true`). Do not silence it
    with `@SuppressLint("NewApi")` or `@TargetApi` without an SDK check.
 3. **Hidden APIs are reflected, never linked.** Look methods up at runtime and
-   handle every signature that exists between API 19 and 30 (table below).
+   handle every signature that exists between API 19 and 34 (table below).
 4. **Never block forever.** Every process wait, adb/`su` call and helper call
    has a deadline (`ProcessRunner`). On 5.1, children that spawn daemons (the
    adb server) never close their pipes, so `waitFor()` hangs.
@@ -104,9 +106,9 @@ internals by reflection.
 
 | Feature | Differences to handle | Where |
 | --- | --- | --- |
-| Screen capture | `SurfaceControl.createDisplay(String, boolean)`, `open`/`closeTransaction`, `setDisplaySurface`/`Projection`/`LayerStack` (API 19–33). Creates a secure display first and retries non-secure. | `SurfaceControlCompat` |
+| Screen capture | `ScreenMirror` tries `SurfaceControl.createDisplay(String, boolean)`, `open`/`closeTransaction`, `setDisplaySurface`/`Projection`/`LayerStack` first (API 19–34; secure display first, then non-secure). When `createDisplay` is missing (Android 14 QPR3+/15) it falls back to the hidden static `DisplayManager.createVirtualDisplay(String, int, int, int displayIdToMirror, Surface)`, which mirrors display 0 scaled to the surface. Self-test and logs report the method (`surfacecontrol` / `displaymanager`); force the fallback with `app_process -Dcastmill.mirror=displaymanager`. | `ScreenMirror`, `SurfaceControlCompat` |
 | Display info | `IDisplayManager.getDisplayInfo(int)` via `ServiceManager` | `Displays` |
-| Input | `InputManager.getInstance().injectInputEvent(InputEvent, int)`; `InputEvent.setDisplayId` only on API 29+ | `InputCompat` |
+| Input | `InputManagerGlobal.getInstance()` (API 34+, where `InputManager.getInstance()` needs a context) else `InputManager.getInstance()`, then `injectInputEvent(InputEvent, int)`; `InputEvent.setDisplayId` only on API 29+ | `InputCompat` |
 | Keys | `KEYCODE_WAKEUP` from API 20 (19: POWER if the screen is off); shade via `service call statusbar 1` (< 26) or `cmd statusbar expand-notifications` (26+) | `InputController` |
 | Screen state | `PowerManager.isInteractive` (20+) vs `isScreenOn` (19) | `SystemServices` |
 | Top task (keep-alive) | `ActivityTaskManager.getService()` (29+), `ActivityManager.getService()` (26–28), `ActivityManagerNative.getDefault()` (≤ 25); `getTasks(int)` / `getTasks(int, int)` / `getTasks(int, int, IThumbnailReceiver)` (19). The overload with the fewest parameters is chosen and filled by type; `topActivity.getPackageName()` of task 0. After 3 failures: `dumpsys activity activities` (`mResumedActivity` / `ResumedActivity` / `topResumedActivity`). | `ForegroundApp` |
@@ -153,9 +155,10 @@ internals by reflection.
 - **4.4/5.1**: ANDROID_ID is device-global, so the values match automatically.
 - **8+ (Android 11)**: ANDROID_ID is per signing key. Sign Andromote with the
   **player's release key**. As a fallback the agent reads the player's SSAID
-  from `/data/system/users/0/settings_ssaid.xml` (plain XML on 11; Android 12+
-  can store it as binary ABX, which needs a parser if such devices are added)
-  and reports `id_source: "ssaid_player"`.
+  from `/data/system/users/0/settings_ssaid.xml` and reports
+  `id_source: "ssaid_player"`. The file is plain XML on 11 and binary ABX on
+  Android 12+; `AbxXml` converts ABX to text XML before `PrefsXml` parses it.
+  An entry exists only after the player has read `ANDROID_ID` once.
 
 ## Release checklist
 
@@ -192,6 +195,8 @@ available):
 
 - Android 4.4.4 is not yet validated on hardware.
 - The loopback adb fallback assumes `localhost:5555`.
-- Android 12+ (not a target): ABX `settings_ssaid.xml`, stricter background
-  starts and secure-display limits; Android 14 removes
-  `SurfaceControl.createDisplay`.
+- Android 12+ is validated only on an Android 14 emulator (capture via both
+  paths, input, clipboard, files, ABX SSAID, mock E2E). Not yet checked on
+  hardware: stricter background starts, secure-display (DRM/FLAG_SECURE)
+  content, which the `DisplayManager` fallback cannot capture, and vendor
+  root setups. `targetSdk` stays 30.

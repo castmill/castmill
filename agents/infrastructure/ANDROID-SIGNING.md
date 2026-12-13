@@ -13,8 +13,8 @@ Sign both apps with the **same release key**.
   `ANDROID_ID` is different for each signing key. With different keys the
   agent falls back to reading the player's value as root from
   `/data/system/users/0/settings_ssaid.xml` and reports
-  `id_source: "ssaid_player"`. That file is binary XML on Android 12+, where
-  the fallback does not work. On Android 7.1 and older, `ANDROID_ID` is the
+  `id_source: "ssaid_player"`. That file is binary XML (ABX) on Android
+  12+; the agent converts it before parsing. On Android 7.1 and older, `ANDROID_ID` is the
   same for every app.
 - **Updates.** Android only installs an update over an app signed with the
   same certificate. Changing a key later means uninstalling, which loses the
