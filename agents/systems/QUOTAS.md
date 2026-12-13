@@ -50,6 +50,31 @@ it, and it returns `{:error, :quota_exceeded}` or
 `Castmill.Networks.set_storage_limit/2` (trusted code only, like the device
 limit); `Castmill.Quotas.get_network_storage_used/1` returns the bytes in use.
 
+### Storage quota lock and reservations
+
+A check alone is racy: two writers can both pass it and together exceed the
+limits. Every storage writer therefore checks again with
+`Castmill.Quotas.reserve_storage/2` inside the transaction that commits its
+usage. It takes `Castmill.Quotas.lock_storage/1` (a transaction advisory lock
+on the organization's network, or on the organization when it has none) and
+then runs `check_storage/2`, so writers in a network are serialized until the
+usage they add is committed. Take it after any other lock (row locks, widget
+asset locks) and as late as possible.
+
+| Writer | Where the usage is committed under the lock |
+|--------|---------------------------------------------|
+| Media uploads | `Castmill.Resources.create_media/2` with `reserve_storage: bytes` |
+| Feed media copies | `Castmill.Feeds.Media` finalize (the stored copy is deleted if it no longer fits) |
+| Widget designer assets | `Castmill.Widgets.Authoring.put_asset/7` via `Packages.lock_assets(slugs, quota: org_id)` |
+
+Uploaded media has no files until it is transcoded, so `create_media` records
+the upload size in the media's `meta["upload_size"]`
+(`Quotas.upload_reservation_key/0`). Storage usage counts it while the media
+is `:uploading` or `:transcoding`; once it is `:ready` its files count instead
+(`:failed` media reserves nothing). Only the server sets it: a client-supplied
+value is dropped. A cheap unlocked `check_storage/2` may still run first to
+refuse early (before uploading or downloading).
+
 ## Changing Quotas
 
 The dashboard API (`/dashboard/organizations/:id/quotas`) is read-only; its

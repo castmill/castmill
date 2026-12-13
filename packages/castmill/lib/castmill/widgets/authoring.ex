@@ -900,7 +900,7 @@ defmodule Castmill.Widgets.Authoring do
     summary =
       Enum.map_join(style, "; ", fn
         {key, value} when is_binary(value) or is_number(value) -> "#{key}:#{value}"
-        {key, %{"key" => binding}} -> "#{key}:{#{binding}}"
+        {key, %{"key" => binding}} when is_binary(binding) -> "#{key}:{#{binding}}"
         {key, _value} -> "#{key}:…"
       end)
 

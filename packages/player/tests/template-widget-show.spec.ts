@@ -6,6 +6,7 @@ import { firstValueFrom, Subject } from 'rxjs';
 import { spy, useFakeTimers } from 'sinon';
 
 import { TemplateWidget, Layer, Renderer } from '../dist/index.js';
+import { stubScrollerLayout } from './scroller-layout';
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const painted = () => new Promise((resolve) => setTimeout(resolve, 60));
@@ -909,7 +910,7 @@ describe('TemplateWidget.show', () => {
     }
   });
 
-  it('remeasures scroller duration when its content size changes', async () => {
+  it('remeasures scroller duration when an item size changes', async () => {
     const observed: Array<{
       target: Element;
       callback: ResizeObserverCallback;
@@ -920,6 +921,8 @@ describe('TemplateWidget.show', () => {
       observe(target: Element) {
         observed.push({ target, callback: this.callback });
       }
+
+      unobserve() {}
 
       disconnect() {}
     };
@@ -954,26 +957,14 @@ describe('TemplateWidget.show', () => {
     try {
       await firstValueFrom(widget.show(el, 0));
 
-      const scrollerContent = el.querySelector(
-        '[data-component="scroller"] > div'
-      ) as HTMLElement;
-      // Solid clones elements from the document it first rendered this
-      // template into (possibly another spec's window), so stub the element
-      // itself rather than a window's prototype.
-      scrollerContent.getBoundingClientRect = () =>
-        ({
-          x: 0,
-          y: 0,
-          left: 0,
-          top: 0,
-          right: contentWidth,
-          bottom: 20,
-          width: contentWidth,
-          height: 20,
-          toJSON: () => ({}),
-        }) as DOMRect;
+      const scrollerContent = await stubScrollerLayout(
+        el,
+        () => contentWidth / 2
+      );
+      // The content box fills the container, so only the items' own boxes
+      // change size when their content grows.
       const observer = observed.find(
-        ({ target }) => target === scrollerContent
+        ({ target }) => target === scrollerContent.firstElementChild
       );
       expect(observer).to.not.equal(undefined);
 
@@ -1032,23 +1023,10 @@ describe('TemplateWidget.show', () => {
         configurable: true,
         get: () => templateHeight,
       });
-      const content = el.querySelector(
-        '[data-component="scroller"] > div'
-      ) as HTMLElement;
-      content.getBoundingClientRect = () => {
-        const width = Number.parseFloat(template.style.fontSize || '0') * 40;
-        return {
-          x: 0,
-          y: 0,
-          left: 0,
-          top: 0,
-          right: width,
-          bottom: 20,
-          width,
-          height: 20,
-          toJSON: () => ({}),
-        } as DOMRect;
-      };
+      await stubScrollerLayout(
+        el,
+        () => Number.parseFloat(template.style.fontSize || '0') * 20
+      );
 
       dom.window.dispatchEvent(new dom.window.Event('resize'));
       expect(widget.duration()).to.equal(1000);

@@ -251,27 +251,41 @@ defmodule Castmill.Widgets.Packages do
   @doc """
   Takes the asset locks (`lock_slug/1`) of `slugs` in a deterministic order, so
   holders of several never deadlock. With `quota: organization_id` it then also
-  takes the storage quota lock of the organization's network (or of the
-  organization), so a storage check and the write it allows are serialized.
+  takes the storage quota lock (`Castmill.Quotas.lock_storage/1`) shared by
+  every storage writer, so a storage check and the write it allows are
+  serialized.
   """
   def lock_assets(slugs, opts \\ []) do
     slugs |> Enum.reject(&is_nil/1) |> Enum.uniq() |> Enum.sort() |> Enum.each(&lock_slug/1)
 
-    with organization_id when is_binary(organization_id) <- opts[:quota] do
-      network_id =
-        Repo.one(
-          from(o in Castmill.Organizations.Organization,
-            where: o.id == ^organization_id,
-            select: o.network_id
-          )
-        )
-
-      Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", [
-        "storage-quota:#{network_id || organization_id}"
-      ])
-    end
+    with organization_id when is_binary(organization_id) <- opts[:quota],
+         do: Castmill.Quotas.lock_storage(organization_id)
 
     :ok
+  end
+
+  @doc """
+  Deletes an organization's own widget (as read before, maybe stale) with its
+  playlist items, holding its asset lock so no upload commits a key after its
+  keys are collected. The widget is locked and its owner checked again first:
+  a concurrent scope change may have moved it to another owner. Returns
+  `{:ok, asset_keys}` (release them with `release_assets/3` after commit),
+  `{:error, :not_found}` or `{:error, reason}`.
+  """
+  def delete_organization_widget(organization_id, %Widget{} = widget) do
+    Repo.transaction(fn ->
+      lock_assets([widget.slug])
+
+      with %Widget{} = widget <-
+             Widgets.get_organization_widget(organization_id, widget.id, lock: :update),
+           asset_keys = asset_keys(widget.id),
+           {:ok, _} <- Widgets.delete_widget_with_cascade(widget) do
+        asset_keys
+      else
+        nil -> Repo.rollback(:not_found)
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
   end
 
   @doc """
@@ -371,6 +385,9 @@ defmodule Castmill.Widgets.Packages do
   playlist item of any widget uses (clones share keys; call it after the
   transaction that stopped using them commits), holding the asset locks of the
   slugs owning them. Takes the `:delete` option of `install/3`.
+
+  Returns `:ok`, or `{:error, {:not_deleted, keys}}` when deleting some unused
+  keys failed (they stay deferred, so callers that must retry can).
   """
   def release_assets(slug, keys, opts \\ []) do
     delete = Keyword.get(opts, :delete, &Castmill.PublicStorage.delete/1)
@@ -410,35 +427,37 @@ defmodule Castmill.Widgets.Packages do
       unused = Enum.reject(keys, &MapSet.member?(used, &1))
       saved = saved_references(unused)
 
-      for key <- keys do
+      Enum.reject(keys, fn key ->
         cond do
           MapSet.member?(used, key) ->
             forget_deferred_assets([key])
+            true
 
           MapSet.member?(saved, key) ->
-            :ok
+            true
 
           true ->
             case delete.(key) do
               :ok ->
                 forget_deferred_assets([key])
                 Repo.delete_all(from(a in WidgetStoredAsset, where: a.key == ^key))
-
-              {:error, reason} ->
-                Logger.warning(
-                  "[Widgets.Packages] Could not delete asset #{key}: #{inspect(reason)}"
-                )
+                true
 
               other ->
                 Logger.warning(
                   "[Widgets.Packages] Could not delete asset #{key}: #{inspect(other)}"
                 )
+
+                false
             end
         end
-      end
+      end)
     end)
-
-    :ok
+    |> case do
+      {:ok, []} -> :ok
+      {:ok, failed} -> {:error, {:not_deleted, failed}}
+      {:error, reason} -> {:error, reason}
+    end
   end
 
   @doc """

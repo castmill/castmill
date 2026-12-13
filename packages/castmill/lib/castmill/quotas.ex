@@ -263,6 +263,40 @@ defmodule Castmill.Quotas do
   end
 
   @doc """
+  Takes the storage quota lock of the organization's network (or of the
+  organization when it has none) until the current transaction ends. Every
+  storage writer (media uploads, feed media copies, widget designer assets)
+  takes it, after any other lock, before checking the storage it may use
+  (`check_storage/2`) and holds it until the usage is committed, so concurrent
+  writes in a network cannot exceed its limits together.
+  """
+  def lock_storage(organization_id) do
+    network_id =
+      Repo.one(
+        from(o in Castmill.Organizations.Organization,
+          where: o.id == ^organization_id,
+          select: o.network_id
+        )
+      )
+
+    Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", [
+      "storage-quota:#{network_id || organization_id}"
+    ])
+
+    :ok
+  end
+
+  @doc """
+  Reserves `bytes` of storage for the current transaction: takes
+  `lock_storage/1` and runs `check_storage/2`. Call it in the transaction that
+  commits the usage (as late as possible, it serializes the network's writes).
+  """
+  def reserve_storage(organization_id, bytes) do
+    lock_storage(organization_id)
+    check_storage(organization_id, bytes)
+  end
+
+  @doc """
   Whether an organization may store `bytes` more: within its `storage`
   quota and, when its network has one, within the network's storage limit
   (`networks.max_storage_mb`), which all of the network's organizations
@@ -321,8 +355,47 @@ defmodule Castmill.Quotas do
       )
       |> Repo.one()
 
-    media_bytes + Castmill.Feeds.Media.network_storage_used(network_id) +
+    upload_bytes =
+      from(m in Castmill.Resources.Media,
+        join: o in Castmill.Organizations.Organization,
+        on: o.id == m.organization_id,
+        where: o.network_id == ^network_id
+      )
+      |> media_upload_bytes()
+
+    media_bytes + upload_bytes + Castmill.Feeds.Media.network_storage_used(network_id) +
       Castmill.Widgets.Authoring.network_storage_used(network_id)
+  end
+
+  @doc """
+  The media `meta` key holding the bytes an upload reserved
+  (`reserve_storage/2`) until it is transcoded and its files count instead.
+  """
+  def upload_reservation_key, do: "upload_size"
+
+  # Media still uploading or transcoding has no files yet: the size its upload
+  # reserved counts instead, so concurrent uploads cannot exceed the limits.
+  defp media_upload_bytes(query) do
+    from(m in query,
+      where: m.status in [:uploading, :transcoding],
+      select:
+        type(
+          coalesce(
+            sum(
+              fragment(
+                "CASE WHEN jsonb_typeof(?->?) = 'number' THEN (?->>?)::numeric ELSE 0 END",
+                m.meta,
+                ^upload_reservation_key(),
+                m.meta,
+                ^upload_reservation_key()
+              )
+            ),
+            0
+          ),
+          :integer
+        )
+    )
+    |> Repo.one()
   end
 
   @doc """
@@ -351,6 +424,11 @@ defmodule Castmill.Quotas do
       nil -> 0
       size -> size
     end
+    |> Kernel.+(
+      media_upload_bytes(
+        from(m in Castmill.Resources.Media, where: m.organization_id == ^organization_id)
+      )
+    )
     |> Kernel.+(Castmill.Feeds.Media.storage_used(organization_id))
     |> Kernel.+(Castmill.Widgets.Authoring.storage_used(organization_id))
   end

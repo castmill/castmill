@@ -190,7 +190,9 @@
   "fixtures": [
     {
       "name": "Default",
-      "options": {},
+      "options": {
+        "url": "https://example.com"
+      },
       "data": {}
     }
   ],

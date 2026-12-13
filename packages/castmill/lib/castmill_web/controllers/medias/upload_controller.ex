@@ -77,14 +77,8 @@ defmodule CastmillWeb.UploadController do
       # Check the organization's storage quota and its network's storage limit
       storage_error =
         case Castmill.Quotas.check_storage(organization_id, file_size) do
-          :ok ->
-            nil
-
-          {:error, :network_storage_exceeded} ->
-            "Uploading this file would exceed your network's storage limit"
-
-          {:error, _} ->
-            "Uploading this file would exceed your storage quota limit"
+          :ok -> nil
+          {:error, reason} -> storage_message(reason)
         end
 
       if storage_error do
@@ -107,7 +101,9 @@ defmodule CastmillWeb.UploadController do
                      path: filename,
                      mimetype: mime_type
                    },
-                   created_by_id: CastmillWeb.CurrentUser.id(conn)
+                   created_by_id: CastmillWeb.CurrentUser.id(conn),
+                   # Checked again and reserved under the storage quota lock
+                   reserve_storage: file_size
                  ) do
               {:ok, media} ->
                 # Proceed with transcoding and job queuing
@@ -132,6 +128,13 @@ defmodule CastmillWeb.UploadController do
                     })
                     |> halt()
                 end
+
+              {:error, reason}
+              when reason in [:storage_quota_exceeded, :network_storage_exceeded] ->
+                conn
+                |> put_status(:forbidden)
+                |> json(%{error: "Storage quota exceeded", message: storage_message(reason)})
+                |> halt()
 
               {:error, :quota_exceeded} ->
                 conn
@@ -160,6 +163,11 @@ defmodule CastmillWeb.UploadController do
       end
     end
   end
+
+  defp storage_message(:network_storage_exceeded),
+    do: "Uploading this file would exceed your network's storage limit"
+
+  defp storage_message(_reason), do: "Uploading this file would exceed your storage quota limit"
 
   # `actor_id` is the uploader, named in the "media uploaded" notification.
   defp queue_transcoding_job(media, destpath, mime_type, actor_id) do
