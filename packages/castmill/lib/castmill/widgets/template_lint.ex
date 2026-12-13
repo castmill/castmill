@@ -40,6 +40,8 @@ defmodule Castmill.Widgets.TemplateLint do
              end)
   @generic_fonts @table["genericFontFamilies"]
   @animation_properties @table["animationProperties"]
+  # The keys every plain object has (`Object.prototype`): `Model.get` reads them.
+  @inherited_keys @table["inheritedKeys"]
   @max_template_bytes @table["limits"]["templateBytes"]
   @css_candidates @table["limits"]["cssCandidates"]
   @rendered_bytes @table["limits"]["renderedBytes"]
@@ -614,12 +616,12 @@ defmodule Castmill.Widgets.TemplateLint do
       {:ok, value, outer} ->
         renderings(value, outer)
 
-      nil ->
+      literal ->
         # `resolveBinding` returns the default as is: a binding there never resolves.
         default = binding["default"]
         missing = if is_map(default), do: [@object], else: renderings(default, at)
 
-        case if(is_binary(key), do: at.keys[key]) do
+        case if(literal == :missing, do: "missing", else: if(is_binary(key), do: at.keys[key])) do
           "missing" -> missing
           "empty" -> [""]
           "value" -> [@unknown, ""]
@@ -639,7 +641,10 @@ defmodule Castmill.Widgets.TemplateLint do
 
   # The literal a `$` key reads from a literal list element (`resolveKey`, `Model.get`)
   # when each step is a key of a map that is not a binding (bindings resolve before the
-  # item reads them).
+  # item reads them), or :missing when a step is neither an own nor an inherited key of
+  # such a map (the key fails, so a binding takes its default). An own `__proto__` key
+  # becomes the copied element's prototype (`resolveDeep`), so reading it, or a key it
+  # may supply, is unknown.
   defp literal_value(key, %{element: {:literal, value, outer}}) do
     cond do
       not element_key?(key) ->
@@ -653,10 +658,20 @@ defmodule Castmill.Widgets.TemplateLint do
         |> binary_part(2, byte_size(key) - 2)
         |> String.split(".")
         |> Enum.reduce_while({:ok, value, outer}, fn step, {:ok, value, outer} ->
-          if not String.contains?(step, "[") and is_map(value) and binding_kind(value) == nil and
-               Map.has_key?(value, step),
-             do: {:cont, {:ok, value[step], outer}},
-             else: {:halt, nil}
+          cond do
+            String.contains?(step, "[") or step == "__proto__" or not is_map(value) or
+                binding_kind(value) != nil ->
+              {:halt, nil}
+
+            Map.has_key?(value, step) ->
+              {:cont, {:ok, value[step], outer}}
+
+            step in @inherited_keys or Map.has_key?(value, "__proto__") ->
+              {:halt, nil}
+
+            true ->
+              {:halt, :missing}
+          end
         end)
     end
   end
@@ -709,7 +724,8 @@ defmodule Castmill.Widgets.TemplateLint do
   # A list renders its results joined (`resolveListBinding`; an array prints
   # comma-joined): each element renders its `item` (whose `$` keys read the element) or
   # itself, and the non-empty results are skipped and limited. `where` can leave out any
-  # element and sorting by an element key can put any element anywhere. A list of
+  # element and sorting by an element key puts literal elements in order (`sorted_order`)
+  # or else any element anywhere. A list of
   # elements only known on the player can have any length.
   defp list_renderings(list, at) do
     render = fn
@@ -759,13 +775,67 @@ defmodule Castmill.Widgets.TemplateLint do
 
         # Sorting by a key outside the element keeps the order (one sort key).
         parts =
-          if element_key?(list["sort"]),
-            do: List.duplicate(parts |> Enum.concat() |> Enum.uniq(), length(parts)),
-            else: parts
+          cond do
+            not element_key?(list["sort"]) ->
+              parts
+
+            order = sorted_order(list, values, outer) ->
+              by_index = List.to_tuple(parts)
+              Enum.map(order, &elem(by_index, &1))
+
+            true ->
+              List.duplicate(parts |> Enum.concat() |> Enum.uniq(), length(parts))
+          end
 
         skip = if is_number(list["skip"]) and list["skip"] > 0, do: floor(list["skip"]), else: 0
         output.(joinings(parts, separator, at.top, skip, limit))
     end
+  end
+
+  # The order `resolveListBinding` sorts literal elements in when their sort keys
+  # (`sortKey`) are all known numbers, or all known texts that cannot be dates (a missing
+  # key or nil sorts as ""); else nil. Texts compare by UTF-16 code units, as JavaScript.
+  defp sorted_order(list, values, outer) do
+    keys =
+      Enum.map(values, fn value ->
+        case literal_value(list["sort"], in_list(outer, {:literal, value, outer})) do
+          :missing -> ""
+          {:ok, nil, _outer} -> ""
+          {:ok, key, _outer} when is_binary(key) -> key
+          {:ok, key, _outer} when is_number(key) -> js_number(key)
+          _unknown -> nil
+        end
+      end)
+
+    cond do
+      not (Enum.all?(keys, &is_number/1) or Enum.all?(keys, &is_binary/1)) or
+          Enum.any?(keys, &(is_binary(&1) and Regex.match?(~r/[0-9]{4}-[0-9]{2}-[0-9]{2}/, &1))) ->
+        nil
+
+      true ->
+        desc = list["desc"] not in [nil, false, ""] and list["desc"] != 0
+
+        keys
+        |> Enum.map(
+          &if(is_binary(&1), do: :unicode.characters_to_binary(&1, :utf8, :utf16), else: &1)
+        )
+        |> Enum.with_index()
+        |> Enum.sort(fn {a, i}, {b, j} ->
+          cond do
+            a < b -> not desc
+            a > b -> desc
+            true -> i <= j
+          end
+        end)
+        |> Enum.map(&elem(&1, 1))
+    end
+  end
+
+  # A number as the JavaScript double the player compares, or nil when none holds it.
+  defp js_number(number) do
+    :erlang.float(number)
+  rescue
+    ArgumentError -> nil
   end
 
   # The texts of a list of any number of elements in any order, each printing one of
@@ -822,6 +892,9 @@ defmodule Castmill.Widgets.TemplateLint do
         if binding_kind(value),
           do: {:unknown, element_texts(key, at)},
           else: {:values, [], outer}
+
+      :missing ->
+        {:values, [], at}
 
       nil ->
         {:unknown, element_texts(key, at)}
@@ -1036,7 +1109,7 @@ defmodule Castmill.Widgets.TemplateLint do
 
         if Enum.any?(parts, &(&1 == [])),
           do: [""],
-          else: Enum.uniq(joinings(parts, "", at.top) ++ empty)
+          else: printed(joinings(parts, "", at.top) ++ empty)
 
       {:error, _message} ->
         [""]
@@ -1047,14 +1120,22 @@ defmodule Castmill.Widgets.TemplateLint do
 
   # A placeholder renders its value: @unknown, or the literal list element it reads, or a
   # `default` it reaches: one applied while the value can be empty (a @kept value is not
-  # empty but prints ""). Other formatters can empty it; `trim`, `truncate` (a whole
-  # length) and the case formatters rewrite a known text as the player does, and a
-  # formatted number or date renders @unknown. "" marks a placeholder that can end empty.
+  # empty and prints "" in the fmt). `trim`, `truncate` (a whole length) and the case
+  # formatters rewrite a known text as the player does, and a formatted number or date
+  # renders @unknown; a formatter keeps an empty value empty and empties a @kept one
+  # (`formatter_empties?`). "" marks a placeholder that can end empty.
   defp fmt_output({path, formatters}, at) do
     value =
       case literal_value(path, at) do
+        # A present empty list is not empty in a fmt (`evaluateFmt`) and prints "".
+        {:ok, [], _outer} ->
+          [@kept]
+
         {:ok, value, outer} ->
           renderings(value, outer)
+
+        :missing ->
+          [""]
 
         nil when is_map_key(at.keys, path) ->
           [if(at.keys[path] == "value", do: @unknown, else: "")]
@@ -1064,16 +1145,32 @@ defmodule Castmill.Widgets.TemplateLint do
       end
 
     {outputs, empty} =
-      Enum.reduce(formatters, {Enum.reject(value, &(&1 in ["", @kept])), "" in value}, fn
+      Enum.reduce(formatters, {Enum.reject(value, &(&1 == "")), "" in value}, fn
         {"default", [text]}, {outputs, empty} ->
           {if(empty and text != "", do: Enum.uniq(outputs ++ [text]), else: outputs),
            empty and text == ""}
 
-        {name, args}, {outputs, _empty} ->
-          {outputs |> Enum.map(&formatted(name, args, &1)) |> Enum.uniq(), true}
+        {name, args}, {outputs, empty} ->
+          {for(
+             text <- outputs,
+             text != @kept,
+             text = formatted(name, args, text),
+             text != "",
+             uniq: true,
+             do: text
+           ), empty or Enum.any?(outputs, &formatter_empties?(name, args, &1))}
       end)
 
-    if empty or @kept in value, do: outputs ++ [""], else: outputs
+    if empty, do: outputs ++ [""], else: outputs
+  end
+
+  # Whether a formatter can empty a value that renders `text`: a @kept value formats as
+  # "" (a list is no text), @unknown can be any value, and the formatters that do not
+  # rewrite a known text can fail on it; the others empty it only when they rewrite it
+  # to "".
+  defp formatter_empties?(name, args, text) do
+    text == @kept or String.contains?(text, @unknown) or
+      name not in ~w(upper lower capitalize trim truncate) or formatted(name, args, text) == ""
   end
 
   # A non-empty text after a formatter (`FORMATTERS`). @unknown is unknown text that has
@@ -1481,7 +1578,24 @@ defmodule Castmill.Widgets.TemplateLint do
   defp mounted_videos(_node, %{"video" => true}), do: 1
 
   defp mounted_videos(node, spec) do
-    videos = node |> child_nodes(spec) |> Enum.map(&mounted_videos/1) |> Enum.sum()
+    # A `limit` opt mounts at most that many children (`group.tsx`).
+    limit =
+      case node["opts"] do
+        %{"limit" => limit} when is_number(limit) and limit >= 0 ->
+          if "limit" in (spec["opts"] || []), do: floor(limit), else: :infinity
+
+        _opts ->
+          :infinity
+      end
+
+    videos =
+      node
+      |> child_nodes(spec)
+      |> Enum.map(&mounted_videos/1)
+      |> Enum.sort(:desc)
+      |> then(&if(limit == :infinity, do: &1, else: Enum.take(&1, limit)))
+      |> Enum.sum()
+
     min(@many_videos, videos * mounted_copies(spec, node["opts"]))
   end
 
