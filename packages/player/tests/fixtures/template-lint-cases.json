@@ -808,10 +808,7 @@
               "$styles": [
                 {
                   "filter": {
-                    "data.flags": [
-                      1,
-                      2
-                    ]
+                    "data.flags": [1, 2]
                   },
                   "style": {
                     "color": "red"
@@ -1345,10 +1342,7 @@
               "name": "object"
             },
             {
-              "type": [
-                "x",
-                1
-              ],
+              "type": ["x", 1],
               "name": "array"
             }
           ]
@@ -1372,10 +1366,7 @@
           "path": "/template/components/1",
           "node_name": "array",
           "params": {
-            "type": [
-              "x",
-              1
-            ]
+            "type": ["x", 1]
           }
         }
       ],
@@ -1894,16 +1885,10 @@
           "fontScale": true,
           "style": {
             "display": {
-              "concat": [
-                "inline-gr",
-                "id"
-              ]
+              "concat": ["inline-gr", "id"]
             },
             "color": {
-              "concat": [
-                "#ff00",
-                "ff80"
-              ]
+              "concat": ["#ff00", "ff80"]
             },
             "background-color": {
               "concat": [
@@ -2017,10 +2002,7 @@
           "fontScale": true,
           "style": {
             "background-image": {
-              "concat": [
-                "url(https://x.example/admin(1)/a.png#abcdef12",
-                ")"
-              ]
+              "concat": ["url(https://x.example/admin(1)/a.png#abcdef12", ")"]
             },
             "border-image": {
               "concat": [
@@ -2317,9 +2299,7 @@
                 "color": {
                   "list": {
                     "key": 5,
-                    "items": [
-                      "red"
-                    ],
+                    "items": ["red"],
                     "join": ""
                   }
                 }
@@ -4454,55 +4434,36 @@
           "style": {
             "display": {
               "list": {
-                "items": [
-                  "gr",
-                  "id"
-                ],
+                "items": ["gr", "id"],
                 "join": ""
               }
             },
             "color": {
               "list": {
-                "items": [
-                  "#ab",
-                  "cd"
-                ],
+                "items": ["#ab", "cd"],
                 "join": ""
               }
             },
             "background-color": {
               "list": {
-                "items": [
-                  "#abcd",
-                  "ef"
-                ],
+                "items": ["#abcd", "ef"],
                 "join": ""
               }
             },
             "border-color": {
               "list": {
-                "items": [
-                  "rgb(1",
-                  "2",
-                  "3)"
-                ]
+                "items": ["rgb(1", "2", "3)"]
               }
             },
             "outline-color": {
               "list": {
-                "items": [
-                  "rgb(1",
-                  "2",
-                  "3)"
-                ],
+                "items": ["rgb(1", "2", "3)"],
                 "join": " "
               }
             },
             "justify-content": {
               "list": {
-                "items": [
-                  "center"
-                ],
+                "items": ["center"],
                 "join": " space-evenly "
               }
             },
@@ -4517,10 +4478,7 @@
             },
             "text-decoration-color": {
               "list": {
-                "items": [
-                  "#abcd",
-                  "ef"
-                ],
+                "items": ["#abcd", "ef"],
                 "where": [
                   {
                     "key": "$",
@@ -4532,32 +4490,21 @@
             },
             "border-top-color": {
               "list": {
-                "items": [
-                  "#abcdef",
-                  "12",
-                  "#ab",
-                  "cd"
-                ],
+                "items": ["#abcdef", "12", "#ab", "cd"],
                 "skip": 2,
                 "join": ""
               }
             },
             "caret-color": {
               "list": {
-                "items": [
-                  "#abcdef",
-                  "12"
-                ],
+                "items": ["#abcdef", "12"],
                 "limit": 1,
                 "join": ""
               }
             },
             "fill": {
               "list": {
-                "items": [
-                  "ef",
-                  "#abcd"
-                ],
+                "items": ["cd", "#ab"],
                 "sort": "$",
                 "join": ""
               }
@@ -4580,10 +4527,7 @@
             },
             "stroke": {
               "list": {
-                "items": [
-                  1,
-                  2
-                ],
+                "items": [1, 2],
                 "item": {
                   "switch": {
                     "key": "$.k",
@@ -4946,10 +4890,7 @@
           "name": "root",
           "style": {
             "display": {
-              "first": [
-                "flex",
-                "grid"
-              ]
+              "first": ["flex", "grid"]
             },
             "color": {
               "first": [
@@ -4961,10 +4902,7 @@
               ]
             },
             "order": {
-              "first": [
-                0,
-                "grid"
-              ]
+              "first": [0, "grid"]
             },
             "justify-content": {
               "cond": {
@@ -5373,10 +5311,7 @@
             },
             "background-color": {
               "list": {
-                "items": [
-                  "a",
-                  "b"
-                ],
+                "items": ["a", "b"],
                 "item": {
                   "key": "$",
                   "default": "#abcd"
@@ -5978,42 +5913,24 @@
           "style": {
             "color": {
               "list": {
-                "items": [
-                  "#",
-                  [
-                    ""
-                  ],
-                  "de"
-                ],
+                "items": ["#", [""], "de"],
                 "join": "abc"
               }
             },
             "border-color": {
               "list": {
-                "items": [
-                  "#",
-                  [
-                    null
-                  ],
-                  "de"
-                ],
+                "items": ["#", [null], "de"],
                 "join": "abc"
               }
             },
             "outline-color": {
               "list": {
-                "items": [
-                  "#",
-                  "x",
-                  "de"
-                ],
+                "items": ["#", "x", "de"],
                 "item": {
                   "cond": {
                     "key": "$",
                     "eq": "x",
-                    "then": [
-                      []
-                    ],
+                    "then": [[]],
                     "else": {
                       "key": "$"
                     }
@@ -6023,23 +5940,14 @@
               }
             },
             "background-color": {
-              "first": [
-                [
-                  ""
-                ],
-                "#abcd"
-              ]
+              "first": [[""], "#abcd"]
             },
             "fill": {
               "concat": [
                 "#abc",
                 {
                   "list": {
-                    "items": [
-                      [
-                        ""
-                      ]
-                    ]
+                    "items": [[""]]
                   }
                 },
                 "d"
@@ -6336,364 +6244,364 @@
                         "key": "options.s",
                         "cases": {
                           "c0": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c1": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c2": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c3": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c4": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c5": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c6": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c7": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c8": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c9": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c10": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c11": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c12": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c13": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c14": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c15": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c16": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c17": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c18": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c19": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c20": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c21": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c22": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c23": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c24": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c25": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c26": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c27": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c28": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c29": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c30": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c31": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c32": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c33": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c34": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c35": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c36": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c37": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c38": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c39": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c40": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c41": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c42": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c43": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c44": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c45": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c46": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c47": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c48": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c49": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c50": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c51": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c52": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c53": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c54": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c55": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c56": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c57": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c58": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c59": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c60": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c61": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c62": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c63": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c64": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c65": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c66": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c67": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c68": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c69": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c70": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c71": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c72": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c73": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c74": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c75": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c76": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c77": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c78": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c79": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c80": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c81": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c82": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c83": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c84": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c85": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c86": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c87": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c88": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c89": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c90": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c91": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c92": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c93": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c94": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c95": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c96": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c97": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c98": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c99": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c100": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c101": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c102": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c103": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c104": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c105": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c106": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c107": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c108": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c109": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c110": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c111": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c112": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c113": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c114": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c115": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c116": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c117": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c118": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "c119": {
-                            "key": "$.q"
+                            "key": "$.k0.q"
                           },
                           "default": "x"
                         }
@@ -6805,6 +6713,666 @@
         }
       },
       "expected": []
+    },
+    {
+      "name": "a fmt placeholder reading an array that prints nothing keeps the fmt text",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "display": {
+              "list": {
+                "items": [[""]],
+                "item": {
+                  "fmt": "gr{$}id"
+                },
+                "join": ""
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/display",
+          "node_name": "root",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a formatter empties a placeholder reading an array that prints nothing",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "display": {
+              "list": {
+                "items": [[""]],
+                "item": {
+                  "fmt": "gr{$ | upper | default:'x'}id"
+                },
+                "join": ""
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "a key missing from a literal list element renders only its default",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "display": {
+              "list": {
+                "items": [
+                  {
+                    "unused": "grid"
+                  }
+                ],
+                "item": {
+                  "key": "$.missing",
+                  "default": "flex"
+                },
+                "join": ""
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "a key missing from a literal list element renders its default",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "display": {
+              "list": {
+                "items": [
+                  {
+                    "unused": "flex"
+                  }
+                ],
+                "item": {
+                  "key": "$.missing",
+                  "default": "grid"
+                },
+                "join": ""
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/display",
+          "node_name": "root",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a key every object inherits is not missing from a literal list element",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "display": {
+              "list": {
+                "items": [
+                  {
+                    "unused": "grid"
+                  }
+                ],
+                "item": {
+                  "key": "$.constructor",
+                  "default": "flex"
+                },
+                "join": ""
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/display",
+          "node_name": "root",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a fmt placeholder reading an empty array keeps the fmt text",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "display": {
+              "list": {
+                "items": [[]],
+                "item": {
+                  "fmt": "gr{$}id"
+                },
+                "join": ""
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/display",
+          "node_name": "root",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a fmt placeholder reading an empty array key keeps the fmt text",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "display": {
+              "list": {
+                "items": [
+                  {
+                    "a": []
+                  }
+                ],
+                "item": {
+                  "fmt": "gr{$.a}id"
+                },
+                "join": ""
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/display",
+          "node_name": "root",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a key an own __proto__ key may supply is not missing",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "display": {
+              "list": {
+                "items": [
+                  {
+                    "__proto__": {
+                      "d": "grid"
+                    }
+                  }
+                ],
+                "item": {
+                  "key": "$.d",
+                  "default": "flex"
+                },
+                "join": ""
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/display",
+          "node_name": "root",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a fmt placeholder an own __proto__ key may supply is not missing",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "display": {
+              "list": {
+                "items": [
+                  {
+                    "__proto__": {
+                      "d": "grid"
+                    }
+                  }
+                ],
+                "item": {
+                  "fmt": "{$.d}"
+                },
+                "join": ""
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/display",
+          "node_name": "root",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        }
+      ]
+    },
+    {
+      "name": "number sort keys compare as doubles",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "display": {
+              "list": {
+                "items": [
+                  {
+                    "k": 9007199254740993,
+                    "c": "gr"
+                  },
+                  {
+                    "k": 9007199254740992,
+                    "c": "id"
+                  }
+                ],
+                "sort": "$.k",
+                "item": {
+                  "key": "$.c"
+                },
+                "join": ""
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/display",
+          "node_name": "root",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a number sort key no double holds still sorts",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "display": {
+              "list": {
+                "items": [
+                  {
+                    "k": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000,
+                    "c": "grid"
+                  }
+                ],
+                "sort": "$.k",
+                "item": {
+                  "key": "$.c"
+                },
+                "join": ""
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/display",
+          "node_name": "root",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a list sorted by known literal keys keeps its elements",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "color": {
+              "list": {
+                "items": ["#abcd", "ef"],
+                "sort": "$",
+                "join": ""
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "a list sorted descending by known literal keys keeps that order",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "color": {
+              "list": {
+                "items": ["cd", "#ab"],
+                "sort": "$",
+                "desc": true,
+                "join": ""
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "a list sorted by numeric element keys renders them in that order",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "color": {
+              "list": {
+                "items": [
+                  {
+                    "n": 2,
+                    "t": "cd"
+                  },
+                  {
+                    "n": 1,
+                    "t": "#ab"
+                  }
+                ],
+                "sort": "$.n",
+                "item": {
+                  "key": "$.t"
+                },
+                "join": ""
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/color",
+          "node_name": "root",
+          "params": {
+            "property": "color",
+            "feature": "#rrggbbaa"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a case formatter keeps a known text non-empty",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "color": {
+              "list": {
+                "items": [
+                  {
+                    "c": "#123456"
+                  }
+                ],
+                "item": {
+                  "fmt": "{$.c | upper | default:'#12345678'}"
+                },
+                "join": ""
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "a trim formatter can empty a known text",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "color": {
+              "list": {
+                "items": [
+                  {
+                    "c": " "
+                  }
+                ],
+                "item": {
+                  "fmt": "{$.c | trim | default:'#12345678'}"
+                },
+                "join": ""
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/color",
+          "node_name": "root",
+          "params": {
+            "property": "color",
+            "feature": "#rrggbbaa"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a group limit mounts only that many children's videos",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "paginated-list",
+              "name": "pages",
+              "opts": {
+                "items": [1, 2],
+                "activeOnly": true,
+                "pageSize": 1
+              },
+              "component": {
+                "type": "group",
+                "name": "slot",
+                "opts": {
+                  "limit": 1
+                },
+                "components": [
+                  {
+                    "type": "video",
+                    "name": "a",
+                    "opts": {
+                      "url": "https://example.com/a.mp4"
+                    }
+                  },
+                  {
+                    "type": "video",
+                    "name": "b",
+                    "opts": {
+                      "url": "https://example.com/b.mp4"
+                    }
+                  },
+                  {
+                    "type": "video",
+                    "name": "c",
+                    "opts": {
+                      "url": "https://example.com/c.mp4"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "a group limit counts the children with the most videos",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "paginated-list",
+              "name": "pages",
+              "opts": {
+                "items": [1, 2],
+                "activeOnly": true,
+                "pageSize": 1
+              },
+              "component": {
+                "type": "group",
+                "name": "slot",
+                "opts": {
+                  "limit": 3
+                },
+                "components": [
+                  {
+                    "type": "video",
+                    "name": "a",
+                    "opts": {
+                      "url": "https://example.com/a.mp4"
+                    }
+                  },
+                  {
+                    "type": "video",
+                    "name": "b",
+                    "opts": {
+                      "url": "https://example.com/b.mp4"
+                    }
+                  },
+                  {
+                    "type": "video",
+                    "name": "c",
+                    "opts": {
+                      "url": "https://example.com/c.mp4"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "video-in-list",
+          "path": "/template/components/0/component/components/0",
+          "node_name": "a",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "video-in-list",
+          "path": "/template/components/0/component/components/1",
+          "node_name": "b",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "video-in-list",
+          "path": "/template/components/0/component/components/2",
+          "node_name": "c",
+          "params": {}
+        }
+      ]
     }
   ]
 }
