@@ -46,6 +46,7 @@ defmodule Castmill.Widgets.Authoring do
   @kept_ops 100
   @default_fixture "Default"
   @settings ~w(description aspect_ratio update_interval_seconds)
+  @max_label_length 255
   # The template of a widget until its first publish (players never get it).
   @unpublished_template %{"type" => "group", "components" => []}
 
@@ -1096,11 +1097,13 @@ defmodule Castmill.Widgets.Authoring do
       not (is_list(document["fonts"]) and Enum.all?(document["fonts"], &is_map/1)) ->
         {:error, {:invalid_document, "fonts must be a list of objects"}}
 
-      not (is_list(fixtures) and Enum.all?(fixtures, &(is_map(&1) and is_binary(&1["name"])))) or
+      not (is_list(fixtures) and Enum.all?(fixtures, &(is_map(&1) and short_string?(&1["name"])))) or
           length(Enum.uniq_by(fixtures, & &1["name"])) != length(fixtures) ->
-        {:error, {:invalid_document, "fixtures must be objects with unique names"}}
+        {:error,
+         {:invalid_document,
+          "fixtures must be objects with unique names of at most #{@max_label_length} characters"}}
 
-      not (is_nil(document["active_fixture"]) or is_binary(document["active_fixture"])) ->
+      not (is_nil(document["active_fixture"]) or short_string?(document["active_fixture"])) ->
         {:error, {:invalid_document, "active_fixture must be a fixture name"}}
 
       (key = Enum.find(Map.keys(settings), &(&1 not in @settings))) != nil ->
@@ -1108,9 +1111,11 @@ defmodule Castmill.Widgets.Authoring do
 
       not Enum.all?(
         ["description", "aspect_ratio"],
-        &(is_nil(settings[&1]) or is_binary(settings[&1]))
+        &(is_nil(settings[&1]) or short_string?(settings[&1]))
       ) ->
-        {:error, {:invalid_document, "description and aspect_ratio must be strings"}}
+        {:error,
+         {:invalid_document,
+          "description and aspect_ratio must be strings of at most #{@max_label_length} characters"}}
 
       not (is_nil(settings["update_interval_seconds"]) or
                (is_integer(settings["update_interval_seconds"]) and
@@ -1121,6 +1126,13 @@ defmodule Castmill.Widgets.Authoring do
         :ok
     end
   end
+
+  # The active fixture's name and the settings copied to the widget are kept in
+  # string columns (and shown whole next to every draft read), so fixture names
+  # (any may become active) and those settings share the column limit. Postgres
+  # counts codepoints, not graphemes.
+  defp short_string?(value),
+    do: is_binary(value) and length(String.codepoints(value)) <= @max_label_length
 
   # --- Names and slugs (both are globally unique) ---------------------------------
 
