@@ -35,10 +35,12 @@ defmodule Castmill.Widgets.SafeSvg do
     feTurbulence)
 
   @safe_ref ~r/^(#|data:image\/(png|jpeg|gif|webp)[;,])/
-  # A quoted reference cannot contain its own quote, so a match ends where a
-  # CSS tokenizer ends the url() function.
-  @css_url ~r/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)/i
-  @css_unsafe ~r/\\|@import|image-set\s*\(|src\s*\(/i
+  # CSS strings and url() tokens, scanned left to right like a CSS tokenizer:
+  # a string outside url() is consumed whole, so text inside it is never read
+  # as a reference, and a string cannot contain its own quote or a line break.
+  @css_token ~r/"[^"\n\r\f]*"|'[^'\n\r\f]*'|url\(\s*(?:"([^"\n\r\f]*)"|'([^'\n\r\f]*)'|([^)"'\s]*))\s*\)/i
+  # Escapes and comments could hide a url() from the checks below.
+  @css_unsafe ~r/\\|\/\*|@import|image-set\s*\(|src\s*\(/i
 
   @doc "Returns true when `body` is a static SVG without active content."
   def safe?(body) when is_binary(body) do
@@ -126,11 +128,16 @@ defmodule Castmill.Widgets.SafeSvg do
 
   # Style sheets, style attributes and presentation attributes may only refer
   # to local fragments or embedded images, and must not import other sheets.
+  # Anything left after removing the tokens must not be a url() or a quote
+  # (an unterminated string).
   defp css_safe?(css) do
-    refs = Regex.scan(@css_url, css, capture: :all_but_first)
+    refs =
+      for [token | value] <- Regex.scan(@css_token, css),
+          String.match?(token, ~r/^url/i),
+          do: Enum.join(value)
 
     not Regex.match?(@css_unsafe, css) and
-      not (@css_url |> Regex.replace(css, "") |> String.match?(~r/url\s*\(/i)) and
-      Enum.all?(refs, &safe_ref?(Enum.join(&1)))
+      not (@css_token |> Regex.replace(css, "") |> String.match?(~r/url\s*\(|["']/i)) and
+      Enum.all?(refs, &safe_ref?/1)
   end
 end

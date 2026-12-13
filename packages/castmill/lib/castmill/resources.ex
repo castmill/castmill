@@ -1778,16 +1778,29 @@ defmodule Castmill.Resources do
   defp reserve_media_storage(_organization_id, nil), do: :ok
 
   defp reserve_media_storage(organization_id, bytes) do
-    case Castmill.Quotas.reserve_storage(organization_id, bytes) do
-      {:error, :quota_exceeded} -> {:error, :storage_quota_exceeded}
-      other -> other
-    end
+    organization_id
+    |> Castmill.Quotas.reserve_storage(bytes)
+    |> media_storage_result()
   end
+
+  defp media_storage_result({:error, :quota_exceeded}), do: {:error, :storage_quota_exceeded}
+  defp media_storage_result(result), do: result
 
   # Only the server sets the reservation: a client-supplied one is dropped.
   defp put_upload_reservation(changeset, bytes) do
     key = Castmill.Quotas.upload_reservation_key()
     meta = Map.delete(Ecto.Changeset.get_field(changeset, :meta) || %{}, key)
+
+    changeset =
+      if is_integer(bytes),
+        do:
+          Ecto.Changeset.put_change(
+            changeset,
+            :reserved_until,
+            Castmill.Quotas.upload_reservation_expiry()
+          ),
+        else: changeset
+
     meta = if is_integer(bytes), do: Map.put(meta, key, bytes), else: meta
 
     if meta == %{} and is_nil(Ecto.Changeset.get_field(changeset, :meta)),
@@ -1800,14 +1813,22 @@ defmodule Castmill.Resources do
   `status: :transcoding, status_message: "50"`) only while its upload still
   reserves storage (`Castmill.Quotas.reserving_uploads/1`), so a job can never
   bring back a media that is already `:ready` or `:failed`, or whose
-  reservation has lapsed, without reserving its storage again. Returns `:ok`
-  or `{:error, :not_transcoding}`.
+  reservation has lapsed, without reserving its storage again. Progress
+  renews the reservation; setting the media `:ready` or `:failed` ends it.
+  Returns `:ok` or `{:error, :not_transcoding}`.
   """
   def update_media_transcode(media_id, fields) do
-    now = NaiveDateTime.utc_now() |> NaiveDateTime.truncate(:second)
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    reserved_until =
+      if fields[:status] in [:ready, :failed],
+        do: nil,
+        else: Castmill.Quotas.upload_reservation_expiry()
 
     from(m in Castmill.Quotas.reserving_uploads(Media), where: m.id == ^media_id)
-    |> Repo.update_all(set: Keyword.put(fields, :updated_at, now))
+    |> Repo.update_all(
+      set: Keyword.merge(fields, updated_at: now, reserved_until: reserved_until)
+    )
     |> case do
       {1, _} -> :ok
       {0, _} -> {:error, :not_transcoding}
@@ -1819,8 +1840,16 @@ defmodule Castmill.Resources do
   (`%{context => {uri, size, mimetype}}`) and sets it `:ready` in one
   transaction under the storage quota lock (`Castmill.Quotas.lock_storage/1`),
   so its files replace its upload reservation atomically. Only a media still
-  reserving storage can complete (`update_media_transcode/2`). Returns
-  `{:ok, %{context => %Castmill.Files.File{}}}` or `{:error, reason}`.
+  reserving storage can complete (`update_media_transcode/2`).
+
+  The files can be larger than the upload they replace, so they must fit in
+  the storage limits (`Castmill.Quotas.check_storage/2`, not counting the
+  media's own reservation); otherwise the media is set `:failed` instead and
+  the files are deleted (`Castmill.StorageCleanups`).
+
+  Returns `{:ok, %{context => %Castmill.Files.File{}}}` or
+  `{:error, reason}` (`:storage_quota_exceeded` or
+  `:network_storage_exceeded` when the files do not fit).
   """
   def complete_media_transcode(media_id, organization_id, files) do
     Repo.transaction(fn ->
@@ -1831,31 +1860,67 @@ defmodule Castmill.Resources do
         Repo.rollback(reason)
       end
 
-      Map.new(files, fn {context, {uri, size, mimetype}} ->
-        attrs = %{
-          media_id: media_id,
-          name: "#{media_id}-#{context}",
-          uri: uri,
-          size: size,
-          organization_id: organization_id,
-          mimetype: mimetype
-        }
+      total = files |> Map.values() |> Enum.map(&elem(&1, 1)) |> Enum.sum()
 
-        with {:ok, file} <- Castmill.Files.create_file(attrs),
-             {:ok, _} <- Castmill.Files.add_file_to_media(file.id, media_id, context) do
-          {context, file}
-        else
-          {:error, _reason} -> Repo.rollback("Failed to persist transcoded #{context} file")
-        end
-      end)
+      case Castmill.Quotas.check_storage(organization_id, total) do
+        :ok -> store_transcoded_files(media_id, organization_id, files)
+        error -> Repo.rollback({:exceeded, error})
+      end
+    end)
+    |> case do
+      {:error, {:exceeded, error}} ->
+        reject_transcoded_files(media_id, organization_id, files)
+        media_storage_result(error)
+
+      result ->
+        result
+    end
+  end
+
+  # Deletes the files of a media that do not fit in the storage limits
+  # (`Castmill.StorageCleanups`) and fails the media like any other failed
+  # transcoding (`fail_media_transcode/3`).
+  defp reject_transcoded_files(media_id, organization_id, files) do
+    files
+    |> Enum.map(fn {_context, {uri, _size, _mimetype}} ->
+      {"file", %{"uri" => uri, "organization_id" => organization_id}}
+    end)
+    |> Castmill.StorageCleanups.record()
+    |> Castmill.StorageCleanups.run_soon()
+
+    fail_media_transcode(
+      media_id,
+      organization_id,
+      "Not enough storage for the transcoded files"
+    )
+  end
+
+  defp store_transcoded_files(media_id, organization_id, files) do
+    Map.new(files, fn {context, {uri, size, mimetype}} ->
+      attrs = %{
+        media_id: media_id,
+        name: "#{media_id}-#{context}",
+        uri: uri,
+        size: size,
+        organization_id: organization_id,
+        mimetype: mimetype
+      }
+
+      with {:ok, file} <- Castmill.Files.create_file(attrs),
+           {:ok, _} <- Castmill.Files.add_file_to_media(file.id, media_id, context) do
+        {context, file}
+      else
+        {:error, _reason} -> Repo.rollback("Failed to persist transcoded #{context} file")
+      end
     end)
   end
 
   @doc """
   Ends a media's transcoding with a failure: sets it `:failed` with `message`
-  under the storage quota lock, which releases its upload reservation. Only a
-  media still reserving storage can fail (`update_media_transcode/2`). Returns
-  `:ok` or `{:error, :not_transcoding}`.
+  under the storage quota lock, which releases its upload reservation, and
+  broadcasts the failure on `"resource:media:<id>"`. Only a media still
+  reserving storage can fail (`update_media_transcode/2`). Returns `:ok` or
+  `{:error, :not_transcoding}`.
   """
   def fail_media_transcode(media_id, organization_id, message) do
     Repo.transaction(fn ->
@@ -1867,8 +1932,18 @@ defmodule Castmill.Resources do
       end
     end)
     |> case do
-      {:ok, :ok} -> :ok
-      error -> error
+      {:ok, :ok} ->
+        Phoenix.PubSub.broadcast(Castmill.PubSub, "resource:media:#{media_id}", %{
+          status: :failed,
+          status_message: message,
+          files: nil,
+          size: nil
+        })
+
+        :ok
+
+      error ->
+        error
     end
   end
 

@@ -374,30 +374,42 @@ defmodule Castmill.Quotas do
   def upload_reservation_key, do: "upload_size"
 
   @doc """
-  Hours an upload reservation lasts without progress. A media that has been
-  `:uploading` or `:transcoding` longer than this without an update (its job
-  was lost) stops reserving storage, and `Castmill.Workers.JobRecovery` marks
-  it `:failed` instead of retrying it.
+  Hours an upload reservation lasts without progress. A media whose
+  transcoder has not reported progress for this long (its job was lost) stops
+  reserving storage, and `Castmill.Workers.JobRecovery` marks it `:failed`
+  instead of retrying it.
   """
   def upload_reservation_ttl_hours, do: 24
 
   @doc """
+  When an upload reservation taken or renewed now expires
+  (`upload_reservation_ttl_hours/0` from now), for the media `reserved_until`.
+  """
+  def upload_reservation_expiry do
+    DateTime.utc_now()
+    |> DateTime.add(upload_reservation_ttl_hours() * 3600, :second)
+    |> DateTime.truncate(:second)
+  end
+
+  @doc """
   Narrows a media `query` to the media whose upload still reserves storage:
-  `:uploading` or `:transcoding` and updated within
-  `upload_reservation_ttl_hours/0`. Media still uploading or transcoding has
-  no files yet, so the size its upload reserved counts instead and concurrent
-  uploads cannot exceed the limits. The transcoders only update media matching
-  this query (`Castmill.Resources.update_media_transcode/2`), and end the
-  reservation by storing the files and setting the media `:ready`, or by
-  setting it `:failed`, under the storage lock
+  its `reserved_until` has not passed. Media still uploading or transcoding
+  has no files yet, so the size its upload reserved counts instead and
+  concurrent uploads cannot exceed the limits.
+
+  Only the server sets `reserved_until`: `Castmill.Resources.create_media/2`
+  when it reserves the upload, and the transcoders, which only update media
+  matching this query and renew it with each progress update
+  (`Castmill.Resources.update_media_transcode/2`). They end the reservation
+  (clearing `reserved_until`) by storing the files and setting the media
+  `:ready`, or by setting it `:failed`, under the storage lock
   (`Castmill.Resources.complete_media_transcode/3`,
-  `Castmill.Resources.fail_media_transcode/3`).
+  `Castmill.Resources.fail_media_transcode/3`). Other media edits (a rename,
+  a status change) neither extend nor bring back a reservation.
   """
   def reserving_uploads(query) do
-    from(m in query,
-      where: m.status in [:uploading, :transcoding],
-      where: m.updated_at > ago(^upload_reservation_ttl_hours(), "hour")
-    )
+    now = DateTime.utc_now()
+    from(m in query, where: m.reserved_until > ^now)
   end
 
   defp media_upload_bytes(query) do

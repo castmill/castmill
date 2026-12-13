@@ -31,15 +31,17 @@ defmodule Castmill.Workers.VideoTranscoderTest do
     test "keeps the media transcoding even at 100% until its files are stored" do
       organization = organization_fixture(%{network_id: network_fixture().id})
 
+      # An upload, which reserves storage until it is transcoded.
       {:ok, media} =
-        %Media{}
-        |> Media.changeset(%{
-          name: "video.mp4",
-          mimetype: "video/mp4",
-          organization_id: organization.id,
-          status: :uploading
-        })
-        |> Repo.insert()
+        Castmill.Resources.create_media(
+          %{
+            name: "video.mp4",
+            mimetype: "video/mp4",
+            organization_id: organization.id,
+            status: :uploading
+          },
+          reserve_storage: 0
+        )
 
       VideoTranscoder.notify_media_progress(media.id, 100.0)
 
@@ -287,15 +289,17 @@ defmodule Castmill.Workers.VideoTranscoderTest do
       network = network_fixture()
       organization = organization_fixture(%{network_id: network.id})
 
+      # An upload, which reserves storage until it is transcoded.
       {:ok, media} =
-        %Media{}
-        |> Media.changeset(%{
-          name: "broken-video.mp4",
-          mimetype: "video/mp4",
-          organization_id: organization.id,
-          status: :uploading
-        })
-        |> Repo.insert()
+        Castmill.Resources.create_media(
+          %{
+            name: "broken-video.mp4",
+            mimetype: "video/mp4",
+            organization_id: organization.id,
+            status: :uploading
+          },
+          reserve_storage: 0
+        )
 
       Phoenix.PubSub.subscribe(Castmill.PubSub, "resource:media:#{media.id}")
 
@@ -351,7 +355,7 @@ defmodule Castmill.Workers.VideoTranscoderTest do
 
       assert {:error, _reason} = VideoTranscoder.process(job)
 
-      assert Repo.get!(Media, media.id).meta == %{"duration" => 12_346}
+      assert Repo.get!(Media, media.id).meta["duration"] == 12_346
     end
 
     test "marks media as failed when ffprobe command crashes", %{media: media} do
