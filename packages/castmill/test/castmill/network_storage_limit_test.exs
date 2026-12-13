@@ -233,6 +233,93 @@ defmodule Castmill.NetworkStorageLimitTest do
     assert Repo.all(Castmill.StorageCleanups.StorageCleanup) == []
   end
 
+  test "a completion rejected for storage fails its media before deleting its files", %{
+    network: network,
+    org_a: org_a
+  } do
+    alias Castmill.Resources
+
+    {:ok, _} = Networks.set_storage_limit(network, 1)
+    assert {:ok, media} = upload(org_a, reserve_storage: 1)
+    files = %{"poster" => {"s3://bucket/#{media.id}-p.png", 2 * @mb, "image/png"}}
+
+    Phoenix.PubSub.subscribe(Castmill.PubSub, "resource:media:#{media.id}")
+    me = self()
+    handler = "rejected-completion-#{media.id}"
+
+    :telemetry.attach(
+      handler,
+      [:castmill, :repo, :query],
+      fn _, _, %{query: query}, _ ->
+        if self() == me and query =~ ~r/INSERT INTO "storage_cleanups"/,
+          do: send(me, :cleanup_recorded)
+      end,
+      nil
+    )
+
+    try do
+      assert Resources.complete_media_transcode(media.id, org_a.id, files) ==
+               {:error, :network_storage_exceeded}
+    after
+      :telemetry.detach(handler)
+    end
+
+    # Once failed, no other completion of the media can store the same files
+    # after the cleanup checks that no file record uses them.
+    {:messages, messages} = Process.info(self(), :messages)
+    failed = Enum.find_index(messages, &match?(%{status: :failed}, &1))
+    cleanup = Enum.find_index(messages, &(&1 == :cleanup_recorded))
+    assert failed && cleanup && failed < cleanup
+  end
+
+  test "staged inputs that cannot be deleted yet are retried later", %{org_a: org_a} do
+    alias Castmill.Resources
+    alias Castmill.StorageCleanups
+
+    # A directory cannot be removed as a file, which stands in for a
+    # temporary storage error.
+    staged = fn ->
+      path = Path.join(System.tmp_dir!(), "staged-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(path)
+      on_exit(fn -> File.rm_rf(path) end)
+
+      {:ok, media} =
+        Resources.create_media(
+          %{name: "Upload", organization_id: org_a.id, mimetype: "image/png", status: :uploading},
+          upload_uri: "file://" <> path,
+          reserve_storage: 1
+        )
+
+      {media, path}
+    end
+
+    {completed, completed_path} = staged.()
+    {failed, failed_path} = staged.()
+    {deleted, deleted_path} = staged.()
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      assert {:ok, %{}} = Resources.complete_media_transcode(completed.id, org_a.id, %{})
+      assert Resources.fail_media_transcode(failed.id, org_a.id, "boom") == :ok
+      assert {:ok, _} = Resources.delete_media(deleted)
+    end)
+
+    paths = [completed_path, failed_path, deleted_path]
+
+    assert Repo.all(StorageCleanups.StorageCleanup)
+           |> Enum.map(&{&1.kind, &1.data["uri"], &1.attempts})
+           |> Enum.sort() ==
+             Enum.sort(Enum.map(paths, &{"staged_upload", "file://" <> &1, 1}))
+
+    for path <- paths do
+      File.rm_rf!(path)
+      File.write!(path, "staged")
+    end
+
+    assert %{done: 3, failed: 0} = StorageCleanups.run()
+    refute Enum.any?(paths, &File.exists?/1)
+    assert Repo.all(StorageCleanups.StorageCleanup) == []
+  end
+
   test "reservations of uploads stuck past their lifetime stop counting", %{
     network: network,
     org_a: org_a

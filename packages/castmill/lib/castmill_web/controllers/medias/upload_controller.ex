@@ -131,7 +131,7 @@ defmodule CastmillWeb.UploadController do
 
               {:error, reason} ->
                 # No media tracks the staged input, so nothing else deletes it.
-                Castmill.Resources.delete_staged_upload(destpath)
+                Castmill.Resources.release_staged_uploads([destpath])
                 create_media_error(conn, reason)
             end
 

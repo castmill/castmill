@@ -19,8 +19,8 @@ defmodule Castmill.StorageCleanups do
       (`%{"slug", "keys"}`), released with
       `Castmill.Widgets.Packages.release_assets/3`: deleted only when no kept
       version, draft or saved playlist item uses them;
-    * `"staged_upload"` – an unfinished upload's staged input (`%{"uri"}`, a
-      media's `upload_uri`), deleted with
+    * `"staged_upload"` – an upload's staged input (`%{"uri"}`, a media's
+      `upload_uri`) that nothing will transcode, deleted with
       `Castmill.Resources.delete_staged_upload/1`.
   """
 
