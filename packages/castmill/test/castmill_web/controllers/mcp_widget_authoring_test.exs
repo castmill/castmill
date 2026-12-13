@@ -156,6 +156,22 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
 
       assert text =~ "409"
       assert text =~ ~s("revision":1)
+
+      # A patch without ops is refused and leaves the revision alone.
+      for args <- [%{}, %{"ops" => nil}, %{"ops" => []}] do
+        text =
+          ctx.secret
+          |> call_tool(
+            "patch_widget_draft",
+            Map.merge(%{"widget_id" => id, "base_revision" => 1}, args)
+          )
+          |> error_text()
+
+        assert text =~ "non-empty array of ops"
+      end
+
+      assert %{"revision" => 1} =
+               ctx.secret |> call_tool("get_widget_draft", %{"widget_id" => id}) |> ok!()
     end
 
     test "set_widget_fixture saves named sample data", %{secret: secret, organization: org} do
@@ -971,7 +987,11 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
     for id <- [foreign_id, system.id],
         {tool, args} <- [
           {"get_widget_draft", %{}},
-          {"patch_widget_draft", %{"base_revision" => 0, "ops" => []}},
+          {"patch_widget_draft",
+           %{
+             "base_revision" => 0,
+             "ops" => [%{"op" => "test", "path" => "/template", "value" => %{}}]
+           }},
           {"set_widget_fixture", %{"name" => "x", "data" => %{}}},
           {"upload_widget_asset",
            %{"category" => "images", "filename" => "a.png", "content_base64" => "AA=="}},

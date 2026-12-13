@@ -349,7 +349,7 @@ defmodule CastmillWeb.MCP.Tools do
   def build_request("patch_widget_draft", args, agent) do
     with {:ok, id} <- id_arg(args, "widget_id"),
          {:ok, base_revision} <- integer_arg(args, "base_revision"),
-         {:ok, ops} <- list_arg(args, "ops") do
+         {:ok, ops} <- ops_arg(args) do
       {:ok, "PATCH", widget_path(agent, id, "/draft"),
        [body: %{"base_revision" => base_revision, "ops" => ops}]}
     end
@@ -1245,6 +1245,15 @@ defmodule CastmillWeb.MCP.Tools do
       nil -> {:ok, []}
       value when is_list(value) -> {:ok, value}
       _ -> {:error, "The '#{key}' argument must be an array."}
+    end
+  end
+
+  # A patch must change something: a missing, null or empty list of ops would
+  # only advance the draft revision.
+  defp ops_arg(args) do
+    case Map.get(args, "ops") do
+      [_ | _] = ops -> {:ok, ops}
+      _ -> {:error, "The 'ops' argument must be a non-empty array of ops."}
     end
   end
 
