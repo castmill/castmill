@@ -147,6 +147,21 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     assert Quotas.get_network_storage_used(ctx.network.id) == byte_size(body)
   end
 
+  test "designer uploads count in the organization's current network", ctx do
+    widget = create(ctx)
+    body = image(10)
+    {:ok, _} = put(ctx, widget, "logo", body)
+
+    other = network_fixture()
+
+    {:ok, _} =
+      Castmill.Organizations.update_organization(ctx.organization, %{network_id: other.id})
+
+    assert Authoring.network_storage_used(ctx.network.id) == 0
+    assert Authoring.network_storage_used(other.id) == byte_size(body)
+    assert Quotas.get_network_storage_used(other.id) == byte_size(body)
+  end
+
   test "the storage quota and slug locks are held while the file is stored", ctx do
     Application.put_env(:castmill, :public_storage, LockProbe)
     {:ok, _} = Networks.set_storage_limit(ctx.network, 10)
@@ -371,6 +386,8 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     {:ok, _} = Castmill.Organizations.delete_organization(ctx.organization)
 
     assert Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+    # The retained bytes still count toward the network's storage limit.
+    assert Authoring.network_storage_used(ctx.network.id) == byte_size(image(10))
   end
 
   test "lock_snapshot holds the asset locks of the slugs owning its keys" do

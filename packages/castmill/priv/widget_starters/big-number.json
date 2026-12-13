@@ -101,7 +101,12 @@
             "type": "text",
             "name": "change",
             "when": {
-              "key": "data.change"
+              "cond": {
+                "key": "data.change",
+                "neq": null,
+                "then": true,
+                "else": false
+              }
             },
             "opts": {
               "text": {

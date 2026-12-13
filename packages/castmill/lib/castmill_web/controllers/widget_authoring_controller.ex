@@ -219,9 +219,17 @@ defmodule CastmillWeb.WidgetAuthoringController do
   defp sections(value) when is_binary(value), do: sections(String.split(value, ",", trim: true))
 
   defp sections(list) when is_list(list) do
+    if Enum.all?(list, &is_binary/1),
+      do: known_sections(list),
+      else: {:error, {:bad_request, "sections must be a list of strings"}}
+  end
+
+  defp sections(_value), do: {:error, {:bad_request, "sections must be a list"}}
+
+  defp known_sections(list) do
     list =
       list
-      |> Enum.map(&String.trim(to_string(&1)))
+      |> Enum.map(&String.trim/1)
       |> Enum.flat_map(&if(&1 == "schemas", do: ["options_schema", "data_schema"], else: [&1]))
 
     case Enum.reject(list, &(&1 in @sections)) do
@@ -229,8 +237,6 @@ defmodule CastmillWeb.WidgetAuthoringController do
       unknown -> {:error, {:bad_request, "Unknown sections: #{Enum.join(unknown, ", ")}"}}
     end
   end
-
-  defp sections(_value), do: {:error, {:bad_request, "sections must be a list"}}
 
   defp node(_draft, nil), do: {:ok, %{}}
 

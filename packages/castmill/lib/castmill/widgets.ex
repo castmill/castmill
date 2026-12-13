@@ -495,7 +495,8 @@ defmodule Castmill.Widgets do
   an uploaded package cannot declare itself a system or network widget.
 
   Options: `published: false` creates it unpublished, hidden from playlists until
-  its first publish (`Castmill.Widgets.Authoring`).
+  its first publish (`Castmill.Widgets.Authoring`); `mode: :savepoint` inserts in
+  a savepoint, so a failed insert (e.g. a taken name) leaves the transaction usable.
   """
   def create_organization_widget(organization_id, attrs, opts \\ []) do
     attrs =
@@ -513,7 +514,7 @@ defmodule Castmill.Widgets do
       organization_id: organization_id,
       restricted: false
     })
-    |> Repo.insert()
+    |> Repo.insert(Keyword.take(opts, [:mode]))
   end
 
   @doc """

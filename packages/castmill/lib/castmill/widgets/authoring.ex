@@ -67,18 +67,19 @@ defmodule Castmill.Widgets.Authoring do
     with {:ok, document} <- initial_document(attrs),
          :ok <- validate_document(document) do
       Repo.transaction(fn ->
-        name = unique_name(attrs["name"])
+        insert = fn name, slug ->
+          widget_attrs = %{
+            "name" => name,
+            "slug" => slug,
+            "description" => document["settings"]["description"],
+            "aspect_ratio" => document["settings"]["aspect_ratio"],
+            "template" => @unpublished_template
+          }
 
-        widget_attrs = %{
-          "name" => name,
-          "slug" => unique_slug(name),
-          "description" => document["settings"]["description"],
-          "aspect_ratio" => document["settings"]["aspect_ratio"],
-          "template" => @unpublished_template
-        }
+          {widget_attrs, nil}
+        end
 
-        with {:ok, widget} <-
-               Widgets.create_organization_widget(organization_id, widget_attrs, published: false),
+        with {:ok, widget, nil} <- insert_named_widget(organization_id, attrs["name"], insert),
              {:ok, draft} <- insert_draft(widget, document, [], actor_id) do
           {widget, draft}
         else
@@ -422,30 +423,33 @@ defmodule Castmill.Widgets.Authoring do
               {{source, document}, asset_keys} -> {source, document, asset_keys}
             end
 
-          name = unique_name(name || source.name)
-          slug = unique_slug(name)
+          insert = fn name, slug ->
+            {%{"document" => document, "icon" => icon, "small_icon" => small_icon}, copy} =
+              own_local_assets(
+                %{
+                  "document" => document,
+                  "icon" => source.icon,
+                  "small_icon" => source.small_icon
+                },
+                source.slug,
+                slug
+              )
 
-          {%{"document" => document, "icon" => icon, "small_icon" => small_icon}, copy} =
-            own_local_assets(
-              %{"document" => document, "icon" => source.icon, "small_icon" => source.small_icon},
-              source.slug,
-              slug
-            )
+            widget_attrs = %{
+              "name" => name,
+              "slug" => slug,
+              "description" => document["settings"]["description"],
+              "aspect_ratio" => document["settings"]["aspect_ratio"],
+              "icon" => icon,
+              "small_icon" => small_icon,
+              "template" => @unpublished_template
+            }
 
-          widget_attrs = %{
-            "name" => name,
-            "slug" => slug,
-            "description" => document["settings"]["description"],
-            "aspect_ratio" => document["settings"]["aspect_ratio"],
-            "icon" => icon,
-            "small_icon" => small_icon,
-            "template" => @unpublished_template
-          }
+            {widget_attrs, {document, copy}}
+          end
 
-          with {:ok, widget} <-
-                 Widgets.create_organization_widget(organization_id, widget_attrs,
-                   published: false
-                 ),
+          with {:ok, widget, {document, copy}} <-
+                 insert_named_widget(organization_id, name || source.name, insert),
                {:ok, draft} <- insert_draft(widget, document, asset_keys, actor_id),
                :ok <- copy.() do
             {widget, draft}
@@ -780,9 +784,18 @@ defmodule Castmill.Widgets.Authoring do
       :ok
     else
       with :ok <- Castmill.Quotas.check_storage(organization_id, size) do
-        Repo.insert_all(WidgetStoredAsset, [
-          %{key: key, size: size, organization_id: organization_id}
-        ])
+        Repo.insert_all(
+          WidgetStoredAsset,
+          from(o in Castmill.Organizations.Organization,
+            where: o.id == ^organization_id,
+            select: %{
+              key: type(^key, :string),
+              size: type(^size, :integer),
+              organization_id: o.id,
+              network_id: o.network_id
+            }
+          )
+        )
 
         :ok
       end
@@ -846,14 +859,19 @@ defmodule Castmill.Widgets.Authoring do
   def storage_used(organization_id),
     do: stored_bytes(from(a in WidgetStoredAsset, where: a.organization_id == ^organization_id))
 
-  @doc "Bytes of the widget designer assets a network's organizations stored."
+  @doc """
+  Bytes of the widget designer assets a network's organizations stored,
+  including those of deleted organizations a widget still uses.
+  """
   def network_storage_used(network_id),
     do:
       stored_bytes(
         from(a in WidgetStoredAsset,
-          join: o in Castmill.Organizations.Organization,
+          left_join: o in Castmill.Organizations.Organization,
           on: o.id == a.organization_id,
-          where: o.network_id == ^network_id
+          # A live organization counts in its current network (it may have
+          # moved); the network recorded at upload is the deleted ones' fallback.
+          where: coalesce(o.network_id, a.network_id) == type(^network_id, Ecto.UUID)
         )
       )
 
@@ -1186,6 +1204,37 @@ defmodule Castmill.Widgets.Authoring do
     do: is_binary(value) and length(String.codepoints(value)) <= @max_label_length
 
   # --- Names and slugs (both are globally unique) ---------------------------------
+
+  # Inserts an unpublished organization widget under a free name and slug, from
+  # the attributes `build.(name, slug)` returns as `{attrs, extra}`; returns
+  # `{:ok, widget, extra}` or `{:error, changeset}`. Called in a transaction,
+  # after any asset locks. The allocation lock, held until commit, serializes
+  # concurrent creates and clones. Other writers (e.g. ZIP uploads) may still
+  # insert the same name or slug before committing, so the insert runs in a
+  # savepoint and is retried with a fresh allocation on a uniqueness conflict.
+  defp insert_named_widget(organization_id, name, build, attempts \\ 3) do
+    Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", ["widget-names"])
+    free_name = unique_name(name)
+    {attrs, extra} = build.(free_name, unique_slug(free_name))
+
+    case Widgets.create_organization_widget(organization_id, attrs,
+           published: false,
+           mode: :savepoint
+         ) do
+      {:ok, widget} ->
+        {:ok, widget, extra}
+
+      {:error, %Ecto.Changeset{errors: errors}} = error ->
+        taken? =
+          Enum.any?(errors, fn {field, {_message, opts}} ->
+            field in [:name, :slug] and opts[:constraint] == :unique
+          end)
+
+        if taken? and attempts > 1,
+          do: insert_named_widget(organization_id, name, build, attempts - 1),
+          else: error
+    end
+  end
 
   defp unique_name(name) when is_binary(name) do
     name = String.trim(name)

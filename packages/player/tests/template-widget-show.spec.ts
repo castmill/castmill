@@ -2,6 +2,8 @@ import { expect } from 'chai';
 import { afterEach, beforeEach, describe, it } from 'mocha';
 // @ts-ignore jsdom is hoisted from other workspaces without type declarations.
 import { JSDOM } from 'jsdom';
+// @ts-ignore Node built-ins have no type declarations in this package.
+import { readFileSync } from 'fs';
 import { firstValueFrom, Subject } from 'rxjs';
 import { spy, useFakeTimers } from 'sinon';
 
@@ -974,6 +976,106 @@ describe('TemplateWidget.show', () => {
       contentWidth = 400;
       observer?.callback([], {} as ResizeObserver);
       expect(widget.duration()).to.equal(2000);
+    } finally {
+      await widget.unload();
+    }
+  });
+
+  it('shows the big-number starter change indicator for a zero change', async () => {
+    const starter = JSON.parse(
+      readFileSync(
+        new URL(
+          '../../castmill/priv/widget_starters/big-number.json',
+          import.meta.url
+        ),
+        'utf8'
+      ),
+      // GSAP's ticker would outlive the restored animation frame globals.
+      (key, value) => (key === 'animations' ? undefined : value)
+    );
+    const render = async (data: Record<string, unknown>) => {
+      const root = dom.window.document.getElementById('root');
+      const widget = new TemplateWidget(
+        { getMedia: async (url: string) => url } as any,
+        {
+          widget: { name: 'big-number', template: starter.template } as any,
+          config: { options: {}, data } as any,
+          globals: { target: 'poster' },
+        }
+      );
+      try {
+        await firstValueFrom(widget.show(root, 0));
+        return root.querySelector('[data-name="change"]')?.textContent;
+      } finally {
+        await widget.unload();
+      }
+    };
+
+    expect(await render({ value: 12840, change: 0 })).to.contain('0.0 %');
+    expect(await render({ value: 12840 })).to.equal(undefined);
+  });
+
+  it('remeasures scroller duration when its container resizes the gaps', async () => {
+    const observed: Array<{
+      target: Element;
+      callback: ResizeObserverCallback;
+    }> = [];
+    globals.ResizeObserver = class {
+      constructor(private callback: ResizeObserverCallback) {}
+
+      observe(target: Element) {
+        observed.push({ target, callback: this.callback });
+      }
+
+      unobserve() {}
+
+      disconnect() {}
+    };
+
+    let loop = 100;
+    const widget = new TemplateWidget(
+      { getMedia: async (url: string) => url } as any,
+      {
+        widget: {
+          name: 'ticker',
+          template: {
+            type: 'scroller',
+            name: 'ticker',
+            opts: {
+              items: [{ label: 'first' }],
+              gap: '10%',
+              speed: 100,
+            },
+            component: {
+              type: 'text',
+              name: 'ticker-item',
+              opts: { text: { key: '$.label' } },
+            },
+          },
+        } as any,
+        config: { options: {}, data: {} } as any,
+        globals: { target: 'poster' },
+      }
+    );
+    const el = dom.window.document.getElementById('root');
+
+    try {
+      await firstValueFrom(widget.show(el, 0));
+
+      const scrollerContent = await stubScrollerLayout(el, () => loop);
+      // Fixed-size items keep their boxes while a percentage gap follows the
+      // content box, so the content box itself must be observed.
+      const observer = observed.find(
+        ({ target }) => target === scrollerContent
+      );
+      expect(observer).to.not.equal(undefined);
+
+      observer?.callback([], {} as ResizeObserver);
+      expect(widget.duration()).to.equal(1000);
+
+      loop = 300;
+      observer?.callback([], {} as ResizeObserver);
+      expect(widget.duration()).to.equal(3000);
     } finally {
       await widget.unload();
     }
