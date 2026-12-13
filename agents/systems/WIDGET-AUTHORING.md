@@ -219,8 +219,10 @@ placeholder template that is never played.
     reference is released. Any other removed reference (e.g. a saved playlist
     item's options) is caught by the daily `Packages.release_deferred_assets/0`
     (run by `Castmill.Workers.FeedMediaCleanup`). `missing_asset_dirs/1`
-    scans each source table once for all the directories, serializing each
-    row once and matching its text with the directory pattern.
+    is one indexed lookup in `widget_asset_dir_refs`: triggers on the source
+    tables (`Packages.dir_sources/0`) record the directories each row
+    references in the writing transaction, so a check never scans other
+    widgets' or tenants' rows.
   - Assets of organization widgets uploaded as ZIPs (`/widget_assets/<slug>/`,
     deleted with the widget) are copied to the clone's directory and its URLs
     rewritten.

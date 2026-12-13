@@ -26,6 +26,16 @@ defmodule Castmill.Widgets.Authoring.StartersTest do
     assert Starters.get("nope") == :error
   end
 
+  test "the ticker and announcement fixtures preview their sample content" do
+    {:ok, ticker} = Starters.get("ticker")
+    [fixture] = Starters.document(ticker)["fixtures"]
+    assert [_ | _] = fixture["options"]["messages"]
+
+    {:ok, announcement} = Starters.get("announcement")
+    [fixture] = Starters.document(announcement)["fixtures"]
+    assert fixture["options"]["message"] != ""
+  end
+
   for %{"id" => id} <- Starters.list() do
     @id id
     describe "starter #{id}" do
@@ -46,6 +56,24 @@ defmodule Castmill.Widgets.Authoring.StartersTest do
           report = Validation.report(starter, data: fixture["data"])
           assert report.valid, inspect(report.findings)
           assert report.findings == []
+        end
+      end
+
+      test "previews each fixture with the options schema defaults" do
+        {:ok, starter} = Starters.get(@id)
+        document = Starters.document(starter)
+        schema = starter["options_schema"] || %{}
+
+        for fixture <- document["fixtures"] do
+          report = Validation.report(starter, data: fixture["data"], options: fixture["options"])
+          assert report.valid, inspect(report.findings)
+
+          # The preview does not apply schema defaults, so the fixture must.
+          for {key, %{"default" => default}} <- schema do
+            assert Map.has_key?(fixture["options"], key), "#{fixture["name"]}: #{key}"
+            raw = Enum.find(starter["fixtures"], &(&1["name"] == fixture["name"]))["options"]
+            assert fixture["options"][key] == Map.get(raw, key, default)
+          end
         end
       end
 

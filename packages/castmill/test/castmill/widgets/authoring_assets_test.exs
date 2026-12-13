@@ -933,49 +933,63 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     refute Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
   end
 
-  test "checking asset directories serializes each row once, however many there are", ctx do
+  test "checking asset directories looks them up in the reference index only", ctx do
     {_widget, url, _key} = referenced_deleted_asset(ctx)
     [dir] = Packages.asset_dirs(url)
     gone = for i <- 1..20, do: "widget-assets/gone/#{String.pad_leading("#{i}", 16, "0")}/"
 
-    assert Packages.missing_asset_dirs([dir | gone]) == gone
+    queries = record_sql(fn -> assert Packages.missing_asset_dirs([dir | gone]) == gone end)
 
-    # The directories are matched against each row's text, not joined to it.
-    queries =
-      record_sql(fn -> Packages.missing_asset_dirs(gone) end)
+    # One indexed lookup, whatever the number of directories; no source table
+    # (other widgets' or tenants' rows) is read.
+    assert [sql] = queries
+    assert sql =~ "widget_asset_dir_refs"
 
-    assert queries != []
-    for sql <- queries, do: refute(sql =~ ~r/unnest|strpos/)
+    for {schema, _} <- Packages.dir_sources(),
+        do: refute(sql =~ ~s|"#{schema.__schema__(:source)}"|)
   end
 
-  test "checking asset directories takes one query per source, however many there are" do
-    count = fn dirs ->
-      test = self()
-      id = "count-#{System.unique_integer()}"
+  test "the reference index triggers watch every directory source column" do
+    triggers =
+      Repo.query!("""
+      SELECT c.relname, t.tgargs FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+      WHERE t.tgname = 'widget_asset_dir_refs_sync'
+      """).rows
+      |> Map.new(fn [table, args] -> {table, args |> String.split(<<0>>, trim: true)} end)
 
-      :telemetry.attach(
-        id,
-        [:castmill, :repo, :query],
-        fn _, _, _, _ ->
-          if self() == test, do: send(test, :query)
-        end,
-        nil
-      )
+    sources =
+      Map.new(Packages.dir_sources(), fn {schema, fields} ->
+        {schema.__schema__(:source), Enum.map(fields, &"#{schema.__schema__(:field_source, &1)}")}
+      end)
 
-      try do
-        assert Packages.missing_asset_dirs(dirs) == dirs
-      after
-        :telemetry.detach(id)
-      end
+    assert triggers == sources
+  end
 
-      Stream.repeatedly(fn -> receive do: (:query -> 1), after: (0 -> nil) end)
-      |> Enum.take_while(& &1)
-      |> length()
-    end
+  test "the reference index follows inserts, updates and deletes of each source", ctx do
+    dir = "widget-assets/indexed/0000000000000001/"
+    url = "https://cdn.example.com/#{dir}a.png"
+    playlist = playlist_fixture(%{organization_id: ctx.organization.id, name: "Indexed"})
+    item_widget = widget_fixture(%{is_system: false, organization_id: ctx.organization.id})
 
-    dirs = for i <- 1..20, do: "widget-assets/gone/#{String.pad_leading("#{i}", 16, "0")}/"
-    assert count.(Enum.take(dirs, 1)) == count.(dirs)
-    assert count.(dirs) <= 5
+    assert Packages.missing_asset_dirs([dir]) == [dir]
+
+    {:ok, item} =
+      Resources.insert_item_into_playlist(playlist.id, nil, item_widget.id, 0, 1000, %{
+        "image" => url
+      })
+
+    assert Packages.missing_asset_dirs([dir]) == []
+
+    config = Repo.get_by!(Castmill.Widgets.WidgetConfig, playlist_item_id: item.id)
+    config |> Ecto.Changeset.change(options: %{}) |> Repo.update!()
+    assert Packages.missing_asset_dirs([dir]) == [dir]
+
+    item_widget |> Ecto.Changeset.change(icon: url) |> Repo.update!()
+    assert Packages.missing_asset_dirs([dir]) == []
+
+    Repo.delete!(playlist)
+    Repo.delete!(item_widget)
+    assert Packages.missing_asset_dirs([dir]) == [dir]
   end
 
   test "assets that could not be deleted are retried by storage cleanups" do
