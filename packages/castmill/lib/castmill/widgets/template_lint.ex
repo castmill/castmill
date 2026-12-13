@@ -41,6 +41,9 @@ defmodule Castmill.Widgets.TemplateLint do
   @generic_fonts @table["genericFontFamilies"]
   @animation_properties @table["animationProperties"]
   @max_template_bytes @table["limits"]["templateBytes"]
+  @css_candidates @table["limits"]["cssCandidates"]
+  # A value only known on the player: css patterns never read it as a token.
+  @unknown @table["opaque"]
 
   @doc "The shared rule table (the decoded rules.json)."
   def table, do: @table
@@ -121,7 +124,16 @@ defmodule Castmill.Widgets.TemplateLint do
           "| --- | --- | --- | --- |"
           | rules
         ] ++
-        ["", "## CSS that old players reject or ignore", "" | css] ++
+        [
+          "",
+          "## CSS that old players reject or ignore",
+          "",
+          "A property ending in `*` stands for every property with that prefix. Values are " <>
+            "checked as the text they render, including concatenated binding parts; " <>
+            "`url(...)` and quoted strings are not read as CSS.",
+          ""
+          | css
+        ] ++
         [
           "",
           "Animated properties: #{code_list(@animation_properties)}.",
@@ -332,7 +344,7 @@ defmodule Castmill.Widgets.TemplateLint do
       acc ->
         value = style[prop]
         prop_path = join(style_path, prop)
-        texts = value |> strings() |> Enum.map(&Regex.replace(~r/url\([^)]*\)/, &1, "url()"))
+        texts = value |> renderings() |> Enum.map(&css_text/1)
 
         acc =
           for {rule, properties, values, font_scale_only} <- ctx.css,
@@ -353,20 +365,46 @@ defmodule Castmill.Widgets.TemplateLint do
   end
 
   defp css_features(prop, texts, properties, values) do
-    if(prop in properties, do: [prop], else: []) ++
+    if(property?(properties, prop), do: [prop], else: []) ++
       for {name, regex, only} <- values,
-          only == nil or prop in only,
+          only == nil or property?(only, prop),
           Enum.any?(texts, &Regex.match?(regex, &1)),
           do: name
   end
 
+  # A css property name ending in `*` matches every property with that prefix.
+  defp property?(names, prop) do
+    Enum.any?(names, fn name ->
+      if String.ends_with?(name, "*"),
+        do: String.starts_with?(prop, String.trim_trailing(name, "*")),
+        else: name == prop
+    end)
+  end
+
   # Regexes cannot live in module attributes, so they are compiled once per check.
+  # `:unicode` reads the opaque character as one character; patterns spell out ASCII
+  # classes because PCRE's \w, \b and \d differ from JavaScript's.
   defp css_rules do
     for {id, properties, values, font_scale_only} <- @css_rules do
       {id, properties,
-       Enum.map(values, fn {name, p, only} -> {name, Regex.compile!(p), only} end),
+       Enum.map(values, fn {name, p, only} -> {name, Regex.compile!(p, [:unicode]), only} end),
        font_scale_only}
     end
+  end
+
+  # The CSS text patterns read: ASCII lowercased, with url(...) contents (closed or not)
+  # and quoted strings blanked, so URLs, data URIs and font names never look like tokens.
+  defp css_text(text) do
+    text = String.downcase(text, :ascii)
+
+    text =
+      Regex.replace(
+        ~r/url\(([ \t\n\r\f]*"[^"]*"[ \t\n\r\f]*|[ \t\n\r\f]*'[^']*'[ \t\n\r\f]*|[^)]*)(\)|$)/,
+        text,
+        "url()"
+      )
+
+    Regex.replace(~r/"[^"]*"|'[^']*'/, text, ~s(""))
   end
 
   defp generic_fallback?(value) do
@@ -382,42 +420,91 @@ defmodule Castmill.Widgets.TemplateLint do
     family in @generic_fonts
   end
 
-  # The strings a style value can render: literals and the value-producing parts of
-  # bindings (defaults, cases, branches...), in the engine's precedence (`resolveOption`
-  # in binding.ts), never key paths or comparison operands. Other maps (`list` items)
-  # are resolved deeply, so all their values count.
-  defp strings(value) when is_binary(value), do: [value]
-  defp strings(value) when is_list(value), do: Enum.flat_map(value, &strings/1)
+  # The texts a style value can render: literals, and for bindings their possible outputs
+  # in the precedence of `resolveOption` (binding.ts): a key's value (@unknown) or default,
+  # switch cases, cond branches, `first` and `list` entries, and for `concat` and `fmt`
+  # every combination of their parts (a fmt placeholder renders @unknown or its
+  # `default`), never key paths, formatter syntax or comparison operands. Other maps are
+  # resolved deeply.
+  defp renderings(value) when is_binary(value), do: [value]
+  defp renderings(value) when is_number(value), do: [number_text(value)]
+  defp renderings(value) when is_boolean(value), do: [to_string(value)]
+  defp renderings(value) when is_list(value), do: union(value)
 
-  defp strings(%{"fmt" => fmt}) when is_binary(fmt) do
-    for segment <- fmt_segments(fmt), text <- fmt_output(segment), do: text
+  defp renderings(%{"fmt" => fmt}) when is_binary(fmt) do
+    case TemplateBindings.segments(fmt) do
+      {:ok, segments} -> segments |> Enum.map(&fmt_output/1) |> combine()
+      {:error, _message} -> []
+    end
   end
 
-  defp strings(%{"list" => list}) when is_map(list),
-    do: strings([list["items"], list["item"], list["join"]])
+  defp renderings(%{"list" => list}) when is_map(list),
+    do: union([list["items"], list["item"], list["join"]])
 
-  defp strings(%{"first" => first}) when is_list(first), do: strings(first)
+  defp renderings(%{"first" => first}) when is_list(first), do: union(first)
 
-  defp strings(%{"switch" => switch}),
+  defp renderings(%{"switch" => switch}),
     do:
       if(is_map(switch) and is_map(switch["cases"]),
-        do: strings(Map.values(switch["cases"])),
+        do: union(sorted_values(switch["cases"])),
         else: []
       )
 
-  defp strings(%{"cond" => cond}),
-    do: if(is_map(cond), do: strings([cond["then"], cond["else"]]), else: [])
+  defp renderings(%{"cond" => cond}),
+    do: if(is_map(cond), do: union([cond["then"], cond["else"]]), else: [])
 
-  defp strings(%{"concat" => parts}) when is_list(parts), do: strings(parts)
-  defp strings(%{"key" => _} = binding), do: strings(binding["default"])
-  defp strings(value) when is_map(value), do: strings(Map.values(value))
-  defp strings(_value), do: []
+  defp renderings(%{"concat" => parts}) when is_list(parts),
+    do: parts |> Enum.map(&renderings/1) |> combine()
 
-  # A fmt renders its literals and `default` fallbacks, never its paths or formatter
-  # syntax; an invalid fmt renders nothing.
+  defp renderings(%{"key" => _} = binding),
+    do: Enum.uniq([@unknown | renderings(binding["default"])])
+
+  defp renderings(value) when is_map(value), do: union(sorted_values(value))
+  defp renderings(_value), do: []
+
+  defp union(values), do: values |> Enum.flat_map(&renderings/1) |> Enum.uniq()
+
+  # Every concatenation of one candidate per part, in order, at most `cssCandidates`,
+  # plus enough concatenations that every candidate of every part renders in at least
+  # one (the k-th of each part, cycling). A part that renders nothing renders "" (as in
+  # `resolveConcatBinding`).
+  defp combine(parts) do
+    choices = Enum.map(parts, fn texts -> if texts == [], do: [""], else: texts end)
+
+    product =
+      Enum.reduce(choices, [""], fn texts, acc ->
+        for(head <- acc, text <- texts, do: head <> text)
+        |> Enum.uniq()
+        |> Enum.take(@css_candidates)
+      end)
+
+    longest = choices |> Enum.map(&length/1) |> Enum.max(fn -> 0 end)
+
+    covering =
+      for k <- 0..(longest - 1)//1,
+          do: Enum.map_join(choices, &Enum.at(&1, rem(k, length(&1))))
+
+    Enum.uniq(product ++ covering)
+  end
+
+  # Integers render exactly; other numbers only keep their shape (digits and a decimal
+  # point), so both implementations print them alike.
+  defp number_text(value) do
+    whole = trunc(value)
+
+    cond do
+      abs(whole) >= 1_000_000_000_000_000 -> "0"
+      whole == value -> Integer.to_string(whole)
+      true -> Integer.to_string(whole) <> ".5"
+    end
+  end
+
   defp fmt_output(literal) when is_binary(literal), do: [literal]
-  defp fmt_output({_path, formatters}), do: for({"default", [text]} <- formatters, do: text)
 
+  defp fmt_output({_path, formatters}),
+    do: [@unknown | for({"default", [text]} <- formatters, do: text)]
+
+  # An invalid fmt has no segments.
   defp fmt_segments(fmt) do
     case TemplateBindings.segments(fmt) do
       {:ok, segments} -> segments
@@ -425,7 +512,9 @@ defmodule Castmill.Widgets.TemplateLint do
     end
   end
 
-  defp style_values(style) when is_map(style), do: Map.values(style)
+  defp sorted_values(map), do: map |> sorted_entries() |> Enum.map(&elem(&1, 1))
+
+  defp style_values(style) when is_map(style), do: sorted_values(style)
   defp style_values(_style), do: []
 
   # --- bindings -------------------------------------------------------------------
@@ -623,7 +712,7 @@ defmodule Castmill.Widgets.TemplateLint do
         |> add_if(
           node["style"]
           |> style_values()
-          |> strings()
+          |> renderings()
           |> Enum.any?(&String.contains?(&1, "data:image")),
           finding("animated-data-uri", anim_path, node)
         )

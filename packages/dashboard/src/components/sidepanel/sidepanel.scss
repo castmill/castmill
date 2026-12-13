@@ -203,3 +203,10 @@
   z-index: 949;
   background-color: var(--cm-bg-overlay);
 }
+
+// Not nested: on phones the organization picker's options render in a
+// portaled bottom sheet outside the side panel.
+.organization-option {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

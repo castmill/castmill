@@ -24,8 +24,13 @@ defmodule Castmill.Andromote do
   @default_video %{"codec" => "h264", "max_size" => 1280, "bitrate" => 2_000_000, "fps" => 24}
   @video_codecs ~w(h264 jpeg)
   @root_modes ~w(su adb shell none)
-  @capability_keys ~w(h264 jpeg input clipboard files)
+  @capability_keys ~w(h264 jpeg input clipboard files auto_quality self_update)
   @screen_keys ~w(width height rotation density)
+  # Self-update states the agent reports; the last three are final.
+  @update_states ~w(requested downloading verifying preflight installing probation succeeded failed rolled_back)
+  @update_final ~w(succeeded failed rolled_back)
+  # An update that makes no progress for this long has failed.
+  @update_timeout_seconds 30 * 60
 
   def relay_path, do: @relay_path
 
@@ -57,6 +62,8 @@ defmodule Castmill.Andromote do
   # ---------------------------------------------------------------------------
 
   def get_installation(device_id), do: Repo.get_by(Installation, device_id: device_id)
+
+  def get_installation_by_id(id), do: Repo.get(Installation, id)
 
   @doc """
   Enrolls an Andromote installation.
@@ -255,9 +262,30 @@ defmodule Castmill.Andromote do
   @doc "Records a poll: liveness, versions, capabilities and screen."
   def heartbeat(%Installation{} = installation, params, ip \\ nil) do
     was_online = online?(installation)
-    attrs = params |> sanitize_metadata() |> Map.merge(%{last_seen_at: now(), last_ip: ip})
-    {:ok, inst} = update_installation(installation, attrs)
-    if not was_online, do: broadcast_status(inst.device_id)
+    metadata = sanitize_metadata(params)
+    attrs = Map.merge(metadata, %{last_seen_at: now(), last_ip: ip})
+
+    # Only the app_update write needs the lock: it must not overwrite a newer
+    # request (the changeset writes changed fields only, so plain metadata
+    # updates never touch app_update).
+    {inst, app_update, update_event} =
+      if installation.app_update do
+        {:ok, result} =
+          with_locked_installation(installation.id, fn locked ->
+            {app_update, event} = progress_update(locked, metadata, params["update_status"])
+            attrs = if app_update, do: Map.put(attrs, :app_update, app_update), else: attrs
+            {:ok, inst} = update_installation(locked, attrs)
+            {:ok, {inst, app_update, event}}
+          end)
+
+        result
+      else
+        {:ok, inst} = update_installation(installation, attrs)
+        {inst, nil, nil}
+      end
+
+    if update_event, do: log_update_event(inst, update_event)
+    if not was_online or app_update, do: broadcast_status(inst.device_id)
     inst
   end
 
@@ -416,18 +444,17 @@ defmodule Castmill.Andromote do
   def create_installation_session(installation, user_id, opts \\ [])
 
   def create_installation_session(%Installation{status: "active"} = inst, user_id, opts) do
-    if old = open_session(inst.id), do: end_session(old, "replaced")
+    # Under the installation lock, so no session is admitted while an update
+    # request is being stored (and the other way around).
+    with_locked_installation(inst.id, fn
+      %Installation{status: "active"} = inst ->
+        if updating?(inst), do: {:error, :updating}, else: insert_session(inst, user_id, opts)
 
-    attrs =
-      Map.merge(audit_ids(inst), %{
-        user_id: user_id,
-        status: "requested",
-        client_ip: opts[:ip],
-        video: sanitize_video(opts[:video] || %{}, @default_video)
-      })
-
-    case %Session{} |> Session.changeset(attrs) |> Repo.insert() do
-      {:ok, session} ->
+      _ ->
+        {:error, :not_enrolled}
+    end)
+    |> case do
+      {:ok, {inst, session}} ->
         log_event(
           Map.merge(audit_ids(session), %{
             session_id: session.id,
@@ -444,14 +471,37 @@ defmodule Castmill.Andromote do
         broadcast_status(inst.device_id)
         {:ok, session}
 
-      {:error, %Ecto.Changeset{errors: errors} = changeset} ->
+      {:error, :not_found} ->
+        {:error, :not_enrolled}
+
+      {:error, %Ecto.Changeset{errors: errors}} = error ->
         if Keyword.has_key?(errors, :installation_id) and not Keyword.get(opts, :retried, false),
           do: create_installation_session(inst, user_id, Keyword.put(opts, :retried, true)),
-          else: {:error, changeset}
+          else: error
+
+      error ->
+        error
     end
   end
 
   def create_installation_session(_installation, _user_id, _opts), do: {:error, :not_enrolled}
+
+  defp insert_session(inst, user_id, opts) do
+    if old = open_session(inst.id), do: end_session(old, "replaced")
+
+    attrs =
+      Map.merge(audit_ids(inst), %{
+        user_id: user_id,
+        status: "requested",
+        client_ip: opts[:ip],
+        video: sanitize_video(opts[:video] || %{}, @default_video)
+      })
+
+    case %Session{} |> Session.changeset(attrs) |> Repo.insert() do
+      {:ok, session} -> {:ok, {inst, session}}
+      error -> error
+    end
+  end
 
   def sanitize_video(params, base \\ %{}) when is_map(params) do
     Enum.reduce(params, base, fn
@@ -676,7 +726,11 @@ defmodule Castmill.Andromote do
             root_mode: installation.root_mode,
             id_source: installation.id_source,
             capabilities: installation.capabilities,
-            screen: installation.screen
+            screen: installation.screen,
+            update:
+              installation.status == "active" &&
+                Castmill.PlayerUpdates.andromote_update(installation.app_version),
+            app_update: app_update_payload(installation)
           },
       session:
         session &&
@@ -693,6 +747,192 @@ defmodule Castmill.Andromote do
 
   def broadcast_status(nil), do: :ok
   def broadcast_status(device_id), do: Notifier.broadcast_status(device_id)
+
+  # ---------------------------------------------------------------------------
+  # Self-update
+  #
+  # A user requests an update; the next poll hands the target to the agent,
+  # which reports its progress in poll metadata (`update_status`). The agent
+  # verifies, test-runs and installs the APK and rolls back on its own when the
+  # new version does not come back (see agents/systems/ANDROMOTE.md).
+  # ---------------------------------------------------------------------------
+
+  @doc "Whether the installation's agent can update itself."
+  def self_update_supported?(%Installation{capabilities: %{"self_update" => true}}), do: true
+  def self_update_supported?(_), do: false
+
+  @doc "Whether a self-update is in progress (requested and not finished or timed out)."
+  def updating?(%Installation{app_update: %{"state" => state} = update})
+      when state not in @update_final,
+      do: not update_expired?(update)
+
+  def updating?(_), do: false
+
+  defp update_expired?(update) do
+    case DateTime.from_iso8601(update["updated_at"] || "") do
+      {:ok, at, _} -> DateTime.diff(now(), at) > @update_timeout_seconds
+      _ -> true
+    end
+  end
+
+  @doc """
+  Requests that the device's agent updates itself to the newest Andromote
+  version. Requires an active, online installation whose agent supports it,
+  no open session and no update in progress.
+  """
+  def request_update(device_id, user_id) do
+    with %Installation{} = inst <- get_installation(device_id) || :not_found,
+         # Read the bucket before taking the lock.
+         target = Castmill.PlayerUpdates.andromote_target(),
+         {:ok, inst} <- with_locked_installation(inst.id, &admit_update(&1, target, user_id)) do
+      update = inst.app_update
+
+      log_event(
+        Map.merge(audit_ids(inst), %{
+          user_id: user_id,
+          event_type: "update_requested",
+          metadata: %{"from" => update["from_version"], "to" => update["version"]}
+        })
+      )
+
+      Notifier.broadcast(installation_topic(inst.id), "update_requested", %{"id" => update["id"]})
+      broadcast_status(device_id)
+      {:ok, inst}
+    else
+      reason when is_atom(reason) -> {:error, reason}
+      {:error, _} = error -> error
+    end
+  end
+
+  # Called with the installation row locked, so concurrent requests, sessions
+  # and progress reports are checked against the latest state.
+  defp admit_update(inst, target, user_id) do
+    with %Installation{status: "active"} <- inst,
+         true <- self_update_supported?(inst) || :not_supported,
+         true <- online?(inst) || :offline,
+         false <- updating?(inst) && :updating,
+         nil <- open_session(inst.id) && :session_open,
+         %{version: version, url: url} <- target || :up_to_date,
+         true <- Castmill.PlayerUpdates.newer?(version, inst.app_version) || :up_to_date do
+      at = DateTime.to_iso8601(now())
+
+      update_installation(inst, %{
+        app_update: %{
+          "id" => Ecto.UUID.generate(),
+          "version" => version,
+          "manifest_url" => url,
+          "from_version" => inst.app_version,
+          "state" => "requested",
+          "error" => nil,
+          "requested_by" => user_id,
+          "requested_at" => at,
+          "updated_at" => at
+        }
+      })
+    else
+      %Installation{} -> {:error, :invalid_state}
+      reason when is_atom(reason) -> {:error, reason}
+    end
+  end
+
+  # Runs `fun` on the installation re-read with its row locked (FOR UPDATE).
+  # `fun` returns {:ok, value} or {:error, reason}; errors roll back.
+  defp with_locked_installation(id, fun) do
+    Repo.transaction(fn ->
+      case from(i in Installation, where: i.id == ^id, lock: "FOR UPDATE") |> Repo.one() do
+        nil ->
+          Repo.rollback(:not_found)
+
+        inst ->
+          case fun.(inst) do
+            {:ok, value} -> value
+            {:error, reason} -> Repo.rollback(reason)
+          end
+      end
+    end)
+  end
+
+  @doc "Whether a requested update has not been picked up by the agent yet."
+  def update_waiting?(%Installation{app_update: %{"state" => "requested"}} = inst),
+    do: updating?(inst)
+
+  def update_waiting?(_), do: false
+
+  @doc "The update the agent should install, as returned from poll, or nil."
+  def device_update_payload(%Installation{app_update: update} = inst) do
+    if updating?(inst),
+      do: %{id: update["id"], version: update["version"], manifest_url: update["manifest_url"]}
+  end
+
+  @doc "The latest self-update for the dashboard, or nil."
+  def app_update_payload(%Installation{app_update: %{} = update} = inst) do
+    update = if expire?(inst), do: expired(update), else: update
+
+    %{
+      state: update["state"],
+      version: update["version"],
+      from_version: update["from_version"],
+      error: update["error"],
+      requested_at: update["requested_at"],
+      updated_at: update["updated_at"]
+    }
+  end
+
+  def app_update_payload(_), do: nil
+
+  defp expire?(%Installation{app_update: %{"state" => state}} = inst),
+    do: state not in @update_final and not updating?(inst)
+
+  defp expire?(_), do: false
+
+  defp expired(update),
+    do: Map.merge(update, %{"state" => "failed", "error" => "timeout"})
+
+  # The new app_update (or nil when unchanged) and the audit event for it.
+  defp progress_update(%Installation{app_update: %{} = update} = inst, metadata, reported) do
+    cond do
+      expire?(inst) ->
+        {touch(expired(update)), "update_failed"}
+
+      update["state"] in @update_final ->
+        {nil, nil}
+
+      is_map(reported) and reported["id"] == update["id"] and
+        reported["state"] in @update_states and reported["state"] != update["state"] ->
+        state = reported["state"]
+        error = if valid_string?(reported["error"], 1, 200), do: reported["error"]
+        {touch(Map.merge(update, %{"state" => state, "error" => error})), update_event(state)}
+
+      # Installed by other means (for example by hand) while waiting for the agent.
+      update["state"] == "requested" and is_binary(metadata[:app_version]) and
+          not Castmill.PlayerUpdates.newer?(update["version"], metadata[:app_version]) ->
+        {touch(Map.put(update, "state", "succeeded")), "update_succeeded"}
+
+      true ->
+        {nil, nil}
+    end
+  end
+
+  defp progress_update(_inst, _metadata, _reported), do: {nil, nil}
+
+  defp touch(update), do: Map.put(update, "updated_at", DateTime.to_iso8601(now()))
+
+  defp update_event("downloading"), do: "update_started"
+  defp update_event("succeeded"), do: "update_succeeded"
+  defp update_event("failed"), do: "update_failed"
+  defp update_event("rolled_back"), do: "update_rolled_back"
+  defp update_event(_state), do: nil
+
+  defp log_update_event(%Installation{app_update: update} = inst, event_type) do
+    log_event(
+      Map.merge(audit_ids(inst), %{
+        event_type: event_type,
+        metadata:
+          %{"from" => update["from_version"], "to" => update["version"]}
+          |> then(&if(update["error"], do: Map.put(&1, "error", update["error"]), else: &1))
+      })
+    )
+  end
 
   # ---------------------------------------------------------------------------
   # Removed and re-registered devices

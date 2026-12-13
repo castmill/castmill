@@ -11,6 +11,7 @@ import {
 import { ConfirmDialog, formatBytes, SectionCard } from '@castmill/ui-common';
 import {
   BsBoxArrowUpRight,
+  BsArrowUpCircle,
   BsCheckCircle,
   BsChevronDown,
   BsPhone,
@@ -64,7 +65,15 @@ const KNOWN_EVENTS = new Set([
   'clipboard_from_device',
   'device_removed',
   'device_reregistered',
+  'update_requested',
+  'update_started',
+  'update_succeeded',
+  'update_failed',
+  'update_rolled_back',
 ]);
+
+/** Results of a finished self-update stay visible for a day. */
+const UPDATE_RESULT_MS = 24 * 60 * 60 * 1000;
 
 export interface AndromotePanelProps {
   baseUrl: string;
@@ -108,8 +117,15 @@ export const AndromotePanel: Component<AndromotePanelProps> = (props) => {
     canApprove,
     sessionUser,
     endSession,
+    appUpdate,
+    updating,
+    updateInfo,
+    selfUpdateSupported,
+    updateBlocker,
+    requestUpdate,
   } = andromote;
   const [confirmRevoke, setConfirmRevoke] = createSignal(false);
+  const [confirmUpdate, setConfirmUpdate] = createSignal(false);
   const [events, setEvents] = createSignal<AndromoteEvent[] | null>(null);
   const [eventsFailed, setEventsFailed] = createSignal(false);
   const [eventsOpen, setEventsOpen] = createSignal(false);
@@ -193,6 +209,13 @@ export const AndromotePanel: Component<AndromotePanelProps> = (props) => {
   const eventDetails = (event: AndromoteEvent) => {
     const meta = event.metadata || {};
     const parts: string[] = [];
+    if (event.event_type.startsWith('update_')) {
+      if (meta.to) {
+        parts.push(`${meta.from || '?'} → ${meta.to}`);
+      }
+      if (meta.error) parts.push(String(meta.error));
+      return parts.join(' · ');
+    }
     const path = meta.path || meta.from;
     if (path) parts.push(String(path));
     if (meta.to)
@@ -251,6 +274,46 @@ export const AndromotePanel: Component<AndromotePanelProps> = (props) => {
   };
 
   const statusText = () => t(`devices.andromote.status.${displayStatus()}`);
+
+  const update = () => {
+    setConfirmUpdate(false);
+    return requestUpdate();
+  };
+
+  // The result of the last update, while it is recent.
+  const updateResult = () => {
+    const current = appUpdate();
+    if (!current || updating()) return null;
+    const at = Date.parse(current.updated_at || current.requested_at || '');
+    if (Number.isNaN(at) || Date.now() - at > UPDATE_RESULT_MS) return null;
+    return current;
+  };
+
+  const updateResultText = () => {
+    const result = updateResult();
+    if (!result) return '';
+    const params = {
+      version: result.version,
+      from: result.from_version || '?',
+      error: result.error || '',
+    };
+    if (result.state === 'succeeded') {
+      return t('devices.andromote.update.succeeded', params);
+    }
+    if (result.state === 'rolled_back') {
+      return result.error
+        ? t('devices.andromote.update.rolledBackWithError', params)
+        : t('devices.andromote.update.rolledBack', params);
+    }
+    return result.error
+      ? t('devices.andromote.update.failed', params)
+      : t('devices.andromote.update.failedNoReason', params);
+  };
+
+  const updateBlockerText = () => {
+    const blocker = updateBlocker();
+    return blocker ? t(`devices.andromote.update.blocked.${blocker}`) : '';
+  };
 
   return (
     <Show when={visible()}>
@@ -315,7 +378,82 @@ export const AndromotePanel: Component<AndromotePanelProps> = (props) => {
                 <dl class="device-info-list">
                   <div class="device-info-item">
                     <dt>{t('devices.andromote.appVersion')}</dt>
-                    <dd>{current().app_version || '—'}</dd>
+                    <dd>
+                      <span>{current().app_version || '—'}</span>
+                      <Show when={current().status === 'active'}>
+                        <div
+                          class="andromote-panel-update"
+                          data-testid="andromote-update"
+                        >
+                          <Show
+                            when={!updating()}
+                            fallback={
+                              <span
+                                class="andromote-panel-update-progress"
+                                role="status"
+                              >
+                                {t('devices.andromote.update.inProgress', {
+                                  version: appUpdate()!.version,
+                                  step: t(
+                                    `devices.andromote.update.states.${appUpdate()!.state}`
+                                  ),
+                                })}
+                              </span>
+                            }
+                          >
+                            <Show when={updateResult()}>
+                              {(result) => (
+                                <span
+                                  class="andromote-panel-update-result"
+                                  data-state={result().state}
+                                >
+                                  {updateResultText()}
+                                </span>
+                              )}
+                            </Show>
+                            <Show
+                              when={updateInfo()?.available}
+                              fallback={
+                                <Show
+                                  when={updateInfo()?.latest && !updateResult()}
+                                >
+                                  <span class="andromote-panel-muted">
+                                    {t('devices.andromote.update.upToDate')}
+                                  </span>
+                                </Show>
+                              }
+                            >
+                              <span class="andromote-panel-update-available">
+                                {t('devices.andromote.update.available', {
+                                  version: updateInfo()!.latest!,
+                                })}
+                              </span>
+                              <Show
+                                when={selfUpdateSupported()}
+                                fallback={
+                                  <span class="andromote-panel-muted">
+                                    {t('devices.andromote.update.manual')}
+                                  </span>
+                                }
+                              >
+                                <Show when={props.canRemoteAccess}>
+                                  <button
+                                    type="button"
+                                    class="device-text-button"
+                                    disabled={!!updateBlocker()}
+                                    title={updateBlockerText() || undefined}
+                                    onClick={() => setConfirmUpdate(true)}
+                                  >
+                                    <BsArrowUpCircle aria-hidden="true" />
+                                    {t('devices.andromote.update.button')}
+                                  </button>
+                                </Show>
+                              </Show>
+                            </Show>
+                          </Show>
+                        </div>
+                      </Show>
+                    </dd>
                   </div>
                   <div class="device-info-item">
                     <dt>{t('devices.andromote.androidVersion')}</dt>
@@ -589,6 +727,19 @@ export const AndromotePanel: Component<AndromotePanelProps> = (props) => {
           closeLabel={t('common.close')}
           onConfirm={() => void revoke()}
           onClose={() => setConfirmRevoke(false)}
+        />
+
+        <ConfirmDialog
+          show={confirmUpdate()}
+          title={t('devices.andromote.update.confirmTitle', {
+            version: updateInfo()?.latest || '',
+          })}
+          message={t('devices.andromote.update.confirmMessage')}
+          confirmLabel={t('devices.andromote.update.button')}
+          cancelLabel={t('common.cancel')}
+          closeLabel={t('common.close')}
+          onConfirm={() => void update()}
+          onClose={() => setConfirmUpdate(false)}
         />
       </SectionCard>
     </Show>

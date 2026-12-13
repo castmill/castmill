@@ -858,6 +858,23 @@ export const DevicesService = {
   },
 
   /**
+   * Asks the device's Andromote to update itself to the newest version.
+   * Rejects with an HttpError whose message is the server's error code
+   * (`session_open`, `offline`, `updating`, `up_to_date`, ...).
+   */
+  async updateAndromote(baseUrl: string, deviceId: string) {
+    const response = await authFetch(
+      `${andromoteUrl(baseUrl, deviceId)}/update`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' } }
+    );
+    if (response.status === 409) {
+      const body = await response.json().catch(() => null);
+      throw new HttpError(String(body?.error || 'conflict'), 409);
+    }
+    return handleResponse<AndromoteStatus>(response, { parse: true });
+  },
+
+  /**
    * Opens a remote session (ending earlier ones) and returns a viewer token.
    */
   async createAndromoteSession(baseUrl: string, deviceId: string) {

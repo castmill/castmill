@@ -508,6 +508,205 @@ defmodule Castmill.AndromoteTest do
     end
   end
 
+  describe "self-update" do
+    @update_url "https://update.example.com"
+
+    setup %{device: device, device_token: token} do
+      previous = Application.get_env(:castmill, Castmill.PlayerUpdates)
+
+      Application.put_env(:castmill, Castmill.PlayerUpdates,
+        update_url: @update_url,
+        bucket: "updates",
+        list_keys: fn _ ->
+          {:ok,
+           [
+             "android/andromote/1.2.0/andromote-1.2.0.apk",
+             "android/andromote/1.2.0/manifest.json"
+           ]}
+        end
+      )
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:castmill, Castmill.PlayerUpdates, previous),
+          else: Application.delete_env(:castmill, Castmill.PlayerUpdates)
+      end)
+
+      {inst, raw} = activate(device, token)
+
+      inst =
+        Andromote.heartbeat(inst, %{
+          "app_version" => "1.1.0",
+          "agent_version" => "1.1.0",
+          "capabilities" => %{"h264" => true, "self_update" => true}
+        })
+
+      %{installation: inst, andromote_token: raw}
+    end
+
+    defp report(inst, state, extra \\ %{}) do
+      inst = Repo.reload!(inst)
+
+      Andromote.heartbeat(
+        inst,
+        Map.merge(%{"update_status" => %{"id" => inst.app_update["id"], "state" => state}}, extra)
+      )
+    end
+
+    test "the dashboard sees the newest version", %{device: device} do
+      assert %{
+               installation: %{
+                 update: %{current: "1.1.0", latest: "1.2.0", available: true},
+                 app_update: nil
+               }
+             } =
+               Andromote.status(device.id)
+    end
+
+    test "a request is handed to the agent and progress is reported", %{
+      device: device,
+      user: user,
+      installation: inst
+    } do
+      Notifier.subscribe(Andromote.installation_topic(inst.id))
+      assert {:ok, inst} = Andromote.request_update(device.id, user.id)
+      assert_receive {:andromote, "update_requested", _}
+      assert Andromote.update_waiting?(inst)
+
+      assert %{
+               version: "1.2.0",
+               manifest_url: "#{@update_url}/android/andromote/1.2.0/manifest.json"
+             } =
+               Andromote.device_update_payload(inst)
+
+      assert {:error, :updating} = Andromote.request_update(device.id, user.id)
+      assert {:error, :updating} = Andromote.create_session(device.id, user.id)
+
+      inst = report(inst, "downloading")
+      refute Andromote.update_waiting?(inst)
+      assert Andromote.updating?(inst)
+      inst = report(inst, "probation")
+      inst = report(inst, "succeeded", %{"app_version" => "1.2.0", "agent_version" => "1.2.0"})
+
+      refute Andromote.updating?(inst)
+      assert Andromote.device_update_payload(inst) == nil
+
+      assert %{
+               installation: %{
+                 app_update: %{state: "succeeded", version: "1.2.0", from_version: "1.1.0"},
+                 update: %{available: false}
+               }
+             } =
+               Andromote.status(device.id)
+
+      assert event_types(device.id) == [
+               "enrolled",
+               "update_requested",
+               "update_started",
+               "update_succeeded"
+             ]
+
+      assert {:ok, _} = Andromote.create_session(device.id, user.id)
+    end
+
+    test "failures and rollbacks are recorded with their reason", %{device: device, user: user} do
+      {:ok, inst} = Andromote.request_update(device.id, user.id)
+
+      inst =
+        report(inst, "rolled_back", %{
+          "update_status" => %{
+            "id" => inst.app_update["id"],
+            "state" => "rolled_back",
+            "error" => "no_poll"
+          }
+        })
+
+      assert %{"state" => "rolled_back", "error" => "no_poll"} = inst.app_update
+
+      assert %Event{metadata: %{"error" => "no_poll", "to" => "1.2.0"}} =
+               Repo.get_by!(Event, device_id: device.id, event_type: "update_rolled_back")
+    end
+
+    test "status reports for another request are ignored", %{device: device, user: user} do
+      {:ok, inst} = Andromote.request_update(device.id, user.id)
+
+      inst =
+        Andromote.heartbeat(inst, %{
+          "update_status" => %{"id" => Ecto.UUID.generate(), "state" => "failed"}
+        })
+
+      assert inst.app_update["state"] == "requested"
+    end
+
+    test "an update without progress times out", %{device: device, user: user} do
+      {:ok, inst} = Andromote.request_update(device.id, user.id)
+      old = DateTime.utc_now() |> DateTime.add(-31 * 60) |> DateTime.to_iso8601()
+
+      inst =
+        inst
+        |> Ecto.Changeset.change(app_update: Map.put(inst.app_update, "updated_at", old))
+        |> Repo.update!()
+
+      refute Andromote.updating?(inst)
+
+      assert %{installation: %{app_update: %{state: "failed", error: "timeout"}}} =
+               Andromote.status(device.id)
+
+      inst = Andromote.heartbeat(inst, %{})
+      assert %{"state" => "failed", "error" => "timeout"} = inst.app_update
+      assert "update_failed" in event_types(device.id)
+    end
+
+    test "a poll that read an expired update does not overwrite a retried request", %{
+      device: device,
+      user: user
+    } do
+      {:ok, inst} = Andromote.request_update(device.id, user.id)
+      old = DateTime.utc_now() |> DateTime.add(-31 * 60) |> DateTime.to_iso8601()
+
+      stale =
+        inst
+        |> Ecto.Changeset.change(app_update: Map.put(inst.app_update, "updated_at", old))
+        |> Repo.update!()
+
+      {:ok, retried} = Andromote.request_update(device.id, user.id)
+      inst = Andromote.heartbeat(stale, %{})
+
+      assert inst.app_update["id"] == retried.app_update["id"]
+      assert inst.app_update["state"] == "requested"
+      refute "update_failed" in event_types(device.id)
+    end
+
+    test "a manual install completes a waiting request", %{device: device, user: user} do
+      {:ok, inst} = Andromote.request_update(device.id, user.id)
+      inst = Andromote.heartbeat(inst, %{"app_version" => "1.2.0"})
+      assert inst.app_update["state"] == "succeeded"
+    end
+
+    test "guards", %{device: device, user: user, installation: inst} do
+      Andromote.heartbeat(inst, %{"app_version" => "1.2.0"})
+      assert {:error, :up_to_date} = Andromote.request_update(device.id, user.id)
+
+      Andromote.heartbeat(Repo.reload!(inst), %{
+        "app_version" => "1.1.0",
+        "capabilities" => %{"h264" => true}
+      })
+
+      assert {:error, :not_supported} = Andromote.request_update(device.id, user.id)
+
+      Andromote.heartbeat(Repo.reload!(inst), %{"capabilities" => %{"self_update" => true}})
+      {:ok, _session} = Andromote.create_session(device.id, user.id)
+      assert {:error, :session_open} = Andromote.request_update(device.id, user.id)
+
+      stale = DateTime.utc_now() |> DateTime.add(-300) |> DateTime.truncate(:second)
+      Repo.reload!(inst) |> Ecto.Changeset.change(last_seen_at: stale) |> Repo.update!()
+      assert {:error, :offline} = Andromote.request_update(device.id, user.id)
+
+      other = device_fixture(%{organization_id: device.organization_id})
+      assert {:error, :not_found} = Andromote.request_update(other.id, user.id)
+    end
+  end
+
   describe "Notifier.handle_notification/1" do
     test "re-broadcasts notifications from other nodes and ignores its own" do
       Notifier.subscribe("andromote:test")
