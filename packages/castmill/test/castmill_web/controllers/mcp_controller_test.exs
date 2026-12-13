@@ -747,6 +747,31 @@ defmodule CastmillWeb.MCPControllerTest do
       refute Jason.encode!(action.arguments) =~ "s1gn"
     end
 
+    test "adjacent URLs are each redacted in the activity log", %{
+      secret: secret,
+      agent: agent,
+      organization: organization
+    } do
+      call_tool(secret, "api_request", %{
+        "method" => "GET",
+        "path" => "/playlists",
+        "query" => %{
+          "list" => "https://alice:first@a.example/x,https://bob:second@b.example/y",
+          "host" => "https://a.example,https://bob:second@b.example/",
+          "md" => "[a](https://alice:first@a.example/x)[b](https://bob:second@b.example/y)",
+          "fragment" => "https://a.example/x#f,https://bob:second@b.example/"
+        }
+      })
+
+      assert %{data: [action]} = Agents.list_actions(organization.id, %{"agent_id" => agent.id})
+      query = action.arguments["query"]
+      assert query["list"] == "https://a.example/x,https://b.example/y"
+      assert query["host"] == "https://a.example,https://b.example/"
+      assert query["md"] == "[a](https://a.example/x)[b](https://b.example/y)"
+      assert query["fragment"] == "https://a.example/x#f,https://b.example/"
+      refute Jason.encode!(action.arguments) =~ ~r/first|second/
+    end
+
     test "malformed query parameters are tool errors", %{secret: secret} do
       result =
         call_tool(secret, "api_request", %{

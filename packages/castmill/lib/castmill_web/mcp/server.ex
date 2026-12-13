@@ -383,9 +383,17 @@ defmodule CastmillWeb.MCP.Server do
   # presigned signatures: both are dropped from every URL found. Error texts
   # may hold URLs clipped by result fitting (`clipped?`), whose authority
   # without a terminator may have been cut inside its userinfo, so it is
-  # dropped whole. Matches never overlap and the possessive quantifier keeps
-  # the scan linear.
-  @url_in_text ~r/[a-z][a-z0-9+.-]{0,31}:\/\/(?:\\.|[^\s"\\])*+/i
+  # dropped whole. Another URL scheme in a URL's authority, path or fragment
+  # (comma-separated URLs, adjacent Markdown links, schemes glued to text)
+  # ends the match, so every URL is redacted on its own; one in the query is
+  # dropped with it. Matches never overlap, the possessive quantifiers and the
+  # bounded lookahead keep the scan a single linear pass.
+  @url_in_text ~r/
+    [a-z][a-z0-9+.-]{0,31}:\/\/
+    (?:(?![a-z][a-z0-9+.-]{0,31}:\/\/)(?:\\.|[^\s"\\?\#]))*+
+    (?:\?(?:\\.|[^\s"\\\#])*+)?
+    (?:\#(?:(?![a-z][a-z0-9+.-]{0,31}:\/\/)(?:\\.|[^\s"\\]))*+)?
+  /ix
 
   @doc false
   def redact_url_parts(text, clipped? \\ true) do
@@ -398,7 +406,7 @@ defmodule CastmillWeb.MCP.Server do
           do: "[REDACTED]",
           else: authority |> String.split("@") |> List.last()
 
-      {path, tail} = split_at_any(tail, ["?"])
+      {path, tail} = split_at_any(tail, ["?", "#"])
       {_query, fragment} = split_at_any(tail, ["#"])
       query = if tail != fragment, do: "?[REDACTED]", else: ""
       scheme <> "://" <> authority <> path <> query <> fragment

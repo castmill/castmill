@@ -175,6 +175,26 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
                "see https://h.example/x?[REDACTED]#f"
     end
 
+    test "a URL glued to a long run of text is still redacted on its own" do
+      glued = "https://a.example/" <> String.duplicate("a", 40) <> "https://bob:s3cr@b.example/"
+      redacted = CastmillWeb.MCP.Server.redact_url_parts(glued, false)
+      refute redacted =~ "s3cr"
+      assert String.ends_with?(redacted, "https://b.example/")
+    end
+
+    test "redacting many adjacent URLs takes linear time" do
+      for joiner <- [",", "#"] do
+        text = String.duplicate("a://u:p@b" <> joiner, 50_000)
+
+        {micros, redacted} =
+          :timer.tc(fn -> CastmillWeb.MCP.Server.redact_url_parts(text, false) end)
+
+        refute redacted =~ "u:p@"
+        # A rescan of the rest per URL takes minutes on this input.
+        assert micros < 5_000_000
+      end
+    end
+
     test "patch_widget_draft applies ops and reports conflicts", ctx do
       %{"widget" => %{"id" => id}, "outline" => outline} = create(ctx.secret)
       text = find_node(outline, "text")
@@ -743,6 +763,53 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
              read.("/options_schema/field/type")
 
     refute Map.has_key?(page, "next_child_offset")
+  end
+
+  test "a deep pointer is clipped in the result instead of starving its value", %{
+    secret: secret
+  } do
+    %{"widget" => %{"id" => id}} = create(secret)
+
+    # 91 nested keys of the maximum length: the pointer alone is over the cap.
+    keys = for i <- 1..91, do: String.pad_leading("#{i}", 1_000, "k")
+    leaf = %{"n" => 5, "big" => Map.new(1..400, &{"f#{&1}", String.duplicate("v", 400)})}
+    schema = keys |> Enum.reverse() |> Enum.reduce(leaf, &%{&1 => &2})
+
+    Castmill.Widgets.WidgetDraft
+    |> Castmill.Repo.get_by!(widget_id: id)
+    |> Ecto.Changeset.change(options_schema: schema)
+    |> Castmill.Repo.update!()
+
+    pointer = "/options_schema/" <> Enum.join(keys, "/")
+    assert byte_size(pointer) > 90_000
+
+    read = fn args ->
+      secret
+      |> call_tool("get_widget_draft", Map.merge(%{"widget_id" => id}, args))
+      |> decoded_text!()
+    end
+
+    result = read.(%{"pointer" => pointer <> "/n"})
+    assert result["value"] == 5
+    assert "…/" <> _ = result["pointer"]
+    assert String.ends_with?(pointer <> "/n", String.trim_leading(result["pointer"], "…"))
+    assert result["pointer_note"] =~ "clipped"
+
+    # A paged value's metadata echoes the clipped pointer too, and the full
+    # pointer still continues the paging.
+    %{"value" => page} = read.(%{"pointer" => pointer <> "/big"})
+    assert map_size(page["entries"]) > 0 and is_integer(page["next_child_offset"])
+    assert byte_size(page["pointer"]) < 2_000
+
+    %{"value" => next} =
+      read.(%{"pointer" => pointer <> "/big", "child_offset" => page["next_child_offset"]})
+
+    assert map_size(next["entries"]) > 0
+
+    assert MapSet.disjoint?(
+             MapSet.new(Map.keys(page["entries"])),
+             MapSet.new(Map.keys(next["entries"]))
+           )
   end
 
   test "object keys longer than a page can address are rejected", %{secret: secret} do

@@ -821,31 +821,42 @@ defmodule CastmillWeb.MCP.Tools do
   # A node_path over @max_path_bytes (a deeply nested node) keeps its last
   # whole segments, so it cannot crowd the node out of the result: the node is
   # still addressed by its node:<$id>.
-  defp clip_node_path(%{"node_path" => path} = data)
-       when is_binary(path) and byte_size(path) > @max_path_bytes do
-    tail = binary_part(path, byte_size(path) - @max_path_bytes, @max_path_bytes)
+  defp clip_node_path(%{"node_path" => path} = data) when is_binary(path) do
+    case clip_path(path) do
+      ^path ->
+        data
 
-    tail =
-      case :binary.split(tail, "/") do
-        [_, rest] -> "/" <> rest
-        _ -> ""
-      end
+      clipped ->
+        address =
+          case data do
+            %{"node" => %{"$id" => id}} when is_binary(id) -> "node:#{id}"
+            _ -> "node:<$id>"
+          end
 
-    address =
-      case data do
-        %{"node" => %{"$id" => id}} when is_binary(id) -> "node:#{id}"
-        _ -> "node:<$id>"
-      end
-
-    Map.merge(data, %{
-      "node_path" => "…" <> tail,
-      "node_path_note" =>
-        "node_path is clipped to its last segments (result size cap): address " <>
-          "this node as #{address}."
-    })
+        Map.merge(data, %{
+          "node_path" => clipped,
+          "node_path_note" =>
+            "node_path is clipped to its last segments (result size cap): address " <>
+              "this node as #{address}."
+        })
+    end
   end
 
   defp clip_node_path(data), do: data
+
+  # A path or JSON pointer echoed back over @max_path_bytes keeps its last
+  # whole segments after "…", so it cannot use up the room of the value it
+  # addresses. Lookups and continuations use the full one.
+  defp clip_path(path) when byte_size(path) > @max_path_bytes do
+    tail = binary_part(path, byte_size(path) - @max_path_bytes, @max_path_bytes)
+
+    case :binary.split(tail, "/") do
+      [_, rest] -> "…/" <> rest
+      _ -> "…"
+    end
+  end
+
+  defp clip_path(path), do: path
 
   defp fit_section("outline", outline, size, room, _offset, _pointer) when is_map(outline),
     do: bounded_outline(outline, room) || omitted_section(size)
@@ -918,12 +929,25 @@ defmodule CastmillWeb.MCP.Tools do
       {:ok, value} ->
         data
         |> Map.drop([section])
-        |> Map.merge(%{"pointer" => pointer, "value" => value})
+        |> Map.merge(%{"pointer" => clip_path(pointer), "value" => value})
+        |> put_pointer_note(pointer)
         |> fit_draft(offset, pointer)
 
       :error ->
         {:error, "Nothing at pointer '#{pointer}'."}
     end
+  end
+
+  defp put_pointer_note(data, pointer) do
+    if clip_path(pointer) == pointer,
+      do: data,
+      else:
+        Map.put(
+          data,
+          "pointer_note",
+          "pointer (and the pointers in large_entries) is clipped to its last " <>
+            "segments (result size cap): \"…\" stands for the start of the pointer you sent."
+        )
   end
 
   defp resolve_pointer(value, []), do: {:ok, value}
@@ -962,6 +986,7 @@ defmodule CastmillWeb.MCP.Tools do
         do: value |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(fn {k, v} -> {to_string(k), v} end),
         else: value |> Enum.with_index() |> Enum.map(fn {v, i} -> {Integer.to_string(i), v} end)
 
+    pointer = clip_path(pointer)
     room = room - @page_overhead - byte_size(pointer)
 
     {shown, large, _used} =
@@ -997,6 +1022,8 @@ defmodule CastmillWeb.MCP.Tools do
   end
 
   defp page_value(value, room, offset, pointer) when is_binary(value) do
+    pointer = clip_path(pointer)
+
     chunk =
       fit_chunk(String.slice(value, offset..-1//1), room - @page_overhead - byte_size(pointer))
 
