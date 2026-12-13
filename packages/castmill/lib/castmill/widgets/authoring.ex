@@ -67,6 +67,8 @@ defmodule Castmill.Widgets.Authoring do
     with {:ok, document} <- initial_document(attrs),
          :ok <- validate_document(document) do
       Repo.transaction(fn ->
+        lock_organization(organization_id)
+
         with {:error, reason} <- hold_assets(referenced_dirs(document)),
              do: Repo.rollback(reason)
 
@@ -165,10 +167,13 @@ defmodule Castmill.Widgets.Authoring do
     with %Widget{slug: slug} <-
            Widgets.get_organization_widget(organization_id, widget_id) || {:error, :not_found} do
       Repo.transaction(fn ->
+        lock_organization(organization_id)
+
         # Ops may make the draft reference stored assets of any widget by URL or
         # key: the draft is read and the ops applied holding the asset locks of
-        # those assets' owners (they come first in the lock order), held until
-        # commit, so the assets can't be released before the write commits.
+        # those assets' owners (they come after the organization's lock in the
+        # lock order), held until commit, so the assets can't be released before
+        # the write commits.
         {result, _dirs} =
           Packages.lock_snapshot(
             fn -> ops_snapshot(organization_id, widget_id, base_revision, ops) end,
@@ -667,10 +672,13 @@ defmodule Castmill.Widgets.Authoring do
 
       with :ok <- validate_fixture(draft.options_schema, fixture["options"], "options"),
            :ok <- validate_fixture(draft.data_schema, fixture["data"], "data") do
+        # The fixture was validated against these schemas: the ops test them,
+        # so a concurrent change of either is a conflict instead of a rebase.
         ops =
-          if index,
-            do: fixture_guard(index, name) ++ [replace("/fixtures/#{index}", fixture)],
-            else: [%{"op" => "add", "path" => "/fixtures/-", "value" => fixture}]
+          schema_guard(draft) ++
+            if index,
+              do: fixture_guard(index, name) ++ [replace("/fixtures/#{index}", fixture)],
+              else: [%{"op" => "add", "path" => "/fixtures/-", "value" => fixture}]
 
         ops = if attrs["active"] == true, do: ops ++ [replace("/active_fixture", name)], else: ops
         apply_ops(organization_id, actor_id, widget_id, draft.revision, ops)
@@ -703,6 +711,13 @@ defmodule Castmill.Widgets.Authoring do
 
   defp fixture_guard(index, name),
     do: [%{"op" => "test", "path" => "/fixtures/#{index}/name", "value" => name}]
+
+  defp schema_guard(draft) do
+    document = WidgetDraft.document(draft)
+
+    for section <- ~w(options_schema data_schema),
+        do: %{"op" => "test", "path" => "/#{section}", "value" => document[section]}
+  end
 
   defp replace(path, value), do: %{"op" => "replace", "path" => path, "value" => value}
 

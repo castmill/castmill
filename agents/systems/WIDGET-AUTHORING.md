@@ -125,6 +125,8 @@ other. The anchoring has these effects:
   its descendants and with stale paths that would now reach the replacement.
 - A `move` out of the template (into a fixture, say) also writes every node it
   takes out (`#<id>`); moves within the template keep commuting with edits.
+  A `move` onto its own location (`from` and `path` resolve to the same
+  value) changes nothing: it writes no keys and reads the positions of both.
 - Ops also **read** keys, which are compared but not logged: `test` and `copy`
   sources with every node inside them, and the positions a path goes through:
   every array an index goes through and every template node a JSON pointer
@@ -273,7 +275,9 @@ becomes active). Both validate against the draft's schemas
 values may also be safe embedded images, `Schema.embedded_image?/1`;
 `{:invalid_fixture, message}`) and write through
 `apply_ops/5` on the current revision, guarded by a `test` of the fixture's
-name, so they log, rebase and broadcast like any write.
+name (and `put_fixture/5` by `test`s of both schemas it validated against, so
+a concurrent schema change is a conflict), so they log, rebase and broadcast
+like any write.
 
 ## Assets
 
@@ -301,9 +305,10 @@ file the template references as `{{asset:category.name}}`:
    its `organization_id` but keeps the row, so a file a widget still uses keeps
    counting toward the organization's network (`network_id`, updated when the
    organization moves to another network) until it is released; deleting that
-   network deletes the row. Authoring transactions (`with_own_widget`, `clone`)
-   share-lock the organization before its widgets and drafts, so they
-   serialize with its deletion and with a network move.
+   network deletes the row. Every authoring transaction (`with_own_widget`,
+   `apply_ops`, `create_widget`, `clone`) share-locks the organization before
+   its asset locks, widgets and drafts, so they serialize with its deletion
+   and with a network move.
 3. `Packages.store_asset/5` stores it in public storage under a content-hash
    key (`widget-assets/<slug>/<hash>/<category>/<file>`); the slug in the key
    owns it (`Packages.key_owner/1`) and its lock guards it.
