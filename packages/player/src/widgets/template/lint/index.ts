@@ -82,6 +82,8 @@ interface RuleTable {
     renderingCost: number;
     cssWindow: number;
     videoDecoders: number;
+    /** Whole numbers below this print alike in both implementations. */
+    exactNumbers: number;
   };
   opaque: string;
   /** The date formatter's field tokens, longest first (`formatDate`). */
@@ -817,10 +819,11 @@ const nestedTexts = (value: Json, at: Assignment): string[] => {
 };
 
 // Integers render exactly; other numbers only keep their shape (digits and a
-// decimal point), so both implementations print them alike.
+// decimal point), so both implementations print them alike. Larger numbers
+// (`limits.exactNumbers`) print differently in each, so they render "0".
 const numberText = (value: number) => {
   const whole = Math.trunc(value);
-  if (Math.abs(whole) >= 1e18) return '0';
+  if (Math.abs(whole) >= RULES.limits.exactNumbers) return '0';
   return whole === value ? String(whole) : `${whole}.5`;
 };
 
@@ -1127,7 +1130,7 @@ const literalLabel = (
       ? String(value)
       : typeof value === 'number' &&
           Math.floor(value) === value &&
-          Math.abs(value) < 1e15
+          Math.abs(value) < RULES.limits.exactNumbers
         ? String(value)
         : undefined;
   if (label === undefined) return undefined;
@@ -1172,9 +1175,14 @@ const fmtOutput = (segment: FmtSegment, at: Assignment): string[] => {
           : unique([OPAQUE, ''].concat(elementTexts(segment.path, at)));
   let outputs = value.filter((text) => text !== '');
   let empty = value.indexOf('') >= 0;
-  // Whether the value is a known string (the rewriting formatters keep it one).
-  let string =
-    !!literal && literal !== MISSING && typeof literal.value === 'string';
+  // Whether every known output is a string or a number (a missing or assigned
+  // value has none; a `default` adds a string, every formatter but `timed`,
+  // which keeps its value, prints one).
+  let known =
+    literal === MISSING ||
+    (literal
+      ? typeof literal.value === 'string' || typeof literal.value === 'number'
+      : !!state);
   for (const { name, args } of segment.formatters) {
     if (name === 'default') {
       if (empty && args[0] !== '' && outputs.indexOf(args[0]) < 0)
@@ -1183,8 +1191,8 @@ const fmtOutput = (segment: FmtSegment, at: Assignment): string[] => {
     } else {
       empty =
         empty ||
-        outputs.some((text) => formatterEmpties(name, args, text, string));
-      string = REWRITES.indexOf(name) >= 0;
+        outputs.some((text) => formatterEmpties(name, args, text, known));
+      known = known || name !== 'timed';
       outputs = unique(
         outputs
           .filter((text) => text !== KEPT)
@@ -1210,20 +1218,20 @@ const REWRITES = ['upper', 'lower', 'capitalize', 'trim', 'truncate'];
  * Whether a formatter can empty a value that renders `text`: a KEPT value
  * formats as "" (an array is no text), OPAQUE can be any value, and the
  * formatters that do not rewrite a known text can fail on it, except `number`
- * on a known `string` that is not blank, with a whole number of decimals up to
- * 20 or none (`formatNumber` keeps or formats it); the others empty it only
- * when they rewrite it to "".
+ * on a `known` string or number that is not blank, with a whole number of
+ * decimals up to 20 or none (`formatNumber` keeps or formats it); the others
+ * empty it only when they rewrite it to "".
  */
 const formatterEmpties = (
   name: string,
   args: string[],
   text: string,
-  string: boolean
+  known: boolean
 ) =>
   text === KEPT ||
   text.indexOf(OPAQUE) >= 0 ||
   (name === 'number'
-    ? !string ||
+    ? !known ||
       text.replace(TRIM, '') === '' ||
       !(
         args[0] === undefined ||
@@ -1398,7 +1406,7 @@ const bindings = (
       const data = key === 'opts' ? spec.dataOpts || [] : [];
       bindingValues(node[key], join(path, key), node, acc, data);
     } else {
-      binding(node[key], join(path, key), node, acc, false);
+      binding(node[key], join(path, key), node, acc, key === 'context');
     }
   }
 };
@@ -1416,9 +1424,11 @@ const bindingValues = (
 };
 
 /**
- * `data`: an array this value resolves to is data, not bindings. It carries on
- * to the binding's resolved values (case values, then/else, first entries,
- * list item).
+ * `data`: an array or plain object this value resolves to is data, not
+ * bindings (a group's `context` and the player's other `resolveOption` results
+ * keep it as is; only list `items` resolve nested bindings). It carries on to
+ * the binding's resolved values (case values, then/else, first entries, list
+ * item).
  */
 const binding = (
   value: Json,
@@ -1434,7 +1444,7 @@ const binding = (
       );
     return;
   }
-  if (!isObject(value)) return;
+  if (!isObject(value) || (data && !bindingKind(value))) return;
 
   bindingShape(bindingKind(value), value, path, node, acc);
   stringKey(value, path, acc);

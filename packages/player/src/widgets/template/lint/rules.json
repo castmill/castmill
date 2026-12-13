@@ -280,7 +280,8 @@
     "renderedBytes": 1000000,
     "renderingCost": 16,
     "cssWindow": 27,
-    "videoDecoders": 2
+    "videoDecoders": 2,
+    "exactNumbers": 1000000000000000
   },
   "opaque": "\ufdd0",
   "dateTokens": [
