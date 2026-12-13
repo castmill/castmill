@@ -233,29 +233,31 @@ export function I18nProvider(props: {
   // Users without one get the language they are using saved.
   createEffect(
     on(preferenceSession.session, (session) => {
-      const userId = session.userId;
-      if (!userId || !props.preferences) {
+      if (!session.userId || !props.preferences) {
         return;
       }
+      const preferencesApi = props.preferences;
       const revision = localeChangeRevision;
-      props.preferences
-        .load(userId)
-        .then((preferences) => {
-          if (
-            !preferenceSession.isCurrent(session) ||
-            localeChangeRevision !== revision
-          ) {
-            return;
-          }
-          if (isLocale(preferences?.locale)) {
-            applyLocale(preferences.locale);
-          } else {
-            savePreference(requestedLocale());
-          }
-        })
-        .catch((error) => {
+      // Queued behind the user's in-flight saves so it reads their result.
+      preferenceSession.enqueueLoad(
+        (userId) =>
+          preferencesApi.load(userId).then((preferences) => {
+            if (
+              !preferenceSession.isCurrent(session) ||
+              localeChangeRevision !== revision
+            ) {
+              return;
+            }
+            if (isLocale(preferences?.locale)) {
+              applyLocale(preferences.locale);
+            } else {
+              savePreference(requestedLocale());
+            }
+          }),
+        (error) => {
           console.warn('Failed to load language preference', error);
-        });
+        }
+      );
     })
   );
 

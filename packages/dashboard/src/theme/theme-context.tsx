@@ -171,27 +171,29 @@ export function ThemeProvider(props: {
   // When a user signs in, adopt the theme stored in their preferences.
   createEffect(
     on(preferenceSession.session, (session) => {
-      const userId = session.userId;
-      if (!userId || !props.preferences) {
+      if (!session.userId || !props.preferences) {
         return;
       }
+      const preferencesApi = props.preferences;
       const revision = themeChangeRevision;
-      props.preferences
-        .load(userId)
-        .then((preferences) => {
-          if (
-            !preferenceSession.isCurrent(session) ||
-            themeChangeRevision !== revision
-          ) {
-            return;
-          }
-          if (isTheme(preferences?.theme)) {
-            set(preferences.theme, { animate: false, persist: false });
-          }
-        })
-        .catch((error) => {
+      // Queued behind the user's in-flight saves so it reads their result.
+      preferenceSession.enqueueLoad(
+        (userId) =>
+          preferencesApi.load(userId).then((preferences) => {
+            if (
+              !preferenceSession.isCurrent(session) ||
+              themeChangeRevision !== revision
+            ) {
+              return;
+            }
+            if (isTheme(preferences?.theme)) {
+              set(preferences.theme, { animate: false, persist: false });
+            }
+          }),
+        (error) => {
           console.warn('Failed to load theme preference', error);
-        });
+        }
+      );
     })
   );
 

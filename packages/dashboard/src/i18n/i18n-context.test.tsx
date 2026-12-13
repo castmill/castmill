@@ -414,6 +414,40 @@ describe('I18n locale preference', () => {
     await waitFor(() => expect(locale()).toBe('en'));
   });
 
+  it('loads after a save still in flight when the same user signs in again', async () => {
+    let stored = 'en';
+    const pendingSaves: Array<() => void> = [];
+    const preferences = {
+      load: vi.fn(async () => ({ locale: stored })),
+      save: vi.fn(
+        (_userId: string, next: string) =>
+          new Promise<void>((resolve) =>
+            pendingSaves.push(() => {
+              stored = next;
+              resolve();
+            })
+          )
+      ),
+    };
+    const { setUserId } = renderWithPreferences(preferences, 'user-1');
+    await waitFor(() => expect(preferences.load).toHaveBeenCalledTimes(1));
+
+    screen.getByTestId('change-locale').click();
+    await waitFor(() => expect(preferences.save).toHaveBeenCalledTimes(1));
+
+    setUserId(undefined);
+    setUserId('user-1');
+    await flush();
+    // The new session's load waits for the in-flight save.
+    expect(preferences.load).toHaveBeenCalledTimes(1);
+
+    pendingSaves[0]();
+    await waitFor(() => expect(preferences.load).toHaveBeenCalledTimes(2));
+    await flush();
+    expect(stored).toBe('es');
+    expect(locale()).toBe('es');
+  });
+
   it('ignores preferences loaded for a session that has ended', async () => {
     let resolveLoad: (value: { locale?: string }) => void = () => {};
     const preferences = {

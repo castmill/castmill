@@ -110,6 +110,43 @@ describe('createPreferenceSession', () => {
     dispose();
   });
 
+  it("loads after the user's queued saves without blocking later saves", async () => {
+    const { enqueueSave, enqueueLoad, setUser, dispose } = setup({
+      id: 'user-1',
+    });
+    let stored = 'old';
+    let finishSave: () => void = () => {};
+    enqueueSave(
+      () =>
+        new Promise<void>(
+          (resolve) =>
+            (finishSave = () => {
+              stored = 'new';
+              resolve();
+            })
+        ),
+      vi.fn()
+    );
+    await flush();
+
+    setUser({});
+    setUser({ id: 'user-1' });
+    const loaded: string[] = [];
+    enqueueLoad(() => new Promise<void>(() => loaded.push(stored)), vi.fn());
+    await flush();
+    expect(loaded).toEqual([]);
+
+    finishSave();
+    await flush();
+    expect(loaded).toEqual(['new']);
+    // The load above never settles, yet the next save still runs.
+    const next = vi.fn().mockResolvedValue({});
+    enqueueSave(next, vi.fn());
+    await flush();
+    expect(next).toHaveBeenCalledWith('user-1');
+    dispose();
+  });
+
   it('starts a new session when the same user signs in again', () => {
     const { session, isCurrent, setUser, dispose } = setup({ id: 'user-1' });
     const started = session();

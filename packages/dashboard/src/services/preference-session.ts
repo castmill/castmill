@@ -11,10 +11,12 @@ export interface PreferenceSession {
  * Saves of a user run one at a time in order, so the last choice wins, even
  * across sessions: a request still in flight from an earlier sign-in of the
  * same user finishes before the next one starts, so it cannot overwrite a newer
- * choice. Different users have independent chains. A save that is still queued
- * when the user signs out or changes is dropped, and callers use `isCurrent`
- * to ignore results that arrive after the session ended. Signing out and back
- * in as the same user also starts a new session.
+ * choice. Loads wait for the saves already queued for that user, so a new
+ * session reads what an earlier session's save stored, but saves do not wait
+ * for loads. Different users have independent chains. A request that is still
+ * queued when the user signs out or changes is dropped, and callers use
+ * `isCurrent` to ignore results that arrive after the session ended. Signing
+ * out and back in as the same user also starts a new session.
  */
 // userId -> tail of that user's save chain; removed when the chain drains.
 const userQueues = new Map<string, Promise<void>>();
@@ -27,17 +29,26 @@ export function createPreferenceSession(userId?: Accessor<string | undefined>) {
   }));
   const isCurrent = (started: PreferenceSession) => session() === started;
 
-  const enqueueSave = (
-    save: (userId: string) => Promise<unknown>,
-    onError: (error: unknown) => void
+  /**
+   * Runs `request` for the session's user once their queued saves settle (at
+   * once when none are queued); nothing runs when nobody is signed in.
+   * `chain` makes later requests wait for this one.
+   */
+  const enqueue = (
+    request: (userId: string) => Promise<unknown>,
+    onError: (error: unknown) => void,
+    chain: boolean
   ) => {
     const started = session();
     const id = started.userId;
     if (!id) {
       return;
     }
-    const queue: Promise<void> = (userQueues.get(id) ?? Promise.resolve())
-      .then(() => (isCurrent(started) ? save(id) : undefined))
+    const run = () => (isCurrent(started) ? request(id) : undefined);
+    const previous = userQueues.get(id);
+    const queue: Promise<void> = (
+      previous ? previous.then(run) : new Promise((resolve) => resolve(run()))
+    )
       .catch(onError)
       .catch(() => undefined)
       .then(() => {
@@ -45,8 +56,20 @@ export function createPreferenceSession(userId?: Accessor<string | undefined>) {
           userQueues.delete(id);
         }
       });
-    userQueues.set(id, queue);
+    if (chain) {
+      userQueues.set(id, queue);
+    }
   };
 
-  return { session, isCurrent, enqueueSave };
+  const enqueueSave = (
+    save: (userId: string) => Promise<unknown>,
+    onError: (error: unknown) => void
+  ) => enqueue(save, onError, true);
+
+  const enqueueLoad = (
+    load: (userId: string) => Promise<unknown>,
+    onError: (error: unknown) => void
+  ) => enqueue(load, onError, false);
+
+  return { session, isCurrent, enqueueSave, enqueueLoad };
 }
