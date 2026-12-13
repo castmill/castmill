@@ -8307,6 +8307,74 @@
           "params": { "feature": "sticky", "property": "position" }
         }
       ]
+    },
+    {
+      "name": "number keeps a known number or a default's string non-empty, so later defaults are unreachable",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "color": {
+              "list": {
+                "items": [123456],
+                "item": { "fmt": "#{$ | number:0:'' | default:'12345678'}" }
+              }
+            },
+            "backgroundColor": {
+              "list": {
+                "items": [{ "a": 1 }],
+                "item": {
+                  "fmt": "{$.x | default:'#123456' | number | default:'#12345678'}"
+                }
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "a group's literal context object is data, not bindings",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "context": { "card": { "key": 123, "label": "Hello" } },
+          "components": [
+            {
+              "type": "text",
+              "name": "t",
+              "opts": { "text": { "key": "$.card.label" } }
+            }
+          ]
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "numbers too large to print alike render as 0 on both sides",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "color": { "concat": ["#", 1000000000000000, "abc"] },
+            "backgroundColor": { "concat": ["#", 123456789012345678] }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/color",
+          "node_name": "root",
+          "params": { "property": "color", "feature": "#rrggbbaa" }
+        }
+      ]
     }
   ]
 }

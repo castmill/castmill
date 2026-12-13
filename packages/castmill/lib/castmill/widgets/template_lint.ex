@@ -52,6 +52,8 @@ defmodule Castmill.Widgets.TemplateLint do
   @render_budget {__MODULE__, :render_budget}
   @too_complex {__MODULE__, :too_complex}
   @video_decoders @table["limits"]["videoDecoders"]
+  # Whole numbers below this print alike in both implementations.
+  @exact_numbers @table["limits"]["exactNumbers"]
   # Video counts stop here: more than the decoders.
   @many_videos @video_decoders + 1
   # A value only known on the player: css patterns never read it as a token.
@@ -677,7 +679,7 @@ defmodule Castmill.Widgets.TemplateLint do
 
   # A whole number as JavaScript's `String` prints it, or :unknown.
   defp whole_text(value) do
-    if trunc(value) == value and abs(value) < 1.0e15,
+    if trunc(value) == value and abs(value) < @exact_numbers,
       do: Integer.to_string(trunc(value)),
       else: :unknown
   end
@@ -1182,12 +1184,13 @@ defmodule Castmill.Widgets.TemplateLint do
   end
 
   # Integers render exactly; other numbers only keep their shape (digits and a decimal
-  # point), so both implementations print them alike.
+  # point), so both implementations print them alike. Larger numbers (`exactNumbers`)
+  # print differently in each, so they render "0".
   defp number_text(value) do
     whole = trunc(value)
 
     cond do
-      abs(whole) >= 1_000_000_000_000_000 -> "0"
+      abs(whole) >= @exact_numbers -> "0"
       whole == value -> Integer.to_string(whole)
       true -> Integer.to_string(whole) <> ".5"
     end
@@ -1238,16 +1241,23 @@ defmodule Castmill.Widgets.TemplateLint do
           Enum.uniq([@unknown, "" | element_texts(path, at)])
       end
 
-    # Whether the value is a known string (the rewriting formatters keep it one).
-    string = match?({:ok, value, _outer} when is_binary(value), literal_value(path, at))
+    # Whether every known output is a string or a number (a missing or assigned value
+    # has none; a `default` adds a string, every formatter but `timed`, which keeps its
+    # value, prints one).
+    known =
+      case literal_value(path, at) do
+        {:ok, value, _outer} -> is_binary(value) or is_number(value)
+        :missing -> true
+        nil -> is_map_key(at.keys, path)
+      end
 
-    {outputs, empty, _string} =
-      Enum.reduce(formatters, {Enum.reject(value, &(&1 == "")), "" in value, string}, fn
-        {"default", [text]}, {outputs, empty, string} ->
+    {outputs, empty, _known} =
+      Enum.reduce(formatters, {Enum.reject(value, &(&1 == "")), "" in value, known}, fn
+        {"default", [text]}, {outputs, empty, known} ->
           {if(empty and text != "", do: Enum.uniq(outputs ++ [text]), else: outputs),
-           empty and text == "", string}
+           empty and text == "", known}
 
-        {name, args}, {outputs, empty, string} ->
+        {name, args}, {outputs, empty, known} ->
           {for(
              text <- outputs,
              text != @kept,
@@ -1255,8 +1265,8 @@ defmodule Castmill.Widgets.TemplateLint do
              text != "",
              uniq: true,
              do: text
-           ), empty or Enum.any?(outputs, &formatter_empties?(name, args, &1, string)),
-           name in @rewrites}
+           ), empty or Enum.any?(outputs, &formatter_empties?(name, args, &1, known)),
+           known or name != "timed"}
       end)
 
     if empty, do: outputs ++ [""], else: outputs
@@ -1264,13 +1274,13 @@ defmodule Castmill.Widgets.TemplateLint do
 
   # Whether a formatter can empty a value that renders `text`: a @kept value formats as
   # "" (a list is no text), @unknown can be any value, and the formatters that do not
-  # rewrite a known text can fail on it, except `number` on a known `string` that is not
-  # blank, with a whole number of decimals up to 20 or none (`formatNumber` keeps or
-  # formats it); the others empty it only when they rewrite it to "".
-  defp formatter_empties?(name, args, text, string) do
+  # rewrite a known text can fail on it, except `number` on a `known` string or number
+  # that is not blank, with a whole number of decimals up to 20 or none (`formatNumber`
+  # keeps or formats it); the others empty it only when they rewrite it to "".
+  defp formatter_empties?(name, args, text, known) do
     cond do
       text == @kept or String.contains?(text, @unknown) -> true
-      name == "number" -> not (string and formatted("trim", [], text) != "" and decimals?(args))
+      name == "number" -> not (known and formatted("trim", [], text) != "" and decimals?(args))
       true -> name not in @rewrites or formatted(name, args, text) == ""
     end
   end
@@ -1382,7 +1392,7 @@ defmodule Castmill.Widgets.TemplateLint do
           data = if key == "opts", do: spec["dataOpts"] || [], else: []
           binding_values(acc, value, join(path, key), node, data)
         else
-          binding(acc, value, join(path, key), node, false)
+          binding(acc, value, join(path, key), node, key == "context")
         end
     end
   end
@@ -1395,9 +1405,27 @@ defmodule Castmill.Widgets.TemplateLint do
     end
   end
 
-  # `data`: a list this value resolves to is data, not bindings. It carries on to the
-  # binding's resolved values (case values, then/else, first entries, list item).
+  # `data`: a list or plain map this value resolves to is data, not bindings (a group's
+  # `context` and the player's other `resolveOption` results keep it as is; only list
+  # `items` resolve nested bindings). It carries on to the binding's resolved values
+  # (case values, then/else, first entries, list item).
   defp binding(acc, value, path, node, data) when is_map(value) do
+    if data and binding_kind(value) == nil,
+      do: acc,
+      else: map_binding(acc, value, path, node, data)
+  end
+
+  defp binding(acc, value, _path, _node, true) when is_list(value), do: acc
+
+  defp binding(acc, value, path, node, false) when is_list(value) do
+    value
+    |> Enum.with_index()
+    |> Enum.reduce(acc, fn {child, i}, acc -> binding(acc, child, join(path, i), node, false) end)
+  end
+
+  defp binding(acc, _value, _path, _node, _data), do: acc
+
+  defp map_binding(acc, value, path, node, data) do
     acc =
       acc
       |> binding_shape(binding_kind(value), value, path, node)
@@ -1423,16 +1451,6 @@ defmodule Castmill.Widgets.TemplateLint do
         end
     end
   end
-
-  defp binding(acc, value, _path, _node, true) when is_list(value), do: acc
-
-  defp binding(acc, value, path, node, false) when is_list(value) do
-    value
-    |> Enum.with_index()
-    |> Enum.reduce(acc, fn {child, i}, acc -> binding(acc, child, join(path, i), node, false) end)
-  end
-
-  defp binding(acc, _value, _path, _node, _data), do: acc
 
   # The values in a binding map that are bindings, with their path and whether the
   # binding resolves to them as they are. The map of a switch, cond or list is the
