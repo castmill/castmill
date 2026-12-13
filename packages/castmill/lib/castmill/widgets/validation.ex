@@ -50,6 +50,7 @@ defmodule Castmill.Widgets.Validation do
         ) ++
         choices_provider(widget["options_schema"], widget["meta"]) ++
         cast_errors(widget) ++
+        fonts(widget["fonts"]) ++
         data_schema ++
         if(data_schema == [], do: sample("data", widget["data_schema"], data), else: []) ++
         Enum.map(TemplateLint.check(widget, data: data), fn finding ->
@@ -122,6 +123,22 @@ defmodule Castmill.Widgets.Validation do
       })
     end
   end
+
+  # Players load every font entry by its URL under its name.
+  defp fonts(fonts) when is_list(fonts) do
+    for {font, i} <- Enum.with_index(fonts),
+        is_map(font),
+        font = normalize(font),
+        field = Enum.find(["name", "url"], &(not non_empty_string?(font[&1]))) do
+      finding(:error, "field", "/fonts/#{i}", %{
+        "message" => "fonts[#{i}].#{field} must be a non-empty string"
+      })
+    end
+  end
+
+  defp fonts(_fonts), do: []
+
+  defp non_empty_string?(value), do: is_binary(value) and String.trim(value) != ""
 
   defp describe_type(:map), do: "an object"
   defp describe_type(:integer), do: "an integer"

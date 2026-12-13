@@ -198,6 +198,25 @@ defmodule Castmill.Widgets.AuthoringTest do
                Authoring.create_widget(org, ctx.user.id, %{"starter" => "blank"})
     end
 
+    test "the active fixture must name one of the fixtures", ctx do
+      org = ctx.organization.id
+
+      assert {:error, {:invalid_document, "active_fixture must be a fixture name"}} =
+               Authoring.create_widget(org, ctx.user.id, %{
+                 "name" => "x",
+                 "template" => %{"type" => "group"},
+                 "fixtures" => [%{"name" => "a"}],
+                 "active_fixture" => "b"
+               })
+
+      %{widget: widget} = create(ctx)
+
+      assert {:error, {:invalid_document, "active_fixture must be a fixture name"}} =
+               ops(ctx, widget, 0, [
+                 %{"op" => "replace", "path" => "/active_fixture", "value" => "Missing"}
+               ])
+    end
+
     test "unpublished widgets are hidden from playlists but listed as drafts", ctx do
       %{widget: widget} = create(ctx)
       org = ctx.organization.id
@@ -679,6 +698,77 @@ defmodule Castmill.Widgets.AuthoringTest do
                    "options" => %{"image" => image}
                  })
       end
+    end
+
+    test "new fixtures get the options schema defaults they don't set", ctx do
+      %{widget: widget, draft: draft} = create(ctx, %{"starter" => "ticker"})
+      defaults = hd(draft.fixtures)["options"]
+      assert [_ | _] = defaults["messages"]
+
+      assert {:ok, %{draft: draft}} =
+               Authoring.put_fixture(ctx.organization.id, ctx.user.id, widget.id, "Short", %{
+                 "options" => %{"label" => "SALE"}
+               })
+
+      assert Enum.find(draft.fixtures, &(&1["name"] == "Short"))["options"] ==
+               Map.put(defaults, "label", "SALE")
+    end
+
+    test "new fixtures get nested defaults and keep values the schema doesn't name", ctx do
+      %{widget: widget, draft: draft} = create(ctx)
+
+      style = %{
+        "type" => "map",
+        "schema" => %{
+          "color" => %{"type" => "color", "default" => "#ffffff"},
+          "size" => %{"type" => "number", "default" => 12}
+        }
+      }
+
+      {:ok, _} =
+        ops(ctx, widget, draft.revision, [
+          %{"op" => "add", "path" => "/options_schema/style", "value" => style}
+        ])
+
+      assert {:ok, %{draft: draft}} =
+               Authoring.put_fixture(ctx.organization.id, ctx.user.id, widget.id, "Dark", %{
+                 "options" => %{"style" => %{"color" => "#000000"}, "extra" => 1}
+               })
+
+      assert %{"style" => %{"color" => "#000000", "size" => 12}, "extra" => 1} =
+               Enum.find(draft.fixtures, &(&1["name"] == "Dark"))["options"]
+    end
+
+    test "requires every font to have a name and a URL", ctx do
+      %{widget: widget} = create(ctx)
+
+      {:ok, %{draft: draft, report: report}} =
+        ops(ctx, widget, 0, [%{"op" => "add", "path" => "/fonts/-", "value" => %{}}])
+
+      # An incomplete font can stay in the draft, but not be published.
+      assert %{valid: false} = report
+      assert Enum.any?(report.findings, &(&1.path == "/fonts/0" and &1.severity == :error))
+
+      assert {:error, {:invalid, _report}} =
+               Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+
+      {:ok, %{draft: draft, report: report}} =
+        ops(ctx, widget, draft.revision, [
+          %{
+            "op" => "replace",
+            "path" => "/fonts/0",
+            "value" => %{
+              "name" => "Brand",
+              "url" => "https://cdn.test/brand.woff2",
+              "optional" => true
+            }
+          }
+        ])
+
+      assert %{valid: true} = report
+
+      assert {:ok, _} =
+               Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
     end
 
     test "refuses a stale revision", ctx do

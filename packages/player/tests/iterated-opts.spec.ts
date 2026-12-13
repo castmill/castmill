@@ -63,6 +63,43 @@ describe('iterated options', () => {
     });
   }
 
+  it('skips layout containers that are not objects', () => {
+    const entries = [null, 'x', 1, [], { style: { top: 0 } }];
+    const local = { ...config, data: { ...config.data, entries } };
+    for (const containers of [entries, { key: 'data.entries' }]) {
+      expect(
+        LayoutComponent.resolveOptions({ containers }, local, {}, {} as any)
+          .containers
+      ).to.deep.equal([{ playlist: undefined, style: { top: 0 } }]);
+    }
+  });
+
+  it('skips layout zones that are not objects with a rect', () => {
+    const rect = { x: 0, y: 0, width: 100, height: 100 };
+    const zones = [null, 'x', 1, [], { id: 'norect' }, { id: 'z1', rect }];
+    const style = {
+      position: 'absolute',
+      width: '100%',
+      height: '100%',
+      top: '0%',
+      left: '0%',
+      'z-index': undefined,
+    };
+    expect(
+      LayoutComponent.resolveOptions(
+        { zones, aspectRatio: '16:9' },
+        config,
+        {},
+        {} as any
+      ).containers
+    ).to.deep.equal([{ playlist: null, style }]);
+    const layoutRef = { zones: { zones }, zonePlaylistMap: {} };
+    expect(
+      LayoutComponent.resolveOptions({ layoutRef }, config, {}, {} as any)
+        .containers
+    ).to.deep.equal([{ playlist: null, style }]);
+  });
+
   it('builds a layout whose literal containers are not an array', () => {
     const layout = LayoutComponent.fromJSON(
       { name: 'layout', opts: { containers: {} } as any, style: {} },

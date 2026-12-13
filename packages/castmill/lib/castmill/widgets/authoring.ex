@@ -179,7 +179,7 @@ defmodule Castmill.Widgets.Authoring do
         # the write commits.
         {result, _dirs} =
           Packages.lock_snapshot(
-            fn -> ops_snapshot(organization_id, widget_id, base_revision, ops) end,
+            &ops_snapshot(organization_id, widget_id, base_revision, ops, &1),
             [slug]
           )
 
@@ -213,26 +213,30 @@ defmodule Castmill.Widgets.Authoring do
 
   # The ops applied to the (share-locked) widget's locked draft, and the stored
   # asset directories they make it reference (`Packages.asset_dirs/1`), as a
-  # `Packages.lock_snapshot/2` snapshot.
-  defp ops_snapshot(organization_id, widget_id, base_revision, ops) do
-    case Widgets.get_organization_widget(organization_id, widget_id, lock: :share) do
-      nil ->
-        {{:error, :not_found}, []}
+  # `Packages.lock_snapshot/3` snapshot (`locked`: the slugs locked).
+  defp ops_snapshot(organization_id, widget_id, base_revision, ops, locked) do
+    with %Widget{} = widget <-
+           Widgets.get_organization_widget(organization_id, widget_id, lock: :share),
+         {%WidgetDraft{} = draft, _dirs} <- snapshot_draft(widget, locked) do
+      ops_snapshot(lock_draft(draft), base_revision, ops)
+    else
+      nil -> {{:error, :not_found}, []}
+      # Retaken once the owners of the draft's assets are locked.
+      {nil, dirs} -> {{:error, :not_found}, dirs}
+    end
+  end
 
-      widget ->
-        draft = locked_draft(widget)
-
-        with {:ok, since} <- writes_since(draft, base_revision),
-             {:ok, %{document: document, touched: touched, reads: reads, assigned_ids: ids}} <-
-               apply_to(draft, base_revision, ops),
-             :ok <- validate_document(document),
-             :ok <- if(Ops.overlap?(touched ++ reads, since), do: :conflict, else: :ok) do
-          {added, removed} = changed_dirs(WidgetDraft.document(draft), document)
-          {{:ok, {draft, document, touched, ids, added, removed}}, added}
-        else
-          :conflict -> {{:conflict, draft}, []}
-          error -> {error, []}
-        end
+  defp ops_snapshot(draft, base_revision, ops) do
+    with {:ok, since} <- writes_since(draft, base_revision),
+         {:ok, %{document: document, touched: touched, reads: reads, assigned_ids: ids}} <-
+           apply_to(draft, base_revision, ops),
+         :ok <- validate_document(document),
+         :ok <- if(Ops.overlap?(touched ++ reads, since), do: :conflict, else: :ok) do
+      {added, removed} = changed_dirs(WidgetDraft.document(draft), document)
+      {{:ok, {draft, document, touched, ids, added, removed}}, added}
+    else
+      :conflict -> {{:conflict, draft}, []}
+      error -> {error, []}
     end
   end
 
@@ -297,8 +301,11 @@ defmodule Castmill.Widgets.Authoring do
   `{:ok, widget}`, `{:error, :not_found}` or `{:error, changeset}`.
   """
   def update_details(organization_id, actor_id, widget_id, attrs) do
+    # The description may newly reference stored assets.
+    locks = [references: fn _widget -> attrs end]
+
     with {:ok, {widget, written}} <-
-           with_own_widget(organization_id, widget_id, :update, fn current ->
+           with_own_widget(organization_id, widget_id, :update, locks, fn current ->
              draft = Repo.get_by(WidgetDraft, widget_id: current.id)
              draft = draft && lock_draft(draft)
 
@@ -345,7 +352,9 @@ defmodule Castmill.Widgets.Authoring do
   """
   def discard_draft(organization_id, actor_id, widget_id) do
     # publish/4's slug lock, so a concurrent publish is seen whole.
-    with_own_widget(organization_id, widget_id, :update, &lock_slug/1, fn
+    locks = [assets: :exclusive, references: &Tuple.to_list(published_document(&1))]
+
+    with_own_widget(organization_id, widget_id, :update, locks, fn
       %Widget{published: true} = widget ->
         draft = locked_draft(widget)
         {document, asset_keys} = published_document(widget)
@@ -387,7 +396,9 @@ defmodule Castmill.Widgets.Authoring do
   def publish(organization_id, actor_id, widget_id, base_revision) do
     # Lock order: slug (assets), widget (playlist items hold a share lock on it
     # while saving their options), draft.
-    with_own_widget(organization_id, widget_id, :update, &lock_slug/1, fn widget ->
+    locks = [assets: :exclusive, references: &draft_references/1]
+
+    with_own_widget(organization_id, widget_id, :update, locks, fn widget ->
       draft = locked_draft(widget)
 
       with :ok <- if(draft.revision == base_revision, do: :ok, else: :conflict),
@@ -675,6 +686,7 @@ defmodule Castmill.Widgets.Authoring do
 
       with :ok <- validate_fixture(draft.options_schema, fixture["options"], "options"),
            :ok <- validate_fixture(draft.data_schema, fixture["data"], "data") do
+        fixture = Starters.with_defaults(fixture, draft.options_schema)
         # The fixture was validated against these schemas: the ops test them,
         # so a concurrent change of either is a conflict instead of a rebase.
         ops =
@@ -758,10 +770,10 @@ defmodule Castmill.Widgets.Authoring do
       ext = filename |> Path.extname() |> String.downcase()
       # The whole name keeps paths unique ("logo" and "logo.png" are two assets).
       path = "assets/#{category}/#{name}#{ext}"
-      lock_assets = &Packages.lock_assets([&1.slug], quota: organization_id)
+      locks = [assets: :exclusive, quota: organization_id]
 
       # The content is checked once the widget is known to be the caller's.
-      with_own_widget(organization_id, widget_id, :share, lock_assets, fn %{slug: slug} = widget ->
+      with_own_widget(organization_id, widget_id, :share, locks, fn %{slug: slug} = widget ->
         draft = locked_draft(widget)
         key = Packages.asset_key(slug, path, body)
         old_entry = asset_entry(draft.assets, category, name)
@@ -1035,10 +1047,42 @@ defmodule Castmill.Widgets.Authoring do
 
       nil ->
         {document, asset_keys} = published_document(widget)
-        # A concurrent first access may insert it first.
-        insert_draft(widget, document, asset_keys, nil, on_conflict: :nothing)
-        Repo.get_by!(WidgetDraft, widget_id: widget.id)
+        create_draft(widget, document, asset_keys)
     end
+  end
+
+  defp create_draft(widget, document, asset_keys) do
+    # A concurrent first access may insert it first.
+    insert_draft(widget, document, asset_keys, nil, on_conflict: :nothing)
+    Repo.get_by!(WidgetDraft, widget_id: widget.id)
+  end
+
+  # The widget's draft for a `Packages.lock_snapshot/3` snapshot, created on
+  # first access once the asset locks of the owners of every stored asset
+  # directory it references are held (`locked`): its insert takes them (the
+  # `widget_asset_dir_refs` trigger), which must not wait while the widget's
+  # row is locked. Returns `{draft, dirs}`, or `{nil, dirs}` while some of
+  # those owners (of `dirs`) are not locked yet.
+  defp snapshot_draft(%Widget{} = widget, locked) do
+    case Repo.get_by(WidgetDraft, widget_id: widget.id) do
+      %WidgetDraft{} = draft ->
+        {draft, []}
+
+      nil ->
+        {document, asset_keys} = published_document(widget)
+        dirs = Packages.asset_dirs([document, asset_keys])
+
+        if Enum.all?(dirs, &MapSet.member?(locked, Packages.key_owner(&1))),
+          do: {create_draft(widget, document, asset_keys), dirs},
+          else: {nil, dirs}
+    end
+  end
+
+  # What publishing the widget's draft writes to its row and version (their
+  # stored assets' owners are locked before the row).
+  defp draft_references(%Widget{} = widget) do
+    with %WidgetDraft{} = draft <- Repo.get_by(WidgetDraft, widget_id: widget.id),
+         do: [WidgetDraft.document(draft), draft.asset_keys]
   end
 
   defp insert_draft(widget, document, asset_keys, actor_id, opts \\ []) do
@@ -1152,21 +1196,48 @@ defmodule Castmill.Widgets.Authoring do
 
   # Runs `fun.(widget)` in a transaction holding a lock on the row of the
   # organization's own widget (`:share`, or `:update` to write the row), taken
-  # after the organization's lock (`lock_organization/1`) and `before.(widget)`
-  # (asset locks), and before the draft's lock. The ownership is checked again on the locked
-  # row (a transfer, `Widgets.set_widget_scope/2`, locks it for update), so it
-  # holds until commit. `fun` returns the result or rolls back. Returns
-  # `{:ok, result}` or `{:error, reason}` (`:not_found` when not owned).
-  defp with_own_widget(organization_id, widget_id, lock, before \\ & &1, fun) do
+  # after the organization's lock (`lock_organization/1`) and the asset locks
+  # (`Packages.lock_snapshot/3`, shared unless `assets: :exclusive`; `quota:`
+  # also takes the storage quota lock, last) of the owners of the stored assets the
+  # transaction may newly reference, those of the draft its first access
+  # creates (created here) and of `references.(widget)` (opts), and of its slug
+  # (always with `assets: :exclusive` or `quota:`, else only with others, so
+  # reading an existing draft takes none). Every writer thus locks slugs
+  # before rows. The draft's lock comes last.
+  # The ownership is checked again on the locked row (a transfer,
+  # `Widgets.set_widget_scope/2`, locks it for update), so it holds until
+  # commit. `fun` returns the result or rolls back. Returns `{:ok, result}` or
+  # `{:error, reason}` (`:not_found` when not owned).
+  defp with_own_widget(organization_id, widget_id, lock, opts \\ [], fun) do
+    references = Keyword.get(opts, :references, fn _widget -> nil end)
+    exclusive = opts[:assets] == :exclusive
+
     with %Widget{} = widget <-
            Widgets.get_organization_widget(organization_id, widget_id) || {:error, :not_found} do
       Repo.transaction(fn ->
         lock_organization(organization_id)
-        before.(widget)
 
-        case Widgets.get_organization_widget(organization_id, widget.id, lock: lock) do
-          %Widget{} = widget -> fun.(widget)
-          nil -> Repo.rollback(:not_found)
+        Packages.lock_snapshot(
+          fn locked ->
+            case Widgets.get_organization_widget(organization_id, widget.id, lock: lock) do
+              %Widget{} = widget ->
+                {_draft, dirs} = snapshot_draft(widget, locked)
+                dirs = dirs ++ Packages.asset_dirs(references.(widget))
+                # Its own slug too (its holders lock this row), before waiting for any.
+                {widget, if(dirs == [], do: [], else: ["widget-assets/#{widget.slug}/" | dirs])}
+
+              nil ->
+                {nil, []}
+            end
+          end,
+          if(exclusive or opts[:quota], do: [widget.slug], else: []),
+          share: not exclusive,
+          exclusive: if(exclusive, do: [widget.slug], else: []),
+          quota: opts[:quota]
+        )
+        |> case do
+          {%Widget{} = widget, _dirs} -> fun.(widget)
+          {nil, _dirs} -> Repo.rollback(:not_found)
         end
       end)
     end
@@ -1179,8 +1250,6 @@ defmodule Castmill.Widgets.Authoring do
     with {:error, reason} <- Castmill.Organizations.lock_organization(organization_id),
          do: Repo.rollback(reason)
   end
-
-  defp lock_slug(%Widget{slug: slug}), do: Packages.lock_slug(slug)
 
   # The widget's draft (created on first access), locked for update.
   defp locked_draft(%Widget{} = widget), do: widget |> ensure_draft() |> lock_draft()
@@ -1270,7 +1339,8 @@ defmodule Castmill.Widgets.Authoring do
          {:invalid_document,
           "fixtures must be objects with unique names of at most #{@max_label_length} characters"}}
 
-      not (is_nil(document["active_fixture"]) or short_string?(document["active_fixture"])) ->
+      not (is_nil(document["active_fixture"]) or
+               Enum.any?(fixtures, &(&1["name"] == document["active_fixture"]))) ->
         {:error, {:invalid_document, "active_fixture must be a fixture name"}}
 
       long_key?(document) ->

@@ -44,8 +44,11 @@ sections (`WidgetDraft.sections/0`):
 | `fonts`          | `[{name, url, optional}]`; URLs may be `{{asset:fonts.x}}`                   |
 | `assets`         | The asset manifest `{category: {name: {path, url, key}}}`, read-only for ops |
 | `fixtures`       | Sample data `[{name, options, data}]` (unique names)                         |
-| `active_fixture` | The fixture previews and validation use                                      |
+| `active_fixture` | The fixture previews and validation use: `null` or the name of a fixture     |
 | `settings`       | `description`, `aspect_ratio`, `update_interval_seconds` (5-3600)            |
+
+A draft may hold incomplete fonts, but the report has a `field` error (which
+blocks publishing) for each font without a non-empty `name` and `url`.
 
 The widget's `name` stays on the widget row (it is globally unique; rename with
 the existing `PATCH`). `revision` increments on every write. `asset_keys` lists
@@ -86,7 +89,11 @@ Rules (`Ops`):
 - Ops can't grow the document past a budget: 8,000,000 bytes of JSON and a
   template of `limits.templateBytes / 18` nodes (as many as fit in the template
   size limit). Each op is checked before it runs, from the sizes of what it adds
-  and removes (including what it overwrites), so copies of a value into itself can't blow up a write. Ops that
+  and removes (including what it overwrites). Adds and removals count a value's
+  separators the same way (an object member its key, quotes, colon and comma;
+  an array element its comma), so replacing a value only adds the size
+  difference and no sequence of ops lowers the estimate below the real size;
+  copies of a value into itself can't blow up a write. Ops that
   shrink a document already over budget still apply.
 - Every write runs `Validation.report/2` on the compiled draft, with the active
   fixture's data and options as sample values (`data` and `options` errors,
@@ -235,8 +242,13 @@ placeholder template that is never played.
     config updates), which first share-locks the widget's slug and the owners
     of the directories the options/data reference, so the trigger only
     re-acquires locks already held (as do writers holding the slug's lock
-    exclusively). A write that adds a reference after a release committed
-    points at a deleted file, like any stale URL.
+    exclusively). Authoring transactions (`with_own_widget`, `apply_ops/5`)
+    likewise take, through `Packages.lock_snapshot/3`, the locks of the
+    owners of what the draft's first creation, a description sync or a
+    publish will newly reference (plus their own slug) before the widget
+    and draft rows, retrying when the locked snapshot reveals more owners.
+    A write that adds a reference after a release committed points at a
+    deleted file, like any stale URL.
   - Assets of organization widgets uploaded as ZIPs (`/widget_assets/<slug>/`,
     deleted with the widget) are copied to the clone's directory and its URLs
     rewritten.
@@ -297,7 +309,10 @@ values may also be safe embedded images, `Schema.embedded_image?/1`;
 `apply_ops/5` on the current revision, guarded by a `test` of the fixture's
 name (and `put_fixture/5` by `test`s of both schemas it validated against, so
 a concurrent schema change is a conflict), so they log, rebase and broadcast
-like any write.
+like any write. `put_fixture/5` stores the options schema defaults (nested
+ones too) of the options a fixture does not set, keeping its own values
+(`Starters.with_defaults/2`, as starters do),
+since previews read options from the fixture.
 
 ## Assets
 
@@ -352,7 +367,13 @@ them. Deleting an organization records its `widget_stored_assets` keys and its
 own widgets' version/draft keys (`Packages.asset_keys/1`) before they cascade
 (a `"widget_asset_keys"` storage cleanup per owning slug) and releases them
 with `release_assets/3` after commit, so files no widget uses any more are
-deleted from public storage and those still used are kept.
+deleted from public storage and those still used are kept. Deleting a network
+(`Networks.delete_network/1`) records the same cleanups for its
+`widget_stored_assets` rows and the widgets of its organizations (locked first,
+so no widget is added meanwhile) and network
+scope (`Organizations.widget_stored_objects/2`) before the cascade. The
+overlap lookups on `widget_drafts.asset_keys` / `widget_packages.asset_keys`
+use GIN indexes, and a release with no keys skips them.
 
 New widgets (`create_widget/3`, `clone/4`) allocate their globally unique name
 and slug under one advisory lock (`"widget-names"`, taken after any asset
