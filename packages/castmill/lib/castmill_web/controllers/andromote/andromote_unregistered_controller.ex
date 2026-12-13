@@ -49,6 +49,7 @@ defmodule CastmillWeb.AndromoteUnregisteredController do
       })
     else
       {:error, :not_enrolled} -> error(conn, :conflict, "not_enrolled")
+      {:error, :updating} -> error(conn, :conflict, "updating")
       {:error, _} -> error(conn, :conflict, "session_conflict")
       _ -> error(conn, :not_found, "not_found")
     end

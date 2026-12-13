@@ -29,6 +29,39 @@ defmodule Castmill.PlaylistsTest do
       refute playlist |> Jason.encode!() |> Jason.decode!() |> Map.has_key?("locale")
     end
 
+    test "get_playlist/1 applies data_schema defaults and skips shorthand type fields" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      playlist = playlist_fixture(%{organization_id: organization.id})
+
+      widget =
+        widget_fixture(%{
+          data_schema: %{
+            "count" => "number",
+            "title" => %{"type" => "string", "default" => "Hello"}
+          }
+        })
+
+      {:ok, _item} = Resources.insert_item_into_playlist(playlist.id, nil, widget.id, 0, 1000)
+
+      [item] = Resources.get_playlist(playlist.id).items
+
+      assert item.config.data == %{"title" => "Hello"}
+    end
+
+    test "get_playlist/1 loads playlists with an RSS News item" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      playlist = playlist_fixture(%{organization_id: organization.id})
+      widget = Castmill.Widgets.get_widget_by_slug("rss-news")
+
+      assert Castmill.Widgets.Schema.validate_schema(widget.data_schema) == {:ok, nil}
+
+      {:ok, _item} = Resources.insert_item_into_playlist(playlist.id, nil, widget.id, 0, 1000)
+
+      assert [%{widget: %{slug: "rss-news"}}] = Resources.get_playlist(playlist.id).items
+    end
+
     test "list_playlists/1 returns all playlists" do
       network = network_fixture()
       organization = organization_fixture(%{network_id: network.id})

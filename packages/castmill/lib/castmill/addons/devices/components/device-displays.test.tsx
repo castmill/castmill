@@ -175,6 +175,115 @@ describe('DeviceDisplays', () => {
     expect(screen.getByText('devices.displays.remove')).toBeTruthy();
   });
 
+  it('offers only grids that the free screens can fill', async () => {
+    mount(
+      view({
+        outputs: [
+          ...view().outputs,
+          {
+            name: 'DP-1',
+            number: 5,
+            connected: true,
+            mode: '1920x1080@60',
+            in_use: false,
+            device: null,
+          },
+        ],
+      })
+    );
+
+    fireEvent.click(await screen.findByText('devices.displays.create'));
+
+    // Three screens: this one, Right and DP-1. Not the screen of another
+    // organization, nor the connector without a screen.
+    const options = (label: string) =>
+      Array.from(
+        (screen.getByLabelText(label) as HTMLSelectElement).options
+      ).map((o) => o.value);
+    expect(options('devices.displays.columns')).toEqual(['1', '2', '3']);
+    expect(options('devices.displays.rows')).toEqual(['1']);
+
+    const button = (text: string) =>
+      screen.getByText(text).closest('button') as HTMLButtonElement;
+    expect(button('HDMI-A-4').disabled).toBe(true);
+
+    fireEvent.change(screen.getByLabelText('devices.displays.columns'), {
+      target: { value: '1' },
+    });
+    expect(options('devices.displays.rows')).toEqual(['1', '2', '3']);
+  });
+
+  it("keeps the saved wall's disconnected screen when the grid shrinks", async () => {
+    const wall = {
+      grid: '3x1',
+      outputs: ['HDMI-A-1', 'HDMI-A-4', 'HDMI-A-2'],
+      bezel: [0, 0] as [number, number],
+    };
+    mount(
+      view({
+        walls: [wall],
+        outputs: view().outputs.map((o) =>
+          o.name === 'HDMI-A-2' ? { ...o, in_use: true } : o
+        ),
+      })
+    );
+
+    fireEvent.click(await screen.findByText('devices.displays.change'));
+    const options = (label: string) =>
+      Array.from(
+        (screen.getByLabelText(label) as HTMLSelectElement).options
+      ).map((o) => o.value);
+
+    // Shrinking drops the disconnected screen from the draft…
+    fireEvent.change(screen.getByLabelText('devices.displays.columns'), {
+      target: { value: '1' },
+    });
+    // …but the original size can still be chosen again.
+    expect(options('devices.displays.columns')).toEqual(['1', '2', '3']);
+  });
+
+  it('does not count screens of a wall that was removed after a cancelled edit', async () => {
+    const wall = {
+      grid: '2x1',
+      outputs: ['HDMI-A-1', 'HDMI-A-4'],
+      bezel: [0, 0] as [number, number],
+    };
+    // Right is taken, so only the disconnected screen made a second one.
+    const outputs = view().outputs.map((o) =>
+      o.name === 'HDMI-A-2' ? { ...o, in_use: true, device: null } : o
+    );
+    vi.mocked(DevicesService.setDisplays).mockResolvedValue({
+      displays: view({ outputs, walls: [] }),
+    });
+    mount(view({ outputs, walls: [wall] }));
+
+    fireEvent.click(await screen.findByText('devices.displays.change'));
+    fireEvent.click(screen.getByText('common.cancel'));
+    fireEvent.click(await screen.findByText('devices.displays.remove'));
+
+    const create = (await screen.findByText(
+      'devices.displays.create'
+    )) as HTMLButtonElement;
+    expect(create.disabled).toBe(true);
+    expect(screen.getByText('devices.displays.noFreeScreens')).toBeTruthy();
+  });
+
+  it('needs a second free screen to create a wall', async () => {
+    mount(
+      view({
+        outputs: view().outputs.map((o) =>
+          o.name === 'HDMI-A-2' ? { ...o, in_use: true, device: null } : o
+        ),
+      })
+    );
+
+    const create = (await screen.findByText(
+      'devices.displays.create'
+    )) as HTMLButtonElement;
+    expect(create.disabled).toBe(true);
+    expect(screen.getByText('devices.displays.noFreeScreens')).toBeTruthy();
+  });
+
   it('removes this wall only: the server keeps the walls of other devices', async () => {
     const mine = {
       grid: '2x1',

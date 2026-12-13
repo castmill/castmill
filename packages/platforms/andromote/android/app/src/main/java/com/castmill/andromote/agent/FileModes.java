@@ -106,25 +106,34 @@ public final class FileModes {
     }
   }
 
-  /** Writes a private (0600) file. */
+  /**
+   * Writes a private (0600) file atomically: a temp file in the same directory is written, synced
+   * and renamed over {@code f}, so a crash or power loss leaves either the old or the new content.
+   */
   public static boolean writePrivate(File f, String text) {
+    File tmp = new File(f.getParentFile(), f.getName() + ".tmp");
     FileOutputStream out = null;
+    boolean written = false;
     try {
-      out = new FileOutputStream(f);
-      chmod(f, 0600);
+      tmp.delete();
+      out = new FileOutputStream(tmp);
+      chmod(tmp, 0600);
       out.write(text.getBytes("UTF-8"));
       out.getFD().sync();
-      return true;
+      written = true;
     } catch (Throwable t) {
-      return false;
+      written = false;
     } finally {
       if (out != null) {
         try {
           out.close();
         } catch (Throwable ignored) {
-          // ignore
+          written = false;
         }
       }
     }
+    if (written && tmp.renameTo(f)) return true;
+    tmp.delete();
+    return false;
   }
 }

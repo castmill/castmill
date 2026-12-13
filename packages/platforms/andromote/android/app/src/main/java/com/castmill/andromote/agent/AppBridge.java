@@ -71,6 +71,32 @@ public final class AppBridge {
         });
   }
 
+  /**
+   * True if AndromoteService itself is running in a live app process (not only some process of
+   * the package, such as the activity after a crash of the service).
+   */
+  public static boolean serviceRunning() {
+    ProcessRunner.Result r =
+        ProcessRunner.exec(
+            new String[] {"dumpsys", "activity", "services", Constants.PACKAGE}, AM_TIMEOUT_MS);
+    return r.ok() && serviceRunningIn(r.stdout);
+  }
+
+  /** Parses {@code dumpsys activity services} output (pure, unit tested). */
+  static boolean serviceRunningIn(String dump) {
+    if (dump == null) return false;
+    boolean inRecord = false;
+    for (String line : dump.split("\n")) {
+      String t = line.trim();
+      if (t.startsWith("* ServiceRecord{")) {
+        inRecord = t.contains(" " + Constants.SERVICE_COMPONENT + "}");
+      } else if (inRecord && t.startsWith("app=ProcessRecord{")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   static boolean isAppCmdline(String cmdline) {
     return isAppArgv0(Procs.argv0(cmdline));
   }

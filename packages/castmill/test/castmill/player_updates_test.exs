@@ -14,7 +14,9 @@ defmodule Castmill.PlayerUpdatesTest do
     # A pre-release, and a build that is still uploading (no manifest yet).
     "android/app/2.0.0-rc.1/manifest.json",
     "android/app/3.0.0/castmill-player-3.0.0.apk",
-    "android/andromote/9.0.0/manifest.json",
+    "android/andromote/1.2.0/andromote-1.2.0.apk",
+    "android/andromote/1.2.0/manifest.json",
+    "android/andromote/1.3.0-rc.1/manifest.json",
     "webos/app/1.1.0/castmill-player-1.1.0.ipk",
     "webos/app/1.1.0/manifest.json",
     # No package.
@@ -51,6 +53,10 @@ defmodule Castmill.PlayerUpdatesTest do
              {"android-app", nil} => %{
                version: "1.10.0",
                url: "#{@url}/android/app/1.10.0/manifest.json"
+             },
+             {"android-andromote", nil} => %{
+               version: "1.2.0",
+               url: "#{@url}/android/andromote/1.2.0/manifest.json"
              },
              {"webos-app", nil} => %{
                version: "1.1.0",
@@ -93,6 +99,19 @@ defmodule Castmill.PlayerUpdatesTest do
 
     assert PlayerUpdates.target_for(android, "update_firmware") == nil
     assert PlayerUpdates.target_for(android, "reboot_device") == nil
+  end
+
+  test "Andromote updates by the version the agent reports" do
+    assert PlayerUpdates.andromote_update("1.1.9") ==
+             %{current: "1.1.9", latest: "1.2.0", available: true}
+
+    assert %{available: false} = PlayerUpdates.andromote_update("1.2.0")
+    assert %{available: true} = PlayerUpdates.andromote_update(nil)
+
+    assert PlayerUpdates.andromote_target() == %{
+             version: "1.2.0",
+             url: "#{@url}/android/andromote/1.2.0/manifest.json"
+           }
   end
 
   test "firmware is per model series" do

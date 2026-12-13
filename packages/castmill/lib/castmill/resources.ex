@@ -458,23 +458,21 @@ defmodule Castmill.Resources do
   defp format_integration_error(reason) when is_binary(reason), do: reason
   defp format_integration_error(_reason), do: "Unknown error"
 
-  # Apply default values from data_schema to the data map
-  defp apply_data_schema_defaults(data_schema, data) do
-    Enum.reduce(data_schema, data, fn {key, schema_def}, acc ->
-      case Map.get(acc, key) do
-        nil ->
-          # Field not set, apply default if available
-          case Map.get(schema_def, "default") do
-            nil -> acc
-            default -> Map.put(acc, key, default)
-          end
+  # Apply default values from data_schema to the data map. Shorthand fields
+  # (`"count" => "number"`) have no default, and a legacy JSON Schema
+  # (`%{"type" => "object", ...}`) has non-map top-level values: skip both.
+  defp apply_data_schema_defaults(data_schema, data)
+       when is_map(data_schema) and is_map(data) do
+    Enum.reduce(data_schema, data, fn
+      {key, %{"default" => default}}, acc when not is_nil(default) ->
+        if is_nil(Map.get(acc, key)), do: Map.put(acc, key, default), else: acc
 
-        _ ->
-          # Field already has a value
-          acc
-      end
+      _, acc ->
+        acc
     end)
   end
+
+  defp apply_data_schema_defaults(_data_schema, data), do: data
 
   # Attempts to fetch data on-demand for PULL integrations when no cached data exists
   # This is called from transform_item to ensure widgets show real data on first load
