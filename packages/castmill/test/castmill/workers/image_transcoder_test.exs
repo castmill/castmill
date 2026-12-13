@@ -1,0 +1,137 @@
+defmodule Castmill.Workers.ImageTranscoderTest do
+  use Castmill.DataCase, async: false
+
+  import Castmill.NetworksFixtures
+  import Castmill.OrganizationsFixtures
+  import ExUnit.CaptureLog
+
+  alias Castmill.{Quotas, Resources}
+  alias Castmill.Resources.Media
+  alias Castmill.Workers.{Helpers, ImageTranscoder}
+
+  @reserved 5 * 1024 * 1024
+
+  setup do
+    organization = organization_fixture(%{network_id: network_fixture().id})
+
+    {:ok, media} =
+      Resources.create_media(
+        %{
+          name: "image.png",
+          mimetype: "image/png",
+          organization_id: organization.id,
+          status: :uploading
+        },
+        reserve_storage: @reserved
+      )
+
+    on_exit(fn ->
+      File.rm_rf(Path.join([Helpers.static_dir(), "medias", organization.id]))
+    end)
+
+    %{organization: organization, media: media}
+  end
+
+  defp job(media, filepath, opts \\ []) do
+    BullMQ.Job.new(
+      "image_transcoder",
+      "image_transcode",
+      %{
+        "media" => %{"id" => media.id, "organization_id" => media.organization_id},
+        "filepath" => filepath,
+        "mime_type" => "image/png"
+      },
+      opts
+    )
+  end
+
+  test "stores the files and sets the media ready, replacing its reservation", %{
+    organization: organization,
+    media: media
+  } do
+    path = Path.join(System.tmp_dir!(), "image_transcoder_#{media.id}.png")
+    Image.new!(64, 64, color: :red) |> Image.write!(path)
+    on_exit(fn -> File.rm(path) end)
+
+    assert {:ok, %{"status" => "ready", "size" => size}} =
+             ImageTranscoder.process(job(media, "file://" <> path))
+
+    assert Repo.get!(Media, media.id).status == :ready
+    assert length(Castmill.Files.get_media_files(media.id)) == 3
+    assert Quotas.get_quota_used_for_organization(organization.id, :storage) == size
+  end
+
+  test "a failed job marks the media failed and releases its reservation", %{
+    organization: organization,
+    media: media
+  } do
+    Phoenix.PubSub.subscribe(Castmill.PubSub, "resource:media:#{media.id}")
+    missing = "file://" <> Path.join(System.tmp_dir!(), "missing_#{media.id}.png")
+
+    capture_log(fn -> assert {:error, _reason} = ImageTranscoder.process(job(media, missing)) end)
+
+    assert %Media{status: :failed, status_message: message} = Repo.get!(Media, media.id)
+    assert is_binary(message)
+    assert_received %{status: :failed}
+    assert Quotas.get_quota_used_for_organization(organization.id, :storage) == 0
+  end
+
+  test "an attempt BullMQ will retry keeps the media transcoding and reserving", %{
+    organization: organization,
+    media: media
+  } do
+    missing = "file://" <> Path.join(System.tmp_dir!(), "missing_#{media.id}.png")
+
+    capture_log(fn ->
+      assert {:error, _reason} = ImageTranscoder.process(job(media, missing, attempts: 3))
+    end)
+
+    assert Repo.get!(Media, media.id).status == :transcoding
+    assert Quotas.get_quota_used_for_organization(organization.id, :storage) == @reserved
+  end
+
+  test "a job for a media that is no longer transcoding leaves it alone", %{
+    organization: organization,
+    media: media
+  } do
+    path = Path.join(System.tmp_dir!(), "image_transcoder_#{media.id}.png")
+    Image.new!(64, 64, color: :red) |> Image.write!(path)
+    on_exit(fn -> File.rm(path) end)
+
+    # Failed (for example by JobRecovery) while its job was still queued.
+    :ok = Resources.fail_media_transcode(media.id, organization.id, "lost")
+
+    capture_log(fn ->
+      assert {:ok, %{"skipped" => _}} = ImageTranscoder.process(job(media, "file://" <> path))
+    end)
+
+    assert %Media{status: :failed, status_message: "lost"} = Repo.get!(Media, media.id)
+    assert Castmill.Files.get_media_files(media.id) == []
+    assert Quotas.get_quota_used_for_organization(organization.id, :storage) == 0
+  end
+
+  test "a job BullMQ fails for good without returning fails its media", %{
+    organization: organization,
+    media: media
+  } do
+    Phoenix.PubSub.subscribe(Castmill.PubSub, "resource:media:#{media.id}")
+    :ok = Helpers.start_transcode(media.id)
+
+    # BullMQ applies on_failed, e.g. for a job that stalled too often.
+    ImageTranscoder.on_failed(
+      job(media, "file:///stalled.png"),
+      "job stalled more than allowable limit"
+    )
+
+    assert %Media{status: :failed, status_message: "job stalled more than allowable limit"} =
+             Repo.get!(Media, media.id)
+
+    assert_received %{status: :failed}
+    assert Quotas.get_quota_used_for_organization(organization.id, :storage) == 0
+
+    # A failure reported again (by process/1 and on_failed) changes nothing.
+    ImageTranscoder.on_failed(job(media, "file:///stalled.png"), %RuntimeError{message: "again"})
+    assert Repo.get!(Media, media.id).status_message == "job stalled more than allowable limit"
+    refute_received %{status: :failed}
+  end
+end

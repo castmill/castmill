@@ -6,7 +6,8 @@ defmodule Castmill.Workers.BullMQCallbacks do
   `(job, error, nil)` when a failed attempt is retried, so any `on_error`
   callback raises ("Worker event callback failed"). Workers therefore don't
   set `on_error`; `processor/2` logs failed attempts that will be retried, and
-  `on_failed/1` (applied as `(job, reason)`) logs jobs that failed for good.
+  `on_failed/2` (applied as `(job, reason)`) logs jobs that failed for good
+  and lets their worker end them.
   """
 
   require Logger
@@ -31,13 +32,28 @@ defmodule Castmill.Workers.BullMQCallbacks do
     end
   end
 
-  @doc "Logs a job that failed after its last attempt."
-  def on_failed(queue) do
+  @doc """
+  Logs a job that failed after its last attempt, then calls `handle` with the
+  job and the reason (logging, not raising, its errors). BullMQ applies this
+  also when it fails a job without its processor returning, such as a job
+  that stalled too often.
+  """
+  def on_failed(queue, handle \\ fn _job, _reason -> :ok end) do
     fn job, reason ->
       Logger.error(
         "BullMQ job failed queue=#{queue} job=#{job_name(job)} id=#{job_id(job)} " <>
           "attempts=#{attempt(job)}: #{describe(reason)}"
       )
+
+      try do
+        handle.(job, reason)
+      rescue
+        exception ->
+          Logger.error(
+            "BullMQ on_failed handler failed queue=#{queue} id=#{job_id(job)}: " <>
+              Exception.message(exception)
+          )
+      end
     end
   end
 

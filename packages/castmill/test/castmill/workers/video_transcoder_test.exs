@@ -27,6 +27,26 @@ defmodule Castmill.Workers.VideoTranscoderTest do
     end
   end
 
+  describe "notify_media_progress/2" do
+    test "keeps the media transcoding even at 100% until its files are stored" do
+      organization = organization_fixture(%{network_id: network_fixture().id})
+
+      {:ok, media} =
+        %Media{}
+        |> Media.changeset(%{
+          name: "video.mp4",
+          mimetype: "video/mp4",
+          organization_id: organization.id,
+          status: :uploading
+        })
+        |> Repo.insert()
+
+      VideoTranscoder.notify_media_progress(media.id, 100.0)
+
+      assert Repo.get!(Media, media.id).status == :transcoding
+    end
+  end
+
   describe "extract_thumbnail/2" do
     setup do
       # Create a temporary directory for test outputs
