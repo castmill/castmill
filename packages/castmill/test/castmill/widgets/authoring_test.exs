@@ -157,6 +157,27 @@ defmodule Castmill.Widgets.AuthoringTest do
                Authoring.create_widget(org, ctx.user.id, %{"name" => long, "template" => template})
     end
 
+    test "object keys longer than the key limit are refused anywhere in a draft", ctx do
+      long = String.duplicate("k", 1_001)
+
+      assert {:error, {:invalid_document, message}} =
+               Authoring.create_widget(ctx.organization.id, ctx.user.id, %{
+                 "name" => "x",
+                 "template" => %{"type" => "group", "opts" => %{long => 1}}
+               })
+
+      assert message =~ "object keys"
+
+      assert {:ok, _} =
+               Authoring.create_widget(ctx.organization.id, ctx.user.id, %{
+                 "name" => "y",
+                 "template" => %{
+                   "type" => "group",
+                   "opts" => %{String.duplicate("k", 1_000) => 1}
+                 }
+               })
+    end
+
     test "rejects unknown starters and malformed documents", ctx do
       org = ctx.organization.id
 
