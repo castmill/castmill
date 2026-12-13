@@ -107,6 +107,16 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     end
   end
 
+  test "another organization's widget is not found, whatever the content", ctx do
+    widget = create(ctx)
+    other = organization_fixture(%{network_id: ctx.network.id, name: "Other"})
+
+    for body <- ["not an image", image(10)] do
+      assert {:error, :not_found} =
+               Authoring.put_asset(other.id, ctx.user.id, widget.id, "images", "a", "a.png", body)
+    end
+  end
+
   test "storing a key that is already stored needs no more quota", ctx do
     Quotas.set_organization_quota(ctx.organization.id, :storage, 1)
     widget = create(ctx)
