@@ -78,6 +78,38 @@ describe('template lint', () => {
     ]);
   });
 
+  it('stops concatenating at the candidate cap instead of building every product', function () {
+    // 64 x 20,000 x 20,000 x 20,000 concatenations if each part were fully expanded.
+    this.timeout(5000);
+    const cases = (count: number) => {
+      const all: Record<string, string> = { default: ' 0em' };
+      for (let i = 0; i < count; i++) all[`c${i}`] = ` ${i}em`;
+      return all;
+    };
+    const concat = [64, 20000, 20000, 20000].map((count, i) => ({
+      switch: { key: `options.s${i}`, cases: cases(count) },
+    }));
+    const findings = lintTemplate({
+      template: {
+        type: 'group',
+        name: 'root',
+        style: { margin: { concat: [...concat, ' #abcdef12'] } },
+        components: [],
+      },
+    });
+    expect(
+      project(findings.filter((f) => f.rule !== 'template-size'))
+    ).to.deep.equal([
+      {
+        severity: 'error',
+        rule: 'css-unsupported',
+        path: '/template/style/margin',
+        node_name: 'root',
+        params: { property: 'margin', feature: '#rrggbbaa' },
+      },
+    ]);
+  });
+
   it('describes findings in English', () => {
     const [finding] = lintTemplate({ template: { type: 'marquee' } });
     expect(describeLintFinding(finding)).to.equal(

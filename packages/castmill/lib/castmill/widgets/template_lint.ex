@@ -42,6 +42,12 @@ defmodule Castmill.Widgets.TemplateLint do
   @animation_properties @table["animationProperties"]
   @max_template_bytes @table["limits"]["templateBytes"]
   @css_candidates @table["limits"]["cssCandidates"]
+  @rendered_bytes @table["limits"]["renderedBytes"]
+  @render_budget {__MODULE__, :render_budget}
+  @too_complex {__MODULE__, :too_complex}
+  @video_decoders @table["limits"]["videoDecoders"]
+  # Video counts stop here: more than the decoders.
+  @many_videos @video_decoders + 1
   # A value only known on the player: css patterns never read it as a token.
   @unknown @table["opaque"]
 
@@ -61,7 +67,7 @@ defmodule Castmill.Widgets.TemplateLint do
 
     ctx = %{
       conditioned: false,
-      multi_list: false,
+      too_many_videos: false,
       font_scale: font_scale,
       root: true,
       css: css_rules()
@@ -69,7 +75,17 @@ defmodule Castmill.Widgets.TemplateLint do
 
     {findings, data_keys} =
       if is_map(template) do
-        walk(template, "/template", ctx, {[], []})
+        Process.put(@render_budget, @rendered_bytes)
+
+        try do
+          walk(template, "/template", ctx, {[], []})
+        catch
+          @too_complex ->
+            limit = %{"limit" => @rendered_bytes}
+            {[finding("bindings-too-complex", "/template", nil, limit)], []}
+        after
+          Process.delete(@render_budget)
+        end
       else
         {[finding("unknown-type", "/template", nil, %{"type" => nil})], []}
       end
@@ -337,14 +353,25 @@ defmodule Castmill.Widgets.TemplateLint do
           do: {join(path, ["$styles", i, "style"]), entry["style"]}
   end
 
+  # The `style` maps of the entries of `optStyles` opts (layout containers).
+  defp opt_style_maps(%{"opts" => opts}, spec, path) when is_map(opts) do
+    for opt <- spec["optStyles"] || [],
+        is_list(opts[opt]),
+        {entry, i} <- Enum.with_index(opts[opt]),
+        is_map(entry) and is_map(entry["style"]),
+        do: {join(path, ["opts", opt, i, "style"]), entry["style"]}
+  end
+
+  defp opt_style_maps(_node, _spec, _path), do: []
+
   defp css(acc, node, spec, path, ctx) do
-    for {style_path, style} <- style_maps(node, spec, path),
+    for {style_path, style} <- style_maps(node, spec, path) ++ opt_style_maps(node, spec, path),
         prop <- sorted_keys(style),
         reduce: acc do
       acc ->
         value = style[prop]
         prop_path = join(style_path, prop)
-        texts = value |> renderings() |> Enum.map(&css_text/1)
+        texts = value |> texts() |> Enum.map(&css_text/1)
 
         acc =
           for {rule, properties, values, font_scale_only} <- ctx.css,
@@ -421,50 +448,118 @@ defmodule Castmill.Widgets.TemplateLint do
   end
 
   # The texts a style value can render: literals, and for bindings their possible outputs
-  # in the precedence of `resolveOption` (binding.ts): a key's value (@unknown) or default,
-  # switch cases, cond branches, `first` and `list` entries, and for `concat` and `fmt`
-  # every combination of their parts (a fmt placeholder renders @unknown or its
-  # `default`), never key paths, formatter syntax or comparison operands. Other maps are
-  # resolved deeply.
-  defp renderings(value) when is_binary(value), do: [value]
-  defp renderings(value) when is_number(value), do: [number_text(value)]
-  defp renderings(value) when is_boolean(value), do: [to_string(value)]
-  defp renderings(value) when is_list(value), do: union(value)
+  # in the precedence of `resolveOption` (binding.ts): a key's value (@unknown or "") or
+  # default, switch cases ("" when none applies), cond branches ("" when missing), `first`
+  # and `list` entries, and for `concat` and `fmt` every combination of their parts (a fmt
+  # placeholder renders @unknown or the `default`s it can reach, and an empty one empties
+  # the fmt), never key paths, formatter syntax or comparison operands. Other maps are
+  # resolved deeply. Switches on the same key pick the same case.
+  defp texts(value),
+    do: value |> assignments() |> Enum.flat_map(&renderings(value, &1)) |> Enum.uniq()
 
-  defp renderings(%{"fmt" => fmt}) when is_binary(fmt) do
-    case TemplateBindings.segments(fmt) do
-      {:ok, segments} -> segments |> Enum.map(&fmt_output/1) |> combine()
-      {:error, _message} -> []
+  # Every combination of the cases of the keys several switches read: a label, or none
+  # (nil, so `default`). Keys that would make more than `cssCandidates` combinations pick
+  # cases independently (more texts, never fewer).
+  defp assignments(value) do
+    found = switches(value)
+    reads = Enum.frequencies_by(found, &elem(&1, 0))
+
+    labels =
+      Enum.reduce(found, %{}, fn {key, cases}, acc ->
+        labels = Enum.uniq(Map.get(acc, key, [nil]) ++ cases) -- ["default"]
+        Map.put(acc, key, labels)
+      end)
+
+    for key <- sorted_keys(reads), reduce: [%{}] do
+      all ->
+        if reads[key] < 2 or length(all) * length(labels[key]) > @css_candidates,
+          do: all,
+          else: for(at <- all, label <- labels[key], do: Map.put(at, key, label))
     end
   end
 
-  defp renderings(%{"list" => list}) when is_map(list),
-    do: union([list["items"], list["item"], list["join"]])
+  # Every switch in a value: its key and case labels.
+  defp switches(value) when is_list(value), do: Enum.flat_map(value, &switches/1)
 
-  defp renderings(%{"first" => first}) when is_list(first), do: union(first)
+  defp switches(value) when is_map(value) do
+    own =
+      case value do
+        %{"switch" => %{"key" => key, "cases" => cases}} when is_binary(key) and is_map(cases) ->
+          [{key, sorted_keys(cases)}]
 
-  defp renderings(%{"switch" => switch}),
+        _value ->
+          []
+      end
+
+    own ++ Enum.flat_map(sorted_values(value), &switches/1)
+  end
+
+  defp switches(_value), do: []
+
+  defp renderings(value, _at) when is_binary(value), do: [value]
+  defp renderings(value, _at) when is_number(value), do: [number_text(value)]
+  defp renderings(value, _at) when is_boolean(value), do: [to_string(value)]
+  defp renderings(value, at) when is_list(value), do: union(value, at)
+
+  defp renderings(%{"fmt" => fmt}, _at) when is_binary(fmt) do
+    case TemplateBindings.segments(fmt) do
+      {:ok, segments} ->
+        outputs = Enum.map(segments, &fmt_output/1)
+        empty = if Enum.any?(outputs, &("" in &1)), do: [""], else: []
+        Enum.uniq(combine(Enum.map(outputs, &(&1 -- [""]))) ++ empty)
+
+      {:error, _message} ->
+        []
+    end
+  end
+
+  # A list item reads its `$` keys from each element, not the outer context.
+  defp renderings(%{"list" => list}, at) when is_map(list),
     do:
-      if(is_map(switch) and is_map(switch["cases"]),
-        do: union(sorted_values(switch["cases"])),
-        else: []
+      union(
+        [list["items"], list["item"], list["join"]],
+        Map.reject(at, fn {key, _label} -> String.starts_with?(key, "$") end)
       )
 
-  defp renderings(%{"cond" => cond}),
-    do: if(is_map(cond), do: union([cond["then"], cond["else"]]), else: [])
+  defp renderings(%{"first" => first}, at) when is_list(first), do: union(first, at)
 
-  defp renderings(%{"concat" => parts}) when is_list(parts),
-    do: parts |> Enum.map(&renderings/1) |> combine()
+  defp renderings(%{"switch" => %{"cases" => cases} = switch}, at) when is_map(cases) do
+    key = switch["key"]
+    fallback = if Map.has_key?(cases, "default"), do: [], else: [""]
 
-  defp renderings(%{"key" => _} = binding),
-    do: Enum.uniq([@unknown | renderings(binding["default"])])
+    cond do
+      not (is_binary(key) and Map.has_key?(at, key)) ->
+        Enum.uniq(union(sorted_values(cases), at) ++ fallback)
 
-  defp renderings(value) when is_map(value), do: union(sorted_values(value))
-  defp renderings(_value), do: []
+      Map.has_key?(cases, at[key]) ->
+        renderings(cases[at[key]], at)
 
-  defp union(values), do: values |> Enum.flat_map(&renderings/1) |> Enum.uniq()
+      fallback == [] ->
+        renderings(cases["default"], at)
 
-  # Every concatenation of one candidate per part, in order, at most `cssCandidates`,
+      true ->
+        fallback
+    end
+  end
+
+  defp renderings(%{"switch" => _}, _at), do: []
+
+  defp renderings(%{"cond" => cond}, at),
+    do: if(is_map(cond), do: union([cond["then"], cond["else"]], at), else: [])
+
+  defp renderings(%{"concat" => parts}, at) when is_list(parts),
+    do: parts |> Enum.map(&renderings(&1, at)) |> combine()
+
+  defp renderings(%{"key" => _} = binding, at),
+    do: Enum.uniq([@unknown, "" | renderings(binding["default"], at)])
+
+  defp renderings(value, at) when is_map(value), do: union(sorted_values(value), at)
+  # Nothing (a missing cond branch or default) renders "" in a concat.
+  defp renderings(_value, _at), do: [""]
+
+  defp union(values, at), do: values |> Enum.flat_map(&renderings(&1, at)) |> Enum.uniq()
+
+  # Every concatenation of one candidate per part, in order, stopping at `cssCandidates`,
   # plus enough concatenations that every candidate of every part renders in at least
   # one (the k-th of each part, cycling). A part that renders nothing renders "" (as in
   # `resolveConcatBinding`).
@@ -472,19 +567,28 @@ defmodule Castmill.Widgets.TemplateLint do
     choices = Enum.map(parts, fn texts -> if texts == [], do: [""], else: texts end)
 
     product =
-      Enum.reduce(choices, [""], fn texts, acc ->
-        for(head <- acc, text <- texts, do: head <> text)
-        |> Enum.uniq()
+      Enum.reduce(choices, [""], fn texts, heads ->
+        heads
+        |> Stream.flat_map(fn head -> Stream.map(texts, &[head | &1]) end)
         |> Enum.take(@css_candidates)
       end)
 
-    longest = choices |> Enum.map(&length/1) |> Enum.max(fn -> 0 end)
+    tuples = Enum.map(choices, &List.to_tuple/1)
+    longest = tuples |> Enum.map(&tuple_size/1) |> Enum.max(fn -> 0 end)
 
     covering =
       for k <- 0..(longest - 1)//1,
-          do: Enum.map_join(choices, &Enum.at(&1, rem(k, length(&1))))
+          do: spend(Enum.map_join(tuples, &elem(&1, rem(k, tuple_size(&1)))))
 
-    Enum.uniq(product ++ covering)
+    Enum.uniq(Enum.map(product, &spend(IO.iodata_to_binary(&1))) ++ covering)
+  end
+
+  # Rendering stops when it would build more text than `renderedBytes`.
+  defp spend(text) do
+    left = Process.get(@render_budget) - byte_size(text)
+    if left < 0, do: throw(@too_complex)
+    Process.put(@render_budget, left)
+    text
   end
 
   # Integers render exactly; other numbers only keep their shape (digits and a decimal
@@ -499,10 +603,26 @@ defmodule Castmill.Widgets.TemplateLint do
     end
   end
 
-  defp fmt_output(literal) when is_binary(literal), do: [literal]
+  defp fmt_output(text) when is_binary(text), do: [text]
 
-  defp fmt_output({_path, formatters}),
-    do: [@unknown | for({"default", [text]} <- formatters, do: text)]
+  # A placeholder renders @unknown or a `default` it reaches: one applied while the value
+  # can be empty. Other formatters keep the texts (their shape) but can empty them. ""
+  # marks a placeholder that can end empty.
+  defp fmt_output({_path, formatters}) do
+    {outputs, empty} =
+      Enum.reduce(formatters, {[@unknown], true}, fn
+        {"default", [text]}, {outputs, true} ->
+          if text == "", do: {outputs, true}, else: {Enum.uniq(outputs ++ [text]), false}
+
+        {"default", [_text]}, state ->
+          state
+
+        _formatter, {outputs, _empty} ->
+          {outputs, true}
+      end)
+
+    if empty, do: outputs ++ [""], else: outputs
+  end
 
   # An invalid fmt has no segments.
   defp fmt_segments(fmt) do
@@ -712,7 +832,7 @@ defmodule Castmill.Widgets.TemplateLint do
         |> add_if(
           node["style"]
           |> style_values()
-          |> renderings()
+          |> texts()
           |> Enum.any?(&String.contains?(&1, "data:image")),
           finding("animated-data-uri", anim_path, node)
         )
@@ -784,16 +904,75 @@ defmodule Castmill.Widgets.TemplateLint do
 
   defp video(acc, node, spec, path, ctx),
     do:
-      add_if(acc, spec["video"] == true and ctx.multi_list, finding("video-in-list", path, node))
+      add_if(
+        acc,
+        spec["video"] == true and ctx.too_many_videos,
+        finding("video-in-list", path, node)
+      )
 
-  # A list or scroller that can show more than one child at a time (scrollers duplicate
-  # their items). Only a paginated list showing one active page of one item cannot.
-  defp multi_list?(spec, opts) do
-    single_page? =
-      spec["list"] == true and is_map(opts) and opts["activeOnly"] == true and
-        opts["pageSize"] == 1
+  defp child_nodes(node, %{"children" => "components"}),
+    do: if(is_list(node["components"]), do: node["components"], else: [])
 
-    (spec["list"] == true or spec["scroller"] == true) and not single_page?
+  defp child_nodes(node, %{"children" => "component"}), do: [node["component"]]
+  defp child_nodes(_node, _spec), do: []
+
+  # How many copies of its children a node mounts at once. Scrollers duplicate their
+  # items and lists mount every page, except a paginated list showing one active page of
+  # one item, plus the next page while it slides in (`active-pages.tsx`).
+  defp mounted_copies(%{"scroller" => true}, _opts), do: @many_videos
+
+  defp mounted_copies(%{"list" => true}, %{"activeOnly" => true, "pageSize" => size} = opts)
+       when size == 1 do
+    if opts["transition"] |> texts() |> Enum.any?(&renders?(&1, "slide-left")),
+      do: 2,
+      else: 1
+  end
+
+  defp mounted_copies(%{"list" => true}, _opts), do: @many_videos
+  defp mounted_copies(_spec, _opts), do: 1
+
+  # Whether a rendered text, whose @unknown parts can be anything, can be `target`.
+  defp renders?(text, target) do
+    case String.split(text, @unknown) do
+      [whole] ->
+        whole == target
+
+      [first | rest] ->
+        {middle, [last]} = Enum.split(rest, -1)
+        to = byte_size(target) - byte_size(last)
+
+        to >= byte_size(first) and String.starts_with?(target, first) and
+          String.ends_with?(target, last) and
+          pieces_fit?(Enum.reject(middle, &(&1 == "")), target, byte_size(first), to)
+    end
+  end
+
+  # Whether the pieces occur in order in `target` between the byte offsets.
+  defp pieces_fit?([], _target, _from, _to), do: true
+
+  defp pieces_fit?([piece | rest], target, from, to) do
+    case :binary.match(target, piece, scope: {from, to - from}) do
+      {at, size} -> pieces_fit?(rest, target, at + size, to)
+      :nomatch -> false
+    end
+  end
+
+  # The videos a node mounts at once, at most @many_videos.
+  defp mounted_videos(%{"type" => type} = node) when is_binary(type) do
+    case @components[type] do
+      nil -> 0
+      %{"deprecated" => replacement} -> mounted_videos(node, @components[replacement])
+      spec -> mounted_videos(node, spec)
+    end
+  end
+
+  defp mounted_videos(_node), do: 0
+
+  defp mounted_videos(_node, %{"video" => true}), do: 1
+
+  defp mounted_videos(node, spec) do
+    videos = node |> child_nodes(spec) |> Enum.map(&mounted_videos/1) |> Enum.sum()
+    min(@many_videos, videos * mounted_copies(spec, node["opts"]))
   end
 
   defp children(acc, node, type, spec, path, ctx) do
@@ -802,7 +981,10 @@ defmodule Castmill.Widgets.TemplateLint do
       | root: false,
         conditioned: ctx.conditioned or conditioned?(node),
         # Every ancestor counts: a single-page list inside a scroller is still repeated.
-        multi_list: ctx.multi_list or multi_list?(spec, node["opts"])
+        too_many_videos:
+          ctx.too_many_videos or
+            ((spec["list"] == true or spec["scroller"] == true) and
+               mounted_videos(node) > @video_decoders)
     }
 
     case spec["children"] do
@@ -886,8 +1068,13 @@ defmodule Castmill.Widgets.TemplateLint do
   defp add_if(acc, true, finding), do: add(acc, finding)
   defp add_if(acc, _false, _finding), do: acc
 
-  defp sorted_keys(map), do: map |> Map.keys() |> Enum.map(&to_string/1) |> Enum.sort()
-  defp sorted_entries(map), do: map |> Enum.map(fn {k, v} -> {to_string(k), v} end) |> Enum.sort()
+  # Keys sort by UTF-16 code units, as JavaScript sorts them.
+  defp sorted_keys(map), do: map |> Map.keys() |> Enum.map(&to_string/1) |> Enum.sort_by(&utf16/1)
+
+  defp sorted_entries(map),
+    do: map |> Enum.map(fn {k, v} -> {to_string(k), v} end) |> Enum.sort_by(&utf16(elem(&1, 0)))
+
+  defp utf16(text), do: :unicode.characters_to_binary(text, :utf8, :utf16)
 
   defp join(path, segments) when is_list(segments), do: Enum.reduce(segments, path, &join(&2, &1))
   defp join(path, segment) when is_integer(segment), do: "#{path}/#{segment}"
