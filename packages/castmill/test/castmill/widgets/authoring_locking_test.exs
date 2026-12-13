@@ -25,6 +25,12 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
         name: "Authoring #{System.unique_integer([:positive])}"
       })
 
+    other =
+      organization_fixture(%{
+        network: network,
+        name: "Other #{System.unique_integer([:positive])}"
+      })
+
     on_exit(fn ->
       :ok = Sandbox.checkout(Repo, sandbox: false)
 
@@ -32,8 +38,12 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
         from(w in Castmill.Widgets.Widget, where: w.organization_id == ^organization.id)
       )
 
+      Repo.delete_all(from(w in Castmill.Widgets.Widget, where: w.organization_id == ^other.id))
+
       Repo.delete_all(
-        from(o in Castmill.Organizations.Organization, where: o.id == ^organization.id)
+        from(o in Castmill.Organizations.Organization,
+          where: o.id in ^[organization.id, other.id]
+        )
       )
 
       # The network's default plan refers to it.
@@ -45,7 +55,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
       Repo.delete_all(from(n in Castmill.Networks.Network, where: n.id == ^network.id))
     end)
 
-    %{organization: organization}
+    %{organization: organization, other: other}
   end
 
   defp await_lock_waiters(count, attempts \\ 100) do
@@ -113,5 +123,43 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert discarded.asset_keys == package.asset_keys
     assert discarded.settings["aspect_ratio"] == "1:1"
     assert discarded.assets == draft.assets
+  end
+
+  test "a clone waiting for the source's asset lock sees access changed meanwhile", %{
+    organization: organization,
+    other: other
+  } do
+    org_id = organization.id
+    test_pid = self()
+
+    {:ok, %{widget: widget}} =
+      Authoring.create_widget(org_id, nil, %{"name" => "Moved", "starter" => "announcement"})
+
+    # The widget moves to another organization while its asset lock is held.
+    move =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Repo.transaction(fn ->
+          Castmill.Widgets.Packages.lock_slug(widget.slug)
+          {:ok, _} = Castmill.Widgets.set_widget_scope(widget, %{organization_id: other.id})
+          send(test_pid, :moved)
+          receive do: (:finish -> :ok)
+        end)
+      end)
+
+    assert_receive :moved, 5_000
+
+    clone =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        Authoring.clone(org_id, nil, widget.id)
+      end)
+
+    await_lock_waiters(1)
+    send(move.pid, :finish)
+    assert {:ok, _} = Task.await(move)
+
+    assert {:error, :not_found} = Task.await(clone, 10_000)
   end
 end
