@@ -657,20 +657,21 @@ defmodule Castmill.Widgets.Authoring do
   `:network_storage_exceeded` or a storage error.
   """
   def put_asset(organization_id, actor_id, widget_id, category, name, filename, body) do
-    with :ok <- valid_asset_name(name),
-         {:ok, content_type} <-
-           invalid_asset(PackageProcessor.validate_asset(category, filename, body)) do
+    with :ok <- valid_asset_name(name) do
       ext = filename |> Path.extname() |> String.downcase()
       # The whole name keeps paths unique ("logo" and "logo.png" are two assets).
       path = "assets/#{category}/#{name}#{ext}"
       lock_assets = &Packages.lock_assets([&1.slug], quota: organization_id)
 
+      # The content is checked once the widget is known to be the caller's.
       with_own_widget(organization_id, widget_id, :share, lock_assets, fn %{slug: slug} = widget ->
         draft = locked_draft(widget)
         key = Packages.asset_key(slug, path, body)
         old_entry = asset_entry(draft.assets, category, name)
 
-        with :ok <- replaceable(draft, old_entry, key),
+        with {:ok, content_type} <-
+               invalid_asset(PackageProcessor.validate_asset(category, filename, body)),
+             :ok <- replaceable(draft, old_entry, key),
              :ok <- check_storage(organization_id, key, byte_size(body)),
              {:ok, url, ^key} <- Packages.store_asset(slug, path, body, content_type) do
           entry = %{"path" => path, "url" => url, "key" => key, "size" => byte_size(body)}
