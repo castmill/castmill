@@ -48,6 +48,8 @@ interface ComponentSpec {
   animations?: boolean;
   video?: boolean;
   list?: boolean;
+  /** Opts whose array entries have a `style` (layout containers). */
+  optStyles?: string[];
   scroller?: boolean;
   deprecated?: string;
 }
@@ -66,7 +68,12 @@ interface RuleTable {
   css: Record<string, CssRule>;
   genericFontFamilies: string[];
   animationProperties: string[];
-  limits: { templateBytes: number; cssCandidates: number };
+  limits: {
+    templateBytes: number;
+    cssCandidates: number;
+    renderedBytes: number;
+    videoDecoders: number;
+  };
   opaque: string;
   rules: Record<
     string,
@@ -108,8 +115,8 @@ type DataKey = [string, string];
 
 interface Ctx {
   conditioned: boolean;
-  /** Some list or scroller ancestor can show several children at once. */
-  multiList: boolean;
+  /** Some list or scroller ancestor mounts more videos than the decoders. */
+  tooManyVideos: boolean;
   fontScale: boolean;
   root: boolean;
 }
@@ -161,15 +168,27 @@ export const lintTemplate = (
   options: LintOptions = {}
 ): LintFinding[] => {
   const template = widget.template;
-  const acc: Acc = { findings: [], keys: [] };
+  let acc: Acc = { findings: [], keys: [] };
+  renderBudget = RULES.limits.renderedBytes;
 
   if (isObject(template)) {
-    walk(template, '/template', acc, {
-      conditioned: false,
-      multiList: false,
-      fontScale: template.fontScale === true,
-      root: true,
-    });
+    try {
+      walk(template, '/template', acc, {
+        conditioned: false,
+        tooManyVideos: false,
+        fontScale: template.fontScale === true,
+        root: true,
+      });
+    } catch (error) {
+      if (error !== TOO_COMPLEX) throw error;
+      const limit = RULES.limits.renderedBytes;
+      acc = {
+        findings: [
+          finding('bindings-too-complex', '/template', null, { limit }),
+        ],
+        keys: [],
+      };
+    }
   } else {
     acc.findings.push(
       finding('unknown-type', '/template', null, { type: null })
@@ -397,17 +416,50 @@ const styleMaps = (
   ),
 ];
 
+/** The `style` maps of the entries of `optStyles` opts (layout containers). */
+const optStyleMaps = (
+  node: Record<string, Json>,
+  spec: ComponentSpec,
+  path: string
+) => {
+  const maps: [string, Json][] = [];
+  for (const opt of isObject(node.opts) ? spec.optStyles || [] : []) {
+    const entries = node.opts[opt];
+    if (!Array.isArray(entries)) continue;
+    entries.forEach((entry: Json, i: number) => {
+      if (isObject(entry) && isObject(entry.style))
+        maps.push([join(path, 'opts', opt, i, 'style'), entry.style]);
+    });
+  }
+  return maps;
+};
+
 /** A value only known on the player: css patterns never read it as a token. */
 const OPAQUE = RULES.opaque;
 
-const unique = (texts: string[]) =>
-  texts.filter((text, i) => texts.indexOf(text) === i);
-
-const union = (values: Json[]) =>
-  unique(values.reduce<string[]>((a, v) => a.concat(renderings(v)), []));
+const unique = <T>(items: T[]) => Array.from(new Set(items));
 
 /**
- * Every concatenation of one candidate per part, in order, at most
+ * The case each switch key that several switches read takes, so they pick
+ * the same case: a label, or null (no label matches, so `default`).
+ */
+type Assignment = Record<string, string | null>;
+
+// Rendering stops when it would build more text than `limits.renderedBytes`.
+const TOO_COMPLEX = new Error('too complex');
+let renderBudget = 0;
+
+const spend = (text: string) => {
+  renderBudget -= utf8Length(text);
+  if (renderBudget < 0) throw TOO_COMPLEX;
+  return text;
+};
+
+const union = (values: Json[], at: Assignment) =>
+  unique(values.reduce<string[]>((a, v) => a.concat(renderings(v, at)), []));
+
+/**
+ * Every concatenation of one candidate per part, in order, stopping at
  * `limits.cssCandidates`, plus enough concatenations that every candidate of
  * every part renders in at least one (the k-th of each part, cycling). A part
  * that renders nothing renders "" (as in `resolveConcatBinding`).
@@ -415,18 +467,70 @@ const union = (values: Json[]) =>
 const combine = (parts: string[][]) => {
   const choices = parts.map((texts) => (texts.length ? texts : ['']));
   const product = choices.reduce<string[]>(
-    (acc, texts) => {
+    (heads, texts) => {
       const next: string[] = [];
-      for (const head of acc) for (const text of texts) next.push(head + text);
-      return unique(next).slice(0, RULES.limits.cssCandidates);
+      for (const head of heads)
+        for (const text of texts) {
+          next.push(head + text);
+          if (next.length >= RULES.limits.cssCandidates) return next;
+        }
+      return next;
     },
     ['']
   );
   const longest = choices.reduce((n, texts) => Math.max(n, texts.length), 0);
   const covering: string[] = [];
   for (let k = 0; k < longest; k++)
-    covering.push(choices.map((texts) => texts[k % texts.length]).join(''));
-  return unique(product.concat(covering));
+    covering.push(
+      spend(choices.map((texts) => texts[k % texts.length]).join(''))
+    );
+  return unique(product.map(spend).concat(covering));
+};
+
+/** Every switch in a value: its key and case labels. */
+const switches = (value: Json, found: [string, string[]][] = []) => {
+  if (Array.isArray(value)) value.forEach((v) => switches(v, found));
+  if (!isObject(value)) return found;
+  const sw = value.switch;
+  if (isObject(sw) && typeof sw.key === 'string' && isObject(sw.cases))
+    found.push([sw.key, sortedKeys(sw.cases)]);
+  objectValues(value).forEach((v) => switches(v, found));
+  return found;
+};
+
+/**
+ * Every combination of the cases of the keys several switches read: a label,
+ * or none (`default`). Keys that would make more than `limits.cssCandidates`
+ * combinations pick cases independently (more texts, never fewer).
+ */
+const assignments = (value: Json) => {
+  const labels: Record<string, (string | null)[]> = {};
+  const reads: Record<string, number> = {};
+  for (const [key, cases] of switches(value)) {
+    reads[key] = (reads[key] || 0) + 1;
+    labels[key] = unique((labels[key] || [null]).concat(cases)).filter(
+      (label) => label !== 'default'
+    );
+  }
+  let all: Assignment[] = [{}];
+  for (const key of sortedKeys(reads)) {
+    const next = labels[key];
+    if (reads[key] < 2 || all.length * next.length > RULES.limits.cssCandidates)
+      continue;
+    all = all.reduce<Assignment[]>(
+      (acc, at) => acc.concat(next.map((label) => ({ ...at, [key]: label }))),
+      []
+    );
+  }
+  return all;
+};
+
+/** A list item reads its `$` keys from each element, not the outer context. */
+const outsideList = (at: Assignment) => {
+  const outer: Assignment = {};
+  for (const key of Object.keys(at))
+    if (key.charAt(0) !== '$') outer[key] = at[key];
+  return outer;
 };
 
 // Integers render exactly; other numbers only keep their shape (digits and a
@@ -441,44 +545,83 @@ const numberText = (value: number) => {
 /**
  * The texts a style value can render: literals, and for bindings their
  * possible outputs in the precedence of `resolveOption` (binding.ts): a key's
- * value (OPAQUE) or default, switch cases, cond branches, `first` and `list`
- * entries, and for `concat` and `fmt` every combination of their parts (a fmt
- * placeholder renders OPAQUE or its `default`), never key paths, formatter
- * syntax or comparison operands. Other objects are resolved deeply.
+ * value (OPAQUE or "") or default, switch cases ("" when none applies), cond
+ * branches ("" when missing), `first` and `list` entries, and for `concat`
+ * and `fmt` every combination of their parts (a fmt placeholder renders
+ * OPAQUE or the `default`s it can reach, and an empty one empties the fmt),
+ * never key paths, formatter syntax or comparison operands. Other objects are
+ * resolved deeply. Switches on the same key pick the same case.
  */
-const renderings = (value: Json): string[] => {
+const texts = (value: Json) =>
+  unique(
+    assignments(value).reduce<string[]>(
+      (acc, at) => acc.concat(renderings(value, at)),
+      []
+    )
+  );
+
+const renderings = (value: Json, at: Assignment): string[] => {
   if (typeof value === 'string') return [value];
   if (typeof value === 'number') return [numberText(value)];
   if (typeof value === 'boolean') return [String(value)];
-  if (Array.isArray(value)) return union(value);
-  if (!isObject(value)) return [];
+  if (Array.isArray(value)) return union(value, at);
+  // Nothing (a missing cond branch or default) renders "" in a concat.
+  if (!isObject(value)) return [''];
   if (typeof value.fmt === 'string') {
     const segments = fmtSegments(value.fmt);
-    return segments ? combine(segments.map(fmtOutput)) : [];
+    if (!segments) return [];
+    const outputs = segments.map(fmtOutput);
+    const empty = outputs.some((texts) => texts.indexOf('') >= 0);
+    return unique(
+      combine(
+        outputs.map((texts) => texts.filter((text) => text !== ''))
+      ).concat(empty ? [''] : [])
+    );
   }
   const { list, first, switch: sw, cond, concat } = value;
-  if (isObject(list)) return union([list.items, list.item, list.join]);
-  if (Array.isArray(first)) return union(first);
+  if (isObject(list))
+    return union([list.items, list.item, list.join], outsideList(at));
+  if (Array.isArray(first)) return union(first, at);
   if (has(value, 'switch'))
-    return isObject(sw) && isObject(sw.cases)
-      ? union(objectValues(sw.cases))
-      : [];
+    return isObject(sw) && isObject(sw.cases) ? switchRenderings(sw, at) : [];
   if (has(value, 'cond'))
-    return isObject(cond) ? union([cond.then, cond.else]) : [];
-  if (Array.isArray(concat)) return combine(concat.map(renderings));
+    return isObject(cond) ? union([cond.then, cond.else], at) : [];
+  if (Array.isArray(concat))
+    return combine(concat.map((part) => renderings(part, at)));
   if (has(value, 'key'))
-    return unique([OPAQUE].concat(renderings(value.default)));
-  return union(objectValues(value));
+    return unique([OPAQUE, ''].concat(renderings(value.default, at)));
+  return union(objectValues(value), at);
 };
 
-const fmtOutput = (segment: FmtSegment): string[] =>
-  'literal' in segment
-    ? [segment.literal]
-    : [OPAQUE].concat(
-        segment.formatters
-          .filter(({ name, args }) => name === 'default' && args.length === 1)
-          .map(({ args }) => args[0])
-      );
+/** The assigned case of a switch, or every case; "" when none applies. */
+const switchRenderings = (sw: Record<string, Json>, at: Assignment) => {
+  const cases: Record<string, Json> = sw.cases;
+  const fallback = has(cases, 'default') ? [] : [''];
+  if (typeof sw.key !== 'string' || !has(at, sw.key))
+    return unique(union(objectValues(cases), at).concat(fallback));
+  const label = at[sw.key];
+  if (label !== null && has(cases, label)) return renderings(cases[label], at);
+  return fallback.length ? fallback : renderings(cases.default, at);
+};
+
+/**
+ * A placeholder renders OPAQUE or a `default` it reaches: one applied while
+ * the value can be empty. Other formatters keep the texts (their shape) but
+ * can empty them. "" marks a placeholder that can end empty.
+ */
+const fmtOutput = (segment: FmtSegment): string[] => {
+  if ('literal' in segment) return [segment.literal];
+  const outputs = [OPAQUE];
+  let empty = true;
+  for (const { name, args } of segment.formatters) {
+    if (name !== 'default' || args.length !== 1) empty = true;
+    else if (empty) {
+      empty = args[0] === '';
+      if (!empty && outputs.indexOf(args[0]) < 0) outputs.push(args[0]);
+    }
+  }
+  return empty ? outputs.concat('') : outputs;
+};
 
 // An invalid fmt renders nothing.
 const fmtSegments = (fmt: string): FmtSegment[] | null => {
@@ -523,11 +666,14 @@ const css = (
   acc: Acc,
   ctx: Ctx
 ) => {
-  for (const [stylePath, style] of styleMaps(node, spec, path)) {
+  const maps = styleMaps(node, spec, path).concat(
+    optStyleMaps(node, spec, path)
+  );
+  for (const [stylePath, style] of maps) {
     for (const prop of sortedKeys(style)) {
       const value = style[prop];
       const propPath = join(stylePath, prop);
-      const texts = renderings(value).map(cssText);
+      const rendered = texts(value).map(cssText);
 
       for (const rule of CSS_RULES) {
         if (rule.fontScaleOnly && !ctx.fontScale) continue;
@@ -537,7 +683,7 @@ const css = (
             .filter(
               ({ regex, only }) =>
                 (!only || matchesProperty(only, prop)) &&
-                texts.some((text) => regex.test(text))
+                rendered.some((text) => regex.test(text))
             )
             .map(({ name }) => name),
         ];
@@ -769,9 +915,7 @@ const animations = (
     acc.findings.push(finding('animation-transform-style', animPath, node));
   }
   if (
-    renderings(objectValues(node.style)).some(
-      (s) => s.indexOf('data:image') >= 0
-    )
+    texts(objectValues(node.style)).some((s) => s.indexOf('data:image') >= 0)
   ) {
     acc.findings.push(finding('animated-data-uri', animPath, node));
   }
@@ -839,22 +983,73 @@ const video = (
   acc: Acc,
   ctx: Ctx
 ) => {
-  if (spec.video === true && ctx.multiList)
+  if (spec.video === true && ctx.tooManyVideos)
     acc.findings.push(finding('video-in-list', path, node));
 };
 
+const VIDEO_DECODERS = RULES.limits.videoDecoders;
+// Video counts stop here: more than the decoders.
+const MANY = VIDEO_DECODERS + 1;
+
+const childNodes = (
+  node: Record<string, Json>,
+  spec: ComponentSpec
+): Json[] => {
+  if (spec.children === 'components')
+    return Array.isArray(node.components) ? node.components : [];
+  return spec.children === 'component' ? [node.component] : [];
+};
+
 /**
- * A list or scroller that can show more than one child at a time (scrollers
- * duplicate their items). Only a paginated list showing one active page of
- * one item cannot.
+ * How many copies of its children a node mounts at once. Scrollers duplicate
+ * their items and lists mount every page, except a paginated list showing
+ * one active page of one item, plus the next page while it slides in
+ * (`active-pages.tsx`).
  */
-const isMultiList = (spec: ComponentSpec, opts: Json) => {
-  const singlePage =
-    spec.list === true &&
-    isObject(opts) &&
-    opts.activeOnly === true &&
-    opts.pageSize === 1;
-  return (spec.list === true || spec.scroller === true) && !singlePage;
+const mountedCopies = (spec: ComponentSpec, opts: Json) => {
+  if (spec.scroller === true) return MANY;
+  if (spec.list !== true) return 1;
+  if (!isObject(opts) || opts.activeOnly !== true || opts.pageSize !== 1)
+    return MANY;
+  return texts(opts.transition).some((text) => renders(text, 'slide-left'))
+    ? 2
+    : 1;
+};
+
+/** Whether a rendered text, whose OPAQUE parts can be anything, can be `target`. */
+const renders = (text: string, target: string) => {
+  const pieces = text.split(OPAQUE);
+  const first = pieces[0];
+  const last = pieces[pieces.length - 1];
+  if (pieces.length === 1) return text === target;
+  let from = first.length;
+  const to = target.length - last.length;
+  if (to < from || target.slice(0, from) !== first || target.slice(to) !== last)
+    return false;
+  for (const piece of pieces.slice(1, -1)) {
+    const at = target.indexOf(piece, from);
+    if (at < 0 || at + piece.length > to) return false;
+    from = at + piece.length;
+  }
+  return true;
+};
+
+/** The videos a node mounts at once, at most MANY. */
+const mountedVideos = (node: Json): number => {
+  let spec =
+    isObject(node) &&
+    typeof node.type === 'string' &&
+    has(RULES.components, node.type)
+      ? RULES.components[node.type]
+      : undefined;
+  if (spec && spec.deprecated) spec = RULES.components[spec.deprecated];
+  if (!spec) return 0;
+  if (spec.video === true) return 1;
+  const videos = childNodes(node, spec).reduce<number>(
+    (n, child) => n + mountedVideos(child),
+    0
+  );
+  return Math.min(MANY, videos * mountedCopies(spec, node.opts));
 };
 
 const children = (
@@ -870,7 +1065,10 @@ const children = (
     root: false,
     conditioned: ctx.conditioned || conditionedNode(node),
     // Every ancestor counts: a single-page list inside a scroller is repeated.
-    multiList: ctx.multiList || isMultiList(spec, node.opts),
+    tooManyVideos:
+      ctx.tooManyVideos ||
+      ((spec.list === true || spec.scroller === true) &&
+        mountedVideos(node) > VIDEO_DECODERS),
   };
   const childrenFinding = (...segments: (string | number)[]) =>
     finding('children', join(path, ...segments), node, {

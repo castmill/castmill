@@ -91,6 +91,7 @@
     },
     "layout": {
       "opts": ["layoutRef", "zones", "aspectRatio", "containers"],
+      "optStyles": ["containers"],
       "requiresOpts": true
     }
   },
@@ -165,7 +166,7 @@
         },
         {
           "name": "space-separated rgb()/hsl()",
-          "pattern": "(^|[^0-9a-z_\ufdd0-])(rgb|hsl)a?\\([^,)\ufdd0]*\\)"
+          "pattern": "(^|[^0-9a-z_\ufdd0-])(rgb|hsl)a?\\([^,)\ufdd0]{0,100}\\)"
         },
         {
           "name": "unprefixed min/max/fit-content",
@@ -257,7 +258,12 @@
     "immediateRender",
     "overwrite"
   ],
-  "limits": { "templateBytes": 240000, "cssCandidates": 64 },
+  "limits": {
+    "templateBytes": 240000,
+    "cssCandidates": 64,
+    "renderedBytes": 2000000,
+    "videoDecoders": 2
+  },
   "opaque": "\ufdd0",
   "rules": {
     "unknown-type": {
@@ -378,12 +384,17 @@
     "video-in-list": {
       "severity": "error",
       "category": "media",
-      "message": "Videos in lists need a paginated-list with activeOnly: true and pageSize: 1 (two video decoders at most)."
+      "message": "Videos in lists need a paginated-list with activeOnly: true and pageSize: 1, and at most two videos mounted at once (a slide-left transition mounts two pages)."
     },
     "autofit-min-size": {
       "severity": "warning",
       "category": "text",
       "message": "autofit.minSize scrolls text that does not fit; size the box so the text fits instead."
+    },
+    "bindings-too-complex": {
+      "severity": "error",
+      "category": "size",
+      "message": "The style bindings render more than {limit} bytes of text, too much to check; use fewer alternatives."
     },
     "template-size": {
       "severity": "warning",

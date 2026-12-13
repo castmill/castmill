@@ -33,7 +33,8 @@ relative path.
   messages come from `rules.json` (`TemplateLint.describe/1` and `message/1`,
   `describeLintFinding`), with `{param}` placeholders.
 - Findings come in traversal order: depth first, children by index, map keys
-  sorted, a fixed rule order per node; widget-level findings (unbound data
+  sorted (by UTF-16 code units, as JavaScript sorts; Elixir sorts by their
+  UTF-16 encoding), a fixed rule order per node; widget-level findings (unbound data
   keys, size, fonts) last. Both implementations must keep this order.
 
 ## Severity
@@ -81,23 +82,41 @@ Notes on the choices:
 - CSS checks read only what a style value can render: literals and the
   value-producing parts of bindings (`key` default, `switch` cases, `cond`
   then/else, `first`, `list` items/item/join, and a `fmt`'s literals and
-  `default` fallbacks, parsed with the fmt grammar (`parseFmt`,
+  the `default` fallbacks it can reach (a `default` after one with a
+  non-empty text never applies; other formatters may empty the value again),
+  parsed with the fmt grammar (`parseFmt`,
   `TemplateBindings.segments/1`)), never key paths, formatter syntax or
-  comparison operands. A `concat` or `fmt` renders every combination of its
-  parts' candidates (at most `limits.cssCandidates`, 64, plus one
-  concatenation per index so every candidate of every part is still checked
-  past the cap), so
-  `["inline-gr", "id"]` is read as `inline-grid` and
+  comparison operands. Whatever can resolve to nothing renders `""`, as in
+  `resolveConcatBinding`: a key (unset or empty), a switch no case applies
+  to, a missing `cond` branch and a `fmt` with a placeholder that can end
+  empty (the whole fmt is then empty). Styles are the node's `style`, its
+  `$styles` entries and the `style` of entries of the opts listed in a
+  component's `optStyles` (layout `opts.containers[].style`). A `concat` or
+  `fmt` renders every combination of its parts' candidates (generated
+  lazily, stopping at `limits.cssCandidates`, 64, plus the k-th candidate of
+  each part, cycling, so every candidate of every part is still checked past
+  the cap). Switches on the same key pick the same case: the value is
+  rendered once per combination of the cases (each label, or none) of the
+  keys several switches read, and each such switch renders only its case.
+  A key whose labels would push the combinations past 64 is left to pick
+  cases independently (more texts, never fewer), and a list item's `$` keys
+  are always independent (they read each element). Rendering stops when it
+  would build more than `limits.renderedBytes` (2 MB) of text for one
+  template, which reports `bindings-too-complex` instead of the walk's
+  findings. So `["inline-gr", "id"]` is read as `inline-grid` and
   `["url(https://x/a#abcdef12", ")"]` as one URL. A value only known on the
-  player (a key without default, a fmt placeholder) renders as `opaque`
-  (U+FDD0), unknown text that patterns never read as a token or a token
-  boundary: `["#abcd", {key}]` may still become `#abcdef`, so it is not
-  flagged, while `{fmt: "{size}px"}` is a px unit.
+  player (a key's value, a fmt placeholder) renders as `opaque` (U+FDD0, or
+  `""`), unknown text that patterns never read as a token or a token
+  boundary: `["#abcd", {fmt: "{x | default:'ef'}"}]` may become `#abcdef`,
+  so it is not flagged, while `["#abcd", {key}]` is (an unset key renders
+  `#abcd`) and `{fmt: "{size}px"}` is a px unit.
 - Before matching, the text is ASCII-lowercased and `url(...)` (closed or
   not) and quoted strings are blanked, so URLs, data URIs and font names
   never look like `#rrggbbaa`, `var()` or `min()`. Patterns spell out ASCII
   token boundaries (`(^|[^0-9a-z_<opaque>-])var\(`) instead of `\b`, `\w`
   or `\d`, whose meaning differs between PCRE (Elixir) and JavaScript.
+  Repeats inside a match are bounded (`rgb(` reads at most 100 characters
+  up to its `)`), so a long text never costs quadratic time.
 - A property ending in `*` in `rules.json` matches every property with that
   prefix (`grid*`, `animation*`, `margin-inline*`, ...). Besides the weather
   list, Chrome 38 drops individual transforms (`translate`, `rotate`,
@@ -113,9 +132,14 @@ Notes on the choices:
 - A CSS value pattern with `properties` in `rules.json` only applies to those
   properties (`grid` to `display`, `sticky` to `position`), so a font named
   "Grid Sans" is fine.
-- `video-in-list` looks at every list/scroller ancestor: a single-page list
-  (`activeOnly: true`, `pageSize: 1`) inside a scroller or another list is
-  still repeated.
+- `video-in-list` counts the videos each list/scroller mounts at once
+  against `limits.videoDecoders` (2): videos per item times mounted copies.
+  Scrollers and lists mount many copies, except a single-page list
+  (`activeOnly: true`, `pageSize: 1`), which mounts one page, or two while a
+  `slide-left` transition slides the next page in (any transition text that
+  can become `slide-left` once its unknown parts are filled, such as
+  `slide-{options.dir}`, matched as a glob, not a regex). Every
+  ancestor counts: a single-page list inside a scroller is still repeated.
 - Params echo template values as given (any JSON); English messages print
   objects and arrays as JSON.
 

@@ -70,6 +70,27 @@ defmodule Castmill.Widgets.TemplateLintTest do
              TemplateLint.check(%{template: template})
   end
 
+  test "stops concatenating at the candidate cap instead of building every product" do
+    # 64 x 20,000 x 20,000 x 20,000 concatenations if each part were fully expanded.
+    concat =
+      for {count, i} <- Enum.with_index([64, 20_000, 20_000, 20_000]) do
+        cases = Map.new(0..(count - 1), &{"c#{&1}", " #{&1}em"})
+        %{"switch" => %{"key" => "options.s#{i}", "cases" => Map.put(cases, "default", " 0em")}}
+      end
+
+    template = %{
+      "type" => "group",
+      "name" => "root",
+      "style" => %{"margin" => %{"concat" => concat ++ [" #abcdef12"]}},
+      "components" => []
+    }
+
+    {micros, findings} = :timer.tc(fn -> TemplateLint.errors(%{"template" => template}) end)
+
+    assert [%{rule: "css-unsupported", params: %{"feature" => "#rrggbbaa"}}] = findings
+    assert micros < 3_000_000
+  end
+
   test "describes findings in English" do
     [finding] = TemplateLint.check(%{"template" => %{"type" => "marquee"}})
 
