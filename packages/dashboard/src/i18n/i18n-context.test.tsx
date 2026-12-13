@@ -387,6 +387,57 @@ describe('I18n locale preference', () => {
     }
   );
 
+  it('drops queued saves after sign-out so they cannot overwrite the next sign-in', async () => {
+    const { save, pending } = deferredSaves();
+    const preferences = {
+      load: vi.fn().mockResolvedValue({ locale: 'en' }),
+      save,
+    };
+    const { setUserId } = renderWithPreferences(preferences, 'user-1');
+    await waitFor(() =>
+      expect(preferences.load).toHaveBeenCalledWith('user-1')
+    );
+
+    screen.getByTestId('change-locale').click();
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    // Queued behind the in-flight save.
+    screen.getByTestId('change-locale-sv').click();
+
+    setUserId(undefined);
+    setUserId('user-1');
+    pending[0].resolve({});
+    await waitFor(() => expect(preferences.load).toHaveBeenCalledTimes(2));
+    await flush();
+
+    // The stale Swedish save never runs and the stored language is shown.
+    expect(save).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(locale()).toBe('en'));
+  });
+
+  it('ignores preferences loaded for a session that has ended', async () => {
+    let resolveLoad: (value: { locale?: string }) => void = () => {};
+    const preferences = {
+      load: vi
+        .fn()
+        .mockImplementationOnce(
+          () =>
+            new Promise<{ locale?: string }>((resolve) => {
+              resolveLoad = resolve;
+            })
+        )
+        .mockResolvedValue({ locale: 'de' }),
+      save: vi.fn().mockResolvedValue({}),
+    };
+    const { setUserId } = renderWithPreferences(preferences, 'user-1');
+    setUserId(undefined);
+    setUserId('user-1');
+    await waitFor(() => expect(locale()).toBe('de'));
+
+    resolveLoad({ locale: 'ja' });
+    await flush();
+    expect(locale()).toBe('de');
+  });
+
   it('keeps working when the preferences cannot be loaded or saved', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const preferences = {

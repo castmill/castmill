@@ -18,6 +18,7 @@ import {
   on,
   useContext,
 } from 'solid-js';
+import { createPreferenceSession } from '../services/preference-session';
 
 export type Theme = 'light' | 'dark';
 
@@ -139,7 +140,7 @@ export function ThemeProvider(props: {
   props.onChange?.(theme());
 
   let themeChangeRevision = 0;
-  let preferenceSaveQueue: Promise<unknown> = Promise.resolve();
+  const preferenceSession = createPreferenceSession(() => props.userId?.());
 
   const set = (next: Theme, { animate = true, persist = true } = {}) => {
     if (!isTheme(next)) {
@@ -156,45 +157,42 @@ export function ThemeProvider(props: {
       props.onChange?.(next);
     }
 
-    const userId = props.userId?.();
-    if (persist && userId && props.preferences) {
-      const preferences = props.preferences;
-      preferenceSaveQueue = preferenceSaveQueue
-        .catch(() => undefined)
-        .then(() => preferences.save(userId, next))
-        .catch((error) => {
+    const preferences = props.preferences;
+    if (persist && preferences) {
+      preferenceSession.enqueueSave(
+        (userId) => preferences.save(userId, next),
+        (error) => {
           console.warn('Failed to save theme preference', error);
-        });
+        }
+      );
     }
   };
 
   // When a user signs in, adopt the theme stored in their preferences.
   createEffect(
-    on(
-      () => props.userId?.(),
-      (userId) => {
-        if (!userId || !props.preferences) {
-          return;
-        }
-        const revision = themeChangeRevision;
-        props.preferences
-          .load(userId)
-          .then((preferences) => {
-            if (
-              props.userId?.() !== userId ||
-              themeChangeRevision !== revision
-            ) {
-              return;
-            }
-            if (isTheme(preferences?.theme)) {
-              set(preferences.theme, { animate: false, persist: false });
-            }
-          })
-          .catch((error) => {
-            console.warn('Failed to load theme preference', error);
-          });
+    on(preferenceSession.session, (session) => {
+      const userId = session.userId;
+      if (!userId || !props.preferences) {
+        return;
       }
-    )
+      const revision = themeChangeRevision;
+      props.preferences
+        .load(userId)
+        .then((preferences) => {
+          if (
+            !preferenceSession.isCurrent(session) ||
+            themeChangeRevision !== revision
+          ) {
+            return;
+          }
+          if (isTheme(preferences?.theme)) {
+            set(preferences.theme, { animate: false, persist: false });
+          }
+        })
+        .catch((error) => {
+          console.warn('Failed to load theme preference', error);
+        });
+    })
   );
 
   const value: ThemeContextValue = {

@@ -1,0 +1,94 @@
+import { describe, it, expect, vi } from 'vitest';
+import { createRoot, createSignal } from 'solid-js';
+import { createPreferenceSession } from './preference-session';
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+const setup = (initialUser: { id?: string; name?: string }) =>
+  createRoot((dispose) => {
+    const [user, setUser] = createSignal(initialUser);
+    const session = createPreferenceSession(() => user().id);
+    return { ...session, setUser, dispose };
+  });
+
+describe('createPreferenceSession', () => {
+  it('runs saves in order for the signed-in user', async () => {
+    const { enqueueSave, dispose } = setup({ id: 'user-1' });
+    const calls: string[] = [];
+    const save = (label: string) => (userId: string) => {
+      calls.push(`${userId}:${label}`);
+      return Promise.resolve();
+    };
+    enqueueSave(save('a'), vi.fn());
+    enqueueSave(save('b'), vi.fn());
+    await flush();
+    expect(calls).toEqual(['user-1:a', 'user-1:b']);
+    dispose();
+  });
+
+  it('does not save without a signed-in user', async () => {
+    const { enqueueSave, dispose } = setup({});
+    const save = vi.fn().mockResolvedValue({});
+    enqueueSave(save, vi.fn());
+    await flush();
+    expect(save).not.toHaveBeenCalled();
+    dispose();
+  });
+
+  it.each([
+    ['signs out', {}],
+    ['changes', { id: 'user-2' }],
+  ])(
+    'drops queued saves when the user %s',
+    async (_label, nextUser: { id?: string }) => {
+      const { enqueueSave, setUser, dispose } = setup({ id: 'user-1' });
+      let finishFirst: () => void = () => {};
+      const first = vi.fn(
+        () => new Promise<void>((resolve) => (finishFirst = resolve))
+      );
+      const queued = vi.fn().mockResolvedValue({});
+      enqueueSave(first, vi.fn());
+      enqueueSave(queued, vi.fn());
+      await flush();
+      expect(first).toHaveBeenCalledWith('user-1');
+
+      setUser(nextUser);
+      finishFirst();
+      await flush();
+      expect(queued).not.toHaveBeenCalled();
+      dispose();
+    }
+  );
+
+  it('starts a new session when the same user signs in again', () => {
+    const { session, isCurrent, setUser, dispose } = setup({ id: 'user-1' });
+    const started = session();
+    setUser({});
+    setUser({ id: 'user-1' });
+    expect(isCurrent(started)).toBe(false);
+    expect(session().userId).toBe('user-1');
+    dispose();
+  });
+
+  it('keeps the session when other user fields change', async () => {
+    const { session, isCurrent, setUser, enqueueSave, dispose } = setup({
+      id: 'user-1',
+    });
+    const started = session();
+    let finishFirst: () => void = () => {};
+    enqueueSave(
+      () => new Promise<void>((resolve) => (finishFirst = resolve)),
+      vi.fn()
+    );
+    const queued = vi.fn().mockResolvedValue({});
+    enqueueSave(queued, vi.fn());
+    await flush();
+
+    setUser({ id: 'user-1', name: 'Renamed' });
+    finishFirst();
+    await flush();
+    expect(isCurrent(started)).toBe(true);
+    expect(queued).toHaveBeenCalledWith('user-1');
+    dispose();
+  });
+});

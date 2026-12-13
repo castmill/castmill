@@ -230,6 +230,34 @@ describe('theme-context', () => {
       expect(preferences.save).toHaveBeenNthCalledWith(2, 'user-1', 'dark');
     });
 
+    it('drops queued preference saves when the user signs out', async () => {
+      const preferences = createPreferences();
+      let resolveFirstSave!: () => void;
+      preferences.save.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveFirstSave = resolve;
+          })
+      );
+      const [userId, setUserId] = createSignal<string | undefined>('user-1');
+
+      render(() => (
+        <ThemeProvider userId={userId} preferences={preferences}>
+          <Capture />
+        </ThemeProvider>
+      ));
+
+      api.setTheme('light');
+      api.setTheme('dark');
+      await waitFor(() => expect(preferences.save).toHaveBeenCalledTimes(1));
+
+      setUserId(undefined);
+      setUserId('user-1');
+      resolveFirstSave();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(preferences.save).toHaveBeenCalledTimes(1);
+    });
+
     it('does not save to the server when signed out', () => {
       const preferences = createPreferences();
 

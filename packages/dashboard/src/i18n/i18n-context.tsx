@@ -29,6 +29,7 @@ import {
   LOCALE_DATE_FNS_MAP,
 } from './types';
 import { format as formatDate, parseISO } from 'date-fns';
+import { createPreferenceSession } from '../services/preference-session';
 
 // Import all translation files
 import en from './locales/en.json';
@@ -194,21 +195,19 @@ export function I18nProvider(props: {
   });
 
   let localeChangeRevision = 0;
-  let preferenceSaveQueue: Promise<unknown> = Promise.resolve();
+  const preferenceSession = createPreferenceSession(() => props.userId?.());
 
   const savePreference = (newLocale: Locale) => {
-    const userId = props.userId?.();
     const preferences = props.preferences;
-    if (!userId || !preferences) {
+    if (!preferences) {
       return;
     }
-    // Saves run in order, so the last choice wins.
-    preferenceSaveQueue = preferenceSaveQueue
-      .catch(() => undefined)
-      .then(() => preferences.save(userId, newLocale))
-      .catch((error) => {
+    preferenceSession.enqueueSave(
+      (userId) => preferences.save(userId, newLocale),
+      (error) => {
         console.warn('Failed to save language preference', error);
-      });
+      }
+    );
   };
 
   const applyLocale = (newLocale: Locale) => {
@@ -233,33 +232,31 @@ export function I18nProvider(props: {
   // When a user signs in, adopt the language stored in their preferences.
   // Users without one get the language they are using saved.
   createEffect(
-    on(
-      () => props.userId?.(),
-      (userId) => {
-        if (!userId || !props.preferences) {
-          return;
-        }
-        const revision = localeChangeRevision;
-        props.preferences
-          .load(userId)
-          .then((preferences) => {
-            if (
-              props.userId?.() !== userId ||
-              localeChangeRevision !== revision
-            ) {
-              return;
-            }
-            if (isLocale(preferences?.locale)) {
-              applyLocale(preferences.locale);
-            } else {
-              savePreference(requestedLocale());
-            }
-          })
-          .catch((error) => {
-            console.warn('Failed to load language preference', error);
-          });
+    on(preferenceSession.session, (session) => {
+      const userId = session.userId;
+      if (!userId || !props.preferences) {
+        return;
       }
-    )
+      const revision = localeChangeRevision;
+      props.preferences
+        .load(userId)
+        .then((preferences) => {
+          if (
+            !preferenceSession.isCurrent(session) ||
+            localeChangeRevision !== revision
+          ) {
+            return;
+          }
+          if (isLocale(preferences?.locale)) {
+            applyLocale(preferences.locale);
+          } else {
+            savePreference(requestedLocale());
+          }
+        })
+        .catch((error) => {
+          console.warn('Failed to load language preference', error);
+        });
+    })
   );
 
   /**
