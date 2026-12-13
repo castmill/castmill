@@ -387,7 +387,9 @@ defmodule Castmill.Widgets.Packages do
   slugs owning them. Takes the `:delete` option of `install/3`.
 
   Returns `:ok`, or `{:error, {:not_deleted, keys}}` when deleting some unused
-  keys failed (they stay deferred, so callers that must retry can).
+  keys failed. Those are recorded as a `Castmill.StorageCleanups` row
+  (`"widget_asset_keys"`), retried until deleted, unless `retry: false` (the
+  caller retries them itself).
   """
   def release_assets(slug, keys, opts \\ []) do
     delete = Keyword.get(opts, :delete, &Castmill.PublicStorage.delete/1)
@@ -454,9 +456,20 @@ defmodule Castmill.Widgets.Packages do
       end)
     end)
     |> case do
-      {:ok, []} -> :ok
-      {:ok, failed} -> {:error, {:not_deleted, failed}}
-      {:error, reason} -> {:error, reason}
+      {:ok, []} ->
+        :ok
+
+      {:ok, failed} ->
+        if Keyword.get(opts, :retry, true),
+          do:
+            Castmill.StorageCleanups.record([
+              {"widget_asset_keys", %{"slug" => slug, "keys" => failed}}
+            ])
+
+        {:error, {:not_deleted, failed}}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
@@ -508,9 +521,10 @@ defmodule Castmill.Widgets.Packages do
     :ok
   end
 
-  # The keys among `keys` that saved playlist items or widget rows of any widget
-  # still reference (clones share keys), e.g. an asset URL the playlist editor
-  # copied from an option's default, or a clone's icon copied from its source.
+  # The keys among `keys` that saved playlist items, widget rows or draft
+  # documents of any widget still reference (clones share keys), e.g. an asset
+  # URL the playlist editor copied from an option's default, a clone's icon
+  # copied from its source, or a URL an op wrote into another draft's template.
   # Matched by their content-hash directory, so files with the same content are
   # kept together.
   defp saved_references([]), do: MapSet.new()
@@ -539,7 +553,18 @@ defmodule Castmill.Widgets.Packages do
             fragment("strpos(?, ?) > 0", w.small_icon, ^dir) or
             fragment("strpos(?::text, ?) > 0", w.fonts, ^dir) or
             fragment("strpos(?::text, ?) > 0", w.template, ^dir) or
+            fragment("strpos(?::text, ?) > 0", w.options_schema, ^dir) or
+            fragment("strpos(?::text, ?) > 0", w.data_schema, ^dir) or
             fragment("strpos(?::text, ?) > 0", w.assets, ^dir)
+      )
+      |> Repo.exists?() or
+      from(d in Castmill.Widgets.WidgetDraft,
+        where:
+          fragment("strpos(?::text, ?) > 0", d.template, ^dir) or
+            fragment("strpos(?::text, ?) > 0", d.options_schema, ^dir) or
+            fragment("strpos(?::text, ?) > 0", d.data_schema, ^dir) or
+            fragment("strpos(?::text, ?) > 0", d.fonts, ^dir) or
+            fragment("strpos(?::text, ?) > 0", d.fixtures, ^dir)
       )
       |> Repo.exists?()
   end

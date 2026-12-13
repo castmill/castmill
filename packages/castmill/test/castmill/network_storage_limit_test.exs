@@ -30,6 +30,20 @@ defmodule Castmill.NetworkStorageLimitTest do
     })
   end
 
+  defp storage_lock_held?(network_id) do
+    %{rows: [[held]]} =
+      Repo.query!(
+        """
+        SELECT count(*) > 0 FROM pg_locks
+        WHERE locktype = 'advisory' AND pid = pg_backend_pid()
+          AND objid = (hashtext($1)::bigint & 4294967295)::oid
+        """,
+        ["storage-quota:#{network_id}"]
+      )
+
+    held
+  end
+
   setup do
     network = network_fixture()
     org_a = organization_fixture(%{network_id: network.id, name: "Organization A"})
@@ -297,6 +311,34 @@ defmodule Castmill.NetworkStorageLimitTest do
     assert DateTime.compare(reserved_until, soon) == :gt
   end
 
+  test "reservation renewals take the network's storage quota lock", %{
+    network: network,
+    org_a: org_a
+  } do
+    alias Castmill.Resources
+
+    # Set up the reservation directly: taking it would already hold the lock
+    # for the rest of the test's transaction.
+    media =
+      %{name: "Media", organization_id: org_a.id, mimetype: "video/mp4"}
+      |> media_fixture()
+      |> Ecto.Changeset.change(
+        status: :transcoding,
+        meta: %{Quotas.upload_reservation_key() => 1 * @mb},
+        reserved_until: Quotas.upload_reservation_expiry()
+      )
+      |> Repo.update!()
+
+    Repo.transaction(fn ->
+      refute storage_lock_held?(network.id)
+
+      assert Resources.update_media_transcode(media.id, status: :transcoding, status_message: "5") ==
+               :ok
+
+      assert storage_lock_held?(network.id)
+    end)
+  end
+
   test "transcoded files larger than the limits fail the media instead", %{
     network: network,
     org_a: org_a
@@ -345,16 +387,7 @@ defmodule Castmill.NetworkStorageLimitTest do
   test "storage writers take the network's storage quota lock", %{network: network, org_a: org_a} do
     Repo.transaction(fn ->
       assert Quotas.reserve_storage(org_a.id, 1) == :ok
-
-      assert %{rows: [[true]]} =
-               Repo.query!(
-                 """
-                 SELECT count(*) > 0 FROM pg_locks
-                 WHERE locktype = 'advisory' AND pid = pg_backend_pid()
-                   AND objid = (hashtext($1)::bigint & 4294967295)::oid
-                 """,
-                 ["storage-quota:#{network.id}"]
-               )
+      assert storage_lock_held?(network.id)
     end)
   end
 

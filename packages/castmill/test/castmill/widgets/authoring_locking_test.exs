@@ -166,6 +166,103 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert {:error, :not_found} = Task.await(clone, 10_000)
   end
 
+  test "concurrent creates and clones get distinct names and slugs", %{organization: organization} do
+    org_id = organization.id
+    test_pid = self()
+    name = "Race #{System.unique_integer([:positive])}"
+
+    {:ok, %{widget: source}} =
+      Authoring.create_widget(org_id, nil, %{
+        "name" => "Source #{name}",
+        "starter" => "announcement"
+      })
+
+    # A create holding its transaction open after inserting the widget.
+    first =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Repo.transaction(fn ->
+          {:ok, %{widget: widget}} =
+            Authoring.create_widget(org_id, nil, %{"name" => name, "starter" => "announcement"})
+
+          send(test_pid, :created)
+          receive do: (:finish -> :ok)
+          widget
+        end)
+      end)
+
+    assert_receive :created, 5_000
+
+    others = [
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        Authoring.create_widget(org_id, nil, %{"name" => name, "starter" => "announcement"})
+      end),
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        Authoring.clone(org_id, nil, source.id, name)
+      end)
+    ]
+
+    await_lock_waiters(2)
+    send(first.pid, :finish)
+    assert {:ok, first} = Task.await(first)
+
+    widgets =
+      [
+        first
+        | Enum.map(others, &(Task.await(&1, 10_000) |> then(fn {:ok, %{widget: w}} -> w end)))
+      ]
+
+    assert Enum.sort(Enum.map(widgets, & &1.name)) == [name, "#{name} (2)", "#{name} (3)"]
+    assert widgets |> Enum.map(& &1.slug) |> Enum.uniq() |> length() == 3
+  end
+
+  test "a create retries when another writer takes its name and slug before committing", %{
+    organization: organization
+  } do
+    org_id = organization.id
+    test_pid = self()
+    name = "Upload #{System.unique_integer([:positive])}"
+
+    # Another writer (e.g. a ZIP upload storing its assets) holding its widget
+    # uncommitted, without the authoring allocation lock.
+    upload =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Repo.transaction(fn ->
+          {:ok, widget} =
+            Widgets.create_organization_widget(org_id, %{
+              "name" => name,
+              "slug" => Castmill.Widgets.Packages.slugify(name),
+              "template" => %{"type" => "text", "opts" => %{"text" => "Hi"}}
+            })
+
+          send(test_pid, :inserted)
+          receive do: (:finish -> :ok)
+          widget
+        end)
+      end)
+
+    assert_receive :inserted, 5_000
+
+    create =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        Authoring.create_widget(org_id, nil, %{"name" => name, "starter" => "announcement"})
+      end)
+
+    await_lock_waiters(1)
+    send(upload.pid, :finish)
+    assert {:ok, uploaded} = Task.await(upload)
+
+    assert {:ok, %{widget: widget}} = Task.await(create, 10_000)
+    assert widget.name == "#{name} (2)"
+    assert widget.slug != uploaded.slug
+  end
+
   describe "an organization losing its widget while an operation waits for its lock" do
     setup %{organization: organization} do
       {:ok, %{widget: widget, draft: draft}} =

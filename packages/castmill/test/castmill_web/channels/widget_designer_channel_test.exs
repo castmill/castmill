@@ -88,6 +88,39 @@ defmodule CastmillWeb.WidgetDesignerChannelTest do
     assert_receive {:DOWN, ^monitor, :process, _, :normal}
   end
 
+  test "does not expose the previous owner's sessions after the widget moves", ctx do
+    {:ok, _, socket} = join_as(ctx.users.manager, ctx.widget.id)
+    assert_push "presence_state", _
+    assert_reply push(socket, "view", %{"selected" => "old"}), :ok
+
+    other = organization_fixture(%{network_id: ctx.organization.network_id, name: "New owner"})
+    new_author = user_fixture(%{network_id: ctx.organization.network_id})
+    {:ok, _} = Organizations.set_user_role(other.id, new_author.id, :manager)
+    {:ok, widget} = Castmill.Widgets.set_widget_scope(ctx.widget, %{organization_id: other.id})
+
+    # Before anyone else joins (which would make the old channel drop its
+    # presence), the new owner's designer state already omits it.
+    assert WidgetDesignerChannel.designer_state(widget.id, other.id) == []
+
+    conn =
+      build_conn()
+      |> assign(:current_user, Repo.reload!(new_author))
+      |> get("/dashboard/organizations/#{other.id}/widgets/#{widget.id}/designer")
+
+    assert %{"data" => %{"sessions" => []}} = json_response(conn, 200)
+
+    # The previous owner's channel has not handled a message since, so its
+    # presence is still tracked, but it is not shown to the new owner.
+    {:ok, _, _} = join_as(new_author, widget.id)
+    assert_push "presence_state", presences
+    assert Map.keys(presences) == [new_author.id]
+
+    new_author_id = new_author.id
+
+    assert [%{user_id: ^new_author_id}] =
+             WidgetDesignerChannel.designer_state(widget.id, other.id)
+  end
+
   test "does not track or push presence when access is lost before after_join", ctx do
     {:ok, _, socket} = join_as(ctx.users.manager, ctx.widget.id)
     assert_push "presence_state", _
@@ -128,7 +161,7 @@ defmodule CastmillWeb.WidgetDesignerChannelTest do
                    "time" => 1500
                  } = view
              }
-           ] = WidgetDesignerChannel.designer_state(ctx.widget.id)
+           ] = WidgetDesignerChannel.designer_state(ctx.widget.id, ctx.organization.id)
 
     assert map_size(view) == 5
 
@@ -150,6 +183,6 @@ defmodule CastmillWeb.WidgetDesignerChannelTest do
     ref = leave(socket)
     assert_reply ref, :ok
     Process.sleep(50)
-    assert WidgetDesignerChannel.designer_state(ctx.widget.id) == []
+    assert WidgetDesignerChannel.designer_state(ctx.widget.id, ctx.organization.id) == []
   end
 end

@@ -428,15 +428,16 @@ export const Scroller: Component<ScrollerProps> = (props) => {
   };
 
   const onResize = () => resizeScroll();
-  // The loop distance is the items' extent, so watch the items themselves:
-  // the content box fills the container and does not grow with them.
-  // Without ResizeObserver (legacy players) window resizes and item layout
-  // updates still remeasure.
+  // The loop distance is the items' extent plus the gaps, so watch the items
+  // themselves (the content box fills the container and does not grow with
+  // them) and the content box (a percentage gap follows its size while
+  // fixed-size items do not). Without ResizeObserver (legacy players) window
+  // resizes and item layout updates still remeasure.
   const resizeObserver =
     typeof ResizeObserver !== 'undefined'
       ? new ResizeObserver(onResize)
       : undefined;
-  const observeItem = (el: HTMLElement) => {
+  const observe = (el: HTMLElement) => {
     if (!resizeObserver) return;
     resizeObserver.observe(el);
     onCleanup(() => resizeObserver.unobserve(el));
@@ -540,10 +541,16 @@ export const Scroller: Component<ScrollerProps> = (props) => {
       data-name={props.name}
       style={containerStyle()}
     >
-      <div ref={(el) => (contentRef = el)} style={contentStyle()}>
+      <div
+        ref={(el) => {
+          contentRef = el;
+          observe(el);
+        }}
+        style={contentStyle()}
+      >
         <For each={duplicatedItems()}>
           {(entry) => (
-            <div ref={observeItem} style={itemStyle()}>
+            <div ref={observe} style={itemStyle()}>
               <Item
                 config={props.config}
                 context={entry.item}

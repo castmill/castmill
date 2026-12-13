@@ -13,7 +13,7 @@ defmodule CastmillWeb.WidgetDesignerChannel do
     * Tracks who has the designer open (`CastmillWeb.Presence`, pushed as
       `"presence_state"` and `"presence_diff"`), with each session's view state,
       which clients set with `"view"`: the selected node `$id`, active fixture,
-      shape, size and preview time. `designer_state/1` reads it (e.g. for MCP).
+      shape, size and preview time. `designer_state/2` reads it (e.g. for MCP).
   """
   use CastmillWeb, :channel
 
@@ -63,7 +63,8 @@ defmodule CastmillWeb.WidgetDesignerChannel do
     if still_authorized?(socket) do
       user = socket.assigns.user
       {:ok, _ref} = Presence.track(socket, user.id, %{name: user.name, view: %{}})
-      push(socket, "presence_state", Presence.list(socket))
+      presences = current_authors(Presence.list(socket), socket.assigns.organization_id)
+      push(socket, "presence_state", presences)
       {:noreply, socket}
     else
       {:stop, :normal, socket}
@@ -95,10 +96,21 @@ defmodule CastmillWeb.WidgetDesignerChannel do
   The open designer sessions of a widget: `[%{user_id, name, view}]`, one per
   open designer (a user may have several).
   """
-  def designer_state(widget_id) do
-    for {user_id, %{metas: metas}} <- Presence.list(Authoring.topic(widget_id)),
+  def designer_state(widget_id, organization_id) do
+    for {user_id, %{metas: metas}} <-
+          current_authors(Presence.list(Authoring.topic(widget_id)), organization_id),
         meta <- metas,
         do: %{user_id: user_id, name: meta.name, view: meta.view}
+  end
+
+  # Sessions of users who may author the given (already authorized)
+  # organization's widgets. Presence of a channel that lost access (e.g. after the widget moved
+  # to another organization) lingers until that channel handles its next
+  # message, so it is filtered out before being exposed to anyone.
+  defp current_authors(presences, organization_id) do
+    Map.filter(presences, fn {user_id, _} ->
+      Organizations.has_access(organization_id, user_id, "widgets", :update)
+    end)
   end
 
   # The organization owns the widget (now) and the user may author its widgets.

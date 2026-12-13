@@ -7,7 +7,7 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
   import Castmill.PlaylistsFixtures
 
   alias Castmill.{Networks, Quotas, Repo, Resources}
-  alias Castmill.Widgets.{AssetStorage, Authoring, Packages}
+  alias Castmill.Widgets.{AssetStorage, Authoring, PackageProcessor, Packages}
 
   @png <<0x89, "PNG", 13, 10, 26, 10>>
 
@@ -21,6 +21,8 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     end
 
     def delete(key), do: Castmill.PublicStorage.Fake.delete(key)
+
+    def url(key), do: Castmill.PublicStorage.Fake.url(key)
 
     def held?(name) do
       %{rows: [[held]]} =
@@ -143,6 +145,21 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     assert Authoring.storage_used(ctx.organization.id) == byte_size(body)
     assert Authoring.network_storage_used(ctx.network.id) == byte_size(body)
     assert Quotas.get_network_storage_used(ctx.network.id) == byte_size(body)
+  end
+
+  test "designer uploads count in the organization's current network", ctx do
+    widget = create(ctx)
+    body = image(10)
+    {:ok, _} = put(ctx, widget, "logo", body)
+
+    other = network_fixture()
+
+    {:ok, _} =
+      Castmill.Organizations.update_organization(ctx.organization, %{network_id: other.id})
+
+    assert Authoring.network_storage_used(ctx.network.id) == 0
+    assert Authoring.network_storage_used(other.id) == byte_size(body)
+    assert Quotas.get_network_storage_used(other.id) == byte_size(body)
   end
 
   test "the storage quota and slug locks are held while the file is stored", ctx do
@@ -369,6 +386,8 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     {:ok, _} = Castmill.Organizations.delete_organization(ctx.organization)
 
     assert Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+    # The retained bytes still count toward the network's storage limit.
+    assert Authoring.network_storage_used(ctx.network.id) == byte_size(image(10))
   end
 
   test "lock_snapshot holds the asset locks of the slugs owning its keys" do
@@ -440,5 +459,188 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
 
     AssetStorage.delete_assets(slug)
     assert File.exists?(Path.join(AssetStorage.widget_assets_dir(clone.slug), "images/a.png"))
+  end
+
+  test "designer uploads are stored with the MIME type of their file name", ctx do
+    widget = create(ctx)
+    svg = ~s|<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>|
+
+    assert {:ok, "image/svg+xml"} = PackageProcessor.validate_asset("images", "logo.svg", svg)
+    assert {:ok, "text/css"} = PackageProcessor.validate_asset("styles", "a.css", "a { }")
+
+    {:ok, %{draft: %{asset_keys: [key]}}} =
+      Authoring.put_asset(
+        ctx.organization.id,
+        ctx.user.id,
+        widget.id,
+        "images",
+        "v",
+        "v.svg",
+        svg
+      )
+
+    assert {^svg, "image/svg+xml"} = Castmill.PublicStorage.Fake.files()[key]
+  end
+
+  defp use_asset_ops,
+    do: [
+      %{
+        "op" => "replace",
+        "path" => "/template",
+        "value" => %{
+          "type" => "image",
+          "name" => "i",
+          "opts" => %{"url" => "{{asset:images.logo}}"}
+        }
+      }
+    ]
+
+  defp asset_findings(report), do: Enum.filter(report.findings, &(&1.rule == "asset"))
+
+  test "drafts of ZIP-uploaded widgets resolve the assets their manifest lists by path", ctx do
+    slug = "zip-#{System.unique_integer([:positive])}"
+    path = "assets/images/logo.png"
+    file = Path.join(AssetStorage.widget_assets_dir(slug), path)
+    File.mkdir_p!(Path.dirname(file))
+    File.write!(file, image(10))
+    on_exit(fn -> AssetStorage.delete_assets(slug) end)
+
+    widget =
+      widget_fixture(%{
+        is_system: false,
+        slug: slug,
+        organization_id: ctx.organization.id,
+        template: %{"type" => "image", "name" => "i", "opts" => %{"url" => "x"}},
+        assets: %{"images" => %{"logo" => %{"path" => path}}}
+      })
+
+    {:ok, draft} = Authoring.get_draft(ctx.organization.id, widget.id)
+    url = "#{CastmillWeb.Endpoint.url()}#{AssetStorage.widget_assets_url(slug)}/#{path}"
+    assert draft.assets["images"]["logo"]["url"] == url
+
+    {:ok, %{draft: draft, report: report}} =
+      Authoring.apply_ops(ctx.organization.id, ctx.user.id, widget.id, 0, use_asset_ops())
+
+    assert asset_findings(report) == []
+
+    assert {:ok, published} =
+             Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+
+    assert published.widget.template["opts"]["url"] == url
+  end
+
+  test "drafts of installed packages resolve their assets by storage key", ctx do
+    slug = "pkg-#{System.unique_integer([:positive])}"
+    path = "assets/images/logo.png"
+    key = Packages.asset_key(slug, path, "v")
+
+    widget =
+      widget_fixture(%{
+        is_system: false,
+        slug: slug,
+        organization_id: ctx.organization.id,
+        template: %{"type" => "image", "name" => "i", "opts" => %{"url" => "x"}},
+        assets: %{"images" => %{"logo" => %{"path" => path}}}
+      })
+
+    Repo.insert!(%Castmill.Widgets.WidgetPackage{
+      widget_id: widget.id,
+      version: 1,
+      filename: "widget.zip",
+      content_type: "application/zip",
+      size: 2,
+      sha256: "0",
+      content: "PK",
+      asset_keys: [key]
+    })
+
+    {:ok, draft} = Authoring.get_draft(ctx.organization.id, widget.id)
+
+    assert draft.assets["images"]["logo"] == %{
+             "path" => path,
+             "url" => Castmill.PublicStorage.Fake.url(key),
+             "key" => key
+           }
+
+    {:ok, %{report: report}} =
+      Authoring.apply_ops(ctx.organization.id, ctx.user.id, widget.id, 0, use_asset_ops())
+
+    assert asset_findings(report) == []
+  end
+
+  test "releasing keeps keys another widget's draft document references", ctx do
+    test = self()
+    delete = fn key -> send(test, {:deleted, key}) && :ok end
+    key = "widget-assets/clone-source/0123456789abcdef/images/a.png"
+    widget = create(ctx)
+
+    ops = [
+      %{
+        "op" => "replace",
+        "path" => "/template",
+        "value" => %{
+          "type" => "image",
+          "name" => "i",
+          "opts" => %{"url" => "https://cdn.test/" <> key}
+        }
+      }
+    ]
+
+    {:ok, %{draft: draft}} =
+      Authoring.apply_ops(ctx.organization.id, ctx.user.id, widget.id, 0, ops)
+
+    refute key in draft.asset_keys
+
+    Packages.release_assets("clone-source", [key], delete: delete)
+    refute_received {:deleted, _}
+
+    Repo.delete_all(Castmill.Widgets.WidgetDraft)
+    Packages.release_assets("clone-source", [], delete: delete)
+    assert_received {:deleted, ^key}
+  end
+
+  test "releasing keeps keys a widget row's options or data schema references", ctx do
+    test = self()
+    delete = fn key -> send(test, {:deleted, key}) && :ok end
+    option = "widget-assets/clone-source/0123456789abcdef/images/a.png"
+    data = "widget-assets/clone-source/1123456789abcdef/images/b.png"
+
+    # A published default outlives its draft: the row keeps it after the draft drops it.
+    widget =
+      widget_fixture(%{is_system: false, organization_id: ctx.organization.id})
+      |> Ecto.Changeset.change(
+        options_schema: %{"bg" => %{"type" => "url", "default" => "https://cdn.test/" <> option}},
+        data_schema: %{"img" => %{"type" => "url", "default" => "https://cdn.test/" <> data}}
+      )
+      |> Repo.update!()
+
+    Packages.release_assets("clone-source", [option, data], delete: delete)
+    refute_received {:deleted, _}
+
+    widget |> Ecto.Changeset.change(options_schema: %{}, data_schema: %{}) |> Repo.update!()
+    Packages.release_assets("clone-source", [], delete: delete)
+    assert_received {:deleted, ^option}
+    assert_received {:deleted, ^data}
+  end
+
+  test "assets that could not be deleted are retried by storage cleanups" do
+    key = "widget-assets/gone/0123456789abcdef/images/a.png"
+    {:ok, _} = Castmill.PublicStorage.Fake.put(key, "v", "image/png")
+
+    assert {:error, {:not_deleted, [^key]}} =
+             Packages.release_assets("gone", [key], delete: fn _key -> {:error, :unavailable} end)
+
+    assert [%{kind: "widget_asset_keys", data: %{"slug" => "gone", "keys" => [^key]}}] =
+             Repo.all(Castmill.StorageCleanups.StorageCleanup)
+
+    # A retry that fails again keeps the one row.
+    Castmill.PublicStorage.Fake.fail(:unavailable)
+    assert %{failed: 1} = Castmill.StorageCleanups.run()
+    Process.delete({Castmill.PublicStorage.Fake, :fail})
+    assert [_] = Repo.all(Castmill.StorageCleanups.StorageCleanup)
+
+    assert %{done: 1} = Castmill.StorageCleanups.run()
+    refute Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+    assert Repo.all(Castmill.StorageCleanups.StorageCleanup) == []
   end
 end

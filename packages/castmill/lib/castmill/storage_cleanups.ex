@@ -111,7 +111,7 @@ defmodule Castmill.StorageCleanups do
          kind: "widget_asset_keys",
          data: %{"slug" => slug, "keys" => keys}
        }),
-       do: safely(fn -> Castmill.Widgets.Packages.release_assets(slug, keys) end)
+       do: safely(fn -> Castmill.Widgets.Packages.release_assets(slug, keys, retry: false) end)
 
   defp perform(%StorageCleanup{} = cleanup), do: {:error, {:unknown_cleanup, cleanup.kind}}
 

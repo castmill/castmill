@@ -314,7 +314,7 @@ defmodule Castmill.Widgets.PackageProcessor do
         {:error, "SVG files must not contain scripts, event handlers or external references"}
 
       true ->
-        {:ok, get_mime_type(ext)}
+        {:ok, get_mime_type(filename)}
     end
   end
 
