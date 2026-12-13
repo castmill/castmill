@@ -9458,10 +9458,214 @@
         }
       ],
       "messages": [
-        "/template/components/0/opts/content: opts.content of a qr-code must be a string or a binding.",
-        "/template/components/1/opts/content: opts.content of a qr-code must be a string or a binding.",
-        "/template/components/2/opts/content: opts.content of a qr-code must be a string or a binding.",
-        "/template/components/3/opts/content: opts.content of a qr-code must be a string or a binding."
+        "/template/components/0/opts/content: opts.content of a qr-code must be a JSON string or a binding.",
+        "/template/components/1/opts/content: opts.content of a qr-code must be a JSON string or a binding.",
+        "/template/components/2/opts/content: opts.content of a qr-code must be a JSON string or a binding.",
+        "/template/components/3/opts/content: opts.content of a qr-code must be a JSON string or a binding."
+      ]
+    },
+    {
+      "name": "list items, layout containers and carousel images must be arrays unless unset or a binding",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "paginated-list",
+              "name": "list-object",
+              "opts": {
+                "items": {
+                  "length": 1
+                },
+                "pageDuration": 5
+              },
+              "component": {
+                "type": "text",
+                "name": "row",
+                "opts": {
+                  "text": {
+                    "key": "item.title"
+                  }
+                }
+              }
+            },
+            {
+              "type": "scroller",
+              "name": "scroller-object",
+              "opts": {
+                "items": {}
+              },
+              "component": {
+                "type": "text",
+                "name": "row",
+                "opts": {
+                  "text": {
+                    "key": "item.title"
+                  }
+                }
+              }
+            },
+            {
+              "type": "layout",
+              "name": "layout-object",
+              "opts": {
+                "containers": {}
+              }
+            },
+            {
+              "type": "image-carousel",
+              "name": "carousel-string",
+              "opts": {
+                "images": "https://example.com/a.png"
+              }
+            },
+            {
+              "type": "paginated-list",
+              "name": "list-array",
+              "opts": {
+                "items": [
+                  {
+                    "title": "a"
+                  }
+                ],
+                "pageDuration": 5
+              },
+              "component": {
+                "type": "text",
+                "name": "row",
+                "opts": {
+                  "text": {
+                    "key": "item.title"
+                  }
+                }
+              }
+            },
+            {
+              "type": "scroller",
+              "name": "scroller-unset",
+              "opts": {
+                "items": null
+              },
+              "component": {
+                "type": "text",
+                "name": "row",
+                "opts": {
+                  "text": {
+                    "key": "item.title"
+                  }
+                }
+              }
+            },
+            {
+              "type": "layout",
+              "name": "layout-array",
+              "opts": {
+                "containers": []
+              }
+            },
+            {
+              "type": "paginated-list",
+              "name": "list-bound",
+              "opts": {
+                "items": {
+                  "key": "data.items"
+                },
+                "pageDuration": 5
+              },
+              "component": {
+                "type": "text",
+                "name": "row",
+                "opts": {
+                  "text": {
+                    "key": "item.title"
+                  }
+                }
+              }
+            },
+            {
+              "type": "scroller",
+              "name": "scroller-listed",
+              "opts": {
+                "items": {
+                  "list": {
+                    "key": "data.items"
+                  }
+                }
+              },
+              "component": {
+                "type": "text",
+                "name": "row",
+                "opts": {
+                  "text": {
+                    "key": "item.title"
+                  }
+                }
+              }
+            },
+            {
+              "type": "image-carousel",
+              "name": "carousel-bound",
+              "opts": {
+                "images": {
+                  "key": "options.images"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "opt-type",
+          "path": "/template/components/0/opts/items",
+          "node_name": "list-object",
+          "params": {
+            "expected": "array",
+            "opt": "items",
+            "type": "paginated-list"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "opt-type",
+          "path": "/template/components/1/opts/items",
+          "node_name": "scroller-object",
+          "params": {
+            "expected": "array",
+            "opt": "items",
+            "type": "scroller"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "opt-type",
+          "path": "/template/components/2/opts/containers",
+          "node_name": "layout-object",
+          "params": {
+            "expected": "array",
+            "opt": "containers",
+            "type": "layout"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "opt-type",
+          "path": "/template/components/3/opts/images",
+          "node_name": "carousel-string",
+          "params": {
+            "expected": "array",
+            "opt": "images",
+            "type": "image-carousel"
+          }
+        }
+      ],
+      "messages": [
+        "/template/components/0/opts/items: opts.items of a paginated-list must be a JSON array or a binding.",
+        "/template/components/1/opts/items: opts.items of a scroller must be a JSON array or a binding.",
+        "/template/components/2/opts/containers: opts.containers of a layout must be a JSON array or a binding.",
+        "/template/components/3/opts/images: opts.images of a image-carousel must be a JSON array or a binding."
       ]
     }
   ]

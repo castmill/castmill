@@ -389,7 +389,7 @@ const opts = (
 // A literal opt the player reads as `expected` (unset or a binding always passes).
 const optTypeValid = (value: Json, expected: string) =>
   value === null ||
-  typeof value === expected ||
+  (Array.isArray(value) ? 'array' : typeof value) === expected ||
   (isObject(value) && bindingKind(value) !== undefined);
 
 const validStylesEntry = (entry: Json) =>

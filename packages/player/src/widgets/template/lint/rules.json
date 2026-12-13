@@ -1,5 +1,5 @@
 {
-  "$comment": "Template lint rule table, shared by Castmill.Widgets.TemplateLint (Elixir) and lintTemplate (@castmill/player/lint). Edit it here; both read it. A css property ending in * matches every property with that prefix; a css value pattern with `properties` only applies to those properties. Values are matched as the CSS text a style value can render (ASCII lowercased, url(...) and quoted strings blanked), where a value only known on the player renders as `opaque` (U+FDD0): patterns spell out ASCII token boundaries (never \\b, \\w or \\d, which differ between PCRE and JavaScript) and count `opaque` as unknown text, never as a boundary. A css value pattern reads at most `limits.cssWindow` characters, counting the one after a match, except for a repeated character class that may be empty (the arguments of rgb()/hsl()), which shorter text matches too, and no match holds a `cssBreak` character after its first. A component's `optTypes` names the JSON type the player requires of a literal opt; null and bindings always pass. Cases: packages/player/tests/fixtures/template-lint-cases.json. Docs: agents/systems/WIDGET-TEMPLATE-LINT.md.",
+  "$comment": "Template lint rule table, shared by Castmill.Widgets.TemplateLint (Elixir) and lintTemplate (@castmill/player/lint). Edit it here; both read it. A css property ending in * matches every property with that prefix; a css value pattern with `properties` only applies to those properties. Values are matched as the CSS text a style value can render (ASCII lowercased, url(...) and quoted strings blanked), where a value only known on the player renders as `opaque` (U+FDD0): patterns spell out ASCII token boundaries (never \\b, \\w or \\d, which differ between PCRE and JavaScript) and count `opaque` as unknown text, never as a boundary. A css value pattern reads at most `limits.cssWindow` characters, counting the one after a match, except for a repeated character class that may be empty (the arguments of rgb()/hsl()), which shorter text matches too, and no match holds a `cssBreak` character after its first. A component's `optTypes` names the JSON type (string, number, boolean, object or array) the player requires of a literal opt; null and bindings always pass, and the player treats a bound value of another type as empty. Cases: packages/player/tests/fixtures/template-lint-cases.json. Docs: agents/systems/WIDGET-TEMPLATE-LINT.md.",
   "version": 1,
   "nodeKeys": [
     "type",
@@ -78,6 +78,7 @@
         "transitionDuration"
       ],
       "dataOpts": ["items"],
+      "optTypes": { "items": "array" },
       "requiresOpts": true,
       "list": true
     },
@@ -87,16 +88,19 @@
       "children": "component",
       "opts": ["items", "direction", "speed", "gap", "delay"],
       "dataOpts": ["items"],
+      "optTypes": { "items": "array" },
       "requiresOpts": true,
       "scroller": true
     },
     "image-carousel": {
       "opts": ["images", "imageDuration", "transition"],
+      "optTypes": { "images": "array" },
       "requiresOpts": true
     },
     "layout": {
       "opts": ["layoutRef", "zones", "aspectRatio", "containers"],
       "optStyles": ["containers"],
+      "optTypes": { "containers": "array" },
       "requiresOpts": true
     }
   },
@@ -328,7 +332,7 @@
     "opt-type": {
       "severity": "error",
       "category": "structure",
-      "message": "opts.{opt} of a {type} must be a {expected} or a binding."
+      "message": "opts.{opt} of a {type} must be a JSON {expected} or a binding."
     },
     "unknown-key": {
       "severity": "warning",
