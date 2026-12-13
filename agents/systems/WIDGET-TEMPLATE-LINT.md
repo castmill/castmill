@@ -72,9 +72,11 @@ Notes on the choices:
   `resolveArrayOption`, which renders any non-array as empty. A type
   `array of <type>s` also checks each entry of a literal array (no null or
   binding entries): `layout` `containers` and `zones` are `array of
-  objects`, since the player reads `container.playlist` and `zone.rect`; the
-  player skips non-object entries of a bound array (`resolveArrayOption`'s
-  `isItem` filter) and zones without an object `rect` (`renderableZones`).
+  objects`, since the player reads `container.playlist` and `zone.rect`, and
+  `image-carousel` `images` is `array of strings`, since the player builds a
+  CSS `url()` from each; the player skips entries of another type in a bound
+  array (`resolveArrayOption`'s `isItem` filter: `isPlainObject`, `isString`)
+  and zones without an object `rect` (`renderableZones`).
 - `gap` is a warning: three shipped system widgets (location demo, RSS news,
   stock ticker) use it, and Chrome 38 only loses the spacing.
 - `malformed-binding` is an error: the player calls `resolveKey(key)`

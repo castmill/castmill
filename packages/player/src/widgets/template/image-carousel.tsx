@@ -8,7 +8,12 @@ import {
   JSX,
   onCleanup,
 } from 'solid-js';
-import { TemplateConfig, resolveArrayOption, resolveOption } from './binding';
+import {
+  TemplateConfig,
+  isString,
+  resolveArrayOption,
+  resolveOption,
+} from './binding';
 import { TemplateComponent, TemplateComponentType } from './template';
 import { ComponentAnimation } from './animation';
 import { BaseComponentProps } from './interfaces/base-component-props';
@@ -133,7 +138,13 @@ export class ImageCarouselComponent implements TemplateComponent {
     globals: PlayerGlobals
   ): ImageCarouselComponentOptions {
     return {
-      images: resolveArrayOption(opts.images, config, context, globals),
+      images: resolveArrayOption(
+        opts.images,
+        config,
+        context,
+        globals,
+        isString
+      ),
       imageDuration: resolveOption(
         opts.imageDuration,
         config,

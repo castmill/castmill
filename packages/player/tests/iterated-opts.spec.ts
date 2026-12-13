@@ -74,6 +74,21 @@ describe('iterated options', () => {
     }
   });
 
+  it('skips carousel images that are not strings', () => {
+    const images = [42, null, {}, [], 'https://example.com/a.png'];
+    const local = { ...config, data: { ...config.data, images } };
+    for (const option of [images, { key: 'data.images' }]) {
+      expect(
+        ImageCarouselComponent.resolveOptions(
+          { images: option },
+          local,
+          {},
+          {} as any
+        ).images
+      ).to.deep.equal(['https://example.com/a.png']);
+    }
+  });
+
   it('skips layout zones that are not objects with a rect', () => {
     const rect = { x: 0, y: 0, width: 100, height: 100 };
     const zones = [null, 'x', 1, [], { id: 'norect' }, { id: 'z1', rect }];
