@@ -191,6 +191,65 @@ defmodule Castmill.Widgets.Authoring.OpsTest do
     end
   end
 
+  describe "budget" do
+    setup do
+      big = List.duplicate(%{"type" => "text", "opts" => %{"text" => "x"}}, 14_000)
+      %{document: @fixture["document"], big: big}
+    end
+
+    test "nodes moved into the template count against it", %{document: document, big: big} do
+      ops = [
+        %{"op" => "add", "path" => "/settings/nodes", "value" => big},
+        %{"op" => "move", "from" => "/settings/nodes", "path" => "/template/components"}
+      ]
+
+      assert {:error, {:invalid_op, 1, "the template would exceed " <> _}} =
+               Ops.apply_ops(document, ops)
+    end
+
+    test "copies and moves count the value they overwrite", %{document: document} do
+      # A template just under the node budget.
+      nodes = List.duplicate(%{"type" => "text"}, 13_000)
+      document = put_in(document, ["template", "components"], nodes)
+      document = put_in(document, ["settings", "nodes"], nodes)
+
+      assert {:ok, _} =
+               Ops.apply_ops(document, [
+                 %{
+                   "op" => "copy",
+                   "from" => "/template/components",
+                   "path" => "/template/components"
+                 },
+                 %{"op" => "move", "from" => "/settings/nodes", "path" => "/template/components"}
+               ])
+    end
+
+    test "a value bigger than the budget is rejected before it is added", %{document: document} do
+      value = String.duplicate("x", 8_000_000)
+
+      assert {:error, {:invalid_op, 0, "the draft would exceed " <> _}} =
+               Ops.apply_ops(document, [
+                 %{"op" => "add", "path" => "/settings/x", "value" => value}
+               ])
+    end
+
+    test "ops that shrink a document over the budget apply", %{document: document, big: big} do
+      document = put_in(document, ["template", "components"], big)
+
+      assert {:ok, %{document: document}} =
+               Ops.apply_ops(document, [
+                 %{"op" => "remove", "path" => "/template/components/0"},
+                 %{
+                   "op" => "replace",
+                   "path" => "/template/components/1",
+                   "value" => %{"type" => "text"}
+                 }
+               ])
+
+      assert length(document["template"]["components"]) == 13_999
+    end
+  end
+
   test "overlap?/2 compares pointers by prefix" do
     assert Ops.overlap?(["/template/components"], ["/template/components/1/style"])
     assert Ops.overlap?(["/template/components/1/style/color"], ["/template/components/1"])

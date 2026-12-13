@@ -2413,6 +2413,89 @@
       ]
     },
     {
+      "name": "list items the player resolves to are data, while list binding items are bindings",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "paginated-list",
+              "name": "raw",
+              "opts": {
+                "items": [{ "key": 123, "label": "Hello" }],
+                "pageDuration": 5000
+              },
+              "component": {
+                "type": "text",
+                "name": "label",
+                "opts": { "text": { "key": "$.label" } }
+              }
+            },
+            {
+              "type": "scroller",
+              "name": "bound",
+              "opts": { "items": { "list": { "items": [{ "key": 9 }] } } },
+              "component": {
+                "type": "text",
+                "name": "item",
+                "opts": { "text": { "key": "$" } }
+              }
+            },
+            {
+              "type": "paginated-list",
+              "name": "branches",
+              "opts": {
+                "items": {
+                  "first": [
+                    [{ "key": 1 }],
+                    {
+                      "cond": {
+                        "key": "options.x",
+                        "eq": 1,
+                        "then": [{ "key": 2 }],
+                        "else": {
+                          "switch": {
+                            "key": "options.y",
+                            "cases": { "a": [{ "key": 3 }], "default": [] }
+                          }
+                        }
+                      }
+                    },
+                    { "list": { "key": "data.rows", "item": [{ "key": 4 }] } }
+                  ]
+                },
+                "pageDuration": {
+                  "cond": { "key": "options.z", "then": [{ "key": 5 }] }
+                }
+              },
+              "component": {
+                "type": "text",
+                "name": "branch",
+                "opts": { "text": { "key": "$.label" } }
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "malformed-binding",
+          "path": "/template/components/1/opts/items/list/items/0/key",
+          "node_name": "bound",
+          "params": { "binding": "key", "expected": "a string key" }
+        },
+        {
+          "severity": "error",
+          "rule": "malformed-binding",
+          "path": "/template/components/2/opts/pageDuration/cond/then/0/key",
+          "node_name": "branches",
+          "params": { "binding": "key", "expected": "a string key" }
+        }
+      ]
+    },
+    {
       "name": "switch case labels are values, not binding operators",
       "widget": {
         "template": {

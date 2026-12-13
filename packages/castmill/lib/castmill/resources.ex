@@ -1845,11 +1845,14 @@ defmodule Castmill.Resources do
   The files can be larger than the upload they replace, so they must fit in
   the storage limits (`Castmill.Quotas.check_storage/2`, not counting the
   media's own reservation); otherwise the media is set `:failed` instead and
-  the files are deleted (`Castmill.StorageCleanups`).
+  the files are deleted (`Castmill.StorageCleanups`). The files are also
+  deleted when the media can no longer complete (it was deleted or failed, or
+  its reservation lapsed, while transcoding), unless a file record uses them.
 
   Returns `{:ok, %{context => %Castmill.Files.File{}}}` or
   `{:error, reason}` (`:storage_quota_exceeded` or
-  `:network_storage_exceeded` when the files do not fit).
+  `:network_storage_exceeded` when the files do not fit, `:not_transcoding`
+  when the media can no longer complete).
   """
   def complete_media_transcode(media_id, organization_id, files) do
     Repo.transaction(fn ->
@@ -1869,30 +1872,36 @@ defmodule Castmill.Resources do
     end)
     |> case do
       {:error, {:exceeded, error}} ->
-        reject_transcoded_files(media_id, organization_id, files)
+        delete_transcoded_files(organization_id, files)
+
+        fail_media_transcode(
+          media_id,
+          organization_id,
+          "Not enough storage for the transcoded files"
+        )
+
         media_storage_result(error)
+
+      {:error, :not_transcoding} = error ->
+        delete_transcoded_files(organization_id, files)
+        error
 
       result ->
         result
     end
   end
 
-  # Deletes the files of a media that do not fit in the storage limits
-  # (`Castmill.StorageCleanups`) and fails the media like any other failed
-  # transcoding (`fail_media_transcode/3`).
-  defp reject_transcoded_files(media_id, organization_id, files) do
+  # Deletes the uploaded files of a rejected completion
+  # (`Castmill.StorageCleanups`). Files that a file record still uses, such
+  # as the same outputs stored by a concurrent successful completion, are
+  # kept.
+  defp delete_transcoded_files(organization_id, files) do
     files
     |> Enum.map(fn {_context, {uri, _size, _mimetype}} ->
       {"file", %{"uri" => uri, "organization_id" => organization_id}}
     end)
     |> Castmill.StorageCleanups.record()
     |> Castmill.StorageCleanups.run_soon()
-
-    fail_media_transcode(
-      media_id,
-      organization_id,
-      "Not enough storage for the transcoded files"
-    )
   end
 
   defp store_transcoded_files(media_id, organization_id, files) do

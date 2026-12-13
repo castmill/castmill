@@ -73,14 +73,7 @@ defmodule Castmill.Workers.ImageTranscoder do
 
         # Update media progress (it stays :transcoding until its files are
         # stored) and broadcast it
-        Castmill.Resources.update_media_transcode(media_id,
-          status: :transcoding,
-          status_message: "#{new_progress}"
-        )
-
-        Phoenix.PubSub.broadcast(Castmill.PubSub, "resource:media:#{media_id}", %{
-          status_message: "#{new_progress}"
-        })
+        Helpers.report_progress(media_id, new_progress)
 
         {new_progress, Map.put(acc_files, context, {uri, file_size, mimetype})}
       end)

@@ -505,7 +505,7 @@ defmodule Castmill.Widgets.Authoring do
 
   @doc """
   The validation report of a draft (`Castmill.Widgets.Validation.report/2` of its
-  compiled widget, with the active fixture's data as sample data). Findings in
+  compiled widget, with the active fixture's data and options as sample values). Findings in
   the template also have the `node_id` (`$id`) of the node they are in.
   Unresolvable asset placeholders are an `asset` error.
   """
@@ -536,7 +536,13 @@ defmodule Castmill.Widgets.Authoring do
     # The widget's integration (`meta`) is not part of the draft, but its choices
     # providers are validated against it.
     meta = Repo.one(from(w in Widget, where: w.id == ^draft.widget_id, select: w.meta))
-    report = Validation.report(Map.put(widget, "meta", meta), data: fixture && fixture["data"])
+
+    report =
+      Validation.report(Map.put(widget, "meta", meta),
+        data: fixture && (fixture["data"] || %{}),
+        options: fixture && (fixture["options"] || %{})
+      )
+
     nodes = Ops.nodes(draft.template)
 
     %{

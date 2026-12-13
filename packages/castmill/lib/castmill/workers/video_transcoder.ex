@@ -389,11 +389,7 @@ defmodule Castmill.Workers.VideoTranscoder do
           # TODO: only broadcast if progress has changed
 
           # Update media status and broadcast progress
-          Resources.update_media_transcode(media_id, status_message: "#{progress}")
-
-          Phoenix.PubSub.broadcast(Castmill.PubSub, "resource:media:#{media_id}", %{
-            status_message: "#{progress}"
-          })
+          Helpers.report_progress(media_id, progress)
 
         :error ->
           # Ignore invalid values like "N/A" and do nothing
@@ -478,19 +474,7 @@ defmodule Castmill.Workers.VideoTranscoder do
   # its upload reservation) until `Resources.complete_media_transcode/3`
   # stores its files and sets it `:ready`. Public for tests only.
   @doc false
-  def notify_media_progress(media_id, progress) do
-    Resources.update_media_transcode(media_id,
-      status: :transcoding,
-      status_message: "#{progress}"
-    )
-
-    Phoenix.PubSub.broadcast(Castmill.PubSub, "resource:media:#{media_id}", %{
-      status_message: "#{progress}",
-      status: :transcoding,
-      files: nil,
-      size: nil
-    })
-  end
+  def notify_media_progress(media_id, progress), do: Helpers.report_progress(media_id, progress)
 
   # Tells the organization (naming the uploader if known) and connected
   # dashboards that the media is ready.
