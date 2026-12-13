@@ -933,6 +933,43 @@ defmodule Castmill.Widgets.AuthoringTest do
                Authoring.clone(ctx.organization.id, ctx.user.id, source.id)
 
       assert again.name == base <> " (3)"
+
+      # A clone of the shortened clone keeps numbering its base.
+      assert {:ok, %{widget: third}} =
+               Authoring.clone(ctx.organization.id, ctx.user.id, clone.id)
+
+      assert third.name == base <> " (4)"
+    end
+
+    test "numbers a clone's clone from the base name, ignoring case", ctx do
+      name = "Clock #{System.unique_integer([:positive])}"
+      source = widget_fixture(%{name: name})
+      widget_fixture(%{name: String.upcase(name) <> " (2)"})
+
+      assert {:ok, %{widget: clone}} =
+               Authoring.clone(ctx.organization.id, ctx.user.id, source.id)
+
+      assert clone.name == name <> " (3)"
+
+      assert {:ok, %{widget: again}} =
+               Authoring.clone(ctx.organization.id, ctx.user.id, clone.id)
+
+      assert again.name == name <> " (4)"
+
+      assert {:ok, %{widget: lower}} =
+               Authoring.clone(ctx.organization.id, ctx.user.id, source.id, String.downcase(name))
+
+      assert lower.name == String.downcase(name) <> " (5)"
+    end
+
+    test "keeps a trailing number that belongs to the name", ctx do
+      name = "Report #{System.unique_integer([:positive])} (2024)"
+      source = widget_fixture(%{name: name})
+
+      assert {:ok, %{widget: clone}} =
+               Authoring.clone(ctx.organization.id, ctx.user.id, source.id)
+
+      assert clone.name == name <> " (2)"
     end
 
     test "widgets that are not available can't be cloned", ctx do

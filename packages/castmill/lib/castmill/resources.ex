@@ -1913,6 +1913,10 @@ defmodule Castmill.Resources do
         delete_transcoded_files(organization_id, files)
         error
 
+      {:ok, _files} = result ->
+        delete_staged_input(media_id)
+        result
+
       result ->
         result
     end
@@ -1976,12 +1980,35 @@ defmodule Castmill.Resources do
           size: nil
         })
 
+        delete_staged_input(media_id)
         :ok
 
       error ->
         error
     end
   end
+
+  # A media that is `:ready` or `:failed` is never transcoded again (jobs and
+  # job recovery skip it), so the input its upload staged is deleted.
+  defp delete_staged_input(media_id) do
+    from(m in Media, where: m.id == ^media_id, select: m.upload_uri)
+    |> Repo.one()
+    |> delete_staged_upload()
+  end
+
+  @doc """
+  Deletes an upload's staged input (a media's `upload_uri`: a `file://` path
+  or an `s3://` object). Called once nothing will transcode it: the media is
+  `:ready`, `:failed` or deleted, or it was never created.
+  """
+  def delete_staged_upload("file://" <> path), do: File.rm(path)
+
+  def delete_staged_upload("s3://" <> bucket_and_key) do
+    [bucket, key] = String.split(bucket_and_key, "/", parts: 2)
+    ExAws.S3.delete_object(bucket, key) |> ExAws.request()
+  end
+
+  def delete_staged_upload(_uri), do: :ok
 
   @doc """
     Updates a media. Note that only the name of a media can be updated, the rest
@@ -2058,6 +2085,10 @@ defmodule Castmill.Resources do
           {:ok, struct} -> struct
           {:error, changeset} -> raise "Failed to delete media: #{inspect(changeset)}"
         end
+      end)
+      |> tap(fn
+        {:ok, deleted} -> delete_staged_upload(deleted.upload_uri)
+        _error -> :ok
       end)
     end
   end

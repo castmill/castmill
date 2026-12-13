@@ -1,5 +1,5 @@
 {
-  "$comment": "Template lint rule table, shared by Castmill.Widgets.TemplateLint (Elixir) and lintTemplate (@castmill/player/lint). Edit it here; both read it. A css property ending in * matches every property with that prefix; a css value pattern with `properties` only applies to those properties. Values are matched as the CSS text a style value can render (ASCII lowercased, url(...) and quoted strings blanked), where a value only known on the player renders as `opaque` (U+FDD0): patterns spell out ASCII token boundaries (never \\b, \\w or \\d, which differ between PCRE and JavaScript) and count `opaque` as unknown text, never as a boundary. A css value pattern reads at most `limits.cssWindow` characters, counting the one after a match, except for a repeated character class that may be empty (the arguments of rgb()/hsl()), which shorter text matches too, and no match holds a `cssBreak` character after its first. Cases: packages/player/tests/fixtures/template-lint-cases.json. Docs: agents/systems/WIDGET-TEMPLATE-LINT.md.",
+  "$comment": "Template lint rule table, shared by Castmill.Widgets.TemplateLint (Elixir) and lintTemplate (@castmill/player/lint). Edit it here; both read it. A css property ending in * matches every property with that prefix; a css value pattern with `properties` only applies to those properties. Values are matched as the CSS text a style value can render (ASCII lowercased, url(...) and quoted strings blanked), where a value only known on the player renders as `opaque` (U+FDD0): patterns spell out ASCII token boundaries (never \\b, \\w or \\d, which differ between PCRE and JavaScript) and count `opaque` as unknown text, never as a boundary. A css value pattern reads at most `limits.cssWindow` characters, counting the one after a match, except for a repeated character class that may be empty (the arguments of rgb()/hsl()), which shorter text matches too, and no match holds a `cssBreak` character after its first. A component's `optTypes` names the JSON type the player requires of a literal opt; null and bindings always pass. Cases: packages/player/tests/fixtures/template-lint-cases.json. Docs: agents/systems/WIDGET-TEMPLATE-LINT.md.",
   "version": 1,
   "nodeKeys": [
     "type",
@@ -61,6 +61,7 @@
         "errorCorrectionLevel",
         "duration"
       ],
+      "optTypes": { "content": "string" },
       "requiresOpts": true,
       "animations": true
     },
@@ -323,6 +324,11 @@
       "severity": "error",
       "category": "structure",
       "message": "A {type} needs an opts object."
+    },
+    "opt-type": {
+      "severity": "error",
+      "category": "structure",
+      "message": "opts.{opt} of a {type} must be a {expected} or a binding."
     },
     "unknown-key": {
       "severity": "warning",

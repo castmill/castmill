@@ -9149,6 +9149,132 @@
           "params": {}
         }
       ]
+    },
+    {
+      "name": "a qr-code needs string content unless it is unset or a binding",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "qr-code",
+              "name": "number",
+              "opts": {
+                "content": 42
+              }
+            },
+            {
+              "type": "qr-code",
+              "name": "object",
+              "opts": {
+                "content": {
+                  "url": "x"
+                }
+              }
+            },
+            {
+              "type": "qr-code",
+              "name": "array",
+              "opts": {
+                "content": ["x"]
+              }
+            },
+            {
+              "type": "qr-code",
+              "name": "flag",
+              "opts": {
+                "content": true
+              }
+            },
+            {
+              "type": "qr-code",
+              "name": "text",
+              "opts": {
+                "content": "https://example.com"
+              }
+            },
+            {
+              "type": "qr-code",
+              "name": "unset",
+              "opts": {
+                "content": null
+              }
+            },
+            {
+              "type": "qr-code",
+              "name": "bound",
+              "opts": {
+                "content": {
+                  "key": "options.url",
+                  "default": ""
+                }
+              }
+            },
+            {
+              "type": "qr-code",
+              "name": "formatted",
+              "opts": {
+                "content": {
+                  "fmt": "{options.url}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "opt-type",
+          "path": "/template/components/0/opts/content",
+          "node_name": "number",
+          "params": {
+            "expected": "string",
+            "opt": "content",
+            "type": "qr-code"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "opt-type",
+          "path": "/template/components/1/opts/content",
+          "node_name": "object",
+          "params": {
+            "expected": "string",
+            "opt": "content",
+            "type": "qr-code"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "opt-type",
+          "path": "/template/components/2/opts/content",
+          "node_name": "array",
+          "params": {
+            "expected": "string",
+            "opt": "content",
+            "type": "qr-code"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "opt-type",
+          "path": "/template/components/3/opts/content",
+          "node_name": "flag",
+          "params": {
+            "expected": "string",
+            "opt": "content",
+            "type": "qr-code"
+          }
+        }
+      ],
+      "messages": [
+        "/template/components/0/opts/content: opts.content of a qr-code must be a string or a binding.",
+        "/template/components/1/opts/content: opts.content of a qr-code must be a string or a binding.",
+        "/template/components/2/opts/content: opts.content of a qr-code must be a string or a binding.",
+        "/template/components/3/opts/content: opts.content of a qr-code must be a string or a binding."
+      ]
     }
   ]
 }

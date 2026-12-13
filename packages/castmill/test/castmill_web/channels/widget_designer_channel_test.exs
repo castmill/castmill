@@ -227,6 +227,27 @@ defmodule CastmillWeb.WidgetDesignerChannelTest do
     refute_push "presence_state", _
   end
 
+  test "keeps any fixture name authoring accepts in the view state", ctx do
+    {:ok, _, socket} = join_as(ctx.users.manager, ctx.widget.id)
+    assert_push "presence_state", _
+
+    # 255 codepoints (765 bytes) is a valid fixture name; 256 is not.
+    name = String.duplicate("示", 255)
+    assert_reply push(socket, "view", %{"fixture" => name, "selected" => "a"}), :ok
+    assert [%{view: %{"fixture" => ^name}}] = state(ctx)
+
+    assert_reply push(socket, "view", %{"fixture" => name <> "示", "selected" => "a"}), :ok
+    assert [%{view: view}] = state(ctx)
+    assert view == %{"selected" => "a"}
+
+    # A node id is still a short scalar.
+    assert_reply push(socket, "view", %{"selected" => String.duplicate("x", 129)}), :ok
+    assert [%{view: view}] = state(ctx)
+    assert view == %{}
+  end
+
+  defp state(ctx), do: WidgetDesignerChannel.designer_state(ctx.widget.id, ctx.organization.id)
+
   test "tracks open designers and their view state", ctx do
     {:ok, _, socket} = join_as(ctx.users.manager, ctx.widget.id)
     assert_push "presence_state", _

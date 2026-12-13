@@ -1331,24 +1331,56 @@ defmodule Castmill.Widgets.Authoring do
     end
   end
 
+  # Names differing only in case read as the same widget, so they are taken
+  # too. A taken name that is itself a numbered copy (e.g. a clone's clone) is
+  # numbered from its base: "Clock (3)", not "Clock (2) (2)". A trailing number
+  # that belongs to the name (e.g. "Report (2024)") is kept.
   defp unique_name(name) when is_binary(name) do
     name = String.trim(name)
-    taken? = &Repo.exists?(from(w in Widget, where: w.name == ^&1))
+
+    taken? =
+      &Repo.exists?(
+        from(w in Widget, where: fragment("lower(?)", w.name) == ^String.downcase(&1))
+      )
 
     if name == "" or not taken?.(name) do
       name
     else
+      base = copy_base(name) || name
+
       # The suffix must fit the column, so the base name is shortened for it.
       2..1_000_000
       |> Stream.map(fn n ->
         suffix = " (#{n})"
-        truncate_codepoints(name, @max_label_length - String.length(suffix)) <> suffix
+        truncate_codepoints(base, @max_label_length - String.length(suffix)) <> suffix
       end)
       |> Enum.find(&(not taken?.(&1)))
     end
   end
 
   defp unique_name(_name), do: nil
+
+  # The name `name` numbers, when it is a numbered copy: it ends in a " (n)"
+  # suffix and a widget exists whose name, given that suffix, gives `name`
+  # (the base itself, or a longer name shortened to the base to fit it).
+  defp copy_base(name) do
+    with [_, base, suffix] <- Regex.run(~r/^(.*\S)( \(\d+\))$/us, name),
+         true <-
+           Repo.exists?(
+             from(w in Widget,
+               where:
+                 fragment("lower(?)", w.name) == ^String.downcase(base) or
+                   (fragment("left(lower(?), ?)", w.name, ^length(String.codepoints(base))) ==
+                      ^String.downcase(base) and
+                      fragment("char_length(?)", w.name) >
+                        ^(@max_label_length - String.length(suffix)))
+             )
+           ) do
+      base
+    else
+      _ -> nil
+    end
+  end
 
   # The longest prefix of whole graphemes with at most `max` codepoints.
   defp truncate_codepoints(string, max) do

@@ -18,7 +18,10 @@ defmodule Castmill.StorageCleanups do
     * `"widget_asset_keys"` – widget designer uploads stored under a slug
       (`%{"slug", "keys"}`), released with
       `Castmill.Widgets.Packages.release_assets/3`: deleted only when no kept
-      version, draft or saved playlist item uses them.
+      version, draft or saved playlist item uses them;
+    * `"staged_upload"` – an unfinished upload's staged input (`%{"uri"}`, a
+      media's `upload_uri`), deleted with
+      `Castmill.Resources.delete_staged_upload/1`.
   """
 
   import Ecto.Query
@@ -112,6 +115,14 @@ defmodule Castmill.StorageCleanups do
          data: %{"slug" => slug, "keys" => keys}
        }),
        do: safely(fn -> Castmill.Widgets.Packages.release_assets(slug, keys, retry: false) end)
+
+  defp perform(%StorageCleanup{kind: "staged_upload", data: %{"uri" => uri}}) do
+    case safely(fn -> Castmill.Resources.delete_staged_upload(uri) end) do
+      {:error, :enoent} -> :ok
+      {:ok, _} -> :ok
+      other -> other
+    end
+  end
 
   defp perform(%StorageCleanup{} = cleanup), do: {:error, {:unknown_cleanup, cleanup.kind}}
 

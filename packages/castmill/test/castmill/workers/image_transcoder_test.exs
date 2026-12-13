@@ -134,4 +134,47 @@ defmodule Castmill.Workers.ImageTranscoderTest do
     assert Repo.get!(Media, media.id).status_message == "job stalled more than allowable limit"
     refute_received %{status: :failed}
   end
+
+  describe "the input staged by the upload" do
+    setup %{media: media} do
+      path = Path.join(System.tmp_dir!(), "staged_#{media.id}.png")
+      Image.new!(64, 64, color: :red) |> Image.write!(path)
+      on_exit(fn -> File.rm(path) end)
+
+      media = media |> Ecto.Changeset.change(upload_uri: "file://" <> path) |> Repo.update!()
+      %{media: media, path: path}
+    end
+
+    test "is deleted once the media is ready", %{media: media, path: path} do
+      assert {:ok, %{"status" => "ready"}} =
+               ImageTranscoder.process(job(media, "file://" <> path))
+
+      refute File.exists?(path)
+    end
+
+    test "is kept for a retry and deleted once the job fails for good", %{
+      media: media,
+      path: path
+    } do
+      File.write!(path, "not an image")
+      job = &Map.put(job(media, "file://" <> path, attempts: 2), :attempts_made, &1)
+
+      capture_log(fn -> assert {:error, _} = ImageTranscoder.process(job.(0)) end)
+      assert File.exists?(path)
+
+      capture_log(fn -> assert {:error, _} = ImageTranscoder.process(job.(1)) end)
+      assert Repo.get!(Media, media.id).status == :failed
+      refute File.exists?(path)
+    end
+
+    test "is deleted when BullMQ fails the job without returning", %{media: media, path: path} do
+      ImageTranscoder.on_failed(job(media, "file://" <> path), "job stalled")
+      refute File.exists?(path)
+    end
+
+    test "is deleted with its media", %{media: media, path: path} do
+      assert {:ok, _} = Resources.delete_media(media)
+      refute File.exists?(path)
+    end
+  end
 end

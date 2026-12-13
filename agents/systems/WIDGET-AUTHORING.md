@@ -191,7 +191,11 @@ placeholder template that is never played.
   `options_schema`, `data_schema`, `fonts`, `translations`, `fixtures`,
   `active_fixture`, `settings`).
 - Names and slugs are made unique globally (`Name (2)`, `name-2`), so a name
-  taken by another organization neither fails nor leaks.
+  taken by another organization neither fails nor leaks. Names are compared
+  ignoring case, and a taken name that is a numbered copy (its base without
+  ` (n)` exists, or was shortened to fit the suffix) is numbered from its base
+  (`Name (3)`, never `Name (2) (2)`). A number that belongs to the name is
+  kept: `Report (2024)` clones to `Report (2024) (2)`.
 - A starter's own name and description are not copied into the widget's
   translations.
 - `clone(org, actor, widget_id, name \\ nil)` works on any widget available to
@@ -226,8 +230,10 @@ placeholder template that is never played.
     reference is released. Any other removed reference (e.g. a saved playlist
     item's options) is caught by the daily `Packages.release_deferred_assets/0`
     (run by `Castmill.Workers.FeedMediaCleanup`). `missing_asset_dirs/1`
-    scans each source table once for all the directories, serializing each
-    row once and matching its text with the directory pattern.
+    is one indexed lookup in `widget_asset_dir_refs`: triggers on the source
+    tables (`Packages.dir_sources/0`) record the directories each row
+    references in the writing transaction, so a check never scans other
+    widgets' or tenants' rows.
   - Assets of organization widgets uploaded as ZIPs (`/widget_assets/<slug>/`,
     deleted with the widget) are copied to the clone's directory and its URLs
     rewritten.

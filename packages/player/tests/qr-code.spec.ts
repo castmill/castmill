@@ -167,6 +167,20 @@ describe('QR code component', () => {
     });
   });
 
+  it('renders no code when a binding resolves to a non-string value', async () => {
+    for (const content of [
+      { key: '$.missing', default: 42 },
+      { key: '$.flag' },
+      { switch: { key: '$.kind', cases: { default: 7 } } },
+    ]) {
+      await showQRCode({ flag: true } as any, content, (root) => {
+        const component = root.querySelector('[data-component="qr-code"]');
+        expect(component).to.not.equal(null);
+        expect(component!.querySelector('svg')).to.equal(null);
+      });
+    }
+  });
+
   it('renders bound broker content as an SVG when TextEncoder is unavailable', async () => {
     await withoutTextEncoder(() =>
       showQRCode(

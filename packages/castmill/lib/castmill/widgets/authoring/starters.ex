@@ -11,6 +11,8 @@ defmodule Castmill.Widgets.Authoring.Starters do
   `update_interval_seconds`.
   """
 
+  alias Castmill.Widgets.Schema
+
   @dir Path.expand("../../../../priv/widget_starters", __DIR__)
   @paths @dir |> Path.join("*.json") |> Path.wildcard() |> Enum.sort()
   for path <- @paths, do: @external_resource(path)
@@ -78,7 +80,7 @@ defmodule Castmill.Widgets.Authoring.Starters do
         end),
       "fonts" => starter["fonts"] || [],
       "assets" => %{},
-      "fixtures" => starter["fixtures"] || [],
+      "fixtures" => Enum.map(starter["fixtures"] || [], &with_defaults(&1, starter)),
       "active_fixture" => starter["active_fixture"],
       "settings" => %{
         "description" => nil,
@@ -86,5 +88,17 @@ defmodule Castmill.Widgets.Authoring.Starters do
         "update_interval_seconds" => starter["update_interval_seconds"] || 60
       }
     }
+  end
+
+  # The preview resolves options from the fixture (and the bindings' own
+  # defaults), not from the options schema, so a fixture carries the schema
+  # defaults of the options it does not set.
+  defp with_defaults(fixture, starter) do
+    case Schema.validate_data(starter["options_schema"], fixture["options"] || %{},
+           embedded_images: true
+         ) do
+      {:ok, options} -> Map.put(fixture, "options", options)
+      {:error, _} -> fixture
+    end
   end
 end

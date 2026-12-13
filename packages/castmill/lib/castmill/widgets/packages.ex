@@ -588,8 +588,8 @@ defmodule Castmill.Widgets.Packages do
 
   # A stored key's content-hash directory, inside a URL or a key (`asset_key/3`).
   @asset_dir ~r"widget-assets/[^/\"\\\s?#]+/[0-9a-f]{16}/"
-  # The same pattern for PostgreSQL (`missing_asset_dirs/1`).
-  @asset_dir_sql ~S(widget-assets/[^/"\\[:space:]?#]+/[0-9a-f]{16}/)
+  # The `widget_asset_dir_refs` triggers (`missing_asset_dirs/1`) match the
+  # same pattern in PostgreSQL.
 
   @doc """
   The content-hash directories (`widget-assets/<slug>/<hash>/`) of the stored
@@ -649,34 +649,22 @@ defmodule Castmill.Widgets.Packages do
   def missing_asset_dirs(dirs) do
     dirs = Enum.uniq(dirs)
 
-    # One scan per source, each over all the directories not found yet.
+    # `widget_asset_dir_refs` indexes the directories each row of the
+    # `@dir_sources` references, kept by triggers in the writing transaction.
     kept =
-      Enum.reduce(@dir_sources, MapSet.new(), fn source, kept ->
-        case Enum.reject(dirs, &MapSet.member?(kept, &1)) do
-          [] -> kept
-          left -> left |> dirs_in(source) |> MapSet.new() |> MapSet.union(kept)
-        end
-      end)
+      Repo.query!(
+        "SELECT DISTINCT dir FROM widget_asset_dir_refs WHERE dir = ANY($1)",
+        [dirs]
+      ).rows
+      |> List.flatten()
+      |> MapSet.new()
 
     Enum.reject(dirs, &MapSet.member?(kept, &1))
   end
 
-  # The directories among `dirs` that `source` uses. Each row's fields are
-  # serialized and scanned once (`@asset_dir`), whatever the number of `dirs`.
-  defp dirs_in(dirs, {schema, fields}) do
-    text =
-      Enum.map_join(fields, ", ", &~s|r."#{schema.__schema__(:field_source, &1)}"::text|)
-
-    Repo.query!(
-      """
-      SELECT DISTINCT m.dir[1] FROM "#{schema.__schema__(:source)}" AS r
-      CROSS JOIN LATERAL regexp_matches(concat_ws(' ', #{text}), $1, 'g') AS m(dir)
-      WHERE m.dir[1] = ANY($2)
-      """,
-      [@asset_dir_sql, dirs]
-    ).rows
-    |> List.flatten()
-  end
+  @doc false
+  # The tables and columns whose writes maintain `widget_asset_dir_refs`.
+  def dir_sources, do: @dir_sources
 
   defp widget_attrs(widget_data, slug, urls) do
     integration = widget_data["integration"]

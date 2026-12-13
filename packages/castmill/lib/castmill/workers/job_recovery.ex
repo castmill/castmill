@@ -178,9 +178,11 @@ defmodule Castmill.Workers.JobRecovery do
     end
   end
 
+  # A failed media is never transcoded again, so its staged input is deleted.
   defp mark_expired_media do
-    {count, _} =
+    {count, upload_uris} =
       Castmill.Quotas.expired_uploads(Media)
+      |> select([m], m.upload_uri)
       |> Repo.update_all(
         set: [
           status: :failed,
@@ -188,6 +190,7 @@ defmodule Castmill.Workers.JobRecovery do
         ]
       )
 
+    Enum.each(upload_uris, &Castmill.Resources.delete_staged_upload/1)
     count
   end
 end
