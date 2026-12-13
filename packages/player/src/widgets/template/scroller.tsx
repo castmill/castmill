@@ -10,7 +10,7 @@ import {
 } from 'solid-js';
 import { getLogicalSize } from '../../utils/logical-size';
 import { Item } from './item';
-import { resolveOption, TemplateConfig } from './binding';
+import { resolveArrayOption, resolveOption, TemplateConfig } from './binding';
 import {
   TemplateComponent,
   TemplateComponentType,
@@ -137,7 +137,7 @@ export class ScrollerComponent implements TemplateComponent {
     globals: PlayerGlobals
   ): ScrollerComponentOptions {
     return {
-      items: resolveOption(opts.items, config, context, globals) || [],
+      items: resolveArrayOption(opts.items, config, context, globals),
       direction:
         resolveOption(opts.direction, config, context, globals) || 'left',
       speed: resolveOption(opts.speed, config, context, globals) ?? 100,

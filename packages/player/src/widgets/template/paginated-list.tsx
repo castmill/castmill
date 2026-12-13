@@ -13,7 +13,7 @@ import {
   untrack,
 } from 'solid-js';
 import { Item } from './item';
-import { resolveOption, TemplateConfig } from './binding';
+import { resolveArrayOption, resolveOption, TemplateConfig } from './binding';
 import {
   TemplateComponent,
   TemplateComponentType,
@@ -143,8 +143,12 @@ export class PaginatedListComponent implements TemplateComponent {
     context: any,
     globals: PlayerGlobals
   ): PaginatedListComponentOptions {
-    const resolvedItems =
-      resolveOption(opts.items, config, context, globals) || [];
+    const resolvedItems = resolveArrayOption(
+      opts.items,
+      config,
+      context,
+      globals
+    );
 
     return {
       pageDuration: resolveOption(opts.pageDuration, config, context, globals),
