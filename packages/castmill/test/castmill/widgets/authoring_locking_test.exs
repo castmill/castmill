@@ -446,6 +446,105 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert Repo.get!(Castmill.Widgets.WidgetStoredAsset, key).network_id == target.id
   end
 
+  # Locks the organization in another session, as its deletion does first,
+  # runs `fun` until it waits for that lock, checks it holds none of the locks
+  # the deletion takes next (`free_sql` runs without waiting), and lets it go on.
+  defp waits_for_organization(organization, free_sql, fun) do
+    holder = start_holder()
+    Postgrex.query!(holder, "BEGIN", [])
+
+    Postgrex.query!(holder, "SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [
+      Ecto.UUID.dump!(organization.id)
+    ])
+
+    task =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        fun.()
+      end)
+
+    await_lock_waiters(1)
+    {sql, params} = free_sql
+    assert %{rows: [[true]]} = Postgrex.query!(holder, sql, params)
+    Postgrex.query!(holder, "ROLLBACK", [])
+    Task.await(task, 10_000)
+  end
+
+  test "ops wait for the organization before locking the draft", %{organization: organization} do
+    org_id = organization.id
+
+    {:ok, %{widget: widget, draft: draft}} =
+      Authoring.create_widget(org_id, nil, %{"name" => "Edited", "starter" => "announcement"})
+
+    free = {"SELECT true FROM widget_drafts WHERE id = $1 FOR UPDATE NOWAIT", [draft.id]}
+
+    assert {:ok, _} =
+             waits_for_organization(organization, free, fn ->
+               Authoring.apply_ops(org_id, nil, widget.id, draft.revision, [
+                 %{"op" => "replace", "path" => "/settings/aspect_ratio", "value" => "1:1"}
+               ])
+             end)
+  end
+
+  test "a create waits for the organization before taking other locks", %{
+    organization: organization
+  } do
+    free = {"SELECT pg_try_advisory_xact_lock(hashtext($1))", ["widget-names"]}
+
+    assert {:ok, _} =
+             waits_for_organization(organization, free, fn ->
+               Authoring.create_widget(organization.id, nil, %{
+                 "name" => "Created",
+                 "starter" => "announcement"
+               })
+             end)
+  end
+
+  test "a fixture validated before a concurrent schema change conflicts", %{
+    organization: organization
+  } do
+    org_id = organization.id
+    test_pid = self()
+
+    {:ok, %{widget: widget, draft: draft}} =
+      Authoring.create_widget(org_id, nil, %{"name" => "Sampled", "starter" => "announcement"})
+
+    # A schema change held open, so the fixture write reads the draft before it.
+    schema_change =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Repo.transaction(fn ->
+          {:ok, _} =
+            Authoring.apply_ops(org_id, nil, widget.id, draft.revision, [
+              %{"op" => "add", "path" => "/data_schema/flag", "value" => "boolean"}
+            ])
+
+          send(test_pid, :schema_changed)
+          receive do: (:finish -> :ok)
+        end)
+      end)
+
+    assert_receive :schema_changed, 5_000
+
+    fixture =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Authoring.put_fixture(org_id, nil, widget.id, "Flags", %{
+          "data" => %{"flag" => "yes"}
+        })
+      end)
+
+    await_lock_waiters(1)
+    send(schema_change.pid, :finish)
+    assert {:ok, :ok} = Task.await(schema_change)
+
+    assert {:error, :conflict, current} = Task.await(fixture, 10_000)
+    assert current.data_schema["flag"] == "boolean"
+    refute Enum.any?(current.fixtures, &(&1["name"] == "Flags"))
+  end
+
   describe "an organization losing its widget while an operation waits for its lock" do
     setup %{organization: organization} do
       {:ok, %{widget: widget, draft: draft}} =

@@ -44,6 +44,7 @@ defmodule Castmill.Widgets.TemplateLint do
   # The keys every plain object has (`Object.prototype`): `Model.get` reads them.
   @inherited_keys @table["inheritedKeys"]
   @max_template_bytes @table["limits"]["templateBytes"]
+  @max_template_depth @table["limits"]["templateDepth"]
   @css_candidates @table["limits"]["cssCandidates"]
   @rendered_bytes @table["limits"]["renderedBytes"]
   @rendering_cost @table["limits"]["renderingCost"]
@@ -84,7 +85,28 @@ defmodule Castmill.Widgets.TemplateLint do
     widget = normalize(widget)
     template = widget["template"]
     font_scale = is_map(template) and template["fontScale"] == true
+    depth = json_depth(template)
 
+    {findings, data_keys} =
+      cond do
+        # The player's checks recurse once per level: a deeper template is not checked.
+        depth > @max_template_depth ->
+          limit = %{"depth" => depth, "limit" => @max_template_depth}
+          {[finding("template-depth", "/template", nil, limit)], []}
+
+        is_map(template) ->
+          check_template(template, font_scale)
+
+        true ->
+          {[finding("unknown-type", "/template", nil, %{"type" => nil})], []}
+      end
+
+    Enum.reverse(findings) ++
+      unbound_data_keys(Enum.reverse(data_keys), widget["data_schema"], opts[:data]) ++
+      template_size(template) ++ fonts(widget["fonts"])
+  end
+
+  defp check_template(template, font_scale) do
     ctx = %{
       conditioned: false,
       video_rule: nil,
@@ -94,39 +116,30 @@ defmodule Castmill.Widgets.TemplateLint do
       css: css_rules()
     }
 
-    {findings, data_keys} =
-      if is_map(template) do
-        Process.put(@render_budget, @rendered_bytes)
+    Process.put(@render_budget, @rendered_bytes)
 
-        try do
-          {findings, data_keys} = walk(template, "/template", ctx, {[], []})
+    try do
+      {findings, data_keys} = walk(template, "/template", ctx, {[], []})
 
-          # An overflowing list is the cause to fix first: report it alone.
-          findings =
-            if Enum.any?(findings, &(&1.rule == "video-in-list")),
-              do: Enum.reject(findings, &(&1.rule == "too-many-videos")),
-              else: findings
+      # An overflowing list is the cause to fix first: report it alone.
+      findings =
+        if Enum.any?(findings, &(&1.rule == "video-in-list")),
+          do: Enum.reject(findings, &(&1.rule == "too-many-videos")),
+          else: findings
 
-          # Past the render budget the css checks are incomplete: only they give way.
-          if Process.get(@too_complex) do
-            limit =
-              finding("bindings-too-complex", "/template", nil, %{"limit" => @rendered_bytes})
+      # Past the render budget the css checks are incomplete: only they give way.
+      if Process.get(@too_complex) do
+        limit =
+          finding("bindings-too-complex", "/template", nil, %{"limit" => @rendered_bytes})
 
-            {Enum.reject(findings, &(&1.rule in @css_rule_ids)) ++ [limit], data_keys}
-          else
-            {findings, data_keys}
-          end
-        after
-          Process.delete(@render_budget)
-          Process.delete(@too_complex)
-        end
+        {Enum.reject(findings, &(&1.rule in @css_rule_ids)) ++ [limit], data_keys}
       else
-        {[finding("unknown-type", "/template", nil, %{"type" => nil})], []}
+        {findings, data_keys}
       end
-
-    Enum.reverse(findings) ++
-      unbound_data_keys(Enum.reverse(data_keys), widget["data_schema"], opts[:data]) ++
-      template_size(template) ++ fonts(widget["fonts"])
+    after
+      Process.delete(@render_budget)
+      Process.delete(@too_complex)
+    end
   end
 
   @doc """
@@ -1762,9 +1775,20 @@ defmodule Castmill.Widgets.TemplateLint do
   defp video_counts(_node, %{"video" => true}), do: {1, {}}
 
   defp video_counts(node, spec) do
-    # A `limit` opt mounts at most that many children (`group.tsx`).
+    kids = child_nodes(node, spec)
+    counts = Enum.map(kids, &video_counts/1)
+    videos = mounted_videos(kids, counts, spec, node["opts"])
+
+    {min(@many_videos, videos * mounted_copies(spec, node["opts"])), List.to_tuple(counts)}
+  end
+
+  # The videos of the children that can mount at once. A `limit` opt mounts at most that
+  # many (`group.tsx`), and siblings that need the same key to equal different values
+  # never show together (`isVisible`), so only the worst value of each such key counts,
+  # and the key that shows fewest wins.
+  defp mounted_videos(kids, counts, spec, opts) do
     limit =
-      case node["opts"] do
+      case opts do
         %{"limit" => limit} when is_number(limit) and limit >= 0 ->
           if "limit" in (spec["opts"] || []), do: floor(limit), else: :infinity
 
@@ -1772,17 +1796,97 @@ defmodule Castmill.Widgets.TemplateLint do
           :infinity
       end
 
-    counts = node |> child_nodes(spec) |> Enum.map(&video_counts/1)
+    # Histograms: how many children mount each count of videos (count => children).
+    all = counts |> Enum.map(&elem(&1, 0)) |> Enum.frequencies()
 
-    videos =
-      counts
-      |> Enum.map(&elem(&1, 0))
-      |> Enum.sort(:desc)
-      |> then(&if(limit == :infinity, do: &1, else: Enum.take(&1, limit)))
-      |> Enum.sum()
+    by_key =
+      for {kid, {count, _}} <- Enum.zip(kids, counts),
+          count > 0,
+          {key, value} <- required_values(kid),
+          reduce: %{} do
+        by_key ->
+          update_in(by_key, [Access.key(key, %{}), Access.key(value, %{})], fn histogram ->
+            Map.update(histogram, count, 1, &(&1 + 1))
+          end)
+      end
 
-    {min(@many_videos, videos * mounted_copies(spec, node["opts"])), List.to_tuple(counts)}
+    Enum.reduce(by_key, top_videos(all, limit), fn {_key, classes}, videos ->
+      keyed = classes |> Map.values() |> Enum.reduce(%{}, &merge_histograms(&2, &1, 1))
+
+      worst =
+        classes
+        |> Map.values()
+        |> Enum.map(&(all |> merge_histograms(keyed, -1) |> merge_histograms(&1, 1)))
+        |> Enum.map(&top_videos(&1, limit))
+        |> Enum.max()
+
+      min(videos, worst)
+    end)
   end
+
+  defp merge_histograms(histogram, other, sign),
+    do:
+      Map.merge(histogram, Map.new(other, fn {k, n} -> {k, sign * n} end), fn _, a, b -> a + b end)
+
+  # The videos of the `limit` children that mount the most, by histogram.
+  defp top_videos(histogram, limit) do
+    @many_videos..1//-1
+    |> Enum.reduce({0, limit}, fn count, {videos, left} ->
+      n = min(left, Map.get(histogram, count, 0))
+      {videos + n * count, if(left == :infinity, do: left, else: left - n)}
+    end)
+    |> elem(0)
+  end
+
+  # The values a node's keys must equal for it to show: its `filter`'s scalar entries,
+  # and a `when` that is only a cond on `eq` with a present `then` and an absent `else`
+  # (`isVisible`, `resolveConditionalBinding`).
+  defp required_values(node) when is_map(node) do
+    values =
+      case node["filter"] do
+        filter when is_map(filter) ->
+          for {key, value} <- filter, comparable?(value), into: %{}, do: {key, scalar_key(value)}
+
+        _ ->
+          %{}
+      end
+
+    case node["when"] do
+      %{"cond" => %{"key" => key, "eq" => eq} = cond} = whn
+      when map_size(whn) == 1 and is_binary(key) and not is_map_key(values, key) and
+             not is_nil(eq) ->
+        if comparable?(eq) and not Enum.any?(~w(gte gt lte lt), &Map.has_key?(cond, &1)) and
+             present_literal?(cond["then"]) and absent_literal?(cond["else"]),
+           do: Map.put(values, key, scalar_key(eq)),
+           else: values
+
+      _ ->
+        values
+    end
+  end
+
+  defp required_values(_node), do: %{}
+
+  # Numbers compare alike in both implementations below `exactNumbers`.
+  defp comparable?(value),
+    do: scalar?(value) and not (is_number(value) and abs(value) >= @exact_numbers)
+
+  # JavaScript compares 1 and 1.0 (and -0.0 and 0) as equal.
+  defp scalar_key(value) when is_float(value) and trunc(value) == value, do: trunc(value)
+  defp scalar_key(value), do: value
+
+  # A literal `isPresent` accepts, or one it rejects (`visibility.ts`).
+  defp present_literal?(value),
+    do:
+      value == true or (is_number(value) and value != 0) or
+        (is_binary(value) and not blank?(value))
+
+  defp absent_literal?(value),
+    do:
+      value in [nil, false] or (is_number(value) and value == 0) or
+        (is_binary(value) and blank?(value))
+
+  defp blank?(text), do: Regex.match?(~r/\A#{@space}*\z/u, text)
 
   defp children(acc, node, type, spec, path, ctx) do
     {count, counts} = ctx.videos
@@ -1846,6 +1950,15 @@ defmodule Castmill.Widgets.TemplateLint do
   end
 
   # --- widget level ---------------------------------------------------------------
+
+  # Nesting levels of maps and lists (`jsonStats`).
+  defp json_depth(value) when is_map(value) and not is_struct(value),
+    do: 1 + Enum.reduce(value, 0, fn {_key, item}, depth -> max(depth, json_depth(item)) end)
+
+  defp json_depth(value) when is_list(value),
+    do: 1 + Enum.reduce(value, 0, &max(&2, json_depth(&1)))
+
+  defp json_depth(_value), do: 0
 
   defp template_size(template) do
     bytes = template |> Jason.encode!() |> byte_size()

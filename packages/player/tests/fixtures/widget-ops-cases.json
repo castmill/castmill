@@ -465,6 +465,38 @@
       "error": 0
     },
     {
+      "name": "move a node onto its own address is a no-op",
+      "ops": [
+        {
+          "op": "move",
+          "from": "node:a",
+          "path": "node:a"
+        }
+      ],
+      "values": {
+        "/template/components/0/$id": "a",
+        "/template/components/1/$id": "b"
+      },
+      "touched": [],
+      "reads": []
+    },
+    {
+      "name": "move onto its own pointer is a no-op",
+      "ops": [
+        {
+          "op": "move",
+          "from": "/template/components/0",
+          "path": "/template/components/0"
+        }
+      ],
+      "values": {
+        "/template/components/0/$id": "a",
+        "/template/components/1/$id": "b"
+      },
+      "touched": [],
+      "reads": ["/template", "#root/components"]
+    },
+    {
       "name": "unknown op",
       "ops": [
         {

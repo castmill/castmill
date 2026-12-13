@@ -50,9 +50,9 @@ describe('template lint', () => {
       const covered = new Set(
         cases.flatMap((c: any) => c.expected.map((f: any) => f.rule))
       );
-      // template-size needs a 240 KB template, see the test below.
+      // template-size and template-depth need generated templates, see below.
       const rules = Object.keys(TEMPLATE_LINT_RULES.rules).filter(
-        (rule) => rule !== 'template-size'
+        (rule) => rule !== 'template-size' && rule !== 'template-depth'
       );
       expect(rules.filter((rule) => !covered.has(rule))).to.deep.equal([]);
     });
@@ -80,6 +80,77 @@ describe('template lint', () => {
         params: { bytes, limit },
       },
     ]);
+  });
+
+  describe('nesting depth (same report as Castmill.Widgets.TemplateLint)', () => {
+    const limit = TEMPLATE_LINT_RULES.limits.templateDepth;
+    const nest = (levels: number, wrap: (v: any) => any, inner: any) => {
+      let value = inner;
+      for (let i = 0; i < levels; i++) value = wrap(value);
+      return value;
+    };
+    const depthFinding = (depth: number) => ({
+      severity: 'error',
+      rule: 'template-depth',
+      path: '/template',
+      node_name: null,
+      params: { depth, limit },
+    });
+    // Each builds a template `depth` levels deep: option values, style
+    // bindings and group chains, all checked by recursion.
+    const templates: Record<string, (depth: number) => any> = {
+      'nested option values': (depth) => ({
+        type: 'text',
+        opts: { text: nest(depth - 2, (v) => [v], 'x') },
+      }),
+      'nested concat bindings': (depth) => ({
+        type: 'text',
+        opts: { text: 'x' },
+        style: { width: nest((depth - 2) / 2, (v) => ({ concat: [v] }), 'px') },
+      }),
+      'nested style values': (depth) => ({
+        type: 'text',
+        opts: { text: 'x' },
+        style: { width: nest(depth - 2, (v) => ({ a: v }), 'px') },
+      }),
+      'group chains': (depth) =>
+        nest((depth - 2) / 2, (v) => ({ type: 'group', components: [v] }), {
+          type: 'video',
+          opts: { url: 'v.mp4' },
+        }),
+    };
+
+    for (const [name, template] of Object.entries(templates)) {
+      it(`checks ${name} up to the limit and reports deeper ones`, () => {
+        const findings = (depth: number) =>
+          project(lintTemplate({ template: template(depth) })).filter(
+            (found) => found.rule === 'template-depth'
+          );
+        expect(findings(limit)).to.deep.equal([]);
+        expect(findings(limit + 2)).to.deep.equal([depthFinding(limit + 2)]);
+      });
+    }
+
+    it('reports chains far deeper than the call stack without throwing', () => {
+      const chain = templates['group chains'];
+      expect(project(lintTemplate({ template: chain(14002) }))).to.deep.equal([
+        depthFinding(14002),
+      ]);
+      // JSON.stringify overflows here too: count the bytes per group.
+      const group = '{"type":"group","components":[]}'.length;
+      const video = '{"type":"video","opts":{"url":"v.mp4"}}'.length;
+      const bytes = 20000 * group + video;
+      expect(project(lintTemplate({ template: chain(40002) }))).to.deep.equal([
+        depthFinding(40002),
+        {
+          severity: 'warning',
+          rule: 'template-size',
+          path: '/template',
+          node_name: null,
+          params: { bytes, limit: TEMPLATE_LINT_RULES.limits.templateBytes },
+        },
+      ]);
+    });
   });
 
   it('warns, without blocking, on a product too large to check instead of building it', function () {
