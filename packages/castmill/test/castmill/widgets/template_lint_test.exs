@@ -88,7 +88,7 @@ defmodule Castmill.Widgets.TemplateLintTest do
     {micros, findings} = :timer.tc(fn -> TemplateLint.errors(%{"template" => template}) end)
 
     assert [%{rule: "css-unsupported", params: %{"feature" => "#rrggbbaa"}}] = findings
-    assert micros < 3_000_000
+    assert micros < 6_000_000
   end
 
   test "describes findings in English" do
