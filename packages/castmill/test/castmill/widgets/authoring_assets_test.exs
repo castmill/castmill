@@ -163,6 +163,61 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     assert Quotas.get_network_storage_used(other.id) == byte_size(body)
   end
 
+  test "designer uploads of a moved organization survive deleting its former network", ctx do
+    widget = create(ctx)
+    body = image(10)
+    {:ok, %{draft: %{asset_keys: [key]}}} = put(ctx, widget, "logo", body)
+
+    other = network_fixture()
+
+    {:ok, organization} =
+      Castmill.Organizations.update_organization(ctx.organization, %{network_id: other.id})
+
+    Repo.update_all(from(n in Castmill.Networks.Network, where: n.id == ^ctx.network.id),
+      set: [default_plan_id: nil]
+    )
+
+    Repo.delete_all(from(p in Castmill.Quotas.Plan, where: p.network_id == ^ctx.network.id))
+    {:ok, _} = Networks.delete_network(ctx.network)
+
+    assert Repo.get(Castmill.Widgets.WidgetStoredAsset, key)
+    assert Authoring.storage_used(organization.id) == byte_size(body)
+    assert Authoring.network_storage_used(other.id) == byte_size(body)
+  end
+
+  test "deleting a network deletes the designer uploads of its organizations", ctx do
+    widget = create(ctx)
+    {:ok, %{draft: %{asset_keys: [key]}}} = put(ctx, widget, "logo", image(10))
+
+    Repo.update_all(from(n in Castmill.Networks.Network, where: n.id == ^ctx.network.id),
+      set: [default_plan_id: nil]
+    )
+
+    Repo.delete_all(from(p in Castmill.Quotas.Plan, where: p.network_id == ^ctx.network.id))
+    {:ok, _} = Networks.delete_network(ctx.network)
+
+    refute Repo.get(Castmill.Widgets.WidgetStoredAsset, key)
+  end
+
+  test "a moved organization's retained uploads count in its network when deleted", ctx do
+    widget = create(ctx)
+    body = image(10)
+    {:ok, _} = put(ctx, widget, "logo", body)
+
+    other = network_fixture()
+
+    {:ok, organization} =
+      Castmill.Organizations.update_organization(ctx.organization, %{network_id: other.id})
+
+    {:ok, _} =
+      Castmill.Widgets.set_widget_scope(widget, %{organization_id: nil, network_id: other.id})
+
+    {:ok, _} = Castmill.Organizations.delete_organization(organization)
+
+    assert Authoring.network_storage_used(ctx.network.id) == 0
+    assert Authoring.network_storage_used(other.id) == byte_size(body)
+  end
+
   test "the storage quota and slug locks are held while the file is stored", ctx do
     Application.put_env(:castmill, :public_storage, LockProbe)
     {:ok, _} = Networks.set_storage_limit(ctx.network, 10)

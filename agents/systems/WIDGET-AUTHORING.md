@@ -287,7 +287,11 @@ file the template references as `{{asset:category.name}}`:
    (`Authoring.storage_used/1` sums it by organization, `network_storage_used/1`
    by the organization's current network). Deleting the organization clears
    its `organization_id` but keeps the row, so a file a widget still uses keeps
-   counting toward the network recorded at upload until it is released.
+   counting toward the organization's network (`network_id`, updated when the
+   organization moves to another network) until it is released; deleting that
+   network deletes the row. Authoring transactions (`with_own_widget`, `clone`)
+   share-lock the organization before its widgets and drafts, so they
+   serialize with its deletion and with a network move.
 3. `Packages.store_asset/5` stores it in public storage under a content-hash
    key (`widget-assets/<slug>/<hash>/<category>/<file>`); the slug in the key
    owns it (`Packages.key_owner/1`) and its lock guards it.

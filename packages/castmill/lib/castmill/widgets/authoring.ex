@@ -453,6 +453,8 @@ defmodule Castmill.Widgets.Authoring do
 
       %Widget{slug: source_slug} ->
         Repo.transaction(fn ->
+          lock_organization(organization_id)
+
           # Under the source's asset lock (publish/4 holds it), read afresh: the
           # widget row (share-locked, so its access can't change until commit)
           # and the document. Access may have changed while waiting for the locks.
@@ -1106,8 +1108,8 @@ defmodule Castmill.Widgets.Authoring do
 
   # Runs `fun.(widget)` in a transaction holding a lock on the row of the
   # organization's own widget (`:share`, or `:update` to write the row), taken
-  # after `before.(widget)` (asset locks, which come first in the lock order)
-  # and before the draft's lock. The ownership is checked again on the locked
+  # after the organization's lock (`lock_organization/1`) and `before.(widget)`
+  # (asset locks), and before the draft's lock. The ownership is checked again on the locked
   # row (a transfer, `Widgets.set_widget_scope/2`, locks it for update), so it
   # holds until commit. `fun` returns the result or rolls back. Returns
   # `{:ok, result}` or `{:error, reason}` (`:not_found` when not owned).
@@ -1115,6 +1117,7 @@ defmodule Castmill.Widgets.Authoring do
     with %Widget{} = widget <-
            Widgets.get_organization_widget(organization_id, widget_id) || {:error, :not_found} do
       Repo.transaction(fn ->
+        lock_organization(organization_id)
         before.(widget)
 
         case Widgets.get_organization_widget(organization_id, widget.id, lock: lock) do
@@ -1123,6 +1126,21 @@ defmodule Castmill.Widgets.Authoring do
         end
       end)
     end
+  end
+
+  # Locks the organization (shared) before an authoring transaction locks its
+  # widgets and inserts rows referencing it (widgets, stored assets). Its
+  # deletion locks it and then its widgets (cascade): locking it first here too
+  # serializes the two instead of deadlocking. A shared lock also waits for a
+  # network move to commit, so stored assets record its current network.
+  defp lock_organization(organization_id) do
+    Repo.one(
+      from(o in Castmill.Organizations.Organization,
+        where: o.id == ^organization_id,
+        lock: "FOR SHARE",
+        select: o.id
+      )
+    ) || Repo.rollback(:not_found)
   end
 
   defp lock_slug(%Widget{slug: slug}), do: Packages.lock_slug(slug)

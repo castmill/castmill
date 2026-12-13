@@ -229,10 +229,25 @@ defmodule Castmill.Organizations do
       case organization
            |> Organization.changeset(attrs)
            |> Repo.update() do
-        {:ok, updated_organization} -> updated_organization
-        {:error, changeset} -> Repo.rollback(changeset)
+        {:ok, updated_organization} ->
+          move_stored_assets(updated_organization)
+          updated_organization
+
+        {:error, changeset} ->
+          Repo.rollback(changeset)
       end
     end)
+  end
+
+  # Widget designer uploads record their organization's network (they outlive
+  # the organization, counting there), so they follow it to another network.
+  defp move_stored_assets(%Organization{id: id, network_id: network_id}) do
+    Repo.update_all(
+      from(a in Castmill.Widgets.WidgetStoredAsset,
+        where: a.organization_id == ^id and a.network_id != ^network_id
+      ),
+      set: [network_id: network_id]
+    )
   end
 
   @doc """
