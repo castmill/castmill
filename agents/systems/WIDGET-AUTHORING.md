@@ -180,7 +180,11 @@ placeholder template that is never played.
   `options_schema`, `data_schema`, `fonts`, `translations`, `fixtures`,
   `active_fixture`, `settings`).
 - Names and slugs are made unique globally (`Name (2)`, `name-2`), so a name
-  taken by another organization neither fails nor leaks.
+  taken by another organization neither fails nor leaks. Names are compared
+  ignoring case, and a taken name that is a numbered copy (its base without
+  ` (n)` exists, or was shortened to fit the suffix) is numbered from its base
+  (`Name (3)`, never `Name (2) (2)`). A number that belongs to the name is
+  kept: `Report (2024)` clones to `Report (2024) (2)`.
 - A starter's own name and description are not copied into the widget's
   translations.
 - `clone(org, actor, widget_id, name \\ nil)` works on any widget available to

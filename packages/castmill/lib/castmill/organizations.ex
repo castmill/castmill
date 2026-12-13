@@ -458,7 +458,18 @@ defmodule Castmill.Organizations do
       |> Enum.reject(fn {slug, _keys} -> is_nil(slug) end)
       |> Enum.map(fn {slug, keys} -> {"widget_asset_keys", %{"slug" => slug, "keys" => keys}} end)
 
-    files ++ feed_media ++ widget_assets ++ designer_assets
+    # Ready and failed medias' staged inputs are already deleted.
+    staged_uploads =
+      from(m in Castmill.Resources.Media,
+        where:
+          m.organization_id == ^organization_id and m.status in [:uploading, :transcoding] and
+            not is_nil(m.upload_uri),
+        select: m.upload_uri
+      )
+      |> Repo.all()
+      |> Enum.map(&{"staged_upload", %{"uri" => &1}})
+
+    files ++ feed_media ++ widget_assets ++ designer_assets ++ staged_uploads
   end
 
   @doc """

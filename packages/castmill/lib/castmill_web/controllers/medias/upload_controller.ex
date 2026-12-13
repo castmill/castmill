@@ -131,7 +131,7 @@ defmodule CastmillWeb.UploadController do
 
               {:error, reason} ->
                 # No media tracks the staged input, so nothing else deletes it.
-                delete_staged_upload(destpath)
+                Castmill.Resources.delete_staged_upload(destpath)
                 create_media_error(conn, reason)
             end
 
@@ -170,14 +170,6 @@ defmodule CastmillWeb.UploadController do
       message: "An error occurred while creating the media"
     })
     |> halt()
-  end
-
-  # Deletes an input staged by `upload_file/2` that no media will transcode.
-  defp delete_staged_upload("file://" <> local_path), do: File.rm(local_path)
-
-  defp delete_staged_upload("s3://" <> bucket_and_key) do
-    [bucket, key] = String.split(bucket_and_key, "/", parts: 2)
-    S3.delete_object(bucket, key) |> ExAws.request()
   end
 
   defp storage_message(:network_storage_exceeded),
