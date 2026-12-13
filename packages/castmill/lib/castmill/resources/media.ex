@@ -16,6 +16,11 @@ defmodule Castmill.Resources.Media do
     # (`Castmill.Quotas.reserving_uploads/1`).
     field(:reserved_until, :utc_datetime)
 
+    # Where its upload's input was staged for transcoding (a `file://` or
+    # `s3://` URI), set only by the server, so job recovery
+    # (`Castmill.Workers.JobRecovery`) can transcode it again.
+    field(:upload_uri, :string)
+
     belongs_to(:organization, Castmill.Organizations.Organization,
       foreign_key: :organization_id,
       type: Ecto.UUID

@@ -58,8 +58,18 @@ limits. Every storage writer therefore checks again with
 usage. It takes `Castmill.Quotas.lock_storage/1` (a transaction advisory lock
 on the organization's network, or on the organization when it has none) and
 then runs `check_storage/2`, so writers in a network are serialized until the
-usage they add is committed. Take it after any other lock (row locks, widget
-asset locks) and as late as possible.
+usage they add is committed.
+
+Lock order: `lock_storage/1` first takes the organization row lock
+(`Castmill.Organizations.lock_organization/1`, `FOR SHARE`), which must come
+before any lock on, or insert of, a row of the organization (media, files,
+widgets, widget asset locks). Deleting an organization locks it and then its
+rows, so a writer that locks a child row first can deadlock with it. Writers
+that need child-row locks before the storage check take
+`Organizations.lock_organization/1` explicitly at the start of the transaction
+(as `Castmill.Widgets.Authoring` does). Feed locks are the only exception and
+may come first, as deletion takes them first too. Only the advisory storage
+lock itself should be taken as late as possible.
 
 | Writer | Where the usage is committed under the lock |
 |--------|---------------------------------------------|

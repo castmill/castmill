@@ -1752,7 +1752,8 @@ defmodule Castmill.Resources do
   reserves that much storage until its files are stored
   (`Castmill.Quotas.reserve_storage/2`), returning
   `{:error, :storage_quota_exceeded}` or `{:error, :network_storage_exceeded}`
-  when it does not fit.
+  when it does not fit. `upload_uri: uri` records where the upload's input
+  was staged, so job recovery can transcode it again.
   """
   def create_media(attrs \\ %{}, opts \\ []) do
     organization_id = Map.get(attrs, "organization_id") || Map.get(attrs, :organization_id)
@@ -1766,6 +1767,7 @@ defmodule Castmill.Resources do
              %Media{}
              |> Media.changeset(attrs)
              |> put_upload_reservation(bytes)
+             |> Ecto.Changeset.put_change(:upload_uri, opts[:upload_uri])
              |> Creator.put(opts)
              |> Repo.insert() do
         media

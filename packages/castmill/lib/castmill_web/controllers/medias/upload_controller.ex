@@ -98,10 +98,10 @@ defmodule CastmillWeb.UploadController do
                      organization_id: organization_id,
                      status: :uploading,
                      name: name,
-                     path: filename,
                      mimetype: mime_type
                    },
                    created_by_id: CastmillWeb.CurrentUser.id(conn),
+                   upload_uri: destpath,
                    # Checked again and reserved under the storage quota lock
                    reserve_storage: file_size
                  ) do

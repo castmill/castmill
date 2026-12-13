@@ -266,18 +266,25 @@ defmodule Castmill.Quotas do
   Takes the storage quota lock of the organization's network (or of the
   organization when it has none) until the current transaction ends. Every
   storage writer (media uploads, feed media copies, widget designer assets)
-  takes it, after any other lock, before checking the storage it may use
-  (`check_storage/2`) and holds it until the usage is committed, so concurrent
-  writes in a network cannot exceed its limits together.
+  takes it before checking the storage it may use (`check_storage/2`) and
+  holds it until the usage is committed, so concurrent writes in a network
+  cannot exceed its limits together.
+
+  It first locks the organization (`Castmill.Organizations.lock_organization/1`),
+  so the network it reads stays current. Lock order: call it, or
+  `Castmill.Organizations.lock_organization/1` explicitly, before locking or
+  inserting any row of the organization (media, files, widgets); otherwise the
+  writer can deadlock with the organization's deletion, which locks the
+  organization and then its rows. Feed locks are the only exception and may
+  come first (deletion takes them first too). Only the advisory storage lock
+  itself should be taken as late as possible, since it serializes the network.
   """
   def lock_storage(organization_id) do
     network_id =
-      Repo.one(
-        from(o in Castmill.Organizations.Organization,
-          where: o.id == ^organization_id,
-          select: o.network_id
-        )
-      )
+      case Castmill.Organizations.lock_organization(organization_id) do
+        {:ok, network_id} -> network_id
+        {:error, :not_found} -> nil
+      end
 
     Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", [
       "storage-quota:#{network_id || organization_id}"

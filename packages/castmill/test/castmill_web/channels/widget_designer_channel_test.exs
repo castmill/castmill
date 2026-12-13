@@ -9,7 +9,7 @@ defmodule CastmillWeb.WidgetDesignerChannelTest do
 
   alias Castmill.{Organizations, Repo}
   alias Castmill.Widgets.Authoring
-  alias CastmillWeb.WidgetDesignerChannel
+  alias CastmillWeb.{Presence, WidgetDesignerChannel}
 
   setup do
     network = network_fixture()
@@ -152,6 +152,48 @@ defmodule CastmillWeb.WidgetDesignerChannelTest do
     old_id = ctx.users.manager.id
     refute_push "presence_diff", %{joins: %{^old_id => _}}
     refute_push "presence_diff", %{leaves: %{^old_id => _}}
+  end
+
+  test "does not expose a previous owner's session of an author in both organizations", ctx do
+    {:ok, _, old_socket} = join_as(ctx.users.manager, ctx.widget.id)
+    assert_push "presence_state", _
+    assert_reply push(old_socket, "view", %{"selected" => "old"}), :ok
+    flush_pushes()
+
+    # The author also belongs to the new owner, so membership alone would
+    # still let their old organization's session through.
+    other = organization_fixture(%{network_id: ctx.organization.network_id, name: "New owner"})
+    new_author = user_fixture(%{network_id: ctx.organization.network_id})
+
+    for user <- [new_author, ctx.users.manager],
+        do: {:ok, _} = Organizations.set_user_role(other.id, user.id, :manager)
+
+    {:ok, widget} = Castmill.Widgets.set_widget_scope(ctx.widget, %{organization_id: other.id})
+
+    assert WidgetDesignerChannel.designer_state(widget.id, other.id) == []
+
+    # The old channel does not get to stop (and drop its presence) on the new
+    # author's join, so its session is still tracked while they are shown.
+    :sys.suspend(old_socket.channel_pid)
+    old_presence = Presence.list(Authoring.topic(widget.id))[ctx.users.manager.id]
+    assert [%{view: %{"selected" => "old"}}] = old_presence.metas
+
+    {:ok, _, socket} = join_as(new_author, widget.id)
+    assert_push "presence_state", presences
+    assert Map.keys(presences) == [new_author.id]
+
+    # Nor is it pushed as a join.
+    old_id = ctx.users.manager.id
+
+    assert {:noreply, _} =
+             WidgetDesignerChannel.handle_out(
+               "presence_diff",
+               %{joins: %{old_id => old_presence}, leaves: %{}},
+               socket
+             )
+
+    refute_push "presence_diff", %{joins: %{^old_id => _}}
+    :sys.resume(old_socket.channel_pid)
   end
 
   test "presence diffs remove sessions shown before their user lost access", ctx do
