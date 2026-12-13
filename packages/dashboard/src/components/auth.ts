@@ -20,6 +20,15 @@ const [user, setUser] = createSignal<User>({});
 // page refreshes (Phoenix.Token has 24 h server-side expiry).
 let authToken: string | null = localStorage.getItem(AUTH_TOKEN_KEY);
 
+// Identity of the current sign-in, replaced on every sign-in and sign-out so
+// requests started in one session are never reused by the next one.
+let authSession: object = {};
+
+/** The current sign-in session; a new object after each sign-in or sign-out. */
+export function getAuthSession(): object {
+  return authSession;
+}
+
 /**
  * Returns the current auth token, or null if not authenticated.
  */
@@ -138,6 +147,7 @@ export async function loginUser(sessionData?: { user: User; token: string }) {
       });
 
     setStore('socket', socket);
+    authSession = {};
     setUser(userData);
     setIsAuthenticated(true);
   } catch (error) {
@@ -167,6 +177,7 @@ export function updateUser(updates: Partial<User>) {
 }
 
 export function resetSession() {
+  authSession = {};
   setIsAuthenticated(false);
   setUser({});
   authToken = null;

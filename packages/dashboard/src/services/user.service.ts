@@ -3,7 +3,7 @@ import { baseUrl } from '../env';
 import { HttpError } from '@castmill/ui-common';
 import { handleResponse } from './util';
 
-import { authFetch } from '../components/auth';
+import { authFetch, getAuthSession } from '../components/auth';
 export class SoleAdministratorError extends Error {
   constructor(
     public organizationName?: string,
@@ -37,7 +37,7 @@ export class AccountDeletionRefusedError extends Error {
 }
 
 let pendingPreferences:
-  | { userId: string; promise: Promise<UserPreferences> }
+  | { session: object; userId: string; promise: Promise<UserPreferences> }
   | undefined;
 
 async function fetchPreferences(userId: string) {
@@ -70,17 +70,22 @@ export const UserService = {
 
   /**
    * Get the current user's dashboard UI preferences (theme and language).
-   * Concurrent calls for the same user share one request, as the theme and
-   * the language both load them when the user signs in.
+   * Concurrent calls for the same user in the same sign-in session share
+   * one request, as the theme and the language both load them when the user
+   * signs in. A new session always starts a fresh request.
    */
   getPreferences(userId: string): Promise<UserPreferences> {
-    if (pendingPreferences?.userId !== userId) {
+    const session = getAuthSession();
+    if (
+      pendingPreferences?.userId !== userId ||
+      pendingPreferences.session !== session
+    ) {
       const promise = fetchPreferences(userId).finally(() => {
         if (pendingPreferences?.promise === promise) {
           pendingPreferences = undefined;
         }
       });
-      pendingPreferences = { userId, promise };
+      pendingPreferences = { session, userId, promise };
     }
     return pendingPreferences.promise;
   },

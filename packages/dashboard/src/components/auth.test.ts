@@ -1,5 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('phoenix', () => {
+  const push = { receive: () => push };
+  return {
+    Socket: class {
+      connect() {}
+      channel() {
+        return { join: () => push };
+      }
+    },
+  };
+});
+
 describe('auth', () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -16,5 +28,20 @@ describe('auth', () => {
 
     expect(store.authFetch).toBe(authFetch);
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('starts a new sign-in session on every sign-in and sign-out', async () => {
+    vi.resetModules();
+    const { getAuthSession, loginUser, resetSession } = await import('./auth');
+
+    const initial = getAuthSession();
+    await loginUser({ user: { id: 'u1' }, token: 't1' });
+    const first = getAuthSession();
+    resetSession();
+    const signedOut = getAuthSession();
+    await loginUser({ user: { id: 'u1' }, token: 't1' });
+
+    expect(new Set([initial, first, signedOut, getAuthSession()]).size).toBe(4);
+    resetSession();
   });
 });
