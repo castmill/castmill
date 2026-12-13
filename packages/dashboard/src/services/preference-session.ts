@@ -1,6 +1,7 @@
 import { Accessor, createMemo } from 'solid-js';
+import { getAuthSession } from '../components/auth-session';
 
-/** One sign-in of one user; a new object starts on every user change. */
+/** One sign-in of one user; a new object starts on every sign-in or user change. */
 export interface PreferenceSession {
   readonly userId?: string;
 }
@@ -15,18 +16,23 @@ export interface PreferenceSession {
  * session reads what an earlier session's save stored, but saves do not wait
  * for loads. Different users have independent chains. A request that is still
  * queued when the user signs out or changes is dropped, and callers use
- * `isCurrent` to ignore results that arrive after the session ended. Signing
- * out and back in as the same user also starts a new session.
+ * `isCurrent` to ignore results that arrive after the session ended. Every
+ * sign-in starts a new session, even when the same user signs in again: the
+ * session follows the auth session identity, not only the user id.
  */
 // userId -> tail of that user's save chain; removed when the chain drains.
 const userQueues = new Map<string, Promise<void>>();
 
-export function createPreferenceSession(userId?: Accessor<string | undefined>) {
+export function createPreferenceSession(
+  userId?: Accessor<string | undefined>,
+  authSession: Accessor<object> = getAuthSession
+) {
   // Compare ids by value so updating other user fields keeps the session.
   const currentUserId = createMemo(() => userId?.());
-  const session = createMemo<PreferenceSession>(() => ({
-    userId: currentUserId(),
-  }));
+  const session = createMemo<PreferenceSession>(() => {
+    authSession();
+    return { userId: currentUserId() };
+  });
   const isCurrent = (started: PreferenceSession) => session() === started;
 
   /**

@@ -1,6 +1,19 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createRoot, createSignal } from 'solid-js';
+import { batch, createEffect, createRoot, createSignal, on } from 'solid-js';
 import { createPreferenceSession } from './preference-session';
+import { getUser, loginUser, resetSession } from '../components/auth';
+
+vi.mock('phoenix', () => {
+  const push = { receive: () => push };
+  return {
+    Socket: class {
+      connect() {}
+      channel() {
+        return { join: () => push };
+      }
+    },
+  };
+});
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -178,4 +191,57 @@ describe('createPreferenceSession', () => {
     expect(queued).toHaveBeenCalledWith('user-1');
     dispose();
   });
+
+  it.each([
+    [
+      'signs out and back in within one update',
+      () =>
+        batch(() => {
+          resetSession();
+          void loginUser({ user: { id: 'user-1' }, token: 't2' });
+        }),
+    ],
+    [
+      'signs in again without signing out',
+      () => void loginUser({ user: { id: 'user-1' }, token: 't2' }),
+    ],
+  ])(
+    'ignores a load from an earlier sign-in when the same user %s',
+    async (_label, signInAgain) => {
+      await loginUser({ user: { id: 'user-1' }, token: 't1' });
+      const pending: Array<(value: string) => void> = [];
+      const applied: string[] = [];
+      const dispose = createRoot((dispose) => {
+        const { session, isCurrent, enqueueLoad } = createPreferenceSession(
+          () => getUser().id
+        );
+        createEffect(
+          on(session, (started) =>
+            enqueueLoad(
+              () =>
+                new Promise<string>((resolve) => pending.push(resolve)).then(
+                  (value) => {
+                    if (isCurrent(started)) applied.push(value);
+                  }
+                ),
+              vi.fn()
+            )
+          )
+        );
+        return dispose;
+      });
+      await flush();
+      expect(pending).toHaveLength(1);
+
+      signInAgain();
+      await flush();
+      expect(pending).toHaveLength(2);
+      pending[0]('old');
+      pending[1]('new');
+      await flush();
+      expect(applied).toEqual(['new']);
+      dispose();
+      resetSession();
+    }
+  );
 });

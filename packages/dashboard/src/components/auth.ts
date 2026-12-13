@@ -1,8 +1,11 @@
 import { Socket } from 'phoenix';
-import { createSignal } from 'solid-js';
+import { batch, createSignal } from 'solid-js';
 import { setStore } from '../store';
 
 import { baseUrl, wsEndpoint } from '../env';
+import { getAuthSession, startAuthSession } from './auth-session';
+
+export { getAuthSession };
 
 class User {
   id?: string;
@@ -19,15 +22,6 @@ const [user, setUser] = createSignal<User>({});
 // Bearer token for API calls.  Persisted in localStorage so it survives
 // page refreshes (Phoenix.Token has 24 h server-side expiry).
 let authToken: string | null = localStorage.getItem(AUTH_TOKEN_KEY);
-
-// Identity of the current sign-in, replaced on every sign-in and sign-out so
-// requests started in one session are never reused by the next one.
-let authSession: object = {};
-
-/** The current sign-in session; a new object after each sign-in or sign-out. */
-export function getAuthSession(): object {
-  return authSession;
-}
 
 /**
  * Returns the current auth token, or null if not authenticated.
@@ -147,9 +141,12 @@ export async function loginUser(sessionData?: { user: User; token: string }) {
       });
 
     setStore('socket', socket);
-    authSession = {};
-    setUser(userData);
-    setIsAuthenticated(true);
+    // One update, so observers never see the new session with the old user.
+    batch(() => {
+      startAuthSession();
+      setUser(userData);
+      setIsAuthenticated(true);
+    });
   } catch (error) {
     // Handle network errors (e.g., server is down)
     if (error instanceof TypeError && error.message === 'Failed to fetch') {
@@ -177,9 +174,11 @@ export function updateUser(updates: Partial<User>) {
 }
 
 export function resetSession() {
-  authSession = {};
-  setIsAuthenticated(false);
-  setUser({});
+  batch(() => {
+    startAuthSession();
+    setIsAuthenticated(false);
+    setUser({});
+  });
   authToken = null;
   localStorage.removeItem(AUTH_TOKEN_KEY);
 }
