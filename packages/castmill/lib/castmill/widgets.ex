@@ -8,6 +8,7 @@ defmodule Castmill.Widgets do
   alias Castmill.Repo
   alias Castmill.Protocol.Access
   alias Castmill.Widgets.AssetStorage
+  alias Castmill.Widgets.Packages
   alias Castmill.Widgets.Widget
   alias Castmill.Widgets.WidgetConfig
   alias Castmill.Widgets.WidgetOrganization
@@ -406,7 +407,8 @@ defmodule Castmill.Widgets do
   to the organization and published.
 
   Pass `lock: true` inside a transaction to hold a share lock on the widget row, so a
-  concurrent scope change cannot revoke it before dependent rows are written.
+  concurrent scope change cannot revoke it before dependent rows are written, and
+  `references:` with the values those rows will hold (`share_lock_widget/2`).
   """
   def available?(organization_id, widget_id, opts \\ []) do
     case cast_widget_id(widget_id) do
@@ -474,9 +476,24 @@ defmodule Castmill.Widgets do
   # Lock first, in its own statement: a scope change holds the row FOR UPDATE, and
   # the availability check after it then runs with a fresh snapshot that includes it.
   defp share_lock(id, opts) do
-    if Keyword.get(opts, :lock) do
-      from(w in Widget, where: w.id == ^id, lock: "FOR SHARE", select: w.id) |> Repo.one()
-    end
+    if Keyword.get(opts, :lock), do: share_lock_widget(id, opts[:references])
+  end
+
+  @doc """
+  Holds, until the transaction ends, a share lock on the widget row (it waits for
+  a new version or scope change, which lock it for update) for a write of rows
+  (e.g. playlist item options) using it. Takes the shared asset locks of the
+  widget's slug and of the owners of the asset directories `references` (the
+  values to be written) first, in the lock order of their exclusive holders
+  (`Castmill.Widgets.Packages.lock_assets/2`: assets, then widget row), as the
+  write will take them for directories it newly references.
+  """
+  def share_lock_widget(id, references \\ nil) do
+    slug = from(w in Widget, where: w.id == ^id, select: w.slug) |> Repo.one()
+    owners = references |> Packages.asset_dirs() |> Enum.map(&Packages.key_owner/1)
+    Packages.lock_assets([slug | owners], share: true)
+
+    from(w in Widget, where: w.id == ^id, lock: "FOR SHARE", select: w.id) |> Repo.one()
   end
 
   defp cast_widget_id(id) when is_integer(id), do: {:ok, id}
@@ -881,12 +898,7 @@ defmodule Castmill.Widgets do
 
     try do
       Repo.transaction(fn ->
-        from(w in Widget,
-          where: w.id == ^widget_config.widget_id,
-          lock: "FOR SHARE",
-          select: w.id
-        )
-        |> Repo.one()
+        share_lock_widget(widget_config.widget_id, [options, data])
 
         changeset =
           widget_config

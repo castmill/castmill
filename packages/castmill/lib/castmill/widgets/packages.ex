@@ -242,21 +242,36 @@ defmodule Castmill.Widgets.Packages do
   @doc """
   Takes a transaction lock on a widget slug's assets: storing, committing and
   releasing them hold it, so cleanup never deletes an asset that a concurrent
-  write stored but has not committed yet.
+  write stored but has not committed yet. Pass `:share` to take it shared, as
+  writers of rows that reference the slug's assets do (see `lock_assets/2`).
   """
-  def lock_slug(slug) do
-    Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", ["widget-package:#{slug}"])
-  end
+  def lock_slug(slug, mode \\ :exclusive)
+
+  def lock_slug(slug, :exclusive),
+    do: Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", ["widget-package:#{slug}"])
+
+  def lock_slug(slug, :share),
+    do:
+      Repo.query!("SELECT pg_advisory_xact_lock_shared(hashtext($1))", ["widget-package:#{slug}"])
 
   @doc """
   Takes the asset locks (`lock_slug/1`) of `slugs` in a deterministic order, so
-  holders of several never deadlock. With `quota: organization_id` it then also
-  takes the storage quota lock (`Castmill.Quotas.lock_storage/1`) shared by
-  every storage writer, so a storage check and the write it allows are
-  serialized.
+  holders of several never deadlock. With `share: true` they are taken shared:
+  a writer of rows that will reference the slugs' assets takes them before the
+  rows it locks (the order every holder follows: slug, then widget row), since
+  the `widget_asset_dir_refs` trigger takes them anyway for newly referenced
+  directories. With `quota: organization_id` it then also takes the storage
+  quota lock (`Castmill.Quotas.lock_storage/1`) shared by every storage writer,
+  so a storage check and the write it allows are serialized.
   """
   def lock_assets(slugs, opts \\ []) do
-    slugs |> Enum.reject(&is_nil/1) |> Enum.uniq() |> Enum.sort() |> Enum.each(&lock_slug/1)
+    mode = if opts[:share], do: :share, else: :exclusive
+
+    slugs
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.each(&lock_slug(&1, mode))
 
     with organization_id when is_binary(organization_id) <- opts[:quota],
          do: Castmill.Quotas.lock_storage(organization_id)
@@ -651,6 +666,8 @@ defmodule Castmill.Widgets.Packages do
 
     # `widget_asset_dir_refs` indexes the directories each row of the
     # `@dir_sources` references, kept by triggers in the writing transaction.
+    # A write adding a reference share-locks its owner (`lock_slug/1`) until
+    # commit, so holders of the owners' locks see it once committed.
     kept =
       Repo.query!(
         "SELECT DISTINCT dir FROM widget_asset_dir_refs WHERE dir = ANY($1)",

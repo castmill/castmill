@@ -233,7 +233,20 @@ placeholder template that is never played.
     is one indexed lookup in `widget_asset_dir_refs`: triggers on the source
     tables (`Packages.dir_sources/0`) record the directories each row
     references in the writing transaction, so a check never scans other
-    widgets' or tenants' rows.
+    widgets' or tenants' rows. Because that index row is invisible to other
+    transactions until the write commits, the trigger also takes a shared
+    advisory lock on the owning slug's asset lock (`Packages.lock_slug/1`,
+    which `release_assets/3` holds exclusively) for each directory the row
+    newly references, in slug order, until commit. A release therefore waits
+    for an uncommitted write that adds a reference (e.g. a playlist item
+    options save) and then sees it, instead of deleting the file. Lock order
+    is always slug, then widget row: playlist item saves lock their widget
+    row with `Widgets.share_lock_widget/2` (`available?(.., lock: true)`,
+    config updates), which first share-locks the widget's slug and the owners
+    of the directories the options/data reference, so the trigger only
+    re-acquires locks already held (as do writers holding the slug's lock
+    exclusively). A write that adds a reference after a release committed
+    points at a deleted file, like any stale URL.
   - Assets of organization widgets uploaded as ZIPs (`/widget_assets/<slug>/`,
     deleted with the widget) are copied to the clone's directory and its URLs
     rewritten.

@@ -435,6 +435,20 @@ export const resolveOption = (
   return option;
 };
 
+/**
+ * Resolves an option the player iterates (list items, layout containers):
+ * anything but an array, such as a binding to an object, renders as empty.
+ */
+export const resolveArrayOption = (
+  option: any,
+  config: TemplateConfig,
+  context: any,
+  globals: { [index: string]: any }
+): any[] => {
+  const value = resolveOption(option, config, context, globals);
+  return Array.isArray(value) ? value : [];
+};
+
 const isEmptyValue = (value: unknown) =>
   value === undefined ||
   value === null ||

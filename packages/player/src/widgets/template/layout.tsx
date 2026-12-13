@@ -7,7 +7,7 @@ import {
   onCleanup,
   onMount,
 } from 'solid-js';
-import { TemplateConfig, resolveOption } from './binding';
+import { TemplateConfig, resolveArrayOption, resolveOption } from './binding';
 import { Subscription, share, switchMap, take } from 'rxjs';
 import { TemplateComponent, TemplateComponentType } from './template';
 import { JsonPlaylist, LayoutOptionValue } from '../../interfaces';
@@ -168,7 +168,7 @@ export class LayoutComponent implements TemplateComponent {
         console.warn('[Layout] Failed to resolve containers', error);
       }
     }
-    return opts?.containers || [];
+    return Array.isArray(opts?.containers) ? opts.containers : [];
   }
 
   static resolveOptions(
@@ -220,7 +220,7 @@ export class LayoutComponent implements TemplateComponent {
     }
 
     // Legacy format: template-based containers
-    const resolvedContainers = resolveOption(
+    const resolvedContainers = resolveArrayOption(
       opts.containers,
       config,
       context,
@@ -229,7 +229,7 @@ export class LayoutComponent implements TemplateComponent {
 
     // Convert rect to style for each container if rect is provided
     // Also resolve the playlist binding for each container
-    const containers = (resolvedContainers || []).map((container: any) => {
+    const containers = resolvedContainers.map((container: any) => {
       // Resolve the playlist binding - it might be {key: "options.playlist_1"} or already resolved
       const resolvedPlaylist = resolveOption(
         container.playlist,
