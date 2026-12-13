@@ -373,11 +373,35 @@ defmodule Castmill.Quotas do
   """
   def upload_reservation_key, do: "upload_size"
 
-  # Media still uploading or transcoding has no files yet: the size its upload
-  # reserved counts instead, so concurrent uploads cannot exceed the limits.
-  defp media_upload_bytes(query) do
+  @doc """
+  Hours an upload reservation lasts without progress. A media that has been
+  `:uploading` or `:transcoding` longer than this without an update (its job
+  was lost) stops reserving storage, and `Castmill.Workers.JobRecovery` marks
+  it `:failed` instead of retrying it.
+  """
+  def upload_reservation_ttl_hours, do: 24
+
+  @doc """
+  Narrows a media `query` to the media whose upload still reserves storage:
+  `:uploading` or `:transcoding` and updated within
+  `upload_reservation_ttl_hours/0`. Media still uploading or transcoding has
+  no files yet, so the size its upload reserved counts instead and concurrent
+  uploads cannot exceed the limits. The transcoders only update media matching
+  this query (`Castmill.Resources.update_media_transcode/2`), and end the
+  reservation by storing the files and setting the media `:ready`, or by
+  setting it `:failed`, under the storage lock
+  (`Castmill.Resources.complete_media_transcode/3`,
+  `Castmill.Resources.fail_media_transcode/3`).
+  """
+  def reserving_uploads(query) do
     from(m in query,
       where: m.status in [:uploading, :transcoding],
+      where: m.updated_at > ago(^upload_reservation_ttl_hours(), "hour")
+    )
+  end
+
+  defp media_upload_bytes(query) do
+    from(m in reserving_uploads(query),
       select:
         type(
           coalesce(

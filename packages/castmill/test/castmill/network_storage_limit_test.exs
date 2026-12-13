@@ -108,6 +108,94 @@ defmodule Castmill.NetworkStorageLimitTest do
     assert Quotas.get_network_storage_used(network.id) == 0
   end
 
+  test "a transcoded upload swaps its reservation for its files in one step", %{
+    network: network,
+    org_a: org_a
+  } do
+    assert {:ok, media} = upload(org_a, reserve_storage: 6 * @mb)
+
+    files = %{
+      "thumbnail" => {"s3://bucket/#{media.id}-t.png", 1 * @mb, "image/png"},
+      "poster" => {"s3://bucket/#{media.id}-p.png", 2 * @mb, "image/png"}
+    }
+
+    assert {:ok, %{"thumbnail" => _, "poster" => _}} =
+             Castmill.Resources.complete_media_transcode(media.id, org_a.id, files)
+
+    assert Repo.get!(Castmill.Resources.Media, media.id).status == :ready
+    assert Quotas.get_network_storage_used(network.id) == 3 * @mb
+  end
+
+  test "a failed transcode releases its reservation", %{network: network, org_a: org_a} do
+    assert {:ok, media} = upload(org_a, reserve_storage: 6 * @mb)
+
+    assert Castmill.Resources.fail_media_transcode(media.id, org_a.id, "boom") == :ok
+    assert Repo.get!(Castmill.Resources.Media, media.id).status == :failed
+    assert Quotas.get_network_storage_used(network.id) == 0
+  end
+
+  test "media no longer reserving storage cannot be completed, failed or restarted", %{
+    network: network,
+    org_a: org_a
+  } do
+    alias Castmill.Resources
+    alias Castmill.Resources.Media
+
+    {:ok, _} = Networks.set_storage_limit(network, 10)
+    assert {:ok, failed} = upload(org_a, reserve_storage: 6 * @mb)
+    assert Resources.fail_media_transcode(failed.id, org_a.id, "lost") == :ok
+
+    assert {:ok, lapsed} = upload(org_a, reserve_storage: 6 * @mb)
+    stale = Quotas.upload_reservation_ttl_hours() * 3600 + 60
+
+    lapsed
+    |> Ecto.Changeset.change(
+      updated_at: DateTime.add(DateTime.utc_now(), -stale) |> DateTime.truncate(:second)
+    )
+    |> Repo.update!()
+
+    # Another upload takes the allowance they released.
+    assert {:ok, _other} = upload(org_a, reserve_storage: 9 * @mb)
+
+    files = %{"poster" => {"s3://bucket/late.png", 2 * @mb, "image/png"}}
+
+    for media <- [failed, lapsed] do
+      assert Resources.update_media_transcode(media.id, status: :transcoding, status_message: "0") ==
+               {:error, :not_transcoding}
+
+      assert Resources.complete_media_transcode(media.id, org_a.id, files) ==
+               {:error, :not_transcoding}
+
+      assert Resources.fail_media_transcode(media.id, org_a.id, "late") ==
+               {:error, :not_transcoding}
+
+      assert Castmill.Files.get_media_files(media.id) == []
+    end
+
+    assert Repo.get!(Media, failed.id).status_message == "lost"
+    assert Repo.get!(Media, lapsed.id).status == :uploading
+    assert Quotas.get_network_storage_used(network.id) == 9 * @mb
+  end
+
+  test "reservations of uploads stuck past their lifetime stop counting", %{
+    network: network,
+    org_a: org_a
+  } do
+    assert {:ok, media} = upload(org_a, reserve_storage: 6 * @mb)
+    stale = Quotas.upload_reservation_ttl_hours() * 3600 + 60
+
+    media
+    |> Ecto.Changeset.change(
+      status: :transcoding,
+      status_message: "50",
+      updated_at: DateTime.add(DateTime.utc_now(), -stale) |> DateTime.truncate(:second)
+    )
+    |> Repo.update!()
+
+    assert Quotas.get_quota_used_for_organization(org_a.id, :storage) == 0
+    assert Quotas.get_network_storage_used(network.id) == 0
+  end
+
   test "clients cannot set a storage reservation", %{network: network, org_a: org_a} do
     assert {:ok, media} = upload(org_a, meta: %{"upload_size" => -100 * @mb, "kept" => 1})
     assert media.meta == %{"kept" => 1}

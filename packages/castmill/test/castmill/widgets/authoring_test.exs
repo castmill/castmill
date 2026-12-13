@@ -131,6 +131,32 @@ defmodule Castmill.Widgets.AuthoringTest do
                Enum.find(report.findings, &(&1.severity == :error))
     end
 
+    test "labels and widget settings are limited to 255 characters, counted like the database",
+         ctx do
+      org = ctx.organization.id
+      # 255 graphemes, 510 codepoints: over the varchar(255) limit.
+      long = String.duplicate("e\u0301", 255)
+      template = %{"type" => "group"}
+
+      assert {:error, {:invalid_document, _}} =
+               Authoring.create_widget(org, ctx.user.id, %{
+                 "name" => "x",
+                 "template" => template,
+                 "fixtures" => [%{"name" => long}],
+                 "active_fixture" => long
+               })
+
+      assert {:error, {:invalid_document, _}} =
+               Authoring.create_widget(org, ctx.user.id, %{
+                 "name" => "x",
+                 "template" => template,
+                 "description" => long
+               })
+
+      assert {:error, %Ecto.Changeset{}} =
+               Authoring.create_widget(org, ctx.user.id, %{"name" => long, "template" => template})
+    end
+
     test "rejects unknown starters and malformed documents", ctx do
       org = ctx.organization.id
 

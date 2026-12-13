@@ -72,8 +72,36 @@ the upload size in the media's `meta["upload_size"]`
 (`Quotas.upload_reservation_key/0`). Storage usage counts it while the media
 is `:uploading` or `:transcoding`; once it is `:ready` its files count instead
 (`:failed` media reserves nothing). Only the server sets it: a client-supplied
-value is dropped. A cheap unlocked `check_storage/2` may still run first to
-refuse early (before uploading or downloading).
+value is dropped.
+
+The reservation ends with one terminal transition, in a single transaction
+under the storage quota lock, for both the image and the video transcoder:
+
+- `Castmill.Resources.complete_media_transcode/3` inserts the transcoded file
+  records and sets the media `:ready` together (progress updates keep it
+  `:transcoding`, even at 100%), so no other writer sees neither or both.
+- `Castmill.Resources.fail_media_transcode/3` sets it `:failed`, via
+  `Castmill.Workers.Helpers.fail_transcode/4` once BullMQ will not retry the
+  job (an attempt that will be retried keeps the reservation). The transcoder
+  queues' BullMQ `on_failed` callback (`Helpers.on_transcode_failed/2`) also
+  fails the media when BullMQ fails a job without its processor returning,
+  for example a job that stalled too often.
+
+A reservation whose media has not been updated for
+`Quotas.upload_reservation_ttl_hours/0` (24 hours; video progress updates the
+media continuously) stops counting, so a lost job cannot block uploads
+forever. `Castmill.Workers.JobRecovery` uses the same window: on startup it
+re-enqueues younger stuck media and marks older ones `:failed`.
+
+Transcoders only change a media that still reserves storage
+(`Quotas.reserving_uploads/1`, used by `Resources.update_media_transcode/2`
+for the start, progress, completion and failure updates). A late job for a
+media that is already `:ready` or `:failed`, or whose reservation lapsed, is
+skipped, so it can never bring the media back and store files past the
+limits without reserving storage again.
+
+A cheap unlocked `check_storage/2` may still run first to refuse early
+(before uploading or downloading).
 
 ## Changing Quotas
 

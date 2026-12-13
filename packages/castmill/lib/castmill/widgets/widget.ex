@@ -107,6 +107,7 @@ defmodule Castmill.Widgets.Widget do
     widget
     |> cast(attrs, @fields)
     |> validate_required([:name, :template])
+    |> validate_column_lengths()
     |> unique_constraint(:name)
     |> unique_constraint(:slug)
     |> validate_template_bindings()
@@ -145,7 +146,17 @@ defmodule Castmill.Widgets.Widget do
     widget
     |> cast(attrs, [:name, :description])
     |> validate_required([:name])
+    |> validate_column_lengths()
     |> unique_constraint(:name)
+  end
+
+  # These are string (varchar 255) columns; Postgres counts codepoints.
+  defp validate_column_lengths(changeset) do
+    Enum.reduce(
+      [:name, :description, :aspect_ratio],
+      changeset,
+      &validate_length(&2, &1, max: 255, count: :codepoints)
+    )
   end
 
   # Rejects malformed fmt/list/first bindings (see Castmill.Widgets.TemplateBindings).

@@ -3,6 +3,72 @@ defmodule Castmill.Workers.Helpers do
 
   @chunk_size 5_242_880
 
+  @doc """
+  Starts a transcoding job: sets its media `:transcoding` at 0%. Returns
+  `:skip` when the media no longer reserves storage (it is `:ready` or
+  `:failed`, or its reservation lapsed), as its job must not bring it back
+  (see `Castmill.Resources.update_media_transcode/2`).
+  """
+  def start_transcode(media_id) do
+    case Castmill.Resources.update_media_transcode(media_id,
+           status: :transcoding,
+           status_message: "0"
+         ) do
+      :ok ->
+        :ok
+
+      {:error, :not_transcoding} ->
+        Logger.warning("Skipping transcoding job for media #{media_id}: no longer transcoding")
+        :skip
+    end
+  end
+
+  @doc """
+  Ends a failed transcoding attempt: unless BullMQ will retry it, fails its
+  media (see `fail_transcode/3`).
+  """
+  def fail_transcode(%BullMQ.Job{} = job, media_id, organization_id, message) do
+    unless BullMQ.Job.should_retry?(job), do: fail_transcode(media_id, organization_id, message)
+    :ok
+  end
+
+  @doc """
+  Marks a media whose transcoding failed for good `:failed` with `message`
+  (releasing its storage reservation, see
+  `Castmill.Resources.fail_media_transcode/3`) and broadcasts the failure.
+  Does nothing when the media is no longer transcoding.
+  """
+  def fail_transcode(media_id, organization_id, message) do
+    with :ok <- Castmill.Resources.fail_media_transcode(media_id, organization_id, message) do
+      Phoenix.PubSub.broadcast(Castmill.PubSub, "resource:media:#{media_id}", %{
+        status: :failed,
+        status_message: message,
+        files: nil,
+        size: nil
+      })
+    end
+
+    :ok
+  end
+
+  @doc """
+  BullMQ `on_failed` handler of the transcoder queues: fails the job's media,
+  also when BullMQ fails the job without its processor returning (a stalled
+  job or an exit).
+  """
+  def on_transcode_failed(%BullMQ.Job{data: %{"media" => media}}, reason) do
+    message =
+      cond do
+        is_binary(reason) -> reason
+        is_exception(reason) -> Exception.message(reason)
+        true -> inspect(reason)
+      end
+
+    fail_transcode(media["id"], media["organization_id"], message)
+  end
+
+  def on_transcode_failed(_job, _reason), do: :ok
+
   def get_file_from_uri(uri) do
     file =
       case URI.parse(uri) do
