@@ -1399,31 +1399,68 @@ defmodule Castmill.Widgets.TemplateLint do
 
   # --- bindings -------------------------------------------------------------------
 
-  # Only `when` and `context` are bindings themselves; the other node maps (style, opts,
-  # editable, filter) hold one value or binding per entry.
-  @binding_node_keys ~w(when context)
-
+  # The node entries the player resolves (`resolveOption`): `when`, a group's `context`,
+  # and each entry of `style`, of a `$styles` entry's style, of the opts its component
+  # reads and of the entries it reads inside a key or opt (`keyEntries`, `optEntries`).
+  # Ignored keys, opts and entries are never resolved, so they hold no bindings to check.
   defp bindings(acc, node, spec, path) do
-    for key <- sorted_keys(node), key != spec["children"], reduce: acc do
+    reads = @node_keys ++ (spec["keys"] || [])
+    all = fn _key -> true end
+    key_entries = spec["keyEntries"] || %{}
+    opt_entries = spec["optEntries"] || %{}
+
+    for key <- sorted_keys(node), key in reads, reduce: acc do
       acc ->
         value = node[key]
+        at = join(path, key)
 
-        if is_map(value) and key not in @binding_node_keys do
-          data = if key == "opts", do: spec["dataOpts"] || [], else: []
-          binding_values(acc, value, join(path, key), node, data)
-        else
-          binding(acc, value, join(path, key), node, key == "context")
+        case key do
+          key when key in ~w(when context) ->
+            binding(acc, value, at, node, true)
+
+          key when is_map_key(key_entries, key) ->
+            binding_values(acc, value, at, node, all, key_entries[key])
+
+          "style" ->
+            binding_values(acc, value, at, node, all)
+
+          "opts" when is_map(value) ->
+            for {opt, option} <- sorted_entries(value), reduce: acc do
+              acc ->
+                cond do
+                  is_map_key(opt_entries, opt) ->
+                    binding_values(acc, option, join(at, opt), node, all, opt_entries[opt])
+
+                  opt in (spec["opts"] || []) ->
+                    binding(acc, option, join(at, opt), node, opt in (spec["dataOpts"] || []))
+
+                  true ->
+                    acc
+                end
+            end
+
+          "$styles" ->
+            for {entry, i} <- styles_entries(node, spec), reduce: acc do
+              acc -> binding_values(acc, entry["style"], join(at, [i, "style"]), node, all)
+            end
+
+          _key ->
+            acc
         end
     end
   end
 
-  # `data` names the entries whose resolved lists the player passes to the children as
-  # data without resolving them (list items), so they hold no bindings.
-  defp binding_values(acc, map, path, node, data) do
-    for {key, value} <- sorted_entries(map), reduce: acc do
-      acc -> binding(acc, value, join(path, key), node, key in data)
+  # `data` tells the entries whose resolved values are data, not bindings; `known`, when
+  # given, the only entries the player reads.
+  defp binding_values(acc, map, path, node, data, known \\ nil)
+
+  defp binding_values(acc, map, path, node, data, known) when is_map(map) do
+    for {key, value} <- sorted_entries(map), known == nil or key in known, reduce: acc do
+      acc -> binding(acc, value, join(path, key), node, data.(key))
     end
   end
+
+  defp binding_values(acc, _value, _path, _node, _data, _known), do: acc
 
   # `data`: a list or plain map this value resolves to is data, not bindings (a group's
   # `context` and the player's other `resolveOption` results keep it as is; only list
@@ -1472,34 +1509,50 @@ defmodule Castmill.Widgets.TemplateLint do
     end
   end
 
-  # The values in a binding map that are bindings, with their path and whether the
-  # binding resolves to them as they are. The map of a switch, cond or list is the
-  # binding's spec, not a binding: its key is a path (returned as is) and switch case
-  # labels are values to match, so only the case values are bindings.
   @resolved_fields %{"cond" => ~w(then else), "list" => ~w(item)}
 
-  # A key binding's `default` is literal data (`resolveBinding` returns it as is).
+  # The fields of each binding spec the player reads (`resolveSwitchBinding`,
+  # `resolveConditionalBinding`, `resolveListBinding`); comparison operands and list
+  # options are literal.
+  @spec_fields %{"switch" => ~w(cases), "cond" => ~w(then else), "list" => ~w(items where item)}
+
+  # The spec fields the player only reads when they are lists.
+  @array_fields %{"list" => ~w(items where)}
+
+  # The values in a binding map that are bindings, with their path and whether the
+  # binding resolves to them as they are. A binding only reads the field of its own kind
+  # (`binding_kind`): the others are ignored. The map of a switch, cond or list is the
+  # binding's spec, not a binding: its key is a path (returned as is), switch case labels
+  # are values to match, and a list `where` condition only resolves its key, so only the
+  # case values, then/else and the list items and item are bindings. A key binding's
+  # `default` is literal data (`resolveBinding` returns it as is). A plain map's values
+  # may all be bindings a component resolves (e.g. `motion`).
   defp child_bindings(value) do
-    literal_default = binding_kind(value) == "key"
+    kind = binding_kind(value)
 
     value
     |> sorted_entries()
-    |> Enum.reject(&(literal_default and elem(&1, 0) == "default"))
+    |> Enum.filter(&(kind == nil or elem(&1, 0) == kind))
     |> Enum.flat_map(fn
-      {op, spec} when op in ~w(switch cond list) and is_map(spec) ->
+      {op, spec} when is_map_key(@spec_fields, op) and is_map(spec) ->
         own = if Map.has_key?(spec, "key"), do: [{[op, "key"], spec["key"], false}], else: []
 
         own ++
           Enum.flat_map(sorted_entries(spec), fn
-            {"key", _key} ->
-              []
-
             {"cases", cases} when op == "switch" and is_map(cases) ->
               for {label, child} <- sorted_entries(cases),
                   do: {[op, "cases", label], child, true}
 
+            {"where", conditions} when op == "list" and is_list(conditions) ->
+              for {%{"key" => key}, i} <- Enum.with_index(conditions),
+                  do: {[op, "where", i], %{"key" => key}, false}
+
             {field, child} ->
-              [{[op, field], child, field in Map.get(@resolved_fields, op, [])}]
+              array = field in Map.get(@array_fields, op, [])
+
+              if field in @spec_fields[op] and (is_list(child) or not array),
+                do: [{[op, field], child, field in Map.get(@resolved_fields, op, [])}],
+                else: []
           end)
 
       {"first", entries} when is_list(entries) ->

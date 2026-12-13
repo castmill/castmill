@@ -54,6 +54,7 @@ defmodule Castmill.Workers.VideoTranscoder do
             cleanup_downloaded_input_file(input_file, input_uri)
           end
 
+        cleanup_staged_input_file(job, input_uri, result)
         handle_process_result(job, media_id, organization_id, result)
 
       {:error, reason} ->
@@ -175,11 +176,25 @@ defmodule Castmill.Workers.VideoTranscoder do
       {:error, exception_to_status_message(e)}
   end
 
+  # A downloaded copy of a remote input is scratch for this attempt only.
   defp cleanup_downloaded_input_file(input_file, input_uri) do
-    if input_file != input_uri && File.exists?(input_file) do
+    if input_file not in [input_uri, staged_path(input_uri)] && File.exists?(input_file) do
       File.rm(input_file)
     end
   end
+
+  # An input staged locally by the upload is kept for retries (and job recovery
+  # from the media's `upload_uri`) until the transcode succeeds or fails for good.
+  defp cleanup_staged_input_file(job, input_uri, result) do
+    path = staged_path(input_uri)
+
+    if path && (match?({:ok, _, _}, result) or not BullMQ.Job.should_retry?(job)) do
+      cleanup_temp_file(path)
+    end
+  end
+
+  defp staged_path("file://" <> path), do: path
+  defp staged_path(_uri), do: nil
 
   defp cleanup_temp_file(path) do
     if File.exists?(path) do

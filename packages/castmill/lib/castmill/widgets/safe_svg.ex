@@ -7,8 +7,9 @@ defmodule Castmill.Widgets.SafeSvg do
   values with character references decoded. Anything not on the allowlists is
   refused: elements must be static SVG elements, attributes must not be event
   handlers, and every link (`href`, `url(...)`) must point to a local fragment
-  or an embedded raster image. Document type declarations are refused before
-  parsing, so no entities are ever expanded.
+  or an embedded raster image. Only UTF-8 without NUL characters is parsed (so
+  markup cannot hide in another encoding the parser would decode), and document
+  type declarations are refused before parsing, so no entities are ever expanded.
   """
 
   @svg_ns "http://www.w3.org/2000/svg"
@@ -44,7 +45,8 @@ defmodule Castmill.Widgets.SafeSvg do
 
   @doc "Returns true when `body` is a static SVG without active content."
   def safe?(body) when is_binary(body) do
-    not Regex.match?(~r/<!(doctype|entity)/i, body) and
+    String.valid?(body) and not String.contains?(body, <<0>>) and
+      not Regex.match?(~r/<!(doctype|entity)/i, body) and
       case :xmerl_sax_parser.stream(body,
              event_fun: &event/3,
              event_state: %{stack: [], ok: true}

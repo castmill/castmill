@@ -385,6 +385,36 @@ defmodule Castmill.Workers.VideoTranscoderTest do
       assert Repo.get!(Media, media.id).meta["duration"] == 12_346
     end
 
+    test "keeps a locally staged input for a retry and deletes it once the job fails for good",
+         %{media: media} do
+      stub(SystemCmdMock, :cmd, fn "ffprobe", _args, _opts -> {"invalid data", 1} end)
+
+      path = Path.join(System.tmp_dir!(), "staged_#{media.id}.mp4")
+      File.write!(path, "video")
+      on_exit(fn -> File.rm(path) end)
+
+      job = fn attempts_made ->
+        "video_transcoder"
+        |> BullMQ.Job.new(
+          "video_transcode",
+          %{
+            "media" => %{"id" => media.id, "organization_id" => media.organization_id},
+            "filepath" => "file://" <> path
+          },
+          attempts: 2
+        )
+        |> Map.put(:attempts_made, attempts_made)
+      end
+
+      assert {:error, _} = VideoTranscoder.process(job.(0))
+      assert File.exists?(path)
+      assert Repo.get!(Media, media.id).status == :transcoding
+
+      assert {:error, _} = VideoTranscoder.process(job.(1))
+      refute File.exists?(path)
+      assert Repo.get!(Media, media.id).status == :failed
+    end
+
     test "marks media as failed when ffprobe command crashes", %{media: media} do
       expect(SystemCmdMock, :cmd, fn "ffprobe", _args, _opts ->
         raise RuntimeError, "ffprobe executable is not available"

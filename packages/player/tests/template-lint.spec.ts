@@ -5,6 +5,7 @@ import { readFileSync } from 'fs';
 
 import {
   describeLintFinding,
+  lastLintWork,
   lintTemplate,
   TEMPLATE_LINT_RULES,
 } from '../dist/lint.js';
@@ -154,35 +155,47 @@ describe('template lint', () => {
   });
 
   it('warns, without blocking, on a product too large to check instead of building it', function () {
-    // 64 x 20,000 x 20,000 x 20,000 concatenations if each part were fully expanded.
-    this.timeout(15000);
+    // Bounded by the work measure below; the timeout only stops a hang.
+    this.timeout(30000);
+    // 64 x n x n x n concatenations if each part were fully expanded. Work is
+    // the bytes charged to the render budgets: deterministic, unlike time.
     const cases = (count: number) => {
       const all: Record<string, string> = { default: ' 0em' };
       for (let i = 0; i < count; i++) all[`c${i}`] = ` ${i}em`;
       return all;
     };
-    const concat = [64, 20000, 20000, 20000].map((count, i) => ({
-      switch: { key: `options.s${i}`, cases: cases(count) },
-    }));
-    const findings = lintTemplate({
-      template: {
-        type: 'group',
-        name: 'root',
-        style: { margin: { concat: [...concat, ' #abcdef12'] } },
-        components: [],
-      },
-    });
-    expect(
-      project(findings.filter((f) => f.rule !== 'template-size'))
-    ).to.deep.equal([
-      {
-        severity: 'warning',
-        rule: 'bindings-too-complex',
-        path: '/template',
-        node_name: null,
-        params: { limit: 1000000 },
-      },
-    ]);
+    const lint = (n: number) => {
+      const concat = [64, n, n, n].map((count, i) => ({
+        switch: { key: `options.s${i}`, cases: cases(count) },
+      }));
+      const findings = lintTemplate({
+        template: {
+          type: 'group',
+          name: 'root',
+          style: { margin: { concat: [...concat, ' #abcdef12'] } },
+          components: [],
+        },
+      });
+      return { findings, work: lastLintWork() };
+    };
+    const small = lint(200);
+    const big = lint(2000);
+    for (const { findings } of [small, big])
+      expect(
+        project(findings.filter((f) => f.rule !== 'template-size'))
+      ).to.deep.equal([
+        {
+          severity: 'warning',
+          rule: 'bindings-too-complex',
+          path: '/template',
+          node_name: null,
+          params: { limit: TEMPLATE_LINT_RULES.limits.renderedBytes },
+        },
+      ]);
+    // Rendering stops at the budget, whatever the number of cases: never the
+    // product the cases would expand to, nor a budget charged over and over.
+    for (const { work } of [small, big])
+      expect(work).to.be.below(2 * TEMPLATE_LINT_RULES.limits.renderedBytes);
   });
 
   it('describes findings in English', () => {

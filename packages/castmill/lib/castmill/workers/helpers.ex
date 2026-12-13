@@ -4,7 +4,8 @@ defmodule Castmill.Workers.Helpers do
   @chunk_size 5_242_880
 
   @doc """
-  Starts a transcoding job: sets its media `:transcoding` at 0%. Returns
+  Starts a transcoding job: sets its media `:transcoding` at 0% (and
+  broadcasts it, see `Castmill.Resources.update_media_transcode/2`). Returns
   `:skip` when the media no longer reserves storage (it is `:ready` or
   `:failed`, or its reservation lapsed), as its job must not bring it back
   (see `Castmill.Resources.update_media_transcode/2`).
@@ -25,7 +26,7 @@ defmodule Castmill.Workers.Helpers do
 
   @doc """
   Reports a transcoding job's `progress`: keeps its media `:transcoding` with
-  the progress as status message (renewing its storage reservation) and
+  the progress as status message (renewing its storage reservation), which
   broadcasts it on `"resource:media:<id>"`. Returns
   `{:error, :not_transcoding}` without broadcasting when the media no longer
   reserves storage, so a late report cannot announce a media that is already
@@ -33,18 +34,10 @@ defmodule Castmill.Workers.Helpers do
   (see `Castmill.Resources.update_media_transcode/2`).
   """
   def report_progress(media_id, progress) do
-    status_message = "#{progress}"
-
-    with :ok <-
-           Castmill.Resources.update_media_transcode(media_id,
-             status: :transcoding,
-             status_message: status_message
-           ) do
-      Phoenix.PubSub.broadcast(Castmill.PubSub, "resource:media:#{media_id}", %{
-        status: :transcoding,
-        status_message: status_message
-      })
-    end
+    Castmill.Resources.update_media_transcode(media_id,
+      status: :transcoding,
+      status_message: "#{progress}"
+    )
   end
 
   @doc """

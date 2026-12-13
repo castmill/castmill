@@ -212,6 +212,10 @@ defmodule Castmill.Organizations do
   """
   def update_organization(%Organization{} = organization, attrs) do
     Repo.transaction(fn ->
+      # Lock the organization and read its current network: `organization`
+      # may be stale (e.g. it moved to another network since it was loaded).
+      network_id = lock_organization_network(organization.id)
+
       # Lock existing organizations with the same name_lower in this network (if name is being changed)
       # This prevents race conditions when updating to a name that conflicts (case-insensitive)
       if attrs["name"] || attrs[:name] do
@@ -219,7 +223,7 @@ defmodule Castmill.Organizations do
         name_lower = String.downcase(String.trim(name))
 
         from(o in Organization,
-          where: o.network_id == ^organization.network_id and o.name_lower == ^name_lower,
+          where: o.network_id == ^network_id and o.name_lower == ^name_lower,
           lock: "FOR UPDATE"
         )
         |> Repo.all()
@@ -230,7 +234,7 @@ defmodule Castmill.Organizations do
            |> Organization.changeset(attrs)
            |> Repo.update() do
         {:ok, updated_organization} ->
-          move_stored_assets(updated_organization)
+          move_stored_assets(organization.id, network_id)
           updated_organization
 
         {:error, changeset} ->
@@ -239,15 +243,25 @@ defmodule Castmill.Organizations do
     end)
   end
 
+  defp lock_organization_network(id) do
+    Repo.one(
+      from(o in Organization, where: o.id == ^id, lock: "FOR UPDATE", select: o.network_id)
+    )
+  end
+
   # Widget designer uploads record their organization's network (they outlive
   # the organization, counting there), so they follow it to another network.
-  defp move_stored_assets(%Organization{id: id, network_id: network_id}) do
-    Repo.update_all(
-      from(a in Castmill.Widgets.WidgetStoredAsset,
-        where: a.organization_id == ^id and a.network_id != ^network_id
-      ),
-      set: [network_id: network_id]
-    )
+  # The network is read from the organization's row as just written (the
+  # updated struct keeps a stale network when the update did not set it).
+  defp move_stored_assets(id, previous_network_id) do
+    network_id = Repo.one(from(o in Organization, where: o.id == ^id, select: o.network_id))
+
+    if network_id != previous_network_id do
+      Repo.update_all(
+        from(a in Castmill.Widgets.WidgetStoredAsset, where: a.organization_id == ^id),
+        set: [network_id: network_id]
+      )
+    end
   end
 
   @doc """
