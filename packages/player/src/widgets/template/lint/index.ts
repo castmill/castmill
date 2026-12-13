@@ -361,9 +361,10 @@ const opts = (
   }
   const types = spec.optTypes || {};
   for (const opt of sortedKeys(types)) {
-    if (has(options, opt) && !optTypeValid(options[opt], types[opt])) {
+    if (!has(options, opt)) continue;
+    for (const at of optTypeErrors(options[opt], types[opt])) {
       acc.findings.push(
-        finding('opt-type', join(path, 'opts', opt), node, {
+        finding('opt-type', join(path, 'opts', opt, ...at), node, {
           opt,
           type,
           expected: types[opt],
@@ -386,11 +387,31 @@ const opts = (
   }
 };
 
-// A literal opt the player reads as `expected` (unset or a binding always passes).
-const optTypeValid = (value: Json, expected: string) =>
-  value === null ||
-  (Array.isArray(value) ? 'array' : typeof value) === expected ||
-  (isObject(value) && bindingKind(value) !== undefined);
+// JavaScript's `typeof` of a decoded JSON value, with arrays as "array".
+const jsonType = (value: Json) =>
+  Array.isArray(value) ? 'array' : value === null ? 'null' : typeof value;
+
+// `array of <type>s` also requires each literal entry to be a <type>.
+const ARRAY_OF = /^array of (.+)s$/;
+
+// The paths (relative to the opt) where a literal opt is not what the player
+// reads as `expected`: [[]] for the opt itself, [[i]] for its entry i. Unset
+// or a binding always passes; the entries of a literal array do not resolve
+// bindings, so each must be the entry type itself.
+const optTypeErrors = (value: Json, expected: string): number[][] => {
+  const entry = ARRAY_OF.exec(expected);
+  if (value === null || (isObject(value) && bindingKind(value) !== undefined)) {
+    return [];
+  }
+  if (jsonType(value) !== (entry ? 'array' : expected)) return [[]];
+  const at: number[][] = [];
+  if (entry && Array.isArray(value)) {
+    value.forEach((item, i) => {
+      if (jsonType(item) !== entry[1]) at.push([i]);
+    });
+  }
+  return at;
+};
 
 const validStylesEntry = (entry: Json) =>
   isObject(entry) &&

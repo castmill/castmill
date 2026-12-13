@@ -7,10 +7,15 @@ import {
   onCleanup,
   onMount,
 } from 'solid-js';
-import { TemplateConfig, resolveArrayOption, resolveOption } from './binding';
+import {
+  TemplateConfig,
+  isPlainObject,
+  resolveArrayOption,
+  resolveOption,
+} from './binding';
 import { Subscription, share, switchMap, take } from 'rxjs';
 import { TemplateComponent, TemplateComponentType } from './template';
-import { JsonPlaylist, LayoutOptionValue } from '../../interfaces';
+import { JsonPlaylist, LayoutOptionValue, LayoutZone } from '../../interfaces';
 import { Playlist } from '../../playlist';
 import { ResourceManager } from '@castmill/cache';
 import { Renderer } from '../../renderer';
@@ -36,6 +41,12 @@ export interface LayoutComponentOptions {
   containers: LayoutContainer[];
 }
 
+/** The zones a layout can render: objects with an object `rect`. */
+const renderableZones = (zones: unknown): LayoutZone[] =>
+  Array.isArray(zones)
+    ? zones.filter((zone) => isPlainObject(zone) && isPlainObject(zone.rect))
+    : [];
+
 /**
  * Converts LayoutOptionValue (zone-based format) to LayoutContainer array.
  * This bridges the zone-based format with the existing container-based rendering.
@@ -50,7 +61,7 @@ function zonesToContainers(
   context: any,
   globals: PlayerGlobals
 ): LayoutContainer[] {
-  return layoutValue.zones.map((zone) => {
+  return renderableZones(layoutValue?.zones).map((zone) => {
     // If the zone has a playlist binding, resolve it
     // This matches the existing container format for playlist resolution
     let resolvedPlaylist: JsonPlaylist | null = null;
@@ -187,7 +198,7 @@ export class LayoutComponent implements TemplateComponent {
         const containers: LayoutContainer[] = [];
 
         // Get zones from the layout (they should be stored with the layoutRef)
-        const zones = layoutRef.zones?.zones || [];
+        const zones = renderableZones(layoutRef.zones?.zones);
 
         for (const zone of zones) {
           const zoneAssignment = layoutRef.zonePlaylistMap[zone.id];
@@ -224,7 +235,8 @@ export class LayoutComponent implements TemplateComponent {
       opts.containers,
       config,
       context,
-      globals
+      globals,
+      isPlainObject
     );
 
     // Convert rect to style for each container if rect is provided
