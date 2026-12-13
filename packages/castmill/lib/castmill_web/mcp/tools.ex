@@ -838,9 +838,13 @@ defmodule CastmillWeb.MCP.Tools do
     end
   end
 
-  defp widest_outline(%{"children" => children} = outline, room, offset) do
+  # A childless root too, so its id survives oversized labels.
+  defp widest_outline(outline, room, offset) do
+    children = Map.get(outline, "children", [])
+
     root =
       outline
+      |> Map.put("children", children)
       |> prune_outline(0)
       |> Map.merge(%{
         "children" => [],
@@ -876,8 +880,6 @@ defmodule CastmillWeb.MCP.Tools do
         })
     end
   end
-
-  defp widest_outline(_outline, _room, _offset), do: nil
 
   defp child_offset(args) do
     case integer_arg(args, "child_offset") do

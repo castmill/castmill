@@ -701,6 +701,44 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
     assert length(Enum.uniq(ids)) == 3
   end
 
+  test "a childless root with oversized fields keeps its id in every response", %{
+    secret: secret
+  } do
+    huge = String.duplicate("n", 300_000)
+
+    roots = [
+      %{"type" => "text", "name" => huge},
+      %{"type" => "text", "name" => List.duplicate("n", 60_000)},
+      %{"type" => huge, "name" => "Huge type"},
+      # Bindings are kept by the outline too.
+      %{"type" => "text", "opts" => %{"text" => %{"key" => "options." <> huge}}}
+    ]
+
+    for {template, i} <- Enum.with_index(roots) do
+      assert %{"widget" => %{"id" => id}, "outline" => %{"id" => root_id}} =
+               secret
+               |> call_tool("create_widget", %{"name" => "Childless #{i}", "template" => template})
+               |> decoded_text!()
+
+      assert is_binary(root_id)
+
+      assert %{"outline" => %{"id" => ^root_id}} =
+               secret |> call_tool("get_widget_draft", %{"widget_id" => id}) |> decoded_text!()
+
+      assert %{"node" => %{"outline" => %{"id" => ^root_id}}} =
+               secret
+               |> call_tool("get_widget_draft", %{"widget_id" => id, "node_id" => root_id})
+               |> decoded_text!()
+
+      assert %{"outline" => %{"id" => clone_root}} =
+               secret
+               |> call_tool("clone_widget", %{"widget_id" => id, "name" => "Copy #{i}"})
+               |> decoded_text!()
+
+      assert is_binary(clone_root)
+    end
+  end
+
   test "omitted_findings counts the findings the report itself left out", %{secret: secret} do
     # More errors than a validation report lists.
     cells =
