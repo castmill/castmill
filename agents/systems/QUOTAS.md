@@ -69,10 +69,14 @@ asset locks) and as late as possible.
 
 Uploaded media has no files until it is transcoded, so `create_media` records
 the upload size in the media's `meta["upload_size"]`
-(`Quotas.upload_reservation_key/0`). Storage usage counts it while the media
-is `:uploading` or `:transcoding`; once it is `:ready` its files count instead
-(`:failed` media reserves nothing). Only the server sets it: a client-supplied
-value is dropped.
+(`Quotas.upload_reservation_key/0`) and sets `medias.reserved_until`
+(`Quotas.upload_reservation_expiry/0`). Storage usage counts the upload size
+while `reserved_until` has not passed (`Quotas.reserving_uploads/1`); once the
+media is `:ready` its files count instead (`:failed` media reserves nothing).
+Only the server sets either: a client-supplied size is dropped, and
+`reserved_until` is not castable, so ordinary media edits (a rename or a
+status change through `Resources.update_media/2`, which bump `updated_at`)
+neither extend nor revive a reservation.
 
 The reservation ends with one terminal transition, in a single transaction
 under the storage quota lock, for both the image and the video transcoder:
@@ -80,6 +84,12 @@ under the storage quota lock, for both the image and the video transcoder:
 - `Castmill.Resources.complete_media_transcode/3` inserts the transcoded file
   records and sets the media `:ready` together (progress updates keep it
   `:transcoding`, even at 100%), so no other writer sees neither or both.
+  The outputs can be larger than the upload, so after dropping the media's
+  own reservation it runs `Quotas.check_storage/2` on their total under the
+  same lock; if they do not fit, the media is set `:failed` instead, no file
+  records are stored, the stored outputs are deleted through
+  `Castmill.StorageCleanups`, and it returns `{:error,
+  :storage_quota_exceeded | :network_storage_exceeded}`.
 - `Castmill.Resources.fail_media_transcode/3` sets it `:failed`, via
   `Castmill.Workers.Helpers.fail_transcode/4` once BullMQ will not retry the
   job (an attempt that will be retried keeps the reservation). The transcoder
@@ -87,11 +97,13 @@ under the storage quota lock, for both the image and the video transcoder:
   fails the media when BullMQ fails a job without its processor returning,
   for example a job that stalled too often.
 
-A reservation whose media has not been updated for
-`Quotas.upload_reservation_ttl_hours/0` (24 hours; video progress updates the
-media continuously) stops counting, so a lost job cannot block uploads
-forever. `Castmill.Workers.JobRecovery` uses the same window: on startup it
-re-enqueues younger stuck media and marks older ones `:failed`.
+Both transitions clear `reserved_until`. A reservation whose transcoder has
+not reported progress for `Quotas.upload_reservation_ttl_hours/0` (24 hours;
+each `Resources.update_media_transcode/2` progress update renews
+`reserved_until`, and video progress is continuous) stops counting, so a lost
+job cannot block uploads forever. `Castmill.Workers.JobRecovery` uses the
+same rule: on startup it re-enqueues stuck media that still reserves storage
+and marks the rest `:failed`.
 
 Transcoders only change a media that still reserves storage
 (`Quotas.reserving_uploads/1`, used by `Resources.update_media_transcode/2`

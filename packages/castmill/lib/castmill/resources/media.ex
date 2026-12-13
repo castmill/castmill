@@ -12,6 +12,10 @@ defmodule Castmill.Resources.Media do
 
     field(:meta, :map)
 
+    # Until when its upload reserves storage, set only by the server
+    # (`Castmill.Quotas.reserving_uploads/1`).
+    field(:reserved_until, :utc_datetime)
+
     belongs_to(:organization, Castmill.Organizations.Organization,
       foreign_key: :organization_id,
       type: Ecto.UUID

@@ -1140,12 +1140,31 @@ defmodule Castmill.Widgets.Authoring do
     name = String.trim(name)
     taken? = &Repo.exists?(from(w in Widget, where: w.name == ^&1))
 
-    if name == "" or not taken?.(name),
-      do: name,
-      else: Enum.find(Stream.map(2..1_000_000, &"#{name} (#{&1})"), &(not taken?.(&1)))
+    if name == "" or not taken?.(name) do
+      name
+    else
+      # The suffix must fit the column, so the base name is shortened for it.
+      2..1_000_000
+      |> Stream.map(fn n ->
+        suffix = " (#{n})"
+        truncate_codepoints(name, @max_label_length - String.length(suffix)) <> suffix
+      end)
+      |> Enum.find(&(not taken?.(&1)))
+    end
   end
 
   defp unique_name(_name), do: nil
+
+  # The longest prefix of whole graphemes with at most `max` codepoints.
+  defp truncate_codepoints(string, max) do
+    string
+    |> String.graphemes()
+    |> Enum.reduce_while({"", 0}, fn grapheme, {prefix, count} ->
+      count = count + length(String.codepoints(grapheme))
+      if count <= max, do: {:cont, {prefix <> grapheme, count}}, else: {:halt, {prefix, count}}
+    end)
+    |> elem(0)
+  end
 
   defp unique_slug(name) do
     base =

@@ -88,6 +88,16 @@ defmodule CastmillWeb.WidgetDesignerChannelTest do
     assert_receive {:DOWN, ^monitor, :process, _, :normal}
   end
 
+  test "does not track or push presence when access is lost before after_join", ctx do
+    {:ok, _, socket} = join_as(ctx.users.manager, ctx.widget.id)
+    assert_push "presence_state", _
+
+    {:ok, _} = Organizations.set_user_role(ctx.organization.id, ctx.users.manager.id, :member)
+
+    assert {:stop, :normal, _} = WidgetDesignerChannel.handle_info(:after_join, socket)
+    refute_push "presence_state", _
+  end
+
   test "tracks open designers and their view state", ctx do
     {:ok, _, socket} = join_as(ctx.users.manager, ctx.widget.id)
     assert_push "presence_state", _

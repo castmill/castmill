@@ -25,6 +25,7 @@ defmodule Castmill.Widgets.SafeSvgTest do
             svg(~s|<image href="data:image/png;base64,iVBORw0KGgo="/>|),
             svg(~s|<text xml:lang="en" xml:space="preserve">a</text>|),
             svg(~s|<style>rect { fill: url(#g); }</style><rect/>|),
+            svg(~s|<style>text { font-family: "url(x)", 'a b'; fill: url("#g") }</style>|),
             ~s|<?xml version="1.0" encoding="UTF-8"?>| <>
               svg(
                 ~s|<metadata><rdf:RDF/></metadata><sodipodi:namedview/><g inkscape:label="a"/>|,
@@ -81,6 +82,18 @@ defmodule Castmill.Widgets.SafeSvgTest do
             svg(~s|<rect style="fill: u\\72l(//example.com/b)"/>|),
             svg(~s|<rect style="fill: url('#a' x); stroke: url(//example.com/b)')"/>|),
             svg(~s|<style>a { fill: url("#a" x) } b { fill: url(//example.com/b)") }</style>|),
+            svg(~s|<style>a { fill: url("#a\n) } b { fill: url(//example.com/b) }"\n)</style>|),
+            svg(~s|<rect style="fill: url('#a&#10;); stroke: url(//example.com/b) '&#10;)"/>|),
+            svg(~s|<rect style="fill: url('#a&#13;); stroke: url(//example.com/b) '&#13;)"/>|),
+            svg(
+              ~s|<style>a { font-family: "url('#a"; fill: url(//example.com/b); x: "')" }</style>|
+            ),
+            svg(
+              ~s|<rect style="font-family: 'url(&quot;#a'; fill: url(//example.com/b) &quot;)'"/>|
+            ),
+            svg(~s|<rect style="font-family: 'a; fill: url(#a)"/>|),
+            svg(~s|<style>a { fill: url(#a) /* b */ }</style>|),
+            svg(~s|<rect style="fill: url(#a) /* b */"/>|),
             svg(~s|<style>@import "https://example.com/a.css";</style>|),
             svg(~s|<style><![CDATA[rect { fill: url(]]>//example.com/a)}</style>|),
             svg(~s|<?xml-stylesheet href="https://example.com/a.css"?><rect/>|),
