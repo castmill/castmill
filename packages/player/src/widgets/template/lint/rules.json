@@ -23,6 +23,8 @@
     "text": {
       "keys": ["editable"],
       "opts": ["text", "autofit"],
+      "keyEntries": { "editable": ["key", "label"] },
+      "optEntries": { "autofit": ["maxSize", "minSize", "baseSize"] },
       "requiresOpts": true,
       "styles": true,
       "animations": true

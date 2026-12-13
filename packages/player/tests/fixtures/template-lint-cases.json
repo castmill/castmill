@@ -8136,6 +8136,325 @@
       "expected": []
     },
     {
+      "name": "entries and list fields the player ignores are not checked as bindings",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "text",
+              "name": "editable",
+              "editable": {
+                "key": "title",
+                "label": {
+                  "switch": 5
+                },
+                "max_length": {
+                  "switch": 5
+                },
+                "multiline": {
+                  "switch": 5
+                }
+              },
+              "opts": {
+                "text": "Hello",
+                "autofit": {
+                  "switch": 5
+                }
+              }
+            },
+            {
+              "type": "text",
+              "name": "fitted",
+              "opts": {
+                "text": "Hello",
+                "autofit": {
+                  "maxSize": 40,
+                  "extra": {
+                    "switch": 5
+                  }
+                }
+              }
+            },
+            {
+              "type": "text",
+              "name": "listed",
+              "opts": {
+                "text": {
+                  "first": [
+                    {
+                      "list": {
+                        "key": "options.a",
+                        "items": {
+                          "a": {
+                            "switch": 5
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "list": {
+                        "key": "options.a",
+                        "items": {
+                          "switch": 5
+                        }
+                      }
+                    },
+                    {
+                      "list": {
+                        "key": "options.a",
+                        "where": {
+                          "a": {
+                            "switch": 5
+                          }
+                        }
+                      }
+                    },
+                    "Hello"
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "malformed-binding",
+          "path": "/template/components/0/editable/label/switch",
+          "node_name": "editable",
+          "params": {
+            "binding": "switch",
+            "expected": "a string key and a cases object"
+          }
+        }
+      ]
+    },
+    {
+      "name": "keys and opts the player ignores are not checked as bindings",
+      "widget": {
+        "data_schema": {
+          "title": {
+            "type": "string"
+          }
+        },
+        "template": {
+          "type": "group",
+          "name": "root",
+          "ignored": {
+            "value": {
+              "key": 5
+            },
+            "data": {
+              "key": "data.ghost"
+            }
+          },
+          "components": [
+            {
+              "type": "image",
+              "name": "photo",
+              "opts": {
+                "url": "a.png",
+                "extra": {
+                  "key": 5
+                },
+                "data": {
+                  "key": "data.ghost"
+                }
+              }
+            },
+            {
+              "type": "text",
+              "name": "label",
+              "opts": {
+                "text": {
+                  "key": "data.title"
+                },
+                "autofit": {
+                  "maxSize": {
+                    "key": 5
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "warning",
+          "rule": "unknown-key",
+          "path": "/template/ignored",
+          "node_name": "root",
+          "params": {
+            "key": "ignored",
+            "type": "group"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "unknown-opt",
+          "path": "/template/components/0/opts/data",
+          "node_name": "photo",
+          "params": {
+            "opt": "data",
+            "type": "image"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "unknown-opt",
+          "path": "/template/components/0/opts/extra",
+          "node_name": "photo",
+          "params": {
+            "opt": "extra",
+            "type": "image"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "malformed-binding",
+          "path": "/template/components/1/opts/autofit/maxSize/key",
+          "node_name": "label",
+          "params": {
+            "binding": "key",
+            "expected": "a string key"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a binding only resolves the fields of its own kind",
+      "widget": {
+        "data_schema": {
+          "title": {
+            "type": "string"
+          }
+        },
+        "template": {
+          "type": "group",
+          "name": "root",
+          "when": {
+            "plain": {
+              "key": 5
+            }
+          },
+          "style": {
+            "color": {
+              "fmt": "red",
+              "cond": {
+                "key": "options.a",
+                "then": {
+                  "key": 5
+                }
+              },
+              "data": {
+                "key": "data.ghost"
+              }
+            },
+            "background-color": {
+              "cond": {
+                "key": "options.a",
+                "eq": {
+                  "key": 5
+                },
+                "then": "red",
+                "else": "blue"
+              }
+            },
+            "border-color": {
+              "switch": {
+                "key": "options.a",
+                "cases": {
+                  "default": "red"
+                },
+                "other": {
+                  "key": 5
+                }
+              }
+            },
+            "outline-color": {
+              "key": "data.title",
+              "extra": {
+                "key": 5
+              }
+            },
+            "text-shadow": {
+              "plain": {
+                "key": 5
+              }
+            }
+          },
+          "components": [
+            {
+              "type": "paginated-list",
+              "name": "list",
+              "opts": {
+                "items": {
+                  "list": {
+                    "key": "data.title",
+                    "where": [
+                      {
+                        "key": "$.a",
+                        "eq": {
+                          "key": 5
+                        },
+                        "cond": {
+                          "key": "data.ghost"
+                        }
+                      },
+                      {
+                        "key": 5
+                      }
+                    ],
+                    "items_ignored": {
+                      "key": 5
+                    },
+                    "item": {
+                      "key": 5
+                    }
+                  }
+                }
+              },
+              "component": {
+                "type": "text",
+                "name": "row",
+                "opts": {
+                  "text": {
+                    "key": "$.name"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "malformed-binding",
+          "path": "/template/components/0/opts/items/list/item/key",
+          "node_name": "list",
+          "params": {
+            "binding": "key",
+            "expected": "a string key"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "malformed-binding",
+          "path": "/template/components/0/opts/items/list/where/1/key",
+          "node_name": "list",
+          "params": {
+            "binding": "key",
+            "expected": "a string key"
+          }
+        }
+      ]
+    },
+    {
       "name": "a switch on an element key of a list known only on the player renders every case",
       "widget": {
         "template": {
