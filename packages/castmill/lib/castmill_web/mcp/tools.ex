@@ -771,9 +771,11 @@ defmodule CastmillWeb.MCP.Tools do
   # depth-limited outline whose ids can be fetched with node_id, the report
   # keeps its counts and the findings that fit, and other sections a note.
   defp fit_draft(data, offset \\ 0, pointer \\ nil) do
-    # A continuation (child_offset into the value at a pointer) is always
-    # paged, even when the value alone fits, so it never repeats entries.
-    if json_size(data) <= @draft_budget and not paged_value?(data, offset, pointer) do
+    # A continuation (a positive child_offset into a node or the value at a
+    # pointer) is always paged, even when it fits, so it never repeats entries.
+    paged = paged_key(data, offset, pointer)
+
+    if json_size(data) <= @draft_budget and is_nil(paged) do
       data
     else
       data = clip_node_path(data)
@@ -793,7 +795,7 @@ defmodule CastmillWeb.MCP.Tools do
         share = div(room, length(sections) - index) - byte_size(key) - 4
 
         value =
-          if size <= share and not (key == "value" and paged_value?(data, offset, pointer)),
+          if size <= share and key != paged,
             do: data[key],
             else: fit_section(key, data[key], size, share, offset, pointer)
 
@@ -803,12 +805,16 @@ defmodule CastmillWeb.MCP.Tools do
     end
   end
 
-  # Only objects, arrays and strings are paged; a scalar is always whole.
-  defp paged_value?(%{"value" => value}, offset, pointer),
-    do:
-      offset > 0 and is_binary(pointer) and (is_map(value) or is_list(value) or is_binary(value))
+  # The section a positive child_offset pages: the value at a pointer (only
+  # objects, arrays and strings; a scalar is always whole) or the node read.
+  defp paged_key(_data, offset, _pointer) when offset <= 0, do: nil
 
-  defp paged_value?(_data, _offset, _pointer), do: false
+  defp paged_key(%{"value" => value}, _offset, pointer)
+       when is_binary(pointer) and (is_map(value) or is_list(value) or is_binary(value)),
+       do: "value"
+
+  defp paged_key(%{"node" => node}, _offset, nil) when is_map(node), do: "node"
+  defp paged_key(_data, _offset, _pointer), do: nil
 
   @max_path_bytes 1_000
 
@@ -844,8 +850,16 @@ defmodule CastmillWeb.MCP.Tools do
   defp fit_section("outline", outline, size, room, _offset, _pointer) when is_map(outline),
     do: bounded_outline(outline, room) || omitted_section(size)
 
+  # A continuation of a node that fits is still a child page, but its note
+  # does not claim the node is over the cap.
   defp fit_section("node", node, size, room, offset, _pointer) when is_map(node) do
-    note = omitted_section(size)
+    note =
+      if size <= room,
+        do: %{
+          "paged" =>
+            "Children from child_offset on; read without child_offset for the whole node."
+        },
+        else: omitted_section(size)
 
     case bounded_outline(Authoring.outline(node), room - json_size(note) - 16, offset) do
       nil -> note
@@ -1028,14 +1042,21 @@ defmodule CastmillWeb.MCP.Tools do
   # children fit, the root lists the ones that do from `offset` on, and
   # `omitted_children` counts the rest (fetched with child_offset). nil when
   # not even the root fits.
-  defp bounded_outline(outline, room, offset \\ 0) do
+  defp bounded_outline(outline, room, offset \\ 0)
+
+  # A continuation lists the root's children from `offset` on, even when the
+  # whole outline (or a deeper cut) fits, so it never repeats children.
+  defp bounded_outline(outline, room, offset) when offset > 0,
+    do: widest_outline(outline, room, offset)
+
+  defp bounded_outline(outline, room, _offset) do
     if json_size(outline) <= room do
       outline
     else
       cut = &(outline |> prune_outline(&1) |> Map.put("note", @outline_cut_note))
 
       deepest_fit(1, outline_depth(outline) - 1, cut, &(json_size(&1) <= room)) ||
-        widest_outline(outline, room, offset)
+        widest_outline(outline, room, 0)
     end
   end
 

@@ -945,6 +945,56 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
     assert %{"node" => %{"$id" => _}} = fetch.(%{"node_id" => List.last(ids)})
   end
 
+  test "following a node's next_child_offset with fewer sections still pages it", %{
+    secret: secret
+  } do
+    # The node alone fits the result cap, but not beside the default outline.
+    cells =
+      for i <- 1..500 do
+        %{
+          "type" => "text",
+          "name" => "Cell #{i} with a fairly long descriptive layer name",
+          "opts" => %{"text" => %{"key" => "options.cell_#{i}"}}
+        }
+      end
+
+    template = %{"type" => "group", "name" => "root", "components" => cells}
+
+    assert %{"widget" => %{"id" => id}, "outline" => %{"id" => root_id}} =
+             secret
+             |> call_tool("create_widget", %{"name" => "Narrowed", "template" => template})
+             |> decoded_text!()
+
+    fetch = fn args ->
+      args = Map.merge(%{"widget_id" => id, "node_id" => root_id}, args)
+      secret |> call_tool("get_widget_draft", args) |> decoded_text!()
+    end
+
+    first = fetch.(%{})["node"]["outline"]
+    offset = first["next_child_offset"]
+    assert is_integer(offset) and offset > 0
+
+    assert %{"node" => %{"outline" => page}} =
+             fetch.(%{"child_offset" => offset, "sections" => []})
+
+    ids = Enum.map(first["children"], & &1["id"]) ++ Enum.map(page["children"], & &1["id"])
+    assert page["children"] != [] and ids == Enum.uniq(ids)
+
+    # Even a node whose whole outline fits is paged from the offset.
+    assert %{"node" => %{"outline" => %{"children" => tail}}} =
+             fetch.(%{"child_offset" => 498, "sections" => []})
+
+    assert length(tail) == 2
+
+    # A stale offset into a node that fits is an empty page, not "over the cap".
+    leaf =
+      fetch.(%{"node_id" => hd(first["children"])["id"], "child_offset" => 3, "sections" => []})
+
+    assert %{"node" => %{"outline" => %{"children" => []}} = node} = leaf
+    refute Map.has_key?(node, "omitted")
+    assert node["paged"] =~ "child_offset"
+  end
+
   test "oversized node names cannot hide ids or stall child_offset paging", %{
     secret: secret
   } do
