@@ -81,7 +81,7 @@ defmodule CastmillWeb.MCP.Prompts do
     1. Read the castmill://docs/widget-authoring resource: components, bindings, em units, \
     @shape breakpoints and the Chrome 38 rules every template must follow.
     2. Call list_widget_starters and pick the closest starter (Blank if none fits). Call \
-    create_widget with it and share the returned designer_url with the human.
+    create_widget with it.
     3. Read the outline (get_widget_draft) and build the design with patch_widget_draft, a \
     few ops per call: address nodes as node:<$id>, size everything in em, keep the root's \
     fontScale, and bind every text and colour a user may change to an option in \
@@ -110,8 +110,8 @@ defmodule CastmillWeb.MCP.Prompts do
     $styles: wrap other components in a group. Use em and % so sizes follow the zone.
     3. Use filter on a node to show it on some shapes only, and switch bindings on @shape \
     with a default case for values that differ per shape.
-    4. Run validate_widget with draft: true and fix every error. Ask the human to check \
-    the shapes in the designer (designer_url) before publishing.
+    4. Run validate_widget with draft: true and fix every error. Summarize the layout of \
+    each shape and ask the human to confirm before publishing.
     """
   end
 end

@@ -149,7 +149,10 @@ Result shaping (`Tools.transform/4`):
   draft, so its `revision` is the `base_revision`.
 - `designer_url` is the dashboard designer route
   `/org/<org>/content/widgets/<id>/design` on the network's public domain
-  (the one emails link to), or the bare path without a network.
+  (the one emails link to), or the bare path without a network. Agent
+  writes broadcast on `widget_designer:<id>` like dashboard writes, but the
+  dashboard designer UI has not shipped (the link opens the widget details
+  drawer), so tool descriptions and prompts must not promise live viewing.
 - `get_widget_draft`, `create_widget` and `clone_widget` fit the draft under
   90 KB (`fit_draft/2`): sections over their share become an `omitted` note,
   the outline (and an oversized `node`) a depth-limited outline whose cut

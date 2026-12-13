@@ -171,8 +171,7 @@ widgets are read-only: `clone_widget` them. The `design_widget` and
 1. Read `castmill://docs/widget-authoring`: components, bindings, em units,
    `@shape` breakpoints and the Chrome 38 rules.
 2. `list_widget_starters`, then `create_widget` with a `starter` (or inline
-   sections). Share the returned `designer_url`: a human with the designer
-   open sees every change live.
+   sections).
 3. Read the outline with `get_widget_draft` (or the resource
    `castmill://widgets/{id}/draft`). Each node has a stable `id` (its `$id`).
    Fetch a subtree with `node_id`, or one section at a time, rather than the

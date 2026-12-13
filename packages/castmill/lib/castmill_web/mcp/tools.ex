@@ -1041,13 +1041,14 @@ defmodule CastmillWeb.MCP.Tools do
   defp status_hint(status) when status >= 500, do: "server error"
   defp status_hint(_status), do: "error"
 
-  defp encode_text(body) when is_binary(body), do: truncate(body)
+  @doc false
+  def encode_text(body) when is_binary(body), do: truncate(body)
 
   @omitted "Over the result size cap: use pagination (page/page_size) or narrower queries."
 
   # Structured results are fitted under the cap before they are encoded, so
   # they are always valid JSON.
-  defp encode_text(body) do
+  def encode_text(body) do
     case Jason.encode(body) do
       {:ok, json} when byte_size(json) <= @max_text_length ->
         json
@@ -1105,17 +1106,25 @@ defmodule CastmillWeb.MCP.Tools do
     Enum.reverse(kept, ["#{length(list) - length(kept)} more items omitted. " <> @omitted])
   end
 
-  defp fit_json(text, size, budget) when is_binary(text) do
-    # Escaping makes some strings encode longer than their bytes.
-    clipped = utf8_prefix(text, max(div(byte_size(text) * (budget - 8), size), 0)) <> "…"
-
-    case json_size(clipped) do
-      clipped_size when clipped_size <= budget or byte_size(clipped) <= 3 -> clipped
-      clipped_size -> fit_json(text, size + clipped_size - budget, budget)
-    end
+  # Escaping makes some strings encode longer than their bytes, so the longest
+  # prefix that fits is bisected (a prefix encodes in at least its bytes).
+  defp fit_json(text, _size, budget) when is_binary(text) do
+    clip = &(utf8_prefix(text, &1) <> "…")
+    clip.(longest_prefix(&(json_size(clip.(&1)) <= budget), 0, min(byte_size(text), budget)))
   end
 
   defp fit_json(_value, _size, _budget), do: @omitted
+
+  # The largest length in low..high that fits? accepts, or low.
+  defp longest_prefix(_fits?, low, high) when low >= high, do: low
+
+  defp longest_prefix(fits?, low, high) do
+    mid = div(low + high + 1, 2)
+
+    if fits?.(mid),
+      do: longest_prefix(fits?, mid, high),
+      else: longest_prefix(fits?, low, mid - 1)
+  end
 
   defp truncate(text) when byte_size(text) > @max_text_length do
     utf8_prefix(text, @max_text_length) <>
@@ -1462,7 +1471,7 @@ defmodule CastmillWeb.MCP.Tools do
             "sizes in em, and templates must play on Chrome 38 players. Returns {widget, " <>
             "revision, outline, report, designer_url}: the outline lists every node's $id " <>
             "for patch_widget_draft; a draft with report errors is saved but cannot be " <>
-            "published. Share designer_url so the human can watch the design live.",
+            "published.",
         "inputSchema" =>
           object(
             %{

@@ -813,6 +813,65 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
              secret |> call_tool("get_widget", %{"widget_id" => id}) |> decoded_text!()
   end
 
+  test "an oversized active fixture cannot hide the outline ids", %{secret: secret} do
+    %{"widget" => %{"id" => id}, "outline" => %{"id" => root_id}} =
+      secret
+      |> call_tool("create_widget", %{"name" => "Big fixture", "template" => wide_template()})
+      |> decoded_text!()
+
+    secret
+    |> call_tool("set_widget_fixture", %{
+      "widget_id" => id,
+      "name" => "Big",
+      "options" => %{"title" => String.duplicate("f", 200_000)},
+      "active" => true
+    })
+    |> ok!()
+
+    args = %{"widget_id" => id, "sections" => ["outline", "fixtures"]}
+
+    assert %{
+             "active_fixture" => "Big",
+             "outline" => %{"id" => ^root_id, "children" => [_ | _]},
+             "fixtures" => %{"omitted" => _}
+           } = secret |> call_tool("get_widget_draft", args) |> decoded_text!()
+  end
+
+  test "agent writes reach open designers like dashboard writes", %{secret: secret} do
+    %{"widget" => %{"id" => id}, "outline" => outline} = create(secret)
+    Phoenix.PubSub.subscribe(Castmill.PubSub, Authoring.topic(id))
+    op = %{"op" => "replace", "path" => "node:#{outline["id"]}/name", "value" => "Renamed"}
+
+    secret
+    |> call_tool("patch_widget_draft", %{"widget_id" => id, "base_revision" => 0, "ops" => [op]})
+    |> ok!()
+
+    assert_receive {:widget_draft, %{widget_id: ^id, revision: 1, ops: [_], actor_name: name}}
+    assert name == "Designer"
+  end
+
+  test "strings that escape longer than their bytes are clipped in few encodings" do
+    # Escaped newlines first, next to a value that leaves little room.
+    body = %{
+      "a" => String.duplicate("\n", 200) <> String.duplicate("x", 1_000_000),
+      "b" => String.duplicate("y", 99_870)
+    }
+
+    :erlang.trace_pattern({Jason, :encode!, :_}, true, [:call_count])
+
+    text =
+      try do
+        CastmillWeb.MCP.Tools.encode_text(body)
+      after
+        {:call_count, count} = :erlang.trace_info({Jason, :encode!, 1}, :call_count)
+        :erlang.trace_pattern({Jason, :encode!, :_}, false, [:call_count])
+        assert count < 100
+      end
+
+    assert byte_size(text) <= 100_000
+    assert %{"a" => "\n" <> _, "b" => _} = Jason.decode!(text)
+  end
+
   test "authoring tools only reach the organization's own widgets", ctx do
     other_org = organization_fixture(%{network_id: ctx.network.id, name: "Other org"})
 
@@ -906,6 +965,28 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
   end
 
   describe "prompts and resource templates" do
+    # The dashboard has no designer view that follows the draft yet.
+    test "tools and prompts do not promise a live designer view", %{secret: secret} do
+      %{"result" => %{"tools" => tools}} = secret |> rpc("tools/list") |> json_response(200)
+
+      prompts =
+        for {name, args} <- [
+              {"design_widget", %{"brief" => "x"}},
+              {"make_responsive", %{"widget_id" => "1"}}
+            ] do
+          %{"result" => %{"messages" => [%{"content" => %{"text" => text}}]}} =
+            secret
+            |> rpc("prompts/get", %{"name" => name, "arguments" => args})
+            |> json_response(200)
+
+          text
+        end
+
+      for text <- Enum.map(tools, & &1["description"]) ++ prompts do
+        refute text =~ ~r/\b(watch|live)\b|share[^.]*designer_url|\(designer_url\)/i
+      end
+    end
+
     test "design_widget and make_responsive render the authoring workflows", %{
       secret: secret,
       organization: organization
