@@ -60,27 +60,55 @@ describe('createPreferenceSession', () => {
     }
   );
 
-  it.each([
-    ['another user signs in', 'user-2'],
-    ['the same user signs in again', 'user-1'],
-  ])(
-    "does not wait for an earlier session's save when %s",
-    async (_label, nextId: string) => {
-      const { enqueueSave, setUser, dispose } = setup({ id: 'user-1' });
-      const stale = vi.fn(() => new Promise<void>(() => {}));
-      enqueueSave(stale, vi.fn());
-      await flush();
-      expect(stale).toHaveBeenCalledWith('user-1');
+  it("does not wait for another user's save", async () => {
+    const { enqueueSave, setUser, dispose } = setup({ id: 'user-1' });
+    let finishStale: () => void = () => {};
+    const stale = vi.fn(
+      () => new Promise<void>((resolve) => (finishStale = resolve))
+    );
+    enqueueSave(stale, vi.fn());
+    await flush();
+    expect(stale).toHaveBeenCalledWith('user-1');
 
-      setUser({});
-      setUser({ id: nextId });
-      const next = vi.fn().mockResolvedValue({});
-      enqueueSave(next, vi.fn());
-      await flush();
-      expect(next).toHaveBeenCalledWith(nextId);
-      dispose();
-    }
-  );
+    setUser({});
+    setUser({ id: 'user-2' });
+    const next = vi.fn().mockResolvedValue({});
+    enqueueSave(next, vi.fn());
+    await flush();
+    expect(next).toHaveBeenCalledWith('user-2');
+    finishStale();
+    await flush();
+    dispose();
+  });
+
+  it('keeps the newest choice when the same user signs in again during a save', async () => {
+    const { enqueueSave, setUser, dispose } = setup({ id: 'user-1' });
+    let stored: string | undefined;
+    let finishStale: () => void = () => {};
+    enqueueSave(
+      () =>
+        new Promise<void>(
+          (resolve) =>
+            (finishStale = () => {
+              stored = 'old';
+              resolve();
+            })
+        ),
+      vi.fn()
+    );
+    await flush();
+
+    setUser({});
+    setUser({ id: 'user-1' });
+    enqueueSave(async () => {
+      stored = 'new';
+    }, vi.fn());
+    await flush();
+    finishStale();
+    await flush();
+    expect(stored).toBe('new');
+    dispose();
+  });
 
   it('starts a new session when the same user signs in again', () => {
     const { session, isCurrent, setUser, dispose } = setup({ id: 'user-1' });
