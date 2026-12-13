@@ -8580,6 +8580,256 @@
           "params": { "property": "color", "feature": "#rrggbbaa" }
         }
       ]
+    },
+    {
+      "name": "videos filtered on different values of one key are alternatives",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "video",
+              "name": "a",
+              "opts": {
+                "url": "a.mp4"
+              },
+              "filter": {
+                "options.mode": "a"
+              }
+            },
+            {
+              "type": "video",
+              "name": "b",
+              "opts": {
+                "url": "a.mp4"
+              },
+              "filter": {
+                "options.mode": "b"
+              }
+            },
+            {
+              "type": "video",
+              "name": "c",
+              "opts": {
+                "url": "a.mp4"
+              },
+              "filter": {
+                "options.mode": "c"
+              }
+            },
+            {
+              "type": "video",
+              "name": "always",
+              "opts": {
+                "url": "a.mp4"
+              }
+            }
+          ]
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "videos shown by a cond on different values of one key are alternatives",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "video",
+              "name": "a",
+              "opts": {
+                "url": "a.mp4"
+              },
+              "when": {
+                "cond": {
+                  "key": "options.mode",
+                  "eq": "a",
+                  "then": true,
+                  "else": false
+                }
+              }
+            },
+            {
+              "type": "video",
+              "name": "b",
+              "opts": {
+                "url": "a.mp4"
+              },
+              "when": {
+                "cond": {
+                  "key": "options.mode",
+                  "eq": "b",
+                  "then": true,
+                  "else": false
+                }
+              }
+            },
+            {
+              "type": "video",
+              "name": "one",
+              "opts": {
+                "url": "a.mp4"
+              },
+              "when": {
+                "cond": {
+                  "key": "options.mode",
+                  "eq": 1,
+                  "then": true,
+                  "else": false
+                }
+              }
+            },
+            {
+              "type": "video",
+              "name": "half",
+              "opts": {
+                "url": "a.mp4"
+              },
+              "when": {
+                "cond": {
+                  "key": "options.mode",
+                  "eq": 1.5,
+                  "then": true,
+                  "else": false
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "videos that can show together still share the video decoders",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "video",
+              "name": "one",
+              "opts": {
+                "url": "a.mp4"
+              },
+              "filter": {
+                "options.mode": 1
+              }
+            },
+            {
+              "type": "video",
+              "name": "one-again",
+              "opts": {
+                "url": "a.mp4"
+              },
+              "when": {
+                "cond": {
+                  "key": "options.mode",
+                  "eq": 1.0,
+                  "then": true,
+                  "else": false
+                }
+              }
+            },
+            {
+              "type": "video",
+              "name": "unproven",
+              "opts": {
+                "url": "a.mp4"
+              },
+              "when": {
+                "cond": {
+                  "key": "options.mode",
+                  "eq": "b",
+                  "then": true,
+                  "else": false,
+                  "gt": 0
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "too-many-videos",
+          "path": "/template/components/0",
+          "node_name": "one",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "too-many-videos",
+          "path": "/template/components/1",
+          "node_name": "one-again",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "too-many-videos",
+          "path": "/template/components/2",
+          "node_name": "unproven",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "name": "list items keep their own contexts when their videos are alternatives",
+      "widget": {
+        "template": {
+          "type": "paginated-list",
+          "name": "list",
+          "opts": {
+            "items": []
+          },
+          "component": {
+            "type": "group",
+            "name": "item",
+            "components": [
+              {
+                "type": "video",
+                "name": "a",
+                "opts": {
+                  "url": "a.mp4"
+                },
+                "filter": {
+                  "$.kind": "a"
+                }
+              },
+              {
+                "type": "video",
+                "name": "b",
+                "opts": {
+                  "url": "a.mp4"
+                },
+                "filter": {
+                  "$.kind": "b"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "video-in-list",
+          "path": "/template/component/components/0",
+          "node_name": "a",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "video-in-list",
+          "path": "/template/component/components/1",
+          "node_name": "b",
+          "params": {}
+        }
+      ]
     }
   ]
 }

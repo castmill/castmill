@@ -77,6 +77,8 @@ interface RuleTable {
   inheritedKeys: string[];
   limits: {
     templateBytes: number;
+    /** Nesting levels (objects and arrays) a template may have to be checked. */
+    templateDepth: number;
     cssCandidates: number;
     renderedBytes: number;
     renderingCost: number;
@@ -192,8 +194,17 @@ export const lintTemplate = (
   const acc: Acc = { findings: [], keys: [] };
   renderBudget = RULES.limits.renderedBytes;
   tooComplex = false;
+  const { bytes, depth } = jsonStats(template === undefined ? null : template);
 
-  if (isObject(template)) {
+  // The checks recurse once per level: a deeper template is not checked.
+  if (depth > RULES.limits.templateDepth) {
+    acc.findings.push(
+      finding('template-depth', '/template', null, {
+        depth,
+        limit: RULES.limits.templateDepth,
+      })
+    );
+  } else if (isObject(template)) {
     walk(template, '/template', acc, {
       conditioned: false,
       videoRule: null,
@@ -223,7 +234,7 @@ export const lintTemplate = (
   return [
     ...acc.findings,
     ...unboundDataKeys(acc.keys, widget.data_schema, options.data),
-    ...templateSize(template),
+    ...templateSize(bytes),
     ...fonts(widget.fonts),
   ];
 };
@@ -1775,39 +1786,143 @@ interface VideoCounts {
 
 const NO_VIDEOS: VideoCounts = { count: 0, children: [] };
 
+const componentSpec = (node: Json) => {
+  const spec =
+    isObject(node) &&
+    typeof node.type === 'string' &&
+    has(RULES.components, node.type)
+      ? RULES.components[node.type]
+      : undefined;
+  return spec && spec.deprecated ? RULES.components[spec.deprecated] : spec;
+};
+
 /**
  * The videos a node mounts at once, at most MANY, and the counts of its
  * childNodes. Counted once, bottom-up, so the walk reads each node's count
  * instead of recounting its subtree.
  */
 const videoCounts = (node: Json): VideoCounts => {
-  let spec =
-    isObject(node) &&
-    typeof node.type === 'string' &&
-    has(RULES.components, node.type)
-      ? RULES.components[node.type]
-      : undefined;
-  if (spec && spec.deprecated) spec = RULES.components[spec.deprecated];
-  if (!spec) return NO_VIDEOS;
+  const spec = componentSpec(node);
+  if (!spec || !isObject(node)) return NO_VIDEOS;
   if (spec.video === true) return { count: 1, children: [] };
-  // A `limit` opt mounts at most that many children (`group.tsx`).
-  const limit =
-    (spec.opts || []).indexOf('limit') >= 0 &&
-    isObject(node.opts) &&
-    typeof node.opts.limit === 'number' &&
-    node.opts.limit >= 0
-      ? Math.floor(node.opts.limit)
-      : Infinity;
-  const counts = childNodes(node, spec).map(videoCounts);
-  const videos = counts
-    .map(({ count }) => count)
-    .sort((a, b) => b - a)
-    .slice(0, limit)
-    .reduce((n, count) => n + count, 0);
+  const kids = childNodes(node, spec);
+  const counts = kids.map(videoCounts);
   return {
-    count: Math.min(MANY, videos * mountedCopies(spec, node.opts)),
+    count: Math.min(
+      MANY,
+      mountedVideos(kids, counts, spec, node.opts) *
+        mountedCopies(spec, node.opts)
+    ),
     children: counts,
   };
+};
+
+/**
+ * The videos of the children that can mount at once. A `limit` opt mounts at
+ * most that many (`group.tsx`), and siblings that need the same key to
+ * equal different values never show together (`isVisible`), so only the
+ * worst value of each such key counts, and the key that shows fewest wins.
+ */
+const mountedVideos = (
+  kids: Json[],
+  counts: VideoCounts[],
+  spec: ComponentSpec,
+  opts: Json
+) => {
+  const limit =
+    (spec.opts || []).indexOf('limit') >= 0 &&
+    isObject(opts) &&
+    typeof opts.limit === 'number' &&
+    opts.limit >= 0
+      ? Math.floor(opts.limit)
+      : Infinity;
+  // Histograms: how many children mount each count of videos (0..MANY).
+  const all = Array(MANY + 1).fill(0);
+  const byKey = new Map<string, Map<Json, number[]>>();
+  counts.forEach(({ count }, i) => {
+    all[count]++;
+    if (count === 0) return;
+    requiredValues(kids[i]).forEach((value, key) => {
+      const classes = byKey.get(key) || new Map<Json, number[]>();
+      byKey.set(key, classes);
+      const histogram = classes.get(value) || Array(MANY + 1).fill(0);
+      classes.set(value, histogram);
+      histogram[count]++;
+    });
+  });
+  let videos = topVideos(all, limit);
+  byKey.forEach((classes) => {
+    const keyed = Array(MANY + 1).fill(0);
+    classes.forEach((histogram) =>
+      histogram.forEach((n, count) => (keyed[count] += n))
+    );
+    let worst = 0;
+    classes.forEach((histogram) => {
+      const shown = all.map((n, count) => n - keyed[count] + histogram[count]);
+      worst = Math.max(worst, topVideos(shown, limit));
+    });
+    videos = Math.min(videos, worst);
+  });
+  return videos;
+};
+
+/** The videos of the `limit` children that mount the most, by histogram. */
+const topVideos = (histogram: number[], limit: number) => {
+  let videos = 0;
+  let left = limit;
+  for (let count = MANY; count > 0 && left > 0; count--) {
+    const n = Math.min(left, histogram[count]);
+    videos += n * count;
+    left -= n;
+  }
+  return videos;
+};
+
+// Numbers compare alike in both implementations below `exactNumbers`.
+const comparable = (value: Json) =>
+  isScalar(value) &&
+  !(typeof value === 'number' && Math.abs(value) >= RULES.limits.exactNumbers);
+
+// A literal `isPresent` accepts, or one it rejects (`visibility.ts`).
+const BLANK = new RegExp(`^${SPACE}*$`);
+const presentLiteral = (value: Json) =>
+  value === true ||
+  (typeof value === 'number' && value !== 0) ||
+  (typeof value === 'string' && !BLANK.test(value));
+const absentLiteral = (value: Json) =>
+  value === undefined ||
+  value === null ||
+  value === false ||
+  value === 0 ||
+  (typeof value === 'string' && BLANK.test(value));
+
+/**
+ * The values a node's keys must equal for it to show: its `filter`'s comparable
+ * entries, and a `when` that is only a cond on `eq` with a present `then`
+ * and an absent `else` (`isVisible`, `resolveConditionalBinding`).
+ */
+const requiredValues = (node: Json) => {
+  const values = new Map<string, Json>();
+  if (!isObject(node)) return values;
+  if (isObject(node.filter))
+    for (const key of Object.keys(node.filter))
+      if (comparable(node.filter[key])) values.set(key, node.filter[key]);
+  const when = node.when;
+  const cond = isObject(when) ? when.cond : undefined;
+  if (
+    isObject(when) &&
+    Object.keys(when).length === 1 &&
+    isObject(cond) &&
+    typeof cond.key === 'string' &&
+    !values.has(cond.key) &&
+    comparable(cond.eq) &&
+    cond.eq !== null &&
+    !['gte', 'gt', 'lte', 'lt'].some((op) => has(cond, op)) &&
+    presentLiteral(cond.then) &&
+    absentLiteral(cond.else)
+  )
+    values.set(cond.key, cond.eq);
+  return values;
 };
 
 const children = (
@@ -1881,10 +1996,44 @@ const utf8Length = (text: string) => {
   return bytes;
 };
 
-const templateSize = (template: unknown) => {
-  const bytes = utf8Length(
-    JSON.stringify(template === undefined ? null : template)
-  );
+/**
+ * The UTF-8 bytes of `JSON.stringify(value)` and its nesting depth (arrays
+ * and objects), with an explicit stack: a template too deep to check would
+ * overflow the call stack.
+ */
+const jsonStats = (value: unknown) => {
+  const dropped = (item: unknown) =>
+    item === undefined ||
+    typeof item === 'function' ||
+    typeof item === 'symbol';
+  let bytes = 0;
+  let depth = 0;
+  const stack: [unknown, number][] = [[value, 0]];
+  for (let top = stack.pop(); top; top = stack.pop()) {
+    const [item, level] = top;
+    if (item !== null && typeof item === 'object')
+      depth = Math.max(depth, level + 1);
+    if (Array.isArray(item)) {
+      bytes += 1 + Math.max(1, item.length);
+      item.forEach((entry) =>
+        stack.push([dropped(entry) ? null : entry, level + 1])
+      );
+    } else if (item !== null && typeof item === 'object') {
+      const object = item as Record<string, unknown>;
+      const keys = Object.keys(object).filter((key) => !dropped(object[key]));
+      bytes += 1 + Math.max(1, keys.length);
+      for (const key of keys) {
+        bytes += utf8Length(JSON.stringify(key)) + 1;
+        stack.push([object[key], level + 1]);
+      }
+    } else {
+      bytes += utf8Length(JSON.stringify(item));
+    }
+  }
+  return { bytes, depth };
+};
+
+const templateSize = (bytes: number) => {
   const limit = RULES.limits.templateBytes;
   return bytes > limit
     ? [finding('template-size', '/template', null, { bytes, limit })]
