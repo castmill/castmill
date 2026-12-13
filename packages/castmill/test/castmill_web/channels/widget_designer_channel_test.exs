@@ -31,6 +31,16 @@ defmodule CastmillWeb.WidgetDesignerChannelTest do
     %{organization: organization, users: users, widget: widget}
   end
 
+  defp flush_pushes do
+    Process.sleep(50)
+
+    receive do
+      %Phoenix.Socket.Message{} -> flush_pushes()
+    after
+      0 -> :ok
+    end
+  end
+
   defp join_as(user, widget_id) do
     CastmillWeb.UserSocket
     |> socket(user.id, %{user: user})
@@ -118,6 +128,50 @@ defmodule CastmillWeb.WidgetDesignerChannelTest do
 
     assert [%{user_id: ^new_author_id}] =
              WidgetDesignerChannel.designer_state(widget.id, other.id)
+  end
+
+  test "presence diffs omit the previous owner's sessions after the widget moves", ctx do
+    {:ok, _, old_socket} = join_as(ctx.users.manager, ctx.widget.id)
+    assert_push "presence_state", _
+    assert_reply push(old_socket, "view", %{"selected" => "old"}), :ok
+    flush_pushes()
+
+    other = organization_fixture(%{network_id: ctx.organization.network_id, name: "New owner"})
+    new_author = user_fixture(%{network_id: ctx.organization.network_id})
+    {:ok, _} = Organizations.set_user_role(other.id, new_author.id, :manager)
+    {:ok, widget} = Castmill.Widgets.set_widget_scope(ctx.widget, %{organization_id: other.id})
+
+    Process.unlink(old_socket.channel_pid)
+    monitor = Process.monitor(old_socket.channel_pid)
+    {:ok, _, _} = join_as(new_author, widget.id)
+    assert_push "presence_state", _
+
+    # The old session stops on the new author's join; its leave (with its name
+    # and view state) is not pushed to the new owner, who never saw it.
+    assert_receive {:DOWN, ^monitor, :process, _, :normal}
+    old_id = ctx.users.manager.id
+    refute_push "presence_diff", %{joins: %{^old_id => _}}
+    refute_push "presence_diff", %{leaves: %{^old_id => _}}
+  end
+
+  test "presence diffs remove sessions shown before their user lost access", ctx do
+    other_manager = user_fixture(%{network_id: ctx.organization.network_id})
+    {:ok, _} = Organizations.set_user_role(ctx.organization.id, other_manager.id, :manager)
+
+    {:ok, _, _} = join_as(ctx.users.manager, ctx.widget.id)
+    assert_push "presence_state", _
+    {:ok, _, socket} = join_as(other_manager, ctx.widget.id)
+    other_id = other_manager.id
+    assert_push "presence_diff", %{joins: %{^other_id => _}}
+
+    # Its session stops on its next message, after its user lost access.
+    {:ok, _} = Organizations.set_user_role(ctx.organization.id, other_id, :member)
+    Process.unlink(socket.channel_pid)
+    monitor = Process.monitor(socket.channel_pid)
+    push(socket, "view", %{"selected" => "x"})
+    assert_receive {:DOWN, ^monitor, :process, _, :normal}
+
+    assert_push "presence_diff", %{leaves: %{^other_id => %{metas: [_]}}}
   end
 
   test "does not track or push presence when access is lost before after_join", ctx do

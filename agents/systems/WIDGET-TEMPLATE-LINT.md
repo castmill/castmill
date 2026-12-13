@@ -50,7 +50,7 @@ collapsing layout or colour). **Warnings** degrade rendering or are ignored.
 | css       | `css-unsupported` (grid, `var()`, `clamp/min/max()`, `#rrggbbaa`, `aspect-ratio`, `inset`, unprefixed `filter`, ...) | `css-degraded` (`gap`, `sticky`), `font-scale-unit` (px/rem/vw under `fontScale`) |
 | bindings  | `malformed-binding`, `switch-default`, `filter-value`      | `unbound-data-key`                                                         |
 | animation |                                                            | `animated-text`, `animation-transform-style`, `animation-property`, `animated-data-uri`, `perpetual-loop`, `one-shot-conditioned` |
-| media     | `video-in-list` (two decoders at most)                     |                                                                            |
+| media     | `video-in-list`, `too-many-videos` (two decoders at most)  |                                                                            |
 | text      |                                                            | `autofit-min-size`                                                         |
 | size      |                                                            | `template-size` (240 KB of JSON)                                           |
 | fonts     |                                                            | `font-required`, `font-stack`                                              |
@@ -207,6 +207,16 @@ Notes on the choices:
   can become `slide-left` once its unknown parts are filled, such as
   `slide-{options.dir}`, matched as a glob, not a regex). Every
   ancestor counts: a single-page list inside a scroller is still repeated.
+- `too-many-videos` applies the same count to every node, so the whole
+  template shares the two decoders: two sibling `slide-left` single-page
+  lists of one video each (four while both slide), or a background video
+  next to one (three), are errors. A background video beside a single-page
+  list without `slide-left`, or two videos side by side, fit. Videos under
+  an overflowing list or scroller report `video-in-list` instead, and while
+  any `video-in-list` remains `too-many-videos` is left out, so one cause is
+  reported once. The `layout` component counts no videos: its zones play
+  separate playlists the template cannot see, so zone videos are not
+  counted (the player's decoder budget still applies at runtime).
 - Params echo template values as given (any JSON); English messages print
   objects and arrays as JSON.
 

@@ -427,7 +427,7 @@ defmodule Castmill.Widgets.Packages do
         |> MapSet.new()
 
       unused = Enum.reject(keys, &MapSet.member?(used, &1))
-      saved = saved_references(unused)
+      saved = kept_keys(unused)
 
       Enum.reject(keys, fn key ->
         cond do
@@ -521,24 +521,60 @@ defmodule Castmill.Widgets.Packages do
     :ok
   end
 
-  # The keys among `keys` that saved playlist items, widget rows or draft
-  # documents of any widget still reference (clones share keys), e.g. an asset
-  # URL the playlist editor copied from an option's default, a clone's icon
-  # copied from its source, or a URL an op wrote into another draft's template.
-  # Matched by their content-hash directory, so files with the same content are
-  # kept together.
-  defp saved_references([]), do: MapSet.new()
+  # The keys among `keys` whose content-hash directory is still present
+  # (`missing_asset_dirs/1`): another key in it is used (files with the same
+  # content are kept together), or saved playlist items, widget rows or draft
+  # documents of any widget reference it (clones share keys), e.g. an asset URL
+  # the playlist editor copied from an option's default, a clone's icon copied
+  # from its source, or a URL an op wrote into another draft. Kept deferred, so
+  # a later release retries them. The same unit ops check before referencing.
+  defp kept_keys([]), do: MapSet.new()
 
-  defp saved_references(keys) do
-    keys
-    |> Enum.group_by(&asset_dir/1)
-    |> Enum.filter(fn {dir, _keys} -> referenced?(dir) end)
-    |> Enum.flat_map(fn {_dir, keys} -> keys end)
-    |> MapSet.new()
+  defp kept_keys(keys) do
+    missing =
+      keys |> Enum.map(&asset_dir/1) |> Enum.uniq() |> missing_asset_dirs() |> MapSet.new()
+
+    keys |> Enum.reject(&MapSet.member?(missing, asset_dir(&1))) |> MapSet.new()
   end
 
   defp asset_dir(key),
     do: key |> String.split("/") |> Enum.take(3) |> Enum.join("/") |> Kernel.<>("/")
+
+  # A stored key's content-hash directory, inside a URL or a key (`asset_key/3`).
+  @asset_dir ~r"widget-assets/[^/\"\\\s?#]+/[0-9a-f]{16}/"
+
+  @doc """
+  The content-hash directories (`widget-assets/<slug>/<hash>/`) of the stored
+  assets `term` (any JSON value) references by URL or key: the unit
+  `release_assets/3` keeps while anything references it. Their owners
+  (`key_owner/1`) guard them, so `lock_snapshot/2` takes their locks.
+  """
+  def asset_dirs(term) do
+    Regex.scan(@asset_dir, Jason.encode!(term)) |> List.flatten() |> Enum.uniq()
+  end
+
+  @doc """
+  The directories among `dirs` (`asset_dirs/1`) whose assets were released:
+  no kept version or draft uses a key in them and nothing references them.
+  Call it holding their owners' locks.
+  """
+  def missing_asset_dirs(dirs) do
+    Enum.reject(dirs, fn dir ->
+      in_use? = fn schema ->
+        from(r in schema,
+          where:
+            fragment(
+              "EXISTS (SELECT 1 FROM unnest(?) AS k WHERE starts_with(k, ?))",
+              r.asset_keys,
+              ^dir
+            )
+        )
+        |> Repo.exists?()
+      end
+
+      in_use?.(WidgetPackage) or in_use?.(Castmill.Widgets.WidgetDraft) or referenced?(dir)
+    end)
+  end
 
   defp referenced?(dir) do
     from(wc in WidgetConfig,
@@ -555,7 +591,8 @@ defmodule Castmill.Widgets.Packages do
             fragment("strpos(?::text, ?) > 0", w.template, ^dir) or
             fragment("strpos(?::text, ?) > 0", w.options_schema, ^dir) or
             fragment("strpos(?::text, ?) > 0", w.data_schema, ^dir) or
-            fragment("strpos(?::text, ?) > 0", w.assets, ^dir)
+            fragment("strpos(?::text, ?) > 0", w.assets, ^dir) or
+            fragment("strpos(?::text, ?) > 0", w.translations, ^dir)
       )
       |> Repo.exists?() or
       from(d in Castmill.Widgets.WidgetDraft,
@@ -564,7 +601,9 @@ defmodule Castmill.Widgets.Packages do
             fragment("strpos(?::text, ?) > 0", d.options_schema, ^dir) or
             fragment("strpos(?::text, ?) > 0", d.data_schema, ^dir) or
             fragment("strpos(?::text, ?) > 0", d.fonts, ^dir) or
-            fragment("strpos(?::text, ?) > 0", d.fixtures, ^dir)
+            fragment("strpos(?::text, ?) > 0", d.fixtures, ^dir) or
+            fragment("strpos(?::text, ?) > 0", d.translations, ^dir) or
+            fragment("strpos(?::text, ?) > 0", d.settings, ^dir)
       )
       |> Repo.exists?()
   end

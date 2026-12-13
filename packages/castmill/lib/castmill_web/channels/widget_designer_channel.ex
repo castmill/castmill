@@ -62,7 +62,7 @@ defmodule CastmillWeb.WidgetDesignerChannel do
       {:ok, _ref} = Presence.track(socket, user.id, %{name: user.name, view: %{}})
       presences = current_authors(Presence.list(socket), socket.assigns.organization_id)
       push(socket, "presence_state", presences)
-      {:noreply, socket}
+      {:noreply, assign(socket, :shown_refs, refs(presences))}
     else
       {:stop, :normal, socket}
     end
@@ -71,9 +71,43 @@ defmodule CastmillWeb.WidgetDesignerChannel do
   def handle_info({:widget_draft, payload}, socket),
     do: push_if_authorized(socket, "draft", payload)
 
+  # Joins are filtered like `"presence_state"` (the topic outlives a transfer,
+  # so it may carry the previous owner's sessions); leaves are pushed only for
+  # the sessions this client was shown, so it still removes them.
   @impl true
-  def handle_out("presence_diff", diff, socket),
-    do: push_if_authorized(socket, "presence_diff", diff)
+  def handle_out("presence_diff", diff, socket) do
+    if still_authorized?(socket) do
+      shown = Map.get(socket.assigns, :shown_refs, MapSet.new())
+      joins = current_authors(diff.joins, socket.assigns.organization_id)
+      leaves = shown_sessions(diff.leaves, shown)
+
+      if map_size(joins) > 0 or map_size(leaves) > 0,
+        do: push(socket, "presence_diff", %{joins: joins, leaves: leaves})
+
+      shown = shown |> MapSet.difference(refs(leaves)) |> MapSet.union(refs(joins))
+      {:noreply, assign(socket, :shown_refs, shown)}
+    else
+      {:stop, :normal, socket}
+    end
+  end
+
+  # The sessions (presence metas, by `phx_ref`) among `presences` in `shown`.
+  defp shown_sessions(presences, shown) do
+    for {key, %{metas: metas} = presence} <- presences,
+        metas = Enum.filter(metas, &MapSet.member?(shown, &1.phx_ref)),
+        metas != [],
+        into: %{},
+        do: {key, %{presence | metas: metas}}
+  end
+
+  defp refs(presences),
+    do:
+      for(
+        {_key, %{metas: metas}} <- presences,
+        meta <- metas,
+        into: MapSet.new(),
+        do: meta.phx_ref
+      )
 
   # Access is checked again before every push, so a member who lost it, or
   # whose organization no longer owns the widget, stops receiving updates.
