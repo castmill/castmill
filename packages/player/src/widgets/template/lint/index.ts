@@ -72,9 +72,12 @@ interface RuleTable {
     templateBytes: number;
     cssCandidates: number;
     renderedBytes: number;
+    renderingCost: number;
+    cssWindow: number;
     videoDecoders: number;
   };
   opaque: string;
+  cssBreak: string;
   rules: Record<
     string,
     { severity: LintSeverity; category: string; message: string }
@@ -439,191 +442,624 @@ const OPAQUE = RULES.opaque;
 
 const unique = <T>(items: T[]) => Array.from(new Set(items));
 
-/**
- * The case each switch key that several switches read takes, so they pick
- * the same case: a label, or null (no label matches, so `default`).
- */
-type Assignment = Record<string, string | null>;
+/** A non-binding object prints as this (`String({})`). */
+const OBJECT = '[object Object]';
 
-// Rendering stops when it would build more text than `limits.renderedBytes`.
+/**
+ * What a rendering knows. `cases`: the case each switch key that several
+ * switches read takes, so they pick the same case (a label, or null: no label
+ * matches, so `default`). `keys`: whether each key that several key bindings
+ * or fmt placeholders read is missing, empty or has a value, so they agree.
+ * `element`: in a list item, the element its `$` keys read, either a literal
+ * (its JSON, and the assignment its own bindings resolve in) or one only known
+ * on the player (with every text of the literal it may come from). Keys are
+ * template text, so these are Maps (never `{}`, whose inherited `constructor`
+ * or `__proto__` would read as entries). `top`: the value is the whole style
+ * value, with no text around it.
+ */
+type KeyState = 'missing' | 'empty' | 'value';
+type Element = { value: Json; outer: Assignment } | { texts: string[] };
+interface Assignment {
+  cases: Map<string, string | null>;
+  keys: Map<string, KeyState>;
+  element?: Element;
+  top: boolean;
+}
+
+/** A part of a larger text. */
+const inner = (at: Assignment): Assignment => ({ ...at, top: false });
+
+/**
+ * What a non-empty array that prints "" renders (`[""]`, `[null]`, `[[]]`):
+ * `resolveListBinding` keeps it as a result, so its separator shows.
+ */
+const KEPT = '\ufdd1';
+
+const KEY_STATES: KeyState[] = ['missing', 'empty', 'value'];
+
+// Rendering stops when it would build more text than `limits.renderedBytes`
+// (each rendering also costs `limits.renderingCost` bytes, and one per text it
+// returns).
 const TOO_COMPLEX = new Error('too complex');
 let renderBudget = 0;
 
-const spend = (text: string) => {
-  renderBudget -= utf8Length(text);
+const spend = (text: string, extra: number) => {
+  renderBudget -= utf8Length(text) + extra;
   if (renderBudget < 0) throw TOO_COMPLEX;
   return text;
 };
 
 const union = (values: Json[], at: Assignment) =>
-  unique(values.reduce<string[]>((a, v) => a.concat(renderings(v, at)), []));
+  flatUnique(values.map((value) => renderings(value, at)));
 
-/**
- * Every concatenation of one candidate per part, in order, stopping at
- * `limits.cssCandidates`, plus enough concatenations that every candidate of
- * every part renders in at least one (the k-th of each part, cycling). A part
- * that renders nothing renders "" (as in `resolveConcatBinding`).
- */
-const combine = (parts: string[][]) => {
-  const choices = parts.map((texts) => (texts.length ? texts : ['']));
-  const product = choices.reduce<string[]>(
-    (heads, texts) => {
-      const next: string[] = [];
-      for (const head of heads)
-        for (const text of texts) {
-          next.push(head + text);
-          if (next.length >= RULES.limits.cssCandidates) return next;
-        }
-      return next;
-    },
-    ['']
-  );
-  const longest = choices.reduce((n, texts) => Math.max(n, texts.length), 0);
-  const covering: string[] = [];
-  for (let k = 0; k < longest; k++)
-    covering.push(
-      spend(choices.map((texts) => texts[k % texts.length]).join(''))
-    );
-  return unique(product.map(spend).concat(covering));
+/** Every text of the lists, once, in order. */
+const flatUnique = (lists: string[][]) => {
+  const all = new Set<string>();
+  lists.forEach((texts) => texts.forEach((text) => all.add(text)));
+  return Array.from(all);
 };
 
-/** Every switch in a value: its key and case labels. */
-const switches = (value: Json, found: [string, string[]][] = []) => {
-  if (Array.isArray(value)) value.forEach((v) => switches(v, found));
+/**
+ * Every text that parts render when each renders one of its texts and the
+ * results are joined with `separator` (`resolveListBinding`; `concat` and
+ * `fmt` join with ""): a "" result is left out (a KEPT one is not), the first
+ * `skip` results are dropped and at most `limit` kept. A part that renders
+ * nothing renders "". Consecutive parts with one text join once, and a
+ * trailing run of identical parts with several texts keeps `skip` +
+ * `runParts` of them (longer runs only repeat what a css pattern can read).
+ * Each join costs one byte more than the text it builds.
+ * Results that all print "" render KEPT. At the `top`, texts `settle`.
+ */
+const joinings = (
+  parts: string[][],
+  separator: string,
+  top: boolean,
+  skip = 0,
+  limit = Infinity
+) => {
+  const final = parts.length ? parts[parts.length - 1] : [];
+  const last = new Set(orEmpty(final));
+  let run = parts.length;
+  while (run > 0 && parts[run - 1] === final) run--;
+  while (run > 0) {
+    const own = new Set(orEmpty(parts[run - 1]));
+    if (own.size !== last.size || Array.from(own).some((t) => !last.has(t)))
+      break;
+    run--;
+  }
+  if (last.size > 1)
+    parts = parts.slice(0, run + skip + runParts(Array.from(last), separator));
+  parts = parts.map((texts) => unique(orEmpty(texts)));
+  const result = (text: string) => (text === KEPT ? [''] : text ? [text] : []);
+  // Results past skip + limit never show, and a count past skip means one did.
+  const cap = skip + (limit === Infinity ? 1 : limit);
+  let states = new Map<string, [number, string]>([['0:', [0, '']]]);
+  const settled = new Set<string>();
+  for (let i = 0; i < parts.length;) {
+    const fixed: string[] = [];
+    while (i < parts.length && parts[i].length === 1 && parts[i][0] !== '')
+      fixed.push(...result(parts[i++][0]));
+    const choices = fixed.length ? [fixed] : parts[i++].map(result);
+    const next = new Map<string, [number, string]>();
+    states.forEach(([count, text]) => {
+      // Past skip + limit nothing more shows.
+      if (count === skip + limit)
+        return next.set(count + ':' + text, [count, text]);
+      for (const results of choices) {
+        const shown = results.slice(
+          Math.max(0, skip - count),
+          Math.max(0, skip + limit - count)
+        );
+        const seen = Math.min(count + results.length, cap);
+        const joined = shown.length
+          ? (count > skip ? text + separator : '') + shown.join(separator)
+          : text;
+        spend(shown.length ? joined : '', 1);
+        const id = seen + ':' + joined;
+        if (!next.has(id)) next.set(id, [seen, joined]);
+      }
+    });
+    states = next;
+    if (top) {
+      states = new Map();
+      next.forEach(([count, text]) => {
+        const rest = settle(text, settled);
+        states.set(count + ':' + rest, [count, rest]);
+      });
+    }
+  }
+  return unique(
+    Array.from(states.values(), ([count, text]) =>
+      text === '' && count > skip ? KEPT : text
+    ).concat(Array.from(settled))
+  );
+};
+
+const orEmpty = (texts: string[]) => (texts.length ? texts : ['']);
+
+/** KEPT prints "" in a concat and a joined list. */
+const printed = (texts: string[]) =>
+  unique(texts.map((text) => (text === KEPT ? '' : text)));
+
+/**
+ * What a css pattern can still read of a text that is the start of the
+ * whole style value: the text up to its last `cssBreak` is final (no match
+ * holds one after its first character) unless a quote or an open url() spans
+ * it, so it is kept (in `settled`) and the text goes on from the cssBreak;
+ * and the content of an open url( with no quote or ")" is blanked whatever
+ * follows, so it stays one character.
+ */
+const settle = (text: string, settled: Set<string>) => {
+  const open = lowerAscii(text).lastIndexOf('url(');
+  const content = text.slice(open + 4);
+  if (open >= 0 && !/["')]/.test(content) && /[^ \t\n\r\f]/.test(content))
+    text = text.slice(0, open + 4) + 'x';
+  const cut = text.lastIndexOf(RULES.cssBreak);
+  const head = lowerAscii(text.slice(0, cut));
+  const url = head.lastIndexOf('url(');
+  if (cut < 1 || /["']/.test(head) || (url >= 0 && head.indexOf(')', url) < 0))
+    return text;
+  settled.add(text.slice(0, cut + 1));
+  return text.slice(cut);
+};
+
+const lowerAscii = (text: string) =>
+  text.replace(/[A-Z]+/g, (upper) => upper.toLowerCase());
+
+/**
+ * How many of a run of parts that render `texts` cover what a css pattern
+ * can read: the parts `limits.cssWindow` characters can touch, and one more.
+ * No match reads past a `cssBreak` character, so a separator with one keeps
+ * each match to one part and its neighbours, unless quotes or url() (blanked
+ * before matching) hide it.
+ */
+const runParts = (texts: string[], separator: string) => {
+  const pieces = texts
+    .map((text) => separator + (text === KEPT ? '' : text))
+    .filter((piece, i) => texts[i] && piece);
+  if (!pieces.length) return 0;
+  if (
+    separator.indexOf(RULES.cssBreak) >= 0 &&
+    !pieces.some((piece) => /["']|url\(/i.test(piece))
+  )
+    return 3;
+  const shortest = pieces.reduce(
+    (min, piece) => Math.min(min, chars(piece)),
+    Infinity
+  );
+  return Math.ceil(RULES.limits.cssWindow / shortest) + 2;
+};
+
+// Code points, so both implementations count alike.
+const chars = (text: string) =>
+  text.length - (text.match(/[\ud800-\udbff][\udc00-\udfff]/g) || []).length;
+
+/**
+ * Every switch in a value (its key and case labels), and every key a key
+ * binding or fmt placeholder reads.
+ */
+const reads = (
+  value: Json,
+  found: { cases: [string, string[]][]; keys: string[] } = {
+    cases: [],
+    keys: [],
+  }
+) => {
+  if (Array.isArray(value)) value.forEach((v) => reads(v, found));
   if (!isObject(value)) return found;
   const sw = value.switch;
   if (isObject(sw) && typeof sw.key === 'string' && isObject(sw.cases))
-    found.push([sw.key, sortedKeys(sw.cases)]);
-  objectValues(value).forEach((v) => switches(v, found));
+    found.cases.push([sw.key, sortedKeys(sw.cases)]);
+  const kind = bindingKind(value);
+  if (kind === 'key' && typeof value.key === 'string')
+    found.keys.push(value.key);
+  if (kind === 'fmt')
+    for (const segment of fmtSegments(value.fmt) || [])
+      if ('path' in segment) found.keys.push(segment.path);
+  for (const [, child] of childBindings(value)) reads(child, found);
+  return found;
+};
+
+const counts = (keys: string[]) => {
+  const found = new Map<string, number>();
+  keys.forEach((key) => found.set(key, (found.get(key) || 0) + 1));
   return found;
 };
 
 /**
- * Every combination of the cases of the keys several switches read: a label,
- * or none (`default`). Keys that would make more than `limits.cssCandidates`
- * combinations pick cases independently (more texts, never fewer).
+ * Every combination of the cases of the keys several switches read (a label,
+ * or none: `default`), then of the states of the keys several key bindings or
+ * fmt placeholders read. Keys that would make more than
+ * `limits.cssCandidates` combinations stay independent (more texts, never
+ * fewer).
  */
 const assignments = (value: Json) => {
-  const labels: Record<string, (string | null)[]> = {};
-  const reads: Record<string, number> = {};
-  for (const [key, cases] of switches(value)) {
-    reads[key] = (reads[key] || 0) + 1;
-    labels[key] = unique((labels[key] || [null]).concat(cases)).filter(
-      (label) => label !== 'default'
+  const found = reads(value);
+  const labels = new Map<string, (string | null)[]>();
+  for (const [key, cases] of found.cases)
+    labels.set(
+      key,
+      unique((labels.get(key) || [null]).concat(cases)).filter(
+        (label) => label !== 'default'
+      )
     );
-  }
-  let all: Assignment[] = [{}];
-  for (const key of sortedKeys(reads)) {
-    const next = labels[key];
-    if (reads[key] < 2 || all.length * next.length > RULES.limits.cssCandidates)
-      continue;
-    all = all.reduce<Assignment[]>(
-      (acc, at) => acc.concat(next.map((label) => ({ ...at, [key]: label }))),
-      []
-    );
-  }
+  let all: Assignment[] = [{ cases: new Map(), keys: new Map(), top: true }];
+  const expand = <T>(
+    options: T[],
+    assign: (at: Assignment, option: T) => Assignment
+  ) => {
+    if (all.length * options.length <= RULES.limits.cssCandidates)
+      all = all.reduce<Assignment[]>(
+        (acc, at) => acc.concat(options.map((option) => assign(at, option))),
+        []
+      );
+  };
+  const switchReads = counts(found.cases.map(([key]) => key));
+  for (const key of Array.from(switchReads.keys()).sort())
+    if (switchReads.get(key)! > 1)
+      expand(labels.get(key)!, (at, label) => ({
+        ...at,
+        cases: new Map(at.cases).set(key, label),
+      }));
+  // Each list element has its own `$` keys.
+  const keyReads = counts(found.keys.filter((key) => key.charAt(0) !== '$'));
+  for (const key of Array.from(keyReads.keys()).sort())
+    if (keyReads.get(key)! > 1)
+      expand(KEY_STATES, (at, state) => ({
+        ...at,
+        keys: new Map(at.keys).set(key, state),
+      }));
   return all;
 };
 
-/** A list item reads its `$` keys from each element, not the outer context. */
-const outsideList = (at: Assignment) => {
-  const outer: Assignment = {};
-  for (const key of Object.keys(at))
-    if (key.charAt(0) !== '$') outer[key] = at[key];
-  return outer;
+/** A list item reads its `$` keys from its element, not the outer context. */
+const inList = (at: Assignment, element: Element): Assignment => ({
+  cases: outside(at.cases),
+  keys: outside(at.keys),
+  element,
+  top: false,
+});
+
+const outside = <T>(map: Map<string, T>) =>
+  new Map(Array.from(map).filter(([key]) => key.charAt(0) !== '$'));
+
+const isElementKey = (key: Json): key is string =>
+  typeof key === 'string' && (key === '$' || key.slice(0, 2) === '$.');
+
+/**
+ * The literal a `$` key reads from a literal list element (`resolveKey`,
+ * `Model.get`) when each step is an own key of an object that is not a
+ * binding (bindings resolve before the item reads them).
+ */
+const literalValue = (key: Json, at: Assignment) => {
+  const element = at.element;
+  if (!element || !('value' in element) || !isElementKey(key)) return undefined;
+  let value = element.value;
+  if (key !== '$')
+    for (const step of key.slice(2).split('.')) {
+      if (step.indexOf('[') >= 0 || !isObject(value) || bindingKind(value))
+        return undefined;
+      if (!has(value, step)) return undefined;
+      value = value[step];
+    }
+  return { value, outer: element.outer };
+};
+
+/** Every text a `$` key may read from the element when its value is unknown. */
+const elementTexts = (key: Json, at: Assignment): string[] => {
+  const element = at.element;
+  if (!element || !isElementKey(key)) return [];
+  return 'texts' in element
+    ? element.texts
+    : nestedTexts(element.value, element.outer);
+};
+
+const nestedTexts = (value: Json, at: Assignment): string[] => {
+  const inner = Array.isArray(value)
+    ? value
+    : isObject(value) && !bindingKind(value)
+      ? objectValues(value)
+      : [];
+  return flatUnique(
+    [renderings(value, at)].concat(inner.map((v) => nestedTexts(v, at)))
+  );
 };
 
 // Integers render exactly; other numbers only keep their shape (digits and a
 // decimal point), so both implementations print them alike.
 const numberText = (value: number) => {
-  if (!isFinite(value)) return '0';
-  const whole = value < 0 ? Math.ceil(value) : Math.floor(value);
-  if (Math.abs(whole) >= 1e15) return '0';
-  return String(whole) + (whole === value ? '' : '.5');
+  const whole = Math.trunc(value);
+  if (Math.abs(whole) >= 1e18) return '0';
+  return whole === value ? String(whole) : `${whole}.5`;
 };
 
 /**
- * The texts a style value can render: literals, and for bindings their
- * possible outputs in the precedence of `resolveOption` (binding.ts): a key's
- * value (OPAQUE or "") or default, switch cases ("" when none applies), cond
- * branches ("" when missing), `first` and `list` entries, and for `concat`
- * and `fmt` every combination of their parts (a fmt placeholder renders
- * OPAQUE or the `default`s it can reach, and an empty one empties the fmt),
- * never key paths, formatter syntax or comparison operands. Other objects are
- * resolved deeply. Switches on the same key pick the same case.
+ * The texts a style value can render, as `resolveOption` (binding.ts) and
+ * `String` print it: literals (an array comma-joined, other objects as
+ * OBJECT), and for bindings their possible outputs: a key's value (OPAQUE or
+ * "", or the literal list element it reads) or default, switch cases (""
+ * when none applies), the cond branches that can apply ("" when missing),
+ * the `first` entries up to one that cannot be empty, a `list`'s joined
+ * results, and for `concat` and `fmt` every combination of their parts (a
+ * fmt placeholder renders OPAQUE or the `default`s it can reach, and an
+ * empty one empties the fmt), never key paths, formatter syntax or
+ * comparison operands. Switches on the same key pick the same case, and keys
+ * read twice agree. "" is among the texts of every value that can be empty
+ * (`first` skips it).
  */
 const texts = (value: Json) =>
-  unique(
-    assignments(value).reduce<string[]>(
-      (acc, at) => acc.concat(renderings(value, at)),
-      []
-    )
-  );
+  printed(flatUnique(assignments(value).map((at) => renderings(value, at))));
 
 const renderings = (value: Json, at: Assignment): string[] => {
+  const found = rendered(value, at);
+  spend('', RULES.limits.renderingCost + found.length);
+  return found;
+};
+
+const rendered = (value: Json, at: Assignment): string[] => {
   if (typeof value === 'string') return [value];
   if (typeof value === 'number') return [numberText(value)];
   if (typeof value === 'boolean') return [String(value)];
-  if (Array.isArray(value)) return union(value, at);
+  if (Array.isArray(value)) {
+    const parts: string[][] = [];
+    value.forEach((v, i) =>
+      parts.push(...(i ? [[',']] : []), renderings(v, inner(at)))
+    );
+    const found = joinings(parts, '', at.top);
+    return value.length ? printed(found).map((t) => t || KEPT) : found;
+  }
   // Nothing (a missing cond branch or default) renders "" in a concat.
   if (!isObject(value)) return [''];
-  if (typeof value.fmt === 'string') {
-    const segments = fmtSegments(value.fmt);
-    if (!segments) return [];
-    const outputs = segments.map(fmtOutput);
-    const empty = outputs.some((texts) => texts.indexOf('') >= 0);
-    return unique(
-      combine(
-        outputs.map((texts) => texts.filter((text) => text !== ''))
-      ).concat(empty ? [''] : [])
-    );
-  }
+  if (typeof value.fmt === 'string') return fmtRenderings(value.fmt, at);
   const { list, first, switch: sw, cond, concat } = value;
-  if (isObject(list))
-    return union([list.items, list.item, list.join], outsideList(at));
-  if (Array.isArray(first)) return union(first, at);
+  if (isObject(list)) return listRenderings(list, at);
+  if (Array.isArray(first)) return firstRenderings(first, at);
   if (has(value, 'switch'))
     return isObject(sw) && isObject(sw.cases) ? switchRenderings(sw, at) : [];
   if (has(value, 'cond'))
-    return isObject(cond) ? union([cond.then, cond.else], at) : [];
+    return isObject(cond)
+      ? union(thenApplies(cond) ? [cond.then, cond.else] : [cond.else], at)
+      : [];
   if (Array.isArray(concat))
-    return combine(concat.map((part) => renderings(part, at)));
-  if (has(value, 'key'))
-    return unique([OPAQUE, ''].concat(renderings(value.default, at)));
-  return union(objectValues(value), at);
+    return printed(
+      joinings(
+        concat.map((part) => renderings(part, inner(at))),
+        '',
+        at.top
+      )
+    );
+  if (has(value, 'key')) return keyRenderings(value, at);
+  return [OBJECT];
+};
+
+const keyRenderings = (binding: Record<string, Json>, at: Assignment) => {
+  const literal = literalValue(binding.key, at);
+  if (literal) return renderings(literal.value, literal.outer);
+  // `resolveBinding` returns the default as is: a binding there never resolves.
+  const missing = isObject(binding.default)
+    ? [OBJECT]
+    : renderings(binding.default, at);
+  const state =
+    typeof binding.key === 'string' ? at.keys.get(binding.key) : undefined;
+  if (state === 'missing') return missing;
+  if (state === 'empty') return [''];
+  return state
+    ? [OPAQUE, '']
+    : unique([OPAQUE, ''].concat(elementTexts(binding.key, at), missing));
+};
+
+/** The texts of each entry, until one that cannot be empty (`resolveFirstBinding`). */
+const firstRenderings = (entries: Json[], at: Assignment) => {
+  const found: string[] = [];
+  for (const entry of entries) {
+    const texts = renderings(entry, at);
+    texts.forEach((text) => text !== '' && found.push(text));
+    if (texts.indexOf('') < 0) return unique(found);
+  }
+  return unique(found.concat(''));
+};
+
+/**
+ * Whether a cond's `then` can apply (`resolveConditionalBinding`): a numeric
+ * comparison may hold, else only the first of `eq`/`neq` is tested, and a
+ * null value takes `else`, so `eq: null` never holds.
+ */
+const thenApplies = (cond: Record<string, Json>) =>
+  ['gte', 'gt', 'lte', 'lt'].some((op) => has(cond, op)) ||
+  (has(cond, 'eq') ? cond.eq !== null : has(cond, 'neq'));
+
+/**
+ * A list renders its results joined (`resolveListBinding`; an array prints
+ * comma-joined): each element renders its `item` (whose `$` keys read the
+ * element) or itself, and the non-empty results are skipped and limited.
+ * `where` can leave out any element and sorting by an element key can put
+ * any element anywhere.
+ * A list of elements only known on the player can have any length.
+ */
+const listRenderings = (list: Record<string, Json>, at: Assignment) => {
+  const source = listSource(list, at);
+  const render = (element: Element) =>
+    has(list, 'item')
+      ? renderings(list.item, inList(at, element))
+      : 'value' in element
+        ? renderings(element.value, element.outer)
+        : unique([OPAQUE].concat(element.texts));
+  const separator = typeof list.join === 'string' ? list.join : ',';
+  const limit =
+    typeof list.limit === 'number' && list.limit >= 0
+      ? Math.floor(list.limit)
+      : Infinity;
+  const output = (found: string[]) =>
+    typeof list.join === 'string' ? printed(found) : found;
+  if ('texts' in source) {
+    const results = render(source)
+      .filter((text) => text !== '' && (text !== KEPT || separator))
+      .map((text) => (text === KEPT ? '' : text));
+    return output(anyList(unique(results), separator, limit));
+  }
+  // Elements render once in all when no `$` reads them.
+  const same = has(list, 'item') && JSON.stringify(list.item).indexOf('$') < 0;
+  let once: string[] | undefined;
+  let parts = source.values.map((value) =>
+    same
+      ? (once = once || render({ value, outer: source.outer }))
+      : render({ value, outer: source.outer })
+  );
+  if (Array.isArray(list.where) && list.where.length > 0)
+    parts = parts.map((texts) => unique(texts.concat('')));
+  // Sorting by a key outside the element keeps the order (one sort key).
+  if (isElementKey(list.sort)) {
+    const all = flatUnique(parts);
+    parts = parts.map(() => all);
+  }
+  const skip =
+    typeof list.skip === 'number' && list.skip > 0 ? Math.floor(list.skip) : 0;
+  return output(joinings(parts, separator, at.top, skip, limit));
+};
+
+/**
+ * The texts of a list of any number of elements in any order, each printing
+ * one of `results` (none: ""): every window of a long list is also in the
+ * short list of the results it touches (with the separators around it), so a
+ * list only grows while the text between its first and next result fits what
+ * a css pattern reads (`limits.cssWindow`, and the character before a match)
+ * with the rest of those two separators.
+ */
+const anyList = (results: string[], separator: string, limit: number) => {
+  const all = new Set<string>(['']);
+  const step = chars(separator);
+  const sizes = results.map(chars);
+  // A window holds no cssBreak after its first character (see runParts).
+  const most = runParts(results, separator) === 3 ? Math.min(limit, 3) : limit;
+  let lists = new Map<string, [string, number]>();
+  results.forEach((text) => lists.set(text + ':' + step, [text, step]));
+  for (let count = 1; count <= most && lists.size; count++) {
+    const next = new Map<string, [string, number]>();
+    lists.forEach(([text, between]) => {
+      all.add(text || KEPT);
+      if (between > RULES.limits.cssWindow - 1 + 2 * step) return;
+      results.forEach((result, i) => {
+        const joined = text + separator + result;
+        const id = joined + ':' + (between + sizes[i] + step);
+        spend(joined, 1);
+        if (!next.has(id)) next.set(id, [joined, between + sizes[i] + step]);
+      });
+    });
+    lists = next;
+  }
+  return Array.from(all);
+};
+
+/**
+ * The elements a list reads: its literal `items`, the literal array its `$`
+ * key reads, or (`texts`) elements only known on the player.
+ */
+const listSource = (
+  list: Record<string, Json>,
+  at: Assignment
+): { values: Json[]; outer: Assignment } | { texts: string[] } => {
+  if (Array.isArray(list.items))
+    return { values: list.items, outer: inner(at) };
+  if (typeof list.key !== 'string') return { values: [], outer: at };
+  const literal = literalValue(list.key, at);
+  if (!literal || (isObject(literal.value) && bindingKind(literal.value)))
+    return { texts: elementTexts(list.key, at) };
+  const values = Array.isArray(literal.value) ? literal.value : [];
+  return { values, outer: literal.outer };
 };
 
 /** The assigned case of a switch, or every case; "" when none applies. */
 const switchRenderings = (sw: Record<string, Json>, at: Assignment) => {
   const cases: Record<string, Json> = sw.cases;
   const fallback = has(cases, 'default') ? [] : [''];
-  if (typeof sw.key !== 'string' || !has(at, sw.key))
+  if (typeof sw.key !== 'string' || !at.cases.has(sw.key))
     return unique(union(objectValues(cases), at).concat(fallback));
-  const label = at[sw.key];
+  const label = at.cases.get(sw.key)!;
   if (label !== null && has(cases, label)) return renderings(cases[label], at);
   return fallback.length ? fallback : renderings(cases.default, at);
 };
 
-/**
- * A placeholder renders OPAQUE or a `default` it reaches: one applied while
- * the value can be empty. Other formatters keep the texts (their shape) but
- * can empty them. "" marks a placeholder that can end empty.
- */
-const fmtOutput = (segment: FmtSegment): string[] => {
-  if ('literal' in segment) return [segment.literal];
-  const outputs = [OPAQUE];
-  let empty = true;
-  for (const { name, args } of segment.formatters) {
-    if (name !== 'default' || args.length !== 1) empty = true;
-    else if (empty) {
-      empty = args[0] === '';
-      if (!empty && outputs.indexOf(args[0]) < 0) outputs.push(args[0]);
-    }
-  }
-  return empty ? outputs.concat('') : outputs;
+/** A fmt renders "" when a placeholder is empty, else its parts joined. */
+const fmtRenderings = (fmt: string, at: Assignment) => {
+  const segments = fmtSegments(fmt);
+  if (!segments) return [''];
+  const outputs = segments.map((segment) => fmtOutput(segment, at));
+  const empty = outputs.some((texts) => texts.indexOf('') >= 0) ? [''] : [];
+  const parts = outputs.map((texts) => texts.filter((text) => text !== ''));
+  return parts.some((texts) => !texts.length)
+    ? ['']
+    : unique(joinings(parts, '', at.top).concat(empty));
 };
 
-// An invalid fmt renders nothing.
+/**
+ * A placeholder renders its value: OPAQUE, or the literal list element it
+ * reads, or a `default` it reaches: one applied while the value can be empty
+ * (a KEPT value is not empty but prints ""). Other formatters can empty it;
+ * `trim`, `truncate` (a whole length) and the case formatters rewrite a known
+ * text as the player does, and a formatted number or date renders OPAQUE. ""
+ * marks a placeholder that can end empty.
+ */
+const fmtOutput = (segment: FmtSegment, at: Assignment): string[] => {
+  if ('literal' in segment) return [segment.literal];
+  const literal = literalValue(segment.path, at);
+  const state = at.keys.get(segment.path);
+  const value = literal
+    ? renderings(literal.value, literal.outer)
+    : state
+      ? [state === 'value' ? OPAQUE : '']
+      : unique([OPAQUE, ''].concat(elementTexts(segment.path, at)));
+  let outputs = value.filter((text) => text !== '' && text !== KEPT);
+  let empty = value.indexOf('') >= 0;
+  for (const { name, args } of segment.formatters) {
+    if (name === 'default') {
+      if (empty && args[0] !== '' && outputs.indexOf(args[0]) < 0)
+        outputs.push(args[0]);
+      empty = empty && args[0] === '';
+    } else {
+      empty = true;
+      outputs = unique(outputs.map((text) => formatted(name, args, text)));
+    }
+  }
+  return empty || value.indexOf(KEPT) >= 0 ? outputs.concat('') : outputs;
+};
+
+// JavaScript's `trim` and `\s`.
+const SPACE =
+  '[\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]';
+const TRIM = new RegExp(`^${SPACE}+|${SPACE}+$`, 'g');
+const TRAILING_SPACE = new RegExp(`${SPACE}+$`);
+
+/**
+ * A non-empty text after a formatter (`FORMATTERS`). OPAQUE is unknown text
+ * that has no case, is never a space and is at least one character long.
+ */
+const formatted = (name: string, args: string[], text: string) => {
+  // `number` formats numbers for the player's locale, and keeps other texts.
+  if (name === 'number')
+    return text.indexOf(OPAQUE) < 0 &&
+      !/^-?[0-9]+(\.[0-9]+)?$/.test(text.replace(TRIM, ''))
+      ? text
+      : OPAQUE;
+  if (name === 'date') return OPAQUE;
+  if (name === 'trim') return text.replace(TRIM, '');
+  if (name === 'upper') return text.toUpperCase();
+  if (name === 'lower') return text.toLowerCase();
+  if (name === 'capitalize')
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  if (name !== 'truncate') return text;
+  if (!/^[0-9]+$/.test(args[0])) return OPAQUE;
+  const characters: string[] =
+    text.match(/[\ud800-\udbff][\udc00-\udfff]|[\s\S]/g) || [];
+  const length = Number(args[0]);
+  const unknown = characters.indexOf(OPAQUE);
+  if (unknown >= 0 && unknown < length)
+    return characters.slice(0, unknown).join('') + OPAQUE;
+  return characters.length > length
+    ? characters.slice(0, length).join('').replace(TRAILING_SPACE, '') + '…'
+    : text;
+};
+
+// An invalid fmt has no segments (and renders "").
 const fmtSegments = (fmt: string): FmtSegment[] | null => {
   try {
     return parseFmt(fmt);
@@ -641,8 +1077,7 @@ const objectValues = (object: Json): Json[] =>
  * names never look like tokens.
  */
 const cssText = (text: string) =>
-  text
-    .replace(/[A-Z]+/g, (upper) => upper.toLowerCase())
+  lowerAscii(text)
     .replace(
       /url\(([ \t\n\r\f]*"[^"]*"[ \t\n\r\f]*|[ \t\n\r\f]*'[^']*'[ \t\n\r\f]*|[^)]*)(\)|$)/g,
       'url()'
@@ -751,8 +1186,37 @@ const binding = (value: Json, path: string, node: Json, acc: Acc) => {
       if ('path' in segment) dataKey(acc, segment.path, join(path, 'fmt'));
     }
   }
-  for (const key of sortedKeys(value))
-    operand(key, value[key], join(path, key), node, acc);
+  for (const [segments, child] of childBindings(value)) {
+    if (segments[1] !== 'key' || segments.length > 2)
+      binding(child, join(path, ...segments), node, acc);
+    else if (typeof child === 'string')
+      dataKey(acc, child, join(path, ...segments));
+  }
+};
+
+/**
+ * The values in a binding object that are bindings, with their path. The
+ * object of a switch, cond or list is the binding's spec, not a binding: its
+ * key is a path (returned as is) and switch case labels are values to match,
+ * so only the case values are bindings.
+ */
+const childBindings = (value: Record<string, Json>) => {
+  const found: [string[], Json][] = [];
+  for (const key of sortedKeys(value)) {
+    const spec = value[key];
+    if (['switch', 'cond', 'list'].indexOf(key) < 0 || !isObject(spec)) {
+      found.push([[key], spec]);
+      continue;
+    }
+    if (has(spec, 'key')) found.push([[key, 'key'], spec.key]);
+    for (const field of sortedKeys(spec)) {
+      if (key === 'switch' && field === 'cases' && isObject(spec.cases))
+        for (const label of sortedKeys(spec.cases))
+          found.push([[key, field, label], spec.cases[label]]);
+      else if (field !== 'key') found.push([[key, field], spec[field]]);
+    }
+  }
+  return found;
 };
 
 /** The binding an object resolves as, in the precedence of `resolveOption`. */
@@ -820,33 +1284,6 @@ const stringKey = (object: Record<string, Json>, path: string, acc: Acc) => {
     dataKey(acc, object.key, join(path, 'key'));
 };
 
-/**
- * The object of a switch, cond or list is the binding's spec, not a binding:
- * its key is a path and switch case labels are values to match, so only the
- * values are bindings.
- */
-const operand = (
-  op: string,
-  spec: Json,
-  path: string,
-  node: Json,
-  acc: Acc
-) => {
-  if (['switch', 'cond', 'list'].indexOf(op) < 0 || !isObject(spec)) {
-    binding(spec, path, node, acc);
-    return;
-  }
-  stringKey(spec, path, acc);
-  for (const key of sortedKeys(spec)) {
-    if (key === 'key') continue;
-    if (op === 'switch' && key === 'cases' && isObject(spec.cases)) {
-      bindingValues(spec.cases, join(path, key), node, acc);
-    } else {
-      binding(spec[key], join(path, key), node, acc);
-    }
-  }
-};
-
 const dataKey = (acc: Acc, key: string, path: string) => {
   if (key.indexOf('data.') !== 0) return;
   const match = /^[^.[]+/.exec(key.slice(5));
@@ -863,9 +1300,9 @@ const unboundDataKeys = (
     []
   );
   if (known.length === 0) return [];
-  const seen: Record<string, true> = {};
+  const seen = new Set<string>();
   return keys
-    .filter(([key]) => (has(seen, key) ? false : (seen[key] = true)))
+    .filter(([key]) => (seen.has(key) ? false : !!seen.add(key)))
     .filter(([key]) => known.indexOf(key) < 0)
     .map(([key, path]) => finding('unbound-data-key', path, null, { key }));
 };

@@ -43,6 +43,9 @@ defmodule Castmill.Widgets.TemplateLint do
   @max_template_bytes @table["limits"]["templateBytes"]
   @css_candidates @table["limits"]["cssCandidates"]
   @rendered_bytes @table["limits"]["renderedBytes"]
+  @rendering_cost @table["limits"]["renderingCost"]
+  @css_window @table["limits"]["cssWindow"]
+  @css_break @table["cssBreak"]
   @render_budget {__MODULE__, :render_budget}
   @too_complex {__MODULE__, :too_complex}
   @video_decoders @table["limits"]["videoDecoders"]
@@ -50,6 +53,14 @@ defmodule Castmill.Widgets.TemplateLint do
   @many_videos @video_decoders + 1
   # A value only known on the player: css patterns never read it as a token.
   @unknown @table["opaque"]
+  # A map that is not a binding prints as this (`String({})`).
+  @object "[object Object]"
+  # What a non-empty list that prints "" renders (`[""]`, `[nil]`, `[[]]`):
+  # `resolveListBinding` keeps it as a result, so its separator shows.
+  @kept "\u{FDD1}"
+  # JavaScript's `trim` and `\s`.
+  @space "[\\x{9}-\\x{d} \\x{a0}\\x{1680}\\x{2000}-\\x{200a}\\x{2028}\\x{2029}\\x{202f}\\x{205f}\\x{3000}\\x{feff}]"
+  @key_states ~w(missing empty value)
 
   @doc "The shared rule table (the decoded rules.json)."
   def table, do: @table
@@ -447,92 +458,123 @@ defmodule Castmill.Widgets.TemplateLint do
     family in @generic_fonts
   end
 
-  # The texts a style value can render: literals, and for bindings their possible outputs
-  # in the precedence of `resolveOption` (binding.ts): a key's value (@unknown or "") or
-  # default, switch cases ("" when none applies), cond branches ("" when missing), `first`
-  # and `list` entries, and for `concat` and `fmt` every combination of their parts (a fmt
-  # placeholder renders @unknown or the `default`s it can reach, and an empty one empties
-  # the fmt), never key paths, formatter syntax or comparison operands. Other maps are
-  # resolved deeply. Switches on the same key pick the same case.
+  # The texts a style value can render, as `resolveOption` (binding.ts) and `String`
+  # print it: literals (a list comma-joined, other maps as @object), and for bindings
+  # their possible outputs: a key's value (@unknown or "", or the literal list element it
+  # reads) or default, switch cases ("" when none applies), the cond branches that can
+  # apply ("" when missing), the `first` entries up to one that cannot be empty, a
+  # `list`'s joined results, and for `concat` and `fmt` every combination of their parts
+  # (a fmt placeholder renders @unknown or the `default`s it can reach, and an empty one
+  # empties the fmt), never key paths, formatter syntax or comparison operands. Switches
+  # on the same key pick the same case, and keys read twice agree. "" is among the texts
+  # of every value that can be empty (`first` skips it).
   defp texts(value),
-    do: value |> assignments() |> Enum.flat_map(&renderings(value, &1)) |> Enum.uniq()
+    do: value |> assignments() |> Enum.flat_map(&renderings(value, &1)) |> printed()
 
-  # Every combination of the cases of the keys several switches read: a label, or none
-  # (nil, so `default`). Keys that would make more than `cssCandidates` combinations pick
-  # cases independently (more texts, never fewer).
+  # What a rendering knows. `cases`: the case each switch key that several switches read
+  # takes (a label, or nil: no label matches, so `default`). `keys`: whether each key
+  # that several key bindings or fmt placeholders read is "missing", "empty" or has a
+  # "value". `element`: in a list item, the element its `$` keys read, either
+  # `{:literal, json, outer}` (with the assignment its own bindings resolve in) or
+  # `{:unknown, texts}` (only known on the player; every text of the literal it may come
+  # from). `top`: the value is the whole style value, with no text around it.
+  #
+  # Every combination of the cases of the keys several switches read, then of the states
+  # of the keys several key bindings or fmt placeholders read. Keys that would make more
+  # than `cssCandidates` combinations stay independent (more texts, never fewer).
   defp assignments(value) do
-    found = switches(value)
-    reads = Enum.frequencies_by(found, &elem(&1, 0))
+    found = reads(value)
+    cases = for {:case, key, labels} <- found, do: {key, labels}
+    switch_reads = Enum.frequencies_by(cases, &elem(&1, 0))
+    # Each list element has its own `$` keys.
+    key_reads =
+      Enum.frequencies(for {:key, key} <- found, not String.starts_with?(key, "$"), do: key)
 
     labels =
-      Enum.reduce(found, %{}, fn {key, cases}, acc ->
-        labels = Enum.uniq(Map.get(acc, key, [nil]) ++ cases) -- ["default"]
-        Map.put(acc, key, labels)
+      Enum.reduce(cases, %{}, fn {key, names}, acc ->
+        Map.put(acc, key, Enum.uniq(Map.get(acc, key, [nil]) ++ names) -- ["default"])
       end)
 
-    for key <- sorted_keys(reads), reduce: [%{}] do
-      all ->
-        if reads[key] < 2 or length(all) * length(labels[key]) > @css_candidates,
-          do: all,
-          else: for(at <- all, label <- labels[key], do: Map.put(at, key, label))
+    all =
+      for key <- sorted_keys(switch_reads),
+          switch_reads[key] > 1,
+          reduce: [%{cases: %{}, keys: %{}, element: nil, top: true}] do
+        all -> expand(all, labels[key], &put_in(&1, [:cases, key], &2))
+      end
+
+    for key <- sorted_keys(key_reads), key_reads[key] > 1, reduce: all do
+      all -> expand(all, @key_states, &put_in(&1, [:keys, key], &2))
     end
   end
 
-  # Every switch in a value: its key and case labels.
-  defp switches(value) when is_list(value), do: Enum.flat_map(value, &switches/1)
+  defp expand(all, options, assign) do
+    if length(all) * length(options) > @css_candidates,
+      do: all,
+      else: for(at <- all, option <- options, do: assign.(at, option))
+  end
 
-  defp switches(value) when is_map(value) do
-    own =
+  # Every switch in a value (its key and case labels), and every key a key binding or
+  # fmt placeholder reads.
+  defp reads(value) when is_list(value), do: Enum.flat_map(value, &reads/1)
+
+  defp reads(value) when is_map(value) do
+    switch =
       case value do
         %{"switch" => %{"key" => key, "cases" => cases}} when is_binary(key) and is_map(cases) ->
-          [{key, sorted_keys(cases)}]
+          [{:case, key, sorted_keys(cases)}]
 
         _value ->
           []
       end
 
-    own ++ Enum.flat_map(sorted_values(value), &switches/1)
+    keys =
+      case {binding_kind(value), value} do
+        {"key", %{"key" => key}} when is_binary(key) -> [{:key, key}]
+        {"fmt", %{"fmt" => fmt}} -> for {path, _formatters} <- fmt_segments(fmt), do: {:key, path}
+        _kind -> []
+      end
+
+    switch ++ keys ++ Enum.flat_map(child_bindings(value), &reads(elem(&1, 1)))
   end
 
-  defp switches(_value), do: []
+  defp reads(_value), do: []
 
-  defp renderings(value, _at) when is_binary(value), do: [value]
-  defp renderings(value, _at) when is_number(value), do: [number_text(value)]
-  defp renderings(value, _at) when is_boolean(value), do: [to_string(value)]
-  defp renderings(value, at) when is_list(value), do: union(value, at)
-
-  defp renderings(%{"fmt" => fmt}, _at) when is_binary(fmt) do
-    case TemplateBindings.segments(fmt) do
-      {:ok, segments} ->
-        outputs = Enum.map(segments, &fmt_output/1)
-        empty = if Enum.any?(outputs, &("" in &1)), do: [""], else: []
-        Enum.uniq(combine(Enum.map(outputs, &(&1 -- [""]))) ++ empty)
-
-      {:error, _message} ->
-        []
-    end
+  defp renderings(value, at) do
+    texts = rendered(value, at)
+    spend("", @rendering_cost + length(texts))
+    texts
   end
 
-  # A list item reads its `$` keys from each element, not the outer context.
-  defp renderings(%{"list" => list}, at) when is_map(list),
-    do:
-      union(
-        [list["items"], list["item"], list["join"]],
-        Map.reject(at, fn {key, _label} -> String.starts_with?(key, "$") end)
-      )
+  defp rendered(value, _at) when is_binary(value), do: [value]
+  defp rendered(value, _at) when is_number(value), do: [number_text(value)]
+  defp rendered(value, _at) when is_boolean(value), do: [to_string(value)]
 
-  defp renderings(%{"first" => first}, at) when is_list(first), do: union(first, at)
+  defp rendered(value, at) when is_list(value) do
+    texts =
+      value
+      |> Enum.map(&renderings(&1, inner(at)))
+      |> Enum.intersperse([","])
+      |> joinings("", at.top)
 
-  defp renderings(%{"switch" => %{"cases" => cases} = switch}, at) when is_map(cases) do
+    if value == [],
+      do: texts,
+      else: texts |> printed() |> Enum.map(&if(&1 == "", do: @kept, else: &1))
+  end
+
+  defp rendered(%{"fmt" => fmt}, at) when is_binary(fmt), do: fmt_renderings(fmt, at)
+  defp rendered(%{"list" => list}, at) when is_map(list), do: list_renderings(list, at)
+  defp rendered(%{"first" => first}, at) when is_list(first), do: first_renderings(first, at)
+
+  defp rendered(%{"switch" => %{"cases" => cases} = switch}, at) when is_map(cases) do
     key = switch["key"]
     fallback = if Map.has_key?(cases, "default"), do: [], else: [""]
 
     cond do
-      not (is_binary(key) and Map.has_key?(at, key)) ->
+      not (is_binary(key) and Map.has_key?(at.cases, key)) ->
         Enum.uniq(union(sorted_values(cases), at) ++ fallback)
 
-      Map.has_key?(cases, at[key]) ->
-        renderings(cases[at[key]], at)
+      Map.has_key?(cases, at.cases[key]) ->
+        renderings(cases[at.cases[key]], at)
 
       fallback == [] ->
         renderings(cases["default"], at)
@@ -542,50 +584,431 @@ defmodule Castmill.Widgets.TemplateLint do
     end
   end
 
-  defp renderings(%{"switch" => _}, _at), do: []
+  defp rendered(%{"switch" => _}, _at), do: []
 
-  defp renderings(%{"cond" => cond}, at),
-    do: if(is_map(cond), do: union([cond["then"], cond["else"]], at), else: [])
+  defp rendered(%{"cond" => cond}, at) when is_map(cond),
+    do: union(if(then_applies?(cond), do: [cond["then"], cond["else"]], else: [cond["else"]]), at)
 
-  defp renderings(%{"concat" => parts}, at) when is_list(parts),
-    do: parts |> Enum.map(&renderings(&1, at)) |> combine()
+  defp rendered(%{"cond" => _}, _at), do: []
 
-  defp renderings(%{"key" => _} = binding, at),
-    do: Enum.uniq([@unknown, "" | renderings(binding["default"], at)])
+  defp rendered(%{"concat" => parts}, at) when is_list(parts),
+    do: parts |> Enum.map(&renderings(&1, inner(at))) |> joinings("", at.top) |> printed()
 
-  defp renderings(value, at) when is_map(value), do: union(sorted_values(value), at)
+  defp rendered(%{"key" => _} = binding, at), do: key_renderings(binding, at)
+  defp rendered(value, _at) when is_map(value), do: [@object]
   # Nothing (a missing cond branch or default) renders "" in a concat.
-  defp renderings(_value, _at), do: [""]
+  defp rendered(_value, _at), do: [""]
+
+  # A part of a larger text.
+  defp inner(at), do: %{at | top: false}
+
+  # @kept prints "" in a concat and a joined list.
+  defp printed(texts), do: texts |> Enum.map(&if(&1 == @kept, do: "", else: &1)) |> Enum.uniq()
 
   defp union(values, at), do: values |> Enum.flat_map(&renderings(&1, at)) |> Enum.uniq()
 
-  # Every concatenation of one candidate per part, in order, stopping at `cssCandidates`,
-  # plus enough concatenations that every candidate of every part renders in at least
-  # one (the k-th of each part, cycling). A part that renders nothing renders "" (as in
-  # `resolveConcatBinding`).
-  defp combine(parts) do
-    choices = Enum.map(parts, fn texts -> if texts == [], do: [""], else: texts end)
+  defp key_renderings(binding, at) do
+    key = binding["key"]
 
-    product =
-      Enum.reduce(choices, [""], fn texts, heads ->
-        heads
-        |> Stream.flat_map(fn head -> Stream.map(texts, &[head | &1]) end)
-        |> Enum.take(@css_candidates)
-      end)
+    case literal_value(key, at) do
+      {:ok, value, outer} ->
+        renderings(value, outer)
 
-    tuples = Enum.map(choices, &List.to_tuple/1)
-    longest = tuples |> Enum.map(&tuple_size/1) |> Enum.max(fn -> 0 end)
+      nil ->
+        # `resolveBinding` returns the default as is: a binding there never resolves.
+        default = binding["default"]
+        missing = if is_map(default), do: [@object], else: renderings(default, at)
 
-    covering =
-      for k <- 0..(longest - 1)//1,
-          do: spend(Enum.map_join(tuples, &elem(&1, rem(k, tuple_size(&1)))))
-
-    Enum.uniq(Enum.map(product, &spend(IO.iodata_to_binary(&1))) ++ covering)
+        case if(is_binary(key), do: at.keys[key]) do
+          "missing" -> missing
+          "empty" -> [""]
+          "value" -> [@unknown, ""]
+          nil -> Enum.uniq([@unknown, "" | element_texts(key, at)] ++ missing)
+        end
+    end
   end
 
-  # Rendering stops when it would build more text than `renderedBytes`.
-  defp spend(text) do
-    left = Process.get(@render_budget) - byte_size(text)
+  # A list item reads its `$` keys from its element, not the outer context.
+  defp in_list(at, element),
+    do: %{cases: outside(at.cases), keys: outside(at.keys), element: element, top: false}
+
+  defp outside(map), do: Map.reject(map, fn {key, _} -> String.starts_with?(key, "$") end)
+
+  defp element_key?(key),
+    do: is_binary(key) and (key == "$" or String.starts_with?(key, "$."))
+
+  # The literal a `$` key reads from a literal list element (`resolveKey`, `Model.get`)
+  # when each step is a key of a map that is not a binding (bindings resolve before the
+  # item reads them).
+  defp literal_value(key, %{element: {:literal, value, outer}}) do
+    cond do
+      not element_key?(key) ->
+        nil
+
+      key == "$" ->
+        {:ok, value, outer}
+
+      true ->
+        key
+        |> binary_part(2, byte_size(key) - 2)
+        |> String.split(".")
+        |> Enum.reduce_while({:ok, value, outer}, fn step, {:ok, value, outer} ->
+          if not String.contains?(step, "[") and is_map(value) and binding_kind(value) == nil and
+               Map.has_key?(value, step),
+             do: {:cont, {:ok, value[step], outer}},
+             else: {:halt, nil}
+        end)
+    end
+  end
+
+  defp literal_value(_key, _at), do: nil
+
+  # Every text a `$` key may read from the element when its value is unknown.
+  defp element_texts(key, %{element: element}) do
+    case element_key?(key) && element do
+      {:unknown, texts} -> texts
+      {:literal, value, outer} -> nested_texts(value, outer)
+      _none -> []
+    end
+  end
+
+  defp nested_texts(value, at) do
+    inner =
+      cond do
+        is_list(value) -> value
+        is_map(value) and binding_kind(value) == nil -> sorted_values(value)
+        true -> []
+      end
+
+    Enum.uniq(renderings(value, at) ++ Enum.flat_map(inner, &nested_texts(&1, at)))
+  end
+
+  # The texts of each entry, until one that cannot be empty (`resolveFirstBinding`).
+  defp first_renderings(entries, at, found \\ [])
+
+  defp first_renderings([], _at, found),
+    do: [[""] | found] |> Enum.reverse() |> Enum.concat() |> Enum.uniq()
+
+  defp first_renderings([entry | rest], at, found) do
+    texts = renderings(entry, at)
+    found = [Enum.reject(texts, &(&1 == "")) | found]
+
+    if "" in texts,
+      do: first_renderings(rest, at, found),
+      else: found |> Enum.reverse() |> Enum.concat() |> Enum.uniq()
+  end
+
+  # Whether a cond's `then` can apply (`resolveConditionalBinding`): a numeric comparison
+  # may hold, else only the first of `eq`/`neq` is tested, and a null value takes `else`,
+  # so `eq: null` never holds.
+  defp then_applies?(cond) do
+    Enum.any?(~w(gte gt lte lt), &Map.has_key?(cond, &1)) or
+      if(Map.has_key?(cond, "eq"), do: cond["eq"] != nil, else: Map.has_key?(cond, "neq"))
+  end
+
+  # A list renders its results joined (`resolveListBinding`; an array prints
+  # comma-joined): each element renders its `item` (whose `$` keys read the element) or
+  # itself, and the non-empty results are skipped and limited. `where` can leave out any
+  # element and sorting by an element key can put any element anywhere. A list of
+  # elements only known on the player can have any length.
+  defp list_renderings(list, at) do
+    render = fn
+      element when is_map_key(list, "item") -> renderings(list["item"], in_list(at, element))
+      {:literal, value, outer} -> renderings(value, outer)
+      {:unknown, texts} -> Enum.uniq([@unknown | texts])
+    end
+
+    separator = if is_binary(list["join"]), do: list["join"], else: ","
+
+    limit =
+      if is_number(list["limit"]) and list["limit"] >= 0,
+        do: floor(list["limit"]),
+        else: :infinity
+
+    output = fn texts -> if is_binary(list["join"]), do: printed(texts), else: texts end
+
+    case list_source(list, at) do
+      {:unknown, _texts} = element ->
+        for(
+          text <- render.(element),
+          text != "" and (text != @kept or separator != ""),
+          do: if(text == @kept, do: "", else: text)
+        )
+        |> Enum.uniq()
+        |> any_list(separator, limit)
+        |> then(output)
+
+      {:values, values, outer} ->
+        # Elements render once in all when no `$` reads them.
+        same =
+          Map.has_key?(list, "item") and not String.contains?(Jason.encode!(list["item"]), "$")
+
+        {parts, _once} =
+          Enum.map_reduce(values, nil, fn value, once ->
+            cond do
+              not same -> {render.({:literal, value, outer}), once}
+              once -> {once, once}
+              true -> render.({:literal, value, outer}) |> then(&{&1, &1})
+            end
+          end)
+
+        parts =
+          if is_list(list["where"]) and list["where"] != [],
+            do: Enum.map(parts, &Enum.uniq(&1 ++ [""])),
+            else: parts
+
+        # Sorting by a key outside the element keeps the order (one sort key).
+        parts =
+          if element_key?(list["sort"]),
+            do: List.duplicate(parts |> Enum.concat() |> Enum.uniq(), length(parts)),
+            else: parts
+
+        skip = if is_number(list["skip"]) and list["skip"] > 0, do: floor(list["skip"]), else: 0
+        output.(joinings(parts, separator, at.top, skip, limit))
+    end
+  end
+
+  # The texts of a list of any number of elements in any order, each printing one of
+  # `results` (none: ""): every window of a long list is also in the short list of the
+  # results it touches (with the separators around it), so a list only grows while the
+  # text between its first and next result fits what a css pattern reads (`cssWindow`,
+  # and the character before a match) with the rest of those two separators.
+  defp any_list(results, separator, limit) do
+    step = chars(separator)
+    # A window holds no cssBreak after its first character (see run_parts).
+    most = if run_parts(results, separator) == 3, do: min(limit, 3), else: limit
+    sized = Enum.map(results, &{&1, chars(&1)})
+    any_list(Enum.map(results, &{&1, step}), sized, separator, most, 1, MapSet.new([""]))
+  end
+
+  defp any_list(lists, _results, _separator, limit, count, all)
+       when lists == [] or (limit != :infinity and count > limit),
+       do: MapSet.to_list(all)
+
+  defp any_list(lists, results, separator, limit, count, all) do
+    all =
+      Enum.reduce(
+        lists,
+        all,
+        &MapSet.put(&2, if(elem(&1, 0) == "", do: @kept, else: elem(&1, 0)))
+      )
+
+    step = chars(separator)
+
+    next =
+      for {text, between} <- lists,
+          between <= @css_window - 1 + 2 * step,
+          {result, size} <- results,
+          uniq: true do
+        {spend(text <> separator <> result, 1), between + size + step}
+      end
+
+    any_list(next, results, separator, limit, count + 1, all)
+  end
+
+  defp chars(text), do: length(String.codepoints(text))
+
+  # The elements a list reads: its literal `items`, the literal list its `$` key reads,
+  # or elements only known on the player.
+  defp list_source(%{"items" => items}, at) when is_list(items),
+    do: {:values, items, inner(at)}
+
+  defp list_source(%{"key" => key}, at) when is_binary(key) do
+    case literal_value(key, at) do
+      {:ok, value, outer} when not is_map(value) ->
+        {:values, if(is_list(value), do: value, else: []), outer}
+
+      {:ok, value, outer} when is_map(value) ->
+        if binding_kind(value),
+          do: {:unknown, element_texts(key, at)},
+          else: {:values, [], outer}
+
+      nil ->
+        {:unknown, element_texts(key, at)}
+    end
+  end
+
+  defp list_source(_list, at), do: {:values, [], at}
+
+  # Every text that parts render when each renders one of its texts and the results are
+  # joined with `separator` (`resolveListBinding`; `concat` and `fmt` join with ""): a ""
+  # result is left out (a @kept one is not), the first `skip` results are dropped and at
+  # most `limit` kept. A part that renders nothing renders "". Consecutive parts with one
+  # text join once, and a trailing run of identical parts with several texts keeps `skip`
+  # + `run_parts` of them (longer runs only repeat what a css pattern can read). Each join
+  # costs one byte more than the text it builds. Results that all print
+  # "" render @kept. At the `top`, texts `settle`.
+  defp joinings(parts, separator, top, skip \\ 0, limit \\ :infinity) do
+    final = List.last(parts) || []
+    last = MapSet.new(or_empty(final))
+
+    run =
+      parts
+      |> Enum.reverse()
+      |> Enum.take_while(&(&1 == final or MapSet.new(or_empty(&1)) == last))
+      |> length()
+
+    parts =
+      if MapSet.size(last) > 1,
+        do:
+          Enum.take(
+            parts,
+            length(parts) - run + skip + run_parts(MapSet.to_list(last), separator)
+          ),
+        else: parts
+
+    # Results past skip + limit never show, and a count past skip means one did.
+    cap = skip + if(limit == :infinity, do: 1, else: limit)
+
+    {states, settled} =
+      parts
+      |> Enum.map(&Enum.uniq(or_empty(&1)))
+      |> choices()
+      |> Enum.reduce({[{0, ""}], MapSet.new()}, fn choices, {states, settled} ->
+        {next, _ids} =
+          Enum.reduce(states, {[], MapSet.new()}, fn {count, text} = state, acc ->
+            # Past skip + limit nothing more shows.
+            if count == cap and limit != :infinity do
+              add_state(acc, state)
+            else
+              Enum.reduce(choices, acc, fn results, acc ->
+                shown = visible(results, skip, limit, count)
+
+                joined =
+                  cond do
+                    shown == [] -> text
+                    count > skip -> text <> separator <> Enum.join(shown, separator)
+                    true -> Enum.join(shown, separator)
+                  end
+
+                spend(if(shown == [], do: "", else: joined), 1)
+                add_state(acc, {min(count + length(results), cap), joined})
+              end)
+            end
+          end)
+
+        next = Enum.reverse(next)
+
+        if top do
+          {next, settled} =
+            Enum.map_reduce(next, settled, fn {count, text}, settled ->
+              {text, settled} = settle(text, settled)
+              {{count, text}, settled}
+            end)
+
+          {Enum.uniq(next), settled}
+        else
+          {next, settled}
+        end
+      end)
+
+    Enum.uniq(
+      Enum.map(states, fn {count, text} ->
+        if text == "" and count > skip, do: @kept, else: text
+      end) ++ MapSet.to_list(settled)
+    )
+  end
+
+  # What a css pattern can still read of a text that is the start of the whole style
+  # value: the text up to its last `cssBreak` is final (no match holds one after its first
+  # character) unless a quote or an open url() spans it, so it is kept (in `settled`) and
+  # the text goes on from the cssBreak; and the content of an open url( with no quote or
+  # ")" is blanked whatever follows, so it stays one character.
+  defp settle(text, settled) do
+    text =
+      case last_match(String.downcase(text, :ascii), "url(") do
+        nil ->
+          text
+
+        open ->
+          content = binary_part(text, open + 4, byte_size(text) - open - 4)
+
+          if String.contains?(content, ["\"", "'", ")"]) or
+               not Regex.match?(~r/[^ \t\n\r\f]/, content),
+             do: text,
+             else: binary_part(text, 0, open + 4) <> "x"
+      end
+
+    cut = last_match(text, @css_break)
+    head = String.downcase(binary_part(text, 0, cut || 0), :ascii)
+    url = last_match(head, "url(")
+
+    if cut in [nil, 0] or String.contains?(head, ["\"", "'"]) or
+         (url != nil and not String.contains?(binary_part(head, url, cut - url), ")")),
+       do: {text, settled},
+       else:
+         {binary_part(text, cut, byte_size(text) - cut),
+          MapSet.put(settled, binary_part(text, 0, cut + 1))}
+  end
+
+  defp last_match(text, pattern) do
+    case :binary.matches(text, pattern) do
+      [] -> nil
+      matches -> matches |> List.last() |> elem(0)
+    end
+  end
+
+  defp or_empty([]), do: [""]
+  defp or_empty(texts), do: texts
+
+  # Adds a state once.
+  defp add_state({next, ids} = acc, state) do
+    if MapSet.member?(ids, state),
+      do: acc,
+      else: {[state | next], MapSet.put(ids, state)}
+  end
+
+  # The results past the first `skip`, and at most `limit` (`count` came before).
+  defp visible(results, skip, :infinity, count), do: Enum.drop(results, max(0, skip - count))
+
+  defp visible(results, skip, limit, count),
+    do: results |> Enum.take(max(0, skip + limit - count)) |> Enum.drop(max(0, skip - count))
+
+  # What each step of `joinings` can add: a run of parts with one text, all of them, or
+  # one text (or nothing) of a part.
+  defp choices([]), do: []
+
+  defp choices([[text] | _] = parts) when text != "" do
+    {fixed, rest} = Enum.split_while(parts, &match?([text] when text != "", &1))
+    [[Enum.flat_map(fixed, &result(hd(&1)))] | choices(rest)]
+  end
+
+  defp choices([texts | rest]), do: [Enum.map(texts, &result/1) | choices(rest)]
+
+  defp result(@kept), do: [""]
+  defp result(""), do: []
+  defp result(text), do: [text]
+
+  # How many of a run of parts that render `texts` cover what a css pattern can read:
+  # the parts `cssWindow` characters can touch, and one more. No match reads past a
+  # `cssBreak` character, so a separator with one keeps each match to one part and its
+  # neighbours, unless quotes or url() (blanked before matching) hide it.
+  defp run_parts(texts, separator) do
+    pieces =
+      for text <- texts,
+          text != "",
+          piece = separator <> if(text == @kept, do: "", else: text),
+          piece != "",
+          do: piece
+
+    cond do
+      pieces == [] ->
+        0
+
+      String.contains?(separator, @css_break) and
+          not Enum.any?(pieces, &Regex.match?(~r/["']|url\(/i, &1)) ->
+        3
+
+      true ->
+        shortest = pieces |> Enum.map(&chars/1) |> Enum.min()
+        div(@css_window + shortest - 1, shortest) + 2
+    end
+  end
+
+  # Rendering stops when it would build more text than `renderedBytes` (each rendering
+  # also costs `renderingCost` bytes, and one per text it returns).
+  defp spend(text, extra) do
+    left = Process.get(@render_budget) - byte_size(text) - extra
     if left < 0, do: throw(@too_complex)
     Process.put(@render_budget, left)
     text
@@ -603,26 +1026,98 @@ defmodule Castmill.Widgets.TemplateLint do
     end
   end
 
-  defp fmt_output(text) when is_binary(text), do: [text]
+  # A fmt renders "" when a placeholder is empty, else its parts joined.
+  defp fmt_renderings(fmt, at) do
+    case TemplateBindings.segments(fmt) do
+      {:ok, segments} ->
+        outputs = Enum.map(segments, &fmt_output(&1, at))
+        empty = if Enum.any?(outputs, &("" in &1)), do: [""], else: []
+        parts = Enum.map(outputs, fn texts -> Enum.reject(texts, &(&1 == "")) end)
 
-  # A placeholder renders @unknown or a `default` it reaches: one applied while the value
-  # can be empty. Other formatters keep the texts (their shape) but can empty them. ""
-  # marks a placeholder that can end empty.
-  defp fmt_output({_path, formatters}) do
+        if Enum.any?(parts, &(&1 == [])),
+          do: [""],
+          else: Enum.uniq(joinings(parts, "", at.top) ++ empty)
+
+      {:error, _message} ->
+        [""]
+    end
+  end
+
+  defp fmt_output(text, _at) when is_binary(text), do: [text]
+
+  # A placeholder renders its value: @unknown, or the literal list element it reads, or a
+  # `default` it reaches: one applied while the value can be empty (a @kept value is not
+  # empty but prints ""). Other formatters can empty it; `trim`, `truncate` (a whole
+  # length) and the case formatters rewrite a known text as the player does, and a
+  # formatted number or date renders @unknown. "" marks a placeholder that can end empty.
+  defp fmt_output({path, formatters}, at) do
+    value =
+      case literal_value(path, at) do
+        {:ok, value, outer} ->
+          renderings(value, outer)
+
+        nil when is_map_key(at.keys, path) ->
+          [if(at.keys[path] == "value", do: @unknown, else: "")]
+
+        nil ->
+          Enum.uniq([@unknown, "" | element_texts(path, at)])
+      end
+
     {outputs, empty} =
-      Enum.reduce(formatters, {[@unknown], true}, fn
-        {"default", [text]}, {outputs, true} ->
-          if text == "", do: {outputs, true}, else: {Enum.uniq(outputs ++ [text]), false}
+      Enum.reduce(formatters, {Enum.reject(value, &(&1 in ["", @kept])), "" in value}, fn
+        {"default", [text]}, {outputs, empty} ->
+          {if(empty and text != "", do: Enum.uniq(outputs ++ [text]), else: outputs),
+           empty and text == ""}
 
-        {"default", [_text]}, state ->
-          state
-
-        _formatter, {outputs, _empty} ->
-          {outputs, true}
+        {name, args}, {outputs, _empty} ->
+          {outputs |> Enum.map(&formatted(name, args, &1)) |> Enum.uniq(), true}
       end)
 
-    if empty, do: outputs ++ [""], else: outputs
+    if empty or @kept in value, do: outputs ++ [""], else: outputs
   end
+
+  # A non-empty text after a formatter (`FORMATTERS`). @unknown is unknown text that has
+  # no case, is never a space and is at least one character long.
+  # `number` formats numbers for the player's locale, and keeps other texts.
+  defp formatted("number", _args, text) do
+    if String.contains?(text, @unknown) or
+         Regex.match?(~r/\A-?[0-9]+(\.[0-9]+)?\z/, formatted("trim", [], text)),
+       do: @unknown,
+       else: text
+  end
+
+  defp formatted("date", _args, _text), do: @unknown
+
+  defp formatted("trim", _args, text),
+    do: Regex.replace(~r/\A#{@space}+|#{@space}+\z/u, text, "")
+
+  defp formatted("upper", _args, text), do: String.upcase(text)
+  defp formatted("lower", _args, text), do: String.downcase(text)
+
+  defp formatted("capitalize", _args, <<char::utf8, rest::binary>>) when char < 0x10000,
+    do: String.upcase(<<char::utf8>>) <> rest
+
+  defp formatted("truncate", [size], text) do
+    chars = String.codepoints(text)
+    unknown = Enum.find_index(chars, &(&1 == @unknown))
+
+    cond do
+      not Regex.match?(~r/\A[0-9]+\z/, size) ->
+        @unknown
+
+      unknown != nil and unknown < String.to_integer(size) ->
+        Enum.join(Enum.take(chars, unknown)) <> @unknown
+
+      length(chars) > String.to_integer(size) ->
+        prefix = chars |> Enum.take(String.to_integer(size)) |> Enum.join()
+        Regex.replace(~r/#{@space}+\z/u, prefix, "") <> "…"
+
+      true ->
+        text
+    end
+  end
+
+  defp formatted(_name, _args, text), do: text
 
   # An invalid fmt has no segments.
   defp fmt_segments(fmt) do
@@ -677,8 +1172,13 @@ defmodule Castmill.Widgets.TemplateLint do
           acc
       end
 
-    for {key, child} <- sorted_entries(value), reduce: acc do
-      acc -> operand(acc, key, child, join(path, key), node)
+    for {segments, child} <- child_bindings(value), reduce: acc do
+      acc ->
+        case segments do
+          [_op, "key"] when is_binary(child) -> data_key(acc, child, join(path, segments))
+          [_op, "key"] -> acc
+          _segments -> binding(acc, child, join(path, segments), node)
+        end
     end
   end
 
@@ -689,6 +1189,31 @@ defmodule Castmill.Widgets.TemplateLint do
   end
 
   defp binding(acc, _value, _path, _node), do: acc
+
+  # The values in a binding map that are bindings, with their path. The map of a switch,
+  # cond or list is the binding's spec, not a binding: its key is a path (returned as is)
+  # and switch case labels are values to match, so only the case values are bindings.
+  defp child_bindings(value) do
+    Enum.flat_map(sorted_entries(value), fn
+      {op, spec} when op in ~w(switch cond list) and is_map(spec) ->
+        own = if Map.has_key?(spec, "key"), do: [{[op, "key"], spec["key"]}], else: []
+
+        own ++
+          Enum.flat_map(sorted_entries(spec), fn
+            {"key", _key} ->
+              []
+
+            {"cases", cases} when op == "switch" and is_map(cases) ->
+              for {label, child} <- sorted_entries(cases), do: {[op, "cases", label], child}
+
+            {field, child} ->
+              [{[op, field], child}]
+          end)
+
+      {key, child} ->
+        [{[key], child}]
+    end)
+  end
 
   # The binding a map resolves as, in the precedence of `resolveOption` (binding.ts).
   defp binding_kind(%{"fmt" => fmt}) when is_binary(fmt), do: "fmt"
@@ -759,21 +1284,6 @@ defmodule Castmill.Widgets.TemplateLint do
     do: data_key(acc, key, join(path, "key"))
 
   defp string_key(acc, _map, _path), do: acc
-
-  # The object of a switch, cond or list is the binding's spec, not a binding: its key is
-  # a path and switch case labels are values to match, so only the values are bindings.
-  defp operand(acc, op, spec, path, node) when op in ~w(switch cond list) and is_map(spec) do
-    acc = string_key(acc, spec, path)
-
-    for {key, child} <- sorted_entries(spec), key != "key", reduce: acc do
-      acc ->
-        if op == "switch" and key == "cases" and is_map(child),
-          do: binding_values(acc, child, join(path, key), node),
-          else: binding(acc, child, join(path, key), node)
-    end
-  end
-
-  defp operand(acc, _key, child, path, node), do: binding(acc, child, path, node)
 
   defp data_key({findings, keys}, "data." <> rest, path) do
     case Regex.run(~r/^[^.\[]+/, rest) do
