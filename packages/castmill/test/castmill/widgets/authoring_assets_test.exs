@@ -8,7 +8,7 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
   import Castmill.PlaylistsFixtures
 
   alias Castmill.{Networks, Quotas, Repo, Resources}
-  alias Castmill.Widgets.{AssetStorage, Authoring, PackageProcessor, Packages}
+  alias Castmill.Widgets.{AssetStorage, Authoring, PackageProcessor, Packages, WidgetDraft}
 
   @png <<0x89, "PNG", 13, 10, 26, 10>>
 
@@ -237,6 +237,49 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     {:ok, _} = Networks.delete_network(ctx.network)
 
     refute Repo.get(Castmill.Widgets.WidgetStoredAsset, key)
+    # Its file is released too, not left in public storage.
+    refute Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+  end
+
+  test "deleting a network keeps the designer uploads widgets elsewhere still use", ctx do
+    widget = create(ctx)
+    {:ok, %{draft: %{asset_keys: [key]}}} = put(ctx, widget, "logo", image(10))
+
+    # A widget in another network shares the key (as clones do).
+    other = organization_fixture(%{network_id: network_fixture().id})
+    user = user_fixture(%{organization_id: other.id})
+    kept = create(%{ctx | organization: other, user: user})
+    {:ok, _} = Authoring.get_draft(other.id, kept.id)
+
+    Repo.update_all(from(d in WidgetDraft, where: d.widget_id == ^kept.id),
+      set: [asset_keys: [key]]
+    )
+
+    Repo.update_all(from(n in Castmill.Networks.Network, where: n.id == ^ctx.network.id),
+      set: [default_plan_id: nil]
+    )
+
+    Repo.delete_all(from(p in Castmill.Quotas.Plan, where: p.network_id == ^ctx.network.id))
+    {:ok, _} = Networks.delete_network(ctx.network)
+
+    assert Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+  end
+
+  test "releasing no keys skips the asset key lookups" do
+    sql = record_sql(fn -> :ok = Packages.release_assets("nothing-deferred", []) end)
+    refute Enum.any?(sql, &String.contains?(&1, "&&"))
+  end
+
+  test "the asset key overlap lookups are indexed" do
+    for table <- ["widget_drafts", "widget_packages"] do
+      %{rows: rows} =
+        Repo.query!(
+          "SELECT indexdef FROM pg_indexes WHERE tablename = $1 AND indexdef LIKE '%gin (asset_keys)%'",
+          [table]
+        )
+
+      assert [[_]] = rows, "#{table}.asset_keys has no GIN index"
+    end
   end
 
   test "a moved organization's retained uploads count in its network when deleted", ctx do

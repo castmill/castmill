@@ -289,6 +289,41 @@ defmodule Castmill.Widgets.Authoring.OpsTest do
 
       assert length(document["template"]["components"]) == 13_999
     end
+
+    test "replacing a property over the budget counts its key once", %{document: document} do
+      document =
+        put_in(document, ["translations"], %{"en" => %{"x" => String.duplicate("x", 8_000_000)}})
+
+      for op <- ~w(replace add) do
+        assert {:ok, %{document: shrunk}} =
+                 Ops.apply_ops(document, [
+                   %{
+                     "op" => op,
+                     "path" => "/translations/en/x",
+                     "value" => String.duplicate("x", 7_999_999)
+                   }
+                 ])
+
+        assert byte_size(shrunk["translations"]["en"]["x"]) == 7_999_999
+      end
+    end
+
+    test "moving array elements doesn't lower the size estimate", %{document: document} do
+      document = Map.put(document, "fixtures", Enum.map(0..10, &%{"name" => "f#{&1}"}))
+      empty = put_in(document, ["translations"], %{"p" => ""})
+      pad = 7_999_995 - byte_size(Jason.encode!(empty))
+      document = put_in(document, ["translations"], %{"p" => String.duplicate("x", pad)})
+
+      moves =
+        for _ <- 1..20, do: %{"op" => "move", "from" => "/fixtures/10", "path" => "/fixtures/-"}
+
+      grow = %{"op" => "add", "path" => "/translations/q", "value" => "0123456789"}
+
+      assert byte_size(Jason.encode!(document)) == 7_999_995
+
+      assert {:error, {:invalid_op, 20, "the draft would exceed " <> _}} =
+               Ops.apply_ops(document, moves ++ [grow])
+    end
   end
 
   test "overlap?/2 compares pointers by prefix" do

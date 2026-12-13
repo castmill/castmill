@@ -303,6 +303,193 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     Repo.delete!(playlist)
   end
 
+  # Runs `operation` while another session holds the widget's slug lock
+  # exclusively and then locks the widget row for update (publish's lock
+  # order). Both finish when `operation` takes the slug locks of what it newly
+  # references before the widget row; the reverse order deadlocks.
+  defp against_publish_lock_order(widget, operation) do
+    test_pid = self()
+
+    in_session = fn fun ->
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        try do
+          Repo.transaction(fun)
+        rescue
+          error in Postgrex.Error -> {:error, error.postgres.code}
+        end
+      end)
+    end
+
+    publish =
+      in_session.(fn ->
+        Packages.lock_slug(widget.slug)
+        send(test_pid, :slug_locked)
+        receive do: (:go -> :ok)
+        Widgets.lock_widget!(widget.id)
+      end)
+
+    assert_receive :slug_locked, 5_000
+    task = in_session.(fn -> operation.() end)
+
+    await_lock_waiters(1)
+    send(publish.pid, :go)
+
+    assert {:ok, _} = Task.await(publish, 10_000)
+    Task.await(task, 10_000)
+  end
+
+  defp widget_using_own_asset(organization) do
+    slug = "own-asset-#{System.unique_integer([:positive])}"
+    url = "https://cdn.test/widget-assets/#{slug}/0123456789abcdef/images/logo.png"
+
+    widget =
+      widget_fixture(%{
+        is_system: false,
+        slug: slug,
+        organization_id: organization.id,
+        template: %{"type" => "image", "name" => "logo", "opts" => %{"url" => url}}
+      })
+
+    {widget, url}
+  end
+
+  test "a draft's first access and a publish don't deadlock", %{organization: organization} do
+    {widget, _url} = widget_using_own_asset(organization)
+
+    # Creating the draft newly references the widget's own asset directory.
+    assert {:ok, {:ok, %WidgetDraft{}}} =
+             against_publish_lock_order(widget, fn ->
+               Authoring.get_draft(organization.id, widget.id)
+             end)
+  end
+
+  test "a description synced to the draft and a publish don't deadlock", %{
+    organization: organization
+  } do
+    {widget, url} = widget_using_own_asset(organization)
+    widget = Repo.update!(Ecto.Changeset.change(widget, template: %{"type" => "group"}))
+    {:ok, _draft} = Authoring.get_draft(organization.id, widget.id)
+
+    # The synced description newly references the widget's own asset directory.
+    assert {:ok, {:ok, %Widget{}}} =
+             against_publish_lock_order(widget, fn ->
+               Authoring.update_details(organization.id, nil, widget.id, %{
+                 "name" => widget.name,
+                 "description" => "Logo: #{url}"
+               })
+             end)
+
+    assert Repo.get_by!(WidgetDraft, widget_id: widget.id).settings["description"] =~ url
+  end
+
+  test "an upload taking the storage quota lock waits for owners it discovers first", %{
+    organization: organization
+  } do
+    # The widget's first draft references an asset of a slug sorting after its own.
+    n = System.unique_integer([:positive])
+    owner = "zzz-#{n}"
+    url = "https://cdn.test/widget-assets/#{owner}/0123456789abcdef/images/logo.png"
+
+    widget =
+      widget_fixture(%{
+        is_system: false,
+        slug: "aaa-#{n}",
+        organization_id: organization.id,
+        template: %{"type" => "image", "name" => "logo", "opts" => %{"url" => url}}
+      })
+
+    test_pid = self()
+
+    in_session = fn fun ->
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        try do
+          Repo.transaction(fun)
+        rescue
+          error in Postgrex.Error -> {:error, error.postgres.code}
+        end
+      end)
+    end
+
+    # A storage writer of the owner: its slug lock, then the storage quota lock.
+    writer =
+      in_session.(fn ->
+        Packages.lock_slug(owner)
+        send(test_pid, :slug_locked)
+        receive do: (:go -> :ok)
+        Castmill.Quotas.lock_storage(organization.id)
+      end)
+
+    assert_receive :slug_locked, 5_000
+
+    upload =
+      in_session.(fn ->
+        Authoring.put_asset(organization.id, nil, widget.id, "images", "x", "x.png", @png)
+      end)
+
+    await_lock_waiters(1)
+    send(writer.pid, :go)
+
+    assert {:ok, :ok} = Task.await(writer, 10_000)
+    assert {:ok, {:ok, %{draft: %WidgetDraft{}}}} = Task.await(upload, 10_000)
+  end
+
+  test "a widget added to an organization while its network is deleted is cleaned up", %{
+    organization: organization
+  } do
+    network = Repo.get!(Castmill.Networks.Network, organization.network_id)
+    slug = "net-race-#{System.unique_integer([:positive])}"
+    dir = Castmill.Widgets.AssetStorage.widget_assets_dir(slug)
+    on_exit(fn -> File.rm_rf!(dir) end)
+    test_pid = self()
+
+    # A package upload inserts the widget, then stores its assets.
+    upload =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Repo.transaction(fn ->
+          {:ok, widget} =
+            Widgets.create_organization_widget(organization.id, %{
+              "name" => slug,
+              "slug" => slug,
+              "template" => %{"type" => "group"}
+            })
+
+          send(test_pid, :inserted)
+          receive do: (:go -> :ok)
+          File.mkdir_p!(dir)
+          File.write!(Path.join(dir, "logo.png"), "x")
+          widget
+        end)
+      end)
+
+    assert_receive :inserted, 5_000
+
+    Repo.update_all(from(n in Castmill.Networks.Network, where: n.id == ^network.id),
+      set: [default_plan_id: nil]
+    )
+
+    Repo.delete_all(from(p in Castmill.Quotas.Plan, where: p.network_id == ^network.id))
+
+    deletion =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        Castmill.Networks.delete_network(network)
+      end)
+
+    await_lock_waiters(1)
+    send(upload.pid, :go)
+
+    assert {:ok, _} = Task.await(upload, 10_000)
+    assert {:ok, _} = Task.await(deletion, 10_000)
+    refute Repo.get_by(Widget, slug: slug)
+    refute File.exists?(dir), "the deleted widget's assets were left in storage"
+  end
+
   test "a clone waiting for the source's asset lock sees access changed meanwhile", %{
     organization: organization,
     other: other

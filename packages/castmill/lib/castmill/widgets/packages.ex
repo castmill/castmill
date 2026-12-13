@@ -262,16 +262,19 @@ defmodule Castmill.Widgets.Packages do
   the `widget_asset_dir_refs` trigger takes them anyway for newly referenced
   directories. With `quota: organization_id` it then also takes the storage
   quota lock (`Castmill.Quotas.lock_storage/1`) shared by every storage writer,
-  so a storage check and the write it allows are serialized.
+  so a storage check and the write it allows are serialized. With
+  `exclusive: slugs` those slugs are taken exclusively even with `share: true`.
   """
   def lock_assets(slugs, opts \\ []) do
-    mode = if opts[:share], do: :share, else: :exclusive
+    exclusive = List.wrap(opts[:exclusive])
 
-    slugs
+    (slugs ++ exclusive)
     |> Enum.reject(&is_nil/1)
     |> Enum.uniq()
     |> Enum.sort()
-    |> Enum.each(&lock_slug(&1, mode))
+    |> Enum.each(fn slug ->
+      lock_slug(slug, if(opts[:share] && slug not in exclusive, do: :share, else: :exclusive))
+    end)
 
     with organization_id when is_binary(organization_id) <- opts[:quota],
          do: Castmill.Quotas.lock_storage(organization_id)
@@ -337,21 +340,36 @@ defmodule Castmill.Widgets.Packages do
   savepoint) and it starts over with all the owners known so far. The last of
   `@snapshot_attempts` attempts takes the missing locks anyway (PostgreSQL
   detects a resulting deadlock).
+
+  The snapshot may lock rows (released with the savepoint too) and, as a
+  1-arity function, gets the set of slugs whose locks are held: a write in it
+  that references stored assets (taking their owners' locks, see the
+  `widget_asset_dir_refs` triggers) should wait until their owners are among
+  them, returning the keys meanwhile. `opts` are those of `lock_assets/2`
+  (`share`, `exclusive`, `quota`), applied to `slugs`; discovered owners are
+  locked like the other `slugs`. The storage quota lock (`quota:`) is taken
+  last, once the slug set is settled: holding it while waiting for a
+  discovered owner could deadlock with that owner's storage writers.
   """
-  def lock_snapshot(snapshot, slugs \\ []) do
+  def lock_snapshot(snapshot, slugs \\ [], opts \\ []) do
+    snapshot = if is_function(snapshot, 1), do: snapshot, else: fn _locked -> snapshot.() end
+    slugs = owner_set(slugs ++ List.wrap(opts[:exclusive]))
+    {quota, opts} = Keyword.pop(opts, :quota)
+
     Repo.query!("SAVEPOINT widget_lock_snapshot")
-    result = do_lock_snapshot(snapshot, owner_set(slugs), @snapshot_attempts)
+    result = do_lock_snapshot(snapshot, slugs, opts, @snapshot_attempts)
     Repo.query!("RELEASE SAVEPOINT widget_lock_snapshot")
+    if is_binary(quota), do: Castmill.Quotas.lock_storage(quota)
     result
   end
 
-  defp do_lock_snapshot(snapshot, slugs, attempts) do
-    lock_assets(MapSet.to_list(slugs))
-    take_snapshot(snapshot, slugs, attempts)
+  defp do_lock_snapshot(snapshot, slugs, opts, attempts) do
+    lock_assets(MapSet.to_list(slugs), opts)
+    take_snapshot(snapshot, slugs, opts, attempts)
   end
 
-  defp take_snapshot(snapshot, locked, attempts) do
-    {_value, keys} = result = snapshot.()
+  defp take_snapshot(snapshot, locked, opts, attempts) do
+    {_value, keys} = result = snapshot.(locked)
     missing = MapSet.difference(owner_set(key_owners(keys)), locked)
 
     cond do
@@ -359,13 +377,14 @@ defmodule Castmill.Widgets.Packages do
         result
 
       # Still in slug order (or out of attempts): take them after the held ones.
-      attempts <= 1 or MapSet.size(locked) == 0 or Enum.min(missing) > Enum.max(locked) ->
-        lock_assets(MapSet.to_list(missing))
-        take_snapshot(snapshot, MapSet.union(locked, missing), attempts)
+      # With none held yet, start over all the same: the snapshot may hold rows.
+      attempts <= 1 or (MapSet.size(locked) > 0 and Enum.min(missing) > Enum.max(locked)) ->
+        lock_assets(MapSet.to_list(missing), share: opts[:share])
+        take_snapshot(snapshot, MapSet.union(locked, missing), opts, attempts)
 
       true ->
         Repo.query!("ROLLBACK TO SAVEPOINT widget_lock_snapshot")
-        do_lock_snapshot(snapshot, MapSet.union(locked, missing), attempts - 1)
+        do_lock_snapshot(snapshot, MapSet.union(locked, missing), opts, attempts - 1)
     end
   end
 
@@ -449,22 +468,7 @@ defmodule Castmill.Widgets.Packages do
 
       defer_assets(slug, keys)
 
-      used =
-        from(p in WidgetPackage,
-          where: fragment("? && ?", p.asset_keys, type(^keys, {:array, :string})),
-          select: p.asset_keys
-        )
-        |> Repo.all()
-        |> Kernel.++(
-          Repo.all(
-            from(d in Castmill.Widgets.WidgetDraft,
-              where: fragment("? && ?", d.asset_keys, type(^keys, {:array, :string})),
-              select: d.asset_keys
-            )
-          )
-        )
-        |> List.flatten()
-        |> MapSet.new()
+      used = used_keys(keys)
 
       unused = Enum.reject(keys, &MapSet.member?(used, &1))
       saved = kept_keys(unused)
@@ -511,6 +515,28 @@ defmodule Castmill.Widgets.Packages do
       {:error, reason} ->
         {:error, reason}
     end
+  end
+
+  # The keys among `keys` a kept version or draft uses (both `asset_keys`
+  # columns have GIN indexes for the overlap test).
+  defp used_keys([]), do: MapSet.new()
+
+  defp used_keys(keys) do
+    from(p in WidgetPackage,
+      where: fragment("? && ?", p.asset_keys, type(^keys, {:array, :string})),
+      select: p.asset_keys
+    )
+    |> Repo.all()
+    |> Kernel.++(
+      Repo.all(
+        from(d in Castmill.Widgets.WidgetDraft,
+          where: fragment("? && ?", d.asset_keys, type(^keys, {:array, :string})),
+          select: d.asset_keys
+        )
+      )
+    )
+    |> List.flatten()
+    |> MapSet.new()
   end
 
   @doc """

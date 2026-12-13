@@ -318,7 +318,10 @@ defmodule Castmill.Networks do
   defp blank?(_value), do: false
 
   @doc """
-  Deletes a network.
+  Deletes a network with everything in it (database cascade). The widget
+  assets its widgets and designer uploads stored are recorded for cleanup
+  (`Castmill.StorageCleanups`) in the same transaction and released by
+  reference once it commits: assets still used elsewhere are kept.
 
   ## Examples
 
@@ -330,7 +333,43 @@ defmodule Castmill.Networks do
 
   """
   def delete_network(%Network{} = network) do
-    Repo.delete(network)
+    Repo.transaction(fn ->
+      # Rows referencing the network or one of its organizations (e.g. a
+      # widget or a designer upload's record) wait for these locks (taken in
+      # id order, like `Organizations.remove_organization/1`'s), so none is
+      # added after the stored objects are collected.
+      Repo.one(from(n in Network, where: n.id == ^network.id, lock: "FOR UPDATE", select: n.id))
+
+      organizations =
+        from(o in Castmill.Organizations.Organization,
+          where: o.network_id == ^network.id,
+          order_by: o.id,
+          lock: "FOR UPDATE",
+          select: o.id
+        )
+        |> Repo.all()
+
+      cleanups =
+        Castmill.Organizations.widget_stored_objects(
+          from(w in Castmill.Widgets.Widget,
+            where: w.network_id == ^network.id or w.organization_id in ^organizations
+          ),
+          from(a in Castmill.Widgets.WidgetStoredAsset, where: a.network_id == ^network.id)
+        )
+
+      case Repo.delete(network) do
+        {:ok, deleted} -> {deleted, Castmill.StorageCleanups.record(cleanups)}
+        {:error, changeset} -> Repo.rollback(changeset)
+      end
+    end)
+    |> case do
+      {:ok, {deleted, cleanup_ids}} ->
+        Castmill.StorageCleanups.run_soon(cleanup_ids)
+        {:ok, deleted}
+
+      error ->
+        error
+    end
   end
 
   @doc """

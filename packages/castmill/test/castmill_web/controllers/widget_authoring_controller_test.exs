@@ -295,9 +295,10 @@ defmodule CastmillWeb.WidgetAuthoringControllerTest do
       {:ok, draft} = Authoring.get_draft(ctx.organization.id, id)
       assert draft.active_fixture == "Flat"
 
+      # New fixtures carry the options schema defaults.
       assert List.last(draft.fixtures) == %{
                "name" => "Flat",
-               "options" => %{},
+               "options" => hd(draft.fixtures)["options"],
                "data" => %{"value" => 0}
              }
 
