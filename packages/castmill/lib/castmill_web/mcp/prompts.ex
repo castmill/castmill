@@ -100,7 +100,9 @@ defmodule CastmillWeb.MCP.Prompts do
     ultrawide screens, not just landscape.
 
     1. Read castmill://docs/widget-authoring ("Visibility and breakpoints"). @shape needs \
-    fontScale: true on the root; check it with get_widget_draft (sections: ["outline"]).
+    fontScale: true on the root. Read the outline (get_widget_draft) for the root's $id and \
+    set it with patch_widget_draft {op: "add", path: "node:<root $id>/fontScale", value: \
+    true} (add also replaces an existing value).
     2. Keep each node's unfiltered style as the landscape composition. For every group or \
     text node whose layout must change, add a $styles list with patch_widget_draft, e.g. \
     {op: "add", path: "node:<$id>/$styles", value: [{filter: {"@shape": "portrait"}, \

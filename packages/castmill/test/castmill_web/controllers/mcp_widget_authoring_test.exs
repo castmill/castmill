@@ -228,6 +228,34 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
       assert Map.keys(draft.assets["images"]) == ["logo", "mark"]
     end
 
+    test "upload_widget_asset derives the file name from the decoded URL", ctx do
+      FakeClient.install()
+      %{"widget" => %{"id" => id}} = create(ctx.secret)
+      FakeClient.stub("https://images.test/brand/logo%2Epng", FakeClient.ok(@png, []))
+
+      assert %{"reference" => "{{asset:images.logo}}"} =
+               ctx.secret
+               |> call_tool("upload_widget_asset", %{
+                 "widget_id" => id,
+                 "category" => "images",
+                 "url" => "https://images.test/brand/logo%2Epng"
+               })
+               |> ok!()
+
+      # A last segment that does not decode to a valid file name.
+      text =
+        ctx.secret
+        |> call_tool("upload_widget_asset", %{
+          "widget_id" => id,
+          "category" => "images",
+          "url" => "https://images.test/bad%FF"
+        })
+        |> error_text()
+
+      assert text =~ "422"
+      assert text =~ "Pass a filename"
+    end
+
     test "delete_widget_asset refuses assets in use", %{secret: secret} do
       %{"widget" => %{"id" => id}, "outline" => outline} = create(secret)
 
@@ -516,6 +544,171 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
     assert node["omitted"] =~ "node_id"
   end
 
+  # A template whose outline alone is over the result cap.
+  defp wide_template do
+    text = fn i, j ->
+      %{
+        "type" => "text",
+        "name" => "Cell #{i}-#{j} with a fairly long descriptive layer name",
+        "style" => %{"font-size" => "2em", "color" => "#123456", "padding" => "0.5em"},
+        "opts" => %{"text" => %{"key" => "options.cell_#{i}_#{j}"}}
+      }
+    end
+
+    %{
+      "type" => "group",
+      "name" => "root",
+      "fontScale" => true,
+      "components" =>
+        for i <- 1..30 do
+          %{
+            "type" => "group",
+            "name" => "Row #{i}",
+            "components" => for(j <- 1..30, do: text.(i, j))
+          }
+        end
+    }
+  end
+
+  defp decoded_text!(result) do
+    text = hd(result["content"])["text"]
+    assert byte_size(text) < 100_000
+    assert {:ok, decoded} = Jason.decode(text), "not valid JSON: " <> binary_part(text, 0, 200)
+    decoded
+  end
+
+  test "an outline over the result cap stays traversable by node id", %{secret: secret} do
+    created =
+      secret
+      |> call_tool("create_widget", %{"name" => "Wide", "template" => wide_template()})
+      |> decoded_text!()
+
+    assert %{"widget" => %{"id" => id}, "revision" => 0, "outline" => outline} = created
+    assert outline["note"] =~ "node_id"
+    assert [%{"id" => row_id, "child_count" => 30} | _] = outline["children"]
+    assert length(outline["children"]) == 30
+
+    # The root node is over the cap too: its outline is returned instead.
+    root =
+      secret
+      |> call_tool("get_widget_draft", %{"widget_id" => id, "node_id" => outline["id"]})
+      |> decoded_text!()
+
+    assert root["node"]["omitted"] =~ "node_id"
+    assert [%{"id" => ^row_id} | _] = root["node"]["outline"]["children"]
+
+    assert %{"node" => %{"$id" => ^row_id, "components" => [_ | _]}} =
+             secret
+             |> call_tool("get_widget_draft", %{"widget_id" => id, "node_id" => row_id})
+             |> decoded_text!()
+
+    cloned =
+      secret
+      |> call_tool("clone_widget", %{"widget_id" => id, "name" => "Wide copy"})
+      |> decoded_text!()
+
+    assert %{"widget" => %{"id" => _}, "revision" => 0, "outline" => %{"note" => _}} = cloned
+  end
+
+  test "a node with more direct children than fit pages them by child_offset", %{
+    secret: secret
+  } do
+    # One level of 1500 children: not even the root's children fit.
+    cells =
+      for i <- 1..1500 do
+        %{
+          "type" => "text",
+          "name" => "Cell #{i} with a fairly long descriptive layer name",
+          "opts" => %{"text" => %{"key" => "options.cell_#{i}"}}
+        }
+      end
+
+    template = %{"type" => "group", "name" => "root", "components" => cells}
+
+    assert %{"widget" => %{"id" => id}, "outline" => outline} =
+             secret
+             |> call_tool("create_widget", %{"name" => "Flat", "template" => template})
+             |> decoded_text!()
+
+    shown = length(outline["children"])
+    assert shown > 0
+    assert outline["omitted_children"] == 1500 - shown
+    assert outline["next_child_offset"] == shown
+
+    fetch = fn args ->
+      secret
+      |> call_tool("get_widget_draft", Map.merge(%{"widget_id" => id}, args))
+      |> decoded_text!()
+    end
+
+    # Every child id is reachable by paging the root node with child_offset.
+    ids =
+      0
+      |> Stream.unfold(fn
+        nil ->
+          nil
+
+        offset ->
+          args = %{"node_id" => outline["id"], "child_offset" => offset}
+          page = fetch.(args)["node"]["outline"]
+          {Enum.map(page["children"], & &1["id"]), page["next_child_offset"]}
+      end)
+      |> Enum.concat()
+
+    assert length(ids) == 1500
+    assert ids == Enum.uniq(ids)
+    assert %{"node" => %{"$id" => _}} = fetch.(%{"node_id" => List.last(ids)})
+  end
+
+  test "reports with oversized findings stay valid JSON with their counts", %{secret: secret} do
+    %{"widget" => %{"id" => id}, "outline" => outline} = create(secret)
+    reference = "{{asset:images." <> String.duplicate("x", 120_000) <> "}}"
+
+    patched =
+      secret
+      |> call_tool("patch_widget_draft", %{
+        "widget_id" => id,
+        "base_revision" => 0,
+        "ops" => [
+          %{
+            "op" => "add",
+            "path" => "node:#{outline["id"]}/components/-",
+            "value" => %{"type" => "image", "opts" => %{"url" => reference}}
+          }
+        ]
+      })
+      |> decoded_text!()
+
+    assert %{"report" => %{"valid" => false}} = patched
+
+    report =
+      secret
+      |> call_tool("validate_widget", %{"widget_id" => id, "draft" => true})
+      |> decoded_text!()
+
+    assert %{"valid" => false, "errors" => errors, "findings" => findings} = report
+    assert errors >= 1
+
+    assert length(findings) + Map.get(report, "omitted_findings", 0) ==
+             errors + report["warnings"]
+
+    assert Enum.any?(findings, &(&1["rule"] == "asset"))
+  end
+
+  test "any oversized tool result is fitted into valid JSON", %{secret: secret} do
+    %{"widget" => %{"id" => id}} =
+      secret
+      |> call_tool("create_widget", %{"name" => "Wide", "template" => wide_template()})
+      |> decoded_text!()
+
+    secret
+    |> call_tool("publish_widget", %{"widget_id" => id, "base_revision" => 0})
+    |> decoded_text!()
+
+    assert %{"data" => %{"id" => ^id, "template" => _}} =
+             secret |> call_tool("get_widget", %{"widget_id" => id}) |> decoded_text!()
+  end
+
   test "authoring tools only reach the organization's own widgets", ctx do
     other_org = organization_fixture(%{network_id: ctx.network.id, name: "Other org"})
 
@@ -609,7 +802,10 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
   end
 
   describe "prompts and resource templates" do
-    test "design_widget and make_responsive render the authoring workflows", %{secret: secret} do
+    test "design_widget and make_responsive render the authoring workflows", %{
+      secret: secret,
+      organization: organization
+    } do
       %{"result" => %{"prompts" => prompts}} = secret |> rpc("prompts/list") |> json_response(200)
       assert Enum.map(prompts, & &1["name"]) == ["design_widget", "make_responsive"]
 
@@ -633,6 +829,27 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
 
       assert text =~ "widget 7"
       assert text =~ "$styles"
+      assert text =~ ~s(path: "node:<root $id>/fontScale")
+
+      # The op the prompt suggests sets fontScale whether or not the root has it.
+      %{"widget" => %{"id" => id}, "outline" => outline} = create(secret)
+      path = "node:#{outline["id"]}/fontScale"
+      add = %{"op" => "add", "path" => path, "value" => true}
+
+      [[%{"op" => "remove", "path" => path}], [add], [add]]
+      |> Enum.with_index()
+      |> Enum.each(fn {ops, revision} ->
+        secret
+        |> call_tool("patch_widget_draft", %{
+          "widget_id" => id,
+          "base_revision" => revision,
+          "ops" => ops
+        })
+        |> ok!()
+      end)
+
+      {:ok, draft} = Authoring.get_draft(organization.id, id)
+      assert draft.template["fontScale"] == true
 
       assert %{"error" => %{"code" => -32602, "message" => message}} =
                secret

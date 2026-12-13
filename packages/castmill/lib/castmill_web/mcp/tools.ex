@@ -14,6 +14,7 @@ defmodule CastmillWeb.MCP.Tools do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Castmill.Widgets.Authoring
   alias CastmillWeb.MCP.Dispatcher
 
   @list_types ["medias", "playlists", "channels", "devices", "teams", "layouts"]
@@ -684,7 +685,7 @@ defmodule CastmillWeb.MCP.Tools do
 
   defp transform("validate_widget", status, %{"data" => %{"report" => report}}, _ctx)
        when status in 200..299,
-       do: report
+       do: fit_report(report, @draft_budget)
 
   defp transform("list_widget_starters", status, %{"data" => starters}, _ctx)
        when status in 200..299 and is_list(starters),
@@ -696,6 +697,7 @@ defmodule CastmillWeb.MCP.Tools do
 
     authoring_result(data, ctx, widget["id"])
     |> Map.merge(%{"revision" => draft["revision"], "outline" => draft["outline"]})
+    |> fit_draft()
   end
 
   # Publishing does not change the draft, so its revision is still base_revision.
@@ -711,8 +713,8 @@ defmodule CastmillWeb.MCP.Tools do
        when name in @authoring_writes and status in 200..299,
        do: authoring_result(data, ctx, ctx.args["widget_id"])
 
-  defp transform("get_widget_draft", status, %{"data" => data}, _ctx) when status in 200..299,
-    do: fit_draft(data)
+  defp transform("get_widget_draft", status, %{"data" => data}, ctx) when status in 200..299,
+    do: fit_draft(data, child_offset(ctx.args))
 
   defp transform("get_designer_state", status, %{"data" => data}, ctx) when status in 200..299,
     do: Map.put(data, "designer_url", designer_url(ctx.agent, ctx.args["widget_id"]))
@@ -735,7 +737,10 @@ defmodule CastmillWeb.MCP.Tools do
     |> Map.take(["valid", "errors", "warnings"])
     |> Map.put(
       "findings",
-      Enum.map(shown, &Map.take(&1, ["severity", "rule", "node_id", "path", "message"]))
+      Enum.map(
+        shown,
+        &(&1 |> Map.take(["severity", "rule", "node_id", "path", "message"]) |> clip_strings())
+      )
     )
     |> Map.put("more_findings", report["errors"] + report["warnings"] - length(shown))
   end
@@ -756,30 +761,178 @@ defmodule CastmillWeb.MCP.Tools do
     end
   end
 
-  # Replaces the largest requested sections (or node) with a note until the
-  # result fits, instead of truncating the JSON.
-  defp fit_draft(data) do
-    total = byte_size(Jason.encode!(data))
+  # Shrinks the requested sections (and node) that are over their share of the
+  # result cap, smallest first so unused room goes to the larger ones, instead
+  # of truncating the JSON: the outline (and an oversized node) become a
+  # depth-limited outline whose ids can be fetched with node_id, the report
+  # keeps its counts and the findings that fit, and other sections a note.
+  defp fit_draft(data, offset \\ 0) do
+    if json_size(data) <= @draft_budget do
+      data
+    else
+      sections =
+        data
+        |> Enum.filter(fn {key, _} -> key in @draft_sections or key == "node" end)
+        |> Enum.map(fn {key, value} -> {key, json_size(value)} end)
+        |> Enum.sort_by(&elem(&1, 1))
 
-    data
-    |> Enum.filter(fn {key, _} -> key in @draft_sections or key == "node" end)
-    |> Enum.map(fn {key, value} -> {key, byte_size(Jason.encode!(value))} end)
-    |> Enum.sort_by(&elem(&1, 1), :desc)
-    |> Enum.reduce({data, total}, fn {key, size}, {data, total} ->
-      if total > @draft_budget do
-        note = %{
-          "omitted" =>
-            "#{div(size, 1024)} KB, over the result size cap. Read the outline " <>
-              "and fetch subtrees with node_id, or other sections one at a time."
-        }
+      rest = json_size(Map.drop(data, Enum.map(sections, &elem(&1, 0))))
 
-        {Map.put(data, key, note), total - size}
-      else
-        {data, total}
-      end
-    end)
-    |> elem(0)
+      sections
+      |> Enum.with_index()
+      |> Enum.reduce({data, @draft_budget - rest}, fn {{key, size}, index}, {data, room} ->
+        # Each key costs its quoted name, a colon and a comma.
+        share = div(room, length(sections) - index) - byte_size(key) - 4
+
+        value =
+          if size <= share, do: data[key], else: fit_section(key, data[key], size, share, offset)
+
+        {Map.put(data, key, value), room - json_size(value) - byte_size(key) - 4}
+      end)
+      |> elem(0)
+    end
   end
+
+  defp fit_section("outline", outline, size, room, _offset) when is_map(outline),
+    do: bounded_outline(outline, room) || omitted_section(size)
+
+  defp fit_section("node", node, size, room, offset) when is_map(node) do
+    note = omitted_section(size)
+
+    case bounded_outline(Authoring.outline(node), room - json_size(note) - 16, offset) do
+      nil -> note
+      outline -> Map.put(note, "outline", outline)
+    end
+  end
+
+  defp fit_section("report", report, _size, room, _offset) when is_map(report),
+    do: fit_report(report, room)
+
+  defp fit_section(_key, _value, size, _room, _offset), do: omitted_section(size)
+
+  defp omitted_section(size) do
+    %{
+      "omitted" =>
+        "#{div(size, 1024)} KB, over the result size cap. Read the outline " <>
+          "and fetch subtrees with node_id, or other sections one at a time."
+    }
+  end
+
+  @outline_cut_note "Deeper nodes are not shown (result size cap): fetch the nodes " <>
+                      "with child_count using get_widget_draft node_id."
+
+  # The deepest outline that fits in `room` bytes. Nodes at the cut keep their
+  # id, type and name, and `child_count` instead of their children, so agents
+  # can fetch those subtrees with node_id. When not even the root's direct
+  # children fit, the root lists the ones that do from `offset` on, and
+  # `omitted_children` counts the rest (fetched with child_offset). nil when
+  # not even the root fits.
+  defp bounded_outline(outline, room, offset \\ 0) do
+    if json_size(outline) <= room do
+      outline
+    else
+      (outline_depth(outline) - 1)..1//-1
+      |> Stream.map(&prune_outline(outline, &1))
+      |> Stream.map(&Map.put(&1, "note", @outline_cut_note))
+      |> Enum.find(&(json_size(&1) <= room)) || widest_outline(outline, room, offset)
+    end
+  end
+
+  defp widest_outline(%{"children" => children} = outline, room, offset) do
+    root =
+      outline
+      |> prune_outline(0)
+      |> Map.merge(%{
+        "children" => [],
+        "note" => @outline_cut_note,
+        "omitted_children" => 0,
+        "next_child_offset" => 0
+      })
+
+    {shown, _} =
+      children
+      |> Enum.drop(offset)
+      |> Enum.map(&(&1 |> prune_outline(0) |> Map.take(["id", "type", "name", "child_count"])))
+      |> Enum.reduce_while({[], json_size(root) + 32}, fn child, {shown, used} ->
+        used = used + json_size(child) + 1
+        if used <= room, do: {:cont, {[child | shown], used}}, else: {:halt, {shown, used}}
+      end)
+
+    next = offset + length(shown)
+    root = %{root | "children" => Enum.reverse(shown)}
+
+    cond do
+      json_size(root) + 32 > room ->
+        nil
+
+      next >= length(children) ->
+        Map.drop(root, ["omitted_children", "next_child_offset"])
+
+      true ->
+        Map.merge(root, %{
+          "omitted_children" => length(children) - next,
+          "next_child_offset" => next
+        })
+    end
+  end
+
+  defp widest_outline(_outline, _room, _offset), do: nil
+
+  defp child_offset(args) do
+    case integer_arg(args, "child_offset") do
+      {:ok, offset} when offset > 0 -> offset
+      _ -> 0
+    end
+  end
+
+  defp outline_depth(%{"children" => [_ | _] = children}),
+    do: 1 + Enum.max(Enum.map(children, &outline_depth/1))
+
+  defp outline_depth(_node), do: 0
+
+  defp prune_outline(%{"children" => children} = node, 0) do
+    node
+    |> Map.take(["id", "type", "name"])
+    |> Map.put("child_count", length(children))
+  end
+
+  defp prune_outline(%{"children" => children} = node, depth),
+    do: %{node | "children" => Enum.map(children, &prune_outline(&1, depth - 1))}
+
+  defp prune_outline(node, _depth), do: node
+
+  # A report with its counts and the findings (long strings clipped) that fit
+  # in `room` bytes; `omitted_findings` counts the rest.
+  defp fit_report(%{"findings" => findings} = report, room) when is_list(findings) do
+    findings = Enum.map(findings, &clip_strings/1)
+    base = json_size(%{report | "findings" => []}) + 32
+
+    {shown, _} =
+      Enum.reduce_while(findings, {[], base}, fn finding, {shown, used} ->
+        used = used + json_size(finding) + 1
+        if used <= room, do: {:cont, {[finding | shown], used}}, else: {:halt, {shown, used}}
+      end)
+
+    report = %{report | "findings" => Enum.reverse(shown)}
+
+    case length(findings) - length(shown) do
+      0 -> report
+      omitted -> Map.put(report, "omitted_findings", omitted)
+    end
+  end
+
+  defp fit_report(report, _room), do: report
+
+  @max_string_bytes 1_000
+
+  defp clip_strings(value) when is_binary(value) and byte_size(value) > @max_string_bytes,
+    do: utf8_prefix(value, @max_string_bytes) <> "…"
+
+  defp clip_strings(%{} = map), do: Map.new(map, fn {k, v} -> {k, clip_strings(v)} end)
+  defp clip_strings(list) when is_list(list), do: Enum.map(list, &clip_strings/1)
+  defp clip_strings(value), do: value
+
+  defp json_size(value), do: value |> Jason.encode!() |> byte_size()
 
   defp drop_unloaded_fields(item) when is_map(item) do
     Map.drop(item, ["items", "entries", "organization_name", "network_name"])
@@ -868,25 +1021,96 @@ defmodule CastmillWeb.MCP.Tools do
 
   defp encode_text(body) when is_binary(body), do: truncate(body)
 
+  @omitted "Over the result size cap: use pagination (page/page_size) or narrower queries."
+
+  # Structured results are fitted under the cap before they are encoded, so
+  # they are always valid JSON.
   defp encode_text(body) do
     case Jason.encode(body) do
-      {:ok, json} -> truncate(json)
-      {:error, _} -> truncate(inspect(body))
+      {:ok, json} when byte_size(json) <= @max_text_length ->
+        json
+
+      {:ok, json} ->
+        fitted = fit_json(body, byte_size(json), @max_text_length)
+
+        case Jason.encode!(fitted) do
+          text when byte_size(text) <= @max_text_length -> text
+          _ -> Jason.encode!(%{"omitted" => @omitted})
+        end
+
+      {:error, _} ->
+        truncate(inspect(body))
     end
   end
 
-  defp truncate(text) when byte_size(text) > @max_text_length do
-    prefix =
-      case :unicode.characters_to_binary(binary_part(text, 0, @max_text_length)) do
-        {:incomplete, valid, _rest} -> valid
-        {:error, valid, _rest} -> valid
-        valid -> valid
-      end
+  # Shrinks the largest values first (recursively) until `value` encodes in
+  # `budget` bytes: lists keep the items that fit and a note, strings a prefix,
+  # and values that cannot be shrunk enough become a note.
+  defp fit_json(value, size, budget) when size <= budget, do: value
 
-    prefix <> "\n[truncated, use pagination (page/page_size) or narrower queries]"
+  defp fit_json(%{} = map, size, budget) do
+    map
+    |> Enum.map(fn {key, value} -> {key, json_size(value)} end)
+    |> Enum.sort_by(&elem(&1, 1), :desc)
+    |> Enum.reduce_while({map, size}, fn {key, value_size}, {map, total} ->
+      if total <= budget do
+        {:halt, {map, total}}
+      else
+        room = budget - (total - value_size)
+
+        value =
+          cond do
+            room > byte_size(@omitted) + 2 -> fit_json(map[key], value_size, room)
+            value_size > byte_size(@omitted) + 2 -> @omitted
+            true -> map[key]
+          end
+
+        {:cont, {Map.put(map, key, value), total - value_size + json_size(value)}}
+      end
+    end)
+    |> elem(0)
+  end
+
+  defp fit_json(list, _size, budget) when is_list(list) do
+    room = budget - byte_size(@omitted) - 32
+
+    {kept, _} =
+      Enum.reduce_while(list, {[], 2}, fn item, {kept, used} ->
+        used = used + json_size(item) + 1
+        if used <= room, do: {:cont, {[item | kept], used}}, else: {:halt, {kept, used}}
+      end)
+
+    Enum.reverse(kept, ["#{length(list) - length(kept)} more items omitted. " <> @omitted])
+  end
+
+  defp fit_json(text, size, budget) when is_binary(text) do
+    # Escaping makes some strings encode longer than their bytes.
+    clipped = utf8_prefix(text, max(div(byte_size(text) * (budget - 8), size), 0)) <> "…"
+
+    case json_size(clipped) do
+      clipped_size when clipped_size <= budget or byte_size(clipped) <= 3 -> clipped
+      clipped_size -> fit_json(text, size + clipped_size - budget, budget)
+    end
+  end
+
+  defp fit_json(_value, _size, _budget), do: @omitted
+
+  defp truncate(text) when byte_size(text) > @max_text_length do
+    utf8_prefix(text, @max_text_length) <>
+      "\n[truncated, use pagination (page/page_size) or narrower queries]"
   end
 
   defp truncate(text), do: text
+
+  defp utf8_prefix(text, bytes) when byte_size(text) <= bytes, do: text
+
+  defp utf8_prefix(text, bytes) do
+    case :unicode.characters_to_binary(binary_part(text, 0, bytes)) do
+      {:incomplete, valid, _rest} -> valid
+      {:error, valid, _rest} -> valid
+      valid -> valid
+    end
+  end
 
   # ---------------------------------------------------------------------------
   # Argument helpers
@@ -1263,7 +1487,13 @@ defmodule CastmillWeb.MCP.Tools do
                 "items" => %{"type" => "string", "enum" => @draft_sections},
                 "description" => "Sections to return (default [\"outline\"])"
               },
-              "node_id" => %{"type" => "string", "description" => "A node $id"}
+              "node_id" => %{"type" => "string", "description" => "A node $id"},
+              "child_offset" => %{
+                "type" => "integer",
+                "description" =>
+                  "With node_id: skip this many children of a node too wide for the " <>
+                    "result cap (the next_child_offset of the previous result)"
+              }
             },
             ["widget_id"]
           ),

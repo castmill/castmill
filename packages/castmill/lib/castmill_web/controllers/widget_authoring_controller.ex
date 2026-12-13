@@ -286,11 +286,18 @@ defmodule CastmillWeb.WidgetAuthoringController do
   defp asset_content(_params),
     do: {:error, {:invalid_asset, "Pass a file, a url, or filename and content_base64"}}
 
+  # The percent-decoded last path segment of `url`, or nil when the URL or its
+  # encoding is malformed.
   defp url_filename(url) do
-    case URI.parse(url) do
-      %URI{path: path} when is_binary(path) -> Path.basename(path)
+    with %URI{path: path} when is_binary(path) <- URI.parse(url),
+         name = path |> Path.basename() |> URI.decode() |> Path.basename(),
+         true <- String.valid?(name) do
+      name
+    else
       _ -> nil
     end
+  rescue
+    ArgumentError -> nil
   end
 
   defp error(conn, {:error, :conflict, draft}) do

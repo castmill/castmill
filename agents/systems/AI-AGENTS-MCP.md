@@ -82,7 +82,10 @@ in the path.
   `agent_actions`. Values of argument keys that look like secrets (`credentials`,
   `password`, `token`, `api_key`, ...) are stored as `[REDACTED]`. Logged
   arguments are capped at 8 KB.
-- Tool results are capped at 100 KB and truncated on a UTF-8 boundary.
+- Tool results are capped at 100 KB and are always valid JSON: an oversized
+  structured result is fitted before it is encoded (`encode_text/1`: the
+  largest values first, lists keep the items that fit plus a note, strings a
+  prefix). Only non-JSON text is truncated, on a UTF-8 boundary.
 - Results are text content only (no `structuredContent`; tools declare no
   `outputSchema`). Result shaping keeps context small: lists drop unloaded
   associations (`items`, `entries`, org/network names), playlists get an
@@ -147,10 +150,16 @@ Result shaping (`Tools.transform/4`):
 - `designer_url` is the dashboard designer route
   `/org/<org>/content/widgets/<id>/design` on the network's public domain
   (the one emails link to), or the bare path without a network.
-- `get_widget_draft` never truncates JSON: when the result would pass 90 KB it
-  replaces the largest requested sections (or `node`) with an `omitted` note
-  that points to `node_id`. The outline of a weather-size (240 KB) template
-  stays below the cap.
+- `get_widget_draft`, `create_widget` and `clone_widget` fit the draft under
+  90 KB (`fit_draft/2`): sections over their share become an `omitted` note,
+  the outline (and an oversized `node`) a depth-limited outline whose cut
+  nodes keep `id`, `type`, `name` and `child_count` (fetch them with
+  `node_id`). When not even a node's direct children fit, it lists the ones
+  that do, with `omitted_children` and `next_child_offset` (pass it as
+  `child_offset` with that `node_id` for the next page), and reports (also `validate_widget` with `draft: true`) keep
+  their counts and the findings that fit (long strings clipped), with
+  `omitted_findings`. The outline of a weather-size (240 KB) template stays
+  below the cap.
 - An asset `url` is fetched by the controller with `Castmill.SafeHttp`
   (no private hosts, redirects re-checked) capped at the category's size
   (`PackageProcessor.max_asset_size/1`), after `check_access/3`.
