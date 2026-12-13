@@ -372,7 +372,8 @@ Agents author through MCP tools that map one to one onto the routes above
 `discard_widget_draft`, `get_designer_state`, and `validate_widget` with
 `draft: true`), plus the `design_widget` and `make_responsive` prompts and the
 resource template `castmill://widgets/{id}/draft`. Writes return `{revision,
-report summary, designer_url}`. See
+report summary, designer_url}`; `designer_url` opens the widget in the
+dashboard, and viewing the draft live arrives with the designer UI. See
 [AI-AGENTS-MCP.md](./AI-AGENTS-MCP.md#widget-authoring-tools).
 
 ## Not yet built

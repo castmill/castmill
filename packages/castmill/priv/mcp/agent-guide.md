@@ -186,6 +186,9 @@ widgets are read-only: `clone_widget` them. The `design_widget` and
    first 20 findings with their `node_id`. Pass the latest `revision` as the
    next `base_revision`. Edits of other nodes made meanwhile are rebased; a
    `409 conflict` means: re-read the draft and re-apply your ops.
+   `designer_url` opens the widget in the dashboard. The dashboard cannot yet
+   show a draft as it changes (that comes with the designer UI), so describe
+   your changes to the human instead of pointing them there to follow along.
 6. Upload images and fonts with `upload_widget_asset` (base64 or a public
    URL) and use the returned reference, e.g. `{{asset:images.logo}}`, as the
    image or font `url`. Add sample data with `set_widget_fixture`.

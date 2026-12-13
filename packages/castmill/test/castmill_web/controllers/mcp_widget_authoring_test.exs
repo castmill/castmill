@@ -966,8 +966,16 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
 
   describe "prompts and resource templates" do
     # The dashboard has no designer view that follows the draft yet.
-    test "tools and prompts do not promise a live designer view", %{secret: secret} do
+    test "tools, prompts and docs do not promise a live designer view", %{secret: secret} do
       %{"result" => %{"tools" => tools}} = secret |> rpc("tools/list") |> json_response(200)
+
+      docs =
+        for uri <- ["castmill://docs/agent-guide", "castmill://docs/widget-authoring"] do
+          %{"result" => %{"contents" => [%{"text" => text}]}} =
+            secret |> rpc("resources/read", %{"uri" => uri}) |> json_response(200)
+
+          text
+        end
 
       prompts =
         for {name, args} <- [
@@ -982,9 +990,21 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
           text
         end
 
-      for text <- Enum.map(tools, & &1["description"]) ++ prompts do
+      for text <- Enum.map(tools, & &1["description"]) ++ prompts ++ docs do
         refute text =~ ~r/\b(watch|live)\b|share[^.]*designer_url|\(designer_url\)/i
       end
+
+      # What the link does open is stated where agents read about it.
+      create = Enum.find(tools, &(&1["name"] == "create_widget"))
+
+      for text <- [create["description"], hd(docs)] do
+        assert text =~ ~r/designer_url`? opens the widget in the dashboard/
+      end
+
+      # The public developer docs describe the link the same way.
+      website = File.read!(Path.expand("../../../../website/docs/developers/mcp.md", __DIR__))
+      refute website =~ ~r/sees each change|link to the designer/i
+      assert website =~ ~r/designer_url`? that opens the widget in the dashboard/
     end
 
     test "design_widget and make_responsive render the authoring workflows", %{

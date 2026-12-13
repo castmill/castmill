@@ -59,7 +59,7 @@ The server also publishes a guide for agents as the resource `castmill://docs/ag
 
 ### Widget authoring
 
-Agents whose role can create and edit widgets (admin, manager, editor and publisher) can design the organization's own widgets. They edit the same server-side draft as the dashboard designer, so someone with the designer open sees each change as it happens. Every change returns the draft's validation report and a `designer_url` link to the designer. Players only get a widget when the agent publishes it, and a publish that would break saved playlist items is refused.
+Agents whose role can create and edit widgets (admin, manager, editor and publisher) can design the organization's own widgets. They edit a server-side draft of the widget. Every change returns the draft's validation report and a `designer_url` that opens the widget in the dashboard; viewing the draft live as it changes arrives with the designer UI. Players only get a widget when the agent publishes it, and a publish that would break saved playlist items is refused.
 
 | MCP feature | Name | Use |
 | --- | --- | --- |

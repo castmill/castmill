@@ -151,8 +151,11 @@ Result shaping (`Tools.transform/4`):
   `/org/<org>/content/widgets/<id>/design` on the network's public domain
   (the one emails link to), or the bare path without a network. Agent
   writes broadcast on `widget_designer:<id>` like dashboard writes, but the
-  dashboard designer UI has not shipped (the link opens the widget details
-  drawer), so tool descriptions and prompts must not promise live viewing.
+  dashboard designer UI has not shipped: the link opens the widget in the
+  dashboard (its details drawer), and live draft viewing arrives with the
+  designer UI. Tool descriptions, prompts and the `castmill://docs/*`
+  resources must not promise live viewing
+  (`mcp_widget_authoring_test.exs` checks them).
 - `get_widget_draft`, `create_widget` and `clone_widget` fit the draft under
   90 KB (`fit_draft/2`): sections over their share become an `omitted` note,
   the outline (and an oversized `node`) a depth-limited outline whose cut

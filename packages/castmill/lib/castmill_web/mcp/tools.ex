@@ -1471,7 +1471,8 @@ defmodule CastmillWeb.MCP.Tools do
             "sizes in em, and templates must play on Chrome 38 players. Returns {widget, " <>
             "revision, outline, report, designer_url}: the outline lists every node's $id " <>
             "for patch_widget_draft; a draft with report errors is saved but cannot be " <>
-            "published.",
+            "published. designer_url opens the widget in the dashboard; it does not show " <>
+            "the draft as it changes yet.",
         "inputSchema" =>
           object(
             %{
