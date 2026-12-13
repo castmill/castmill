@@ -9,7 +9,11 @@ defmodule Castmill.Widgets.SafeSvgTest do
 
   describe "accepts static artwork" do
     test "bundled widget icons" do
-      files = Path.wildcard(Path.join(:code.priv_dir(:castmill), "static/**/*.svg"))
+      # Only the bundled artwork: other tests write uploaded assets under
+      # priv/static (widget_assets) while the suite runs.
+      files =
+        Path.wildcard(Path.join(:code.priv_dir(:castmill), "static/{images,widgets}/**/*.svg"))
+
       assert files != []
 
       for file <- files, do: assert(SafeSvg.safe?(File.read!(file)), file)

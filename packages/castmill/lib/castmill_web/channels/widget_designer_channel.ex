@@ -21,6 +21,8 @@ defmodule CastmillWeb.WidgetDesignerChannel do
   alias CastmillWeb.Presence
 
   @view_keys ~w(selected fixture shape size time)
+  # The longest fixture name authoring accepts, in codepoints.
+  @max_fixture_name 255
 
   # Presence diffs carry the other sessions' names and view state, so they are
   # access checked like draft writes.
@@ -41,7 +43,7 @@ defmodule CastmillWeb.WidgetDesignerChannel do
 
   @impl true
   def handle_in("view", %{} = view, socket) do
-    view = view |> Map.take(@view_keys) |> Map.filter(fn {_k, v} -> small?(v) end)
+    view = view |> Map.take(@view_keys) |> Map.filter(&valid_view?/1)
 
     if still_authorized?(socket) do
       {:ok, _ref} = Presence.update(socket, socket.assigns.user.id, &Map.put(&1, :view, view))
@@ -163,7 +165,14 @@ defmodule CastmillWeb.WidgetDesignerChannel do
       Organizations.has_access(organization_id, user_id, "widgets", :update)
   end
 
-  # View state values are short scalars (a node id, a fixture name, "16:9", ms).
+  # The fixture is any name a draft's fixture may have (`Castmill.Widgets.Authoring`
+  # accepts up to 255 codepoints); other view state values are
+  # short scalars (a node id, "16:9", ms).
+  defp valid_view?({"fixture", name}) when is_binary(name),
+    do: length(String.codepoints(name)) <= @max_fixture_name
+
+  defp valid_view?({_key, value}), do: small?(value)
+
   defp small?(value) when is_binary(value), do: byte_size(value) <= 128
   defp small?(value), do: is_number(value) or is_nil(value) or is_boolean(value)
 end

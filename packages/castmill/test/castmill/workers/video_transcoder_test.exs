@@ -392,6 +392,7 @@ defmodule Castmill.Workers.VideoTranscoderTest do
       path = Path.join(System.tmp_dir!(), "staged_#{media.id}.mp4")
       File.write!(path, "video")
       on_exit(fn -> File.rm(path) end)
+      media |> Ecto.Changeset.change(upload_uri: "file://" <> path) |> Repo.update!()
 
       job = fn attempts_made ->
         "video_transcoder"

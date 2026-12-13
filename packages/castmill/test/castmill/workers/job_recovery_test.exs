@@ -60,6 +60,25 @@ defmodule Castmill.Workers.JobRecoveryTest do
     assert Repo.get!(Media, media.id).status == :uploading
   end
 
+  test "deletes the staged input of an upload it fails for an expired reservation", %{
+    organization: organization
+  } do
+    path = Path.join(System.tmp_dir!(), "job_recovery_#{Ecto.UUID.generate()}.png")
+    File.write!(path, "staged")
+    on_exit(fn -> File.rm(path) end)
+
+    media = uploading_media(organization, upload_uri: "file://" <> path)
+    past = DateTime.utc_now() |> DateTime.add(-60, :second) |> DateTime.truncate(:second)
+    Repo.update_all(from(m in Media, where: m.id == ^media.id), set: [reserved_until: past])
+
+    capture_log(fn ->
+      assert %{found: 0, expired: 1} = JobRecovery.recover_stuck_media()
+    end)
+
+    assert Repo.get!(Media, media.id).status == :failed
+    refute File.exists?(path)
+  end
+
   # Runs on real connections: the recovery must wait on, and then respect, a
   # reservation renewed by a transaction that commits while it runs.
   test "does not fail an upload whose reservation is renewed while recovery waits" do
