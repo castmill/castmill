@@ -513,6 +513,81 @@ defmodule Castmill.Widgets.AuthoringTest do
                Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
     end
 
+    test "validates choices against the widget's integration, outside the draft", ctx do
+      widget =
+        published_widget(ctx, %{
+          meta: %{
+            "integration" => %{"fetcher" => "Castmill.Widgets.Integrations.Fetchers.TestChoices"}
+          },
+          options_schema: %{
+            "title" => %{"type" => "string", "default" => "Hi"},
+            "listing" => %{"type" => "string", "choices" => %{"list" => "listings"}}
+          }
+        })
+
+      {:ok, draft} = Authoring.get_draft(ctx.organization.id, widget.id)
+      assert %{valid: true, errors: 0} = Authoring.report(draft)
+
+      assert {:ok, %{widget: published}} =
+               Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+
+      assert published.meta == widget.meta
+    end
+
+    test "starter sample data with embedded images is a valid fixture", ctx do
+      for starter <- ["headline-image", "image-carousel"] do
+        %{widget: widget, draft: draft} = create(ctx, %{"starter" => starter})
+        [%{"name" => "Default"}] = draft.fixtures
+
+        assert {:ok, %{draft: %{active_fixture: "Default"}}} =
+                 Authoring.put_fixture(ctx.organization.id, ctx.user.id, widget.id, "Default", %{
+                   "active" => true
+                 })
+      end
+
+      # Only sample data accepts them: saved items still need HTTP(S) URLs.
+      png = "data:image/png;base64,iVBORw0KGgo="
+
+      # The validation report accepts embedded images in the active fixture's
+      # data too, so such a fixture can be published.
+      %{widget: widget} = create(ctx, %{"starter" => "headline-image"})
+
+      {:ok, _} =
+        ops(ctx, widget, 0, [%{"op" => "add", "path" => "/data_schema/img", "value" => "url"}])
+
+      assert {:ok, %{draft: draft}} =
+               Authoring.put_fixture(ctx.organization.id, ctx.user.id, widget.id, "Default", %{
+                 "active" => true,
+                 "data" => %{"img" => png}
+               })
+
+      assert %{valid: true, errors: 0} = Authoring.report(draft)
+
+      assert {:ok, _} =
+               Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+
+      schema = %{"image" => "url"}
+      assert {:error, _} = Castmill.Widgets.Schema.validate_data(schema, %{"image" => png})
+
+      assert {:ok, _} =
+               Castmill.Widgets.Schema.validate_data(schema, %{"image" => png},
+                 embedded_images: true
+               )
+
+      %{widget: widget} = create(ctx, %{"starter" => "headline-image"})
+
+      for image <- [
+            "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' onload='x()'/%3E",
+            "data:text/html;base64,PGI+aGk8L2I+",
+            "javascript:alert(1)"
+          ] do
+        assert {:error, {:invalid_fixture, "options: " <> _}} =
+                 Authoring.put_fixture(ctx.organization.id, ctx.user.id, widget.id, "Unsafe", %{
+                   "options" => %{"image" => image}
+                 })
+      end
+    end
+
     test "refuses a stale revision", ctx do
       %{widget: widget} = create(ctx)
 
@@ -577,6 +652,64 @@ defmodule Castmill.Widgets.AuthoringTest do
                Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
 
       assert_receive %{event: "playlist_updated", playlist_id: ^playlist_id}
+    end
+  end
+
+  describe "update_details/4" do
+    test "keeps the draft's description, so publishing doesn't undo it", ctx do
+      %{widget: widget} = create(ctx, %{"description" => "Old"})
+      Phoenix.PubSub.subscribe(Castmill.PubSub, Authoring.topic(widget.id))
+
+      assert {:ok, %{description: "New", name: "Renamed"}} =
+               Authoring.update_details(ctx.organization.id, ctx.user.id, widget.id, %{
+                 "name" => "Renamed",
+                 "description" => "New"
+               })
+
+      {:ok, draft} = Authoring.get_draft(ctx.organization.id, widget.id)
+      assert draft.settings["description"] == "New" and draft.revision == 1
+      assert_receive {:widget_draft, %{revision: 1, ops: [%{"path" => "/settings/description"}]}}
+
+      {:ok, %{widget: published}} =
+        Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+
+      assert published.description == "New"
+
+      # A rename alone doesn't write the draft.
+      {:ok, _} =
+        Authoring.update_details(ctx.organization.id, ctx.user.id, widget.id, %{"name" => "Again"})
+
+      assert {:ok, %{revision: 1}} = Authoring.get_draft(ctx.organization.id, widget.id)
+    end
+
+    test "a rename keeps an unpublished description edit in the draft", ctx do
+      %{widget: widget} = create(ctx, %{"description" => "Old"})
+
+      {:ok, _} =
+        ops(ctx, widget, 0, [
+          %{"op" => "replace", "path" => "/settings/description", "value" => "Draft edit"}
+        ])
+
+      assert {:ok, %{name: "Renamed", description: "Old"}} =
+               Authoring.update_details(ctx.organization.id, ctx.user.id, widget.id, %{
+                 "name" => "Renamed"
+               })
+
+      assert {:ok, %{revision: 1, settings: %{"description" => "Draft edit"}}} =
+               Authoring.get_draft(ctx.organization.id, widget.id)
+    end
+
+    test "only the owner organization can update its widgets", ctx do
+      %{widget: widget} = create(ctx)
+      other = organization_fixture(%{network_id: ctx.network.id, name: "Other"})
+
+      assert {:error, :not_found} =
+               Authoring.update_details(other.id, ctx.user.id, widget.id, %{"name" => "Mine"})
+
+      assert {:error, %Ecto.Changeset{}} =
+               Authoring.update_details(ctx.organization.id, ctx.user.id, widget.id, %{
+                 "name" => ""
+               })
     end
   end
 

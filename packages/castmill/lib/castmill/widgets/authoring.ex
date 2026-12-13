@@ -225,6 +225,61 @@ defmodule Castmill.Widgets.Authoring do
   defp writes_since(_draft, _base_revision), do: :conflict
 
   @doc """
+  Updates the name and description of an organization's own widget
+  (`Widgets.update_organization_widget/2`). Its draft, if any, keeps the same
+  description (`settings.description`, which publishing copies to the widget)
+  through a write of its own, broadcast like other writes. Returns
+  `{:ok, widget}`, `{:error, :not_found}` or `{:error, changeset}`.
+  """
+  def update_details(organization_id, actor_id, widget_id, attrs) do
+    with %Widget{} = widget <-
+           Widgets.get_organization_widget(organization_id, widget_id) || {:error, :not_found},
+         {:ok, {widget, written}} <-
+           Repo.transaction(fn ->
+             # publish/4's lock order (widget, then draft).
+             Widgets.lock_widget!(widget.id)
+             draft = Repo.get_by(WidgetDraft, widget_id: widget.id)
+             draft = draft && lock_draft(draft)
+
+             current = Repo.get!(Widget, widget.id)
+
+             with {:ok, updated} <- Widgets.update_organization_widget(current, attrs),
+                  {:ok, written} <- sync_description(draft, current, updated, actor_id) do
+               {updated, written}
+             else
+               {:error, reason} -> Repo.rollback(reason)
+             end
+           end) do
+      with {draft, op} <- written, do: broadcast(draft, [op], actor_id)
+      {:ok, widget}
+    end
+  end
+
+  # Writes a changed row description to the draft's settings, so an update
+  # that leaves the description alone keeps an unpublished draft edit.
+  # Returns `{:ok, {draft, op} | nil}`.
+  defp sync_description(
+         %WidgetDraft{settings: settings} = draft,
+         %Widget{description: old},
+         %Widget{description: description},
+         actor_id
+       )
+       when is_map(settings) do
+    if description == old or settings["description"] == description do
+      {:ok, nil}
+    else
+      op = %{"op" => "add", "path" => "/settings/description", "value" => description}
+      settings = Map.put(settings, "description", description)
+      document = %{WidgetDraft.document(draft) | "settings" => settings}
+
+      with {:ok, draft} <- write(draft, document, [op], [op["path"]], actor_id),
+           do: {:ok, {draft, op}}
+    end
+  end
+
+  defp sync_description(_draft, _old, _updated, _actor_id), do: {:ok, nil}
+
+  @doc """
   Resets the draft of an organization's published widget to its published
   version (a write that conflicts with every older revision). Returns
   `{:ok, %{draft, report}}`, `{:error, :not_found}` or `{:error, :not_published}`.
@@ -478,7 +533,10 @@ defmodule Castmill.Widgets.Authoring do
            ]}
       end
 
-    report = Validation.report(widget, data: fixture && fixture["data"])
+    # The widget's integration (`meta`) is not part of the draft, but its choices
+    # providers are validated against it.
+    meta = Repo.one(from(w in Widget, where: w.id == ^draft.widget_id, select: w.meta))
+    report = Validation.report(Map.put(widget, "meta", meta), data: fixture && fixture["data"])
     nodes = Ops.nodes(draft.template)
 
     %{
@@ -571,7 +629,8 @@ defmodule Castmill.Widgets.Authoring do
   defp replace(path, value), do: %{"op" => "replace", "path" => path, "value" => value}
 
   defp validate_fixture(schema, value, section) when is_map(value) do
-    case Castmill.Widgets.Schema.validate_data(schema || %{}, value) do
+    # Sample data may embed images (the starters' samples do).
+    case Castmill.Widgets.Schema.validate_data(schema || %{}, value, embedded_images: true) do
       {:ok, _} -> :ok
       {:error, message} -> {:error, {:invalid_fixture, "#{section}: #{message}"}}
     end
@@ -591,8 +650,11 @@ defmodule Castmill.Widgets.Authoring do
   and stored in public storage under that key. The manifest write is an op on
   `/assets` (broadcast like other writes).
 
+  Replacing an asset with different content is refused while the draft still
+  uses the old file by its URL or storage key, outside its placeholder.
+
   Returns `{:ok, %{draft, report, reference}}` or `{:error, reason}`:
-  `:not_found`, `{:invalid_asset, message}`, `:quota_exceeded`,
+  `:not_found`, `{:invalid_asset, message}`, `:asset_in_use`, `:quota_exceeded`,
   `:network_storage_exceeded` or a storage error.
   """
   def put_asset(organization_id, actor_id, widget_id, category, name, filename, body) do
@@ -609,14 +671,15 @@ defmodule Castmill.Widgets.Authoring do
         Packages.lock_assets([slug], quota: organization_id)
         draft = lock_draft(draft)
         key = Packages.asset_key(slug, path, body)
+        old_entry = asset_entry(draft.assets, category, name)
 
-        with :ok <- check_storage(organization_id, key, byte_size(body)),
+        with :ok <- replaceable(draft, old_entry, key),
+             :ok <- check_storage(organization_id, key, byte_size(body)),
              {:ok, url, ^key} <- Packages.store_asset(slug, path, body, content_type) do
           entry = %{"path" => path, "url" => url, "key" => key, "size" => byte_size(body)}
           {op, assets} = put_manifest(draft.assets, category, name, entry)
-          old_key = asset_entry(draft.assets, category, name)["key"]
 
-          case write_assets(draft, assets, op, category, name, old_key, key, actor_id) do
+          case write_assets(draft, assets, op, category, name, old_entry["key"], key, actor_id) do
             {:ok, result} -> result
             {:error, reason} -> Repo.rollback({reason, key})
           end
@@ -663,7 +726,7 @@ defmodule Castmill.Widgets.Authoring do
           is_nil(entry) ->
             Repo.rollback(:not_found)
 
-          references?(draft, [reference, entry["url"], entry["key"]]) ->
+          references?(draft, [reference | direct_references(entry)]) ->
             Repo.rollback(:asset_in_use)
 
           true ->
@@ -687,6 +750,17 @@ defmodule Castmill.Widgets.Authoring do
       end
     end
   end
+
+  # An asset is replaced by new content under a new key, which leaves the draft:
+  # refused while the draft still uses the old file by its URL or key (its
+  # placeholder follows the replacement).
+  defp replaceable(draft, %{"key" => old_key} = entry, key) when old_key != key do
+    if references?(draft, direct_references(entry)), do: {:error, :asset_in_use}, else: :ok
+  end
+
+  defp replaceable(_draft, _entry, _key), do: :ok
+
+  defp direct_references(entry), do: [entry["url"], entry["key"]]
 
   # Whether the draft outside its manifest contains any of `patterns`.
   defp references?(draft, patterns) do

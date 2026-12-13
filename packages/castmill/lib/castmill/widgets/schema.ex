@@ -61,6 +61,43 @@ defmodule Castmill.Widgets.Schema do
 
   def is_url(_value), do: false
 
+  @doc """
+  Whether `value` is a `data:` URL of an image that is safe to show: a PNG,
+  JPEG, GIF or WebP, or an SVG that `Castmill.Widgets.SafeSvg` accepts.
+  """
+  def embedded_image?("data:image/" <> rest) do
+    with [type_params, payload] <- String.split(rest, ",", parts: 2),
+         [type | params] <- String.split(type_params, ";") do
+      base64? = List.last(params) == "base64"
+
+      case String.downcase(type) do
+        raster when raster in ~w(png jpeg gif webp) ->
+          decode_data(payload, base64?) != :error
+
+        "svg+xml" ->
+          case decode_data(payload, base64?) do
+            {:ok, svg} -> Castmill.Widgets.SafeSvg.safe?(svg)
+            :error -> false
+          end
+
+        _ ->
+          false
+      end
+    else
+      _ -> false
+    end
+  end
+
+  def embedded_image?(_value), do: false
+
+  defp decode_data(payload, true), do: Base.decode64(payload)
+
+  defp decode_data(payload, false) do
+    {:ok, URI.decode(payload)}
+  rescue
+    ArgumentError -> :error
+  end
+
   # Color validation using a regular expression
   # Accepts hex colors (#RGB, #RRGGBB) and rgba/rgb functional notation
   def is_color(value) when is_binary(value) do
@@ -515,6 +552,9 @@ defmodule Castmill.Widgets.Schema do
 
     returns {:ok, nil} or {:error, message}
 
+    Options: `embedded_images: true` also accepts safe embedded images
+    (`embedded_image?/1`) as `url` values, e.g. for sample data.
+
     ## Examples
 
     %{
@@ -559,13 +599,15 @@ defmodule Castmill.Widgets.Schema do
       field_h: "medias",
     }}
   """
-  # A missing schema has no fields.
-  def validate_data(nil, data), do: validate_data(%{}, data)
+  def validate_data(schema, data, opts \\ [])
 
-  def validate_data(schema, data) when not is_map(schema) or not is_map(data),
+  # A missing schema has no fields.
+  def validate_data(nil, data, opts), do: validate_data(%{}, data, opts)
+
+  def validate_data(schema, data, _opts) when not is_map(schema) or not is_map(data),
     do: {:error, "Data must be an object matching a schema object"}
 
-  def validate_data(schema, data) do
+  def validate_data(schema, data, opts) do
     schema
     |> Enum.reduce_while({:ok, %{}}, fn {field, field_schema}, {:ok, acc_data} ->
       case data[field] do
@@ -579,7 +621,8 @@ defmodule Castmill.Widgets.Schema do
             value,
             field_schema,
             field,
-            acc_data
+            acc_data,
+            opts
           )
       end
     end)
@@ -596,13 +639,13 @@ defmodule Castmill.Widgets.Schema do
 
   defp handle_missing_data_field(_field_schema, _field, acc_data), do: {:cont, {:ok, acc_data}}
 
-  defp validate_data_field(value, "string", field, acc_data) when is_binary(value),
+  defp validate_data_field(value, "string", field, acc_data, _opts) when is_binary(value),
     do: {:cont, {:ok, Map.put(acc_data, field, value)}}
 
-  defp validate_data_field(value, "number", field, acc_data) when is_number(value),
+  defp validate_data_field(value, "number", field, acc_data, _opts) when is_number(value),
     do: {:cont, {:ok, Map.put(acc_data, field, value)}}
 
-  defp validate_data_field(value, %{"type" => "number"} = map, field, acc_data)
+  defp validate_data_field(value, %{"type" => "number"} = map, field, acc_data, _opts)
        when is_number(value) do
     if Map.has_key?(map, "min") and value < map["min"] do
       {:halt,
@@ -617,10 +660,10 @@ defmodule Castmill.Widgets.Schema do
     end
   end
 
-  defp validate_data_field(value, "boolean", field, acc_data) when is_boolean(value),
+  defp validate_data_field(value, "boolean", field, acc_data, _opts) when is_boolean(value),
     do: {:cont, {:ok, Map.put(acc_data, field, value)}}
 
-  defp validate_data_field(value, "color", field, acc_data) when is_binary(value) do
+  defp validate_data_field(value, "color", field, acc_data, _opts) when is_binary(value) do
     if is_color(value) do
       {:cont, {:ok, Map.put(acc_data, field, value)}}
     else
@@ -628,30 +671,42 @@ defmodule Castmill.Widgets.Schema do
     end
   end
 
-  defp validate_data_field(value, "url", field, acc_data) when is_binary(value) do
-    if is_url(value) do
+  defp validate_data_field(value, "url", field, acc_data, opts) when is_binary(value) do
+    if is_url(value) or (opts[:embedded_images] == true and embedded_image?(value)) do
       {:cont, {:ok, Map.put(acc_data, field, value)}}
     else
       {:halt, {:error, "Value is not a valid URL"}}
     end
   end
 
-  defp validate_data_field(value, "city", field, acc_data) when is_binary(value),
+  defp validate_data_field(value, "city", field, acc_data, _opts) when is_binary(value),
     do: {:cont, {:ok, Map.put(acc_data, field, value)}}
 
-  defp validate_data_field(value, %{"type" => "map", "schema" => sub_schema}, field, acc_data)
+  defp validate_data_field(
+         value,
+         %{"type" => "map", "schema" => sub_schema},
+         field,
+         acc_data,
+         opts
+       )
        when is_map(value) do
-    case validate_data(sub_schema, value) do
+    case validate_data(sub_schema, value, opts) do
       {:ok, new_data} -> {:cont, {:ok, Map.put(acc_data, field, new_data)}}
       {:error, _} = error -> {:halt, error}
     end
   end
 
-  defp validate_data_field(value, %{"type" => "list", "items" => sub_schema}, field, acc_data)
+  defp validate_data_field(
+         value,
+         %{"type" => "list", "items" => sub_schema},
+         field,
+         acc_data,
+         opts
+       )
        when is_list(value) do
     value
     |> Enum.reduce_while({:ok, []}, fn item, {:ok, acc} ->
-      case validate_data_field(item, sub_schema, "", %{}) do
+      case validate_data_field(item, sub_schema, "", %{}, opts) do
         {:cont, {:ok, validated_item}} ->
           case Map.values(validated_item) do
             [valid_value] -> {:cont, {:ok, [valid_value | acc]}}
@@ -675,7 +730,8 @@ defmodule Castmill.Widgets.Schema do
          _value,
          %{"type" => "list", "schema" => _sub_schema},
          _field,
-         _acc_data
+         _acc_data,
+         _opts
        ) do
     {:halt, {:error, "Value is not a list"}}
   end
@@ -684,7 +740,8 @@ defmodule Castmill.Widgets.Schema do
          value,
          %{"type" => "ref", "collection" => _collection},
          field,
-         acc_data
+         acc_data,
+         _opts
        ) do
     # We'll simply check if the value is a string or a number for simplicity. We might want to validate that this value
     # refers to an actual existing resource in the specified collection.
@@ -695,16 +752,16 @@ defmodule Castmill.Widgets.Schema do
     end
   end
 
-  defp validate_data_field(value, %{"type" => type}, field, acc_data)
+  defp validate_data_field(value, %{"type" => type}, field, acc_data, opts)
        when type in ["string", "number", "boolean", "color", "url", "city"] do
-    validate_data_field(value, type, field, acc_data)
+    validate_data_field(value, type, field, acc_data, opts)
   end
 
   # Layout type validation for dynamic multi-zone layouts
   # Layout value should be a map with:
   # - aspectRatio: string like "16:9"
   # - zones: list of zone objects, each with id, name, rect, zIndex
-  defp validate_data_field(value, %{"type" => "layout"}, field, acc_data)
+  defp validate_data_field(value, %{"type" => "layout"}, field, acc_data, _opts)
        when is_map(value) do
     cond do
       not is_binary(value["aspectRatio"]) ->
@@ -738,7 +795,7 @@ defmodule Castmill.Widgets.Schema do
     end
   end
 
-  defp validate_data_field(_value, %{"type" => "layout"}, field, _acc_data) do
+  defp validate_data_field(_value, %{"type" => "layout"}, field, _acc_data, _opts) do
     {:halt, {:error, "Layout field #{inspect(field)} must be a map with aspectRatio and zones"}}
   end
 
@@ -747,7 +804,7 @@ defmodule Castmill.Widgets.Schema do
   # - aspectRatio: string like "16:9"
   # - zones: optional map containing zone definitions
   # - zonePlaylistMap: map of zone IDs to playlist assignments
-  defp validate_data_field(value, %{"type" => "layout-ref"}, field, acc_data)
+  defp validate_data_field(value, %{"type" => "layout-ref"}, field, acc_data, _opts)
        when is_map(value) do
     cond do
       not is_integer(value["layoutId"]) ->
@@ -776,7 +833,7 @@ defmodule Castmill.Widgets.Schema do
     end
   end
 
-  defp validate_data_field(_value, %{"type" => "layout-ref"}, field, _acc_data) do
+  defp validate_data_field(_value, %{"type" => "layout-ref"}, field, _acc_data, _opts) do
     {:halt,
      {:error,
       "Layout-ref field #{inspect(field)} must be a map with layoutId, aspectRatio, and zonePlaylistMap"}}
@@ -789,7 +846,7 @@ defmodule Castmill.Widgets.Schema do
   # - city: optional string
   # - country: optional string
   # - postalCode: optional string
-  defp validate_data_field(value, %{"type" => "location"}, field, acc_data)
+  defp validate_data_field(value, %{"type" => "location"}, field, acc_data, _opts)
        when is_map(value) do
     cond do
       not is_number(value["lat"]) ->
@@ -809,21 +866,21 @@ defmodule Castmill.Widgets.Schema do
     end
   end
 
-  defp validate_data_field(_value, %{"type" => "location"}, field, _acc_data) do
+  defp validate_data_field(_value, %{"type" => "location"}, field, _acc_data, _opts) do
     {:halt, {:error, "Location field #{inspect(field)} must be a map with lat and lng numbers"}}
   end
 
   # We need to add two more catch-all clauses for cases when the data does not match the schema type
-  defp validate_data_field(_value, "string", _field, _acc_data) do
+  defp validate_data_field(_value, "string", _field, _acc_data, _opts) do
     {:halt, {:error, "Value is not a string"}}
   end
 
-  defp validate_data_field(_value, "number", _field, _acc_data) do
+  defp validate_data_field(_value, "number", _field, _acc_data, _opts) do
     {:halt, {:error, "Value is not a number"}}
   end
 
   # Any other mismatch (e.g. "yes" for a boolean, or a malformed field schema).
-  defp validate_data_field(_value, field_schema, field, _acc_data) do
+  defp validate_data_field(_value, field_schema, field, _acc_data, _opts) do
     type = if is_map(field_schema), do: field_schema["type"], else: field_schema
     {:halt, {:error, "Field #{inspect(field)} does not match its #{inspect(type)} schema"}}
   end
