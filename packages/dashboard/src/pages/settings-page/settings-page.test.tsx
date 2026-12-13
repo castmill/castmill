@@ -136,6 +136,7 @@ describe('SettingsPage', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   describe('Basic Rendering', () => {
@@ -766,7 +767,6 @@ describe('SettingsPage', () => {
       });
 
       delete (global as any).PublicKeyCredential;
-      vi.unstubAllGlobals();
       consoleWarn.mockRestore();
     });
   });

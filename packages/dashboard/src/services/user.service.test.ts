@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   UserService,
   ChildOrganizationsError,
@@ -14,7 +14,14 @@ vi.mock('../components/auth', () => ({
 
 vi.mock('../env', () => ({ baseUrl: 'https://api.example.com' }));
 
-global.fetch = vi.fn();
+// Every test sets up its own responses: no mock implementation outlives it.
+beforeEach(() => {
+  vi.stubGlobal('fetch', vi.fn());
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 const refused = (body: unknown) => ({
   ok: false,
@@ -23,10 +30,6 @@ const refused = (body: unknown) => ({
 });
 
 describe('UserService.deleteAccount', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
   it('reports an organization with child organizations', async () => {
     (global.fetch as any).mockResolvedValue(
       refused({
@@ -74,10 +77,6 @@ describe('UserService.deleteAccount', () => {
 });
 
 describe('UserService.getPreferences', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
   const ok = (data: unknown) => ({
     ok: true,
     status: 200,
@@ -111,6 +110,7 @@ describe('UserService.getPreferences', () => {
     let finishStale: (value: unknown) => void = () => {};
     (global.fetch as any)
       .mockReturnValueOnce(new Promise((resolve) => (finishStale = resolve)))
+      .mockResolvedValueOnce(ok({ theme: 'light' }))
       .mockResolvedValueOnce(ok({ theme: 'light' }));
 
     const stale = UserService.getPreferences('u1');
@@ -125,7 +125,9 @@ describe('UserService.getPreferences', () => {
     finishStale(ok({ theme: 'dark' }));
     await expect(stale).resolves.toEqual({ theme: 'dark' });
     // The stale request finishing does not drop the new session's request.
-    expect(UserService.getPreferences('u1')).not.toBe(stale);
+    const next = UserService.getPreferences('u1');
+    expect(next).not.toBe(stale);
+    await expect(next).resolves.toEqual({ theme: 'light' });
   });
 
   it('loads other users and retries after a failure', async () => {
