@@ -60,6 +60,28 @@ describe('createPreferenceSession', () => {
     }
   );
 
+  it.each([
+    ['another user signs in', 'user-2'],
+    ['the same user signs in again', 'user-1'],
+  ])(
+    "does not wait for an earlier session's save when %s",
+    async (_label, nextId: string) => {
+      const { enqueueSave, setUser, dispose } = setup({ id: 'user-1' });
+      const stale = vi.fn(() => new Promise<void>(() => {}));
+      enqueueSave(stale, vi.fn());
+      await flush();
+      expect(stale).toHaveBeenCalledWith('user-1');
+
+      setUser({});
+      setUser({ id: nextId });
+      const next = vi.fn().mockResolvedValue({});
+      enqueueSave(next, vi.fn());
+      await flush();
+      expect(next).toHaveBeenCalledWith(nextId);
+      dispose();
+    }
+  );
+
   it('starts a new session when the same user signs in again', () => {
     const { session, isCurrent, setUser, dispose } = setup({ id: 'user-1' });
     const started = session();

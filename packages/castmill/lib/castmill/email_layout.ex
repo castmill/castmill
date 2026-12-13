@@ -106,7 +106,8 @@ defmodule Castmill.EmailLayout do
     subject = Keyword.fetch!(opts, :subject)
     blocks = Keyword.fetch!(opts, :blocks)
     preheader = Keyword.get(opts, :preheader, "")
-    lang = Keyword.get(opts, :lang) || "en"
+    content_lang = Keyword.get(opts, :lang)
+    lang = content_lang || "en"
 
     footer = %{
       reason: Keyword.get(opts, :reason),
@@ -116,7 +117,8 @@ defmodule Castmill.EmailLayout do
 
     dir = Keyword.get(opts, :dir) || default_dir(lang)
 
-    {html(brand, subject, preheader, blocks, footer, lang, dir), text(brand, blocks, footer)}
+    {html(brand, subject, preheader, blocks, footer, content_lang, dir),
+     text(brand, blocks, footer)}
   end
 
   defp default_dir(lang) do
@@ -126,7 +128,8 @@ defmodule Castmill.EmailLayout do
 
   # --- HTML ---
 
-  defp html(brand, subject, preheader, blocks, footer, lang, dir) do
+  defp html(brand, subject, preheader, blocks, footer, content_lang, dir) do
+    lang = content_lang || "en"
     accent = brand.accent || @light.neutral_button
     accent_text = if brand.accent, do: "#ffffff", else: @light.neutral_button_text
     dark_accent = if brand.accent, do: brand.accent, else: @dark.neutral_button
@@ -134,9 +137,11 @@ defmodule Castmill.EmailLayout do
     link = brand.accent || @light.text
 
     colors = %{accent: accent, accent_text: accent_text, link: link, dir: dir}
-    # Gmail drops the attributes of <html>, so the direction is repeated on
-    # the body and the content table.
+    # Gmail drops the attributes of <html>, so the direction and a given
+    # language are repeated on the body and the content table.
     dir_attr = if dir == "rtl", do: ~s( dir="rtl"), else: ""
+    lang_attr = if content_lang, do: ~s( lang="#{esc(content_lang)}"), else: ""
+    wrapper_attrs = lang_attr <> dir_attr
 
     """
     <!DOCTYPE html>
@@ -169,12 +174,12 @@ defmodule Castmill.EmailLayout do
       }
     </style>
     </head>
-    <body#{dir_attr} class="cm-page" style="margin: 0; padding: 0; background-color: #{@light.page};">
+    <body#{wrapper_attrs} class="cm-page" style="margin: 0; padding: 0; background-color: #{@light.page};">
     <div style="display: none; max-height: 0; overflow: hidden; mso-hide: all; font-size: 1px; line-height: 1px; color: #{@light.page}; opacity: 0;">#{esc(preheader)}#{String.duplicate("&#8199;&#65279;&#847; ", 40)}</div>
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="cm-page" bgcolor="#{@light.page}" style="background-color: #{@light.page};">
     <tr><td align="center" class="cm-shell" style="padding: 40px 16px;">
     <!--[if mso]><table role="presentation" width="560" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
-    <table role="presentation"#{dir_attr} width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width: 560px;">
+    <table role="presentation"#{wrapper_attrs} width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width: 560px;">
     <tr><td style="padding: 0 4px 24px 4px;">#{logo(brand)}</td></tr>
     <tr><td class="cm-card cm-card-pad" bgcolor="#{@light.card}" style="background-color: #{@light.card}; border: 1px solid #{@light.border}; border-radius: 14px; padding: 40px 40px 36px 40px;">
     #{Enum.map_join(blocks, "\n", &block(&1, colors))}

@@ -8,7 +8,7 @@ export interface PreferenceSession {
 /**
  * Ties preference loads and saves to the sign-in session that started them.
  *
- * Saves run one at a time in order, so the last choice wins. A save that is
+ * Saves of a session run one at a time in order, so the last choice wins. A save that is
  * still queued when the user signs out or changes is dropped, and callers use
  * `isCurrent` to ignore results that arrive after the session ended. Signing
  * out and back in as the same user also starts a new session.
@@ -19,7 +19,9 @@ export function createPreferenceSession(userId?: Accessor<string | undefined>) {
   const session = createMemo<PreferenceSession>(() => ({
     userId: currentUserId(),
   }));
-  let queue: Promise<unknown> = Promise.resolve();
+  // Each session has its own chain, so a request still in flight from an
+  // earlier session never delays the saves of the next one.
+  const queues = new WeakMap<PreferenceSession, Promise<unknown>>();
 
   const isCurrent = (started: PreferenceSession) => session() === started;
 
@@ -32,10 +34,11 @@ export function createPreferenceSession(userId?: Accessor<string | undefined>) {
     if (!id) {
       return;
     }
-    queue = queue
+    const queue = (queues.get(started) ?? Promise.resolve())
       .catch(() => undefined)
       .then(() => (isCurrent(started) ? save(id) : undefined))
       .catch(onError);
+    queues.set(started, queue);
   };
 
   return { session, isCurrent, enqueueSave };

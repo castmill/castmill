@@ -288,6 +288,7 @@ defmodule Castmill.EmailLayoutTest do
 
       assert html =~ ~s(<html lang="en" xmlns=)
       refute html =~ ~s(dir="rtl")
+      assert html =~ ~s(<body class="cm-page")
     end
 
     test "Arabic is right-to-left, also where clients drop the html attributes" do
@@ -295,20 +296,23 @@ defmodule Castmill.EmailLayoutTest do
         render(EmailBrand.castmill(), [{:list, ["أ"]}, {:steps, [{"1", "x"}]}], lang: "ar")
 
       assert html =~ ~s(<html lang="ar" dir="rtl" xmlns=)
-      assert html =~ ~s(<body dir="rtl" class="cm-page")
-      assert html =~ ~s(<table role="presentation" dir="rtl" width="100%")
+      assert html =~ ~s(<body lang="ar" dir="rtl" class="cm-page")
+      assert html =~ ~s(<table role="presentation" lang="ar" dir="rtl" width="100%")
       # Indents and gaps move to the right.
       assert html =~ "margin: 0 24px 16px 0"
       assert html =~ "padding: 0 0 18px 14px"
 
       {html, _text} = render(EmailBrand.castmill(), [{:text, "Hi"}], lang: "sv")
       assert html =~ ~s(<html lang="sv" xmlns=)
+      assert html =~ ~s(<body lang="sv" class="cm-page")
+      assert html =~ ~s(<table role="presentation" lang="sv" width="100%")
 
       {html, _text} = render(EmailBrand.castmill(), [{:text, "Hi"}], lang: "en", dir: "rtl")
       assert html =~ ~s(<html lang="en" dir="rtl")
 
       {html, _text} = render(EmailBrand.castmill(), [{:text, "Hi"}], lang: ~s("><script>))
       refute html =~ "<script>"
+      refute html =~ ~s(lang=""><script>)
     end
 
     test "footer links, reason and a translated support line" do
