@@ -128,6 +128,53 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert discarded.assets == draft.assets
   end
 
+  test "an op referencing an asset being released waits for it and is refused", %{
+    organization: organization
+  } do
+    org_id = organization.id
+    test_pid = self()
+
+    {:ok, %{widget: source}} =
+      Authoring.create_widget(org_id, nil, %{"name" => "Source", "starter" => "announcement"})
+
+    {:ok, %{draft: source_draft}} =
+      Authoring.put_asset(org_id, nil, source.id, "images", "logo", "logo.png", @png)
+
+    url = source_draft.assets["images"]["logo"]["url"]
+
+    {:ok, %{widget: widget}} =
+      Authoring.create_widget(org_id, nil, %{"name" => "Target", "starter" => "announcement"})
+
+    # The source's asset is removed and released (deleted), uncommitted.
+    release =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Repo.transaction(fn ->
+          {:ok, _} = Authoring.delete_asset(org_id, nil, source.id, "images", "logo")
+          send(test_pid, :released)
+          receive do: (:finish -> :ok)
+        end)
+      end)
+
+    assert_receive :released, 5_000
+
+    op = %{"op" => "add", "path" => "/template/style/background-image", "value" => "url(#{url})"}
+
+    write =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        Authoring.apply_ops(org_id, nil, widget.id, 0, [op])
+      end)
+
+    # The op waits for the release to commit, then sees the asset is gone.
+    await_lock_waiters(1)
+    send(release.pid, :finish)
+    assert {:ok, _} = Task.await(release)
+    assert {:error, {:invalid_document, _}} = Task.await(write, 10_000)
+    assert Repo.get_by!(WidgetDraft, widget_id: widget.id).revision == 0
+  end
+
   test "a clone waiting for the source's asset lock sees access changed meanwhile", %{
     organization: organization,
     other: other

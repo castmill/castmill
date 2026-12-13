@@ -159,21 +159,29 @@ defmodule Castmill.Widgets.Authoring do
   """
   def apply_ops(organization_id, actor_id, widget_id, base_revision, ops)
       when is_integer(base_revision) do
-    with_own_widget(organization_id, widget_id, :share, fn widget ->
-      draft = locked_draft(widget)
+    with %Widget{slug: slug} <-
+           Widgets.get_organization_widget(organization_id, widget_id) || {:error, :not_found} do
+      Repo.transaction(fn ->
+        # Ops may make the draft reference stored assets of any widget by URL or
+        # key: the draft is read and the ops applied holding the asset locks of
+        # those assets' owners (they come first in the lock order), held until
+        # commit, so the assets can't be released before the write commits.
+        {result, _dirs} =
+          Packages.lock_snapshot(
+            fn -> ops_snapshot(organization_id, widget_id, base_revision, ops) end,
+            [slug]
+          )
 
-      with {:ok, since} <- writes_since(draft, base_revision),
-           {:ok, %{document: document, touched: touched, reads: reads, assigned_ids: ids}} <-
-             apply_to(draft, base_revision, ops),
-           :ok <- validate_document(document),
-           :ok <- if(Ops.overlap?(touched ++ reads, since), do: :conflict, else: :ok),
-           {:ok, draft} <- write(draft, document, ops, touched, actor_id) do
-        {draft, ids}
-      else
-        :conflict -> Repo.rollback({:conflict, draft})
-        {:error, reason} -> Repo.rollback(reason)
-      end
-    end)
+        with {:ok, {draft, document, touched, ids, added_dirs}} <- result,
+             :ok <- assets_present(added_dirs),
+             {:ok, draft} <- write(draft, document, ops, touched, actor_id) do
+          {draft, ids}
+        else
+          {:conflict, draft} -> Repo.rollback({:conflict, draft})
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
+    end
     |> case do
       {:ok, {draft, ids}} ->
         # The ops don't carry the `$id`s given to new nodes: clients refetch.
@@ -190,6 +198,41 @@ defmodule Castmill.Widgets.Authoring do
 
   def apply_ops(_organization_id, _actor_id, _widget_id, _base_revision, _ops),
     do: {:error, {:invalid_op, nil, "base_revision must be an integer"}}
+
+  # The ops applied to the (share-locked) widget's locked draft, and the stored
+  # asset directories they make it reference (`Packages.asset_dirs/1`), as a
+  # `Packages.lock_snapshot/2` snapshot.
+  defp ops_snapshot(organization_id, widget_id, base_revision, ops) do
+    case Widgets.get_organization_widget(organization_id, widget_id, lock: :share) do
+      nil ->
+        {{:error, :not_found}, []}
+
+      widget ->
+        draft = locked_draft(widget)
+
+        with {:ok, since} <- writes_since(draft, base_revision),
+             {:ok, %{document: document, touched: touched, reads: reads, assigned_ids: ids}} <-
+               apply_to(draft, base_revision, ops),
+             :ok <- validate_document(document),
+             :ok <- if(Ops.overlap?(touched ++ reads, since), do: :conflict, else: :ok) do
+          added = referenced_dirs(document) -- referenced_dirs(WidgetDraft.document(draft))
+          {{:ok, {draft, document, touched, ids, added}}, added}
+        else
+          :conflict -> {{:conflict, draft}, []}
+          error -> {error, []}
+        end
+    end
+  end
+
+  # The manifest's keys are the draft's asset keys; other sections may hold URLs.
+  defp referenced_dirs(document), do: document |> Map.delete("assets") |> Packages.asset_dirs()
+
+  defp assets_present(dirs) do
+    case Packages.missing_asset_dirs(dirs) do
+      [] -> :ok
+      _missing -> {:error, {:invalid_document, "references a widget asset that no longer exists"}}
+    end
+  end
 
   # Ops based on an older revision that no longer apply were made on what changed.
   defp apply_to(draft, base_revision, ops) do

@@ -194,6 +194,15 @@ placeholder template that is never played.
     Locks are only taken in slug order: an owner discovered that sorts before
     a held lock makes the helper roll back to its savepoint (releasing the
     locks it took) and start over with every owner known (bounded attempts).
+  - `apply_ops/5` also reads the draft and applies the ops through
+    `lock_snapshot/2`: the stored-asset directories the ops newly reference
+    by URL or key (`Packages.asset_dirs/1`, any widget's) have their owners
+    locked until commit, and an op referencing one already released
+    (`Packages.missing_asset_dirs/1`) fails with `invalid_document`.
+    `release_assets/3` uses the same unit: it keeps (deferred) every key whose
+    content-hash directory is still present, so a key with the same content
+    as one still used, or one referenced from any draft or widget field
+    (translations and settings included), is never deleted on its own.
   - Assets of organization widgets uploaded as ZIPs (`/widget_assets/<slug>/`,
     deleted with the widget) are copied to the clone's directory and its URLs
     rewritten.
@@ -377,7 +386,10 @@ actor_name}`. `ops` is nil for discard, publish and writes that assigned new
   `revision` is theirs + 1, and refetch otherwise.
 - **Presence** (`CastmillWeb.Presence`, Phoenix.Presence, so it works across
   nodes): each open designer is tracked under its user id with
-  `%{name, view}`; clients get `presence_state` and `presence_diff`.
+  `%{name, view}`; clients get `presence_state` and `presence_diff`. Both
+  show only sessions of users who may author the current owner's widgets (the
+  topic outlives a transfer); a diff's leaves are limited to the sessions
+  (`phx_ref`s) that client was shown.
 - **View state:** clients push `view` with `selected` (node `$id`), `fixture`,
   `shape`, `size` and `time`. Other keys are dropped, and values must be short
   scalars. Throttle `time` on the client.
