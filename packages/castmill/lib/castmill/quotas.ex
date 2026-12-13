@@ -416,12 +416,26 @@ defmodule Castmill.Quotas do
   `Castmill.Resources.fail_media_transcode/3`). Other media edits (a rename)
   neither extend nor bring back a reservation.
   """
-  def reserving_uploads(query) do
-    now = DateTime.utc_now()
+  def reserving_uploads(query), do: from(m in query, where: ^live_upload_reservation())
 
+  @doc """
+  Narrows a media `query` to the `:uploading` or `:transcoding` media whose
+  upload no longer reserves storage (the complement of `reserving_uploads/1`
+  among those statuses), which `Castmill.Workers.JobRecovery` marks `:failed`.
+
+  The predicate reads each row's own `reserved_until`, so an update waiting
+  on a transcoder renewing the reservation rechecks the renewed deadline.
+  """
+  def expired_uploads(query) do
     from(m in query,
-      where: m.status in [:uploading, :transcoding] and m.reserved_until > ^now
+      where: m.status in [:uploading, :transcoding],
+      where: ^dynamic([m], not coalesce(^live_upload_reservation(), false))
     )
+  end
+
+  defp live_upload_reservation do
+    now = DateTime.utc_now()
+    dynamic([m], m.status in [:uploading, :transcoding] and m.reserved_until > ^now)
   end
 
   defp media_upload_bytes(query) do

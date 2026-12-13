@@ -179,13 +179,8 @@ defmodule Castmill.Workers.JobRecovery do
   end
 
   defp mark_expired_media do
-    reserving = from(m in Castmill.Quotas.reserving_uploads(Media), select: m.id)
-
     {count, _} =
-      from(m in Media,
-        where: m.status in [:uploading, :transcoding],
-        where: m.id not in subquery(reserving)
-      )
+      Castmill.Quotas.expired_uploads(Media)
       |> Repo.update_all(
         set: [
           status: :failed,
