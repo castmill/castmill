@@ -414,15 +414,6 @@ describe('Scroller duration calculation', () => {
     expect(loopDuration).to.equal(5); // 5 seconds
   });
 
-  it('should account for gap in scroll distance', () => {
-    // The scroll distance includes half a gap to account for the gap between sets
-    const halfContentSize = 480; // Content width / 2
-    const gapPx = 32; // e.g., 2em at 16px/em
-
-    const oneSetSize = halfContentSize + gapPx / 2;
-    expect(oneSetSize).to.equal(496);
-  });
-
   it('should return duration in milliseconds for timeline', () => {
     const oneSetSize = 500;
     const speed = 100;

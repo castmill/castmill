@@ -39,6 +39,16 @@ defmodule Castmill.Widgets.SafeSvgTest do
   end
 
   describe "refuses active content" do
+    test "a root that is not the SVG-namespace svg element" do
+      for body <- [
+            "<svg></svg>",
+            ~s|<svg xmlns="http://www.w3.org/1999/xhtml"/>|,
+            ~s|<s:svg xmlns:s="http://www.w3.org/1999/xhtml"/>|
+          ] do
+        refute SafeSvg.safe?(body), body
+      end
+    end
+
     test "elements outside the static allowlist, whatever their prefix" do
       for body <- [
             svg("<script>1</script>"),
@@ -96,6 +106,16 @@ defmodule Castmill.Widgets.SafeSvgTest do
                  "a.svg",
                  svg(~s|<linearGradient id="g"/><rect fill="url('#g')"/>|)
                )
+
+      assert {:ok, _} =
+               PackageProcessor.validate_asset(
+                 "icons",
+                 "a.svg",
+                 ~s|<s:svg xmlns:s="http://www.w3.org/2000/svg"><s:rect/></s:svg>|
+               )
+
+      assert {:error, _} =
+               PackageProcessor.validate_asset("icons", "a.svg", ~s|<html><svg/></html>|)
 
       assert {:error, _} =
                PackageProcessor.validate_asset(

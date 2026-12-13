@@ -23,10 +23,14 @@ defmodule Castmill.PublicStorage.Fake do
 
   def files, do: Process.get({__MODULE__, :files}, %{})
 
+  @doc "Runs `fun` once, when the next file is stored (e.g. a concurrent write)."
+  def on_put(fun), do: Process.put({__MODULE__, :on_put}, fun)
+
   @impl true
   def put(key, body, content_type) do
     case Process.get({__MODULE__, :fail}) do
       nil ->
+        with fun when is_function(fun, 0) <- Process.delete({__MODULE__, :on_put}), do: fun.()
         Process.put({__MODULE__, :files}, Map.put(files(), key, {body, content_type}))
         send(self(), {:feed_media_put, key})
         {:ok, "https://cdn.test/" <> key}

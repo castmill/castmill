@@ -693,13 +693,14 @@ defmodule CastmillWeb.OrganizationController do
   def delete_widget(conn, %{"organization_id" => organization_id, "widget_id" => widget_id}) do
     with widget when not is_nil(widget) <-
            Castmill.Widgets.get_organization_widget(organization_id, widget_id),
-         {:ok, asset_keys} <- delete_with_assets(widget) do
+         {:ok, asset_keys} <-
+           Castmill.Widgets.Packages.delete_organization_widget(organization_id, widget) do
       # Also delete the widget's assets: package uploads and designer uploads
       Castmill.Widgets.AssetStorage.delete_assets(widget.slug)
       Castmill.Widgets.Packages.release_assets(widget.slug, asset_keys)
       send_resp(conn, :no_content, "")
     else
-      nil ->
+      not_found when not_found in [nil, {:error, :not_found}] ->
         conn
         |> put_status(:not_found)
         |> json(%{error: "Widget not found"})
@@ -709,20 +710,6 @@ defmodule CastmillWeb.OrganizationController do
         |> put_status(:bad_request)
         |> json(%{error: to_string(reason)})
     end
-  end
-
-  # Deletes the widget holding its asset lock, so no upload commits a key after
-  # its keys are collected. Returns the keys to release after commit.
-  defp delete_with_assets(widget) do
-    Castmill.Repo.transaction(fn ->
-      Castmill.Widgets.Packages.lock_assets([widget.slug])
-      asset_keys = Castmill.Widgets.Packages.asset_keys(widget.id)
-
-      case Castmill.Widgets.delete_widget_with_cascade(widget) do
-        {:ok, _} -> asset_keys
-        {:error, reason} -> Castmill.Repo.rollback(reason)
-      end
-    end)
   end
 
   # Organizations can only update their own widgets, and only name/description.

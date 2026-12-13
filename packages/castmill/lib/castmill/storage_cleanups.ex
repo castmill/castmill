@@ -13,7 +13,11 @@ defmodule Castmill.StorageCleanups do
     * `"feed_media"` – a copied feed media object (`%{"key"}`), deleted only
       when no feed media record still uses it;
     * `"widget_assets"` – a widget's uploaded assets (`%{"slug"}`), deleted
-      only when no widget with that slug exists (slugs can be reused).
+      only when no widget with that slug exists (slugs can be reused);
+    * `"widget_asset_keys"` – widget designer uploads stored under a slug
+      (`%{"slug", "keys"}`), released with
+      `Castmill.Widgets.Packages.release_assets/3`: deleted only when no kept
+      version, draft or saved playlist item uses them.
   """
 
   import Ecto.Query
@@ -108,6 +112,12 @@ defmodule Castmill.StorageCleanups do
       do: :ok,
       else: safely(fn -> Castmill.Widgets.AssetStorage.delete_assets(slug) end)
   end
+
+  defp perform(%StorageCleanup{
+         kind: "widget_asset_keys",
+         data: %{"slug" => slug, "keys" => keys}
+       }),
+       do: safely(fn -> Castmill.Widgets.Packages.release_assets(slug, keys) end)
 
   defp perform(%StorageCleanup{} = cleanup), do: {:error, {:unknown_cleanup, cleanup.kind}}
 

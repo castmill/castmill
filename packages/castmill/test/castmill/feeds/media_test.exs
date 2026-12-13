@@ -224,6 +224,29 @@ defmodule Castmill.Feeds.MediaTest do
       assert Storage.files() == %{}
     end
 
+    test "rechecks the storage quota under the quota lock before committing", %{
+      organization: organization,
+      feed: feed
+    } do
+      # An upload reserves the whole quota after the unlocked check passed.
+      Storage.on_put(fn ->
+        {:ok, _} =
+          Castmill.Resources.create_media(
+            %{
+              name: "Upload",
+              organization_id: organization.id,
+              mimetype: "image/png",
+              status: :uploading
+            },
+            reserve_storage: 100 * 1024 * 1024
+          )
+      end)
+
+      capture_log(fn -> Feeds.append_entries(feed, [%{"image" => @a}]) end)
+      assert [%FeedMedia{status: "failed", failure_reason: "quota_exceeded"}] = media(feed)
+      assert Storage.files() == %{}
+    end
+
     test "fails when storing fails", %{feed: feed} do
       Storage.fail(:unavailable)
       capture_log(fn -> Feeds.append_entries(feed, [%{"image" => @a}]) end)
