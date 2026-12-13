@@ -34,6 +34,7 @@ agents/
 | AI Agents & MCP Server               | `agents/systems/AI-AGENTS-MCP.md`       |
 | Automations (event-driven actions)   | `agents/systems/AUTOMATIONS.md`         |
 | White-label email branding           | `agents/systems/EMAIL-BRANDING.md`      |
+| Add-on UI mount points               | `agents/systems/ADDON-UI.md`            |
 | Castmill OS platform (Linux OS)      | `agents/systems/CASTMILL-OS.md`         |
 | Andromote (Android remote control)   | `agents/systems/ANDROMOTE.md`           |
 | Andromote Android 4.4/5.1/11 support | `agents/packages/andromote/ANDROID-COMPATIBILITY.md` |
