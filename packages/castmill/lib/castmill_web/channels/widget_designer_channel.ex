@@ -22,12 +22,16 @@ defmodule CastmillWeb.WidgetDesignerChannel do
 
   @view_keys ~w(selected fixture shape size time)
 
+  # Presence diffs carry the other sessions' names and view state, so they are
+  # access checked like draft writes.
+  intercept ["presence_diff"]
+
   @impl true
   def join("widget_designer:" <> widget_id, _params, socket) do
     with {id, ""} <- Integer.parse(widget_id),
          %{organization_id: organization_id} when is_binary(organization_id) <-
            Widgets.get_widget(id),
-         true <- authorized?(organization_id, socket.assigns.user.id) do
+         true <- authorized?(id, organization_id, socket.assigns.user.id) do
       send(self(), :after_join)
       {:ok, assign(socket, widget_id: id, organization_id: organization_id)}
     else
@@ -38,8 +42,13 @@ defmodule CastmillWeb.WidgetDesignerChannel do
   @impl true
   def handle_in("view", %{} = view, socket) do
     view = view |> Map.take(@view_keys) |> Map.filter(fn {_k, v} -> small?(v) end)
-    {:ok, _ref} = Presence.update(socket, socket.assigns.user.id, &Map.put(&1, :view, view))
-    {:reply, :ok, socket}
+
+    if still_authorized?(socket) do
+      {:ok, _ref} = Presence.update(socket, socket.assigns.user.id, &Map.put(&1, :view, view))
+      {:reply, :ok, socket}
+    else
+      {:stop, :normal, {:error, %{reason: "unauthorized"}}, socket}
+    end
   end
 
   def handle_in(_event, _payload, socket), do: {:reply, {:error, %{reason: "unknown"}}, socket}
@@ -52,15 +61,26 @@ defmodule CastmillWeb.WidgetDesignerChannel do
     {:noreply, socket}
   end
 
-  # Access is checked again, so a member who lost it stops receiving writes.
-  def handle_info({:widget_draft, payload}, socket) do
-    if authorized?(socket.assigns.organization_id, socket.assigns.user.id) do
-      push(socket, "draft", payload)
+  def handle_info({:widget_draft, payload}, socket),
+    do: push_if_authorized(socket, "draft", payload)
+
+  @impl true
+  def handle_out("presence_diff", diff, socket),
+    do: push_if_authorized(socket, "presence_diff", diff)
+
+  # Access is checked again before every push, so a member who lost it, or
+  # whose organization no longer owns the widget, stops receiving updates.
+  defp push_if_authorized(socket, event, payload) do
+    if still_authorized?(socket) do
+      push(socket, event, payload)
       {:noreply, socket}
     else
       {:stop, :normal, socket}
     end
   end
+
+  defp still_authorized?(%{assigns: assigns}),
+    do: authorized?(assigns.widget_id, assigns.organization_id, assigns.user.id)
 
   @doc """
   The open designer sessions of a widget: `[%{user_id, name, view}]`, one per
@@ -72,8 +92,11 @@ defmodule CastmillWeb.WidgetDesignerChannel do
         do: %{user_id: user_id, name: meta.name, view: meta.view}
   end
 
-  defp authorized?(organization_id, user_id),
-    do: Organizations.has_access(organization_id, user_id, "widgets", :update)
+  # The organization owns the widget (now) and the user may author its widgets.
+  defp authorized?(widget_id, organization_id, user_id) do
+    Widgets.get_organization_widget(organization_id, widget_id) != nil and
+      Organizations.has_access(organization_id, user_id, "widgets", :update)
+  end
 
   # View state values are short scalars (a node id, a fixture name, "16:9", ms).
   defp small?(value) when is_binary(value), do: byte_size(value) <= 128
