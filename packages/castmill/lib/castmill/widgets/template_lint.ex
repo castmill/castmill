@@ -87,7 +87,8 @@ defmodule Castmill.Widgets.TemplateLint do
 
     ctx = %{
       conditioned: false,
-      too_many_videos: false,
+      video_rule: nil,
+      videos: video_counts(template),
       font_scale: font_scale,
       root: true,
       css: css_rules()
@@ -99,6 +100,12 @@ defmodule Castmill.Widgets.TemplateLint do
 
         try do
           {findings, data_keys} = walk(template, "/template", ctx, {[], []})
+
+          # An overflowing list is the cause to fix first: report it alone.
+          findings =
+            if Enum.any?(findings, &(&1.rule == "video-in-list")),
+              do: Enum.reject(findings, &(&1.rule == "too-many-videos")),
+              else: findings
 
           # Past the render budget the css checks are incomplete: only they give way.
           if Process.get(@too_complex) do
@@ -1687,13 +1694,10 @@ defmodule Castmill.Widgets.TemplateLint do
 
   # --- media and children ---------------------------------------------------------
 
-  defp video(acc, node, spec, path, ctx),
-    do:
-      add_if(
-        acc,
-        spec["video"] == true and ctx.too_many_videos,
-        finding("video-in-list", path, node)
-      )
+  defp video(acc, node, %{"video" => true}, path, %{video_rule: rule}) when is_binary(rule),
+    do: add(acc, finding(rule, path, node))
+
+  defp video(acc, _node, _spec, _path, _ctx), do: acc
 
   defp child_nodes(node, %{"children" => "components"}),
     do: if(is_list(node["components"]), do: node["components"], else: [])
@@ -1742,20 +1746,22 @@ defmodule Castmill.Widgets.TemplateLint do
     end
   end
 
-  # The videos a node mounts at once, at most @many_videos.
-  defp mounted_videos(%{"type" => type} = node) when is_binary(type) do
+  # The videos a node mounts at once, at most @many_videos, and the counts of its
+  # child_nodes as a tuple: `{count, children}`. Counted once, bottom-up, so the walk
+  # reads each node's count instead of recounting its subtree.
+  defp video_counts(%{"type" => type} = node) when is_binary(type) do
     case @components[type] do
-      nil -> 0
-      %{"deprecated" => replacement} -> mounted_videos(node, @components[replacement])
-      spec -> mounted_videos(node, spec)
+      nil -> {0, {}}
+      %{"deprecated" => replacement} -> video_counts(node, @components[replacement])
+      spec -> video_counts(node, spec)
     end
   end
 
-  defp mounted_videos(_node), do: 0
+  defp video_counts(_node), do: {0, {}}
 
-  defp mounted_videos(_node, %{"video" => true}), do: 1
+  defp video_counts(_node, %{"video" => true}), do: {1, {}}
 
-  defp mounted_videos(node, spec) do
+  defp video_counts(node, spec) do
     # A `limit` opt mounts at most that many children (`group.tsx`).
     limit =
       case node["opts"] do
@@ -1766,27 +1772,33 @@ defmodule Castmill.Widgets.TemplateLint do
           :infinity
       end
 
+    counts = node |> child_nodes(spec) |> Enum.map(&video_counts/1)
+
     videos =
-      node
-      |> child_nodes(spec)
-      |> Enum.map(&mounted_videos/1)
+      counts
+      |> Enum.map(&elem(&1, 0))
       |> Enum.sort(:desc)
       |> then(&if(limit == :infinity, do: &1, else: Enum.take(&1, limit)))
       |> Enum.sum()
 
-    min(@many_videos, videos * mounted_copies(spec, node["opts"]))
+    {min(@many_videos, videos * mounted_copies(spec, node["opts"])), List.to_tuple(counts)}
   end
 
   defp children(acc, node, type, spec, path, ctx) do
+    {count, counts} = ctx.videos
+    overflows = count > @video_decoders
+
     child_ctx = %{
       ctx
       | root: false,
         conditioned: ctx.conditioned or conditioned?(node),
-        # Every ancestor counts: a single-page list inside a scroller is still repeated.
-        too_many_videos:
-          ctx.too_many_videos or
-            ((spec["list"] == true or spec["scroller"] == true) and
-               mounted_videos(node) > @video_decoders)
+        # Every ancestor counts: a single-page list inside a scroller is still repeated,
+        # and the whole template shares the decoders.
+        video_rule:
+          if(overflows and (spec["list"] == true or spec["scroller"] == true),
+            do: "video-in-list",
+            else: ctx.video_rule || if(overflows, do: "too-many-videos")
+          )
     }
 
     case spec["children"] do
@@ -1797,7 +1809,12 @@ defmodule Castmill.Widgets.TemplateLint do
             |> Enum.with_index()
             |> Enum.reduce(acc, fn
               {child, i}, acc when is_map(child) ->
-                walk(child, join(path, ["components", i]), child_ctx, acc)
+                walk(
+                  child,
+                  join(path, ["components", i]),
+                  %{child_ctx | videos: elem(counts, i)},
+                  acc
+                )
 
               {_child, i}, acc ->
                 add(acc, children_finding(path, ["components", i], node, type))
@@ -1809,8 +1826,11 @@ defmodule Castmill.Widgets.TemplateLint do
 
       "component" ->
         case node["component"] do
-          child when is_map(child) -> walk(child, join(path, "component"), child_ctx, acc)
-          _ -> add(acc, children_finding(path, ["component"], node, type))
+          child when is_map(child) ->
+            walk(child, join(path, "component"), %{child_ctx | videos: elem(counts, 0)}, acc)
+
+          _ ->
+            add(acc, children_finding(path, ["component"], node, type))
         end
 
       nil ->
