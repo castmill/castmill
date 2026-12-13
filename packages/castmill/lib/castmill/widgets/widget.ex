@@ -173,14 +173,19 @@ defmodule Castmill.Widgets.Widget do
   end
 
   def validate_schema(changeset, field, opts \\ []) when is_atom(field) do
-    validate_change(changeset, field, fn field, schema ->
-      case Castmill.Widgets.Schema.validate_schema(schema, opts) do
-        {:ok, nil} ->
-          []
+    validate_change(changeset, field, fn
+      # A widget without options or data (e.g. a publish that removes the last field).
+      _field, schema when schema == %{} ->
+        []
 
-        {:error, message} ->
-          [{field, message}]
-      end
+      field, schema ->
+        case Castmill.Widgets.Schema.validate_schema(schema, opts) do
+          {:ok, nil} ->
+            []
+
+          {:error, message} ->
+            [{field, message}]
+        end
     end)
   end
 

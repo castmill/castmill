@@ -35,6 +35,21 @@ defmodule Castmill.Widgets.AuthoringTest do
 
   defp ids(template), do: for({_segs, node} <- Ops.nodes(template), do: node["$id"])
 
+  # Uploads a PNG (whose bytes end in `content`) as the image asset `name`.
+  defp put_png(ctx, widget, name, content, filename \\ "logo.png") do
+    png = <<0x89, "PNG", 13, 10, 26, 10, content::binary>>
+
+    Authoring.put_asset(
+      ctx.organization.id,
+      ctx.user.id,
+      widget.id,
+      "images",
+      name,
+      filename,
+      png
+    )
+  end
+
   # A published organization widget whose items save a "title" option.
   defp published_widget(ctx, attrs \\ %{}) do
     widget_fixture(
@@ -215,8 +230,14 @@ defmodule Castmill.Widgets.AuthoringTest do
       widget_id = ctx.widget.id
       user_id = ctx.user.id
 
+      # The ops lack the $id given to the added node, so designers refetch.
       assert_receive {:widget_draft,
-                      %{widget_id: ^widget_id, revision: 1, ops: ^ops, actor_id: ^user_id}}
+                      %{widget_id: ^widget_id, revision: 1, ops: nil, actor_id: ^user_id}}
+
+      # Writes that assign no $ids are broadcast as they are.
+      edit = [%{"op" => "replace", "path" => "/options_schema/title/default", "value" => "Hi"}]
+      {:ok, %{assigned_ids: []}} = ops(ctx, ctx.widget, 1, edit)
+      assert_receive {:widget_draft, %{revision: 2, ops: ^edit}}
 
       # Players never see drafts.
       assert Repo.get!(Widget, ctx.widget.id).template == %{"type" => "group", "components" => []}
@@ -305,6 +326,43 @@ defmodule Castmill.Widgets.AuthoringTest do
                    "value" => "1"
                  }
                ])
+    end
+
+    test "stale writes conflict with structural changes of the nodes they reach", ctx do
+      text = fn name -> %{"type" => "text", "name" => name, "opts" => %{"text" => name}} end
+
+      template = %{
+        "type" => "group",
+        "components" => [text.("a"), %{"type" => "group", "components" => [text.("c")]}]
+      }
+
+      %{widget: widget, draft: draft} = create(ctx, %{"template" => template})
+      [_root, _a, b, c] = ids(draft.template)
+      edit_c = %{"op" => "replace", "path" => "node:#{c}/opts/text", "value" => "edited"}
+
+      # Each pair: a write at revision N, then a stale one based on N - 1.
+      cases = [
+        # Removing a node conflicts with a stale edit of a node inside it...
+        {[edit_c], [%{"op" => "remove", "path" => "node:#{b}"}]},
+        # ...and copying it with a stale copy of what changed inside it.
+        {[edit_c],
+         [%{"op" => "copy", "from" => "node:#{b}", "path" => "/template/components/-"}]},
+        # A stale pointer reaching the node that replaced the one it meant.
+        {[%{"op" => "replace", "path" => "/template/components/0", "value" => text.("d")}],
+         [%{"op" => "replace", "path" => "/template/components/0/name", "value" => "x"}]},
+        # A stale pointer reaching a replaced root.
+        {[%{"op" => "replace", "path" => "/template", "value" => %{"type" => "group"}}],
+         [%{"op" => "add", "path" => "/template/style", "value" => %{"color" => "red"}}]}
+      ]
+
+      Enum.reduce(cases, 0, fn {first, stale}, revision ->
+        assert {:ok, %{draft: %{revision: current}}} = ops(ctx, widget, revision, first)
+
+        assert {:error, :conflict, %WidgetDraft{revision: ^current}} =
+                 ops(ctx, widget, revision, stale)
+
+        current
+      end)
     end
 
     test "writes based on revisions too old (or in the future) are conflicts", ctx do
@@ -421,6 +479,40 @@ defmodule Castmill.Widgets.AuthoringTest do
       refute Repo.get!(Widget, widget.id).published
     end
 
+    test "can remove the last field of a schema", ctx do
+      widget = published_widget(ctx)
+      {:ok, draft} = Authoring.get_draft(ctx.organization.id, widget.id)
+
+      {:ok, %{draft: draft}} =
+        ops(ctx, widget, draft.revision, [%{"op" => "remove", "path" => "/options_schema/title"}])
+
+      assert {:ok, %{widget: published}} =
+               Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+
+      assert published.options_schema == %{}
+    end
+
+    test "sample data that doesn't match the data schema is a finding, not a crash", ctx do
+      %{widget: widget} = create(ctx)
+
+      {:ok, %{draft: draft}} =
+        ops(ctx, widget, 0, [
+          %{"op" => "add", "path" => "/data_schema/flag", "value" => "boolean"},
+          %{"op" => "replace", "path" => "/fixtures/0/data", "value" => %{"flag" => "yes"}}
+        ])
+
+      assert %{valid: false, findings: findings} = Authoring.report(draft)
+      assert Enum.any?(findings, &(&1.rule == "data"))
+
+      assert {:error, {:invalid_fixture, "data: " <> _}} =
+               Authoring.put_fixture(ctx.organization.id, ctx.user.id, widget.id, "Flags", %{
+                 "data" => %{"flag" => "yes"}
+               })
+
+      assert {:error, {:invalid, _report}} =
+               Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+    end
+
     test "refuses a stale revision", ctx do
       %{widget: widget} = create(ctx)
 
@@ -509,6 +601,64 @@ defmodule Castmill.Widgets.AuthoringTest do
                ])
     end
 
+    test "restores the published source with its asset placeholders and node ids", ctx do
+      Castmill.PublicStorage.Fake.install()
+      %{widget: widget} = create(ctx)
+      put_logo = &put_png(ctx, widget, "logo", &1)
+
+      {:ok, %{draft: draft}} = put_logo.("v1")
+
+      {:ok, %{draft: draft}} =
+        ops(ctx, widget, draft.revision, [
+          %{
+            "op" => "add",
+            "path" => "/template/components/-",
+            "value" => %{"type" => "image", "opts" => %{"url" => "{{asset:images.logo}}"}}
+          }
+        ])
+
+      {:ok, %{widget: published}} =
+        Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+
+      v1 = draft.assets["images"]["logo"]["url"]
+      assert Jason.encode!(published.template) =~ v1
+
+      {:ok, %{draft: draft}} =
+        ops(ctx, widget, draft.revision, [
+          %{"op" => "replace", "path" => "/settings/aspect_ratio", "value" => "1:1"}
+        ])
+
+      {:ok, %{draft: discarded}} =
+        Authoring.discard_draft(ctx.organization.id, ctx.user.id, widget.id)
+
+      assert discarded.revision == draft.revision + 1
+      assert discarded.assets == draft.assets
+      assert Jason.encode!(discarded.template) =~ "{{asset:images.logo}}"
+      refute Jason.encode!(discarded.template) =~ v1
+
+      # Every node has an id again, so node addresses work.
+      assert Enum.all?(ids(discarded.template), &is_binary/1)
+
+      assert {:ok, _} =
+               ops(ctx, widget, discarded.revision, [
+                 %{
+                   "op" => "add",
+                   "path" => "node:#{discarded.template["$id"]}/style",
+                   "value" => %{"color" => "red"}
+                 }
+               ])
+
+      # Replacing the asset changes what the next version shows.
+      {:ok, %{draft: draft}} = put_logo.("v2")
+      v2 = draft.assets["images"]["logo"]["url"]
+
+      {:ok, %{widget: published}} =
+        Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+
+      assert Jason.encode!(published.template) =~ v2
+      refute Jason.encode!(published.template) =~ v1
+    end
+
     test "never-published widgets have nothing to reset to", ctx do
       %{widget: widget} = create(ctx)
 
@@ -567,6 +717,39 @@ defmodule Castmill.Widgets.AuthoringTest do
       %{widget: widget} = create(ctx)
       assert {:error, :not_found} = Authoring.clone(other.id, ctx.user.id, widget.id)
     end
+  end
+
+  test "assets whose names differ only by an extension keep their own files", ctx do
+    Castmill.PublicStorage.Fake.install()
+    %{widget: widget} = create(ctx)
+    {:ok, _} = put_png(ctx, widget, "logo", "a")
+    {:ok, %{draft: draft}} = put_png(ctx, widget, "logo.png", "b")
+
+    %{"logo" => logo, "logo.png" => logo_png} = draft.assets["images"]
+    assert logo["path"] != logo_png["path"]
+
+    {:ok, %{draft: draft}} =
+      ops(ctx, widget, draft.revision, [
+        %{
+          "op" => "add",
+          "path" => "/template/components/-",
+          "value" => %{"type" => "image", "opts" => %{"url" => "{{asset:images.logo}}"}}
+        },
+        %{
+          "op" => "add",
+          "path" => "/template/components/-",
+          "value" => %{"type" => "image", "opts" => %{"url" => "{{asset:images.logo.png}}"}}
+        }
+      ])
+
+    {:ok, %{widget: published}} =
+      Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+
+    urls =
+      for %{"type" => "image", "opts" => %{"url" => url}} <- published.template["components"],
+          do: url
+
+    assert Enum.take(urls, -2) == [logo["url"], logo_png["url"]]
   end
 
   test "assets a draft uses are not released", ctx do

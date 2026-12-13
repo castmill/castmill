@@ -1,0 +1,129 @@
+defmodule Castmill.Widgets.SafeSvg do
+  @moduledoc """
+  Decides whether an SVG is static artwork that is safe to serve as it is.
+
+  The document is parsed with the namespace-aware `:xmerl_sax_parser` (which
+  creates no atoms) so that checks see expanded element and attribute names and
+  values with character references decoded. Anything not on the allowlists is
+  refused: elements must be static SVG elements, attributes must not be event
+  handlers, and every link (`href`, `url(...)`) must point to a local fragment
+  or an embedded raster image. Document type declarations are refused before
+  parsing, so no entities are ever expanded.
+  """
+
+  @svg_ns "http://www.w3.org/2000/svg"
+  @xlink_ns "http://www.w3.org/1999/xlink"
+  @xml_ns "http://www.w3.org/XML/1998/namespace"
+
+  # Editor metadata (Inkscape, Illustrator exports): never rendered or run.
+  @metadata_ns [
+    "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+    "http://purl.org/dc/elements/1.1/",
+    "http://creativecommons.org/ns#",
+    "http://web.resource.org/cc/",
+    "http://www.inkscape.org/namespaces/inkscape",
+    "http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+  ]
+
+  @elements ~w(svg g defs desc title metadata symbol use switch image style
+    path rect circle ellipse line polyline polygon text tspan textPath
+    linearGradient radialGradient stop pattern clipPath mask marker filter
+    feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix
+    feDiffuseLighting feDisplacementMap feDistantLight feDropShadow feFlood
+    feFuncA feFuncB feFuncG feFuncR feGaussianBlur feImage feMerge feMergeNode
+    feMorphology feOffset fePointLight feSpecularLighting feSpotLight feTile
+    feTurbulence)
+
+  @safe_ref ~r/^(#|data:image\/(png|jpeg|gif|webp)[;,])/
+  # A quoted reference cannot contain its own quote, so a match ends where a
+  # CSS tokenizer ends the url() function.
+  @css_url ~r/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)/i
+  @css_unsafe ~r/\\|@import|image-set\s*\(|src\s*\(/i
+
+  @doc "Returns true when `body` is a static SVG without active content."
+  def safe?(body) when is_binary(body) do
+    not Regex.match?(~r/<!(doctype|entity)/i, body) and
+      case :xmerl_sax_parser.stream(body,
+             event_fun: &event/3,
+             event_state: %{stack: [], ok: true}
+           ) do
+        # The parser stops after the root element; anything but whitespace
+        # after it (processing instructions, more elements) is refused.
+        {:ok, %{ok: ok}, rest} -> ok and String.trim(to_string(rest)) == ""
+        _ -> false
+      end
+  end
+
+  def safe?(_body), do: false
+
+  defp event(_event, _location, %{ok: false} = state), do: state
+
+  defp event({:startElement, uri, name, _qname, attrs}, _location, %{stack: stack} = state) do
+    name = to_string(name)
+    uri = to_string(uri)
+
+    ok =
+      element_allowed?(uri, name, stack) and
+        Enum.all?(attrs, fn {a_uri, prefix, a_name, value} ->
+          attribute_allowed?(
+            to_string(a_uri),
+            to_string(prefix),
+            to_string(a_name),
+            to_string(value)
+          )
+        end)
+
+    %{state | ok: ok, stack: [{name, ""} | stack]}
+  end
+
+  defp event({:characters, text}, _location, %{stack: [{"style", css} | rest]} = state),
+    do: %{state | stack: [{"style", css <> to_string(text)} | rest]}
+
+  defp event(
+         {:endElement, _uri, _name, _qname},
+         _location,
+         %{stack: [{name, css} | rest]} = state
+       ),
+       do: %{state | ok: name != "style" or css_safe?(css), stack: rest}
+
+  # Processing instructions such as xml-stylesheet could load a stylesheet.
+  defp event({:processingInstruction, _target, _data}, _location, state), do: %{state | ok: false}
+
+  defp event(_event, _location, state), do: state
+
+  defp element_allowed?(uri, name, stack) when uri in ["", @svg_ns],
+    do: name in @elements and (stack != [] or name == "svg")
+
+  defp element_allowed?(uri, _name, stack), do: uri in @metadata_ns and stack != []
+
+  # A prefix that is not bound to a namespace is refused.
+  defp attribute_allowed?("", prefix, _name, _value) when prefix != "", do: false
+
+  defp attribute_allowed?(uri, _prefix, name, value) when uri in ["", @xlink_ns] do
+    cond do
+      uri == "" and String.starts_with?(String.downcase(name), "on") -> false
+      name == "href" -> safe_ref?(value)
+      true -> css_safe?(value)
+    end
+  end
+
+  defp attribute_allowed?(uri, _prefix, _name, value),
+    do: uri in [@xml_ns | @metadata_ns] and css_safe?(value)
+
+  defp safe_ref?(value) do
+    value
+    |> String.replace(~r/[\x00-\x20]/, "")
+    |> String.downcase()
+    |> String.match?(@safe_ref)
+  end
+
+  # Style sheets, style attributes and presentation attributes may only refer
+  # to local fragments or embedded images, and must not import other sheets.
+  defp css_safe?(css) do
+    refs = Regex.scan(@css_url, css, capture: :all_but_first)
+
+    not Regex.match?(@css_unsafe, css) and
+      not (@css_url |> Regex.replace(css, "") |> String.match?(~r/url\s*\(/i)) and
+      Enum.all?(refs, &safe_ref?(Enum.join(&1)))
+  end
+end

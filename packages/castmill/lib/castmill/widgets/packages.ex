@@ -43,7 +43,8 @@ defmodule Castmill.Widgets.Packages do
     Widget,
     WidgetConfig,
     WidgetDeferredAsset,
-    WidgetPackage
+    WidgetPackage,
+    WidgetStoredAsset
   }
 
   alias Castmill.Widgets.Integrations
@@ -246,6 +247,69 @@ defmodule Castmill.Widgets.Packages do
     Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", ["widget-package:#{slug}"])
   end
 
+  @doc """
+  Takes the asset locks (`lock_slug/1`) of `slugs` in a deterministic order, so
+  holders of several never deadlock. With `quota: organization_id` it then also
+  takes the storage quota lock of the organization's network (or of the
+  organization), so a storage check and the write it allows are serialized.
+  """
+  def lock_assets(slugs, opts \\ []) do
+    slugs |> Enum.reject(&is_nil/1) |> Enum.uniq() |> Enum.sort() |> Enum.each(&lock_slug/1)
+
+    with organization_id when is_binary(organization_id) <- opts[:quota] do
+      network_id =
+        Repo.one(
+          from(o in Castmill.Organizations.Organization,
+            where: o.id == ^organization_id,
+            select: o.network_id
+          )
+        )
+
+      Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", [
+        "storage-quota:#{network_id || organization_id}"
+      ])
+    end
+
+    :ok
+  end
+
+  @doc """
+  Calls `snapshot` (returning `{value, asset_keys}`) holding the asset locks of
+  `slugs` and of the slugs owning its keys, repeating it until it holds all of
+  them, so the keys can't be released before the caller's transaction commits
+  its use.
+  """
+  def lock_snapshot(snapshot, slugs \\ []) do
+    lock_assets(slugs)
+    do_lock_snapshot(snapshot, MapSet.new(slugs))
+  end
+
+  defp do_lock_snapshot(snapshot, locked) do
+    {_value, keys} = result = snapshot.()
+    owners = keys |> key_owners() |> MapSet.new()
+
+    case MapSet.difference(owners, locked) |> MapSet.to_list() do
+      [] ->
+        result
+
+      missing ->
+        lock_assets(missing)
+        do_lock_snapshot(snapshot, MapSet.union(locked, owners))
+    end
+  end
+
+  defp key_owners(keys), do: keys |> Enum.map(&key_owner/1) |> Enum.reject(&is_nil/1)
+
+  @doc "The slug whose asset lock guards a storage key (the slug it was stored for)."
+  def key_owner("widget-assets/" <> rest) do
+    case String.split(rest, "/", parts: 2) do
+      [slug, _path] when slug != "" -> slug
+      _ -> nil
+    end
+  end
+
+  def key_owner(_key), do: nil
+
   @doc "Whether the platform manages the widget (e.g. installs it at deploy)."
   def managed?(%Widget{meta: %{"managed_by" => by}}) when is_binary(by) and by != "", do: true
   def managed?(_widget), do: false
@@ -272,23 +336,39 @@ defmodule Castmill.Widgets.Packages do
   `{:error, reason}`.
   """
   def store_asset(slug, path, body, content_type, store \\ &Castmill.PublicStorage.put/3) do
-    hash = :crypto.hash(:sha256, body) |> Base.encode16(case: :lower) |> binary_part(0, 16)
-    key = "widget-assets/#{slug}/#{hash}/#{String.replace_prefix(path, "assets/", "")}"
+    key = asset_key(slug, path, body)
 
     with {:ok, url} <- store.(key, body, content_type), do: {:ok, url, key}
   end
 
+  @doc "The content-hash storage key `store_asset/5` stores an asset under."
+  def asset_key(slug, path, body) do
+    hash = :crypto.hash(:sha256, body) |> Base.encode16(case: :lower) |> binary_part(0, 16)
+    "widget-assets/#{slug}/#{hash}/#{String.replace_prefix(path, "assets/", "")}"
+  end
+
   @doc """
   Deletes the assets among `keys` that no kept version, widget draft or saved
-  playlist item of the slug's widget uses (call it after the transaction that
-  stopped using them commits). Takes the `:delete` option of `install/3`.
+  playlist item of any widget uses (clones share keys; call it after the
+  transaction that stopped using them commits), holding the asset locks of the
+  slugs owning them. Takes the `:delete` option of `install/3`.
   """
   def release_assets(slug, keys, opts \\ []) do
     delete = Keyword.get(opts, :delete, &Castmill.PublicStorage.delete/1)
 
     Repo.transaction(fn ->
-      lock_slug(slug)
-      keys = Enum.uniq(keys ++ deferred_asset_keys(slug))
+      # Deferred keys may be owned by other slugs: lock their owners too.
+      owners = [slug | key_owners(keys)]
+
+      {keys, _keys} =
+        lock_snapshot(
+          fn ->
+            keys = Enum.uniq(keys ++ deferred_asset_keys(owners))
+            {keys, keys}
+          end,
+          owners
+        )
+
       defer_assets(slug, keys)
 
       used =
@@ -309,12 +389,12 @@ defmodule Castmill.Widgets.Packages do
         |> MapSet.new()
 
       unused = Enum.reject(keys, &MapSet.member?(used, &1))
-      saved = saved_references(slug, unused)
+      saved = saved_references(unused)
 
       for key <- keys do
         cond do
           MapSet.member?(used, key) ->
-            forget_deferred_assets(slug, [key])
+            forget_deferred_assets([key])
 
           MapSet.member?(saved, key) ->
             :ok
@@ -322,7 +402,8 @@ defmodule Castmill.Widgets.Packages do
           true ->
             case delete.(key) do
               :ok ->
-                forget_deferred_assets(slug, [key])
+                forget_deferred_assets([key])
+                Repo.delete_all(from(a in WidgetStoredAsset, where: a.key == ^key))
 
               {:error, reason} ->
                 Logger.warning(
@@ -360,10 +441,15 @@ defmodule Castmill.Widgets.Packages do
     |> Enum.uniq()
   end
 
+  # Deferred keys are kept under the releasing slug and the slug owning them, so
+  # either one's next release retries them.
   defp defer_assets(_slug, []), do: :ok
 
   defp defer_assets(slug, keys) do
-    entries = Enum.map(Enum.uniq(keys), &%{slug: slug, key: &1})
+    entries =
+      for key <- Enum.uniq(keys),
+          owner <- Enum.uniq(Enum.reject([slug, key_owner(key)], &is_nil/1)),
+          do: %{slug: owner, key: key}
 
     Repo.insert_all(WidgetDeferredAsset, entries,
       on_conflict: :nothing,
@@ -373,27 +459,27 @@ defmodule Castmill.Widgets.Packages do
     :ok
   end
 
-  defp deferred_asset_keys(slug) do
-    from(a in WidgetDeferredAsset, where: a.slug == ^slug, select: a.key)
+  defp deferred_asset_keys(slugs) do
+    from(a in WidgetDeferredAsset, where: a.slug in ^List.wrap(slugs), select: a.key)
     |> Repo.all()
   end
 
-  defp forget_deferred_assets(slug, keys) do
-    Repo.delete_all(from(a in WidgetDeferredAsset, where: a.slug == ^slug and a.key in ^keys))
+  defp forget_deferred_assets(keys) do
+    Repo.delete_all(from(a in WidgetDeferredAsset, where: a.key in ^keys))
 
     :ok
   end
 
-  # The keys among `keys` that saved playlist items of the slug's widget still
-  # reference, e.g. an asset URL the playlist editor copied from an option's
-  # default. Matched by their content-hash directory, so files with the same
-  # content are kept together.
-  defp saved_references(_slug, []), do: MapSet.new()
+  # The keys among `keys` that saved playlist items of any widget still
+  # reference (clones share keys), e.g. an asset URL the playlist editor copied
+  # from an option's default. Matched by their content-hash directory, so files
+  # with the same content are kept together.
+  defp saved_references([]), do: MapSet.new()
 
-  defp saved_references(slug, keys) do
+  defp saved_references(keys) do
     keys
     |> Enum.group_by(&asset_dir/1)
-    |> Enum.filter(fn {dir, _keys} -> referenced?(slug, dir) end)
+    |> Enum.filter(fn {dir, _keys} -> referenced?(dir) end)
     |> Enum.flat_map(fn {_dir, keys} -> keys end)
     |> MapSet.new()
   end
@@ -401,14 +487,11 @@ defmodule Castmill.Widgets.Packages do
   defp asset_dir(key),
     do: key |> String.split("/") |> Enum.take(3) |> Enum.join("/") |> Kernel.<>("/")
 
-  defp referenced?(slug, dir) do
+  defp referenced?(dir) do
     from(wc in WidgetConfig,
-      join: w in Widget,
-      on: w.id == wc.widget_id,
       where:
-        w.slug == ^slug and
-          (fragment("strpos(?::text, ?) > 0", wc.options, ^dir) or
-             fragment("strpos(?::text, ?) > 0", wc.data, ^dir))
+        fragment("strpos(?::text, ?) > 0", wc.options, ^dir) or
+          fragment("strpos(?::text, ?) > 0", wc.data, ^dir)
     )
     |> Repo.exists?()
   end

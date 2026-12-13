@@ -64,7 +64,7 @@
         "/template/components/0/style/color": "blue"
       },
       "touched": ["#a/style/color"],
-      "reads": ["#root/components"]
+      "reads": ["/template", "#root/components"]
     },
     {
       "name": "replace by node address",
@@ -119,7 +119,7 @@
         "/template/components/2/$id": "d"
       },
       "touched": ["#root/components"],
-      "reads": []
+      "reads": ["/template"]
     },
     {
       "name": "a stale-able index path reads the arrays it goes through",
@@ -134,7 +134,7 @@
         "/template/components/1/components/0/opts/text": "X"
       },
       "touched": ["#c/opts/text"],
-      "reads": ["#root/components", "#b/components"]
+      "reads": ["/template", "#root/components", "#b/components"]
     },
     {
       "name": "insert a node before others",
@@ -170,7 +170,7 @@
         "/template/components/0/$id": "b"
       },
       "absent": ["/template/components/1"],
-      "touched": ["#root/components"],
+      "touched": ["#root/components", "#a"],
       "reads": []
     },
     {
@@ -188,7 +188,7 @@
       "reads": []
     },
     {
-      "name": "replacing a node writes the nodes inside it",
+      "name": "replacing a node writes its array and the nodes inside it",
       "ops": [
         {
           "op": "replace",
@@ -199,8 +199,57 @@
       "values": {
         "/template/components/1/components": []
       },
-      "touched": ["#b", "#c"],
+      "touched": ["#root/components", "#b", "#c"],
       "reads": []
+    },
+    {
+      "name": "removing a node writes the nodes inside it",
+      "ops": [
+        {
+          "op": "remove",
+          "path": "node:b"
+        }
+      ],
+      "values": {
+        "/template/components/0/$id": "a"
+      },
+      "absent": ["/template/components/1"],
+      "touched": ["#root/components", "#b", "#c"],
+      "reads": []
+    },
+    {
+      "name": "replacing the root writes its position",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/template",
+          "value": {
+            "type": "group",
+            "components": []
+          }
+        }
+      ],
+      "values": {
+        "/template/components": []
+      },
+      "touched": ["/template", "#root", "#a", "#b", "#c"],
+      "reads": []
+    },
+    {
+      "name": "copying a node reads the nodes inside it",
+      "ops": [
+        {
+          "op": "copy",
+          "from": "node:b",
+          "path": "/template/components/-"
+        }
+      ],
+      "values": {
+        "/template/components/2/name": "box",
+        "/template/components/2/components/0/opts/text": "C"
+      },
+      "touched": ["#root/components"],
+      "reads": ["#b", "#c", "/template"]
     },
     {
       "name": "move a node keeps its $id",
@@ -216,7 +265,7 @@
         "/template/components/1/components": []
       },
       "touched": ["#b/components", "#root/components"],
-      "reads": []
+      "reads": ["/template"]
     },
     {
       "name": "copy a fixture and rename it",
