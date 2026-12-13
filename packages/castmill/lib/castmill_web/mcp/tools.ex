@@ -852,7 +852,7 @@ defmodule CastmillWeb.MCP.Tools do
     {shown, _} =
       children
       |> Enum.drop(offset)
-      |> Enum.map(&(&1 |> prune_outline(0) |> Map.take(["id", "type", "name", "child_count"])))
+      |> Enum.map(&(&1 |> prune_outline(0) |> outline_label()))
       |> Enum.reduce_while({[], json_size(root) + 32}, fn child, {shown, used} ->
         used = used + json_size(child) + 1
         if used <= room, do: {:cont, {[child | shown], used}}, else: {:halt, {shown, used}}
@@ -862,7 +862,8 @@ defmodule CastmillWeb.MCP.Tools do
     root = %{root | "children" => Enum.reverse(shown)}
 
     cond do
-      json_size(root) + 32 > room ->
+      # A page that shows no child would be returned again for its next offset.
+      json_size(root) + 32 > room or (shown == [] and offset < length(children)) ->
         nil
 
       next >= length(children) ->
@@ -890,16 +891,24 @@ defmodule CastmillWeb.MCP.Tools do
 
   defp outline_depth(_node), do: 0
 
-  defp prune_outline(%{"children" => children} = node, 0) do
-    node
-    |> Map.take(["id", "type", "name"])
-    |> Map.put("child_count", length(children))
-  end
+  defp prune_outline(%{"children" => children} = node, 0),
+    do: node |> Map.put("child_count", length(children)) |> outline_label()
 
   defp prune_outline(%{"children" => children} = node, depth),
     do: %{node | "children" => Enum.map(children, &prune_outline(&1, depth - 1))}
 
   defp prune_outline(node, _depth), do: node
+
+  # A node at the outline cut: its id, kept whole so it can be fetched, and its
+  # type, name and child count. Labels are kept only as clipped strings or
+  # integers, so no oversized or non-scalar value can crowd the id out.
+  defp outline_label(node) do
+    node
+    |> Map.take(["type", "name", "child_count"])
+    |> Map.filter(fn {_key, value} -> is_binary(value) or is_integer(value) end)
+    |> clip_strings()
+    |> Map.merge(Map.take(node, ["id"]))
+  end
 
   # A report with its counts and the findings (long strings clipped) that fit
   # in `room` bytes; `omitted_findings` counts the rest.
@@ -915,7 +924,18 @@ defmodule CastmillWeb.MCP.Tools do
 
     report = %{report | "findings" => Enum.reverse(shown)}
 
-    case length(findings) - length(shown) do
+    # The report itself may list fewer findings than its counts.
+    total =
+      case report do
+        %{"errors" => errors, "warnings" => warnings}
+        when is_integer(errors) and is_integer(warnings) ->
+          errors + warnings
+
+        _ ->
+          length(findings)
+      end
+
+    case total - length(shown) do
       0 -> report
       omitted -> Map.put(report, "omitted_findings", omitted)
     end

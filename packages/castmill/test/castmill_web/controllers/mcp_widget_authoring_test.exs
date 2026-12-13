@@ -660,6 +660,72 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
     assert %{"node" => %{"$id" => _}} = fetch.(%{"node_id" => List.last(ids)})
   end
 
+  test "oversized node names cannot hide ids or stall child_offset paging", %{
+    secret: secret
+  } do
+    long_name = fn i -> "#{i} " <> String.duplicate("n", 100_000) end
+    # Names that are not even strings must not crowd ids out either.
+    list_name = List.duplicate("n", 30_000)
+
+    cells =
+      for i <- 1..3,
+          do: %{"type" => "text", "name" => if(i == 2, do: list_name, else: long_name.(i))}
+
+    template = %{"type" => "group", "name" => long_name.(0), "components" => cells}
+
+    assert %{"widget" => %{"id" => id}, "outline" => %{"id" => root_id}} =
+             secret
+             |> call_tool("create_widget", %{"name" => "Long names", "template" => template})
+             |> decoded_text!()
+
+    fetch = fn offset ->
+      args = %{"widget_id" => id, "node_id" => root_id, "child_offset" => offset}
+      secret |> call_tool("get_widget_draft", args) |> decoded_text!()
+    end
+
+    ids =
+      0
+      |> Stream.unfold(fn
+        nil ->
+          nil
+
+        offset ->
+          assert %{"id" => ^root_id, "children" => [_ | _] = children} =
+                   outline = fetch.(offset)["node"]["outline"]
+
+          assert outline["next_child_offset"] in [nil | Enum.to_list((offset + 1)..3)]
+          {Enum.map(children, & &1["id"]), outline["next_child_offset"]}
+      end)
+      |> Enum.concat()
+
+    assert length(Enum.uniq(ids)) == 3
+  end
+
+  test "omitted_findings counts the findings the report itself left out", %{secret: secret} do
+    # More errors than a validation report lists.
+    cells =
+      for i <- 1..250 do
+        %{"type" => "text", "opts" => %{"text" => %{"fmt" => "{unclosed #{i}"}}}
+      end
+
+    %{"widget" => %{"id" => id}} =
+      secret
+      |> call_tool("create_widget", %{
+        "name" => "Many errors",
+        "template" => %{"type" => "group", "components" => cells}
+      })
+      |> decoded_text!()
+
+    report =
+      secret
+      |> call_tool("validate_widget", %{"widget_id" => id, "draft" => true})
+      |> decoded_text!()
+
+    assert %{"errors" => errors, "warnings" => warnings, "findings" => findings} = report
+    assert errors + warnings > length(findings)
+    assert length(findings) + report["omitted_findings"] == errors + warnings
+  end
+
   test "reports with oversized findings stay valid JSON with their counts", %{secret: secret} do
     %{"widget" => %{"id" => id}, "outline" => outline} = create(secret)
     reference = "{{asset:images." <> String.duplicate("x", 120_000) <> "}}"
