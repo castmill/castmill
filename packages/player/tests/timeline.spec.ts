@@ -831,6 +831,7 @@ describe('GSAP timelines added after positioning', () => {
     timeline.seek(10500);
     const first = { start: 0, child: pagedChild({ opacity: 1 }) as any };
     timeline.add(first);
+    timeline.reset();
     timeline.remove(first);
 
     const target = { opacity: 1 };
@@ -839,5 +840,88 @@ describe('GSAP timelines added after positioning', () => {
 
     timeline.seek(0);
     expect(target.opacity).to.equal(0);
+  });
+});
+
+describe('Children added after positioning', () => {
+  afterEach(() => restore());
+
+  const plainChild = (duration = 20000) => ({
+    play: spy(),
+    seek: spy(),
+    pause: spy(),
+    duration: () => duration,
+  });
+
+  it('seeks any child added while paused, without playing it', () => {
+    // E.g. a video or a nested timeline mounted by a `when` branch.
+    const timeline = new Timeline('test');
+    timeline.seek(4000);
+
+    const child = plainChild();
+    timeline.add({ start: 0, child });
+    expect(child.seek.calledOnceWithExactly(4000)).to.equal(true);
+    expect(child.play.called).to.equal(false);
+
+    const later = plainChild();
+    timeline.add({ start: 6000, child: later });
+    expect(later.seek.called).to.equal(false);
+  });
+
+  it('keeps the position when the only child is swapped while paused', async () => {
+    // A `when` branch that toggles removes its children before adding the
+    // new ones: the timeline is empty for a moment but still positioned.
+    const { gsap } = await import('gsap');
+    const timeline = new Timeline('test');
+    timeline.seek(4000);
+    const first = { start: 0, child: plainChild() };
+    timeline.add(first);
+    timeline.remove(first);
+
+    const child = plainChild();
+    timeline.add({ start: 0, child });
+    expect(child.seek.calledOnceWithExactly(4000)).to.equal(true);
+
+    const target = { x: 0 };
+    timeline.add({
+      start: 0,
+      child: gsap
+        .timeline({ paused: true })
+        .to(target, { x: 10, duration: 10, ease: 'none' }) as any,
+    });
+    expect(target.x).to.be.closeTo(4, 0.01);
+  });
+
+  it('leaves children added before positioning or after a reset alone', () => {
+    const timeline = new Timeline('test');
+    const early = plainChild();
+    timeline.add({ start: 0, child: early });
+    expect(early.seek.called).to.equal(false);
+
+    timeline.seek(4000);
+    timeline.reset();
+    const child = plainChild();
+    timeline.add({ start: 0, child });
+    expect(child.seek.called).to.equal(false);
+  });
+
+  it('plays a child added while playing on the next tick, without seeking', () => {
+    // A video seeks itself when played, so an extra seek would only make
+    // a player controller do the work twice.
+    const now = stub(Date, 'now').returns(0);
+    const clock = useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const timeline = new Timeline('test', { duration: 20000 });
+    timeline.play(0);
+    now.returns(4000);
+
+    const child = plainChild();
+    timeline.add({ start: 0, child });
+    expect(child.seek.called).to.equal(false);
+    expect(child.play.called).to.equal(false);
+
+    clock.tick(100);
+    expect(child.play.calledOnceWithExactly(4000)).to.equal(true);
+    expect(child.seek.called).to.equal(false);
+    timeline.pause();
   });
 });

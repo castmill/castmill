@@ -304,6 +304,175 @@ describe('Template @shape and @size globals', () => {
     expect(textOf('page-shape')).to.equal('square');
   });
 
+  describe('children mounted by a resize while paused', () => {
+    const onWide = {
+      switch: { key: '@shape', cases: { wide: true, default: false } },
+    };
+    const rooted = (component: any) => ({
+      type: 'group',
+      name: 'root',
+      fontScale: true,
+      components: [component],
+    });
+
+    it('seeks a video to the paused position without playing it', async () => {
+      const proto = dom.window.HTMLMediaElement.prototype;
+      proto.load = () => {};
+      proto.pause = () => {};
+      let plays = 0;
+      proto.play = () => {
+        plays++;
+        return Promise.resolve();
+      };
+      const { resize } = await show(
+        true,
+        rooted({
+          type: 'video',
+          name: 'clip',
+          when: onWide,
+          opts: { url: 'https://example.com/clip.mp4', size: 'contain' },
+        })
+      );
+      await resize(1920, 1080);
+      widget!.seek(4000);
+
+      const mountVideo = async () => {
+        await resize(3840, 1080);
+        const video = named('clip') as HTMLVideoElement;
+        const seeks: number[] = [];
+        Object.defineProperty(video, 'currentTime', {
+          get: () => seeks[seeks.length - 1] ?? 0,
+          set: (time: number) => seeks.push(time),
+        });
+        Object.defineProperty(video, 'duration', { value: 20 });
+        Object.defineProperty(video, 'readyState', { value: 4 });
+        video.dispatchEvent(new dom.window.Event('loadedmetadata'));
+        video.dispatchEvent(new dom.window.Event('canplaythrough'));
+        return seeks;
+      };
+
+      expect(await mountVideo()).to.deep.equal([4]);
+      // Unmounted and mounted again: it was the timeline's only child.
+      await resize(1920, 1080);
+      expect(named('clip')).to.equal(null);
+      expect(await mountVideo()).to.deep.equal([4]);
+      expect(plays).to.equal(0);
+    });
+
+    it('leaves a video mounted by the next show alone after an unload', async () => {
+      const proto = dom.window.HTMLMediaElement.prototype;
+      proto.load = () => {};
+      proto.pause = () => {};
+      widget = new TemplateWidget(
+        { getMedia: async (url: string) => url } as any,
+        {
+          widget: {
+            name: 'video-test',
+            template: {
+              type: 'video',
+              name: 'clip',
+              opts: { url: 'https://example.com/clip.mp4' },
+            },
+          } as any,
+          config: { options: {}, data: {} } as any,
+          globals: { target: 'poster' } as any,
+        }
+      );
+      const showVideo = async () => {
+        const shown = firstValueFrom(widget!.show(root, 0));
+        await settle();
+        const video = root.querySelector('video')!;
+        const seeks: number[] = [];
+        Object.defineProperty(video, 'currentTime', {
+          get: () => 0,
+          set: (time: number) => seeks.push(time),
+        });
+        Object.defineProperty(video, 'duration', { value: 20 });
+        Object.defineProperty(video, 'readyState', { value: 4 });
+        video.dispatchEvent(new dom.window.Event('loadedmetadata'));
+        video.dispatchEvent(new dom.window.Event('canplaythrough'));
+        await shown;
+        return seeks;
+      };
+
+      await showVideo();
+      widget.seek(4000);
+      await widget.unload();
+      // Only the next show's own seek to its offset (plus its load time),
+      // not the frame where the previous show was left.
+      const seeks = await showVideo();
+      expect(seeks).to.have.length(1);
+      expect(seeks[0]).to.be.below(1);
+    });
+
+    it('shows the page of the paused position in a list', async () => {
+      const { resize } = await show(
+        true,
+        rooted({
+          type: 'paginated-list',
+          name: 'posts',
+          when: onWide,
+          opts: {
+            activeOnly: true,
+            pageSize: 1,
+            pageDuration: 5,
+            items: ['one', 'two', 'three'].map((message) => ({ message })),
+          },
+          component: {
+            type: 'text',
+            name: 'message',
+            opts: { text: { key: '$.message' } },
+          },
+        })
+      );
+      await resize(1920, 1080);
+      widget!.seek(7000);
+      await resize(3840, 1080);
+      await settle();
+      expect(textOf('message')).to.equal('two');
+    });
+
+    it('keeps a list mounted while paused when its page changes', async () => {
+      const { resize } = await show(
+        true,
+        rooted({
+          type: 'paginated-list',
+          name: 'posts',
+          when: onWide,
+          opts: {
+            activeOnly: true,
+            pageSize: 1,
+            pageDuration: 5,
+            items: ['one', 'two', 'three'].map((message) => ({ message })),
+          },
+          component: {
+            type: 'text',
+            name: 'message',
+            opts: { text: { key: '$.message' } },
+          },
+        })
+      );
+      await resize(1920, 1080);
+      widget!.seek(7000);
+      await resize(3840, 1080);
+      await settle();
+      expect(textOf('message')).to.equal('two');
+      // Its effect must not depend on what the seek on mount read, or a
+      // page change would remove and re-add the list (pausing it).
+      const timeline = (widget as any).timeline;
+      const remove = timeline.remove.bind(timeline);
+      let removes = 0;
+      timeline.remove = (item: unknown) => {
+        removes++;
+        remove(item);
+      };
+      widget!.seek(12000);
+      await settle();
+      expect(textOf('message')).to.equal('three');
+      expect(removes).to.equal(0);
+    });
+  });
+
   it('reads the accessors from a spread copy in resolveKey', () => {
     let shape: string | undefined = 'portrait';
     const accessors = {

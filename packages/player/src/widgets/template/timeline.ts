@@ -1,4 +1,5 @@
 import { gsap } from 'gsap';
+import { untrack } from 'solid-js';
 
 /**
  * This class represents a timeline.
@@ -383,13 +384,29 @@ export class Timeline implements TimelineBasic {
     this.items.push(item);
     this.items.sort((a, b) => a.start - b.start);
 
-    // Animations mounted later (e.g. a layout swapped on resize) show the
-    // frame at the current time, also while paused, where nothing else would
-    // apply their `set` steps. While playing, the next tick plays them from
-    // that same position.
-    if (this.positioned && item.child instanceof gsap.core.Timeline) {
-      this.seekItem(item, this.clock ? this.clock() : this.time);
+    // Children mounted later (e.g. a `when` branch or a layout swapped on
+    // resize) catch up with the current time. While paused, any child shows
+    // its frame there through its own seek (a video seeks without playing),
+    // since nothing else would position it. While playing, the next tick
+    // plays them from that position; animations also get that frame now.
+    // Untracked: a child added from an effect must not make that effect
+    // depend on the signals its seek reads, or it would remount the child.
+    if (!this.positioned) return;
+    const clock = this.clock;
+    if (!clock) {
+      untrack(() => this.seekItem(item, this.time));
+    } else if (item.child instanceof gsap.core.Timeline) {
+      untrack(() => this.seekItem(item, clock()));
     }
+  }
+
+  /**
+   * Forgets the playback position, e.g. when the widget is unloaded: what
+   * mounts next waits for its own seek or play instead of showing the
+   * frame where the previous show ended.
+   */
+  reset() {
+    this.positioned = false;
   }
 
   remove(item: TimelineItem) {
@@ -406,17 +423,6 @@ export class Timeline implements TimelineBasic {
     this.hasRepeat =
       this.items.some((item) => item.repeat) ||
       [...this.playing].some((item) => item.repeat);
-
-    // Emptied while stopped (e.g. the widget was unloaded): the next mount
-    // waits for its own seek or play instead of showing a stale frame.
-    if (
-      !this.intervalTimer &&
-      !this.items.length &&
-      !this.playing.size &&
-      !this.coasting.size
-    ) {
-      this.positioned = false;
-    }
   }
 
   isPlaying(item: TimelineItem) {
