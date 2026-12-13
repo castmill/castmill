@@ -69,6 +69,25 @@ defmodule CastmillWeb.WidgetDesignerChannelTest do
     assert {:stop, :normal, _} = WidgetDesignerChannel.handle_info({:widget_draft, %{}}, socket)
   end
 
+  test "stops when the widget moves to another organization", ctx do
+    {:ok, _, socket} = join_as(ctx.users.manager, ctx.widget.id)
+    other = organization_fixture(%{network_id: ctx.organization.network_id, name: "New owner"})
+
+    {:ok, _} =
+      Castmill.Widgets.set_widget_scope(ctx.widget, %{organization_id: other.id})
+
+    assert {:stop, :normal, _} = WidgetDesignerChannel.handle_info({:widget_draft, %{}}, socket)
+
+    # Nor does it receive the new owner's presence, or update its own.
+    assert {:stop, :normal, _} = WidgetDesignerChannel.handle_out("presence_diff", %{}, socket)
+
+    Process.unlink(socket.channel_pid)
+    monitor = Process.monitor(socket.channel_pid)
+    ref = push(socket, "view", %{"selected" => "x"})
+    assert_reply ref, :error, %{reason: "unauthorized"}
+    assert_receive {:DOWN, ^monitor, :process, _, :normal}
+  end
+
   test "tracks open designers and their view state", ctx do
     {:ok, _, socket} = join_as(ctx.users.manager, ctx.widget.id)
     assert_push "presence_state", _

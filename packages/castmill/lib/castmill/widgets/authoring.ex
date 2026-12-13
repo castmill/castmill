@@ -427,19 +427,20 @@ defmodule Castmill.Widgets.Authoring do
       nil ->
         {:error, :not_found}
 
-      source ->
+      %Widget{slug: source_slug} ->
         Repo.transaction(fn ->
-          # Under the source's lock (publish/4 holds it), read afresh.
-          {document, asset_keys} =
+          # Under the source's asset lock (publish/4 holds it), read afresh: the
+          # widget row (share-locked, so its access can't change until commit)
+          # and the document. Access may have changed while waiting for the locks.
+          {source, document, asset_keys} =
             Packages.lock_snapshot(
-              fn ->
-                case source.can_manage && Repo.get_by(WidgetDraft, widget_id: source.id) do
-                  %WidgetDraft{} = draft -> {WidgetDraft.document(draft), draft.asset_keys}
-                  _ -> published_document(Repo.get!(Widget, source.id))
-                end
-              end,
-              [source.slug]
+              fn -> clone_snapshot(organization_id, widget_id) end,
+              [source_slug]
             )
+            |> case do
+              {nil, _keys} -> Repo.rollback(:not_found)
+              {{source, document}, asset_keys} -> {source, document, asset_keys}
+            end
 
           name = unique_name(name || source.name)
           slug = unique_slug(name)
@@ -476,6 +477,25 @@ defmodule Castmill.Widgets.Authoring do
           {:ok, {widget, draft}} -> {:ok, %{widget: widget, draft: draft, report: report(draft)}}
           error -> error
         end
+    end
+  end
+
+  # The source of a clone, if still available to the organization, and its
+  # document: the organization's draft of its own widget, else the published one.
+  # Returns `{{source, document} | nil, asset_keys}` (see `Packages.lock_snapshot/2`).
+  defp clone_snapshot(organization_id, widget_id) do
+    case Widgets.get_available_widget(organization_id, widget_id, lock: true) do
+      nil ->
+        {nil, []}
+
+      source ->
+        {document, asset_keys} =
+          case source.can_manage && Repo.get_by(WidgetDraft, widget_id: source.id) do
+            %WidgetDraft{} = draft -> {WidgetDraft.document(draft), draft.asset_keys}
+            _ -> published_document(source)
+          end
+
+        {{source, document}, asset_keys}
     end
   end
 

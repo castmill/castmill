@@ -370,9 +370,13 @@ defmodule Castmill.Widgets do
 
   @doc """
   Gets a widget by id if it is available to the organization, otherwise nil.
+
+  Pass `lock: true` inside a transaction to hold a share lock on the widget row
+  (see `available?/3`), so the access read stays valid until the transaction ends.
   """
-  def get_available_widget(organization_id, widget_id) do
+  def get_available_widget(organization_id, widget_id, opts \\ []) do
     with {:ok, id} <- cast_widget_id(widget_id),
+         _ <- share_lock(id, opts),
          %Widget{} = widget <-
            organization_id |> available_query() |> where([w], w.id == ^id) |> Repo.one() do
       widget |> sanitize_widget_assets() |> put_access(organization_id)
@@ -407,11 +411,7 @@ defmodule Castmill.Widgets do
   def available?(organization_id, widget_id, opts \\ []) do
     case cast_widget_id(widget_id) do
       {:ok, id} ->
-        # Lock first, in its own statement: a scope change holds the row FOR UPDATE, and
-        # the availability check below then runs with a fresh snapshot that includes it.
-        if Keyword.get(opts, :lock) do
-          from(w in Widget, where: w.id == ^id, lock: "FOR SHARE", select: w.id) |> Repo.one()
-        end
+        share_lock(id, opts)
 
         query =
           organization_id
@@ -461,6 +461,14 @@ defmodule Castmill.Widgets do
     do: "organization"
 
   def scope(%Widget{}), do: "unassigned"
+
+  # Lock first, in its own statement: a scope change holds the row FOR UPDATE, and
+  # the availability check after it then runs with a fresh snapshot that includes it.
+  defp share_lock(id, opts) do
+    if Keyword.get(opts, :lock) do
+      from(w in Widget, where: w.id == ^id, lock: "FOR SHARE", select: w.id) |> Repo.one()
+    end
+  end
 
   defp cast_widget_id(id) when is_integer(id), do: {:ok, id}
 
