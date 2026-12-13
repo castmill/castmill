@@ -373,6 +373,9 @@ defmodule Castmill.Widgets.AuthoringTest do
         # ...and copying it with a stale copy of what changed inside it.
         {[edit_c],
          [%{"op" => "copy", "from" => "node:#{b}", "path" => "/template/components/-"}]},
+        # Moving a node out of the template removes the nodes inside it.
+        {[edit_c],
+         [%{"op" => "move", "from" => "node:#{b}", "path" => "/fixtures/0/data/saved"}]},
         # A stale pointer reaching the node that replaced the one it meant.
         {[%{"op" => "replace", "path" => "/template/components/0", "value" => text.("d")}],
          [%{"op" => "replace", "path" => "/template/components/0/name", "value" => "x"}]},

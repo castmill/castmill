@@ -46,10 +46,14 @@ defmodule Castmill.Resources.Media do
     |> validate_status_and_message()
   end
 
+  @doc """
+  Changeset for client edits of a media (`Castmill.Resources.update_media/2`):
+  only its name. Its status belongs to the server, which drives it through
+  the transcoders (`Castmill.Resources.update_media_transcode/2`).
+  """
   def update_changeset(media, attrs) do
     media
-    |> cast(attrs, [:name, :status, :status_message])
-    |> validate_status_and_message()
+    |> cast(attrs, [:name])
   end
 
   @doc """
