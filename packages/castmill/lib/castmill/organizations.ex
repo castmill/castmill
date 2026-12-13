@@ -214,20 +214,7 @@ defmodule Castmill.Organizations do
     Repo.transaction(fn ->
       # Lock the organization and read its current network: `organization`
       # may be stale (e.g. it moved to another network since it was loaded).
-      network_id = lock_organization_network(organization.id)
-
-      # Lock existing organizations with the same name_lower in this network (if name is being changed)
-      # This prevents race conditions when updating to a name that conflicts (case-insensitive)
-      if attrs["name"] || attrs[:name] do
-        name = attrs["name"] || attrs[:name]
-        name_lower = String.downcase(String.trim(name))
-
-        from(o in Organization,
-          where: o.network_id == ^network_id and o.name_lower == ^name_lower,
-          lock: "FOR UPDATE"
-        )
-        |> Repo.all()
-      end
+      network_id = lock_organization_network(organization.id, attrs["name"] || attrs[:name])
 
       # Now update - if there was a conflict, the lock ensures we see it
       case organization
@@ -243,10 +230,35 @@ defmodule Castmill.Organizations do
     end)
   end
 
-  defp lock_organization_network(id) do
-    Repo.one(
-      from(o in Organization, where: o.id == ^id, lock: "FOR UPDATE", select: o.network_id)
-    )
+  # Locks the organization and, when it is being renamed, the organization
+  # holding the new name in its network, in one statement in id order: two
+  # organizations renamed to each other's names lock the same rows in the
+  # same order instead of each holding its own row and waiting for the
+  # other's (a deadlock). The unique name index still decides the conflict.
+  defp lock_organization_network(id, name) do
+    query =
+      from(o in Organization,
+        where: o.id == ^id,
+        order_by: o.id,
+        lock: "FOR UPDATE",
+        select: {o.id, o.network_id}
+      )
+
+    query =
+      if is_binary(name) do
+        name_lower = String.downcase(String.trim(name))
+        network = from(o in Organization, where: o.id == ^id, select: o.network_id)
+
+        or_where(
+          query,
+          [o],
+          o.name_lower == ^name_lower and o.network_id in subquery(network)
+        )
+      else
+        query
+      end
+
+    Enum.find_value(Repo.all(query), fn {row_id, network_id} -> row_id == id && network_id end)
   end
 
   # Widget designer uploads record their organization's network (they outlive
