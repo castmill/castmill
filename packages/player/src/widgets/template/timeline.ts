@@ -324,6 +324,10 @@ export class Timeline implements TimelineBasic {
 
     if (hasRepeatCycle && item.duration) {
       targetOffset = relativeOffset % item.duration;
+    } else if (!itemDuration && item.child instanceof Timeline) {
+      // A nested timeline without items yet has no end to clamp to: it
+      // keeps the offset so the children it gets later catch up with it.
+      targetOffset = relativeOffset;
     } else {
       const clamped = Math.min(Math.max(relativeOffset, 0), itemDuration);
       targetOffset = clamped;
@@ -394,7 +398,20 @@ export class Timeline implements TimelineBasic {
     if (!this.positioned) return;
     const clock = this.clock;
     if (!clock) {
+      const seek = item.child.seek;
       untrack(() => this.seekItem(item, this.time));
+      // A child that wraps its seek right after registering (e.g. a layout
+      // container) gets the catch-up again through its wrapper.
+      Promise.resolve().then(() => {
+        if (
+          item.child.seek !== seek &&
+          this.positioned &&
+          !this.clock &&
+          this.items.indexOf(item) >= 0
+        ) {
+          untrack(() => this.seekItem(item, this.time));
+        }
+      });
     } else if (item.child instanceof gsap.core.Timeline) {
       untrack(() => this.seekItem(item, clock()));
     }

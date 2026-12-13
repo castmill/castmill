@@ -905,6 +905,35 @@ describe('Children added after positioning', () => {
     expect(child.seek.called).to.equal(false);
   });
 
+  it('keeps the paused position in an empty nested timeline for children added later', () => {
+    // E.g. a layout registers its timeline before its containers mount.
+    const timeline = new Timeline('test');
+    timeline.seek(4000);
+    const nested = new Timeline('nested');
+    timeline.add({ start: 1000, child: nested, repeat: true });
+
+    const child = plainChild();
+    nested.add({ start: 0, child });
+    expect(child.seek.calledOnceWithExactly(3000)).to.equal(true);
+  });
+
+  it('seeks again through a seek wrapper installed after registering', async () => {
+    // E.g. a layout container wraps its seek to move its playlist.
+    const timeline = new Timeline('test');
+    timeline.seek(4000);
+    const nested = new Timeline('nested');
+    timeline.add({ start: 0, child: nested, repeat: true });
+    const wrapped = spy();
+    nested.seek = wrapped;
+
+    const unchanged = plainChild();
+    timeline.add({ start: 0, child: unchanged });
+
+    await Promise.resolve();
+    expect(wrapped.calledOnceWithExactly(4000)).to.equal(true);
+    expect(unchanged.seek.calledOnce).to.equal(true);
+  });
+
   it('plays a child added while playing on the next tick, without seeking', () => {
     // A video seeks itself when played, so an extra seek would only make
     // a player controller do the work twice.
