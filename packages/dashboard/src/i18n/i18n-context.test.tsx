@@ -20,6 +20,9 @@ function TestComponent() {
       <button data-testid="change-locale" onClick={() => setLocale('es')}>
         Change to Spanish
       </button>
+      <button data-testid="change-locale-sv" onClick={() => setLocale('sv')}>
+        Change to Swedish
+      </button>
     </div>
   );
 }
@@ -325,6 +328,64 @@ describe('I18n locale preference', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(locale()).toBe('es');
   });
+
+  const deferredSaves = () => {
+    const pending: Array<{
+      resolve: (value: unknown) => void;
+      reject: (error: unknown) => void;
+    }> = [];
+    const save = vi.fn(
+      () =>
+        new Promise((resolve, reject) => {
+          pending.push({ resolve, reject });
+        })
+    );
+    return { save, pending };
+  };
+
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it.each([
+    ['resolves', (p: { resolve: (v: unknown) => void }) => p.resolve({})],
+    [
+      'rejects',
+      (p: { reject: (e: unknown) => void }) => p.reject(new Error('offline')),
+    ],
+  ])(
+    'saves consecutive choices in order when the first save %s',
+    async (_label, settle) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { save, pending } = deferredSaves();
+      const preferences = {
+        load: vi.fn().mockResolvedValue({ locale: 'en' }),
+        save,
+      };
+      renderWithPreferences(preferences, 'user-1');
+      await waitFor(() =>
+        expect(preferences.load).toHaveBeenCalledWith('user-1')
+      );
+
+      screen.getByTestId('change-locale').click();
+      await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+      expect(save).toHaveBeenLastCalledWith('user-1', 'es');
+
+      screen.getByTestId('change-locale-sv').click();
+      await waitFor(() => expect(locale()).toBe('sv'));
+      await flush();
+      // The second save waits for the first one to settle.
+      expect(save).toHaveBeenCalledTimes(1);
+
+      settle(pending[0] as any);
+
+      await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+      expect(save).toHaveBeenLastCalledWith('user-1', 'sv');
+      pending[1].resolve({});
+      await flush();
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('sv');
+      warn.mockRestore();
+    }
+  );
 
   it('keeps working when the preferences cannot be loaded or saved', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
