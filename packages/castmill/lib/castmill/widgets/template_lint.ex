@@ -38,6 +38,7 @@ defmodule Castmill.Widgets.TemplateLint do
 
                {id, rule["properties"] || [], values, rule["fontScaleOnly"] == true}
              end)
+  @css_rule_ids Enum.map(@css_rules, &elem(&1, 0))
   @generic_fonts @table["genericFontFamilies"]
   @animation_properties @table["animationProperties"]
   # The keys every plain object has (`Object.prototype`): `Model.get` reads them.
@@ -63,6 +64,8 @@ defmodule Castmill.Widgets.TemplateLint do
   # JavaScript's `trim` and `\s`.
   @space "[\\x{9}-\\x{d} \\x{a0}\\x{1680}\\x{2000}-\\x{200a}\\x{2028}\\x{2029}\\x{202f}\\x{205f}\\x{3000}\\x{feff}]"
   @key_states ~w(missing empty value)
+  # The formatters that rewrite a known text (`formatted`).
+  @rewrites ~w(upper lower capitalize trim truncate)
 
   @doc "The shared rule table (the decoded rules.json)."
   def table, do: @table
@@ -91,13 +94,20 @@ defmodule Castmill.Widgets.TemplateLint do
         Process.put(@render_budget, @rendered_bytes)
 
         try do
-          walk(template, "/template", ctx, {[], []})
-        catch
-          @too_complex ->
-            limit = %{"limit" => @rendered_bytes}
-            {[finding("bindings-too-complex", "/template", nil, limit)], []}
+          {findings, data_keys} = walk(template, "/template", ctx, {[], []})
+
+          # Past the render budget the css checks are incomplete: only they give way.
+          if Process.get(@too_complex) do
+            limit =
+              finding("bindings-too-complex", "/template", nil, %{"limit" => @rendered_bytes})
+
+            {Enum.reject(findings, &(&1.rule in @css_rule_ids)) ++ [limit], data_keys}
+          else
+            {findings, data_keys}
+          end
         after
           Process.delete(@render_budget)
+          Process.delete(@too_complex)
         end
       else
         {[finding("unknown-type", "/template", nil, %{"type" => nil})], []}
@@ -470,8 +480,40 @@ defmodule Castmill.Widgets.TemplateLint do
   # empties the fmt), never key paths, formatter syntax or comparison operands. Switches
   # on the same key pick the same case, and keys read twice agree. "" is among the texts
   # of every value that can be empty (`first` skips it).
-  defp texts(value),
-    do: value |> assignments() |> Enum.flat_map(&renderings(value, &1)) |> printed()
+  #
+  # Once rendering runs out of budget (`spend`), every value renders @unknown.
+  defp texts(value) do
+    if Process.get(@too_complex) do
+      [@unknown]
+    else
+      value
+      |> assignments(
+        %{cases: %{}, keys: %{}, element: nil, top: true},
+        &(&2 == :case or not own_key?(&1))
+      )
+      |> Enum.flat_map(&renderings(value, &1))
+      |> printed()
+    end
+  catch
+    @too_complex ->
+      Process.put(@too_complex, true)
+      [@unknown]
+  end
+
+  # `texts` for checks other than the css rules, on a render budget of their own, so
+  # they do not depend on where in the walk the css checks ran out of it.
+  defp own_budget_texts(value) do
+    {budget, complex} = {Process.get(@render_budget), Process.get(@too_complex)}
+    Process.put(@render_budget, @rendered_bytes)
+    Process.delete(@too_complex)
+
+    try do
+      texts(value)
+    after
+      Process.put(@render_budget, budget)
+      if complex, do: Process.put(@too_complex, true)
+    end
+  end
 
   # What a rendering knows. `cases`: the case each switch key that several switches read
   # takes (a label, or nil: no label matches, so `default`). `keys`: whether each key
@@ -484,13 +526,11 @@ defmodule Castmill.Widgets.TemplateLint do
   # Every combination of the cases of the keys several switches read, then of the states
   # of the keys several key bindings or fmt placeholders read. Keys that would make more
   # than `cssCandidates` combinations stay independent (more texts, never fewer).
-  defp assignments(value) do
+  defp assignments(value, base, keep) do
     found = reads(value)
     cases = for {:case, key, labels} <- found, do: {key, labels}
     switch_reads = Enum.frequencies_by(cases, &elem(&1, 0))
-    # Each list element has its own `$` keys.
-    key_reads =
-      Enum.frequencies(for {:key, key} <- found, not String.starts_with?(key, "$"), do: key)
+    key_reads = Enum.frequencies(for {:key, key} <- found, do: key)
 
     labels =
       Enum.reduce(cases, %{}, fn {key, names}, acc ->
@@ -499,12 +539,12 @@ defmodule Castmill.Widgets.TemplateLint do
 
     all =
       for key <- sorted_keys(switch_reads),
-          switch_reads[key] > 1,
-          reduce: [%{cases: %{}, keys: %{}, element: nil, top: true}] do
+          switch_reads[key] > 1 and keep.(key, :case),
+          reduce: [base] do
         all -> expand(all, labels[key], &put_in(&1, [:cases, key], &2))
       end
 
-    for key <- sorted_keys(key_reads), key_reads[key] > 1, reduce: all do
+    for key <- sorted_keys(key_reads), key_reads[key] > 1 and keep.(key, :key), reduce: all do
       all -> expand(all, @key_states, &put_in(&1, [:keys, key], &2))
     end
   end
@@ -567,16 +607,24 @@ defmodule Castmill.Widgets.TemplateLint do
   defp rendered(%{"list" => list}, at) when is_map(list), do: list_renderings(list, at)
   defp rendered(%{"first" => first}, at) when is_list(first), do: first_renderings(first, at)
 
+  # The case of a switch its key's literal picks, or its assigned case, or every case; ""
+  # when none applies.
   defp rendered(%{"switch" => %{"cases" => cases} = switch}, at) when is_map(cases) do
     key = switch["key"]
     fallback = if Map.has_key?(cases, "default"), do: [], else: [""]
 
+    label =
+      case literal_label(key, cases, at) do
+        :unknown when is_binary(key) and is_map_key(at.cases, key) -> at.cases[key]
+        label -> label
+      end
+
     cond do
-      not (is_binary(key) and Map.has_key?(at.cases, key)) ->
+      label == :unknown ->
         Enum.uniq(union(sorted_values(cases), at) ++ fallback)
 
-      Map.has_key?(cases, at.cases[key]) ->
-        renderings(cases[at.cases[key]], at)
+      Map.has_key?(cases, label) ->
+        renderings(cases[label], at)
 
       fallback == [] ->
         renderings(cases["default"], at)
@@ -603,6 +651,34 @@ defmodule Castmill.Widgets.TemplateLint do
 
   # A part of a larger text.
   defp inner(at), do: %{at | top: false}
+
+  # The case label a switch's key picks when it reads a known literal
+  # (`resolveSwitchBinding` matches `String(value)`): nil when it matches no label (or is
+  # missing or null), so `default`; :unknown when unknown (a value whose text both
+  # implementations may print differently, or a label every object inherits).
+  defp literal_label(key, cases, at) do
+    label =
+      case literal_value(key, at) do
+        :missing -> nil
+        {:ok, nil, _outer} -> nil
+        {:ok, value, _outer} when is_binary(value) or is_boolean(value) -> to_string(value)
+        {:ok, value, _outer} when is_number(value) -> whole_text(value)
+        _unknown -> :unknown
+      end
+
+    cond do
+      label in [nil, :unknown] or Map.has_key?(cases, label) -> label
+      label in @inherited_keys or label == "__proto__" -> :unknown
+      true -> nil
+    end
+  end
+
+  # A whole number as JavaScript's `String` prints it, or :unknown.
+  defp whole_text(value) do
+    if trunc(value) == value and abs(value) < 1.0e15,
+      do: Integer.to_string(trunc(value)),
+      else: :unknown
+  end
 
   # @kept prints "" in a concat and a joined list.
   defp printed(texts), do: texts |> Enum.map(&if(&1 == @kept, do: "", else: &1)) |> Enum.uniq()
@@ -634,7 +710,23 @@ defmodule Castmill.Widgets.TemplateLint do
   defp in_list(at, element),
     do: %{cases: outside(at.cases), keys: outside(at.keys), element: element, top: false}
 
-  defp outside(map), do: Map.reject(map, fn {key, _} -> String.starts_with?(key, "$") end)
+  defp outside(map), do: Map.reject(map, fn {key, _} -> own_key?(key) end)
+
+  # A key a list item reads from its own element.
+  defp own_key?(key), do: String.starts_with?(key, "$")
+
+  # The texts a list item renders for one element: the switches it has on the same
+  # element key pick the same case, unless the element's literal already picks their
+  # label (`literal_label`, the switch `rendered`). Element keys read twice stay independent: each may read
+  # any text of a literal element.
+  defp item_renderings(item, at) do
+    item
+    |> assignments(at, fn key, kind ->
+      kind == :case and own_key?(key) and literal_label(key, %{}, at) == :unknown
+    end)
+    |> Enum.flat_map(&renderings(item, &1))
+    |> Enum.uniq()
+  end
 
   defp element_key?(key),
     do: is_binary(key) and (key == "$" or String.starts_with?(key, "$."))
@@ -729,7 +821,7 @@ defmodule Castmill.Widgets.TemplateLint do
   # elements only known on the player can have any length.
   defp list_renderings(list, at) do
     render = fn
-      element when is_map_key(list, "item") -> renderings(list["item"], in_list(at, element))
+      element when is_map_key(list, "item") -> item_renderings(list["item"], in_list(at, element))
       {:literal, value, outer} -> renderings(value, outer)
       {:unknown, texts} -> Enum.uniq([@unknown | texts])
     end
@@ -1144,13 +1236,16 @@ defmodule Castmill.Widgets.TemplateLint do
           Enum.uniq([@unknown, "" | element_texts(path, at)])
       end
 
-    {outputs, empty} =
-      Enum.reduce(formatters, {Enum.reject(value, &(&1 == "")), "" in value}, fn
-        {"default", [text]}, {outputs, empty} ->
-          {if(empty and text != "", do: Enum.uniq(outputs ++ [text]), else: outputs),
-           empty and text == ""}
+    # Whether the value is a known string (the rewriting formatters keep it one).
+    string = match?({:ok, value, _outer} when is_binary(value), literal_value(path, at))
 
-        {name, args}, {outputs, empty} ->
+    {outputs, empty, _string} =
+      Enum.reduce(formatters, {Enum.reject(value, &(&1 == "")), "" in value, string}, fn
+        {"default", [text]}, {outputs, empty, string} ->
+          {if(empty and text != "", do: Enum.uniq(outputs ++ [text]), else: outputs),
+           empty and text == "", string}
+
+        {name, args}, {outputs, empty, string} ->
           {for(
              text <- outputs,
              text != @kept,
@@ -1158,7 +1253,8 @@ defmodule Castmill.Widgets.TemplateLint do
              text != "",
              uniq: true,
              do: text
-           ), empty or Enum.any?(outputs, &formatter_empties?(name, args, &1))}
+           ), empty or Enum.any?(outputs, &formatter_empties?(name, args, &1, string)),
+           name in @rewrites}
       end)
 
     if empty, do: outputs ++ [""], else: outputs
@@ -1166,12 +1262,22 @@ defmodule Castmill.Widgets.TemplateLint do
 
   # Whether a formatter can empty a value that renders `text`: a @kept value formats as
   # "" (a list is no text), @unknown can be any value, and the formatters that do not
-  # rewrite a known text can fail on it; the others empty it only when they rewrite it
-  # to "".
-  defp formatter_empties?(name, args, text) do
-    text == @kept or String.contains?(text, @unknown) or
-      name not in ~w(upper lower capitalize trim truncate) or formatted(name, args, text) == ""
+  # rewrite a known text can fail on it, except `number` on a known `string` that is not
+  # blank, with a whole number of decimals up to 20 or none (`formatNumber` keeps or
+  # formats it); the others empty it only when they rewrite it to "".
+  defp formatter_empties?(name, args, text, string) do
+    cond do
+      text == @kept or String.contains?(text, @unknown) -> true
+      name == "number" -> not (string and formatted("trim", [], text) != "" and decimals?(args))
+      true -> name not in @rewrites or formatted(name, args, text) == ""
+    end
   end
+
+  defp decimals?([]), do: true
+  defp decimals?(["auto" | _]), do: true
+
+  defp decimals?([decimals | _]),
+    do: Regex.match?(~r/\A[0-9]+\z/, decimals) and String.to_integer(decimals) <= 20
 
   # A non-empty text after a formatter (`FORMATTERS`). @unknown is unknown text that has
   # no case, is never a space and is at least one character long.
@@ -1302,8 +1408,14 @@ defmodule Castmill.Widgets.TemplateLint do
   # labels are values to match, so only the case values are bindings.
   @resolved_fields %{"cond" => ~w(then else), "list" => ~w(item)}
 
+  # A key binding's `default` is literal data (`resolveBinding` returns it as is).
   defp child_bindings(value) do
-    Enum.flat_map(sorted_entries(value), fn
+    literal_default = binding_kind(value) == "key"
+
+    value
+    |> sorted_entries()
+    |> Enum.reject(&(literal_default and elem(&1, 0) == "default"))
+    |> Enum.flat_map(fn
       {op, spec} when op in ~w(switch cond list) and is_map(spec) ->
         own = if Map.has_key?(spec, "key"), do: [{[op, "key"], spec["key"], false}], else: []
 
@@ -1455,7 +1567,7 @@ defmodule Castmill.Widgets.TemplateLint do
         |> add_if(
           node["style"]
           |> style_values()
-          |> texts()
+          |> own_budget_texts()
           |> Enum.any?(&String.contains?(&1, "data:image")),
           finding("animated-data-uri", anim_path, node)
         )
@@ -1546,7 +1658,7 @@ defmodule Castmill.Widgets.TemplateLint do
 
   defp mounted_copies(%{"list" => true}, %{"activeOnly" => true, "pageSize" => size} = opts)
        when size == 1 do
-    if opts["transition"] |> texts() |> Enum.any?(&renders?(&1, "slide-left")),
+    if opts["transition"] |> own_budget_texts() |> Enum.any?(&renders?(&1, "slide-left")),
       do: 2,
       else: 1
   end

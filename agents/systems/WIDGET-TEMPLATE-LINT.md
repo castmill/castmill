@@ -139,8 +139,15 @@ Notes on the choices:
   same case, and keys that several key bindings or fmt placeholders read
   agree on being missing, empty or set: the value is rendered once per
   combination of those (at most `limits.cssCandidates`, 64; other keys stay
-  independent, more texts, never fewer), and a list item's `$` keys are
-  always independent (they read each element). For the whole style value
+  independent, more texts, never fewer). A list item's `$` keys read each
+  element, so they are assigned inside each element's scope, never from
+  outside: switches on the same `$` key pick the same case for that element,
+  a switch whose `$` key reads a known literal (a text, boolean, whole number,
+  null or missing key) renders only the case `String(value)` picks (other
+  literals, such as fractions or arrays, are assigned like unknown keys), and other
+  `$` keys read twice stay independent. A key binding's `default` is literal
+  data (the player returns it as is), not a binding. `number` keeps a known
+  non-blank string (with no or 0-20 whole decimals), so it is not empty. For the whole style value
   (no text around it), a text that is still being built only keeps what a
   later part can change: the text up to its last `cssBreak` outside quotes
   and `url(` is final, so it is checked on its own and the text goes on from
@@ -151,11 +158,15 @@ Notes on the choices:
   build more than `limits.renderedBytes` (1 MB) of text for one template
   (each rendering also costs `limits.renderingCost`, 16 bytes, plus one per
   text it returns, so re-walking large literals is bounded too). It then
-  reports the warning `bindings-too-complex` instead of the walk's findings:
-  the CSS of those bindings was not fully checked for Chrome 38, so the
-  widget still saves (it is not an error), and the author is asked to
-  simplify them. No partial result is reported, since it could miss a
-  problem. So `{concat: ["inline-gr", "id"]}` is read as `inline-grid` and
+  reports the warning `bindings-too-complex` instead of the walk's CSS
+  findings: the CSS of those bindings was not fully checked for Chrome 38,
+  so that part does not block saving (it is not an error), and the author is
+  asked to simplify them. No partial CSS result is reported, since it could
+  miss a problem. Only the CSS rendering shares that budget: the structural,
+  engine and binding checks still run and report their errors, and the
+  values other checks render (a list's `transition`, an animated node's
+  style) get a budget of their own, so where the CSS ran out never changes
+  them. So `{concat: ["inline-gr", "id"]}` is read as `inline-grid` and
   `{concat: ["url(https://x/a#abcdef12", ")"]}` as one URL. A value only known on the
   player (a key's value, a fmt placeholder) renders as `opaque` (U+FDD0, or
   `""`), unknown text that patterns never read as a token or a token
