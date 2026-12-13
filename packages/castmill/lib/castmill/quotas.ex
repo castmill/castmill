@@ -393,9 +393,11 @@ defmodule Castmill.Quotas do
 
   @doc """
   Narrows a media `query` to the media whose upload still reserves storage:
-  its `reserved_until` has not passed. Media still uploading or transcoding
-  has no files yet, so the size its upload reserved counts instead and
-  concurrent uploads cannot exceed the limits.
+  it is still `:uploading` or `:transcoding` and its `reserved_until` has not
+  passed. Such media has no files yet, so the size its upload reserved counts
+  instead and concurrent uploads cannot exceed the limits. `:ready` and
+  `:failed` are terminal: media in them never reserves storage nor matches
+  the transcoders' updates again, however it got there.
 
   Only the server sets `reserved_until`: `Castmill.Resources.create_media/2`
   when it reserves the upload, and the transcoders, which only update media
@@ -404,12 +406,15 @@ defmodule Castmill.Quotas do
   (clearing `reserved_until`) by storing the files and setting the media
   `:ready`, or by setting it `:failed`, under the storage lock
   (`Castmill.Resources.complete_media_transcode/3`,
-  `Castmill.Resources.fail_media_transcode/3`). Other media edits (a rename,
-  a status change) neither extend nor bring back a reservation.
+  `Castmill.Resources.fail_media_transcode/3`). Other media edits (a rename)
+  neither extend nor bring back a reservation.
   """
   def reserving_uploads(query) do
     now = DateTime.utc_now()
-    from(m in query, where: m.reserved_until > ^now)
+
+    from(m in query,
+      where: m.status in [:uploading, :transcoding] and m.reserved_until > ^now
+    )
   end
 
   defp media_upload_bytes(query) do

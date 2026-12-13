@@ -71,12 +71,14 @@ Uploaded media has no files until it is transcoded, so `create_media` records
 the upload size in the media's `meta["upload_size"]`
 (`Quotas.upload_reservation_key/0`) and sets `medias.reserved_until`
 (`Quotas.upload_reservation_expiry/0`). Storage usage counts the upload size
-while `reserved_until` has not passed (`Quotas.reserving_uploads/1`); once the
-media is `:ready` its files count instead (`:failed` media reserves nothing).
-Only the server sets either: a client-supplied size is dropped, and
-`reserved_until` is not castable, so ordinary media edits (a rename or a
-status change through `Resources.update_media/2`, which bump `updated_at`)
-neither extend nor revive a reservation.
+while the media is still `:uploading` or `:transcoding` and `reserved_until`
+has not passed (`Quotas.reserving_uploads/1`); once the media is `:ready` its
+files count instead (`:failed` media reserves nothing). `:ready` and `:failed`
+are terminal however they were set. Only the server sets the size,
+`reserved_until` and the status: a client-supplied size is dropped, and
+`Resources.update_media/2` (`Media.update_changeset/2`) accepts only the name,
+so ordinary media edits (which bump `updated_at`) neither extend nor revive a
+reservation.
 
 The reservation ends with one terminal transition, in a single transaction
 under the storage quota lock, for both the image and the video transcoder:

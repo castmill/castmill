@@ -438,6 +438,22 @@
       "error": 0
     },
     {
+      "name": "move a node out of the template writes the nodes it removes",
+      "ops": [
+        {
+          "op": "move",
+          "from": "node:b",
+          "path": "/fixtures/0/data/saved"
+        }
+      ],
+      "values": {
+        "/fixtures/0/data/saved/components/0/$id": "c"
+      },
+      "absent": ["/template/components/1"],
+      "touched": ["#root/components", "#b", "#c", "/fixtures/0/data/saved"],
+      "reads": ["/fixtures"]
+    },
+    {
       "name": "move into itself",
       "ops": [
         {

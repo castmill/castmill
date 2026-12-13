@@ -258,6 +258,20 @@
     "immediateRender",
     "overwrite"
   ],
+  "inheritedKeys": [
+    "__defineGetter__",
+    "__defineSetter__",
+    "__lookupGetter__",
+    "__lookupSetter__",
+    "__proto__",
+    "constructor",
+    "hasOwnProperty",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "toLocaleString",
+    "toString",
+    "valueOf"
+  ],
   "limits": {
     "templateBytes": 240000,
     "cssCandidates": 64,

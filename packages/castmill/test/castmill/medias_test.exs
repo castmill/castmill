@@ -47,16 +47,17 @@ defmodule Castmill.MediasTest do
       assert Resources.list_resources(Media, %{organization_id: organization.id}) == []
     end
 
-    test "update_media/1 updates the media's status and status_message" do
+    test "update_media/1 ignores status and status_message (server-owned)" do
       network = network_fixture()
       organization = organization_fixture(%{network_id: network.id})
       media = media_fixture(%{organization_id: organization.id})
 
-      update_attrs = %{status: :transcoding, status_message: "Transcoding started"}
+      update_attrs = %{name: "renamed", status: :failed, status_message: "client failure"}
 
-      assert {:ok, media} = Resources.update_media(media, update_attrs)
-      assert media.status == :transcoding
-      assert media.status_message == "Transcoding started"
+      assert {:ok, updated} = Resources.update_media(media, update_attrs)
+      assert updated.name == "renamed"
+      assert updated.status == media.status
+      assert updated.status_message == media.status_message
     end
 
     test "changeset with :failed status requires status_message" do
@@ -87,18 +88,6 @@ defmodule Castmill.MediasTest do
       }
 
       assert {:ok, _media} = Resources.create_media(valid_attrs)
-    end
-
-    test "update_media/1 updates the media's transcoding status and progress message" do
-      network = network_fixture()
-      organization = organization_fixture(%{network_id: network.id})
-      media = media_fixture(%{organization_id: organization.id})
-
-      update_attrs = %{status: :transcoding, status_message: "30% completed"}
-
-      assert {:ok, media} = Resources.update_media(media, update_attrs)
-      assert media.status == :transcoding
-      assert media.status_message == "30% completed"
     end
 
     test "changeset with :transcoding status requires status_message" do
