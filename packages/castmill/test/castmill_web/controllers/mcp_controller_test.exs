@@ -747,6 +747,38 @@ defmodule CastmillWeb.MCPControllerTest do
       refute Jason.encode!(action.arguments) =~ "s1gn"
     end
 
+    test "secrets in URLs used as map keys are never stored in the activity log", %{
+      secret: secret,
+      agent: agent,
+      organization: organization
+    } do
+      call_tool(secret, "api_request", %{
+        "method" => "GET",
+        "path" => "/playlists",
+        "query" => %{
+          "labels" => %{
+            "https://user:pa55word@files.example.com/logo.png?sig=s1gn" => "Logo",
+            "https://files.example.com/logo.png?[REDACTED]" => "Plain"
+          }
+        }
+      })
+
+      assert %{data: [action]} = Agents.list_actions(organization.id, %{"agent_id" => agent.id})
+
+      assert action.arguments["query"]["labels"] |> Map.values() |> Enum.sort() == [
+               "Logo",
+               "Plain"
+             ]
+
+      assert action.arguments["query"]["labels"]
+             |> Map.keys()
+             |> Enum.all?(&String.starts_with?(&1, "https://files.example.com/logo.png?"))
+
+      refute Jason.encode!(action.arguments) =~ "pa55word"
+      refute Jason.encode!(action.arguments) =~ "s1gn"
+      refute (action.error || "") =~ "pa55word"
+    end
+
     test "adjacent URLs are each redacted in the activity log", %{
       secret: secret,
       agent: agent,

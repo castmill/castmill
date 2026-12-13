@@ -315,18 +315,26 @@ defmodule CastmillWeb.MCP.Server do
   end
 
   # Argument values whose keys may hold secrets (e.g. widget integration
-  # credentials sent through `api_request`) are never stored in the log.
+  # credentials sent through `api_request`) are never stored in the log. URLs
+  # in string keys are redacted like values; keys that collapse to the same
+  # text get a numeric suffix so no entry is lost.
   defp redact(map) when is_map(map) do
-    Map.new(map, fn {key, value} ->
-      if sensitive_key?(key),
-        do: {key, "[REDACTED]"},
-        else: {key, redact(value)}
+    map
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.reduce(%{}, fn {key, value}, acc ->
+      value = if sensitive_key?(key), do: "[REDACTED]", else: redact(value)
+      Map.put(acc, unique_key(acc, redact(key)), value)
     end)
   end
 
   defp redact(list) when is_list(list), do: Enum.map(list, &redact/1)
   defp redact(value) when is_binary(value), do: redact_url_parts(value, false)
   defp redact(value), do: value
+
+  defp unique_key(map, key, n \\ 1) do
+    candidate = if n == 1, do: key, else: "#{key} (#{n})"
+    if Map.has_key?(map, candidate), do: unique_key(map, key, n + 1), else: candidate
+  end
 
   defp sensitive_key?(key) do
     Regex.match?(
@@ -358,7 +366,8 @@ defmodule CastmillWeb.MCP.Server do
 
   defp sensitive_values(map) when is_map(map) do
     Enum.flat_map(map, fn {key, value} ->
-      if sensitive_key?(key), do: value_strings(value), else: sensitive_values(value)
+      sensitive_values(key) ++
+        if sensitive_key?(key), do: value_strings(value), else: sensitive_values(value)
     end)
   end
 
