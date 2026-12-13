@@ -73,6 +73,9 @@ A Castmill OS PC runs one Castmill device per connected output. A video wall
 makes one device fill a grid of the PC's outputs (castmill-os ADR-0013,
 `Castmill.OsDisplays`):
 
+Walls built from several independent players are a separate, proposed
+feature: see [VIDEO-WALLS.md](VIDEO-WALLS.md).
+
 - **The PC of a device** is the machine ID in the hardware ID it registered
   with (`<32 hex>-<output>`), never what it reports later.
 - The device app reports `getDisplays` with `displays:report` after login and

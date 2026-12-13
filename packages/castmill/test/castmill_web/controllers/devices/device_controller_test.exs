@@ -96,7 +96,28 @@ defmodule CastmillWeb.DeviceControllerTest do
         |> post("/devices/#{device.id}/info", %{"info" => info})
 
       assert response(conn, 204)
-      assert Castmill.Devices.get_device(device.id).info == info
+      stored = Castmill.Devices.get_device(device.id)
+      assert stored.info == info
+      assert stored.version == "1.2.3"
+    end
+
+    test "keeps the version when the player reports none", %{organization: organization} do
+      {:ok, devices_registration} =
+        device_registration_fixture(%{hardware_id: "no-version-hw-id", pincode: "nover123"})
+
+      {:ok, {device, token}} =
+        Castmill.Devices.register_device(organization.id, devices_registration.pincode, %{
+          name: "No Version Device"
+        })
+
+      conn =
+        build_conn()
+        |> put_req_header("accept", "application/json")
+        |> put_req_header("authorization", Enum.join(["Bearer", token], " "))
+        |> post("/devices/#{device.id}/info", %{"info" => %{"appType" => "Electron"}})
+
+      assert response(conn, 204)
+      assert Castmill.Devices.get_device(device.id).version == device.version
     end
 
     test "stores player capabilities", %{organization: organization} do

@@ -186,8 +186,9 @@ defmodule CastmillWeb.DeviceController do
 
   def info(conn, %{"info" => info}) when is_map(info) do
     device = conn.assigns.current_actor
+    info = sanitize_device_info(info)
 
-    case Devices.update_device(device, %{info: sanitize_device_info(info)}) do
+    case Devices.update_device(device, Map.merge(%{info: info}, reported_version(info))) do
       {:ok, device} ->
         # Let open dashboards refresh capabilities without a page reload.
         Phoenix.PubSub.broadcast(Castmill.PubSub, "device_updates:#{device.id}", %{
@@ -202,6 +203,16 @@ defmodule CastmillWeb.DeviceController do
   end
 
   def info(conn, _params), do: send_resp(conn, :bad_request, "")
+
+  # The version column (listed and sorted in the dashboard) holds a
+  # placeholder from registration until the player reports its version.
+  @max_version_length 255
+  defp reported_version(%{"appVersion" => version})
+       when is_binary(version) and version != "" and
+              byte_size(version) <= @max_version_length,
+       do: %{version: version}
+
+  defp reported_version(_info), do: %{}
 
   # Keeps the metadata this server knows, dropping unknown or invalid
   # entries, so players newer than the server can still report the rest.

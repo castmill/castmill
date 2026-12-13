@@ -8,6 +8,8 @@ public final class Args {
   public String rootMode;
   public String baseUrl;
   public String selftestDir;
+  /** Test-run of a downloaded update (see {@link Preflight}); a permanent contract. */
+  public boolean preflight;
 
   public static Args parse(String[] argv) {
     Args a = new Args();
@@ -33,6 +35,8 @@ public final class Args {
       } else if ("--base-url".equals(k)) {
         a.baseUrl = v;
         i++;
+      } else if ("--preflight".equals(k)) {
+        a.preflight = true;
       } else if ("--selftest".equals(k)) {
         a.selftestDir = v;
         i++;

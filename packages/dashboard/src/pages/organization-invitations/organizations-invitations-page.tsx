@@ -167,13 +167,10 @@ const OrganizationsInvitationPage = () => {
         throw new Error('Signup failed');
       }
 
+      const { user, token: sessionToken } = await signupResponse.json();
+      await loginUser({ user, token: sessionToken });
       toast.success(t('organizations.invitation.accountCreated'));
-
-      // Redirect to login — the user will authenticate with their new passkey
-      // and be redirected back to the invitation page to accept it
-      navigate(
-        `/login?redirectTo=${encodeURIComponent(window.location.pathname + window.location.search)}`
-      );
+      navigate(`/org/${invitation()!.organization_id}/organization`);
     } catch (error: any) {
       console.error('Signup error:', error);
       // Dismissed passkey dialog: let them try again without an error.

@@ -72,6 +72,9 @@ defmodule CastmillWeb.AndromoteController do
       {:error, :not_enrolled} ->
         error(conn, :conflict, "not_enrolled")
 
+      {:error, :updating} ->
+        error(conn, :conflict, "updating")
+
       {:error, _} ->
         error(conn, :conflict, "session_conflict")
     end
@@ -108,6 +111,15 @@ defmodule CastmillWeb.AndromoteController do
 
       _ ->
         error(conn, :not_found, "not_found")
+    end
+  end
+
+  @doc "Asks the agent to update itself to the newest Andromote version."
+  def update(conn, %{"device_id" => device_id}) do
+    case Andromote.request_update(device_id, user_id(conn)) do
+      {:ok, _} -> json(conn, Andromote.status(device_id))
+      {:error, :not_found} -> error(conn, :not_found, "not_found")
+      {:error, reason} -> error(conn, :conflict, Atom.to_string(reason))
     end
   end
 
