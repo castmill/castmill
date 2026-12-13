@@ -67,12 +67,19 @@ Notes on the choices:
 - `malformed-binding` is an error: the player calls `resolveKey(key)`
   without checking, so a `switch` without a string `key` and a `cases`
   object, a `cond` without a string `key`, a `key` binding whose key is not
-  a string, or a `list` `where` condition without a key throws. Bindings are
-  recognised in the precedence of `resolveOption`; the object of a
+  a string, or a `list` `where` condition without a key throws. Only what
+  the player resolves is checked: `when`, a group's `context`, and the
+  entries of `style`, of `$styles` styles and of the opts the component reads
+  (ignored keys and opts only get their warning). A key or opt the player
+  reads entry by entry instead of resolving it whole lists those entries in
+  `rules.json` (`keyEntries`, `optEntries`: a text's `editable` `key`/`label`,
+  its `autofit` sizes); other entries are not checked.
+  Bindings are recognised in the precedence of `resolveOption`, and a binding
+  only resolves the fields of its own kind: the object of a
   `switch`/`cond`/`list` is its spec (switch case labels are values to
-  match, not operators), and only `when` and `context` are node-level
-  bindings (`style`, `opts`, `editable`, `filter` hold one per entry), as in
-  `TemplateBindings`.
+  match, comparison operands are literal, a `where` condition only resolves
+  its key, and a list's `items`/`where` are only read when they are arrays),
+  and other operators beside it are ignored.
 - `switch-default` is an error: `@shape`/`@size` are undefined on old players,
   so a switch on them without `default` renders nothing exactly there.
 - Weather-specific conventions (30 s chapter loops, the 4-layer budget per
