@@ -68,6 +68,8 @@ interface RuleTable {
   css: Record<string, CssRule>;
   genericFontFamilies: string[];
   animationProperties: string[];
+  /** The keys every plain object has (`Object.prototype`): `Model.get` reads them. */
+  inheritedKeys: string[];
   limits: {
     templateBytes: number;
     cssCandidates: number;
@@ -729,17 +731,34 @@ const isElementKey = (key: Json): key is string =>
 /**
  * The literal a `$` key reads from a literal list element (`resolveKey`,
  * `Model.get`) when each step is an own key of an object that is not a
- * binding (bindings resolve before the item reads them).
+ * binding (bindings resolve before the item reads them), or MISSING when a
+ * step is neither an own nor an inherited key of such an object (the key
+ * fails, so a binding takes its default). An own `__proto__` key becomes the
+ * copied element's prototype (`resolveDeep`), so reading it, or a key it may
+ * supply, is unknown.
  */
-const literalValue = (key: Json, at: Assignment) => {
+const MISSING = 'missing';
+const PROTO = '__proto__';
+const literalValue = (
+  key: Json,
+  at: Assignment
+): { value: Json; outer: Assignment } | typeof MISSING | undefined => {
   const element = at.element;
   if (!element || !('value' in element) || !isElementKey(key)) return undefined;
   let value = element.value;
   if (key !== '$')
     for (const step of key.slice(2).split('.')) {
-      if (step.indexOf('[') >= 0 || !isObject(value) || bindingKind(value))
+      if (
+        step.indexOf('[') >= 0 ||
+        step === PROTO ||
+        !isObject(value) ||
+        bindingKind(value)
+      )
         return undefined;
-      if (!has(value, step)) return undefined;
+      if (!has(value, step))
+        return RULES.inheritedKeys.indexOf(step) < 0 && !has(value, PROTO)
+          ? MISSING
+          : undefined;
       value = value[step];
     }
   return { value, outer: element.outer };
@@ -834,14 +853,15 @@ const rendered = (value: Json, at: Assignment): string[] => {
 
 const keyRenderings = (binding: Record<string, Json>, at: Assignment) => {
   const literal = literalValue(binding.key, at);
-  if (literal) return renderings(literal.value, literal.outer);
+  if (literal && literal !== MISSING)
+    return renderings(literal.value, literal.outer);
   // `resolveBinding` returns the default as is: a binding there never resolves.
   const missing = isObject(binding.default)
     ? [OBJECT]
     : renderings(binding.default, at);
   const state =
     typeof binding.key === 'string' ? at.keys.get(binding.key) : undefined;
-  if (state === 'missing') return missing;
+  if (literal === MISSING || state === 'missing') return missing;
   if (state === 'empty') return [''];
   return state
     ? [OPAQUE, '']
@@ -872,8 +892,8 @@ const thenApplies = (cond: Record<string, Json>) =>
  * A list renders its results joined (`resolveListBinding`; an array prints
  * comma-joined): each element renders its `item` (whose `$` keys read the
  * element) or itself, and the non-empty results are skipped and limited.
- * `where` can leave out any element and sorting by an element key can put
- * any element anywhere.
+ * `where` can leave out any element and sorting by an element key puts
+ * literal elements in order (`sortedOrder`) or else any element anywhere.
  * A list of elements only known on the player can have any length.
  */
 const listRenderings = (list: Record<string, Json>, at: Assignment) => {
@@ -909,12 +929,47 @@ const listRenderings = (list: Record<string, Json>, at: Assignment) => {
     parts = parts.map((texts) => unique(texts.concat('')));
   // Sorting by a key outside the element keeps the order (one sort key).
   if (isElementKey(list.sort)) {
-    const all = flatUnique(parts);
-    parts = parts.map(() => all);
+    const order = sortedOrder(list, source.values, source.outer);
+    const all = order ? [] : flatUnique(parts);
+    parts = order ? order.map((i) => parts[i]) : parts.map(() => all);
   }
   const skip =
     typeof list.skip === 'number' && list.skip > 0 ? Math.floor(list.skip) : 0;
   return output(joinings(parts, separator, at.top, skip, limit));
+};
+
+/**
+ * The order `resolveListBinding` sorts literal elements in when their sort
+ * keys (`sortKey`) are all known numbers, or all known texts that cannot be
+ * dates (a missing key or null sorts as ""); else undefined.
+ */
+const sortedOrder = (
+  list: Record<string, Json>,
+  values: Json[],
+  outer: Assignment
+) => {
+  const keys: (number | string)[] = [];
+  for (const value of values) {
+    const literal = literalValue(list.sort, inList(outer, { value, outer }));
+    const key =
+      literal === MISSING || (literal && literal.value === null)
+        ? ''
+        : literal && literal.value;
+    if (
+      typeof key !== typeof (keys.length ? keys[0] : key) ||
+      !(typeof key === 'number' || typeof key === 'string') ||
+      (typeof key === 'string' && /[0-9]{4}-[0-9]{2}-[0-9]{2}/.test(key))
+    )
+      return undefined;
+    keys.push(key);
+  }
+  const direction = list.desc ? -1 : 1;
+  return keys
+    .map((key, index) => ({ key, index }))
+    .sort((a, b) =>
+      a.key < b.key ? -direction : a.key > b.key ? direction : a.index - b.index
+    )
+    .map(({ index }) => index);
 };
 
 /**
@@ -962,6 +1017,7 @@ const listSource = (
     return { values: list.items, outer: inner(at) };
   if (typeof list.key !== 'string') return { values: [], outer: at };
   const literal = literalValue(list.key, at);
+  if (literal === MISSING) return { values: [], outer: at };
   if (!literal || (isObject(literal.value) && bindingKind(literal.value)))
     return { texts: elementTexts(list.key, at) };
   const values = Array.isArray(literal.value) ? literal.value : [];
@@ -988,27 +1044,31 @@ const fmtRenderings = (fmt: string, at: Assignment) => {
   const parts = outputs.map((texts) => texts.filter((text) => text !== ''));
   return parts.some((texts) => !texts.length)
     ? ['']
-    : unique(joinings(parts, '', at.top).concat(empty));
+    : printed(joinings(parts, '', at.top).concat(empty));
 };
 
 /**
  * A placeholder renders its value: OPAQUE, or the literal list element it
  * reads, or a `default` it reaches: one applied while the value can be empty
- * (a KEPT value is not empty but prints ""). Other formatters can empty it;
- * `trim`, `truncate` (a whole length) and the case formatters rewrite a known
- * text as the player does, and a formatted number or date renders OPAQUE. ""
- * marks a placeholder that can end empty.
+ * (a KEPT value is not empty and prints "" in the fmt). `trim`, `truncate`
+ * (a whole length) and the case formatters rewrite a known text as the player
+ * does, and a formatted number or date renders OPAQUE; a formatter keeps an
+ * empty value empty and empties a KEPT one (`formatterEmpties`). "" marks a
+ * placeholder that can end empty.
  */
 const fmtOutput = (segment: FmtSegment, at: Assignment): string[] => {
   if ('literal' in segment) return [segment.literal];
   const literal = literalValue(segment.path, at);
   const state = at.keys.get(segment.path);
-  const value = literal
-    ? renderings(literal.value, literal.outer)
-    : state
-      ? [state === 'value' ? OPAQUE : '']
-      : unique([OPAQUE, ''].concat(elementTexts(segment.path, at)));
-  let outputs = value.filter((text) => text !== '' && text !== KEPT);
+  const value =
+    literal === MISSING
+      ? ['']
+      : literal
+        ? fmtValue(literal.value, literal.outer)
+        : state
+          ? [state === 'value' ? OPAQUE : '']
+          : unique([OPAQUE, ''].concat(elementTexts(segment.path, at)));
+  let outputs = value.filter((text) => text !== '');
   let empty = value.indexOf('') >= 0;
   for (const { name, args } of segment.formatters) {
     if (name === 'default') {
@@ -1016,12 +1076,40 @@ const fmtOutput = (segment: FmtSegment, at: Assignment): string[] => {
         outputs.push(args[0]);
       empty = empty && args[0] === '';
     } else {
-      empty = true;
-      outputs = unique(outputs.map((text) => formatted(name, args, text)));
+      empty =
+        empty || outputs.some((text) => formatterEmpties(name, args, text));
+      outputs = unique(
+        outputs
+          .filter((text) => text !== KEPT)
+          .map((text) => formatted(name, args, text))
+          .filter((text) => text !== '')
+      );
     }
   }
-  return empty || value.indexOf(KEPT) >= 0 ? outputs.concat('') : outputs;
+  return empty ? outputs.concat('') : outputs;
 };
+
+/**
+ * The texts a placeholder's literal value prints: a present empty array is
+ * not empty in a fmt (`evaluateFmt`) and prints "", so it renders KEPT.
+ */
+const fmtValue = (value: Json, at: Assignment) =>
+  Array.isArray(value) && !value.length ? [KEPT] : renderings(value, at);
+
+// The formatters that rewrite a known text (`formatted`).
+const REWRITES = ['upper', 'lower', 'capitalize', 'trim', 'truncate'];
+
+/**
+ * Whether a formatter can empty a value that renders `text`: a KEPT value
+ * formats as "" (an array is no text), OPAQUE can be any value, and the
+ * formatters that do not rewrite a known text can fail on it; the others
+ * empty it only when they rewrite it to "".
+ */
+const formatterEmpties = (name: string, args: string[], text: string) =>
+  text === KEPT ||
+  text.indexOf(OPAQUE) >= 0 ||
+  REWRITES.indexOf(name) < 0 ||
+  formatted(name, args, text) === '';
 
 // JavaScript's `trim` and `\s`.
 const SPACE =
@@ -1482,10 +1570,19 @@ const mountedVideos = (node: Json): number => {
   if (spec && spec.deprecated) spec = RULES.components[spec.deprecated];
   if (!spec) return 0;
   if (spec.video === true) return 1;
-  const videos = childNodes(node, spec).reduce<number>(
-    (n, child) => n + mountedVideos(child),
-    0
-  );
+  // A `limit` opt mounts at most that many children (`group.tsx`).
+  const limit =
+    (spec.opts || []).indexOf('limit') >= 0 &&
+    isObject(node.opts) &&
+    typeof node.opts.limit === 'number' &&
+    node.opts.limit >= 0
+      ? Math.floor(node.opts.limit)
+      : Infinity;
+  const videos = childNodes(node, spec)
+    .map(mountedVideos)
+    .sort((a, b) => b - a)
+    .slice(0, limit)
+    .reduce((n, count) => n + count, 0);
   return Math.min(MANY, videos * mountedCopies(spec, node.opts));
 };
 

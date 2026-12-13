@@ -88,7 +88,11 @@ Notes on the choices:
   `eq: null` never holds), the `first` entries up to the first one that
   cannot be empty, a `list`'s joined results, and a `fmt`'s literals and
   the `default` fallbacks it can reach (a `default` after one with a
-  non-empty text never applies; other formatters may empty the value again;
+  non-empty text never applies; other formatters may empty the value again,
+  except that `trim`, `truncate` and the case formatters only empty a known
+  text they rewrite to `""` (a non-empty array that prints `""` stays a
+  value that prints `""` in the fmt, as does a placeholder that reads a
+  literal `[]`, and any formatter empties it);
   `trim`, `truncate` with a whole length and the case formatters rewrite a
   known text exactly as the player does, while a number or date that
   `number` or `date` formats for the player's locale renders as `opaque`),
@@ -108,11 +112,17 @@ Notes on the choices:
   "id"], join: ""}` is `grid`; empty results are left out, then the first
   `skip` dropped and at most `limit` kept, exactly as `resolveListBinding`
   does. `where` can leave out any element, sorting by an element key (`$`,
-  `$.…`) can put any element anywhere (any other sort key is one value for
-  all elements, so the order stays), and a data list (`key`) can have any
+  `$.…`) puts the literal elements in the player's order when their keys
+  are all known numbers or all known texts that cannot be dates (a missing
+  key sorts as `""`; numbers compare as JavaScript doubles), else can put
+  any element anywhere (any other sort key
+  is one value for all elements, so the order stays), and a data list (`key`) can have any
   number of elements. An item's `$` keys read its literal element exactly
   when every step is an own key of a non-binding object (so a `default` there
-  is unreachable), else any text in the element. Every combination of the
+  is unreachable), only the `default` when a step is neither an own nor an
+  inherited (`inheritedKeys`, `Object.prototype`) key of one and the object
+  has no own `__proto__` key (which `resolveDeep` turns into the copied
+  element's prototype), else any text in the element. Every combination of the
   parts of a `concat`, `fmt` or list is rendered (parts with one text join
   once). A data list can print any sequence of its item's texts, and every
   window of a long sequence is also in the short sequence of the results it
@@ -176,6 +186,8 @@ Notes on the choices:
   "Grid Sans" is fine.
 - `video-in-list` counts the videos each list/scroller mounts at once
   against `limits.videoDecoders` (2): videos per item times mounted copies.
+  A group with a literal `limit` mounts at most that many children, so it
+  counts the videos of its `limit` children with the most videos.
   Scrollers and lists mount many copies, except a single-page list
   (`activeOnly: true`, `pageSize: 1`), which mounts one page, or two while a
   `slide-left` transition slides the next page in (any transition text that

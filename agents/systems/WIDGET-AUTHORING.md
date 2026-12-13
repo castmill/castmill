@@ -118,6 +118,8 @@ other. The anchoring has these effects:
   `/template` for the root, else its key anchored to the node containing it)
   and every node inside it (`#<id>`), so it conflicts with concurrent edits of
   its descendants and with stale paths that would now reach the replacement.
+- A `move` out of the template (into a fixture, say) also writes every node it
+  takes out (`#<id>`); moves within the template keep commuting with edits.
 - Ops also **read** keys, which are compared but not logged: `test` and `copy`
   sources with every node inside them, and the positions a path goes through:
   every array an index goes through and every template node a JSON pointer

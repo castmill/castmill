@@ -201,7 +201,7 @@ defmodule Castmill.NetworkStorageLimitTest do
     expire_reservation(lapsed)
     assert {:ok, other} = upload(org_a, reserve_storage: 9 * @mb)
 
-    # A rename (or a status change) bumps updated_at but not the reservation.
+    # A rename bumps updated_at but not the reservation (status is ignored).
     assert {:ok, _} = Resources.update_media(lapsed, %{name: "Renamed", status: :uploading})
 
     assert Quotas.get_network_storage_used(network.id) == 9 * @mb
@@ -213,6 +213,26 @@ defmodule Castmill.NetworkStorageLimitTest do
     assert {:ok, _} = Resources.complete_media_transcode(other.id, org_a.id, %{})
     assert %{found: 0, expired: 1} = Castmill.Workers.JobRecovery.recover_stuck_media()
     assert Repo.get!(Resources.Media, lapsed.id).status == :failed
+  end
+
+  test "media in a terminal status stops reserving storage, however it got there", %{
+    network: network,
+    org_a: org_a
+  } do
+    alias Castmill.Resources
+
+    assert {:ok, media} = upload(org_a, reserve_storage: 6 * @mb)
+    assert Quotas.get_network_storage_used(network.id) == 6 * @mb
+
+    # Set :failed outside the transcoder helpers, leaving reserved_until set.
+    media
+    |> Ecto.Changeset.change(status: :failed, status_message: "failed")
+    |> Repo.update!()
+
+    assert Quotas.get_quota_used_for_organization(org_a.id, :storage) == 0
+    assert Quotas.get_network_storage_used(network.id) == 0
+    assert Castmill.Workers.Helpers.start_transcode(media.id) == :skip
+    assert Repo.get!(Resources.Media, media.id).status == :failed
   end
 
   test "transcoder progress renews the reservation", %{org_a: org_a} do

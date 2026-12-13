@@ -24,7 +24,8 @@ defmodule Castmill.Widgets.Authoring.Ops do
   outside the template), so edits to a node commute with moves of it. A change
   that shifts an array (an `add` or `remove` of an element) writes the whole
   array (`#<parent $id>/components`), and overwriting or removing a value writes
-  its position (the array of an element) and every node inside it. Reads are
+  its position (the array of an element) and every node inside it, as does a
+  `move` for the nodes it takes out of the template. Reads are
   what an op depends on without changing it: `test` and `copy` sources with the
   nodes inside them, and the positions its path goes through: every array an
   index goes through and every template node a JSON pointer goes through
@@ -102,11 +103,13 @@ defmodule Castmill.Widgets.Authoring.Ops do
          {:ok, to_segs, to_fixed} <- target(removed_doc, path),
          {:ok, new_doc, landed, added} <- add(removed_doc, to_segs, value) do
       # Moved nodes keep their $ids, unless the value came from outside the
-      # template with ids the template already has.
+      # template with ids the template already has. Nodes moved out of the
+      # template are gone from it, so the move writes them too.
       ensure_ids(
         new_doc,
         landed,
-        [slot(doc, from_segs) | writes(removed_doc, to_segs, added)],
+        [slot(doc, from_segs) | gone_nodes(doc, from_segs, new_doc)] ++
+          writes(removed_doc, to_segs, added),
         index_reads(doc, from_segs, from_fixed) ++ index_reads(removed_doc, to_segs, to_fixed)
       )
     end
@@ -251,6 +254,11 @@ defmodule Castmill.Widgets.Authoring.Ops do
   end
 
   defp inner_nodes(_doc, _segs), do: []
+
+  # The keys of the template nodes at or under `segs` in `doc` that `new_doc`'s
+  # template no longer has.
+  defp gone_nodes(doc, segs, new_doc),
+    do: inner_nodes(doc, segs) -- inner_nodes(new_doc, ["template"])
 
   # The keys a read of the value at `segs` depends on: the value and every node
   # inside it (their keys are anchored to them).
