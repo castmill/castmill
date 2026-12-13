@@ -186,6 +186,19 @@ function applyOp(doc: Json, op: Json): OpResult {
       if (!sameSegs(from.segs, to.segs) && prefix(from.segs, to.segs)) {
         fail("can't move a value into itself");
       }
+      // Moving a value onto itself changes nothing (RFC 6902); removing it
+      // first could take away the node the destination address names.
+      if (sameSegs(from.segs, to.segs)) {
+        return {
+          doc,
+          writes: [],
+          reads: [
+            ...indexReads(doc, from.segs, from.fixed),
+            ...indexReads(doc, to.segs, to.fixed),
+          ],
+          ids: [],
+        };
+      }
       const removed = remove(doc, from.segs);
       // The destination is resolved again once the value is removed (RFC 6902).
       const dest = target(removed, op.path);
