@@ -175,11 +175,16 @@ function applyOp(doc: Json, op: Json): OpResult {
       const dest = target(removed, op.path);
       const added = add(removed, dest.segs, value);
       // Moved nodes keep their $ids, unless the value came from outside the
-      // template with ids the template already has.
+      // template with ids the template already has. Nodes moved out of the
+      // template are gone from it, so the move writes them too.
       return ensureIds(
         added.doc,
         added.landed,
-        [slot(doc, from.segs), ...writesOf(removed, dest.segs, added.written)],
+        [
+          slot(doc, from.segs),
+          ...goneNodes(doc, from.segs, added.doc),
+          ...writesOf(removed, dest.segs, added.written),
+        ],
         [
           ...indexReads(doc, from.segs, from.fixed),
           ...indexReads(removed, dest.segs, dest.fixed),
@@ -316,6 +321,15 @@ function innerNodes(doc: Json, segs: Segs): string[] {
       ({ segs: nodeSegs, node }) => has(node, '$id') && prefix(segs, nodeSegs)
     )
     .map(({ node }) => '#' + node.$id);
+}
+
+/**
+ * The keys of the template nodes at or under `segs` in `doc` that `newDoc`'s
+ * template no longer has.
+ */
+function goneNodes(doc: Json, segs: Segs, newDoc: Json): string[] {
+  const kept = new Set(innerNodes(newDoc, ['template']));
+  return innerNodes(doc, segs).filter((node) => !kept.has(node));
 }
 
 /**
