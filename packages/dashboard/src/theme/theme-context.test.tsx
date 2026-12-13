@@ -230,6 +230,34 @@ describe('theme-context', () => {
       expect(preferences.save).toHaveBeenNthCalledWith(2, 'user-1', 'dark');
     });
 
+    it('drops queued preference saves when the user signs out', async () => {
+      const preferences = createPreferences();
+      let resolveFirstSave!: () => void;
+      preferences.save.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveFirstSave = resolve;
+          })
+      );
+      const [userId, setUserId] = createSignal<string | undefined>('user-1');
+
+      render(() => (
+        <ThemeProvider userId={userId} preferences={preferences}>
+          <Capture />
+        </ThemeProvider>
+      ));
+
+      api.setTheme('light');
+      api.setTheme('dark');
+      await waitFor(() => expect(preferences.save).toHaveBeenCalledTimes(1));
+
+      setUserId(undefined);
+      setUserId('user-1');
+      resolveFirstSave();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(preferences.save).toHaveBeenCalledTimes(1);
+    });
+
     it('does not save to the server when signed out', () => {
       const preferences = createPreferences();
 
@@ -263,6 +291,34 @@ describe('theme-context', () => {
       expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
       // Loading the server preference must not write it back.
       expect(preferences.save).not.toHaveBeenCalled();
+    });
+
+    it('ignores preferences loaded for a session that has ended', async () => {
+      let resolveLoad!: (preferences: { theme: string }) => void;
+      const preferences = createPreferences('light');
+      preferences.load.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveLoad = resolve;
+          })
+      );
+      const [userId, setUserId] = createSignal<string | undefined>('user-1');
+
+      render(() => (
+        <ThemeProvider userId={userId} preferences={preferences}>
+          <Capture />
+        </ThemeProvider>
+      ));
+
+      // Signing out and back in starts a fresh load for the new session.
+      setUserId(undefined);
+      setUserId('user-1');
+      await waitFor(() => expect(api.theme()).toBe('light'));
+      expect(preferences.load).toHaveBeenCalledTimes(2);
+
+      resolveLoad({ theme: 'dark' });
+      await Promise.resolve();
+      expect(api.theme()).toBe('light');
     });
 
     it('ignores a preference load that resolves after an explicit theme change', async () => {

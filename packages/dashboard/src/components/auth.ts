@@ -1,8 +1,11 @@
 import { Socket } from 'phoenix';
-import { createSignal } from 'solid-js';
+import { batch, createSignal } from 'solid-js';
 import { setStore } from '../store';
 
 import { baseUrl, wsEndpoint } from '../env';
+import { getAuthSession, startAuthSession } from './auth-session';
+
+export { getAuthSession };
 
 class User {
   id?: string;
@@ -138,8 +141,12 @@ export async function loginUser(sessionData?: { user: User; token: string }) {
       });
 
     setStore('socket', socket);
-    setUser(userData);
-    setIsAuthenticated(true);
+    // One update, so observers never see the new session with the old user.
+    batch(() => {
+      startAuthSession();
+      setUser(userData);
+      setIsAuthenticated(true);
+    });
   } catch (error) {
     // Handle network errors (e.g., server is down)
     if (error instanceof TypeError && error.message === 'Failed to fetch') {
@@ -167,8 +174,11 @@ export function updateUser(updates: Partial<User>) {
 }
 
 export function resetSession() {
-  setIsAuthenticated(false);
-  setUser({});
+  batch(() => {
+    startAuthSession();
+    setIsAuthenticated(false);
+    setUser({});
+  });
   authToken = null;
   localStorage.removeItem(AUTH_TOKEN_KEY);
 }
