@@ -160,6 +160,38 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
              Authoring.delete_asset(ctx.organization.id, ctx.user.id, widget.id, "images", "logo")
   end
 
+  test "replacing an asset the draft references by URL is refused, by placeholder allowed",
+       ctx do
+    widget = create(ctx)
+    {:ok, %{draft: draft}} = put(ctx, widget, "logo", image(10))
+    %{"url" => url, "key" => key} = draft.assets["images"]["logo"]
+
+    # Only by placeholder: the placeholder follows the new content.
+    {:ok, _} =
+      Authoring.apply_ops(ctx.organization.id, ctx.user.id, widget.id, draft.revision, [
+        %{
+          "op" => "add",
+          "path" => "/template/style/background",
+          "value" => "{{asset:images.logo}}"
+        }
+      ])
+
+    assert {:ok, %{draft: draft}} = put(ctx, widget, "logo", image(11))
+    %{"url" => url2, "key" => key2} = draft.assets["images"]["logo"]
+    refute key in draft.asset_keys or url == url2
+
+    {:ok, _} =
+      Authoring.apply_ops(ctx.organization.id, ctx.user.id, widget.id, draft.revision, [
+        %{"op" => "add", "path" => "/template/style/background-image", "value" => "url(#{url2})"}
+      ])
+
+    assert {:error, :asset_in_use} = put(ctx, widget, "logo", image(12))
+    # The same content keeps its key, so it can be uploaded again.
+    assert {:ok, %{draft: draft}} = put(ctx, widget, "logo", image(11))
+    assert key2 in draft.asset_keys
+    assert Map.has_key?(Castmill.PublicStorage.Fake.files(), key2)
+  end
+
   test "releasing keeps keys saved items of any widget reference, locking their owner", ctx do
     widget =
       widget_fixture(%{
@@ -234,6 +266,39 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
       assert {:v, ^keys} = Packages.lock_snapshot(fn -> {:v, keys} end)
       assert LockProbe.held?("widget-package:owner-a")
       assert LockProbe.held?("widget-package:owner-b")
+    end)
+  end
+
+  test "lock_snapshot takes the locks of owners it discovers in slug order" do
+    Repo.transaction(fn ->
+      key = "widget-assets/owner-a/1/a.png"
+
+      queries =
+        record_queries(fn ->
+          assert {:v, [^key]} = Packages.lock_snapshot(fn -> {:v, [key]} end, ["owner-b"])
+        end)
+
+      # "owner-a" sorts first: the held "owner-b" lock is released and both
+      # are taken again in order.
+      assert [
+               {:lock, "widget-package:owner-b"},
+               {:lock, "widget-package:owner-a"},
+               {:lock, "widget-package:owner-b"}
+             ] = Enum.filter(queries, &match?({:lock, _}, &1))
+
+      assert LockProbe.held?("widget-package:owner-a")
+      assert LockProbe.held?("widget-package:owner-b")
+
+      # Owners that sort after the held locks are taken without starting over.
+      key = "widget-assets/owner-c/1/c.png"
+
+      queries =
+        record_queries(fn ->
+          assert {:v, [^key]} = Packages.lock_snapshot(fn -> {:v, [key]} end, ["owner-b"])
+        end)
+
+      assert [{:lock, "widget-package:owner-b"}, {:lock, "widget-package:owner-c"}] =
+               Enum.filter(queries, &match?({:lock, _}, &1))
     end)
   end
 

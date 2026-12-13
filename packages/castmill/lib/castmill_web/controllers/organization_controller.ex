@@ -730,14 +730,20 @@ defmodule CastmillWeb.OrganizationController do
         conn,
         %{"organization_id" => organization_id, "widget_id" => widget_id} = params
       ) do
-    with widget when not is_nil(widget) <-
-           Castmill.Widgets.get_organization_widget(organization_id, widget_id),
-         {:ok, updated_widget} <- Castmill.Widgets.update_organization_widget(widget, params) do
-      conn
-      |> put_status(:ok)
-      |> json(Castmill.Widgets.put_access(updated_widget, organization_id))
-    else
-      nil ->
+    actor = conn.assigns[:current_actor] || conn.assigns[:current_user]
+
+    case Castmill.Widgets.Authoring.update_details(
+           organization_id,
+           actor && actor.id,
+           widget_id,
+           params
+         ) do
+      {:ok, updated_widget} ->
+        conn
+        |> put_status(:ok)
+        |> json(Castmill.Widgets.put_access(updated_widget, organization_id))
+
+      {:error, :not_found} ->
         conn
         |> put_status(:not_found)
         |> json(%{error: "Widget not found"})

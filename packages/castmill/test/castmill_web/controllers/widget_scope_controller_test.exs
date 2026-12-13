@@ -136,6 +136,20 @@ defmodule CastmillWeb.WidgetScopeControllerTest do
       assert {widget.is_system, widget.organization_id} == {false, ctx.org_a.id}
     end
 
+    test "a new description is also written to the widget's draft", ctx do
+      {:ok, _draft} = Castmill.Widgets.Authoring.get_draft(ctx.org_a.id, ctx.org_a_widget.id)
+
+      conn =
+        patch(ctx.conn, widgets_path(ctx.org_a, "/#{ctx.org_a_widget.id}"), %{
+          "description" => "Lobby screens"
+        })
+
+      assert %{"description" => "Lobby screens"} = json_response(conn, 200)
+
+      assert {:ok, %{settings: %{"description" => "Lobby screens"}}} =
+               Castmill.Widgets.Authoring.get_draft(ctx.org_a.id, ctx.org_a_widget.id)
+    end
+
     test "invalid updates are reported, not crashed on", ctx do
       conn = patch(ctx.conn, widgets_path(ctx.org_a, "/#{ctx.org_a_widget.id}"), %{"name" => ""})
       assert %{"errors" => %{"name" => _}} = json_response(conn, 422)

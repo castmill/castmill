@@ -184,6 +184,9 @@ placeholder template that is never played.
     (`Packages.lock_snapshot/2`), so a concurrent publish is seen whole and the
     keys can't be released before the clone commits. `release_assets/3` uses
     the same helper, so it also locks the owners of deferred keys it retries.
+    Locks are only taken in slug order: an owner discovered that sorts before
+    a held lock makes the helper roll back to its savepoint (releasing the
+    locks it took) and start over with every owner known (bounded attempts).
   - Assets of organization widgets uploaded as ZIPs (`/widget_assets/<slug>/`,
     deleted with the widget) are copied to the clone's directory and its URLs
     rewritten.
@@ -238,7 +241,9 @@ To add a starter:
 (`options` and `data` are kept when not given; `active: true` makes it the
 active fixture) and `delete_fixture/4` removes one (the first remaining fixture
 becomes active). Both validate against the draft's schemas
-(`Schema.validate_data/2`, `{:invalid_fixture, message}`) and write through
+(`Schema.validate_data/3` with `embedded_images: true`, so `url` sample
+values may also be safe embedded images, `Schema.embedded_image?/1`;
+`{:invalid_fixture, message}`) and write through
 `apply_ops/5` on the current revision, guarded by a `test` of the fixture's
 name, so they log, rebase and broadcast like any write.
 
@@ -270,7 +275,9 @@ file the template references as `{{asset:category.name}}`:
 4. The manifest entry `{path, url, key, size}` is written with an
    `add`/`replace` op on `/assets/...`, logged and broadcast like any write
    (ops can't write `/assets`; only the server does). The key joins the
-   draft's `asset_keys`; a replaced file's key leaves it.
+   draft's `asset_keys`; a replaced file's key leaves it. Replacing a file
+   with different content is refused (`:asset_in_use`) while the draft still
+   contains the old entry's URL or key (the placeholder follows the new file).
 
 `delete_asset/5` refuses while the draft (any section but `assets`) still
 contains the placeholder, the entry's URL or its key (`:asset_in_use`). Files
@@ -319,8 +326,12 @@ Errors are `{code, error}`:
 | 422    | `invalid_op` (with `index`), `invalid_document`, `invalid_fixture`, `invalid_asset`, `invalid` (publish with validation errors; with `report`), `invalid_widget` (changeset `errors`), `unknown_starter`, `not_published`, `quota_exceeded`, `network_storage_exceeded` |
 
 `PATCH /organizations/:id/widgets/:id` still changes only `name` and
-`description` (`Widget.organization_update_changeset/2`); templates are only
-written by publish, through `Widget.changeset/2` and its validation.
+`description` (`Authoring.update_details/4`, through
+`Widget.organization_update_changeset/2`); a new description is also written to
+the draft's `settings.description` (a broadcast draft write), so the next
+publish keeps it. An update that leaves the description unchanged (such as a
+rename) doesn't touch the draft, so an unpublished description edit survives. Templates are only written by publish, through
+`Widget.changeset/2` and its validation.
 
 ## Designer channel
 

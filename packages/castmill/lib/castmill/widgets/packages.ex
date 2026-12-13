@@ -52,6 +52,7 @@ defmodule Castmill.Widgets.Packages do
   alias Castmill.Workers.IntegrationPoller
 
   @kept_versions 10
+  @snapshot_attempts 5
   @max_package_size 10 * 1024 * 1024
   @scope_fields ["is_system", "network_id", "organization_id", "restricted"]
 
@@ -275,28 +276,46 @@ defmodule Castmill.Widgets.Packages do
 
   @doc """
   Calls `snapshot` (returning `{value, asset_keys}`) holding the asset locks of
-  `slugs` and of the slugs owning its keys, repeating it until it holds all of
-  them, so the keys can't be released before the caller's transaction commits
-  its use.
+  `slugs` and of the slugs owning its keys, so the keys can't be released before
+  the caller's transaction commits its use. Locks are only ever taken in slug
+  order (`lock_assets/2`): when the snapshot reveals an owner that sorts before
+  a lock already held, the locks taken here are released (rolled back to a
+  savepoint) and it starts over with all the owners known so far. The last of
+  `@snapshot_attempts` attempts takes the missing locks anyway (PostgreSQL
+  detects a resulting deadlock).
   """
   def lock_snapshot(snapshot, slugs \\ []) do
-    lock_assets(slugs)
-    do_lock_snapshot(snapshot, MapSet.new(slugs))
+    Repo.query!("SAVEPOINT widget_lock_snapshot")
+    result = do_lock_snapshot(snapshot, owner_set(slugs), @snapshot_attempts)
+    Repo.query!("RELEASE SAVEPOINT widget_lock_snapshot")
+    result
   end
 
-  defp do_lock_snapshot(snapshot, locked) do
-    {_value, keys} = result = snapshot.()
-    owners = keys |> key_owners() |> MapSet.new()
+  defp do_lock_snapshot(snapshot, slugs, attempts) do
+    lock_assets(MapSet.to_list(slugs))
+    take_snapshot(snapshot, slugs, attempts)
+  end
 
-    case MapSet.difference(owners, locked) |> MapSet.to_list() do
-      [] ->
+  defp take_snapshot(snapshot, locked, attempts) do
+    {_value, keys} = result = snapshot.()
+    missing = MapSet.difference(owner_set(key_owners(keys)), locked)
+
+    cond do
+      MapSet.size(missing) == 0 ->
         result
 
-      missing ->
-        lock_assets(missing)
-        do_lock_snapshot(snapshot, MapSet.union(locked, owners))
+      # Still in slug order (or out of attempts): take them after the held ones.
+      attempts <= 1 or MapSet.size(locked) == 0 or Enum.min(missing) > Enum.max(locked) ->
+        lock_assets(MapSet.to_list(missing))
+        take_snapshot(snapshot, MapSet.union(locked, missing), attempts)
+
+      true ->
+        Repo.query!("ROLLBACK TO SAVEPOINT widget_lock_snapshot")
+        do_lock_snapshot(snapshot, MapSet.union(locked, missing), attempts - 1)
     end
   end
+
+  defp owner_set(slugs), do: slugs |> Enum.reject(&is_nil/1) |> MapSet.new()
 
   defp key_owners(keys), do: keys |> Enum.map(&key_owner/1) |> Enum.reject(&is_nil/1)
 
