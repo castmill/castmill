@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import { afterEach, beforeEach, describe, it } from 'mocha';
 // @ts-ignore jsdom is hoisted from other workspaces without type declarations.
 import { JSDOM } from 'jsdom';
-import { firstValueFrom } from 'rxjs';
+import { NEVER, firstValueFrom } from 'rxjs';
 
 import {
   TemplateWidget,
@@ -430,6 +430,88 @@ describe('Template @shape and @size globals', () => {
       await resize(3840, 1080);
       await settle();
       expect(textOf('message')).to.equal('two');
+    });
+
+    describe('a layout zone', () => {
+      const textItem = (text: string, duration: number) => ({
+        duration,
+        widget: {
+          name: 'Text',
+          template: {
+            type: 'text',
+            name: 'zone-text',
+            opts: { text },
+          },
+        },
+        config: { options: {}, data: {} },
+      });
+      const videoItem = (duration: number) => ({
+        duration,
+        widget: {
+          name: 'Video',
+          template: {
+            type: 'video',
+            name: 'zone-video',
+            opts: { url: 'https://example.com/clip.mp4' },
+          },
+        },
+        config: { options: {}, data: {} },
+      });
+      const layout = (items: any[]) =>
+        rooted({
+          type: 'layout',
+          name: 'layout',
+          when: onWide,
+          opts: {
+            containers: [
+              {
+                playlist: { name: 'zone', items },
+                rect: { x: 0, y: 0, width: 100, height: 100 },
+              },
+            ],
+          },
+        });
+      const wait = (ms: number) =>
+        new Promise((resolve) => setTimeout(resolve, ms));
+
+      it('shows the frame of a repeating zone past its duration', async () => {
+        const { resize } = await show(
+          true,
+          layout([textItem('one', 1000), textItem('two', 2000)])
+        );
+        await resize(1920, 1080);
+        // One loop of the 3000 ms zone and 1000 ms into the next one.
+        widget!.seek(4000);
+        await resize(3840, 1080);
+        await settle();
+        expect(textOf('zone-text')).to.equal('two');
+      });
+
+      it('plays a zone whose first item was replaced by the paused frame', async () => {
+        const proto = dom.window.HTMLMediaElement.prototype;
+        proto.load = () => {};
+        proto.pause = () => {};
+        proto.play = () => Promise.resolve();
+        // The video never gets ready, so only the catch-up frame shows.
+        const { resize } = await show(
+          true,
+          layout([videoItem(200), textItem('two', 200), textItem('three', 200)])
+        );
+        await resize(1920, 1080);
+        widget!.seek(300);
+        await resize(3840, 1080);
+        await settle();
+        expect(textOf('zone-text')).to.equal('two');
+
+        const playing = widget!.play(NEVER).subscribe();
+        try {
+          await wait(350);
+          expect(textOf('zone-text')).to.equal('three');
+        } finally {
+          playing.unsubscribe();
+          widget!.stop();
+        }
+      });
     });
 
     it('keeps a list mounted while paused when its page changes', async () => {

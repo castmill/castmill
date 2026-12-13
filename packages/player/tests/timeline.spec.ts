@@ -953,4 +953,30 @@ describe('Children added after positioning', () => {
     expect(child.seek.called).to.equal(false);
     timeline.pause();
   });
+
+  it('seeks a repeating child without its own duration into its cycle', () => {
+    // E.g. a layout zone: registered as repeating, timed by its playlist.
+    const timeline = new Timeline('test');
+    const zone = plainChild(3000);
+    timeline.add({ start: 0, child: zone, repeat: true });
+    timeline.seek(4000);
+    expect(zone.seek.calledOnceWithExactly(1000)).to.equal(true);
+  });
+
+  it('plays a nested timeline without a known end from the offset', () => {
+    // E.g. a layout whose zones repeat, resumed after a seek.
+    const now = stub(Date, 'now').returns(0);
+    const clock = useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const timeline = new Timeline('test', { loop: true });
+    const nested = new Timeline('nested', { loop: true });
+    timeline.add({ start: 0, child: nested, repeat: true });
+    const zone = plainChild(3000);
+    nested.add({ start: 0, child: zone, repeat: true });
+
+    timeline.play(4000);
+    expect(zone.play.calledOnceWithExactly(1000)).to.equal(true);
+    timeline.pause();
+    clock.restore();
+    now.restore();
+  });
 });

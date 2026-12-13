@@ -238,20 +238,11 @@ export class Timeline implements TimelineBasic {
         this.nextEndTick = Math.min(this.nextEndTick, item.start + duration);
       }
 
-      // Calculate the offset to pass to the child
-      // For GSAP timelines, convert ms to seconds
-      // For repeat items, use modulo (but only if duration > 0 to avoid NaN)
-      // For regular items, use effectivePosition directly
-      let childOffset: number;
-      if (item.child instanceof gsap.core.Timeline) {
-        childOffset = effectivePosition / 1000;
-      } else if (item.repeat && duration > 0) {
-        childOffset = effectivePosition % duration;
-      } else {
-        // For repeat items with duration 0, just use 0 as offset
-        // (the child timeline will start from the beginning)
-        childOffset = duration > 0 ? effectivePosition : 0;
-      }
+      // The offset to pass to the child (GSAP timelines take seconds).
+      const childOffset =
+        item.child instanceof gsap.core.Timeline
+          ? effectivePosition / 1000
+          : this.childOffset(item, effectivePosition);
 
       // For GSAP timelines with infinite repeat that are already playing,
       // don't restart them - let them continue seamlessly
@@ -318,20 +309,7 @@ export class Timeline implements TimelineBasic {
       return;
     }
 
-    const hasRepeatCycle = Boolean(item.repeat && item.duration);
-    const itemDuration = item.duration || this.childDuration(item);
-    let targetOffset: number;
-
-    if (hasRepeatCycle && item.duration) {
-      targetOffset = relativeOffset % item.duration;
-    } else if (!itemDuration && item.child instanceof Timeline) {
-      // A nested timeline without items yet has no end to clamp to: it
-      // keeps the offset so the children it gets later catch up with it.
-      targetOffset = relativeOffset;
-    } else {
-      const clamped = Math.min(Math.max(relativeOffset, 0), itemDuration);
-      targetOffset = clamped;
-    }
+    const targetOffset = this.childOffset(item, relativeOffset);
 
     if (item.child instanceof gsap.core.Timeline) {
       const seconds = targetOffset / 1000;
@@ -344,6 +322,24 @@ export class Timeline implements TimelineBasic {
     } else {
       item.child.seek(targetOffset);
     }
+  }
+
+  /**
+   * The position within `item` at `relativeOffset` from its start, for its
+   * seek or play.
+   */
+  private childOffset(item: TimelineItem, relativeOffset: number) {
+    const duration = item.duration || this.childDuration(item);
+    if (item.repeat && duration > 0) {
+      // A repeating item (e.g. a layout zone) may be in a later cycle.
+      return relativeOffset % duration;
+    }
+    if (!duration && item.child instanceof Timeline) {
+      // A nested timeline without a known end (e.g. a layout whose zones
+      // repeat) keeps the offset, so its own children get their position.
+      return relativeOffset;
+    }
+    return Math.min(Math.max(relativeOffset, 0), duration);
   }
 
   private childDuration(item: TimelineItem) {
