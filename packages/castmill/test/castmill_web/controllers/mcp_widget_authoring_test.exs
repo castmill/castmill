@@ -906,6 +906,33 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
              ctx.secret |> call_tool("clone_widget", %{"widget_id" => system.id}) |> ok!()
   end
 
+  test "upload_widget_asset downloads nothing for widgets the organization does not own", ctx do
+    FakeClient.install()
+    other_org = organization_fixture(%{network_id: ctx.network.id, name: "Other org"})
+
+    {:ok, _, other_secret} =
+      Agents.create_agent(other_org.id, %{"name" => "Other", "role" => "admin"})
+
+    %{"widget" => %{"id" => foreign_id}} = create(other_secret)
+    system = Castmill.PlaylistsFixtures.widget_fixture()
+    FakeClient.stub("https://images.test/a.png", FakeClient.ok(@png, []))
+
+    for id <- [foreign_id, system.id, 2_000_000_000] do
+      text =
+        ctx.secret
+        |> call_tool("upload_widget_asset", %{
+          "widget_id" => id,
+          "category" => "images",
+          "url" => "https://images.test/a.png"
+        })
+        |> error_text()
+
+      assert text =~ "HTTP status 404", "#{id}: #{text}"
+    end
+
+    refute_received {:safe_http_get, _, _, _}
+  end
+
   test "upload_widget_asset refuses URLs on private hosts", %{secret: secret} do
     FakeClient.install(allow_private_hosts: false)
     %{"widget" => %{"id" => id}} = create(secret)

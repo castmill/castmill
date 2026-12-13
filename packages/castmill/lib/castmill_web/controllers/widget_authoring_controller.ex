@@ -15,9 +15,9 @@ defmodule CastmillWeb.WidgetAuthoringController do
 
   require Logger
 
-  alias Castmill.{Organizations, SafeHttp}
+  alias Castmill.{Organizations, SafeHttp, Widgets}
   alias Castmill.Plug.AuthorizeDash
-  alias Castmill.Widgets.{Authoring, PackageProcessor, WidgetDraft}
+  alias Castmill.Widgets.{Authoring, PackageProcessor, Widget, WidgetDraft}
   alias Castmill.Widgets.Authoring.{Ops, Starters}
 
   plug(AuthorizeDash)
@@ -122,9 +122,12 @@ defmodule CastmillWeb.WidgetAuthoringController do
   # filename?, url}` (agents, through the MCP Dispatcher), or multipart
   # `{category, name, file}`. A `url` is downloaded with `SafeHttp` (no private
   # hosts) and capped at the category's size. `name` defaults to the file name
-  # without its extension; `filename` to the URL's last path segment.
+  # without its extension; `filename` to the URL's last path segment. The widget
+  # must be the organization's own before anything is read or downloaded;
+  # `put_asset/7` checks it again under the write lock.
   def upload_asset(conn, %{"organization_id" => org, "widget_id" => widget_id} = params) do
-    with {:ok, filename, body} <- asset_content(params) do
+    with %Widget{} <- Widgets.get_organization_widget(org, widget_id) || {:error, :not_found},
+         {:ok, filename, body} <- asset_content(params) do
       name = params["name"] || Path.rootname(Path.basename(filename))
 
       org
