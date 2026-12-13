@@ -922,11 +922,13 @@ defmodule CastmillWeb.MCP.Tools do
             "widget_id" => @id_schema,
             "widget" => %{
               "type" => "object",
-              "description" => "Inline widget: {template, options_schema?, data_schema?, fonts?}",
+              "description" =>
+                "Inline widget: {template, options_schema?, data_schema?, meta?, fonts?}",
               "properties" => %{
                 "template" => %{"type" => "object"},
                 "options_schema" => %{"type" => "object"},
                 "data_schema" => %{"type" => "object"},
+                "meta" => %{"type" => "object"},
                 "fonts" => %{"type" => "array", "items" => %{"type" => "object"}}
               },
               "required" => ["template"]
