@@ -287,8 +287,20 @@ defmodule Castmill.EmailLayoutTest do
       {html, _text} = render(EmailBrand.castmill(), [{:text, "Hi"}])
 
       assert html =~ ~s(<html lang="en" xmlns=)
-      refute html =~ ~s(dir="rtl")
+      refute html =~ ~s(dir=)
       assert html =~ ~s(<body class="cm-page")
+    end
+
+    test "an explicit left-to-right direction is declared, so clients don't impose theirs" do
+      {html, _text} = render(EmailBrand.castmill(), [{:text, "Hi"}], dir: "ltr")
+
+      assert html =~ ~s(<html lang="en" dir="ltr" xmlns=)
+      assert html =~ ~s(<body dir="ltr" class="cm-page")
+      assert html =~ ~s(<table role="presentation" dir="ltr" width="100%")
+
+      {html, _text} = render(EmailBrand.castmill(), [{:text, "Hi"}], lang: "en")
+      assert html =~ ~s(<html lang="en" dir="ltr" xmlns=)
+      assert html =~ ~s(<body lang="en" dir="ltr" class="cm-page")
     end
 
     test "Arabic is right-to-left, also where clients drop the html attributes" do
@@ -303,9 +315,9 @@ defmodule Castmill.EmailLayoutTest do
       assert html =~ "padding: 0 0 18px 14px"
 
       {html, _text} = render(EmailBrand.castmill(), [{:text, "Hi"}], lang: "sv")
-      assert html =~ ~s(<html lang="sv" xmlns=)
-      assert html =~ ~s(<body lang="sv" class="cm-page")
-      assert html =~ ~s(<table role="presentation" lang="sv" width="100%")
+      assert html =~ ~s(<html lang="sv" dir="ltr" xmlns=)
+      assert html =~ ~s(<body lang="sv" dir="ltr" class="cm-page")
+      assert html =~ ~s(<table role="presentation" lang="sv" dir="ltr" width="100%")
 
       {html, _text} = render(EmailBrand.castmill(), [{:text, "Hi"}], lang: "en", dir: "rtl")
       assert html =~ ~s(<html lang="en" dir="rtl")

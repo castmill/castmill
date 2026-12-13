@@ -53,7 +53,8 @@ defmodule Castmill.EmailLayout do
       content, or hides it with `false`, for emails in other languages
     * `:lang`: the language of the content (default `"en"`)
     * `:dir`: `"ltr"` or `"rtl"`; by default `"rtl"` for right-to-left
-      languages such as Arabic
+      languages such as Arabic. When `:dir` or `:lang` is given, the
+      direction is always declared, `"ltr"` too
   """
 
   alias Castmill.EmailBrand
@@ -115,9 +116,14 @@ defmodule Castmill.EmailLayout do
       support: Keyword.get(opts, :support)
     }
 
-    dir = Keyword.get(opts, :dir) || default_dir(lang)
+    explicit_dir = Keyword.get(opts, :dir)
+    dir = explicit_dir || default_dir(lang)
+    # A given direction or language is always declared, ltr too, so the
+    # email doesn't inherit the direction of the mail client's interface.
+    # Emails without either keep the client's default.
+    declared_dir = if explicit_dir || content_lang, do: dir
 
-    {html(brand, subject, preheader, blocks, footer, content_lang, dir),
+    {html(brand, subject, preheader, blocks, footer, content_lang, dir, declared_dir),
      text(brand, blocks, footer)}
   end
 
@@ -128,7 +134,7 @@ defmodule Castmill.EmailLayout do
 
   # --- HTML ---
 
-  defp html(brand, subject, preheader, blocks, footer, content_lang, dir) do
+  defp html(brand, subject, preheader, blocks, footer, content_lang, dir, declared_dir) do
     lang = content_lang || "en"
     accent = brand.accent || @light.neutral_button
     accent_text = if brand.accent, do: "#ffffff", else: @light.neutral_button_text
@@ -139,7 +145,7 @@ defmodule Castmill.EmailLayout do
     colors = %{accent: accent, accent_text: accent_text, link: link, dir: dir}
     # Gmail drops the attributes of <html>, so the direction and a given
     # language are repeated on the body and the content table.
-    dir_attr = if dir == "rtl", do: ~s( dir="rtl"), else: ""
+    dir_attr = if declared_dir, do: ~s( dir="#{esc(declared_dir)}"), else: ""
     lang_attr = if content_lang, do: ~s( lang="#{esc(content_lang)}"), else: ""
     wrapper_attrs = lang_attr <> dir_attr
 
