@@ -10,8 +10,11 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
   import Castmill.OrganizationsFixtures
 
   alias Castmill.Repo
-  alias Castmill.Widgets.{Authoring, WidgetPackage}
+  alias Castmill.Widgets
+  alias Castmill.Widgets.{Authoring, Widget, WidgetDraft, WidgetPackage}
   alias Ecto.Adapters.SQL.Sandbox
+
+  @png <<0x89, "PNG", 13, 10, 26, 10, "v1">>
 
   setup do
     :ok = Sandbox.checkout(Repo, sandbox: false)
@@ -162,4 +165,133 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
 
     assert {:error, :not_found} = Task.await(clone, 10_000)
   end
+
+  describe "an organization losing its widget while an operation waits for its lock" do
+    setup %{organization: organization} do
+      {:ok, %{widget: widget, draft: draft}} =
+        Authoring.create_widget(organization.id, nil, %{
+          "name" => "Transferred",
+          "starter" => "announcement"
+        })
+
+      {:ok, _} = Authoring.publish(organization.id, nil, widget.id, draft.revision)
+
+      {:ok, %{draft: draft}} =
+        Authoring.put_asset(organization.id, nil, widget.id, "images", "logo", "logo.png", @png)
+
+      %{widget: Repo.get!(Widget, widget.id), revision: draft.revision}
+    end
+
+    test "can't read (or create) its draft", ctx do
+      Repo.delete_all(from(d in WidgetDraft, where: d.widget_id == ^ctx.widget.id))
+
+      assert {:error, :not_found} =
+               after_transfer(ctx, &Authoring.get_draft(&1, ctx.widget.id))
+
+      refute Repo.get_by(WidgetDraft, widget_id: ctx.widget.id)
+    end
+
+    test "can't apply ops", ctx do
+      op = %{"op" => "replace", "path" => "/settings/aspect_ratio", "value" => "1:1"}
+
+      assert {:error, :not_found} =
+               after_transfer(
+                 ctx,
+                 &Authoring.apply_ops(&1, nil, ctx.widget.id, ctx.revision, [op])
+               )
+
+      assert_draft_unchanged(ctx)
+    end
+
+    test "can't write fixtures", ctx do
+      assert {:error, :not_found} =
+               after_transfer(ctx, &Authoring.put_fixture(&1, nil, ctx.widget.id, "Other", %{}))
+
+      assert_draft_unchanged(ctx)
+    end
+
+    test "can't update its details", ctx do
+      assert {:error, :not_found} =
+               after_transfer(
+                 ctx,
+                 &Authoring.update_details(&1, nil, ctx.widget.id, %{"name" => "Taken"})
+               )
+
+      assert Repo.get!(Widget, ctx.widget.id).name == ctx.widget.name
+    end
+
+    test "can't discard its draft", ctx do
+      assert {:error, :not_found} =
+               after_transfer(ctx, &Authoring.discard_draft(&1, nil, ctx.widget.id))
+
+      assert_draft_unchanged(ctx)
+    end
+
+    test "can't publish it", ctx do
+      assert {:error, :not_found} =
+               after_transfer(ctx, &Authoring.publish(&1, nil, ctx.widget.id, ctx.revision))
+
+      assert Repo.aggregate(
+               from(p in WidgetPackage, where: p.widget_id == ^ctx.widget.id),
+               :count
+             ) ==
+               1
+    end
+
+    test "can't upload or delete assets", ctx do
+      assert {:error, :not_found} =
+               after_transfer(
+                 ctx,
+                 &Authoring.put_asset(&1, nil, ctx.widget.id, "images", "new", "new.png", @png)
+               )
+
+      assert_draft_unchanged(ctx)
+
+      # Transferred back, for a second run.
+      {:ok, _} = Widgets.set_widget_scope(ctx.widget, %{organization_id: ctx.organization.id})
+      widget = Repo.get!(Widget, ctx.widget.id)
+
+      assert {:error, :not_found} =
+               after_transfer(
+                 %{ctx | widget: widget},
+                 &Authoring.delete_asset(&1, nil, widget.id, "images", "logo")
+               )
+
+      assert_draft_unchanged(ctx)
+    end
+  end
+
+  # Runs `operation.(organization_id)` while the widget's transfer to `other`
+  # is uncommitted, so the operation passes its first ownership check and waits
+  # for the widget's lock; then commits the transfer and returns the result.
+  defp after_transfer(%{organization: organization, other: other, widget: widget}, operation) do
+    test_pid = self()
+
+    move =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Repo.transaction(fn ->
+          {:ok, _} = Widgets.set_widget_scope(widget, %{organization_id: other.id})
+          send(test_pid, :moved)
+          receive do: (:finish -> :ok)
+        end)
+      end)
+
+    assert_receive :moved, 5_000
+
+    task =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        operation.(organization.id)
+      end)
+
+    await_lock_waiters(1)
+    send(move.pid, :finish)
+    assert {:ok, _} = Task.await(move)
+    Task.await(task, 10_000)
+  end
+
+  defp assert_draft_unchanged(%{widget: widget, revision: revision}),
+    do: assert(Repo.get_by!(WidgetDraft, widget_id: widget.id).revision == revision)
 end
