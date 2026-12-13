@@ -339,6 +339,36 @@ defmodule Castmill.NetworkStorageLimitTest do
     end)
   end
 
+  test "transcoder progress is announced before the storage lock is released", %{
+    org_a: org_a
+  } do
+    assert {:ok, media} = upload(org_a, reserve_storage: 6 * @mb)
+
+    Phoenix.PubSub.subscribe(Castmill.PubSub, "resource:media:#{media.id}")
+    me = self()
+    handler = "progress-commit-#{media.id}"
+
+    :telemetry.attach(
+      handler,
+      [:castmill, :repo, :query],
+      fn _, _, %{query: query}, _ -> if self() == me, do: send(me, {:query, query}) end,
+      nil
+    )
+
+    try do
+      assert Castmill.Workers.Helpers.report_progress(media.id, 40.0) == :ok
+    after
+      :telemetry.detach(handler)
+    end
+
+    # Terminal transitions take the same lock and broadcast once committed,
+    # so progress announced before the commit can never follow them.
+    {:messages, messages} = Process.info(self(), :messages)
+    progress = Enum.find_index(messages, &match?(%{status: :transcoding}, &1))
+    commit = Enum.find_index(messages, &(&1 == {:query, "commit"}))
+    assert progress && commit && progress < commit
+  end
+
   test "transcoded files larger than the limits fail the media instead", %{
     network: network,
     org_a: org_a

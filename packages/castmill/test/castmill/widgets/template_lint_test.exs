@@ -70,29 +70,47 @@ defmodule Castmill.Widgets.TemplateLintTest do
              TemplateLint.check(%{template: template})
   end
 
-  test "warns, without blocking, on a product too large to check instead of building it" do
-    # 64 x 20,000 x 20,000 x 20,000 concatenations if each part were fully expanded.
+  # 64 x n x n x n concatenations if each part were fully expanded.
+  defp product_template(n) do
     concat =
-      for {count, i} <- Enum.with_index([64, 20_000, 20_000, 20_000]) do
+      for {count, i} <- Enum.with_index([64, n, n, n]) do
         cases = Map.new(0..(count - 1), &{"c#{&1}", " #{&1}em"})
         %{"switch" => %{"key" => "options.s#{i}", "cases" => Map.put(cases, "default", " 0em")}}
       end
 
-    template = %{
+    %{
       "type" => "group",
       "name" => "root",
       "style" => %{"margin" => %{"concat" => concat ++ [" #abcdef12"]}},
       "components" => []
     }
+  end
 
-    {micros, findings} = :timer.tc(fn -> TemplateLint.check(%{"template" => template}) end)
+  # Work as reductions of this process: deterministic, unlike wall-clock time.
+  defp work(fun) do
+    {:reductions, before} = :erlang.process_info(self(), :reductions)
+    result = fun.()
+    {:reductions, later} = :erlang.process_info(self(), :reductions)
+    {later - before, result}
+  end
 
-    assert [%{rule: "bindings-too-complex", severity: :warning}] =
-             Enum.reject(findings, &(&1.rule == "template-size"))
+  test "warns, without blocking, on a product too large to check instead of building it" do
+    small = product_template(200)
+    big = product_template(2_000)
 
-    assert TemplateLint.errors(%{"template" => template}) == []
-    assert %{valid: true} = Validation.report(%{"template" => template})
-    assert micros < 6_000_000
+    {small_work, small_findings} = work(fn -> TemplateLint.check(%{"template" => small}) end)
+    {big_work, big_findings} = work(fn -> TemplateLint.check(%{"template" => big}) end)
+
+    for findings <- [small_findings, big_findings] do
+      assert [%{rule: "bindings-too-complex", severity: :warning}] =
+               Enum.reject(findings, &(&1.rule == "template-size"))
+    end
+
+    assert TemplateLint.errors(%{"template" => small}) == []
+    assert %{valid: true} = Validation.report(%{"template" => small})
+    # Ten times the cases cost at most about ten times the work (twice that as
+    # margin), never the product the cases would expand to.
+    assert big_work < 20 * small_work
   end
 
   describe "nesting depth (same report as lintTemplate)" do

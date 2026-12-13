@@ -55,6 +55,13 @@ interface ComponentSpec {
    * without resolving them (list items), so they hold no bindings.
    */
   dataOpts?: string[];
+  /**
+   * Node keys (`keyEntries`) and opts (`optEntries`) the player does not
+   * resolve as a whole, only the listed entries inside them (a text's
+   * `editable`, its `autofit`), so only those hold bindings.
+   */
+  keyEntries?: Record<string, string[]>;
+  optEntries?: Record<string, string[]>;
   scroller?: boolean;
   deprecated?: string;
 }
@@ -194,6 +201,7 @@ export const lintTemplate = (
   const acc: Acc = { findings: [], keys: [] };
   renderBudget = RULES.limits.renderedBytes;
   tooComplex = false;
+  charged = 0;
   const { bytes, depth } = jsonStats(template === undefined ? null : template);
 
   // The checks recurse once per level: a deeper template is not checked.
@@ -516,9 +524,16 @@ const KEY_STATES: KeyState[] = ['missing', 'empty', 'value'];
 const TOO_COMPLEX = new Error('too complex');
 let renderBudget = 0;
 let tooComplex = false;
+// Every byte charged to a render budget by the last `lintTemplate` call.
+let charged = 0;
+
+/** @internal The render work of the last `lintTemplate` call, for tests. */
+export const lastLintWork = () => charged;
 
 const spend = (text: string, extra: number) => {
-  renderBudget -= utf8Length(text) + extra;
+  const cost = utf8Length(text) + extra;
+  charged += cost;
+  renderBudget -= cost;
   if (renderBudget < 0) throw TOO_COMPLEX;
   return text;
 };
@@ -1412,37 +1427,61 @@ const css = (
 
 // --- bindings ------------------------------------------------------------------
 
-// Only `when` and `context` are bindings themselves; the other node objects
-// (style, opts, editable, filter) hold one value or binding per entry.
-const BINDING_NODE_KEYS = ['when', 'context'];
-
+// The node entries the player resolves (`resolveOption`): `when`, a group's
+// `context`, and each entry of `style`, of a `$styles` entry's style, of the
+// opts its component reads and of the entries it reads inside a key or opt
+// (`keyEntries`, `optEntries`). Ignored keys, opts and entries are never
+// resolved, so they hold no bindings to check.
 const bindings = (
   node: Record<string, Json>,
   spec: ComponentSpec,
   path: string,
   acc: Acc
 ) => {
-  for (const key of sortedKeys(node)) {
-    if (key === spec.children) continue;
-    if (isObject(node[key]) && BINDING_NODE_KEYS.indexOf(key) < 0) {
-      const data = key === 'opts' ? spec.dataOpts || [] : [];
-      bindingValues(node[key], join(path, key), node, acc, data);
-    } else {
-      binding(node[key], join(path, key), node, acc, key === 'context');
-    }
+  const reads = (key: string) =>
+    RULES.nodeKeys.indexOf(key) >= 0 || (spec.keys || []).indexOf(key) >= 0;
+  const all = () => true;
+  const keyEntries = spec.keyEntries || {};
+  const optEntries = spec.optEntries || {};
+  for (const key of sortedKeys(node).filter(reads)) {
+    const value = node[key];
+    const at = join(path, key);
+    if (key === 'when' || key === 'context')
+      binding(value, at, node, acc, true);
+    else if (has(keyEntries, key))
+      bindingValues(value, at, node, acc, all, keyEntries[key]);
+    else if (key === 'style') bindingValues(value, at, node, acc, all);
+    else if (key === 'opts' && isObject(value))
+      for (const opt of sortedKeys(value)) {
+        const optAt = join(at, opt);
+        if (has(optEntries, opt))
+          bindingValues(value[opt], optAt, node, acc, all, optEntries[opt]);
+        else if ((spec.opts || []).indexOf(opt) >= 0)
+          binding(value[opt], optAt, node, acc, isDataOpt(spec, opt));
+      }
+    else if (key === '$styles')
+      for (const [entry, i] of stylesEntries(node, spec))
+        bindingValues(entry.style, join(at, i, 'style'), node, acc, all);
   }
 };
 
-// `data` names the entries whose resolved arrays are data, not bindings.
+const isDataOpt = (spec: ComponentSpec, opt: string) =>
+  (spec.dataOpts || []).indexOf(opt) >= 0;
+
+// `data` tells the entries whose resolved values are data, not bindings;
+// `known`, when given, the only entries the player reads.
 const bindingValues = (
-  object: Record<string, Json>,
+  object: Json,
   path: string,
   node: Json,
   acc: Acc,
-  data: string[]
+  data: (key: string) => boolean,
+  known?: string[]
 ) => {
+  if (!isObject(object)) return;
   for (const key of sortedKeys(object))
-    binding(object[key], join(path, key), node, acc, data.indexOf(key) >= 0);
+    if (!known || known.indexOf(key) >= 0)
+      binding(object[key], join(path, key), node, acc, data(key));
 };
 
 /**
@@ -1488,35 +1527,61 @@ const RESOLVED_FIELDS: Record<string, string[]> = {
   list: ['item'],
 };
 
+// The fields of each binding spec the player reads (`resolveSwitchBinding`,
+// `resolveConditionalBinding`, `resolveListBinding`); comparison operands and
+// list options are literal.
+const SPEC_FIELDS: Record<string, string[]> = {
+  switch: ['cases'],
+  cond: ['then', 'else'],
+  list: ['items', 'where', 'item'],
+};
+
+// The spec fields the player only reads when they are arrays.
+const ARRAY_FIELDS: Record<string, string[]> = { list: ['items', 'where'] };
+
 /**
  * The values in a binding object that are bindings, with their path and
- * whether the binding resolves to them as they are. The object of a switch,
- * cond or list is the binding's spec, not a binding: its key is a path
- * (returned as is) and switch case labels are values to match, so only the
- * case values are bindings. A key binding's `default` is literal data
- * (`resolveBinding` returns it as is).
+ * whether the binding resolves to them as they are. A binding only reads the
+ * field of its own kind (`bindingKind`): the others are ignored. The object
+ * of a switch, cond or list is the binding's spec, not a binding: its key is
+ * a path (returned as is), switch case labels are values to match, and a list
+ * `where` condition only resolves its key, so only the case values, then/else
+ * and the list items and item are bindings. A key binding's `default` is
+ * literal data (`resolveBinding` returns it as is). A plain object's values
+ * may all be bindings a component resolves (e.g. `motion`).
  */
 const childBindings = (value: Record<string, Json>) => {
   const found: [(string | number)[], Json, boolean][] = [];
-  const literalDefault = bindingKind(value) === 'key';
+  const kind = bindingKind(value);
   for (const key of sortedKeys(value)) {
+    if (kind !== undefined && key !== kind) continue;
     const spec = value[key];
-    if (key === 'default' && literalDefault) continue;
     if (key === 'first' && Array.isArray(spec)) {
       spec.forEach((child, i) => found.push([[key, i], child, true]));
       continue;
     }
-    if (['switch', 'cond', 'list'].indexOf(key) < 0 || !isObject(spec)) {
+    if (!has(SPEC_FIELDS, key) || !isObject(spec)) {
       found.push([[key], spec, false]);
       continue;
     }
     if (has(spec, 'key')) found.push([[key, 'key'], spec.key, false]);
     const resolved = RESOLVED_FIELDS[key] || [];
     for (const field of sortedKeys(spec)) {
-      if (key === 'switch' && field === 'cases' && isObject(spec.cases))
+      const array = (ARRAY_FIELDS[key] || []).indexOf(field) >= 0;
+      if (
+        SPEC_FIELDS[key].indexOf(field) < 0 ||
+        (array && !Array.isArray(spec[field]))
+      )
+        continue;
+      if (key === 'switch' && isObject(spec.cases))
         for (const label of sortedKeys(spec.cases))
           found.push([[key, field, label], spec.cases[label], true]);
-      else if (field !== 'key')
+      else if (key === 'list' && field === 'where')
+        spec.where.forEach((condition: Json, i: number) => {
+          if (isObject(condition) && has(condition, 'key'))
+            found.push([[key, field, i], { key: condition.key }, false]);
+        });
+      else
         found.push([[key, field], spec[field], resolved.indexOf(field) >= 0]);
     }
   }

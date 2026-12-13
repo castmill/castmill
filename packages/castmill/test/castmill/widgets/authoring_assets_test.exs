@@ -206,6 +206,25 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     assert Authoring.network_storage_used(other.id) == byte_size(body)
   end
 
+  test "updating a moved organization from a stale struct keeps its uploads in its network",
+       ctx do
+    widget = create(ctx)
+    body = image(10)
+    {:ok, %{draft: %{asset_keys: [key]}}} = put(ctx, widget, "logo", body)
+
+    other = network_fixture()
+
+    {:ok, _} =
+      Castmill.Organizations.update_organization(ctx.organization, %{network_id: other.id})
+
+    # `ctx.organization` still has the former network.
+    {:ok, _} = Castmill.Organizations.update_organization(ctx.organization, %{name: "Renamed"})
+
+    assert Repo.get!(Castmill.Widgets.WidgetStoredAsset, key).network_id == other.id
+    assert Authoring.network_storage_used(ctx.network.id) == 0
+    assert Authoring.network_storage_used(other.id) == byte_size(body)
+  end
+
   test "deleting a network deletes the designer uploads of its organizations", ctx do
     widget = create(ctx)
     {:ok, %{draft: %{asset_keys: [key]}}} = put(ctx, widget, "logo", image(10))

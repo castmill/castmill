@@ -181,6 +181,47 @@ defmodule Castmill.Widgets.Authoring.OpsTest do
       assert Ops.strip_ids(with_ids) == template
     end
 
+    test "assigns the ids of a wide template in linear time" do
+      # Updating the document from its root for each id is quadratic in the
+      # template's width: four times the siblings took about sixteen times as
+      # long, instead of about four.
+      wide = fn n ->
+        %{"type" => "group", "components" => List.duplicate(%{"type" => "text"}, n)}
+      end
+
+      template = wide.(13_000)
+
+      {with_ids, assigned} = Ops.assign_ids(template)
+
+      assert length(assigned) == 13_001
+      assert ids(with_ids) == assigned
+      assert Ops.strip_ids(with_ids) == template
+
+      # Work, not time: reductions are deterministic, so the check holds on
+      # slow or busy machines.
+      work = fn n ->
+        t = wide.(n)
+        {:reductions, before} = Process.info(self(), :reductions)
+        Ops.assign_ids(t)
+        {:reductions, after_} = Process.info(self(), :reductions)
+        after_ - before
+      end
+
+      small = max(work.(3_000), 1)
+      assert work.(12_000) / small < 10
+    end
+
+    test "only nodes under the written path get ids", %{document: document} do
+      style = %{"color" => "red"}
+
+      assert {:ok, %{document: updated, assigned_ids: []}} =
+               Ops.apply_ops(document, [
+                 %{"op" => "add", "path" => "/template/style", "value" => style}
+               ])
+
+      assert updated["template"]["style"] == style
+    end
+
     test "node_id_at/2 finds the deepest node of a pointer", %{document: document} do
       nodes = Ops.nodes(document["template"])
 

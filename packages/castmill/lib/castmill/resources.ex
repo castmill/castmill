@@ -1821,6 +1821,11 @@ defmodule Castmill.Resources do
   and check the expiry once they hold it, so a reservation that a concurrent
   storage writer already counted as expired cannot come back. Callers ending
   the reservation hold that lock already.
+
+  Renewals broadcast their `fields` on `"resource:media:<id>"` while still
+  holding the lock: the transitions ending the reservation take it too and
+  broadcast after committing, so a renewal can never be announced after the
+  media's final status.
   Returns `:ok` or `{:error, :not_transcoding}`.
   """
   def update_media_transcode(media_id, fields) do
@@ -1833,7 +1838,10 @@ defmodule Castmill.Resources do
 
         if organization_id, do: Castmill.Quotas.lock_storage(organization_id)
 
-        set_media_transcode(media_id, fields, Castmill.Quotas.upload_reservation_expiry())
+        with :ok <-
+               set_media_transcode(media_id, fields, Castmill.Quotas.upload_reservation_expiry()) do
+          Phoenix.PubSub.broadcast(Castmill.PubSub, "resource:media:#{media_id}", Map.new(fields))
+        end
       end)
       |> elem(1)
     end
