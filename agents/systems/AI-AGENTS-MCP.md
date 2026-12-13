@@ -157,8 +157,10 @@ Result shaping (`Tools.transform/4`):
   resources must not promise live viewing
   (`mcp_widget_authoring_test.exs` checks them).
 - `get_widget_draft`, `create_widget` and `clone_widget` fit the draft under
-  90 KB (`fit_draft/2`): sections over their share become an `omitted` note,
-  the outline (and an oversized `node`) a depth-limited outline whose cut
+  90 KB (`fit_draft/3`): other sections over their share return a page
+  (`entries` that fit, `large_entries` by JSON pointer, `next_child_offset`);
+  any value is read with `pointer` (e.g. `/options_schema/properties`) and
+  paged with `child_offset` (strings by characters), the outline (and an oversized `node`) a depth-limited outline whose cut
   nodes keep `id`, `type`, `name` and `child_count` (fetch them with
   `node_id`). When not even a node's direct children fit, it lists the ones
   that do, with `omitted_children` and `next_child_offset` (pass it as

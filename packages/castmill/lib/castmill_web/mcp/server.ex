@@ -325,22 +325,8 @@ defmodule CastmillWeb.MCP.Server do
   end
 
   defp redact(list) when is_list(list), do: Enum.map(list, &redact/1)
-  defp redact(value) when is_binary(value), do: redact_url(value)
+  defp redact(value) when is_binary(value), do: redact_url_parts(value, false)
   defp redact(value), do: value
-
-  # URLs (e.g. an asset to download) can carry secrets in their userinfo or
-  # query string, such as passwords or presigned signatures: both are dropped.
-  defp redact_url(value) do
-    case URI.new(value) do
-      {:ok, %URI{scheme: scheme, host: host} = uri}
-      when is_binary(scheme) and is_binary(host) and
-             (not is_nil(uri.userinfo) or not is_nil(uri.query)) ->
-        URI.to_string(%{uri | userinfo: nil, query: uri.query && "[REDACTED]"})
-
-      _ ->
-        value
-    end
-  end
 
   defp sensitive_key?(key) do
     Regex.match?(
@@ -363,7 +349,7 @@ defmodule CastmillWeb.MCP.Server do
   defp sensitive_values(list) when is_list(list), do: Enum.flat_map(list, &sensitive_values/1)
 
   defp sensitive_values(value) when is_binary(value),
-    do: if(redact_url(value) == value, do: [], else: [value])
+    do: if(redact_url_parts(value, false) == value, do: [], else: [value])
 
   defp sensitive_values(_), do: []
 
@@ -376,21 +362,25 @@ defmodule CastmillWeb.MCP.Server do
   defp value_strings(value) when is_list(value), do: Enum.flat_map(value, &value_strings/1)
   defp value_strings(_), do: []
 
-  # Error texts may hold URLs clipped by result fitting, which no longer match
-  # the complete argument value, so the userinfo and query string of every URL
-  # in the text are also dropped. An authority without a terminator may have
-  # been clipped inside its userinfo, so it is dropped whole. Matches never
-  # overlap and the possessive quantifier keeps the scan linear.
+  # URLs anywhere in a string (an asset to download, a URL embedded in text)
+  # can carry secrets in their userinfo or query string, such as passwords or
+  # presigned signatures: both are dropped from every URL found. Error texts
+  # may hold URLs clipped by result fitting (`clipped?`), whose authority
+  # without a terminator may have been cut inside its userinfo, so it is
+  # dropped whole. Matches never overlap and the possessive quantifier keeps
+  # the scan linear.
   @url_in_text ~r/[a-z][a-z0-9+.-]{0,31}:\/\/(?:\\.|[^\s"\\])*+/i
 
   @doc false
-  def redact_url_parts(text) do
+  def redact_url_parts(text, clipped? \\ true) do
     Regex.replace(@url_in_text, text, fn url ->
       [scheme, rest] = String.split(url, "://", parts: 2)
       {authority, tail} = split_at_any(rest, ["/", "?", "#"])
 
       authority =
-        if tail == "", do: "[REDACTED]", else: authority |> String.split("@") |> List.last()
+        if clipped? and tail == "",
+          do: "[REDACTED]",
+          else: authority |> String.split("@") |> List.last()
 
       {path, tail} = split_at_any(tail, ["?"])
       {_query, fragment} = split_at_any(tail, ["#"])

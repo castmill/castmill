@@ -722,6 +722,31 @@ defmodule CastmillWeb.MCPControllerTest do
       refute (action.error || "") =~ "pa55word"
     end
 
+    test "secrets in URLs embedded in text are never stored in the activity log", %{
+      secret: secret,
+      agent: agent,
+      organization: organization
+    } do
+      call_tool(secret, "api_request", %{
+        "method" => "GET",
+        "path" => "/playlists",
+        "query" => %{
+          "note" =>
+            "Logo: https://user:pa55word@files.example.com/a.png?sig=s1gn and https://example.com",
+          "host" => "https://u:pa55word@files.example.com"
+        }
+      })
+
+      assert %{data: [action]} = Agents.list_actions(organization.id, %{"agent_id" => agent.id})
+
+      assert action.arguments["query"]["note"] ==
+               "Logo: https://files.example.com/a.png?[REDACTED] and https://example.com"
+
+      assert action.arguments["query"]["host"] == "https://files.example.com"
+      refute Jason.encode!(action.arguments) =~ "pa55word"
+      refute Jason.encode!(action.arguments) =~ "s1gn"
+    end
+
     test "malformed query parameters are tool errors", %{secret: secret} do
       result =
         call_tool(secret, "api_request", %{

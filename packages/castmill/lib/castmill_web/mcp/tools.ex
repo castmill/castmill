@@ -340,9 +340,9 @@ defmodule CastmillWeb.MCP.Tools do
   end
 
   def build_request("get_widget_draft", args, agent) do
-    with {:ok, id} <- id_arg(args, "widget_id") do
-      {:ok, "GET", widget_path(agent, id, "/draft"),
-       [query: Map.take(args, ["sections", "node_id"])]}
+    with {:ok, id} <- id_arg(args, "widget_id"),
+         {:ok, query} <- draft_query(args) do
+      {:ok, "GET", widget_path(agent, id, "/draft"), [query: query]}
     end
   end
 
@@ -713,8 +713,12 @@ defmodule CastmillWeb.MCP.Tools do
        when name in @authoring_writes and status in 200..299,
        do: authoring_result(data, ctx, ctx.args["widget_id"])
 
-  defp transform("get_widget_draft", status, %{"data" => data}, ctx) when status in 200..299,
-    do: fit_draft(data, child_offset(ctx.args))
+  defp transform("get_widget_draft", status, %{"data" => data}, ctx) when status in 200..299 do
+    case ctx.args["pointer"] do
+      nil -> fit_draft(data, child_offset(ctx.args))
+      pointer -> pointer_result(data, pointer, child_offset(ctx.args))
+    end
+  end
 
   defp transform("get_designer_state", status, %{"data" => data}, ctx) when status in 200..299,
     do: Map.put(data, "designer_url", designer_url(ctx.agent, ctx.args["widget_id"]))
@@ -766,7 +770,7 @@ defmodule CastmillWeb.MCP.Tools do
   # of truncating the JSON: the outline (and an oversized node) become a
   # depth-limited outline whose ids can be fetched with node_id, the report
   # keeps its counts and the findings that fit, and other sections a note.
-  defp fit_draft(data, offset \\ 0) do
+  defp fit_draft(data, offset \\ 0, pointer \\ nil) do
     if json_size(data) <= @draft_budget do
       data
     else
@@ -774,7 +778,7 @@ defmodule CastmillWeb.MCP.Tools do
 
       sections =
         data
-        |> Enum.filter(fn {key, _} -> key in @draft_sections or key == "node" end)
+        |> Enum.filter(fn {key, _} -> key in @draft_sections or key in ["node", "value"] end)
         |> Enum.map(fn {key, value} -> {key, json_size(value)} end)
         |> Enum.sort_by(&elem(&1, 1))
 
@@ -787,7 +791,9 @@ defmodule CastmillWeb.MCP.Tools do
         share = div(room, length(sections) - index) - byte_size(key) - 4
 
         value =
-          if size <= share, do: data[key], else: fit_section(key, data[key], size, share, offset)
+          if size <= share,
+            do: data[key],
+            else: fit_section(key, data[key], size, share, offset, pointer)
 
         {Map.put(data, key, value), room - json_size(value) - byte_size(key) - 4}
       end)
@@ -826,10 +832,10 @@ defmodule CastmillWeb.MCP.Tools do
 
   defp clip_node_path(data), do: data
 
-  defp fit_section("outline", outline, size, room, _offset) when is_map(outline),
+  defp fit_section("outline", outline, size, room, _offset, _pointer) when is_map(outline),
     do: bounded_outline(outline, room) || omitted_section(size)
 
-  defp fit_section("node", node, size, room, offset) when is_map(node) do
+  defp fit_section("node", node, size, room, offset, _pointer) when is_map(node) do
     note = omitted_section(size)
 
     case bounded_outline(Authoring.outline(node), room - json_size(note) - 16, offset) do
@@ -838,10 +844,16 @@ defmodule CastmillWeb.MCP.Tools do
     end
   end
 
-  defp fit_section("report", report, _size, room, _offset) when is_map(report),
+  defp fit_section("report", report, _size, room, _offset, _pointer) when is_map(report),
     do: fit_report(report, room)
 
-  defp fit_section(_key, _value, size, _room, _offset), do: omitted_section(size)
+  # The value at a pointer is paged from child_offset; other sections show
+  # their first page, read further with pointer "/<section>".
+  defp fit_section("value", value, size, room, offset, pointer),
+    do: page_value(value, room, offset, pointer) || omitted_section(size)
+
+  defp fit_section(key, value, size, room, _offset, _pointer),
+    do: page_value(value, room, 0, "/" <> key) || omitted_section(size)
 
   defp omitted_section(size) do
     %{
@@ -850,6 +862,153 @@ defmodule CastmillWeb.MCP.Tools do
           "and fetch subtrees with node_id, or other sections one at a time."
     }
   end
+
+  # get_widget_draft with `pointer`: the value at a JSON pointer into the
+  # draft document ("/options_schema/properties"), paged when oversized.
+  defp draft_query(%{"pointer" => pointer}) do
+    with {:ok, [section | _]} <- pointer_segments(pointer),
+         true <- section in @draft_sections and section not in ~w(outline schemas report) do
+      {:ok, %{"sections" => section}}
+    else
+      _ ->
+        {:error,
+         "Invalid 'pointer': a JSON pointer into a draft section, e.g. '/options_schema'."}
+    end
+  end
+
+  defp draft_query(args), do: {:ok, Map.take(args, ["sections", "node_id"])}
+
+  defp pointer_segments("/" <> rest) do
+    {:ok,
+     rest
+     |> String.split("/")
+     |> Enum.map(&(&1 |> String.replace("~1", "/") |> String.replace("~0", "~")))}
+  end
+
+  defp pointer_segments(_pointer), do: :error
+
+  defp pointer_result(data, pointer, offset) do
+    {:ok, segments} = pointer_segments(pointer)
+    [section | _] = segments
+
+    case resolve_pointer(data, segments) do
+      {:ok, value} ->
+        data
+        |> Map.drop([section])
+        |> Map.merge(%{"pointer" => pointer, "value" => value})
+        |> fit_draft(offset, pointer)
+
+      :error ->
+        {:error, "Nothing at pointer '#{pointer}'."}
+    end
+  end
+
+  defp resolve_pointer(value, []), do: {:ok, value}
+
+  defp resolve_pointer(map, [segment | rest]) when is_map(map) do
+    case Map.fetch(map, segment) do
+      {:ok, value} -> resolve_pointer(value, rest)
+      :error -> :error
+    end
+  end
+
+  defp resolve_pointer(list, [segment | rest]) when is_list(list) do
+    case Integer.parse(segment) do
+      {index, ""} when index >= 0 and index < length(list) ->
+        resolve_pointer(Enum.at(list, index), rest)
+
+      _ ->
+        :error
+    end
+  end
+
+  defp resolve_pointer(_value, _segments), do: :error
+
+  @page_overhead 400
+  @page_note "Over the result size cap: read the entries in large_entries with " <>
+               "get_widget_draft pointer, and the rest with the same pointer and " <>
+               "child_offset: next_child_offset."
+
+  # One page of an oversized object (its keys in order), array (its indexes)
+  # or string (its characters) from `offset`, instead of omitting it: entries
+  # that fit are returned whole, entries too large for any page are listed by
+  # pointer so they can be read (and paged) on their own. nil when nothing fits.
+  defp page_value(value, room, offset, pointer) when is_map(value) or is_list(value) do
+    entries =
+      if is_map(value),
+        do: value |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(fn {k, v} -> {to_string(k), v} end),
+        else: value |> Enum.with_index() |> Enum.map(fn {v, i} -> {Integer.to_string(i), v} end)
+
+    room = room - @page_overhead - byte_size(pointer)
+
+    {shown, large, _used} =
+      entries
+      |> Enum.drop(offset)
+      |> Enum.reduce_while({[], [], 0}, fn {key, entry}, {shown, large, used} ->
+        size = json_size(entry) + json_size(key) + 2
+        ref = %{"pointer" => pointer <> "/" <> escape_segment(key), "kb" => div(size, 1024)}
+
+        cond do
+          used + size <= room ->
+            {:cont, {[{key, entry} | shown], large, used + size}}
+
+          size <= room ->
+            {:halt, {shown, large, used}}
+
+          used + json_size(ref) + 1 <= room ->
+            {:cont, {shown, [ref | large], used + json_size(ref) + 1}}
+
+          true ->
+            {:halt, {shown, large, used}}
+        end
+      end)
+
+    next = offset + length(shown) + length(large)
+
+    if next == offset and offset < length(entries),
+      do: nil,
+      else:
+        page(pointer, length(entries), next)
+        |> Map.put("entries", Map.new(shown))
+        |> put_unless_empty("large_entries", Enum.reverse(large))
+  end
+
+  defp page_value(value, room, offset, pointer) when is_binary(value) do
+    chunk =
+      fit_chunk(String.slice(value, offset..-1//1), room - @page_overhead - byte_size(pointer))
+
+    length = String.length(value)
+    next = offset + String.length(chunk)
+
+    if chunk == "" and offset < length,
+      do: nil,
+      else: pointer |> page(length, next) |> Map.put("text", chunk)
+  end
+
+  defp page_value(_value, _room, _offset, _pointer), do: nil
+
+  defp page(pointer, total, next) do
+    page = %{"pointer" => pointer, "total" => total, "note" => @page_note}
+    if next < total, do: Map.put(page, "next_child_offset", next), else: page
+  end
+
+  defp put_unless_empty(map, _key, []), do: map
+  defp put_unless_empty(map, key, value), do: Map.put(map, key, value)
+
+  # A prefix whose JSON fits in `room` bytes: at most `room` characters,
+  # halved until it fits (escaping can make characters longer than a byte).
+  defp fit_chunk(text, room, count \\ nil)
+  defp fit_chunk(_text, room, _count) when room <= 2, do: ""
+
+  defp fit_chunk(text, room, count) do
+    chunk = String.slice(text, 0, count || room)
+
+    if chunk == "" or json_size(chunk) <= room,
+      do: chunk,
+      else: fit_chunk(chunk, room, div(String.length(chunk), 2))
+  end
+
+  defp escape_segment(key), do: key |> String.replace("~", "~0") |> String.replace("/", "~1")
 
   @outline_cut_note "Deeper nodes are not shown (result size cap): fetch the nodes " <>
                       "with child_count using get_widget_draft node_id."
@@ -1048,6 +1207,8 @@ defmodule CastmillWeb.MCP.Tools do
 
   # Results only carry text content: no tool declares an output schema, and
   # duplicating the body as structuredContent doubles the context agents use.
+  defp to_result(_status, {:error, message}), do: error_result(message)
+
   defp to_result(status, body) when status in 200..299 do
     text =
       case body do
@@ -1564,7 +1725,9 @@ defmodule CastmillWeb.MCP.Tools do
             "id is the node's $id. Ask for 'sections' (template, schemas, options_schema, " <>
             "data_schema, translations, fonts, assets, fixtures, settings, report) or one " <>
             "node subtree with node_id (also returns node_path) instead of the whole " <>
-            "template: sections over the result size cap are omitted with a note. Always " <>
+            "template: oversized sections return their first page of entries. Read any " <>
+            "value with 'pointer' (a JSON pointer into a section, e.g. " <>
+            "'/options_schema/properties'), paged with child_offset. Always " <>
             "returns the current revision, the base_revision for the next write.",
         "inputSchema" =>
           object(
@@ -1576,11 +1739,18 @@ defmodule CastmillWeb.MCP.Tools do
                 "description" => "Sections to return (default [\"outline\"])"
               },
               "node_id" => %{"type" => "string", "description" => "A node $id"},
+              "pointer" => %{
+                "type" => "string",
+                "description" =>
+                  "A JSON pointer into a draft section (e.g. '/options_schema/properties/" <>
+                    "title'): returns only that value, paged when over the result cap"
+              },
               "child_offset" => %{
                 "type" => "integer",
                 "description" =>
-                  "With node_id: skip this many children of a node too wide for the " <>
-                    "result cap (the next_child_offset of the previous result)"
+                  "With node_id or pointer: skip this many children (or entries) of a " <>
+                    "value too large for the result cap (the next_child_offset of the " <>
+                    "previous result)"
               }
             },
             ["widget_id"]

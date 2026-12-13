@@ -590,8 +590,85 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
     end
 
     [_, _, %{"template" => template}, %{"node" => node} | _] = Enum.map(results, &ok!/1)
-    assert template["omitted"] =~ "over the result size cap"
+    assert %{"pointer" => "/template", "entries" => %{"type" => "group"}} = template
     assert node["omitted"] =~ "node_id"
+  end
+
+  test "oversized sections stay readable by pointer and child_offset", %{secret: secret} do
+    properties =
+      Map.new(1..1_500, fn i ->
+        {"field_#{i}", %{"type" => "string", "description" => String.duplicate("d", 80)}}
+      end)
+
+    long = String.duplicate("long é ", 30_000)
+    schema = Map.put(properties, "huge", %{"type" => "string", "default" => long})
+
+    %{"widget" => %{"id" => id}} = create(secret)
+
+    secret
+    |> call_tool("patch_widget_draft", %{
+      "widget_id" => id,
+      "base_revision" => 0,
+      "ops" => [%{"op" => "replace", "path" => "/options_schema", "value" => schema}]
+    })
+    |> ok!()
+
+    page = fn args ->
+      secret |> call_tool("get_widget_draft", Map.put(args, "widget_id", id)) |> decoded_text!()
+    end
+
+    # The section is no longer omitted: its first page lists entries that fit.
+    %{"options_schema" => first} = page.(%{"sections" => ["options_schema"]})
+    assert %{"pointer" => "/options_schema", "entries" => %{} = entries} = first
+    assert map_size(entries) > 0 and is_integer(first["next_child_offset"])
+
+    # Paging the pointer reaches every key; oversized entries are listed by pointer.
+    read_all = fn pointer, key ->
+      Stream.unfold(0, fn
+        nil ->
+          nil
+
+        offset ->
+          result = page.(%{"pointer" => pointer, "child_offset" => offset})
+          {result["value"], result["value"]["next_child_offset"]}
+      end)
+      |> Enum.flat_map(&Map.get(&1, key, []))
+    end
+
+    entries = read_all.("/options_schema", "entries")
+    large = read_all.("/options_schema", "large_entries")
+    assert Enum.map(large, & &1["pointer"]) == ["/options_schema/huge"]
+    assert Map.new(entries) == Map.delete(schema, "huge")
+
+    # A long string is paged by characters and reassembles exactly.
+    chunks =
+      Stream.unfold(0, fn
+        nil ->
+          nil
+
+        offset ->
+          %{"value" => value} =
+            page.(%{"pointer" => "/options_schema/huge/default", "child_offset" => offset})
+
+          {value["text"], value["next_child_offset"]}
+      end)
+
+    assert Enum.join(chunks) == long
+
+    assert %{"value" => %{"type" => "string"}, "pointer" => "/options_schema/field_7"} =
+             page.(%{"pointer" => "/options_schema/field_7"})
+
+    assert error_text(
+             call_tool(secret, "get_widget_draft", %{"widget_id" => id, "pointer" => "/x"})
+           ) =~
+             "Invalid 'pointer'"
+
+    assert error_text(
+             call_tool(secret, "get_widget_draft", %{
+               "widget_id" => id,
+               "pointer" => "/options_schema/missing"
+             })
+           ) =~ "Nothing at pointer"
   end
 
   # A template whose outline alone is over the result cap.
@@ -948,7 +1025,7 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
     assert %{
              "active_fixture" => "Big",
              "outline" => %{"id" => ^root_id, "children" => [_ | _]},
-             "fixtures" => %{"omitted" => _}
+             "fixtures" => %{"large_entries" => [%{"pointer" => "/fixtures/" <> _}]}
            } = secret |> call_tool("get_widget_draft", args) |> decoded_text!()
   end
 
