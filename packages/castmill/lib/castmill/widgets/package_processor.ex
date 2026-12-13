@@ -311,7 +311,9 @@ defmodule Castmill.Widgets.PackageProcessor do
       not content_matches?(ext, body) ->
         {:error, "The file content does not match its #{ext} extension"}
 
-      ext == ".svg" and not safe_svg?(body) ->
+      # SVGs are refused rather than rewritten when they could run code or load
+      # other resources: they are served from public storage as they are.
+      ext == ".svg" and not Castmill.Widgets.SafeSvg.safe?(body) ->
         {:error, "SVG files must not contain scripts, event handlers or external references"}
 
       true ->
@@ -334,23 +336,6 @@ defmodule Castmill.Widgets.PackageProcessor do
   defp content_matches?(".css", body), do: String.valid?(body)
   defp content_matches?(".svg", body), do: String.valid?(body) and body =~ ~r/<svg[\s>]/i
   defp content_matches?(_ext, _body), do: false
-
-  # SVGs are refused rather than rewritten when they could run code or load
-  # other resources: they are served from public storage as they are.
-  @unsafe_svg [
-    ~r/<\s*(script|foreignobject|iframe|embed|object|audio|video)\b/i,
-    ~r/<!(doctype|entity)/i,
-    ~r/<\?xml-stylesheet/i,
-    ~r/[\s\/"']on[a-z]+\s*=/i,
-    ~r/javascript\s*:/i,
-    ~r/@import/i,
-    ~r/url\s*\(\s*["']?\s*(?!#|data:image\/)/i,
-    ~r/href\s*=\s*(?!["']\s*(#|data:image\/))/i,
-    # Animations can set a link's target, which the checks above don't see.
-    ~r/attributename\s*=\s*["']?\s*(xlink:)?href/i
-  ]
-
-  defp safe_svg?(body), do: not Enum.any?(@unsafe_svg, &Regex.match?(&1, body))
 
   defp get_asset_category(path) do
     cond do

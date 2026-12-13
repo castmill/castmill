@@ -29,13 +29,15 @@ defmodule Castmill.Widgets.Authoring do
   alias Castmill.Widgets
 
   alias Castmill.Widgets.{
+    AssetStorage,
     PackageProcessor,
     Packages,
     Validation,
     Widget,
     WidgetDraft,
     WidgetDraftOp,
-    WidgetPackage
+    WidgetPackage,
+    WidgetStoredAsset
   }
 
   alias Castmill.Widgets.Authoring.{Ops, Starters}
@@ -177,7 +179,8 @@ defmodule Castmill.Widgets.Authoring do
       end)
       |> case do
         {:ok, {draft, ids}} ->
-          broadcast(draft, ops, actor_id)
+          # The ops don't carry the `$id`s given to new nodes: clients refetch.
+          broadcast(draft, if(ids == [], do: ops, else: nil), actor_id)
           {:ok, %{draft: draft, report: report(draft), assigned_ids: ids}}
 
         {:error, {:conflict, draft}} ->
@@ -232,8 +235,13 @@ defmodule Castmill.Widgets.Authoring do
          draft = ensure_draft(widget),
          {:ok, {draft, dropped_keys}} <-
            Repo.transaction(fn ->
+             # publish/4's lock order, so a concurrent publish is seen whole.
+             Packages.lock_slug(widget.slug)
+             Widgets.lock_widget!(widget.id)
+             widget = Repo.get!(Widget, widget.id)
              draft = lock_draft(draft)
              {document, asset_keys} = published_document(widget)
+             document = put_ids(document)
 
              case write(draft, document, [], [""], actor_id, asset_keys: asset_keys) do
                {:ok, updated} -> {updated, draft.asset_keys -- asset_keys}
@@ -351,8 +359,11 @@ defmodule Castmill.Widgets.Authoring do
   into a new unpublished organization widget with a draft: the organization's
   draft of its own widget, else the published version. The name (default: the
   source's) and slug are made unique. Assets are shared by storage key (they are
-  content-addressed and kept while any draft or version uses them). The clone
-  does not take over the source's integration (`meta`).
+  content-addressed and kept while any draft, version or saved item uses them;
+  the source is read holding their asset locks). Assets of widgets uploaded as
+  ZIPs (`/widget_assets/<slug>/`, deleted with the widget) are copied to the
+  clone's own directory. The clone does not take over the source's integration
+  (`meta`).
 
   Returns `{:ok, %{widget, draft, report}}`, `{:error, :not_found}` or a changeset.
   """
@@ -362,22 +373,36 @@ defmodule Castmill.Widgets.Authoring do
         {:error, :not_found}
 
       source ->
-        {document, asset_keys} =
-          case source.can_manage && Repo.get_by(WidgetDraft, widget_id: source.id) do
-            %WidgetDraft{} = draft -> {WidgetDraft.document(draft), draft.asset_keys}
-            _ -> published_document(source)
-          end
-
         Repo.transaction(fn ->
+          # Under the source's lock (publish/4 holds it), read afresh.
+          {document, asset_keys} =
+            Packages.lock_snapshot(
+              fn ->
+                case source.can_manage && Repo.get_by(WidgetDraft, widget_id: source.id) do
+                  %WidgetDraft{} = draft -> {WidgetDraft.document(draft), draft.asset_keys}
+                  _ -> published_document(Repo.get!(Widget, source.id))
+                end
+              end,
+              [source.slug]
+            )
+
           name = unique_name(name || source.name)
+          slug = unique_slug(name)
+
+          {%{"document" => document, "icon" => icon, "small_icon" => small_icon}, copy} =
+            own_local_assets(
+              %{"document" => document, "icon" => source.icon, "small_icon" => source.small_icon},
+              source.slug,
+              slug
+            )
 
           widget_attrs = %{
             "name" => name,
-            "slug" => unique_slug(name),
+            "slug" => slug,
             "description" => document["settings"]["description"],
             "aspect_ratio" => document["settings"]["aspect_ratio"],
-            "icon" => source.icon,
-            "small_icon" => source.small_icon,
+            "icon" => icon,
+            "small_icon" => small_icon,
             "template" => @unpublished_template
           }
 
@@ -385,7 +410,8 @@ defmodule Castmill.Widgets.Authoring do
                  Widgets.create_organization_widget(organization_id, widget_attrs,
                    published: false
                  ),
-               {:ok, draft} <- insert_draft(widget, document, asset_keys, actor_id) do
+               {:ok, draft} <- insert_draft(widget, document, asset_keys, actor_id),
+               :ok <- copy.() do
             {widget, draft}
           else
             {:error, reason} -> Repo.rollback(reason)
@@ -395,6 +421,30 @@ defmodule Castmill.Widgets.Authoring do
           {:ok, {widget, draft}} -> {:ok, %{widget: widget, draft: draft, report: report(draft)}}
           error -> error
         end
+    end
+  end
+
+  # Widgets uploaded as ZIPs by organizations keep their assets under
+  # /widget_assets/<slug>/, which is deleted with the widget: `data` pointing
+  # there is rewritten to the clone's directory, and the returned function copies
+  # the files.
+  defp own_local_assets(data, from_slug, to_slug) do
+    from_dir = AssetStorage.widget_assets_dir(from_slug)
+    from_url = AssetStorage.widget_assets_url(from_slug) <> "/"
+    json = Jason.encode!(data)
+
+    if AssetStorage.valid_slug?(from_slug) and File.dir?(from_dir) and json =~ from_url do
+      to_url = AssetStorage.widget_assets_url(to_slug) <> "/"
+
+      {json |> String.replace(from_url, to_url) |> Jason.decode!(),
+       fn ->
+         case File.cp_r(from_dir, AssetStorage.widget_assets_dir(to_slug)) do
+           {:ok, _files} -> :ok
+           {:error, reason, _file} -> {:error, "Failed to copy assets: #{inspect(reason)}"}
+         end
+       end}
+    else
+      {data, fn -> :ok end}
     end
   end
 
@@ -536,8 +586,10 @@ defmodule Castmill.Widgets.Authoring do
   Uploads an asset to a draft as `{{asset:category.name}}`, replacing one of the
   same name. `filename` gives the extension. The file is checked like package
   assets (`PackageProcessor.validate_asset/3`), counted toward the organization's
-  storage quota, and stored in public storage under a content-hash key. The
-  manifest write is an op on `/assets` (broadcast like other writes).
+  storage quota unless its content-hash key is already stored (checked holding
+  the slug's asset lock and the storage quota lock until the manifest commits),
+  and stored in public storage under that key. The manifest write is an op on
+  `/assets` (broadcast like other writes).
 
   Returns `{:ok, %{draft, report, reference}}` or `{:error, reason}`:
   `:not_found`, `{:invalid_asset, message}`, `:quota_exceeded`,
@@ -547,17 +599,19 @@ defmodule Castmill.Widgets.Authoring do
     with {:ok, draft} <- get_draft(organization_id, widget_id),
          :ok <- valid_asset_name(name),
          {:ok, content_type} <-
-           invalid_asset(PackageProcessor.validate_asset(category, filename, body)),
-         :ok <- Castmill.Quotas.check_storage(organization_id, byte_size(body)) do
+           invalid_asset(PackageProcessor.validate_asset(category, filename, body)) do
       slug = Widgets.get_widget(draft.widget_id).slug
       ext = filename |> Path.extname() |> String.downcase()
-      path = "assets/#{category}/#{Path.basename(name, ext)}#{ext}"
+      # The whole name keeps paths unique ("logo" and "logo.png" are two assets).
+      path = "assets/#{category}/#{name}#{ext}"
 
       Repo.transaction(fn ->
-        Packages.lock_slug(slug)
+        Packages.lock_assets([slug], quota: organization_id)
         draft = lock_draft(draft)
+        key = Packages.asset_key(slug, path, body)
 
-        with {:ok, url, key} <- Packages.store_asset(slug, path, body, content_type) do
+        with :ok <- check_storage(organization_id, key, byte_size(body)),
+             {:ok, url, ^key} <- Packages.store_asset(slug, path, body, content_type) do
           entry = %{"path" => path, "url" => url, "key" => key, "size" => byte_size(body)}
           {op, assets} = put_manifest(draft.assets, category, name, entry)
           old_key = asset_entry(draft.assets, category, name)["key"]
@@ -591,8 +645,9 @@ defmodule Castmill.Widgets.Authoring do
 
   @doc """
   Removes the asset `category.name` from a draft, refusing while the draft still
-  references it (`{:error, :asset_in_use}`). Its file is deleted once no draft or
-  kept version uses it. Returns `{:ok, %{draft, report}}` or `{:error, reason}`.
+  references it by placeholder, URL or storage key (`{:error, :asset_in_use}`).
+  Its file is deleted once no draft, kept version or saved item uses it.
+  Returns `{:ok, %{draft, report}}` or `{:error, reason}`.
   """
   def delete_asset(organization_id, actor_id, widget_id, category, name) do
     with {:ok, draft} <- get_draft(organization_id, widget_id),
@@ -608,7 +663,7 @@ defmodule Castmill.Widgets.Authoring do
           is_nil(entry) ->
             Repo.rollback(:not_found)
 
-          WidgetDraft.document(draft) |> Map.delete("assets") |> Jason.encode!() =~ reference ->
+          references?(draft, [reference, entry["url"], entry["key"]]) ->
             Repo.rollback(:asset_in_use)
 
           true ->
@@ -629,6 +684,32 @@ defmodule Castmill.Widgets.Authoring do
 
         error ->
           error
+      end
+    end
+  end
+
+  # Whether the draft outside its manifest contains any of `patterns`.
+  defp references?(draft, patterns) do
+    content = WidgetDraft.document(draft) |> Map.delete("assets") |> Jason.encode!()
+
+    Enum.any?(patterns, fn
+      %Regex{} = regex -> content =~ regex
+      text when is_binary(text) and text != "" -> String.contains?(content, text)
+      _ -> false
+    end)
+  end
+
+  # A stored key counts once: storing it again needs no more quota.
+  defp check_storage(organization_id, key, size) do
+    if Repo.exists?(from(a in WidgetStoredAsset, where: a.key == ^key)) do
+      :ok
+    else
+      with :ok <- Castmill.Quotas.check_storage(organization_id, size) do
+        Repo.insert_all(WidgetStoredAsset, [
+          %{key: key, size: size, organization_id: organization_id}
+        ])
+
+        :ok
       end
     end
   end
@@ -683,44 +764,26 @@ defmodule Castmill.Widgets.Authoring do
   end
 
   @doc """
-  Bytes of the assets uploaded to the organization's widget drafts (counted in
-  its storage quota; a file shared by drafts counts once).
+  Bytes of the widget designer assets the organization stored (counted in its
+  storage quota): every key still stored, used by a draft, a kept version or a
+  saved item, counts once.
   """
   def storage_used(organization_id),
-    do:
-      asset_bytes(
-        from(d in WidgetDraft,
-          join: w in assoc(d, :widget),
-          where: w.organization_id == ^organization_id,
-          select: d.assets
-        )
-      )
+    do: stored_bytes(from(a in WidgetStoredAsset, where: a.organization_id == ^organization_id))
 
-  @doc "Bytes of the assets uploaded to the widget drafts of a network's organizations."
+  @doc "Bytes of the widget designer assets a network's organizations stored."
   def network_storage_used(network_id),
     do:
-      asset_bytes(
-        from(d in WidgetDraft,
-          join: w in assoc(d, :widget),
+      stored_bytes(
+        from(a in WidgetStoredAsset,
           join: o in Castmill.Organizations.Organization,
-          on: o.id == w.organization_id,
-          where: o.network_id == ^network_id,
-          select: d.assets
+          on: o.id == a.organization_id,
+          where: o.network_id == ^network_id
         )
       )
 
-  defp asset_bytes(query) do
-    for(
-      %{} = assets <- Repo.all(query),
-      {_category, %{} = entries} <- assets,
-      {_name, %{"key" => key, "size" => size}} <- entries,
-      is_integer(size),
-      uniq: true,
-      do: {key, size}
-    )
-    |> Enum.map(&elem(&1, 1))
-    |> Enum.sum()
-  end
+  defp stored_bytes(query),
+    do: Repo.one(from(a in query, select: type(coalesce(sum(a.size), 0), :integer)))
 
   # --- Outline -----------------------------------------------------------------
 
@@ -797,17 +860,23 @@ defmodule Castmill.Widgets.Authoring do
   end
 
   defp insert_draft(widget, document, asset_keys, actor_id, opts \\ []) do
-    {template, _ids} = Ops.assign_ids(document["template"])
-
     %WidgetDraft{widget_id: widget.id, asset_keys: asset_keys, updated_by_id: actor_id}
-    |> Ecto.Changeset.change(document_changes(%{document | "template" => template}))
+    |> Ecto.Changeset.change(document_changes(put_ids(document)))
     |> Repo.insert(opts)
   end
 
+  # Drafts keep a `$id` on every template node.
+  defp put_ids(document) do
+    {template, _ids} = Ops.assign_ids(document["template"])
+    %{document | "template" => template}
+  end
+
   # The draft document of a widget's published version, and the asset keys its
-  # latest package version uses.
+  # latest package version uses. The package's widget.json is the source when
+  # it compiles to the widget's fields: unlike them, it keeps the asset
+  # placeholders.
   defp published_document(%Widget{} = widget) do
-    document = %{
+    fields = %{
       "template" => widget.template,
       "options_schema" => widget.options_schema || %{},
       "data_schema" => widget.data_schema || %{},
@@ -823,18 +892,34 @@ defmodule Castmill.Widgets.Authoring do
       }
     }
 
-    asset_keys =
+    {content, asset_keys} =
       Repo.one(
         from(p in WidgetPackage,
           where: p.widget_id == ^widget.id,
           order_by: [desc: p.version],
           limit: 1,
-          select: p.asset_keys
+          select: {p.content, p.asset_keys}
         )
-      ) || []
+      ) || {nil, []}
 
-    {document, asset_keys}
+    {package_source(fields, content) || fields, asset_keys}
   end
+
+  @compiled ~w(template options_schema data_schema translations fonts)
+
+  defp package_source(fields, content) when is_binary(content) do
+    with {:ok, %{} = package} <- Jason.decode(content),
+         source = Map.merge(fields, Map.take(package, @compiled ++ ["assets"])),
+         :ok <- validate_document(source),
+         {:ok, compiled} <- compile(source),
+         true <- Map.take(compiled, @compiled) == Map.take(fields, @compiled) do
+      source
+    else
+      _ -> nil
+    end
+  end
+
+  defp package_source(_fields, _content), do: nil
 
   defp default_fixture, do: %{"name" => @default_fixture, "options" => %{}, "data" => %{}}
 

@@ -89,7 +89,8 @@ Rules (`Ops`):
   are saved; they can't be published.
 - Every write is broadcast on PubSub `widget_designer:<widget_id>` as
   `{:widget_draft, %{widget_id, revision, ops, actor_id, actor_name}}`. `ops`
-  is nil for discard and publish, which also adds `published_version`. The
+  is nil for discard, publish (which also adds `published_version`) and
+  writes that gave new nodes `$id`s, since the ops don't carry them. The
   designer channel pushes it (see below).
 
 ### Revisions, rebase and conflicts
@@ -112,13 +113,17 @@ other. The anchoring has these effects:
 - Edits of different nodes, or of a node that was moved, commute.
 - Adding or removing an array element writes the whole array
   (`#<parent>/components`).
-- Overwriting a value (`replace`, or `add`/`copy`/`move` onto an existing key)
-  also writes every node inside it (`#<id>`), so replacing a node conflicts
-  with concurrent edits of its descendants.
+- Overwriting or removing a value (`replace`, `remove`, or `add`/`copy`/`move`
+  onto an existing key) writes its **position** (the array for an element,
+  `/template` for the root, else its key anchored to the node containing it)
+  and every node inside it (`#<id>`), so it conflicts with concurrent edits of
+  its descendants and with stale paths that would now reach the replacement.
 - Ops also **read** keys, which are compared but not logged: `test` and `copy`
-  sources, and every array an index in the path goes through. A stale
-  pointer-addressed op (`/template/components/1/...`) therefore conflicts once
-  that array changed. A node-addressed op does not, because it is resolved
+  sources with every node inside them, and the positions a path goes through:
+  every array an index goes through and every template node a JSON pointer
+  goes through (`/template`, `#<parent>/component`). A stale pointer-addressed
+  op (`/template/components/1/...`) therefore conflicts once what it goes
+  through changed. A node-addressed op does not, because it is resolved
   against the current draft.
 - `discard_draft/3` touches `""` (everything).
 
@@ -141,7 +146,10 @@ options) and the draft lock, in that order. Then it:
    network package updates).
 
 The draft is kept as it is. `discard_draft/3` resets it to the published
-version; a never-published widget has nothing to reset to (`:not_published`).
+version (taking publish's locks): the latest package's `widget.json`, which
+keeps the `{{asset:...}}` placeholders, when it compiles to the widget's
+template (else the widget's fields), with new node `$id`s. A never-published
+widget has nothing to reset to (`:not_published`).
 
 ## Unpublished widgets
 
@@ -170,7 +178,15 @@ placeholder template that is never played.
   the organization. It copies the organization's draft of its own widget, else
   the published version, into a new unpublished widget.
   - Assets are shared by storage key: content-hash keys are immutable, and the
-    clone's draft `asset_keys` keep them alive.
+    clone's draft `asset_keys` keep them alive. The source is read inside the
+    clone's transaction (the widget row re-read) holding the source slug's
+    asset lock and those of the slugs owning its keys
+    (`Packages.lock_snapshot/2`), so a concurrent publish is seen whole and the
+    keys can't be released before the clone commits. `release_assets/3` uses
+    the same helper, so it also locks the owners of deferred keys it retries.
+  - Assets of organization widgets uploaded as ZIPs (`/widget_assets/<slug>/`,
+    deleted with the widget) are copied to the clone's directory and its URLs
+    rewritten.
   - The clone does not take over the source's `meta` (its integration). Only
     static, option and feed data carry over.
 
@@ -235,23 +251,34 @@ file the template references as `{{asset:category.name}}`:
    category's extensions and size cap (images 1 MB, icons 100 KB, fonts 512 KB,
    styles 50 KB), content that matches the extension (magic bytes; UTF-8 text
    for CSS and SVG), and SVGs without active content or external references
-   (they are refused, not rewritten).
-2. `Quotas.check_storage/2`: designer assets count toward the organization's
-   `storage` quota and the network's storage limit (`Authoring.storage_used/1`
-   and `network_storage_used/1` sum the draft manifests' `size`, one per
-   storage key).
+   (they are refused, not rewritten). `Castmill.Widgets.SafeSvg` parses the
+   SVG namespace-aware (no DOCTYPE/entities) and allowlists static SVG
+   elements; attributes may not be event handlers, and `href`/`url(...)` may
+   only point to local `#fragments` or embedded PNG/JPEG/GIF/WebP data.
+   Processing instructions and any content after the root element are refused.
+2. Under `Packages.lock_assets([slug], quota: org)` (the slug's asset lock,
+   then the storage quota lock of the organization's network, held until the
+   manifest commits), `Quotas.check_storage/2` charges the file unless its key
+   is already stored. Designer assets count toward the organization's `storage`
+   quota and the network's storage limit: `widget_stored_assets` keeps one row
+   per stored key with its size and organization until the file is deleted, so
+   keys kept by versions or saved items still count (`Authoring.storage_used/1`
+   and `network_storage_used/1` sum it).
 3. `Packages.store_asset/5` stores it in public storage under a content-hash
-   key (`widget-assets/<slug>/<hash>/<category>/<file>`), holding the slug lock.
+   key (`widget-assets/<slug>/<hash>/<category>/<file>`); the slug in the key
+   owns it (`Packages.key_owner/1`) and its lock guards it.
 4. The manifest entry `{path, url, key, size}` is written with an
    `add`/`replace` op on `/assets/...`, logged and broadcast like any write
    (ops can't write `/assets`; only the server does). The key joins the
    draft's `asset_keys`; a replaced file's key leaves it.
 
 `delete_asset/5` refuses while the draft (any section but `assets`) still
-contains the placeholder (`:asset_in_use`). Files are deleted by
-`Packages.release_assets/3` once no draft, kept version or saved playlist item
-uses them. Deleting an organization widget releases the keys of its draft and
-versions (`Packages.asset_keys/1`).
+contains the placeholder, the entry's URL or its key (`:asset_in_use`). Files
+are deleted by `Packages.release_assets/3`, holding the locks of the slugs
+owning the keys (sorted), once no draft, kept version or saved playlist item of
+any widget uses them (clones share keys). Deleting an organization widget
+collects the keys of its draft and versions (`Packages.asset_keys/1`) and
+deletes it in one transaction holding its asset lock, then releases them.
 
 ## Dashboard API
 
@@ -306,7 +333,8 @@ written by publish, through `Widget.changeset/2` and its validation.
   also refuses expired memberships). Access is checked again for every pushed
   write, so a user who loses it stops receiving them.
 - **`draft` push** after every write: `{widget_id, revision, ops, actor_id,
-actor_name}`. `ops` is nil for discard and publish (refetch the draft);
+actor_name}`. `ops` is nil for discard, publish and writes that assigned new
+  `$id`s (refetch the draft);
   publish adds `published_version`. Clients apply `ops` in place when
   `revision` is theirs + 1, and refetch otherwise.
 - **Presence** (`CastmillWeb.Presence`, Phoenix.Presence, so it works across

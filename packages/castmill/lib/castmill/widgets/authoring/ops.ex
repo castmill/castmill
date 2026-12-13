@@ -23,10 +23,13 @@ defmodule Castmill.Widgets.Authoring.Ops do
   (`#k3f9a2/style/color`, `#k3f9a2` for the whole node, `/settings/aspect_ratio`
   outside the template), so edits to a node commute with moves of it. A change
   that shifts an array (an `add` or `remove` of an element) writes the whole
-  array (`#<parent $id>/components`). Reads are what an op depends on without
-  changing it: `test` and `copy` sources, and every array an index in its path
-  goes through (indexes written against an older revision may now point
-  elsewhere; node addresses don't).
+  array (`#<parent $id>/components`), and overwriting or removing a value writes
+  its position (the array of an element) and every node inside it. Reads are
+  what an op depends on without changing it: `test` and `copy` sources with the
+  nodes inside them, and the positions its path goes through: every array an
+  index goes through and every template node a JSON pointer goes through
+  (paths written against an older revision may now reach something else; node
+  addresses don't).
   """
 
   alias Castmill.Widgets.WidgetDraft
@@ -76,8 +79,8 @@ defmodule Castmill.Widgets.Authoring.Ops do
 
   defp apply_op(doc, %{"op" => "remove", "path" => path}) do
     with {:ok, segs, fixed} <- target(doc, path),
-         {:ok, new_doc, written} <- remove(doc, segs) do
-      {:ok, new_doc, [key(doc, written)], index_reads(doc, segs, fixed), []}
+         {:ok, new_doc} <- remove(doc, segs) do
+      {:ok, new_doc, overwrites(doc, segs), index_reads(doc, segs, fixed), []}
     end
   end
 
@@ -85,7 +88,7 @@ defmodule Castmill.Widgets.Authoring.Ops do
     with {:ok, segs, fixed} <- target(doc, path),
          {:ok, _old} <- fetch(doc, segs),
          {:ok, new_doc} <- update_parent(doc, segs, &put_existing(&1, &2, op["value"])) do
-      ensure_ids(new_doc, segs, writes(doc, segs, segs), index_reads(doc, segs, fixed))
+      ensure_ids(new_doc, segs, overwrites(doc, segs), index_reads(doc, segs, fixed))
     end
   end
 
@@ -94,7 +97,7 @@ defmodule Castmill.Widgets.Authoring.Ops do
          {:ok, value} <- fetch(doc, from_segs),
          {:ok, to_segs, _fixed} <- target(doc, path),
          :ok <- not_into_itself(from_segs, to_segs),
-         {:ok, removed_doc, removed} <- remove(doc, from_segs),
+         {:ok, removed_doc} <- remove(doc, from_segs),
          # The destination is resolved again once the value is removed (RFC 6902).
          {:ok, to_segs, to_fixed} <- target(removed_doc, path),
          {:ok, new_doc, landed, added} <- add(removed_doc, to_segs, value) do
@@ -103,7 +106,7 @@ defmodule Castmill.Widgets.Authoring.Ops do
       ensure_ids(
         new_doc,
         landed,
-        [key(doc, removed) | writes(removed_doc, to_segs, added)],
+        [slot(doc, from_segs) | writes(removed_doc, to_segs, added)],
         index_reads(doc, from_segs, from_fixed) ++ index_reads(removed_doc, to_segs, to_fixed)
       )
     end
@@ -115,7 +118,8 @@ defmodule Castmill.Widgets.Authoring.Ops do
          {:ok, to_segs, to_fixed} <- target(doc, path),
          {:ok, new_doc, landed, added} <- add(doc, to_segs, value) do
       reads =
-        [key(doc, from_segs) | index_reads(doc, from_segs, from_fixed)] ++
+        subtree(doc, from_segs) ++
+          index_reads(doc, from_segs, from_fixed) ++
           index_reads(doc, to_segs, to_fixed)
 
       ensure_ids(new_doc, landed, writes(doc, to_segs, added), reads)
@@ -126,7 +130,7 @@ defmodule Castmill.Widgets.Authoring.Ops do
     with {:ok, segs, fixed} <- locate(doc, path),
          {:ok, value} <- fetch(doc, segs) do
       if value == op["value"],
-        do: {:ok, doc, [], [key(doc, segs) | index_reads(doc, segs, fixed)], []},
+        do: {:ok, doc, [], subtree(doc, segs) ++ index_reads(doc, segs, fixed), []},
         else: {:error, "test failed at #{path}"}
     end
   end
@@ -227,27 +231,51 @@ defmodule Castmill.Widgets.Authoring.Ops do
 
   defp key(_doc, segs), do: pointer(segs)
 
-  # The keys a write at `segs` touched (`written`: what `add`/`replace` changed).
-  # Overwriting a value also writes every template node inside it, so the write
-  # conflicts with edits of those nodes (their keys are anchored to them).
-  defp writes(doc, segs, written) when written == segs and hd(segs) == "template" do
-    inner =
-      for {node_segs, %{"$id" => id}} <- nodes(doc["template"]),
-          prefix?(segs, node_segs),
-          do: "#" <> id
+  # The keys of the position of the value at `segs`: the array for an element
+  # (its index can shift), else its key anchored to the node containing it (not
+  # to the value itself, so replacing a node there writes its position).
+  defp slot(doc, segs) do
+    {parent, last} = Enum.split(segs, -1)
 
-    [key(doc, written) | inner]
+    case fetch(doc, parent) do
+      {:ok, list} when is_list(list) -> key(doc, parent)
+      _ -> key(doc, parent) <> pointer(last)
+    end
   end
 
+  # The keys of the template nodes at or under `segs`.
+  defp inner_nodes(doc, ["template" | _] = segs) do
+    for {node_segs, %{"$id" => id}} <- nodes(doc["template"]),
+        prefix?(segs, node_segs),
+        do: "#" <> id
+  end
+
+  defp inner_nodes(_doc, _segs), do: []
+
+  # The keys a read of the value at `segs` depends on: the value and every node
+  # inside it (their keys are anchored to them).
+  defp subtree(doc, segs), do: [key(doc, segs) | inner_nodes(doc, segs)]
+
+  # The keys overwriting or removing the value at `segs` writes: its position and
+  # every node inside it, so it conflicts with stale edits of those nodes and
+  # with stale paths that would now reach what replaced it.
+  defp overwrites(doc, segs), do: [slot(doc, segs) | inner_nodes(doc, segs)]
+
+  # The keys an `add` at `segs` touched (`written`: what `add` changed).
+  defp writes(doc, segs, written) when written == segs, do: overwrites(doc, segs)
   defp writes(doc, _segs, written), do: [key(doc, written)]
 
-  # The keys of the arrays the path's indexes (after the `fixed` segments a node
-  # address resolved) go through.
+  # The positions a path goes through after the `fixed` segments a node address
+  # resolved: every array an index goes through and every template node a JSON
+  # pointer goes through, as what is there may have changed since.
   defp index_reads(doc, segs, fixed) do
-    for i <- fixed..(length(segs) - 1)//1,
-        container = Enum.take(segs, i),
-        match?({:ok, list} when is_list(list), fetch(doc, container)),
-        do: key(doc, container)
+    node_segs = MapSet.new(nodes(doc["template"]), &elem(&1, 0))
+
+    for i <- (fixed + 1)..length(segs)//1,
+        child = Enum.take(segs, i),
+        MapSet.member?(node_segs, child) or
+          match?({:ok, list} when is_list(list), fetch(doc, Enum.take(segs, i - 1))),
+        do: slot(doc, child)
   end
 
   @doc """
@@ -308,18 +336,15 @@ defmodule Castmill.Widgets.Authoring.Ops do
     end
   end
 
-  # Removes the value at `segs`. Returns the document and what it touched.
+  # Removes the value at `segs`.
   defp remove(doc, segs) do
     {parent_segs, [last]} = Enum.split(segs, -1)
 
-    with {:ok, _value} <- fetch(doc, segs),
-         {:ok, parent} <- fetch(doc, parent_segs),
-         {:ok, doc} <-
-           update(doc, parent_segs, fn
-             list when is_list(list) -> {:ok, List.delete_at(list, String.to_integer(last))}
-             map -> {:ok, Map.delete(map, last)}
-           end) do
-      {:ok, doc, if(is_list(parent), do: parent_segs, else: segs)}
+    with {:ok, _value} <- fetch(doc, segs) do
+      update(doc, parent_segs, fn
+        list when is_list(list) -> {:ok, List.delete_at(list, String.to_integer(last))}
+        map -> {:ok, Map.delete(map, last)}
+      end)
     end
   end
 

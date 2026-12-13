@@ -1,0 +1,103 @@
+defmodule Castmill.Widgets.SafeSvgTest do
+  use ExUnit.Case, async: true
+
+  alias Castmill.Widgets.{PackageProcessor, SafeSvg}
+
+  defp svg(inner, attrs \\ ""),
+    do:
+      ~s|<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"#{attrs}>#{inner}</svg>|
+
+  describe "accepts static artwork" do
+    test "bundled widget icons" do
+      files = Path.wildcard(Path.join(:code.priv_dir(:castmill), "static/**/*.svg"))
+      assert files != []
+
+      for file <- files, do: assert(SafeSvg.safe?(File.read!(file)), file)
+    end
+
+    test "local references, embedded images and editor metadata" do
+      for body <- [
+            svg(
+              ~s|<defs><linearGradient id="g"><stop offset="0"/></linearGradient></defs>| <>
+                ~s|<rect fill="url('#g')" style="fill: url(&quot;#g&quot;)"/>| <>
+                ~s|<rect fill="url( #g )"/><use xlink:href="#g"/><use href="#g"/>|
+            ),
+            svg(~s|<image href="data:image/png;base64,iVBORw0KGgo="/>|),
+            svg(~s|<style>rect { fill: url(#g); }</style><rect/>|),
+            ~s|<?xml version="1.0" encoding="UTF-8"?>| <>
+              svg(
+                ~s|<metadata><rdf:RDF/></metadata><sodipodi:namedview/><g inkscape:label="a"/>|,
+                ~s| xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"| <>
+                  ~s| xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"| <>
+                  ~s| xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"|
+              )
+          ] do
+        assert SafeSvg.safe?(body), body
+      end
+    end
+  end
+
+  describe "refuses active content" do
+    test "elements outside the static allowlist, whatever their prefix" do
+      for body <- [
+            svg("<script>1</script>"),
+            svg(~s|<s:script>1</s:script>|, ~s| xmlns:s="http://www.w3.org/2000/svg"|),
+            svg(~s|<h:script>1</h:script>|, ~s| xmlns:h="http://www.w3.org/1999/xhtml"|),
+            svg("<foreignObject/>"),
+            svg(~s|<a><set attributeName="href" to="#x"/></a>|),
+            svg(~s|<a><set attributeName="&#x68;ref" to="#x"/></a>|),
+            svg(~s|<animate attributeName="fill"/>|),
+            ~s|<g xmlns="http://www.w3.org/2000/svg"/>|
+          ] do
+        refute SafeSvg.safe?(body), body
+      end
+    end
+
+    test "event handlers and links that leave the document, after decoding" do
+      for body <- [
+            svg("", ~s| onload="x()"|),
+            svg(~s|<use href="other.svg#a"/>|),
+            svg(~s|<use xlink:href="&#x6a;avascript:x()"/>|),
+            svg(~s|<image href="data:image/svg+xml,&lt;svg/&gt;"/>|),
+            svg(~s|<use x:href="#a"/>|),
+            svg(~s|<rect fill="url(https://example.com/a.svg#g)"/>|),
+            svg(~s|<rect style="fill: url( 'https://example.com/a' )"/>|),
+            svg(~s|<rect style="fill: url(#a) url(//example.com/b)"/>|),
+            svg(~s|<rect style="fill: u\\72l(//example.com/b)"/>|),
+            svg(~s|<rect style="fill: url('#a' x); stroke: url(//example.com/b)')"/>|),
+            svg(~s|<style>a { fill: url("#a" x) } b { fill: url(//example.com/b)") }</style>|),
+            svg(~s|<style>@import "https://example.com/a.css";</style>|),
+            svg(~s|<style><![CDATA[rect { fill: url(]]>//example.com/a)}</style>|),
+            svg(~s|<?xml-stylesheet href="https://example.com/a.css"?><rect/>|),
+            svg("") <> ~s|<?xml-stylesheet href="https://example.com/a.css"?>|,
+            svg("") <> svg("")
+          ] do
+        refute SafeSvg.safe?(body), body
+      end
+    end
+
+    test "document type declarations and malformed documents" do
+      refute SafeSvg.safe?(~s|<!DOCTYPE svg [<!ENTITY a "b">]>| <> svg("&a;"))
+      refute SafeSvg.safe?("<svg")
+      refute SafeSvg.safe?(nil)
+    end
+  end
+
+  describe "PackageProcessor.validate_asset/3" do
+    test "uses the parsing validator for SVG assets" do
+      assert {:ok, _} =
+               PackageProcessor.validate_asset(
+                 "icons",
+                 "a.svg",
+                 svg(~s|<linearGradient id="g"/><rect fill="url('#g')"/>|)
+               )
+
+      assert {:error, _} =
+               PackageProcessor.validate_asset(
+                 "icons",
+                 "a.svg",
+                 svg(~s|<s:script>1</s:script>|, ~s| xmlns:s="http://www.w3.org/2000/svg"|)
+               )
+    end
+  end
+end
