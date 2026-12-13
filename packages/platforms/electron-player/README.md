@@ -1,6 +1,6 @@
-s# electron-player
+# electron-player
 
-An Electron application with Solid and TypeScript
+The Castmill Player for Linux and Windows, an Electron application with Solid and TypeScript.
 
 ## Recommended IDE Setup
 
@@ -25,53 +25,10 @@ Copy the relevant `.env.*` file and configure the variables. The following envir
 | `VITE_FULLSCREEN`     | Enable fullscreen mode (`true`/`false`)                       | Yes      |
 | `VITE_GOOGLE_API_KEY` | Google API key for geolocation services                       | No\*     |
 | `VITE_DEBUG_OVERLAY`  | Show the playback debug overlay at startup (`true`/`false`)   | No       |
-| `CASTMILL_UPDATE_URL` | Electron auto-update feed URL used at build time              | Yes\*\*  |
 
-#### Auto-update URL (build-time)
-
-The Electron auto-update feed URL is injected at build time via `CASTMILL_UPDATE_URL`.
-
-`CASTMILL_UPDATE_URL` is mandatory for `electron-builder` config.
-
-A guard script (`yarn guard:update-url`) is run by all provided builder scripts to fail fast if it is missing.
-
-Build scripts use plain POSIX environment variable assignment. Windows shells are not supported for these scripts right now.
-
-Defaults:
-
-- Staging builds use `https://updates.castmill.dev/electron`
-- Production builds use `https://updates.castmill.io/electron`
-
-The default OS build commands (`build:mac`, `build:linux`) produce **staging** builds.
-
-Use these scripts for explicit targets:
-
-```bash
-# Staging
-yarn build:staging:mac
-yarn build:staging:linux
-
-# Production
-yarn build:prod:mac
-yarn build:prod:linux
-```
-
-You can still override the URL manually by setting `CASTMILL_UPDATE_URL` when invoking the provided build scripts or `electron-builder` directly.
-
-> **Note**:
->
-> - The provided build scripts (`build:*`, `build:staging:*`, `build:prod:*`, `build:unpack`) set `CASTMILL_UPDATE_URL` for you.
-> - If you invoke `electron-builder` directly, you must set `CASTMILL_UPDATE_URL` yourself and should run `yarn guard:update-url` first.
-
-#### Linux update feed format
-
-For Linux, the update URL must host Electron Updater generic feed metadata and the referenced artifact files.
-
-- Required metadata: `latest-linux.yml`
-- Required artifact: the Linux package referenced by the metadata (typically `.AppImage`)
-- Optional artifact: `.zsync` (for differential AppImage updates)
-
-At runtime, the updater reads `latest-linux.yml` from the configured base URL and then downloads the file listed in that manifest.
+The Castmill servers and their update hosts are not set here: they are
+inlined into `@castmill/device` (see "Servers" in its README) and checked by
+`yarn package:release`.
 
 #### Geolocation & Google API Key
 
@@ -100,9 +57,47 @@ $ yarn dev
 ### Build
 
 ```bash
-# For macOS
-$ yarn build:mac
-
-# For Linux
+# Local builds, for development (no update metadata is needed)
 $ yarn build:linux
+$ yarn build:win
+$ yarn build:mac
 ```
+
+### Release builds
+
+Installations build the player from a Castmill release tag with their own
+servers (the `VITE_*` variables of `@castmill/device`, which
+`package:release` checks), after setting `version` in `package.json` to the
+release version. One build per platform:
+
+```bash
+$ yarn package:release --linux AppImage --x64    # linux-x64
+$ yarn package:release --linux AppImage --arm64  # linux-arm64
+$ yarn package:release --win nsis --x64          # windows-x64
+```
+
+Each writes the installer (`castmill-player-<version>-linux-x86_64.AppImage`,
+`castmill-player-<version>-linux-arm64.AppImage` or
+`castmill-player-<version>-windows-x64.exe`) and its electron-updater metadata
+(`latest-linux.yml`, `latest-linux-arm64.yml` or `latest.yml`) to `dist/`.
+Only AppImages and the NSIS installer can update themselves; there are no
+deb, snap or macOS release builds. Builds are not code signed yet, so Windows
+SmartScreen warns when a build is installed by hand.
+
+### Updates
+
+The player never updates by itself. It reports its version (`appVersion`) and
+platform (`appPlatform`, e.g. `linux-x64`), and the Castmill server offers the
+newest build for that platform on its update host
+(`electron/app/<platform>/<version>/`, see `agents/systems/PLAYER-UPDATES.md`).
+When **Update App** is used in the dashboard or the on-screen menu, the player
+reads that version's `manifest.json` from the update host of the server it
+uses, checks that it is for this platform, points electron-updater at that
+version folder, downloads and verifies the installer and restarts into it.
+Older versions are installed too, so a release is rolled back by removing it
+from the update host.
+
+Update App is offered only by packaged builds that can replace themselves: the
+NSIS install on Windows, and an AppImage on Linux. An AppImage must be run
+from a file the player's user can write (e.g. `~/Applications`), and needs
+FUSE (`libfuse2`).

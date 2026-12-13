@@ -1,8 +1,8 @@
 /**
  * A version to install, chosen by the server from the files on the update
  * host of the server the player is connected to (`Castmill.PlayerUpdates`):
- * the Android player's `manifest.json`, the webOS player's `.ipk` or the
- * webOS firmware's `.epk`. Players check it with `requireUpdateTarget`.
+ * the Android and Electron players' `manifest.json`, the webOS player's
+ * `.ipk` or the webOS firmware's `.epk`. Players check it with `requireUpdateTarget`.
  */
 export interface UpdateTarget {
   version: string;
@@ -13,6 +13,7 @@ export interface DeviceInfo {
   appType: string; // Electron, Android, iOS, etc.
   appVersion: string; // 0.0.0-todo-hardcode
   appCommit?: string; // Short git commit the player app was built from, e.g. abcd1234
+  appPlatform?: string; // The build's platform for app updates, e.g. linux-x64 (Electron)
   os: string; // OS e.g. LG WebOs 3.2, Android 8, Linux Raspbian 3, Windows 11, etc.
   hardware: string; // E.g. LG 52XS4FMC
   environmentVersion?: string; // The version of the environment e.g. Electron v28.0.0

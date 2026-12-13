@@ -1,3 +1,0 @@
-provider: generic
-url: https://updates.castmill.dev/electron
-updaterCacheDirName: electron-player-updater

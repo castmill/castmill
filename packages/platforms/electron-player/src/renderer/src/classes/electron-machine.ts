@@ -4,10 +4,45 @@ import {
   SettingKey,
   TelemetryData,
   HardwareCapabilities,
+  DEFAULT_SERVERS,
+  getServerUpdateUrl,
+  requireUpdateTarget,
+  type DeviceServer,
+  type UpdateTarget,
 } from '@castmill/device';
 import { BUILD_COMMIT } from '../build-info';
 
+export interface ElectronMachineOptions {
+  /** The servers of the build, with their update hosts. */
+  servers?: readonly DeviceServer[];
+}
+
 export class ElectronMachine implements Machine {
+  /**
+   * Installs the target (its manifest.json on the update host) and restarts.
+   * Only set when this installation can update itself (a packaged AppImage
+   * or Windows install) and the build has an update host.
+   */
+  update?: (target?: UpdateTarget) => Promise<void>;
+
+  private servers: readonly DeviceServer[];
+
+  constructor(options: ElectronMachineOptions = {}) {
+    this.servers = options.servers ?? DEFAULT_SERVERS;
+    if (
+      window.appInfo?.updatable &&
+      this.servers.some((server) => server.updateUrl)
+    ) {
+      this.update = async (target?: UpdateTarget) => {
+        const { url } = requireUpdateTarget(
+          target,
+          getServerUpdateUrl(await this.getSetting('BASE_URL'), this.servers)
+        );
+        await window.api.update(url);
+      };
+    }
+  }
+
   async setSetting(key: SettingKey, value: string): Promise<void> {
     await window.api.setItem(`castmill-${key}`, value);
   }
@@ -93,8 +128,11 @@ export class ElectronMachine implements Machine {
 
     return {
       appType: import.meta.env.VITE_APP_TYPE,
-      appVersion: window.electron.process.env.npm_package_version ?? 'unknown',
+      appVersion: window.appInfo?.version ?? 'unknown',
       ...(BUILD_COMMIT ? { appCommit: BUILD_COMMIT } : {}),
+      ...(window.appInfo?.platform
+        ? { appPlatform: window.appInfo.platform }
+        : {}),
       os: `${window.osInfo.type} ${window.osInfo.release}`,
       hardware: await window.hardwareInfo(),
       environmentVersion: versions.electron,
@@ -133,13 +171,6 @@ export class ElectronMachine implements Machine {
    */
   async shutdown(): Promise<void> {
     window.api.shutdown();
-  }
-
-  /**
-   * Updates the device's application.
-   */
-  async update(): Promise<void> {
-    await window.api.update();
   }
 
   async getTelemetry(): Promise<TelemetryData> {

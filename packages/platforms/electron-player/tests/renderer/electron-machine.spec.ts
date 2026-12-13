@@ -1,6 +1,13 @@
 import { vi, describe, it, beforeEach, afterEach, expect } from 'vitest';
 import { ElectronMachine } from '../../src/renderer/src/classes/electron-machine';
 
+// The package entry also loads the player UI, which needs a DOM; the machine
+// only uses the server helpers.
+vi.mock(
+  '@castmill/device',
+  () => import('../../../../device/src/classes/servers')
+);
+
 vi.mock('../../src/renderer/src/build-info', () => ({
   BUILD_COMMIT: 'abcd1234',
 }));
@@ -28,13 +35,16 @@ const mockElectron = {
       v8: '12.8.0',
       node: '20.16.0',
     },
-    env: {
-      npm_package_version: '1.2.3',
-    },
+    env: {},
   },
 };
 
 const mockOsInfo = { type: 'Linux', release: '6.1.0' };
+const mockAppInfo: {
+  version?: string;
+  platform?: string;
+  updatable: boolean;
+} = { version: '1.2.3', platform: 'linux-x64', updatable: false };
 const mockHardwareInfo = vi.fn().mockResolvedValue('Test Hardware Model');
 
 // Attach mocks to globalThis (which is `window` in a browser-like env)
@@ -44,6 +54,7 @@ Object.defineProperty(globalThis, 'window', {
     electron: mockElectron,
     osInfo: mockOsInfo,
     hardwareInfo: mockHardwareInfo,
+    appInfo: mockAppInfo,
   },
   writable: true,
 });
@@ -324,6 +335,7 @@ describe('ElectronMachine', () => {
         appType: 'Electron-test',
         appVersion: '1.2.3',
         appCommit: 'abcd1234',
+        appPlatform: 'linux-x64',
         os: 'Linux 6.1.0',
         hardware: 'Test Hardware Model',
         environmentVersion: '32.0.0',
@@ -340,17 +352,17 @@ describe('ElectronMachine', () => {
       expect(mockHardwareInfo).toHaveBeenCalledOnce();
     });
 
-    it('should use "unknown" when npm_package_version is missing', async () => {
-      const originalVersion = window.electron.process.env.npm_package_version;
-      window.electron.process.env.npm_package_version =
-        undefined as unknown as string;
+    it('should use "unknown" without a version and omit an unknown platform', async () => {
+      const { version, platform } = mockAppInfo;
+      mockAppInfo.version = undefined;
+      mockAppInfo.platform = undefined;
 
       const info = await machine.getDeviceInfo();
 
       expect(info.appVersion).toBe('unknown');
+      expect(info).not.toHaveProperty('appPlatform');
 
-      // Restore
-      window.electron.process.env.npm_package_version = originalVersion;
+      Object.assign(mockAppInfo, { version, platform });
     });
   });
 
@@ -385,9 +397,55 @@ describe('ElectronMachine', () => {
   });
 
   describe('update', () => {
-    it('should call window.api.update()', async () => {
-      await machine.update();
-      expect(mockApi.update).toHaveBeenCalledOnce();
+    const servers = [
+      {
+        name: 'Production',
+        url: 'https://castmill.example',
+        updateUrl: 'https://update.castmill.example',
+      },
+    ];
+    const target = {
+      version: '1.3.0',
+      url: 'https://update.castmill.example/electron/app/linux-x64/1.3.0/manifest.json',
+    };
+
+    afterEach(() => {
+      mockAppInfo.updatable = false;
+    });
+
+    it('is not offered when the app cannot update itself', () => {
+      expect(new ElectronMachine({ servers }).update).toBeUndefined();
+    });
+
+    it('is not offered when the build has no update host', () => {
+      mockAppInfo.updatable = true;
+      const noUpdates = [
+        { name: 'Production', url: 'https://castmill.example' },
+      ];
+      expect(
+        new ElectronMachine({ servers: noUpdates }).update
+      ).toBeUndefined();
+    });
+
+    it('installs a target on the update host of the server', async () => {
+      mockAppInfo.updatable = true;
+      mockApi.getItem.mockResolvedValue('https://castmill.example');
+
+      await new ElectronMachine({ servers }).update!(target);
+
+      expect(mockApi.update).toHaveBeenCalledWith(target.url);
+    });
+
+    it('refuses a target on another host', async () => {
+      mockAppInfo.updatable = true;
+      mockApi.getItem.mockResolvedValue('https://castmill.example');
+      const update = new ElectronMachine({ servers }).update!;
+
+      await expect(
+        update({ ...target, url: 'https://evil.example/manifest.json' })
+      ).rejects.toThrow('not on the update server');
+      await expect(update(undefined)).rejects.toThrow('No update is available');
+      expect(mockApi.update).not.toHaveBeenCalled();
     });
   });
 });
