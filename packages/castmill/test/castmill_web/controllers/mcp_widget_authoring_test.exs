@@ -660,6 +660,37 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
     assert read_cost.(1600) < 3 * read_cost.(800)
   end
 
+  test "a deep leaf read clips its node_path instead of omitting the leaf", %{secret: secret} do
+    %{"widget" => %{"id" => id}} = create(secret)
+
+    # 7000 nested groups (stored directly: building them op by op is slow),
+    # so the leaf's JSON pointer alone is over the result cap.
+    template =
+      Enum.reduce(1..7000, %{"type" => "text", "$id" => "deepleaf"}, fn level, child ->
+        %{"type" => "group", "$id" => "g#{level}", "components" => [child]}
+      end)
+
+    Castmill.Widgets.WidgetDraft
+    |> Castmill.Repo.get_by!(widget_id: id)
+    |> Ecto.Changeset.change(template: template)
+    |> Castmill.Repo.update!()
+
+    result =
+      secret
+      |> call_tool("get_widget_draft", %{
+        "widget_id" => id,
+        "node_id" => "deepleaf",
+        "sections" => []
+      })
+      |> decoded_text!()
+
+    assert %{"node" => %{"$id" => "deepleaf", "type" => "text"}} = result
+    assert "…/" <> _ = path = result["node_path"]
+    assert byte_size(path) < 2_000
+    assert String.ends_with?(path, "/components/0")
+    assert result["node_path_note"] =~ "node:deepleaf"
+  end
+
   test "a node with more direct children than fit pages them by child_offset", %{
     secret: secret
   } do

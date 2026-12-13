@@ -770,6 +770,8 @@ defmodule CastmillWeb.MCP.Tools do
     if json_size(data) <= @draft_budget do
       data
     else
+      data = clip_node_path(data)
+
       sections =
         data
         |> Enum.filter(fn {key, _} -> key in @draft_sections or key == "node" end)
@@ -792,6 +794,37 @@ defmodule CastmillWeb.MCP.Tools do
       |> elem(0)
     end
   end
+
+  @max_path_bytes 1_000
+
+  # A node_path over @max_path_bytes (a deeply nested node) keeps its last
+  # whole segments, so it cannot crowd the node out of the result: the node is
+  # still addressed by its node:<$id>.
+  defp clip_node_path(%{"node_path" => path} = data)
+       when is_binary(path) and byte_size(path) > @max_path_bytes do
+    tail = binary_part(path, byte_size(path) - @max_path_bytes, @max_path_bytes)
+
+    tail =
+      case :binary.split(tail, "/") do
+        [_, rest] -> "/" <> rest
+        _ -> ""
+      end
+
+    address =
+      case data do
+        %{"node" => %{"$id" => id}} when is_binary(id) -> "node:#{id}"
+        _ -> "node:<$id>"
+      end
+
+    Map.merge(data, %{
+      "node_path" => "…" <> tail,
+      "node_path_note" =>
+        "node_path is clipped to its last segments (result size cap): address " <>
+          "this node as #{address}."
+    })
+  end
+
+  defp clip_node_path(data), do: data
 
   defp fit_section("outline", outline, size, room, _offset) when is_map(outline),
     do: bounded_outline(outline, room) || omitted_section(size)
