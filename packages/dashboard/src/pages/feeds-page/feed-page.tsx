@@ -18,6 +18,7 @@ import {
 import { FeedConnect } from './feed-connect';
 import { FeedMedia } from './feed-media';
 import { FeedForm, FeedFormValues } from './feed-form';
+import { playlistUrl } from '../../utils/resource-urls';
 
 import styles from './feeds-page.module.scss';
 
@@ -314,11 +315,7 @@ const FeedPage: Component = () => {
           <For each={feed()?.used_by}>
             {(playlist) => (
               <li>
-                <A
-                  href={`/org/${orgId()}/content/playlists?itemId=${playlist.id}`}
-                >
-                  {playlist.name}
-                </A>{' '}
+                <A href={playlistUrl(orgId(), playlist.id)}>{playlist.name}</A>{' '}
                 <span class={styles.muted}>({playlist.items})</span>
               </li>
             )}

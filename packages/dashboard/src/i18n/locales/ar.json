@@ -869,6 +869,8 @@
     "currentPlaylist": "قائمة التشغيل الحالية",
     "selectPlaylist": "اختر قائمة التشغيل",
     "clearDefaultPlaylist": "مسح قائمة التشغيل الافتراضية",
+    "openPlaylist": "فتح قائمة التشغيل",
+    "openPlaylistNamed": "فتح قائمة التشغيل \"{{name}}\"",
     "dragPlaylists": "اسحب قوائم التشغيل",
     "retryPlaylists": "إعادة المحاولة",
     "repeatWeekly": "التكرار أسبوعيًا؟",
