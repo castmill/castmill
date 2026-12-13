@@ -10,11 +10,19 @@
  * document (`/template/components/0/style/color`) or a node address:
  * `node:<$id>` or `node:<$id>/<pointer>`, resolved when the op runs.
  *
+ * Ops can't grow a document past a budget: 8,000,000 bytes of JSON and a
+ * template of as many nodes as fit in the template size limit (lint
+ * `limits.templateBytes` over the bytes of a node with its `$id`). Each op is
+ * checked against it from the sizes of what it adds and removes, before it
+ * runs. Ops that shrink a document already over budget still apply.
+ *
  * Functions are pure: the input document is never mutated.
  *
  * Exported from `@castmill/player/lint`, never from the main entry, so devices
  * do not bundle it.
  */
+
+import rulesTable from '../lint/rules.json';
 
 export type DraftOp =
   | { op: 'add' | 'replace' | 'test'; path: string; value: unknown }
@@ -53,6 +61,12 @@ const READ_ONLY_SECTIONS = ['assets'];
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 const INDEX_PATTERN = /^(0|[1-9][0-9]*)$/;
 const OPS = ['add', 'remove', 'replace', 'move', 'copy', 'test'];
+// The document budget (see above). The bytes are the API's request body
+// limit; the nodes those of a template within its size limit, as every node
+// takes at least `{"$id":"<8 characters>"}`.
+const MAX_BYTES = 8_000_000;
+const NODE_BYTES = 18;
+const MAX_NODES = Math.floor(rulesTable.limits.templateBytes / NODE_BYTES);
 
 type Segs = string[];
 type Json = any;
@@ -88,11 +102,13 @@ export function applyOps(
     return { ok: false, index: null, message: 'ops must be a list' };
   }
   let doc: Json = document;
+  let bytes = jsonBytes(document);
   const writes: string[] = [];
   const reads: string[] = [];
   const ids: string[] = [];
   for (let index = 0; index < ops.length; index++) {
     try {
+      bytes = budget(doc, bytes, ops[index]);
       const result = applyOp(doc, ops[index]);
       doc = result.doc;
       writes.push(...result.writes);
@@ -221,6 +237,132 @@ function applyOp(doc: Json, op: Json): OpResult {
       };
     }
   }
+}
+
+// --- Budget -------------------------------------------------------------------
+
+/**
+ * The document's JSON size (an estimate, `bytes` before the op) after `op`;
+ * fails when the op would grow the document past the budget. Computed from
+ * what the op adds and removes, before it runs. Ops that fail to resolve are
+ * left to `applyOp`.
+ */
+function budget(doc: Json, bytes: number, op: Json): number {
+  const { added, removed } = change(doc, op);
+  let newBytes = bytes;
+  const nodes = templateNodes(doc.template).length;
+  let newNodes = nodes;
+  for (const [segs, value] of added) {
+    newBytes += jsonBytes(value) + extraBytes(segs, value);
+    if (segs[0] === 'template') newNodes += nodeCount(value);
+  }
+  for (const [removedBytes, removedNodes] of removed) {
+    newBytes -= removedBytes;
+    newNodes -= removedNodes;
+  }
+  if (newBytes > bytes && newBytes > MAX_BYTES) {
+    fail(`the draft would exceed ${MAX_BYTES} bytes`);
+  }
+  if (newNodes > nodes && newNodes > MAX_NODES) {
+    fail(`the template would exceed ${MAX_NODES} nodes`);
+  }
+  return newBytes;
+}
+
+type Removal = [bytes: number, nodes: number];
+
+/** What `op` adds, as `[segments, value]`, and removes, as `removal`s. */
+function change(
+  doc: Json,
+  op: Json
+): { added: [Segs, Json][]; removed: Removal[] } {
+  const none = { added: [], removed: [] };
+  if (!isMap(op)) return none;
+  try {
+    if ((op.op === 'add' || op.op === 'replace') && has(op, 'value')) {
+      const { segs } = locate(doc, op.path);
+      return {
+        added: [[segs, op.value]],
+        removed: replaced(doc, segs, op.op === 'add'),
+      };
+    }
+    if (op.op === 'remove') {
+      const { segs } = locate(doc, op.path);
+      return { added: [], removed: replaced(doc, segs, false) };
+    }
+    if ((op.op === 'copy' || op.op === 'move') && has(op, 'from')) {
+      // A move writes to the document without its source (RFC 6902), and
+      // both overwrite the value at their destination.
+      const fromSegs = locate(doc, op.from).segs;
+      const value = unwrap(fetch(doc, fromSegs));
+      const base = op.op === 'move' ? remove(doc, fromSegs) : doc;
+      const moved = op.op === 'move' ? [removal(doc, fromSegs, value)] : [];
+      const { segs } = locate(base, op.path);
+      return {
+        added: [[segs, value]],
+        removed: [...moved, ...replaced(base, segs, true)],
+      };
+    }
+  } catch (error) {
+    if (error instanceof OpError) return none;
+    throw error;
+  }
+  return none;
+}
+
+/**
+ * The value at `segs` that a write there removes (as a `removal`), if any:
+ * none when it `inserts` into an array.
+ */
+function replaced(doc: Json, segs: Segs, inserts: boolean): Removal[] {
+  const parent = fetch(doc, segs.slice(0, -1));
+  if (inserts && parent.ok && Array.isArray(parent.value)) return [];
+  const found = fetch(doc, segs);
+  return found.ok ? [removal(doc, segs, found.value)] : [];
+}
+
+/** The JSON bytes and template nodes of `doc` that removing `value` at `segs` takes away. */
+function removal(doc: Json, segs: Segs, value: Json): Removal {
+  return [
+    jsonBytes(value),
+    templateNodes(doc.template).filter((entry) => prefix(segs, entry.segs))
+      .length,
+  ];
+}
+
+/**
+ * What a value takes besides its JSON: its key, separators and the `$id`s its
+ * nodes may get in the template.
+ */
+function extraBytes(segs: Segs, value: Json): number {
+  const base = utf8Bytes(segs[segs.length - 1]) + 4;
+  return segs[0] === 'template' ? base + NODE_BYTES * nodeCount(value) : base;
+}
+
+/** The nodes in a value written to the template: a node or a list of them. */
+function nodeCount(value: Json): number {
+  if (Array.isArray(value)) {
+    return value.reduce((sum: number, item) => sum + nodeCount(item), 0);
+  }
+  return templateNodes(value).length;
+}
+
+/** The UTF-8 size of a value's JSON (as the server's `Jason.encode`). */
+const jsonBytes = (value: Json): number =>
+  utf8Bytes(JSON.stringify(value === undefined ? null : value));
+
+function utf8Bytes(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code < 0xdc00 && i + 1 < text.length) {
+      bytes += 4;
+      i++;
+    } else bytes += 3;
+  }
+  return bytes;
 }
 
 // --- Paths and keys -----------------------------------------------------------
