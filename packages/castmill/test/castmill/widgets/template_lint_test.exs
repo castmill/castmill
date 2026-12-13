@@ -39,11 +39,11 @@ defmodule Castmill.Widgets.TemplateLintTest do
       %{"cases" => cases} = @cases |> File.read!() |> Jason.decode!()
       covered = for c <- cases, f <- c["expected"], into: MapSet.new(), do: f["rule"]
 
-      # template-size needs a 240 KB template, see below.
+      # template-size and template-depth need generated templates, see below.
       uncovered =
         TemplateLint.table()["rules"]
         |> Map.keys()
-        |> Enum.reject(&(&1 in covered or &1 == "template-size"))
+        |> Enum.reject(&(&1 in covered or &1 in ["template-size", "template-depth"]))
 
       assert uncovered == []
     end
@@ -95,21 +95,61 @@ defmodule Castmill.Widgets.TemplateLintTest do
     assert micros < 6_000_000
   end
 
-  test "counts the videos of a deep group chain near the size limit once" do
-    # Each group would otherwise recount its whole subtree: quadratic in the depth.
-    video = %{"type" => "video", "opts" => %{"url" => "v.mp4"}}
+  describe "nesting depth (same report as lintTemplate)" do
+    @limit TemplateLint.table()["limits"]["templateDepth"]
 
-    template =
-      Enum.reduce(1..7_000, video, fn _, child ->
-        %{"type" => "group", "components" => [child]}
-      end)
+    defp nest(levels, wrap, inner), do: Enum.reduce(1..levels//1, inner, fn _, v -> wrap.(v) end)
 
-    assert template |> Jason.encode!() |> byte_size() < 240_000
+    defp depth_finding(depth),
+      do: %{
+        rule: "template-depth",
+        severity: :error,
+        params: %{"depth" => depth, "limit" => @limit}
+      }
 
-    {micros, findings} = :timer.tc(fn -> TemplateLint.check(%{"template" => template}) end)
+    # Each builds a template `depth` levels deep: option values, style bindings and
+    # group chains, which the player checks by recursion.
+    defp deep("nested option values", depth),
+      do: %{"type" => "text", "opts" => %{"text" => nest(depth - 2, &[&1], "x")}}
 
-    refute Enum.any?(findings, &(&1.rule in ["video-in-list", "too-many-videos"]))
-    assert micros < 2_000_000
+    defp deep("nested concat bindings", depth),
+      do: text_width(nest(div(depth - 2, 2), &%{"concat" => [&1]}, "px"))
+
+    defp deep("nested style values", depth), do: text_width(nest(depth - 2, &%{"a" => &1}, "px"))
+
+    defp deep("group chains", depth) do
+      video = %{"type" => "video", "opts" => %{"url" => "v.mp4"}}
+      nest(div(depth - 2, 2), &%{"type" => "group", "components" => [&1]}, video)
+    end
+
+    defp text_width(width),
+      do: %{"type" => "text", "opts" => %{"text" => "x"}, "style" => %{"width" => width}}
+
+    for name <- [
+          "nested option values",
+          "nested concat bindings",
+          "nested style values",
+          "group chains"
+        ] do
+      test "checks #{name} up to the limit and reports deeper ones" do
+        depth_findings = fn depth ->
+          for %{rule: "template-depth"} = found <-
+                TemplateLint.check(%{template: deep(unquote(name), depth)}),
+              do: Map.take(found, [:rule, :severity, :params])
+        end
+
+        assert depth_findings.(@limit) == []
+        assert depth_findings.(@limit + 2) == [depth_finding(@limit + 2)]
+      end
+    end
+
+    test "reports a chain far deeper than the limit, under the size limit, alone" do
+      template = deep("group chains", 14_002)
+      assert template |> Jason.encode!() |> byte_size() < 240_000
+
+      assert [%{path: "/template"} = found] = TemplateLint.check(%{template: template})
+      assert Map.take(found, [:rule, :severity, :params]) == depth_finding(14_002)
+    end
   end
 
   test "describes findings in English" do

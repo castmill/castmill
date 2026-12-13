@@ -276,6 +276,7 @@
   ],
   "limits": {
     "templateBytes": 240000,
+    "templateDepth": 64,
     "cssCandidates": 64,
     "renderedBytes": 1000000,
     "renderingCost": 16,
@@ -440,6 +441,11 @@
       "severity": "warning",
       "category": "size",
       "message": "The style bindings render more than {limit} bytes of text, so their CSS could not be fully checked for old (Chrome 38) players; simplify them (fewer alternatives, option keys or list parts)."
+    },
+    "template-depth": {
+      "severity": "error",
+      "category": "size",
+      "message": "The template nests {depth} levels of objects and arrays, so it could not be checked; keep it within {limit}."
     },
     "template-size": {
       "severity": "warning",
