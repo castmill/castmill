@@ -63,35 +63,25 @@ defmodule Castmill.Workers.JobRecovery do
   Only media with an associated uploaded file on disk/S3 can be recovered.
   Media in `:uploading` that never had a file written will be marked `:failed`.
 
-  ## Options
-
-    * `:max_age_hours` — Only recover media stuck for at most this many hours.
-      Defaults to `Castmill.Quotas.upload_reservation_ttl_hours/0`, after
-      which the media no longer reserves storage. Older media is marked
-      `:failed` directly.
+  Only media whose upload still reserves storage
+  (`Castmill.Quotas.reserving_uploads/1`) is recovered; the rest (its
+  transcoder made no progress for `Castmill.Quotas.upload_reservation_ttl_hours/0`)
+  is marked `:failed` directly.
   """
-  def recover_stuck_media(opts \\ []) do
-    max_age_hours =
-      Keyword.get(opts, :max_age_hours, Castmill.Quotas.upload_reservation_ttl_hours())
-
-    cutoff = DateTime.utc_now() |> DateTime.add(-max_age_hours * 3600, :second)
-
+  def recover_stuck_media do
     # Fetch media stuck in processing states
     stuck_media =
-      from(m in Media,
+      from(m in Castmill.Quotas.reserving_uploads(Media),
         where: m.status in [:uploading, :transcoding],
-        where: m.updated_at >= ^cutoff,
         select: m
       )
       |> Repo.all()
 
-    # Also mark very old stuck media as failed (beyond recovery window)
-    expired_count = mark_expired_media(cutoff)
+    # Also mark media whose reservation expired as failed (beyond recovery)
+    expired_count = mark_expired_media()
 
     if expired_count > 0 do
-      Logger.warning(
-        "[JobRecovery] Marked #{expired_count} expired media as :failed (older than #{max_age_hours}h)"
-      )
+      Logger.warning("[JobRecovery] Marked #{expired_count} expired media as :failed")
     end
 
     results =
@@ -192,11 +182,13 @@ defmodule Castmill.Workers.JobRecovery do
     end
   end
 
-  defp mark_expired_media(cutoff) do
+  defp mark_expired_media do
+    reserving = from(m in Castmill.Quotas.reserving_uploads(Media), select: m.id)
+
     {count, _} =
       from(m in Media,
         where: m.status in [:uploading, :transcoding],
-        where: m.updated_at < ^cutoff
+        where: m.id not in subquery(reserving)
       )
       |> Repo.update_all(
         set: [

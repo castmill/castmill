@@ -39,15 +39,7 @@ defmodule Castmill.Workers.Helpers do
   Does nothing when the media is no longer transcoding.
   """
   def fail_transcode(media_id, organization_id, message) do
-    with :ok <- Castmill.Resources.fail_media_transcode(media_id, organization_id, message) do
-      Phoenix.PubSub.broadcast(Castmill.PubSub, "resource:media:#{media_id}", %{
-        status: :failed,
-        status_message: message,
-        files: nil,
-        size: nil
-      })
-    end
-
+    Castmill.Resources.fail_media_transcode(media_id, organization_id, message)
     :ok
   end
 

@@ -53,12 +53,18 @@ defmodule CastmillWeb.WidgetDesignerChannel do
 
   def handle_in(_event, _payload, socket), do: {:reply, {:error, %{reason: "unknown"}}, socket}
 
+  # Access may have been lost between join and this message, so it is checked
+  # before tracking the session and pushing the others' names and view state.
   @impl true
   def handle_info(:after_join, socket) do
-    user = socket.assigns.user
-    {:ok, _ref} = Presence.track(socket, user.id, %{name: user.name, view: %{}})
-    push(socket, "presence_state", Presence.list(socket))
-    {:noreply, socket}
+    if still_authorized?(socket) do
+      user = socket.assigns.user
+      {:ok, _ref} = Presence.track(socket, user.id, %{name: user.name, view: %{}})
+      push(socket, "presence_state", Presence.list(socket))
+      {:noreply, socket}
+    else
+      {:stop, :normal, socket}
+    end
   end
 
   def handle_info({:widget_draft, payload}, socket),
