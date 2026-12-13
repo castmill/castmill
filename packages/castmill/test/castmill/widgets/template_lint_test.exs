@@ -70,7 +70,7 @@ defmodule Castmill.Widgets.TemplateLintTest do
              TemplateLint.check(%{template: template})
   end
 
-  test "stops concatenating at the candidate cap instead of building every product" do
+  test "warns, without blocking, on a product too large to check instead of building it" do
     # 64 x 20,000 x 20,000 x 20,000 concatenations if each part were fully expanded.
     concat =
       for {count, i} <- Enum.with_index([64, 20_000, 20_000, 20_000]) do
@@ -85,9 +85,13 @@ defmodule Castmill.Widgets.TemplateLintTest do
       "components" => []
     }
 
-    {micros, findings} = :timer.tc(fn -> TemplateLint.errors(%{"template" => template}) end)
+    {micros, findings} = :timer.tc(fn -> TemplateLint.check(%{"template" => template}) end)
 
-    assert [%{rule: "css-unsupported", params: %{"feature" => "#rrggbbaa"}}] = findings
+    assert [%{rule: "bindings-too-complex", severity: :warning}] =
+             Enum.reject(findings, &(&1.rule == "template-size"))
+
+    assert TemplateLint.errors(%{"template" => template}) == []
+    assert %{valid: true} = Validation.report(%{"template" => template})
     assert micros < 6_000_000
   end
 

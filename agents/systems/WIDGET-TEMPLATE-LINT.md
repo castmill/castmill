@@ -79,36 +79,78 @@ Notes on the choices:
   scene) are not generic and stay in `weather_widget_test.exs` / the docs.
 - `unbound-data-key` only runs when a `data_schema` or sample data exists and
   checks the first path segment after `data.`.
-- CSS checks read only what a style value can render: literals and the
-  value-producing parts of bindings (`key` default, `switch` cases, `cond`
-  then/else, `first`, `list` items/item/join, and a `fmt`'s literals and
+- CSS checks read only what a style value can render (ground truth:
+  `resolveOption` in `binding.ts`): literals and the value-producing parts
+  of bindings that can apply: a `key`'s literal default (`resolveBinding`
+  returns the default as is, so a binding there never resolves), `switch`
+  cases, the `cond` branches that can apply (`then` needs a comparison that
+  can hold: `gte`/`gt`/`lte`/`lt`, else the first of `eq`/`neq`, and
+  `eq: null` never holds), the `first` entries up to the first one that
+  cannot be empty, a `list`'s joined results, and a `fmt`'s literals and
   the `default` fallbacks it can reach (a `default` after one with a
-  non-empty text never applies; other formatters may empty the value again),
+  non-empty text never applies; other formatters may empty the value again;
+  `trim`, `truncate` with a whole length and the case formatters rewrite a
+  known text exactly as the player does, while a number or date that
+  `number` or `date` formats for the player's locale renders as `opaque`),
   parsed with the fmt grammar (`parseFmt`,
   `TemplateBindings.segments/1`)), never key paths, formatter syntax or
   comparison operands. Whatever can resolve to nothing renders `""`, as in
   `resolveConcatBinding`: a key (unset or empty), a switch no case applies
-  to, a missing `cond` branch and a `fmt` with a placeholder that can end
-  empty (the whole fmt is then empty). Styles are the node's `style`, its
-  `$styles` entries and the `style` of entries of the opts listed in a
-  component's `optStyles` (layout `opts.containers[].style`). A `concat` or
-  `fmt` renders every combination of its parts' candidates (generated
-  lazily, stopping at `limits.cssCandidates`, 64, plus the k-th candidate of
-  each part, cycling, so every candidate of every part is still checked past
-  the cap). Switches on the same key pick the same case: the value is
-  rendered once per combination of the cases (each label, or none) of the
-  keys several switches read, and each such switch renders only its case.
-  A key whose labels would push the combinations past 64 is left to pick
-  cases independently (more texts, never fewer), and a list item's `$` keys
-  are always independent (they read each element). Rendering stops when it
-  would build more than `limits.renderedBytes` (2 MB) of text for one
-  template, which reports `bindings-too-complex` instead of the walk's
-  findings. So `["inline-gr", "id"]` is read as `inline-grid` and
-  `["url(https://x/a#abcdef12", ")"]` as one URL. A value only known on the
+  to, a missing `cond` branch, an empty array or list, an invalid `fmt` and
+  a `fmt` with a placeholder that can end empty (the whole fmt is then
+  empty). Literals print as `String` prints them: an array comma-joined, an
+  object that is not a binding as `[object Object]`; a non-empty array that
+  prints `""` (`[""]`, `[null]`, `[[]]`) is still a list result, so its
+  separator shows (`{items: ["#", [""], "de"], join: "abc"}` is `#abcabcde`)
+  and `first` stops at it. A list renders its
+  results joined with `join` (`,` without one, as an array prints): each
+  element renders its `item` (or itself) in its place, so `{items: ["gr",
+  "id"], join: ""}` is `grid`; empty results are left out, then the first
+  `skip` dropped and at most `limit` kept, exactly as `resolveListBinding`
+  does. `where` can leave out any element, sorting by an element key (`$`,
+  `$.…`) can put any element anywhere (any other sort key is one value for
+  all elements, so the order stays), and a data list (`key`) can have any
+  number of elements. An item's `$` keys read its literal element exactly
+  when every step is an own key of a non-binding object (so a `default` there
+  is unreachable), else any text in the element. Every combination of the
+  parts of a `concat`, `fmt` or list is rendered (parts with one text join
+  once). A data list can print any sequence of its item's texts, and every
+  window of a long sequence is also in the short sequence of the results it
+  touches, so it renders the sequences whose text between the first and last
+  result fits `limits.cssWindow` (27) characters, the one before a match and
+  the rest of the separators around them. A trailing run of identical parts
+  with several texts (a sorted list, many like elements) keeps only as many
+  parts as
+  `limits.cssWindow` (27) characters can touch, plus one, or 3 when the
+  separator holds `cssBreak` (`,`, which no match holds after its first
+  character) and no part has quotes or `url(`: no pattern reads more than
+  that window, except a repeated class that can be empty (the arguments of
+  `rgb()`), which fewer parts match too. Switches on the same key pick the
+  same case, and keys that several key bindings or fmt placeholders read
+  agree on being missing, empty or set: the value is rendered once per
+  combination of those (at most `limits.cssCandidates`, 64; other keys stay
+  independent, more texts, never fewer), and a list item's `$` keys are
+  always independent (they read each element). For the whole style value
+  (no text around it), a text that is still being built only keeps what a
+  later part can change: the text up to its last `cssBreak` outside quotes
+  and `url(` is final, so it is checked on its own and the text goes on from
+  there, and the content of an open `url(` with no quote or `)` yet is one
+  character (it is blanked whatever follows). So a configurable gradient,
+  shadow list or static map URL with many option keys renders a handful of
+  texts per key instead of every combination. Rendering stops when it would
+  build more than `limits.renderedBytes` (1 MB) of text for one template
+  (each rendering also costs `limits.renderingCost`, 16 bytes, plus one per
+  text it returns, so re-walking large literals is bounded too). It then
+  reports the warning `bindings-too-complex` instead of the walk's findings:
+  the CSS of those bindings was not fully checked for Chrome 38, so the
+  widget still saves (it is not an error), and the author is asked to
+  simplify them. No partial result is reported, since it could miss a
+  problem. So `{concat: ["inline-gr", "id"]}` is read as `inline-grid` and
+  `{concat: ["url(https://x/a#abcdef12", ")"]}` as one URL. A value only known on the
   player (a key's value, a fmt placeholder) renders as `opaque` (U+FDD0, or
   `""`), unknown text that patterns never read as a token or a token
-  boundary: `["#abcd", {fmt: "{x | default:'ef'}"}]` may become `#abcdef`,
-  so it is not flagged, while `["#abcd", {key}]` is (an unset key renders
+  boundary: `{concat: ["#abcd", {fmt: "{x | default:'ef'}"}]}` may become `#abcdef`,
+  so it is not flagged, while `{concat: ["#abcd", {key}]}` is (an unset key renders
   `#abcd`) and `{fmt: "{size}px"}` is a px unit.
 - Before matching, the text is ASCII-lowercased and `url(...)` (closed or
   not) and quoted strings are blanked, so URLs, data URIs and font names

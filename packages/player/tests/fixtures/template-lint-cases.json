@@ -808,7 +808,10 @@
               "$styles": [
                 {
                   "filter": {
-                    "data.flags": [1, 2]
+                    "data.flags": [
+                      1,
+                      2
+                    ]
                   },
                   "style": {
                     "color": "red"
@@ -1342,7 +1345,10 @@
               "name": "object"
             },
             {
-              "type": ["x", 1],
+              "type": [
+                "x",
+                1
+              ],
               "name": "array"
             }
           ]
@@ -1366,7 +1372,10 @@
           "path": "/template/components/1",
           "node_name": "array",
           "params": {
-            "type": ["x", 1]
+            "type": [
+              "x",
+              1
+            ]
           }
         }
       ],
@@ -1885,10 +1894,16 @@
           "fontScale": true,
           "style": {
             "display": {
-              "concat": ["inline-gr", "id"]
+              "concat": [
+                "inline-gr",
+                "id"
+              ]
             },
             "color": {
-              "concat": ["#ff00", "ff80"]
+              "concat": [
+                "#ff00",
+                "ff80"
+              ]
             },
             "background-color": {
               "concat": [
@@ -2002,7 +2017,10 @@
           "fontScale": true,
           "style": {
             "background-image": {
-              "concat": ["url(https://x.example/admin(1)/a.png#abcdef12", ")"]
+              "concat": [
+                "url(https://x.example/admin(1)/a.png#abcdef12",
+                ")"
+              ]
             },
             "border-image": {
               "concat": [
@@ -2299,7 +2317,9 @@
                 "color": {
                   "list": {
                     "key": 5,
-                    "items": ["red"],
+                    "items": [
+                      "red"
+                    ],
                     "join": ""
                   }
                 }
@@ -3851,7 +3871,17 @@
           "components": []
         }
       },
-      "expected": []
+      "expected": [
+        {
+          "severity": "warning",
+          "rule": "bindings-too-complex",
+          "path": "/template",
+          "node_name": null,
+          "params": {
+            "limit": 1000000
+          }
+        }
+      ]
     },
     {
       "name": "a partly unknown transition can slide",
@@ -4273,8 +4303,8 @@
           "type": "group",
           "name": "root",
           "style": {
-            "ｚ": "var(--a)",
-            "😀": "var(--b)"
+            "\uff5a": "var(--a)",
+            "\ud83d\ude00": "var(--b)"
           },
           "components": []
         }
@@ -4283,24 +4313,686 @@
         {
           "severity": "error",
           "rule": "css-unsupported",
-          "path": "/template/style/😀",
+          "path": "/template/style/\ud83d\ude00",
           "node_name": "root",
           "params": {
-            "property": "😀",
+            "property": "\ud83d\ude00",
             "feature": "var()"
           }
         },
         {
           "severity": "error",
           "rule": "css-unsupported",
-          "path": "/template/style/ｚ",
+          "path": "/template/style/\uff5a",
           "node_name": "root",
           "params": {
-            "property": "ｚ",
+            "property": "\uff5a",
             "feature": "var()"
           }
         }
       ]
+    },
+    {
+      "name": "first renders later entries while earlier ones can be empty",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "display": {
+              "first": [
+                {
+                  "key": "options.d"
+                },
+                "",
+                [],
+                null,
+                {
+                  "fmt": "{options.x}"
+                },
+                {
+                  "fmt": "{"
+                },
+                {
+                  "concat": [
+                    {
+                      "key": "options.a"
+                    },
+                    {
+                      "key": "options.b"
+                    }
+                  ]
+                },
+                {
+                  "list": {
+                    "key": "data.rows"
+                  }
+                },
+                "grid"
+              ]
+            },
+            "color": {
+              "first": [
+                {
+                  "switch": {
+                    "key": "options.m",
+                    "cases": {
+                      "a": "red"
+                    }
+                  }
+                },
+                {
+                  "cond": {
+                    "key": "options.x",
+                    "gt": 1,
+                    "then": "blue"
+                  }
+                },
+                "#abcd"
+              ]
+            },
+            "justify-content": {
+              "cond": {
+                "key": "options.x",
+                "neq": null,
+                "then": "space-evenly",
+                "else": "center"
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/color",
+          "node_name": "root",
+          "params": {
+            "property": "color",
+            "feature": "#rrggbbaa"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/display",
+          "node_name": "root",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/justify-content",
+          "node_name": "root",
+          "params": {
+            "property": "justify-content",
+            "feature": "space-evenly"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "switch-default",
+          "path": "/template/style/color/first/0/switch",
+          "node_name": "root",
+          "params": {
+            "key": "options.m"
+          }
+        }
+      ]
+    },
+    {
+      "name": "lists are checked as their joined results",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "display": {
+              "list": {
+                "items": [
+                  "gr",
+                  "id"
+                ],
+                "join": ""
+              }
+            },
+            "color": {
+              "list": {
+                "items": [
+                  "#ab",
+                  "cd"
+                ],
+                "join": ""
+              }
+            },
+            "background-color": {
+              "list": {
+                "items": [
+                  "#abcd",
+                  "ef"
+                ],
+                "join": ""
+              }
+            },
+            "border-color": {
+              "list": {
+                "items": [
+                  "rgb(1",
+                  "2",
+                  "3)"
+                ]
+              }
+            },
+            "outline-color": {
+              "list": {
+                "items": [
+                  "rgb(1",
+                  "2",
+                  "3)"
+                ],
+                "join": " "
+              }
+            },
+            "justify-content": {
+              "list": {
+                "items": [
+                  "center"
+                ],
+                "join": " space-evenly "
+              }
+            },
+            "align-content": {
+              "list": {
+                "key": "data.rows",
+                "item": {
+                  "fmt": "{$.x}"
+                },
+                "join": " space-evenly "
+              }
+            },
+            "text-decoration-color": {
+              "list": {
+                "items": [
+                  "#abcd",
+                  "ef"
+                ],
+                "where": [
+                  {
+                    "key": "$",
+                    "neq": "x"
+                  }
+                ],
+                "join": ""
+              }
+            },
+            "border-top-color": {
+              "list": {
+                "items": [
+                  "#abcdef",
+                  "12",
+                  "#ab",
+                  "cd"
+                ],
+                "skip": 2,
+                "join": ""
+              }
+            },
+            "caret-color": {
+              "list": {
+                "items": [
+                  "#abcdef",
+                  "12"
+                ],
+                "limit": 1,
+                "join": ""
+              }
+            },
+            "fill": {
+              "list": {
+                "items": [
+                  "ef",
+                  "#abcd"
+                ],
+                "sort": "$",
+                "join": ""
+              }
+            },
+            "border-left-color": {
+              "list": {
+                "items": [
+                  {
+                    "x": "#ab"
+                  },
+                  {
+                    "x": "cd"
+                  }
+                ],
+                "item": {
+                  "key": "$.x"
+                },
+                "join": ""
+              }
+            },
+            "stroke": {
+              "list": {
+                "items": [
+                  1,
+                  2
+                ],
+                "item": {
+                  "switch": {
+                    "key": "$.k",
+                    "cases": {
+                      "a": "#ab",
+                      "default": "cd"
+                    }
+                  }
+                },
+                "join": ""
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/align-content",
+          "node_name": "root",
+          "params": {
+            "property": "align-content",
+            "feature": "space-evenly"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/border-left-color",
+          "node_name": "root",
+          "params": {
+            "property": "border-left-color",
+            "feature": "#rrggbbaa"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/border-top-color",
+          "node_name": "root",
+          "params": {
+            "property": "border-top-color",
+            "feature": "#rrggbbaa"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/color",
+          "node_name": "root",
+          "params": {
+            "property": "color",
+            "feature": "#rrggbbaa"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/display",
+          "node_name": "root",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/fill",
+          "node_name": "root",
+          "params": {
+            "property": "fill",
+            "feature": "#rrggbbaa"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/outline-color",
+          "node_name": "root",
+          "params": {
+            "property": "outline-color",
+            "feature": "space-separated rgb()/hsl()"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/stroke",
+          "node_name": "root",
+          "params": {
+            "property": "stroke",
+            "feature": "#rrggbbaa"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/text-decoration-color",
+          "node_name": "root",
+          "params": {
+            "property": "text-decoration-color",
+            "feature": "#rrggbbaa"
+          }
+        }
+      ]
+    },
+    {
+      "name": "prototype names are ordinary switch keys, labels, options and data keys",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "--constructor": {
+              "concat": [
+                {
+                  "switch": {
+                    "key": "constructor",
+                    "cases": {
+                      "default": "flex"
+                    }
+                  }
+                },
+                {
+                  "switch": {
+                    "key": "constructor",
+                    "cases": {
+                      "default": "flex"
+                    }
+                  }
+                }
+              ]
+            },
+            "--proto": {
+              "concat": [
+                {
+                  "switch": {
+                    "key": "__proto__",
+                    "cases": {
+                      "default": "flex"
+                    }
+                  }
+                },
+                {
+                  "switch": {
+                    "key": "__proto__",
+                    "cases": {
+                      "default": "flex"
+                    }
+                  }
+                }
+              ]
+            },
+            "--toString": {
+              "concat": [
+                {
+                  "switch": {
+                    "key": "toString",
+                    "cases": {
+                      "default": "flex"
+                    }
+                  }
+                },
+                {
+                  "switch": {
+                    "key": "toString",
+                    "cases": {
+                      "default": "flex"
+                    }
+                  }
+                }
+              ]
+            },
+            "--hasOwnProperty": {
+              "concat": [
+                {
+                  "switch": {
+                    "key": "hasOwnProperty",
+                    "cases": {
+                      "default": "flex"
+                    }
+                  }
+                },
+                {
+                  "switch": {
+                    "key": "hasOwnProperty",
+                    "cases": {
+                      "default": "flex"
+                    }
+                  }
+                }
+              ]
+            },
+            "display": {
+              "concat": [
+                {
+                  "switch": {
+                    "key": "options.m",
+                    "cases": {
+                      "__proto__": "gr",
+                      "constructor": "in",
+                      "default": "x"
+                    }
+                  }
+                },
+                {
+                  "switch": {
+                    "key": "options.m",
+                    "cases": {
+                      "__proto__": "id",
+                      "constructor": "line",
+                      "toString": "y",
+                      "default": "z"
+                    }
+                  }
+                }
+              ]
+            },
+            "color": {
+              "switch": {
+                "key": "__proto__",
+                "cases": {
+                  "constructor": "#abcd",
+                  "hasOwnProperty": "red",
+                  "valueOf": "blue",
+                  "default": "black"
+                }
+              }
+            },
+            "order": {
+              "cond": {
+                "key": "constructor",
+                "eq": "toString",
+                "then": "1",
+                "else": "2"
+              }
+            },
+            "width": {
+              "list": {
+                "key": "data.__proto__",
+                "item": {
+                  "switch": {
+                    "key": "$.toString",
+                    "cases": {
+                      "__proto__": "1px",
+                      "default": "2px"
+                    }
+                  }
+                },
+                "join": " "
+              }
+            },
+            "height": {
+              "fmt": "{data.constructor | default:'1px'}"
+            },
+            "constructor": "x"
+          },
+          "filter": {
+            "__proto__": "a",
+            "constructor": "b"
+          },
+          "components": [
+            {
+              "type": "text",
+              "name": "t",
+              "opts": {
+                "text": {
+                  "key": "data.__proto__"
+                },
+                "constructor": 1,
+                "__proto__": 2,
+                "toString": 3
+              }
+            }
+          ]
+        },
+        "data_schema": {
+          "hasOwnProperty": "string"
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/color",
+          "node_name": "root",
+          "params": {
+            "property": "color",
+            "feature": "#rrggbbaa"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/display",
+          "node_name": "root",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "unknown-opt",
+          "path": "/template/components/0/opts/__proto__",
+          "node_name": "t",
+          "params": {
+            "opt": "__proto__",
+            "type": "text"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "unknown-opt",
+          "path": "/template/components/0/opts/constructor",
+          "node_name": "t",
+          "params": {
+            "opt": "constructor",
+            "type": "text"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "unknown-opt",
+          "path": "/template/components/0/opts/toString",
+          "node_name": "t",
+          "params": {
+            "opt": "toString",
+            "type": "text"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "unbound-data-key",
+          "path": "/template/style/height/fmt",
+          "node_name": null,
+          "params": {
+            "key": "constructor"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "unbound-data-key",
+          "path": "/template/style/width/list/key",
+          "node_name": null,
+          "params": {
+            "key": "__proto__"
+          }
+        }
+      ]
+    },
+    {
+      "name": "fallbacks the player never renders are not checked",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "display": {
+              "first": [
+                "flex",
+                "grid"
+              ]
+            },
+            "color": {
+              "first": [
+                "#123456",
+                {
+                  "key": "options.c"
+                },
+                "#12345678"
+              ]
+            },
+            "order": {
+              "first": [
+                0,
+                "grid"
+              ]
+            },
+            "justify-content": {
+              "cond": {
+                "key": "options.x",
+                "then": "space-evenly",
+                "else": "center"
+              }
+            },
+            "align-content": {
+              "cond": {
+                "key": "options.x",
+                "eq": null,
+                "neq": "y",
+                "then": "space-evenly",
+                "else": "center"
+              }
+            },
+            "overflow": {
+              "key": "options.o",
+              "default": {
+                "fmt": "clip"
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": []
     },
     {
       "name": "bindings that render too much text to check",
@@ -4312,108 +5004,282 @@
             "color": "var(--a)",
             "margin": {
               "concat": [
+                "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
                 {
-                  "concat": [
-                    {
-                      "concat": [
-                        {
-                          "concat": [
-                            {
-                              "concat": [
-                                {
-                                  "concat": [
-                                    {
-                                      "concat": [
-                                        {
-                                          "concat": [
-                                            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-                                            [
-                                              "a0",
-                                              "b1",
-                                              "c2",
-                                              "d3",
-                                              "e4",
-                                              "f5",
-                                              "g6",
-                                              "h7",
-                                              "i8",
-                                              "j9",
-                                              "k10",
-                                              "l11",
-                                              "m12",
-                                              "n13",
-                                              "o14",
-                                              "p15",
-                                              "q16",
-                                              "r17",
-                                              "s18",
-                                              "t19",
-                                              "u20",
-                                              "v21",
-                                              "w22",
-                                              "x23",
-                                              "y24",
-                                              "z25",
-                                              "a26",
-                                              "b27",
-                                              "c28",
-                                              "d29",
-                                              "e30",
-                                              "f31",
-                                              "g32",
-                                              "h33",
-                                              "i34",
-                                              "j35",
-                                              "k36",
-                                              "l37",
-                                              "m38",
-                                              "n39",
-                                              "o40",
-                                              "p41",
-                                              "q42",
-                                              "r43",
-                                              "s44",
-                                              "t45",
-                                              "u46",
-                                              "v47",
-                                              "w48",
-                                              "x49",
-                                              "y50",
-                                              "z51",
-                                              "a52",
-                                              "b53",
-                                              "c54",
-                                              "d55",
-                                              "e56",
-                                              "f57",
-                                              "g58",
-                                              "h59",
-                                              "i60",
-                                              "j61",
-                                              "k62",
-                                              "l63"
-                                            ]
-                                          ]
-                                        },
-                                        ["y"]
-                                      ]
-                                    },
-                                    ["y"]
-                                  ]
-                                },
-                                ["y"]
-                              ]
-                            },
-                            ["y"]
-                          ]
-                        },
-                        ["y"]
-                      ]
-                    },
-                    ["y"]
-                  ]
+                  "switch": {
+                    "key": "options.a",
+                    "cases": {
+                      "l00": "a0",
+                      "l01": "a1",
+                      "l02": "a2",
+                      "l03": "a3",
+                      "l04": "a4",
+                      "l05": "a5",
+                      "l06": "a6",
+                      "l07": "a7",
+                      "l08": "a8",
+                      "l09": "a9",
+                      "l10": "a10",
+                      "l11": "a11",
+                      "l12": "a12",
+                      "l13": "a13",
+                      "l14": "a14",
+                      "l15": "a15",
+                      "l16": "a16",
+                      "l17": "a17",
+                      "l18": "a18",
+                      "l19": "a19",
+                      "l20": "a20",
+                      "l21": "a21",
+                      "l22": "a22",
+                      "l23": "a23",
+                      "l24": "a24",
+                      "l25": "a25",
+                      "l26": "a26",
+                      "l27": "a27",
+                      "l28": "a28",
+                      "l29": "a29",
+                      "l30": "a30",
+                      "l31": "a31",
+                      "l32": "a32",
+                      "l33": "a33",
+                      "l34": "a34",
+                      "l35": "a35",
+                      "l36": "a36",
+                      "l37": "a37",
+                      "l38": "a38",
+                      "l39": "a39",
+                      "l40": "a40",
+                      "l41": "a41",
+                      "l42": "a42",
+                      "l43": "a43",
+                      "l44": "a44",
+                      "l45": "a45",
+                      "l46": "a46",
+                      "l47": "a47",
+                      "l48": "a48",
+                      "l49": "a49",
+                      "l50": "a50",
+                      "l51": "a51",
+                      "l52": "a52",
+                      "l53": "a53",
+                      "l54": "a54",
+                      "l55": "a55",
+                      "l56": "a56",
+                      "l57": "a57",
+                      "l58": "a58",
+                      "l59": "a59",
+                      "l60": "a60",
+                      "l61": "a61",
+                      "l62": "a62",
+                      "l63": "a63",
+                      "default": "a0"
+                    }
+                  }
                 },
-                ["y"]
+                {
+                  "switch": {
+                    "key": "options.b",
+                    "cases": {
+                      "l00": "b0",
+                      "l01": "b1",
+                      "l02": "b2",
+                      "l03": "b3",
+                      "l04": "b4",
+                      "l05": "b5",
+                      "l06": "b6",
+                      "l07": "b7",
+                      "l08": "b8",
+                      "l09": "b9",
+                      "l10": "b10",
+                      "l11": "b11",
+                      "l12": "b12",
+                      "l13": "b13",
+                      "l14": "b14",
+                      "l15": "b15",
+                      "l16": "b16",
+                      "l17": "b17",
+                      "l18": "b18",
+                      "l19": "b19",
+                      "l20": "b20",
+                      "l21": "b21",
+                      "l22": "b22",
+                      "l23": "b23",
+                      "l24": "b24",
+                      "l25": "b25",
+                      "l26": "b26",
+                      "l27": "b27",
+                      "l28": "b28",
+                      "l29": "b29",
+                      "l30": "b30",
+                      "l31": "b31",
+                      "l32": "b32",
+                      "l33": "b33",
+                      "l34": "b34",
+                      "l35": "b35",
+                      "l36": "b36",
+                      "l37": "b37",
+                      "l38": "b38",
+                      "l39": "b39",
+                      "l40": "b40",
+                      "l41": "b41",
+                      "l42": "b42",
+                      "l43": "b43",
+                      "l44": "b44",
+                      "l45": "b45",
+                      "l46": "b46",
+                      "l47": "b47",
+                      "l48": "b48",
+                      "l49": "b49",
+                      "l50": "b50",
+                      "l51": "b51",
+                      "l52": "b52",
+                      "l53": "b53",
+                      "l54": "b54",
+                      "l55": "b55",
+                      "l56": "b56",
+                      "l57": "b57",
+                      "l58": "b58",
+                      "l59": "b59",
+                      "l60": "b60",
+                      "l61": "b61",
+                      "l62": "b62",
+                      "l63": "b63",
+                      "default": "b0"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "warning",
+          "rule": "bindings-too-complex",
+          "path": "/template",
+          "node_name": null,
+          "params": {
+            "limit": 1000000
+          }
+        }
+      ]
+    },
+    {
+      "name": "joined list and concat outputs are checked whole",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "color": {
+              "list": {
+                "items": [
+                  {
+                    "switch": {
+                      "key": "options.a",
+                      "cases": {
+                        "l00": "a0",
+                        "l01": "a1",
+                        "l02": "a2",
+                        "l03": "a3",
+                        "l04": "a4",
+                        "l05": "a5",
+                        "l06": "a6",
+                        "l07": "a7",
+                        "l08": "a8",
+                        "l09": "rgb(1",
+                        "default": "a0"
+                      }
+                    }
+                  },
+                  {
+                    "switch": {
+                      "key": "options.b",
+                      "cases": {
+                        "l00": "2 3)",
+                        "l01": "b1",
+                        "l02": "b2",
+                        "l03": "b3",
+                        "l04": "b4",
+                        "l05": "b5",
+                        "l06": "b6",
+                        "l07": "b7",
+                        "l08": "b8",
+                        "l09": "b9",
+                        "default": "2 3)"
+                      }
+                    }
+                  }
+                ],
+                "join": ""
+              }
+            },
+            "border-color": {
+              "concat": [
+                {
+                  "switch": {
+                    "key": "options.a",
+                    "cases": {
+                      "l00": "a0",
+                      "l01": "a1",
+                      "l02": "a2",
+                      "l03": "a3",
+                      "l04": "a4",
+                      "l05": "a5",
+                      "l06": "a6",
+                      "l07": "a7",
+                      "l08": "a8",
+                      "l09": "rgb(1",
+                      "default": "a0"
+                    }
+                  }
+                },
+                {
+                  "switch": {
+                    "key": "options.b",
+                    "cases": {
+                      "l00": "2 3)",
+                      "l01": "b1",
+                      "l02": "b2",
+                      "l03": "b3",
+                      "l04": "b4",
+                      "l05": "b5",
+                      "l06": "b6",
+                      "l07": "b7",
+                      "l08": "b8",
+                      "l09": "b9",
+                      "default": "2 3)"
+                    }
+                  }
+                }
+              ]
+            },
+            "outline-color": {
+              "concat": [
+                "#",
+                {
+                  "list": {
+                    "key": "data.L",
+                    "item": "a",
+                    "join": ""
+                  }
+                }
+              ]
+            },
+            "background-color": {
+              "concat": [
+                "rgb(1",
+                {
+                  "list": {
+                    "key": "data.L",
+                    "item": " 2",
+                    "join": ""
+                  }
+                },
+                ")"
               ]
             }
           },
@@ -4423,14 +5289,1522 @@
       "expected": [
         {
           "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/background-color",
+          "node_name": "root",
+          "params": {
+            "property": "background-color",
+            "feature": "space-separated rgb()/hsl()"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/border-color",
+          "node_name": "root",
+          "params": {
+            "property": "border-color",
+            "feature": "space-separated rgb()/hsl()"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/color",
+          "node_name": "root",
+          "params": {
+            "property": "color",
+            "feature": "space-separated rgb()/hsl()"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/outline-color",
+          "node_name": "root",
+          "params": {
+            "property": "outline-color",
+            "feature": "#rrggbbaa"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list results the player never outputs",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "color": {
+              "list": {
+                "items": [
+                  "#ab",
+                  {
+                    "key": "options.t",
+                    "default": "cd"
+                  }
+                ],
+                "join": "",
+                "skip": 1
+              }
+            },
+            "border-color": {
+              "list": {
+                "items": [
+                  {
+                    "key": "options.t",
+                    "default": "#abcd"
+                  }
+                ],
+                "skip": 1
+              }
+            },
+            "outline-color": {
+              "list": {
+                "items": [
+                  {
+                    "key": "options.t",
+                    "default": "#abcd"
+                  }
+                ],
+                "limit": 0
+              }
+            },
+            "background-color": {
+              "list": {
+                "items": [
+                  "a",
+                  "b"
+                ],
+                "item": {
+                  "key": "$",
+                  "default": "#abcd"
+                },
+                "join": " "
+              }
+            },
+            "fill": {
+              "list": {
+                "items": [
+                  {
+                    "x": "#abcd"
+                  }
+                ],
+                "join": ""
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "reads of one key agree",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "color": {
+              "concat": [
+                {
+                  "key": "options.t"
+                },
+                {
+                  "key": "options.t",
+                  "default": "dvh"
+                }
+              ]
+            },
+            "border-color": {
+              "fmt": "{options.t}{options.t | default:'dvh'}"
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "list elements resolve their literal keys",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "color": {
+              "list": {
+                "items": [
+                  {
+                    "n": "#ab"
+                  },
+                  {
+                    "n": "cd"
+                  }
+                ],
+                "item": {
+                  "key": "$.n"
+                },
+                "join": ""
+              }
+            },
+            "border-color": {
+              "list": {
+                "items": [
+                  {
+                    "constructor": "#abcd"
+                  }
+                ],
+                "item": {
+                  "fmt": "{$.constructor}"
+                }
+              }
+            },
+            "font-family": {
+              "list": {
+                "items": [
+                  {
+                    "n": "font000"
+                  },
+                  {
+                    "n": "font001"
+                  },
+                  {
+                    "n": "font002"
+                  },
+                  {
+                    "n": "font003"
+                  },
+                  {
+                    "n": "font004"
+                  },
+                  {
+                    "n": "font005"
+                  },
+                  {
+                    "n": "font006"
+                  },
+                  {
+                    "n": "font007"
+                  },
+                  {
+                    "n": "font008"
+                  },
+                  {
+                    "n": "font009"
+                  },
+                  {
+                    "n": "font010"
+                  },
+                  {
+                    "n": "font011"
+                  },
+                  {
+                    "n": "font012"
+                  },
+                  {
+                    "n": "font013"
+                  },
+                  {
+                    "n": "font014"
+                  },
+                  {
+                    "n": "font015"
+                  },
+                  {
+                    "n": "font016"
+                  },
+                  {
+                    "n": "font017"
+                  },
+                  {
+                    "n": "font018"
+                  },
+                  {
+                    "n": "font019"
+                  },
+                  {
+                    "n": "font020"
+                  },
+                  {
+                    "n": "font021"
+                  },
+                  {
+                    "n": "font022"
+                  },
+                  {
+                    "n": "font023"
+                  },
+                  {
+                    "n": "font024"
+                  },
+                  {
+                    "n": "font025"
+                  },
+                  {
+                    "n": "font026"
+                  },
+                  {
+                    "n": "font027"
+                  },
+                  {
+                    "n": "font028"
+                  },
+                  {
+                    "n": "font029"
+                  },
+                  {
+                    "n": "font030"
+                  },
+                  {
+                    "n": "font031"
+                  },
+                  {
+                    "n": "font032"
+                  },
+                  {
+                    "n": "font033"
+                  },
+                  {
+                    "n": "font034"
+                  },
+                  {
+                    "n": "font035"
+                  },
+                  {
+                    "n": "font036"
+                  },
+                  {
+                    "n": "font037"
+                  },
+                  {
+                    "n": "font038"
+                  },
+                  {
+                    "n": "font039"
+                  },
+                  {
+                    "n": "sans-serif"
+                  }
+                ],
+                "item": {
+                  "key": "$.n"
+                },
+                "join": ", "
+              }
+            },
+            "outline-color": {
+              "list": {
+                "items": [
+                  "font000",
+                  "font001",
+                  "font002",
+                  "font003",
+                  "font004",
+                  "font005",
+                  "font006",
+                  "font007",
+                  "font008",
+                  "font009",
+                  "font010",
+                  "font011",
+                  "font012",
+                  "font013",
+                  "font014",
+                  "font015",
+                  "font016",
+                  "font017",
+                  "font018",
+                  "font019",
+                  "font020",
+                  "font021",
+                  "font022",
+                  "font023",
+                  "font024",
+                  "font025",
+                  "font026",
+                  "font027",
+                  "font028",
+                  "font029",
+                  "font030",
+                  "font031",
+                  "font032",
+                  "font033",
+                  "font034",
+                  "font035",
+                  "font036",
+                  "font037",
+                  "font038",
+                  "font039"
+                ],
+                "sort": "options.order",
+                "join": ", "
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/border-color",
+          "node_name": "root",
+          "params": {
+            "property": "border-color",
+            "feature": "#rrggbbaa"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/color",
+          "node_name": "root",
+          "params": {
+            "property": "color",
+            "feature": "#rrggbbaa"
+          }
+        }
+      ]
+    },
+    {
+      "name": "lists of player data repeat their items",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "color": {
+              "list": {
+                "key": "data.rows",
+                "item": {
+                  "switch": {
+                    "key": "$.s",
+                    "cases": {
+                      "ok": "green",
+                      "warn": "orange",
+                      "bad": "red",
+                      "default": "gray"
+                    }
+                  }
+                },
+                "join": ", "
+              }
+            },
+            "border-color": {
+              "list": {
+                "key": "data.rows",
+                "item": {
+                  "switch": {
+                    "key": "$.s",
+                    "cases": {
+                      "ok": "#ab",
+                      "default": "#abc"
+                    }
+                  }
+                },
+                "join": ""
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "option keys of a gradient, shadow or url are checked one by one",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "background": {
+              "concat": [
+                "linear-gradient(",
+                {
+                  "key": "options.angle",
+                  "default": 180
+                },
+                "deg, ",
+                {
+                  "key": "options.c0",
+                  "default": "#000"
+                },
+                " ",
+                {
+                  "key": "options.s0",
+                  "default": 0
+                },
+                "%, ",
+                {
+                  "key": "options.c1",
+                  "default": "#333"
+                },
+                " ",
+                {
+                  "key": "options.s1",
+                  "default": 33
+                },
+                "%, ",
+                {
+                  "key": "options.c2",
+                  "default": "#666"
+                },
+                " ",
+                {
+                  "key": "options.s2",
+                  "default": 66
+                },
+                "%, ",
+                {
+                  "key": "options.c3",
+                  "default": "#999"
+                },
+                " ",
+                {
+                  "key": "options.s3",
+                  "default": 100
+                },
+                "%)"
+              ]
+            },
+            "background-image": {
+              "concat": [
+                "url(",
+                "https://maps.example.com/static?",
+                "lat=",
+                {
+                  "key": "options.lat"
+                },
+                "&",
+                "lon=",
+                {
+                  "key": "options.lon"
+                },
+                "&",
+                "zoom=",
+                {
+                  "key": "options.zoom"
+                },
+                "&",
+                "w=",
+                {
+                  "key": "options.w"
+                },
+                "&",
+                "h=",
+                {
+                  "key": "options.h"
+                },
+                "&",
+                "style=",
+                {
+                  "key": "options.style"
+                },
+                "&",
+                "marker=",
+                {
+                  "key": "options.marker"
+                },
+                "&",
+                "color=",
+                {
+                  "key": "options.color"
+                },
+                "&",
+                "lang=",
+                {
+                  "key": "options.lang"
+                },
+                "&",
+                "scale=",
+                {
+                  "key": "options.scale"
+                },
+                "&",
+                "key=",
+                {
+                  "key": "options.key"
+                },
+                "&",
+                "size=",
+                {
+                  "key": "options.size"
+                },
+                "&",
+                "format=",
+                {
+                  "key": "options.format"
+                },
+                "&",
+                "region=",
+                {
+                  "key": "options.region"
+                },
+                "&",
+                ") center / cover no-repeat"
+              ]
+            },
+            "box-shadow": {
+              "concat": [
+                {
+                  "key": "options.outer_x",
+                  "default": 0
+                },
+                "em ",
+                {
+                  "key": "options.outer_y",
+                  "default": 0.2
+                },
+                "em ",
+                {
+                  "key": "options.outer_blur",
+                  "default": 0.5
+                },
+                "em ",
+                {
+                  "key": "options.outer_spread",
+                  "default": 0
+                },
+                "em ",
+                {
+                  "key": "options.outer_color",
+                  "default": "rgba(0,0,0,0.4)"
+                },
+                ", inset ",
+                {
+                  "key": "options.inner_x",
+                  "default": 0
+                },
+                "em ",
+                {
+                  "key": "options.inner_y",
+                  "default": 0.2
+                },
+                "em ",
+                {
+                  "key": "options.inner_blur",
+                  "default": 0.5
+                },
+                "em ",
+                {
+                  "key": "options.inner_spread",
+                  "default": 0
+                },
+                "em ",
+                {
+                  "key": "options.inner_color",
+                  "default": "rgba(0,0,0,0.4)"
+                }
+              ]
+            },
+            "border-color": {
+              "concat": [
+                "linear-gradient(",
+                {
+                  "key": "options.angle",
+                  "default": 180
+                },
+                "deg, ",
+                {
+                  "key": "options.c0",
+                  "default": "#000"
+                },
+                " ",
+                {
+                  "key": "options.s0",
+                  "default": 0
+                },
+                "%, ",
+                {
+                  "key": "options.c1",
+                  "default": "#333"
+                },
+                " ",
+                {
+                  "key": "options.s1",
+                  "default": 33
+                },
+                "%, ",
+                {
+                  "key": "options.c2",
+                  "default": "#666"
+                },
+                " ",
+                {
+                  "key": "options.s2",
+                  "default": 66
+                },
+                "%, ",
+                {
+                  "key": "options.c3",
+                  "default": "#99999980"
+                },
+                " ",
+                {
+                  "key": "options.s3",
+                  "default": 100
+                },
+                "%)"
+              ]
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/border-color",
+          "node_name": "root",
+          "params": {
+            "property": "border-color",
+            "feature": "#rrggbbaa"
+          }
+        }
+      ]
+    },
+    {
+      "name": "arrays that print nothing are still list results",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "color": {
+              "list": {
+                "items": [
+                  "#",
+                  [
+                    ""
+                  ],
+                  "de"
+                ],
+                "join": "abc"
+              }
+            },
+            "border-color": {
+              "list": {
+                "items": [
+                  "#",
+                  [
+                    null
+                  ],
+                  "de"
+                ],
+                "join": "abc"
+              }
+            },
+            "outline-color": {
+              "list": {
+                "items": [
+                  "#",
+                  "x",
+                  "de"
+                ],
+                "item": {
+                  "cond": {
+                    "key": "$",
+                    "eq": "x",
+                    "then": [
+                      []
+                    ],
+                    "else": {
+                      "key": "$"
+                    }
+                  }
+                },
+                "join": "abc"
+              }
+            },
+            "background-color": {
+              "first": [
+                [
+                  ""
+                ],
+                "#abcd"
+              ]
+            },
+            "fill": {
+              "concat": [
+                "#abc",
+                {
+                  "list": {
+                    "items": [
+                      [
+                        ""
+                      ]
+                    ]
+                  }
+                },
+                "d"
+              ]
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/border-color",
+          "node_name": "root",
+          "params": {
+            "property": "border-color",
+            "feature": "#rrggbbaa"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/color",
+          "node_name": "root",
+          "params": {
+            "property": "color",
+            "feature": "#rrggbbaa"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/fill",
+          "node_name": "root",
+          "params": {
+            "property": "fill",
+            "feature": "#rrggbbaa"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/outline-color",
+          "node_name": "root",
+          "params": {
+            "property": "outline-color",
+            "feature": "#rrggbbaa"
+          }
+        }
+      ]
+    },
+    {
+      "name": "formatters rewrite list element texts",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "color": {
+              "list": {
+                "items": [
+                  {
+                    "x": " cd"
+                  }
+                ],
+                "item": {
+                  "fmt": "#ab{$.x | trim}"
+                }
+              }
+            },
+            "border-color": {
+              "list": {
+                "items": [
+                  {
+                    "x": "cdef"
+                  }
+                ],
+                "item": {
+                  "fmt": "#ab{$.x | truncate:2}"
+                }
+              }
+            },
+            "outline-color": {
+              "list": {
+                "items": [
+                  {
+                    "x": "\ufb00"
+                  }
+                ],
+                "item": {
+                  "fmt": "#ab{$.x | upper}"
+                }
+              }
+            },
+            "background-color": {
+              "list": {
+                "items": [
+                  {
+                    "d": "2024-01-05"
+                  }
+                ],
+                "item": {
+                  "fmt": "#ab{$.d | date:DD}"
+                }
+              }
+            },
+            "fill": {
+              "list": {
+                "items": [
+                  {
+                    "x": "cd ef"
+                  }
+                ],
+                "item": {
+                  "fmt": "{$.x | truncate:2}"
+                }
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/border-color",
+          "node_name": "root",
+          "params": {
+            "property": "border-color",
+            "feature": "#rrggbbaa"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/color",
+          "node_name": "root",
+          "params": {
+            "property": "color",
+            "feature": "#rrggbbaa"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/outline-color",
+          "node_name": "root",
+          "params": {
+            "property": "outline-color",
+            "feature": "#rrggbbaa"
+          }
+        }
+      ]
+    },
+    {
+      "name": "re-reading a large literal element is bounded",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "color": {
+              "concat": [
+                {
+                  "list": {
+                    "items": [
+                      {
+                        "k0": "v0",
+                        "k1": "v1",
+                        "k2": "v2",
+                        "k3": "v3",
+                        "k4": "v4",
+                        "k5": "v5",
+                        "k6": "v6",
+                        "k7": "v7",
+                        "k8": "v8",
+                        "k9": "v9",
+                        "k10": "v10",
+                        "k11": "v11",
+                        "k12": "v12",
+                        "k13": "v13",
+                        "k14": "v14",
+                        "k15": "v15",
+                        "k16": "v16",
+                        "k17": "v17",
+                        "k18": "v18",
+                        "k19": "v19",
+                        "k20": "v20",
+                        "k21": "v21",
+                        "k22": "v22",
+                        "k23": "v23",
+                        "k24": "v24",
+                        "k25": "v25",
+                        "k26": "v26",
+                        "k27": "v27",
+                        "k28": "v28",
+                        "k29": "v29",
+                        "k30": "v30",
+                        "k31": "v31",
+                        "k32": "v32",
+                        "k33": "v33",
+                        "k34": "v34",
+                        "k35": "v35",
+                        "k36": "v36",
+                        "k37": "v37",
+                        "k38": "v38",
+                        "k39": "v39",
+                        "k40": "v40",
+                        "k41": "v41",
+                        "k42": "v42",
+                        "k43": "v43",
+                        "k44": "v44",
+                        "k45": "v45",
+                        "k46": "v46",
+                        "k47": "v47",
+                        "k48": "v48",
+                        "k49": "v49",
+                        "k50": "v50",
+                        "k51": "v51",
+                        "k52": "v52",
+                        "k53": "v53",
+                        "k54": "v54",
+                        "k55": "v55",
+                        "k56": "v56",
+                        "k57": "v57",
+                        "k58": "v58",
+                        "k59": "v59",
+                        "k60": "v60",
+                        "k61": "v61",
+                        "k62": "v62",
+                        "k63": "v63",
+                        "k64": "v64",
+                        "k65": "v65",
+                        "k66": "v66",
+                        "k67": "v67",
+                        "k68": "v68",
+                        "k69": "v69",
+                        "k70": "v70",
+                        "k71": "v71",
+                        "k72": "v72",
+                        "k73": "v73",
+                        "k74": "v74",
+                        "k75": "v75",
+                        "k76": "v76",
+                        "k77": "v77",
+                        "k78": "v78",
+                        "k79": "v79",
+                        "k80": "v80",
+                        "k81": "v81",
+                        "k82": "v82",
+                        "k83": "v83",
+                        "k84": "v84",
+                        "k85": "v85",
+                        "k86": "v86",
+                        "k87": "v87",
+                        "k88": "v88",
+                        "k89": "v89",
+                        "k90": "v90",
+                        "k91": "v91",
+                        "k92": "v92",
+                        "k93": "v93",
+                        "k94": "v94",
+                        "k95": "v95",
+                        "k96": "v96",
+                        "k97": "v97",
+                        "k98": "v98",
+                        "k99": "v99",
+                        "k100": "v100",
+                        "k101": "v101",
+                        "k102": "v102",
+                        "k103": "v103",
+                        "k104": "v104",
+                        "k105": "v105",
+                        "k106": "v106",
+                        "k107": "v107",
+                        "k108": "v108",
+                        "k109": "v109",
+                        "k110": "v110",
+                        "k111": "v111",
+                        "k112": "v112",
+                        "k113": "v113",
+                        "k114": "v114",
+                        "k115": "v115",
+                        "k116": "v116",
+                        "k117": "v117",
+                        "k118": "v118",
+                        "k119": "v119"
+                      }
+                    ],
+                    "item": {
+                      "switch": {
+                        "key": "options.s",
+                        "cases": {
+                          "c0": {
+                            "key": "$.q"
+                          },
+                          "c1": {
+                            "key": "$.q"
+                          },
+                          "c2": {
+                            "key": "$.q"
+                          },
+                          "c3": {
+                            "key": "$.q"
+                          },
+                          "c4": {
+                            "key": "$.q"
+                          },
+                          "c5": {
+                            "key": "$.q"
+                          },
+                          "c6": {
+                            "key": "$.q"
+                          },
+                          "c7": {
+                            "key": "$.q"
+                          },
+                          "c8": {
+                            "key": "$.q"
+                          },
+                          "c9": {
+                            "key": "$.q"
+                          },
+                          "c10": {
+                            "key": "$.q"
+                          },
+                          "c11": {
+                            "key": "$.q"
+                          },
+                          "c12": {
+                            "key": "$.q"
+                          },
+                          "c13": {
+                            "key": "$.q"
+                          },
+                          "c14": {
+                            "key": "$.q"
+                          },
+                          "c15": {
+                            "key": "$.q"
+                          },
+                          "c16": {
+                            "key": "$.q"
+                          },
+                          "c17": {
+                            "key": "$.q"
+                          },
+                          "c18": {
+                            "key": "$.q"
+                          },
+                          "c19": {
+                            "key": "$.q"
+                          },
+                          "c20": {
+                            "key": "$.q"
+                          },
+                          "c21": {
+                            "key": "$.q"
+                          },
+                          "c22": {
+                            "key": "$.q"
+                          },
+                          "c23": {
+                            "key": "$.q"
+                          },
+                          "c24": {
+                            "key": "$.q"
+                          },
+                          "c25": {
+                            "key": "$.q"
+                          },
+                          "c26": {
+                            "key": "$.q"
+                          },
+                          "c27": {
+                            "key": "$.q"
+                          },
+                          "c28": {
+                            "key": "$.q"
+                          },
+                          "c29": {
+                            "key": "$.q"
+                          },
+                          "c30": {
+                            "key": "$.q"
+                          },
+                          "c31": {
+                            "key": "$.q"
+                          },
+                          "c32": {
+                            "key": "$.q"
+                          },
+                          "c33": {
+                            "key": "$.q"
+                          },
+                          "c34": {
+                            "key": "$.q"
+                          },
+                          "c35": {
+                            "key": "$.q"
+                          },
+                          "c36": {
+                            "key": "$.q"
+                          },
+                          "c37": {
+                            "key": "$.q"
+                          },
+                          "c38": {
+                            "key": "$.q"
+                          },
+                          "c39": {
+                            "key": "$.q"
+                          },
+                          "c40": {
+                            "key": "$.q"
+                          },
+                          "c41": {
+                            "key": "$.q"
+                          },
+                          "c42": {
+                            "key": "$.q"
+                          },
+                          "c43": {
+                            "key": "$.q"
+                          },
+                          "c44": {
+                            "key": "$.q"
+                          },
+                          "c45": {
+                            "key": "$.q"
+                          },
+                          "c46": {
+                            "key": "$.q"
+                          },
+                          "c47": {
+                            "key": "$.q"
+                          },
+                          "c48": {
+                            "key": "$.q"
+                          },
+                          "c49": {
+                            "key": "$.q"
+                          },
+                          "c50": {
+                            "key": "$.q"
+                          },
+                          "c51": {
+                            "key": "$.q"
+                          },
+                          "c52": {
+                            "key": "$.q"
+                          },
+                          "c53": {
+                            "key": "$.q"
+                          },
+                          "c54": {
+                            "key": "$.q"
+                          },
+                          "c55": {
+                            "key": "$.q"
+                          },
+                          "c56": {
+                            "key": "$.q"
+                          },
+                          "c57": {
+                            "key": "$.q"
+                          },
+                          "c58": {
+                            "key": "$.q"
+                          },
+                          "c59": {
+                            "key": "$.q"
+                          },
+                          "c60": {
+                            "key": "$.q"
+                          },
+                          "c61": {
+                            "key": "$.q"
+                          },
+                          "c62": {
+                            "key": "$.q"
+                          },
+                          "c63": {
+                            "key": "$.q"
+                          },
+                          "c64": {
+                            "key": "$.q"
+                          },
+                          "c65": {
+                            "key": "$.q"
+                          },
+                          "c66": {
+                            "key": "$.q"
+                          },
+                          "c67": {
+                            "key": "$.q"
+                          },
+                          "c68": {
+                            "key": "$.q"
+                          },
+                          "c69": {
+                            "key": "$.q"
+                          },
+                          "c70": {
+                            "key": "$.q"
+                          },
+                          "c71": {
+                            "key": "$.q"
+                          },
+                          "c72": {
+                            "key": "$.q"
+                          },
+                          "c73": {
+                            "key": "$.q"
+                          },
+                          "c74": {
+                            "key": "$.q"
+                          },
+                          "c75": {
+                            "key": "$.q"
+                          },
+                          "c76": {
+                            "key": "$.q"
+                          },
+                          "c77": {
+                            "key": "$.q"
+                          },
+                          "c78": {
+                            "key": "$.q"
+                          },
+                          "c79": {
+                            "key": "$.q"
+                          },
+                          "c80": {
+                            "key": "$.q"
+                          },
+                          "c81": {
+                            "key": "$.q"
+                          },
+                          "c82": {
+                            "key": "$.q"
+                          },
+                          "c83": {
+                            "key": "$.q"
+                          },
+                          "c84": {
+                            "key": "$.q"
+                          },
+                          "c85": {
+                            "key": "$.q"
+                          },
+                          "c86": {
+                            "key": "$.q"
+                          },
+                          "c87": {
+                            "key": "$.q"
+                          },
+                          "c88": {
+                            "key": "$.q"
+                          },
+                          "c89": {
+                            "key": "$.q"
+                          },
+                          "c90": {
+                            "key": "$.q"
+                          },
+                          "c91": {
+                            "key": "$.q"
+                          },
+                          "c92": {
+                            "key": "$.q"
+                          },
+                          "c93": {
+                            "key": "$.q"
+                          },
+                          "c94": {
+                            "key": "$.q"
+                          },
+                          "c95": {
+                            "key": "$.q"
+                          },
+                          "c96": {
+                            "key": "$.q"
+                          },
+                          "c97": {
+                            "key": "$.q"
+                          },
+                          "c98": {
+                            "key": "$.q"
+                          },
+                          "c99": {
+                            "key": "$.q"
+                          },
+                          "c100": {
+                            "key": "$.q"
+                          },
+                          "c101": {
+                            "key": "$.q"
+                          },
+                          "c102": {
+                            "key": "$.q"
+                          },
+                          "c103": {
+                            "key": "$.q"
+                          },
+                          "c104": {
+                            "key": "$.q"
+                          },
+                          "c105": {
+                            "key": "$.q"
+                          },
+                          "c106": {
+                            "key": "$.q"
+                          },
+                          "c107": {
+                            "key": "$.q"
+                          },
+                          "c108": {
+                            "key": "$.q"
+                          },
+                          "c109": {
+                            "key": "$.q"
+                          },
+                          "c110": {
+                            "key": "$.q"
+                          },
+                          "c111": {
+                            "key": "$.q"
+                          },
+                          "c112": {
+                            "key": "$.q"
+                          },
+                          "c113": {
+                            "key": "$.q"
+                          },
+                          "c114": {
+                            "key": "$.q"
+                          },
+                          "c115": {
+                            "key": "$.q"
+                          },
+                          "c116": {
+                            "key": "$.q"
+                          },
+                          "c117": {
+                            "key": "$.q"
+                          },
+                          "c118": {
+                            "key": "$.q"
+                          },
+                          "c119": {
+                            "key": "$.q"
+                          },
+                          "default": "x"
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "key": "options.a"
+                },
+                {
+                  "key": "options.a"
+                },
+                {
+                  "key": "options.b"
+                },
+                {
+                  "key": "options.b"
+                },
+                {
+                  "key": "options.c"
+                },
+                {
+                  "key": "options.c"
+                }
+              ]
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "warning",
           "rule": "bindings-too-complex",
           "path": "/template",
           "node_name": null,
           "params": {
-            "limit": 2000000
+            "limit": 1000000
           }
         }
       ]
+    },
+    {
+      "name": "equal list elements cost the same in both implementations",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "color": {
+              "list": {
+                "items": [
+                  {
+                    "a": "x",
+                    "b": "y"
+                  },
+                  {
+                    "b": "y",
+                    "a": "x"
+                  },
+                  1,
+                  1.0
+                ],
+                "item": {
+                  "concat": [
+                    {
+                      "switch": {
+                        "key": "options.a",
+                        "cases": {
+                          "l00": "a0",
+                          "l01": "a1",
+                          "l02": "a2",
+                          "l03": "a3",
+                          "l04": "a4",
+                          "l05": "a5",
+                          "l06": "a6",
+                          "l07": "a7",
+                          "default": "a"
+                        }
+                      }
+                    },
+                    {
+                      "switch": {
+                        "key": "options.b",
+                        "cases": {
+                          "l00": "b0",
+                          "l01": "b1",
+                          "l02": "b2",
+                          "l03": "b3",
+                          "l04": "b4",
+                          "l05": "b5",
+                          "l06": "b6",
+                          "l07": "b7",
+                          "default": "b"
+                        }
+                      }
+                    },
+                    {
+                      "key": "$.a"
+                    }
+                  ]
+                },
+                "limit": 0
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": []
     }
   ]
 }

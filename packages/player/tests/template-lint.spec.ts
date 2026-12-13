@@ -78,7 +78,7 @@ describe('template lint', () => {
     ]);
   });
 
-  it('stops concatenating at the candidate cap instead of building every product', function () {
+  it('warns, without blocking, on a product too large to check instead of building it', function () {
     // 64 x 20,000 x 20,000 x 20,000 concatenations if each part were fully expanded.
     this.timeout(15000);
     const cases = (count: number) => {
@@ -101,11 +101,11 @@ describe('template lint', () => {
       project(findings.filter((f) => f.rule !== 'template-size'))
     ).to.deep.equal([
       {
-        severity: 'error',
-        rule: 'css-unsupported',
-        path: '/template/style/margin',
-        node_name: 'root',
-        params: { property: 'margin', feature: '#rrggbbaa' },
+        severity: 'warning',
+        rule: 'bindings-too-complex',
+        path: '/template',
+        node_name: null,
+        params: { limit: 1000000 },
       },
     ]);
   });
