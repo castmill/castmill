@@ -74,6 +74,7 @@
         "transition",
         "transitionDuration"
       ],
+      "dataOpts": ["items"],
       "requiresOpts": true,
       "list": true
     },
@@ -82,6 +83,7 @@
       "keys": ["component"],
       "children": "component",
       "opts": ["items", "direction", "speed", "gap", "delay"],
+      "dataOpts": ["items"],
       "requiresOpts": true,
       "scroller": true
     },
