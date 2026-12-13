@@ -119,6 +119,40 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
                "404"
     end
 
+    test "URL secrets in clipped errors are never stored in the activity log", ctx do
+      %{"widget" => %{"id" => id}} = create(ctx.secret)
+      # Long enough that the result text is clipped inside the URL.
+      url = "https://user:pa55word@files.example.com/" <> String.duplicate("a", 150_000)
+
+      text =
+        ctx.secret
+        |> call_tool("patch_widget_draft", %{
+          "widget_id" => id,
+          "base_revision" => 0,
+          "ops" => [%{"op" => "replace", "path" => url, "value" => 1}]
+        })
+        |> error_text()
+
+      assert text =~ "pa55word"
+
+      assert %{data: [action | _]} =
+               Agents.list_actions(ctx.organization.id, %{"agent_id" => ctx.agent.id})
+
+      assert action.tool == "patch_widget_draft"
+      assert action.error =~ "files.example.com"
+      refute action.error =~ "pa55word"
+      refute Jason.encode!(action.arguments) =~ "pa55word"
+    end
+
+    test "URLs clipped inside their userinfo keep no part of it" do
+      for clipped <- ["https://user:pa5", "x https://user:pa5\n[truncated]"] do
+        refute CastmillWeb.MCP.Server.redact_url_parts(clipped) =~ "pa5"
+      end
+
+      assert CastmillWeb.MCP.Server.redact_url_parts("see https://u:p@h.example/x?sig=1#f") ==
+               "see https://h.example/x?[REDACTED]#f"
+    end
+
     test "patch_widget_draft applies ops and reports conflicts", ctx do
       %{"widget" => %{"id" => id}, "outline" => outline} = create(ctx.secret)
       text = find_node(outline, "text")

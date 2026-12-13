@@ -376,10 +376,40 @@ defmodule CastmillWeb.MCP.Server do
   defp value_strings(value) when is_list(value), do: Enum.flat_map(value, &value_strings/1)
   defp value_strings(_), do: []
 
-  defp redact_text(values, text) do
-    Enum.reduce(values, text, fn value, text ->
-      String.replace(text, value, "[REDACTED]")
+  # Error texts may hold URLs clipped by result fitting, which no longer match
+  # the complete argument value, so the userinfo and query string of every URL
+  # in the text are also dropped. An authority without a terminator may have
+  # been clipped inside its userinfo, so it is dropped whole. Matches never
+  # overlap and the possessive quantifier keeps the scan linear.
+  @url_in_text ~r/[a-z][a-z0-9+.-]{0,31}:\/\/(?:\\.|[^\s"\\])*+/i
+
+  @doc false
+  def redact_url_parts(text) do
+    Regex.replace(@url_in_text, text, fn url ->
+      [scheme, rest] = String.split(url, "://", parts: 2)
+      {authority, tail} = split_at_any(rest, ["/", "?", "#"])
+
+      authority =
+        if tail == "", do: "[REDACTED]", else: authority |> String.split("@") |> List.last()
+
+      {path, tail} = split_at_any(tail, ["?"])
+      {_query, fragment} = split_at_any(tail, ["#"])
+      query = if tail != fragment, do: "?[REDACTED]", else: ""
+      scheme <> "://" <> authority <> path <> query <> fragment
     end)
+  end
+
+  defp split_at_any(string, separators) do
+    case :binary.match(string, separators) do
+      {pos, _} -> {binary_part(string, 0, pos), binary_part(string, pos, byte_size(string) - pos)}
+      :nomatch -> {string, ""}
+    end
+  end
+
+  defp redact_text(values, text) do
+    values
+    |> Enum.reduce(text, fn value, text -> String.replace(text, value, "[REDACTED]") end)
+    |> redact_url_parts()
   end
 
   defp client_ip(%Plug.Conn{} = conn), do: Utils.RemoteIp.get(conn)
