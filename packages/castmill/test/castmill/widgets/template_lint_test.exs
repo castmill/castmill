@@ -95,6 +95,23 @@ defmodule Castmill.Widgets.TemplateLintTest do
     assert micros < 6_000_000
   end
 
+  test "counts the videos of a deep group chain near the size limit once" do
+    # Each group would otherwise recount its whole subtree: quadratic in the depth.
+    video = %{"type" => "video", "opts" => %{"url" => "v.mp4"}}
+
+    template =
+      Enum.reduce(1..7_000, video, fn _, child ->
+        %{"type" => "group", "components" => [child]}
+      end)
+
+    assert template |> Jason.encode!() |> byte_size() < 240_000
+
+    {micros, findings} = :timer.tc(fn -> TemplateLint.check(%{"template" => template}) end)
+
+    refute Enum.any?(findings, &(&1.rule in ["video-in-list", "too-many-videos"]))
+    assert micros < 2_000_000
+  end
+
   test "describes findings in English" do
     [finding] = TemplateLint.check(%{"template" => %{"type" => "marquee"}})
 

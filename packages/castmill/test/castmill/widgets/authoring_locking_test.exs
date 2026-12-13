@@ -61,6 +61,16 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     %{organization: organization, other: other}
   end
 
+  # A separate session for holding locks across the code under test.
+  defp start_holder do
+    {:ok, holder} =
+      Repo.config()
+      |> Keyword.take([:hostname, :port, :username, :password, :database])
+      |> Postgrex.start_link()
+
+    holder
+  end
+
   defp await_lock_waiters(count, attempts \\ 100) do
     %{rows: [[waiting]]} = Repo.query!("SELECT count(*) FROM pg_locks WHERE NOT granted")
 
@@ -126,6 +136,53 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert discarded.asset_keys == package.asset_keys
     assert discarded.settings["aspect_ratio"] == "1:1"
     assert discarded.assets == draft.assets
+  end
+
+  test "an op referencing an asset being released waits for it and is refused", %{
+    organization: organization
+  } do
+    org_id = organization.id
+    test_pid = self()
+
+    {:ok, %{widget: source}} =
+      Authoring.create_widget(org_id, nil, %{"name" => "Source", "starter" => "announcement"})
+
+    {:ok, %{draft: source_draft}} =
+      Authoring.put_asset(org_id, nil, source.id, "images", "logo", "logo.png", @png)
+
+    url = source_draft.assets["images"]["logo"]["url"]
+
+    {:ok, %{widget: widget}} =
+      Authoring.create_widget(org_id, nil, %{"name" => "Target", "starter" => "announcement"})
+
+    # The source's asset is removed and released (deleted), uncommitted.
+    release =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Repo.transaction(fn ->
+          {:ok, _} = Authoring.delete_asset(org_id, nil, source.id, "images", "logo")
+          send(test_pid, :released)
+          receive do: (:finish -> :ok)
+        end)
+      end)
+
+    assert_receive :released, 5_000
+
+    op = %{"op" => "add", "path" => "/template/style/background-image", "value" => "url(#{url})"}
+
+    write =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        Authoring.apply_ops(org_id, nil, widget.id, 0, [op])
+      end)
+
+    # The op waits for the release to commit, then sees the asset is gone.
+    await_lock_waiters(1)
+    send(release.pid, :finish)
+    assert {:ok, _} = Task.await(release)
+    assert {:error, {:invalid_document, _}} = Task.await(write, 10_000)
+    assert Repo.get_by!(WidgetDraft, widget_id: widget.id).revision == 0
   end
 
   test "a clone waiting for the source's asset lock sees access changed meanwhile", %{
@@ -261,6 +318,132 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert {:ok, %{widget: widget}} = Task.await(create, 10_000)
     assert widget.name == "#{name} (2)"
     assert widget.slug != uploaded.slug
+  end
+
+  test "an asset upload and the organization's deletion are serialized, without deadlock", %{
+    organization: organization
+  } do
+    org_id = organization.id
+
+    {:ok, %{widget: widget, draft: draft}} =
+      Authoring.create_widget(org_id, nil, %{"name" => "Racing", "starter" => "announcement"})
+
+    # Another session holds the draft, so the upload waits after locking the
+    # widget (and, first, the organization).
+    holder = start_holder()
+
+    Postgrex.query!(holder, "BEGIN", [])
+
+    Postgrex.query!(holder, "SELECT id FROM widget_drafts WHERE id = $1 FOR UPDATE", [draft.id])
+
+    upload =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        Authoring.put_asset(org_id, nil, widget.id, "images", "logo", "logo.png", @png)
+      end)
+
+    await_lock_waiters(1)
+
+    deletion =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        Castmill.Organizations.delete_organization(organization)
+      end)
+
+    await_lock_waiters(2)
+    Postgrex.query!(holder, "COMMIT", [])
+
+    assert {:ok, _} = Task.await(upload, 10_000)
+    assert {:ok, _} = Task.await(deletion, 10_000)
+    refute Repo.get(Widget, widget.id)
+  end
+
+  test "a clone and the organization's deletion are serialized, without deadlock", %{
+    organization: organization
+  } do
+    org_id = organization.id
+
+    {:ok, %{widget: source}} =
+      Authoring.create_widget(org_id, nil, %{"name" => "Cloned", "starter" => "announcement"})
+
+    # Another session holds the name allocation lock, so the clone waits there
+    # after share-locking the source widget (and, first, the organization).
+    holder = start_holder()
+    Postgrex.query!(holder, "BEGIN", [])
+    Postgrex.query!(holder, "SELECT pg_advisory_xact_lock(hashtext($1))", ["widget-names"])
+
+    clone =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        Authoring.clone(org_id, nil, source.id)
+      end)
+
+    await_lock_waiters(1)
+
+    deletion =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        Castmill.Organizations.delete_organization(organization)
+      end)
+
+    await_lock_waiters(2)
+    Postgrex.query!(holder, "COMMIT", [])
+
+    assert {:ok, %{widget: cloned}} = Task.await(clone, 10_000)
+    assert {:ok, _} = Task.await(deletion, 10_000)
+    refute Repo.get(Widget, source.id)
+    refute Repo.get(Widget, cloned.id)
+  end
+
+  test "an upload records the network its organization is moving to", %{
+    organization: organization
+  } do
+    org_id = organization.id
+
+    {:ok, %{widget: widget, draft: draft}} =
+      Authoring.create_widget(org_id, nil, %{"name" => "Moving", "starter" => "announcement"})
+
+    holder = start_holder()
+    Postgrex.query!(holder, "BEGIN", [])
+    Postgrex.query!(holder, "SELECT id FROM widget_drafts WHERE id = $1 FOR UPDATE", [draft.id])
+
+    upload =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        Authoring.put_asset(org_id, nil, widget.id, "images", "logo", "logo.png", @png)
+      end)
+
+    await_lock_waiters(1)
+    target = network_fixture()
+
+    # Registered after the setup's cleanup, so it runs first.
+    on_exit(fn ->
+      :ok = Sandbox.checkout(Repo, sandbox: false)
+      Repo.delete_all(from(w in Widget, where: w.organization_id == ^org_id))
+      Repo.delete_all(from(o in Castmill.Organizations.Organization, where: o.id == ^org_id))
+
+      Repo.update_all(from(n in Castmill.Networks.Network, where: n.id == ^target.id),
+        set: [default_plan_id: nil]
+      )
+
+      Repo.delete_all(from(p in Castmill.Quotas.Plan, where: p.network_id == ^target.id))
+      Repo.delete_all(from(n in Castmill.Networks.Network, where: n.id == ^target.id))
+      Sandbox.checkin(Repo)
+    end)
+
+    # The move waits for the upload, which has locked the organization.
+    move =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        Castmill.Organizations.update_organization(organization, %{network_id: target.id})
+      end)
+
+    await_lock_waiters(2)
+    Postgrex.query!(holder, "COMMIT", [])
+
+    assert {:ok, %{draft: %{asset_keys: [key]}}} = Task.await(upload, 10_000)
+    assert {:ok, _} = Task.await(move, 10_000)
+    assert Repo.get!(Castmill.Widgets.WidgetStoredAsset, key).network_id == target.id
   end
 
   describe "an organization losing its widget while an operation waits for its lock" do

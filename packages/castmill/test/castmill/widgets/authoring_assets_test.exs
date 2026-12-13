@@ -2,6 +2,7 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
   # Not async: assets use the in-process public storage fake.
   use Castmill.DataCase, async: false
 
+  import Ecto.Query, only: [from: 2]
   import Castmill.NetworksFixtures
   import Castmill.OrganizationsFixtures
   import Castmill.PlaylistsFixtures
@@ -160,6 +161,61 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     assert Authoring.network_storage_used(ctx.network.id) == 0
     assert Authoring.network_storage_used(other.id) == byte_size(body)
     assert Quotas.get_network_storage_used(other.id) == byte_size(body)
+  end
+
+  test "designer uploads of a moved organization survive deleting its former network", ctx do
+    widget = create(ctx)
+    body = image(10)
+    {:ok, %{draft: %{asset_keys: [key]}}} = put(ctx, widget, "logo", body)
+
+    other = network_fixture()
+
+    {:ok, organization} =
+      Castmill.Organizations.update_organization(ctx.organization, %{network_id: other.id})
+
+    Repo.update_all(from(n in Castmill.Networks.Network, where: n.id == ^ctx.network.id),
+      set: [default_plan_id: nil]
+    )
+
+    Repo.delete_all(from(p in Castmill.Quotas.Plan, where: p.network_id == ^ctx.network.id))
+    {:ok, _} = Networks.delete_network(ctx.network)
+
+    assert Repo.get(Castmill.Widgets.WidgetStoredAsset, key)
+    assert Authoring.storage_used(organization.id) == byte_size(body)
+    assert Authoring.network_storage_used(other.id) == byte_size(body)
+  end
+
+  test "deleting a network deletes the designer uploads of its organizations", ctx do
+    widget = create(ctx)
+    {:ok, %{draft: %{asset_keys: [key]}}} = put(ctx, widget, "logo", image(10))
+
+    Repo.update_all(from(n in Castmill.Networks.Network, where: n.id == ^ctx.network.id),
+      set: [default_plan_id: nil]
+    )
+
+    Repo.delete_all(from(p in Castmill.Quotas.Plan, where: p.network_id == ^ctx.network.id))
+    {:ok, _} = Networks.delete_network(ctx.network)
+
+    refute Repo.get(Castmill.Widgets.WidgetStoredAsset, key)
+  end
+
+  test "a moved organization's retained uploads count in its network when deleted", ctx do
+    widget = create(ctx)
+    body = image(10)
+    {:ok, _} = put(ctx, widget, "logo", body)
+
+    other = network_fixture()
+
+    {:ok, organization} =
+      Castmill.Organizations.update_organization(ctx.organization, %{network_id: other.id})
+
+    {:ok, _} =
+      Castmill.Widgets.set_widget_scope(widget, %{organization_id: nil, network_id: other.id})
+
+    {:ok, _} = Castmill.Organizations.delete_organization(organization)
+
+    assert Authoring.network_storage_used(ctx.network.id) == 0
+    assert Authoring.network_storage_used(other.id) == byte_size(body)
   end
 
   test "the storage quota and slug locks are held while the file is stored", ctx do
@@ -571,18 +627,16 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
   test "releasing keeps keys another widget's draft document references", ctx do
     test = self()
     delete = fn key -> send(test, {:deleted, key}) && :ok end
-    key = "widget-assets/clone-source/0123456789abcdef/images/a.png"
+    source = create(ctx)
+    {:ok, %{draft: source_draft}} = put(ctx, source, "logo", image(10))
+    %{"url" => url, "key" => key} = source_draft.assets["images"]["logo"]
     widget = create(ctx)
 
     ops = [
       %{
         "op" => "replace",
         "path" => "/template",
-        "value" => %{
-          "type" => "image",
-          "name" => "i",
-          "opts" => %{"url" => "https://cdn.test/" <> key}
-        }
+        "value" => %{"type" => "image", "name" => "i", "opts" => %{"url" => url}}
       }
     ]
 
@@ -591,12 +645,111 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
 
     refute key in draft.asset_keys
 
-    Packages.release_assets("clone-source", [key], delete: delete)
+    # The source drops it; the other draft's URL keeps it.
+    Repo.update_all(from(d in Castmill.Widgets.WidgetDraft, where: d.widget_id == ^source.id),
+      set: [asset_keys: []]
+    )
+
+    Packages.release_assets(source.slug, [key], delete: delete)
     refute_received {:deleted, _}
 
     Repo.delete_all(Castmill.Widgets.WidgetDraft)
-    Packages.release_assets("clone-source", [], delete: delete)
+    Packages.release_assets(source.slug, [], delete: delete)
     assert_received {:deleted, ^key}
+  end
+
+  test "ops can't reference a widget asset that was released", ctx do
+    source = create(ctx)
+    {:ok, %{draft: source_draft}} = put(ctx, source, "logo", image(10))
+    url = source_draft.assets["images"]["logo"]["url"]
+
+    {:ok, _} =
+      Authoring.delete_asset(ctx.organization.id, ctx.user.id, source.id, "images", "logo")
+
+    widget = create(ctx)
+    op = %{"op" => "add", "path" => "/template/style/background-image", "value" => "url(#{url})"}
+
+    assert {:error, {:invalid_document, _}} =
+             Authoring.apply_ops(ctx.organization.id, ctx.user.id, widget.id, 0, [op])
+
+    # References the draft already had don't block later writes.
+    assert {:ok, _} =
+             Authoring.apply_ops(ctx.organization.id, ctx.user.id, source.id, 2, [
+               %{"op" => "replace", "path" => "/settings/aspect_ratio", "value" => "1:1"}
+             ])
+  end
+
+  test "releasing keeps a key while another key with the same content is used", ctx do
+    source = create(ctx)
+    {:ok, _} = put(ctx, source, "one", image(10))
+    {:ok, %{draft: draft}} = put(ctx, source, "two", image(10))
+    %{"url" => url, "key" => one} = draft.assets["images"]["one"]
+    two = draft.assets["images"]["two"]["key"]
+    assert Path.dirname(one) == Path.dirname(two) and one != two
+
+    {:ok, _} =
+      Authoring.delete_asset(ctx.organization.id, ctx.user.id, source.id, "images", "one")
+
+    # Kept with its sibling: its directory still counts as present.
+    assert Map.has_key?(Castmill.PublicStorage.Fake.files(), one)
+
+    widget = create(ctx)
+    op = %{"op" => "add", "path" => "/template/style/background-image", "value" => "url(#{url})"}
+    assert {:ok, _} = Authoring.apply_ops(ctx.organization.id, ctx.user.id, widget.id, 0, [op])
+
+    # Released together once nothing uses or references the directory.
+    Repo.delete_all(from(d in Castmill.Widgets.WidgetDraft, where: d.widget_id == ^widget.id))
+
+    {:ok, _} =
+      Authoring.delete_asset(ctx.organization.id, ctx.user.id, source.id, "images", "two")
+
+    files = Castmill.PublicStorage.Fake.files()
+    refute Map.has_key?(files, one) or Map.has_key?(files, two)
+
+    other = create(ctx)
+
+    assert {:error, {:invalid_document, _}} =
+             Authoring.apply_ops(ctx.organization.id, ctx.user.id, other.id, 0, [op])
+  end
+
+  test "releasing keeps keys another widget's draft translations or settings reference", ctx do
+    test = self()
+    delete = fn key -> send(test, {:deleted, key}) && :ok end
+    translated = "widget-assets/clone-source/0123456789abcdef/images/a.png"
+    setting = "widget-assets/clone-source/1123456789abcdef/images/b.png"
+    widget = create(ctx)
+    query = from(d in Castmill.Widgets.WidgetDraft, where: d.widget_id == ^widget.id)
+
+    Repo.update_all(query,
+      set: [
+        translations: %{"en" => %{"logo" => "https://cdn.test/" <> translated}},
+        settings: %{"poster" => "https://cdn.test/" <> setting}
+      ]
+    )
+
+    Packages.release_assets("clone-source", [translated, setting], delete: delete)
+    refute_received {:deleted, _}
+
+    Repo.update_all(query, set: [translations: %{}, settings: %{}])
+    Packages.release_assets("clone-source", [], delete: delete)
+    assert_received {:deleted, ^translated}
+    assert_received {:deleted, ^setting}
+  end
+
+  test "ops referencing another widget's asset hold its owner's asset lock", ctx do
+    source = create(ctx)
+    {:ok, %{draft: source_draft}} = put(ctx, source, "logo", image(10))
+    url = source_draft.assets["images"]["logo"]["url"]
+    widget = create(ctx)
+    op = %{"op" => "add", "path" => "/template/style/background-image", "value" => "url(#{url})"}
+
+    queries =
+      record_queries(fn ->
+        assert {:ok, _} =
+                 Authoring.apply_ops(ctx.organization.id, ctx.user.id, widget.id, 0, [op])
+      end)
+
+    assert {:lock, "widget-package:#{source.slug}"} in queries
   end
 
   test "releasing keeps keys a widget row's options or data schema references", ctx do

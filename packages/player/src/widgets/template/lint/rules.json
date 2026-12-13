@@ -280,7 +280,8 @@
     "renderedBytes": 1000000,
     "renderingCost": 16,
     "cssWindow": 27,
-    "videoDecoders": 2
+    "videoDecoders": 2,
+    "exactNumbers": 1000000000000000
   },
   "opaque": "\ufdd0",
   "dateTokens": [
@@ -424,6 +425,11 @@
       "severity": "error",
       "category": "media",
       "message": "Videos in lists need a paginated-list with activeOnly: true and pageSize: 1, and at most two videos mounted at once (a slide-left transition mounts two pages)."
+    },
+    "too-many-videos": {
+      "severity": "error",
+      "category": "media",
+      "message": "The template mounts more than two videos at once (a slide-left list transition also mounts the next page); show at most two videos together."
     },
     "autofit-min-size": {
       "severity": "warning",

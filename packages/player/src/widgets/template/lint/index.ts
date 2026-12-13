@@ -82,6 +82,8 @@ interface RuleTable {
     renderingCost: number;
     cssWindow: number;
     videoDecoders: number;
+    /** Whole numbers below this print alike in both implementations. */
+    exactNumbers: number;
   };
   opaque: string;
   /** The date formatter's field tokens, longest first (`formatDate`). */
@@ -129,8 +131,13 @@ type DataKey = [string, string];
 
 interface Ctx {
   conditioned: boolean;
-  /** Some list or scroller ancestor mounts more videos than the decoders. */
-  tooManyVideos: boolean;
+  /**
+   * The rule a video here breaks, if an ancestor mounts more videos than the
+   * decoders: `video-in-list` under a list or scroller, else `too-many-videos`.
+   */
+  videoRule: string | null;
+  /** The videos this node mounts, with its children's counts. */
+  videos: VideoCounts;
   fontScale: boolean;
   root: boolean;
 }
@@ -189,10 +196,16 @@ export const lintTemplate = (
   if (isObject(template)) {
     walk(template, '/template', acc, {
       conditioned: false,
-      tooManyVideos: false,
+      videoRule: null,
+      videos: videoCounts(template),
       fontScale: template.fontScale === true,
       root: true,
     });
+    // An overflowing list is the cause to fix first: report it alone.
+    if (acc.findings.some((found) => found.rule === 'video-in-list'))
+      acc.findings = acc.findings.filter(
+        (found) => found.rule !== 'too-many-videos'
+      );
     // Past the render budget the css checks are incomplete: only they give way.
     if (tooComplex) {
       const limit = RULES.limits.renderedBytes;
@@ -817,10 +830,11 @@ const nestedTexts = (value: Json, at: Assignment): string[] => {
 };
 
 // Integers render exactly; other numbers only keep their shape (digits and a
-// decimal point), so both implementations print them alike.
+// decimal point), so both implementations print them alike. Larger numbers
+// (`limits.exactNumbers`) print differently in each, so they render "0".
 const numberText = (value: number) => {
   const whole = Math.trunc(value);
-  if (Math.abs(whole) >= 1e18) return '0';
+  if (Math.abs(whole) >= RULES.limits.exactNumbers) return '0';
   return whole === value ? String(whole) : `${whole}.5`;
 };
 
@@ -1127,7 +1141,7 @@ const literalLabel = (
       ? String(value)
       : typeof value === 'number' &&
           Math.floor(value) === value &&
-          Math.abs(value) < 1e15
+          Math.abs(value) < RULES.limits.exactNumbers
         ? String(value)
         : undefined;
   if (label === undefined) return undefined;
@@ -1172,9 +1186,14 @@ const fmtOutput = (segment: FmtSegment, at: Assignment): string[] => {
           : unique([OPAQUE, ''].concat(elementTexts(segment.path, at)));
   let outputs = value.filter((text) => text !== '');
   let empty = value.indexOf('') >= 0;
-  // Whether the value is a known string (the rewriting formatters keep it one).
-  let string =
-    !!literal && literal !== MISSING && typeof literal.value === 'string';
+  // Whether every known output is a string or a number (a missing or assigned
+  // value has none; a `default` adds a string, every formatter but `timed`,
+  // which keeps its value, prints one).
+  let known =
+    literal === MISSING ||
+    (literal
+      ? typeof literal.value === 'string' || typeof literal.value === 'number'
+      : !!state);
   for (const { name, args } of segment.formatters) {
     if (name === 'default') {
       if (empty && args[0] !== '' && outputs.indexOf(args[0]) < 0)
@@ -1183,8 +1202,8 @@ const fmtOutput = (segment: FmtSegment, at: Assignment): string[] => {
     } else {
       empty =
         empty ||
-        outputs.some((text) => formatterEmpties(name, args, text, string));
-      string = REWRITES.indexOf(name) >= 0;
+        outputs.some((text) => formatterEmpties(name, args, text, known));
+      known = known || name !== 'timed';
       outputs = unique(
         outputs
           .filter((text) => text !== KEPT)
@@ -1210,20 +1229,20 @@ const REWRITES = ['upper', 'lower', 'capitalize', 'trim', 'truncate'];
  * Whether a formatter can empty a value that renders `text`: a KEPT value
  * formats as "" (an array is no text), OPAQUE can be any value, and the
  * formatters that do not rewrite a known text can fail on it, except `number`
- * on a known `string` that is not blank, with a whole number of decimals up to
- * 20 or none (`formatNumber` keeps or formats it); the others empty it only
- * when they rewrite it to "".
+ * on a `known` string or number that is not blank, with a whole number of
+ * decimals up to 20 or none (`formatNumber` keeps or formats it); the others
+ * empty it only when they rewrite it to "".
  */
 const formatterEmpties = (
   name: string,
   args: string[],
   text: string,
-  string: boolean
+  known: boolean
 ) =>
   text === KEPT ||
   text.indexOf(OPAQUE) >= 0 ||
   (name === 'number'
-    ? !string ||
+    ? !known ||
       text.replace(TRIM, '') === '' ||
       !(
         args[0] === undefined ||
@@ -1398,7 +1417,7 @@ const bindings = (
       const data = key === 'opts' ? spec.dataOpts || [] : [];
       bindingValues(node[key], join(path, key), node, acc, data);
     } else {
-      binding(node[key], join(path, key), node, acc, false);
+      binding(node[key], join(path, key), node, acc, key === 'context');
     }
   }
 };
@@ -1416,9 +1435,11 @@ const bindingValues = (
 };
 
 /**
- * `data`: an array this value resolves to is data, not bindings. It carries on
- * to the binding's resolved values (case values, then/else, first entries,
- * list item).
+ * `data`: an array or plain object this value resolves to is data, not
+ * bindings (a group's `context` and the player's other `resolveOption` results
+ * keep it as is; only list `items` resolve nested bindings). It carries on to
+ * the binding's resolved values (case values, then/else, first entries, list
+ * item).
  */
 const binding = (
   value: Json,
@@ -1434,7 +1455,7 @@ const binding = (
       );
     return;
   }
-  if (!isObject(value)) return;
+  if (!isObject(value) || (data && !bindingKind(value))) return;
 
   bindingShape(bindingKind(value), value, path, node, acc);
   stringKey(value, path, acc);
@@ -1694,8 +1715,8 @@ const video = (
   acc: Acc,
   ctx: Ctx
 ) => {
-  if (spec.video === true && ctx.tooManyVideos)
-    acc.findings.push(finding('video-in-list', path, node));
+  if (spec.video === true && ctx.videoRule)
+    acc.findings.push(finding(ctx.videoRule, path, node));
 };
 
 const VIDEO_DECODERS = RULES.limits.videoDecoders;
@@ -1747,8 +1768,19 @@ const renders = (text: string, target: string) => {
   return true;
 };
 
-/** The videos a node mounts at once, at most MANY. */
-const mountedVideos = (node: Json): number => {
+interface VideoCounts {
+  count: number;
+  children: VideoCounts[];
+}
+
+const NO_VIDEOS: VideoCounts = { count: 0, children: [] };
+
+/**
+ * The videos a node mounts at once, at most MANY, and the counts of its
+ * childNodes. Counted once, bottom-up, so the walk reads each node's count
+ * instead of recounting its subtree.
+ */
+const videoCounts = (node: Json): VideoCounts => {
   let spec =
     isObject(node) &&
     typeof node.type === 'string' &&
@@ -1756,8 +1788,8 @@ const mountedVideos = (node: Json): number => {
       ? RULES.components[node.type]
       : undefined;
   if (spec && spec.deprecated) spec = RULES.components[spec.deprecated];
-  if (!spec) return 0;
-  if (spec.video === true) return 1;
+  if (!spec) return NO_VIDEOS;
+  if (spec.video === true) return { count: 1, children: [] };
   // A `limit` opt mounts at most that many children (`group.tsx`).
   const limit =
     (spec.opts || []).indexOf('limit') >= 0 &&
@@ -1766,12 +1798,16 @@ const mountedVideos = (node: Json): number => {
     node.opts.limit >= 0
       ? Math.floor(node.opts.limit)
       : Infinity;
-  const videos = childNodes(node, spec)
-    .map(mountedVideos)
+  const counts = childNodes(node, spec).map(videoCounts);
+  const videos = counts
+    .map(({ count }) => count)
     .sort((a, b) => b - a)
     .slice(0, limit)
     .reduce((n, count) => n + count, 0);
-  return Math.min(MANY, videos * mountedCopies(spec, node.opts));
+  return {
+    count: Math.min(MANY, videos * mountedCopies(spec, node.opts)),
+    children: counts,
+  };
 };
 
 const children = (
@@ -1782,15 +1818,17 @@ const children = (
   acc: Acc,
   ctx: Ctx
 ) => {
+  const overflows = ctx.videos.count > VIDEO_DECODERS;
   const childCtx: Ctx = {
     ...ctx,
     root: false,
     conditioned: ctx.conditioned || conditionedNode(node),
-    // Every ancestor counts: a single-page list inside a scroller is repeated.
-    tooManyVideos:
-      ctx.tooManyVideos ||
-      ((spec.list === true || spec.scroller === true) &&
-        mountedVideos(node) > VIDEO_DECODERS),
+    // Every ancestor counts: a single-page list inside a scroller is repeated,
+    // and the whole template shares the decoders.
+    videoRule:
+      overflows && (spec.list === true || spec.scroller === true)
+        ? 'video-in-list'
+        : ctx.videoRule || (overflows ? 'too-many-videos' : null),
   };
   const childrenFinding = (...segments: (string | number)[]) =>
     finding('children', join(path, ...segments), node, {
@@ -1809,12 +1847,18 @@ const children = (
     }
     components.forEach((child: Json, i: number) => {
       if (isObject(child))
-        walk(child, join(path, 'components', i), acc, childCtx);
+        walk(child, join(path, 'components', i), acc, {
+          ...childCtx,
+          videos: ctx.videos.children[i],
+        });
       else acc.findings.push(childrenFinding('components', i));
     });
   } else if (spec.children === 'component') {
     if (isObject(node.component)) {
-      walk(node.component, join(path, 'component'), acc, childCtx);
+      walk(node.component, join(path, 'component'), acc, {
+        ...childCtx,
+        videos: ctx.videos.children[0],
+      });
     } else {
       acc.findings.push(childrenFinding('component'));
     }
