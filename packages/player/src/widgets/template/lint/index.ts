@@ -120,6 +120,8 @@ const CSS_RULES = Object.keys(RULES.css)
     };
   });
 
+const CSS_RULE_IDS = new Set(CSS_RULES.map(({ id }) => id));
+
 type Json = any;
 type DataKey = [string, string];
 
@@ -178,26 +180,24 @@ export const lintTemplate = (
   options: LintOptions = {}
 ): LintFinding[] => {
   const template = widget.template;
-  let acc: Acc = { findings: [], keys: [] };
+  const acc: Acc = { findings: [], keys: [] };
   renderBudget = RULES.limits.renderedBytes;
+  tooComplex = false;
 
   if (isObject(template)) {
-    try {
-      walk(template, '/template', acc, {
-        conditioned: false,
-        tooManyVideos: false,
-        fontScale: template.fontScale === true,
-        root: true,
-      });
-    } catch (error) {
-      if (error !== TOO_COMPLEX) throw error;
+    walk(template, '/template', acc, {
+      conditioned: false,
+      tooManyVideos: false,
+      fontScale: template.fontScale === true,
+      root: true,
+    });
+    // Past the render budget the css checks are incomplete: only they give way.
+    if (tooComplex) {
       const limit = RULES.limits.renderedBytes;
-      acc = {
-        findings: [
-          finding('bindings-too-complex', '/template', null, { limit }),
-        ],
-        keys: [],
-      };
+      acc.findings = [
+        finding('bindings-too-complex', '/template', null, { limit }),
+        ...acc.findings.filter((found) => !CSS_RULE_IDS.has(found.rule)),
+      ];
     }
   } else {
     acc.findings.push(
@@ -486,9 +486,10 @@ const KEY_STATES: KeyState[] = ['missing', 'empty', 'value'];
 
 // Rendering stops when it would build more text than `limits.renderedBytes`
 // (each rendering also costs `limits.renderingCost` bytes, and one per text it
-// returns).
+// returns); from then on every value renders OPAQUE (`texts`).
 const TOO_COMPLEX = new Error('too complex');
 let renderBudget = 0;
+let tooComplex = false;
 
 const spend = (text: string, extra: number) => {
   renderBudget -= utf8Length(text) + extra;
@@ -680,7 +681,11 @@ const counts = (keys: string[]) => {
  * `limits.cssCandidates` combinations stay independent (more texts, never
  * fewer).
  */
-const assignments = (value: Json) => {
+const assignments = (
+  value: Json,
+  base: Assignment,
+  keep: (key: string, kind: 'case' | 'key') => boolean
+) => {
   const found = reads(value);
   const labels = new Map<string, (string | null)[]>();
   for (const [key, cases] of found.cases)
@@ -690,7 +695,7 @@ const assignments = (value: Json) => {
         (label) => label !== 'default'
       )
     );
-  let all: Assignment[] = [{ cases: new Map(), keys: new Map(), top: true }];
+  let all: Assignment[] = [base];
   const expand = <T>(
     options: T[],
     assign: (at: Assignment, option: T) => Assignment
@@ -703,15 +708,14 @@ const assignments = (value: Json) => {
   };
   const switchReads = counts(found.cases.map(([key]) => key));
   for (const key of Array.from(switchReads.keys()).sort())
-    if (switchReads.get(key)! > 1)
+    if (switchReads.get(key)! > 1 && keep(key, 'case'))
       expand(labels.get(key)!, (at, label) => ({
         ...at,
         cases: new Map(at.cases).set(key, label),
       }));
-  // Each list element has its own `$` keys.
-  const keyReads = counts(found.keys.filter((key) => key.charAt(0) !== '$'));
+  const keyReads = counts(found.keys);
   for (const key of Array.from(keyReads.keys()).sort())
-    if (keyReads.get(key)! > 1)
+    if (keyReads.get(key)! > 1 && keep(key, 'key'))
       expand(KEY_STATES, (at, state) => ({
         ...at,
         keys: new Map(at.keys).set(key, state),
@@ -728,7 +732,28 @@ const inList = (at: Assignment, element: Element): Assignment => ({
 });
 
 const outside = <T>(map: Map<string, T>) =>
-  new Map(Array.from(map).filter(([key]) => key.charAt(0) !== '$'));
+  new Map(Array.from(map).filter(([key]) => !isOwnKey(key)));
+
+// A key a list item reads from its own element.
+const isOwnKey = (key: string) => key.charAt(0) === '$';
+
+/**
+ * The texts a list item renders for one element: the switches it has on the
+ * same element key pick the same case, unless the element's literal already
+ * picks their label (`literalLabel`, `switchRenderings`). Element keys read twice stay
+ * independent: each may read any text of a literal element.
+ */
+const itemRenderings = (item: Json, at: Assignment) =>
+  flatUnique(
+    assignments(
+      item,
+      at,
+      (key, kind) =>
+        kind === 'case' &&
+        isOwnKey(key) &&
+        literalLabel(key, {}, at) === undefined
+    ).map((each) => renderings(item, each))
+  );
 
 const isElementKey = (key: Json): key is string =>
   typeof key === 'string' && (key === '$' || key.slice(0, 2) === '$.');
@@ -811,8 +836,40 @@ const numberText = (value: number) => {
  * read twice agree. "" is among the texts of every value that can be empty
  * (`first` skips it).
  */
-const texts = (value: Json) =>
-  printed(flatUnique(assignments(value).map((at) => renderings(value, at))));
+const texts = (value: Json) => {
+  if (tooComplex) return [OPAQUE];
+  try {
+    return printed(
+      flatUnique(
+        assignments(
+          value,
+          { cases: new Map(), keys: new Map(), top: true },
+          (key, kind) => kind === 'case' || !isOwnKey(key)
+        ).map((at) => renderings(value, at))
+      )
+    );
+  } catch (error) {
+    if (error !== TOO_COMPLEX) throw error;
+    tooComplex = true;
+    return [OPAQUE];
+  }
+};
+
+/**
+ * `texts` for checks other than the css rules, on a render budget of their own,
+ * so they do not depend on where in the walk the css checks ran out of it.
+ */
+const ownBudgetTexts = (value: Json) => {
+  const [budget, complex] = [renderBudget, tooComplex];
+  renderBudget = RULES.limits.renderedBytes;
+  tooComplex = false;
+  try {
+    return texts(value);
+  } finally {
+    renderBudget = budget;
+    tooComplex = complex || tooComplex;
+  }
+};
 
 const renderings = (value: Json, at: Assignment): string[] => {
   const found = rendered(value, at);
@@ -905,7 +962,7 @@ const listRenderings = (list: Record<string, Json>, at: Assignment) => {
   const source = listSource(list, at);
   const render = (element: Element) =>
     has(list, 'item')
-      ? renderings(list.item, inList(at, element))
+      ? itemRenderings(list.item, inList(at, element))
       : 'value' in element
         ? renderings(element.value, element.outer)
         : unique([OPAQUE].concat(element.texts));
@@ -1029,15 +1086,53 @@ const listSource = (
   return { values, outer: literal.outer };
 };
 
-/** The assigned case of a switch, or every case; "" when none applies. */
+/**
+ * The case of a switch its key's literal picks, or its assigned case, or every
+ * case; "" when none applies.
+ */
 const switchRenderings = (sw: Record<string, Json>, at: Assignment) => {
   const cases: Record<string, Json> = sw.cases;
   const fallback = has(cases, 'default') ? [] : [''];
-  if (typeof sw.key !== 'string' || !at.cases.has(sw.key))
+  const known = literalLabel(sw.key, cases, at);
+  if (
+    known === undefined &&
+    (typeof sw.key !== 'string' || !at.cases.has(sw.key))
+  )
     return unique(union(objectValues(cases), at).concat(fallback));
-  const label = at.cases.get(sw.key)!;
+  const label = known !== undefined ? known : at.cases.get(sw.key)!;
   if (label !== null && has(cases, label)) return renderings(cases[label], at);
   return fallback.length ? fallback : renderings(cases.default, at);
+};
+
+/**
+ * The case label a switch's key picks when it reads a known literal
+ * (`resolveSwitchBinding` matches `String(value)`): null when it matches no
+ * label (or is missing or null), so `default`; undefined when unknown (a
+ * value whose text both implementations may print differently, or a label
+ * every object inherits).
+ */
+const literalLabel = (
+  key: Json,
+  cases: Record<string, Json>,
+  at: Assignment
+): string | null | undefined => {
+  const literal = literalValue(key, at);
+  if (literal === undefined) return undefined;
+  const value = literal === MISSING ? null : literal.value;
+  if (value === null) return null;
+  const label =
+    typeof value === 'string' || typeof value === 'boolean'
+      ? String(value)
+      : typeof value === 'number' &&
+          Math.floor(value) === value &&
+          Math.abs(value) < 1e15
+        ? String(value)
+        : undefined;
+  if (label === undefined) return undefined;
+  if (has(cases, label)) return label;
+  return RULES.inheritedKeys.indexOf(label) < 0 && label !== PROTO
+    ? null
+    : undefined;
 };
 
 /** A fmt renders "" when a placeholder is empty, else its parts joined. */
@@ -1075,6 +1170,9 @@ const fmtOutput = (segment: FmtSegment, at: Assignment): string[] => {
           : unique([OPAQUE, ''].concat(elementTexts(segment.path, at)));
   let outputs = value.filter((text) => text !== '');
   let empty = value.indexOf('') >= 0;
+  // Whether the value is a known string (the rewriting formatters keep it one).
+  let string =
+    !!literal && literal !== MISSING && typeof literal.value === 'string';
   for (const { name, args } of segment.formatters) {
     if (name === 'default') {
       if (empty && args[0] !== '' && outputs.indexOf(args[0]) < 0)
@@ -1082,7 +1180,9 @@ const fmtOutput = (segment: FmtSegment, at: Assignment): string[] => {
       empty = empty && args[0] === '';
     } else {
       empty =
-        empty || outputs.some((text) => formatterEmpties(name, args, text));
+        empty ||
+        outputs.some((text) => formatterEmpties(name, args, text, string));
+      string = REWRITES.indexOf(name) >= 0;
       outputs = unique(
         outputs
           .filter((text) => text !== KEPT)
@@ -1107,14 +1207,28 @@ const REWRITES = ['upper', 'lower', 'capitalize', 'trim', 'truncate'];
 /**
  * Whether a formatter can empty a value that renders `text`: a KEPT value
  * formats as "" (an array is no text), OPAQUE can be any value, and the
- * formatters that do not rewrite a known text can fail on it; the others
- * empty it only when they rewrite it to "".
+ * formatters that do not rewrite a known text can fail on it, except `number`
+ * on a known `string` that is not blank, with a whole number of decimals up to
+ * 20 or none (`formatNumber` keeps or formats it); the others empty it only
+ * when they rewrite it to "".
  */
-const formatterEmpties = (name: string, args: string[], text: string) =>
+const formatterEmpties = (
+  name: string,
+  args: string[],
+  text: string,
+  string: boolean
+) =>
   text === KEPT ||
   text.indexOf(OPAQUE) >= 0 ||
-  REWRITES.indexOf(name) < 0 ||
-  formatted(name, args, text) === '';
+  (name === 'number'
+    ? !string ||
+      text.replace(TRIM, '') === '' ||
+      !(
+        args[0] === undefined ||
+        args[0] === 'auto' ||
+        (/^[0-9]+$/.test(args[0]) && Number(args[0]) <= 20)
+      )
+    : REWRITES.indexOf(name) < 0 || formatted(name, args, text) === '');
 
 // JavaScript's `trim` and `\s`.
 const SPACE =
@@ -1314,12 +1428,15 @@ const RESOLVED_FIELDS: Record<string, string[]> = {
  * whether the binding resolves to them as they are. The object of a switch,
  * cond or list is the binding's spec, not a binding: its key is a path
  * (returned as is) and switch case labels are values to match, so only the
- * case values are bindings.
+ * case values are bindings. A key binding's `default` is literal data
+ * (`resolveBinding` returns it as is).
  */
 const childBindings = (value: Record<string, Json>) => {
   const found: [(string | number)[], Json, boolean][] = [];
+  const literalDefault = bindingKind(value) === 'key';
   for (const key of sortedKeys(value)) {
     const spec = value[key];
+    if (key === 'default' && literalDefault) continue;
     if (key === 'first' && Array.isArray(spec)) {
       spec.forEach((child, i) => found.push([[key, i], child, true]));
       continue;
@@ -1474,7 +1591,9 @@ const animations = (
     acc.findings.push(finding('animation-transform-style', animPath, node));
   }
   if (
-    texts(objectValues(node.style)).some((s) => s.indexOf('data:image') >= 0)
+    ownBudgetTexts(objectValues(node.style)).some(
+      (s) => s.indexOf('data:image') >= 0
+    )
   ) {
     acc.findings.push(finding('animated-data-uri', animPath, node));
   }
@@ -1570,7 +1689,9 @@ const mountedCopies = (spec: ComponentSpec, opts: Json) => {
   if (spec.list !== true) return 1;
   if (!isObject(opts) || opts.activeOnly !== true || opts.pageSize !== 1)
     return MANY;
-  return texts(opts.transition).some((text) => renders(text, 'slide-left'))
+  return ownBudgetTexts(opts.transition).some((text) =>
+    renders(text, 'slide-left')
+  )
     ? 2
     : 1;
 };
