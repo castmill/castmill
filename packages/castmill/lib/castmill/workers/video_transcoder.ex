@@ -178,7 +178,7 @@ defmodule Castmill.Workers.VideoTranscoder do
   # A downloaded copy of a remote input is scratch for this attempt only. An
   # input staged locally by the upload is kept for retries (and job recovery);
   # it is deleted once its media is ready or failed
-  # (`Castmill.Resources.delete_staged_upload/1`).
+  # (`Castmill.Resources.release_staged_uploads/1`).
   defp cleanup_downloaded_input_file(input_file, input_uri) do
     if input_file not in [input_uri, staged_path(input_uri)] && File.exists?(input_file) do
       File.rm(input_file)

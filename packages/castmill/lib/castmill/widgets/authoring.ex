@@ -47,6 +47,9 @@ defmodule Castmill.Widgets.Authoring do
   @default_fixture "Default"
   @settings ~w(description aspect_ratio update_interval_seconds)
   @max_label_length 255
+  # Object keys anywhere in a draft: each must fit, with its JSON pointer, in
+  # one page of a size-capped (MCP) read, so every entry stays addressable.
+  @max_key_bytes 1_000
   # The template of a widget until its first publish (players never get it).
   @unpublished_template %{"type" => "group", "components" => []}
 
@@ -1270,6 +1273,9 @@ defmodule Castmill.Widgets.Authoring do
       not (is_nil(document["active_fixture"]) or short_string?(document["active_fixture"])) ->
         {:error, {:invalid_document, "active_fixture must be a fixture name"}}
 
+      long_key?(document) ->
+        {:error, {:invalid_document, "object keys must be at most #{@max_key_bytes} bytes"}}
+
       (key = Enum.find(Map.keys(settings), &(&1 not in @settings))) != nil ->
         {:error, {:invalid_document, "unknown setting #{key}"}}
 
@@ -1290,6 +1296,15 @@ defmodule Castmill.Widgets.Authoring do
         :ok
     end
   end
+
+  defp long_key?(%{} = map),
+    do:
+      Enum.any?(map, fn {key, value} ->
+        byte_size(to_string(key)) > @max_key_bytes or long_key?(value)
+      end)
+
+  defp long_key?(list) when is_list(list), do: Enum.any?(list, &long_key?/1)
+  defp long_key?(_value), do: false
 
   # The active fixture's name and the settings copied to the widget are kept in
   # string columns (and shown whole next to every draft read), so fixture names

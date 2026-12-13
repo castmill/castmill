@@ -190,7 +190,7 @@ defmodule Castmill.Workers.JobRecovery do
         ]
       )
 
-    Enum.each(upload_uris, &Castmill.Resources.delete_staged_upload/1)
+    Castmill.Resources.release_staged_uploads(upload_uris)
     count
   end
 end

@@ -1899,14 +1899,15 @@ defmodule Castmill.Resources do
     end)
     |> case do
       {:error, {:exceeded, error}} ->
-        delete_transcoded_files(organization_id, files)
-
+        # Failed first, so no other completion of this media can store the
+        # same files after the cleanup checks that no file record uses them.
         fail_media_transcode(
           media_id,
           organization_id,
           "Not enough storage for the transcoded files"
         )
 
+        delete_transcoded_files(organization_id, files)
         media_storage_result(error)
 
       {:error, :not_transcoding} = error ->
@@ -1992,14 +1993,29 @@ defmodule Castmill.Resources do
   # job recovery skip it), so the input its upload staged is deleted.
   defp delete_staged_input(media_id) do
     from(m in Media, where: m.id == ^media_id, select: m.upload_uri)
-    |> Repo.one()
-    |> delete_staged_upload()
+    |> Repo.all()
+    |> release_staged_uploads()
+  end
+
+  @doc """
+  Deletes uploads' staged inputs (media `upload_uri`s) once nothing will
+  transcode them: their media is `:ready`, `:failed` or deleted, or was never
+  created. They are deleted as `"staged_upload"` cleanups
+  (`Castmill.StorageCleanups`), so a temporary storage error is retried
+  later instead of failing the caller or leaving the input behind.
+  """
+  def release_staged_uploads(uris) do
+    uris
+    |> Enum.reject(&is_nil/1)
+    |> Enum.map(&{"staged_upload", %{"uri" => &1}})
+    |> Castmill.StorageCleanups.record()
+    |> Castmill.StorageCleanups.run_soon()
   end
 
   @doc """
   Deletes an upload's staged input (a media's `upload_uri`: a `file://` path
-  or an `s3://` object). Called once nothing will transcode it: the media is
-  `:ready`, `:failed` or deleted, or it was never created.
+  or an `s3://` object). Use `release_staged_uploads/1`, which retries
+  failed deletions.
   """
   def delete_staged_upload("file://" <> path), do: File.rm(path)
 
@@ -2087,7 +2103,7 @@ defmodule Castmill.Resources do
         end
       end)
       |> tap(fn
-        {:ok, deleted} -> delete_staged_upload(deleted.upload_uri)
+        {:ok, deleted} -> release_staged_uploads([deleted.upload_uri])
         _error -> :ok
       end)
     end
