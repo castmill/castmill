@@ -52,7 +52,7 @@ collapsing layout or colour). **Warnings** degrade rendering or are ignored.
 | animation |                                                            | `animated-text`, `animation-transform-style`, `animation-property`, `animated-data-uri`, `perpetual-loop`, `one-shot-conditioned` |
 | media     | `video-in-list`, `too-many-videos` (two decoders at most)  |                                                                            |
 | text      |                                                            | `autofit-min-size`                                                         |
-| size      |                                                            | `template-size` (240 KB of JSON)                                           |
+| size      | `template-depth` (64 levels of objects and arrays)         | `template-size` (240 KB of JSON)                                           |
 | fonts     |                                                            | `font-required`, `font-stack`                                              |
 
 Notes on the choices:
@@ -201,6 +201,14 @@ Notes on the choices:
   against `limits.videoDecoders` (2): videos per item times mounted copies.
   A group with a literal `limit` mounts at most that many children, so it
   counts the videos of its `limit` children with the most videos.
+  Siblings that can never show together count as alternatives: when their
+  `filter` entries, or a `when` that is only a `cond` on `eq` with a
+  present `then` and an absent `else`, need the same key to equal different
+  scalar values, only the worst value counts (for each such key, and the
+  key that shows fewest wins). Anything else, such as other bindings or
+  comparisons, is summed. Siblings share their group's context, while list
+  and scroller copies each have their own item, so copies are still
+  multiplied.
   Scrollers and lists mount many copies, except a single-page list
   (`activeOnly: true`, `pageSize: 1`), which mounts one page, or two while a
   `slide-left` transition slides the next page in (any transition text that
@@ -217,6 +225,12 @@ Notes on the choices:
   reported once. The `layout` component counts no videos: its zones play
   separate playlists the template cannot see, so zone videos are not
   counted (the player's decoder budget still applies at runtime).
+- `template-depth`: the checks recurse once per level of objects and arrays
+  (nodes, option values, bindings, styles), and a JavaScript call stack
+  overflows long before 240 KB of nesting. Both implementations measure the
+  template's depth first, iteratively in TypeScript, and a template deeper
+  than `limits.templateDepth` (64; real widgets use about 13) gets only this
+  error plus the size and font checks, never an exception.
 - Params echo template values as given (any JSON); English messages print
   objects and arrays as JSON.
 
@@ -256,7 +270,8 @@ Notes on the choices:
 1. Edit `rules.json` (severity, message, lists) or both implementations for
    new logic, keeping the traversal and rule order identical.
 2. Add or update a case in `template-lint-cases.json`; every rule except
-   `template-size` must appear in some case (both test suites check).
+   `template-size` and `template-depth` (generated templates, tested in both
+   suites) must appear in some case (both test suites check).
 3. Run `MIX_ENV=test mix test test/castmill/widgets/template_lint_test.exs`
    (also asserts that every widget in the test database has no errors) and
    `yarn workspace @castmill/player build && npx mocha tests/template-lint.spec.ts`

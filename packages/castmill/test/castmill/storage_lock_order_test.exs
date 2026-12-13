@@ -73,4 +73,62 @@ defmodule Castmill.StorageLockOrderTest do
     send(writer.pid, :finish)
     assert {:ok, :ok} = Task.await(writer)
   end
+
+  test "a transcode completion waits for the organization before locking its media", %{
+    organization: organization
+  } do
+    {:ok, media} =
+      Castmill.Resources.create_media(
+        %{
+          name: "Upload",
+          organization_id: organization.id,
+          mimetype: "image/png",
+          status: :uploading
+        },
+        reserve_storage: 1_000
+      )
+
+    # Another session locks the organization, as its deletion does first.
+    {:ok, holder} =
+      Repo.config()
+      |> Keyword.take([:hostname, :port, :username, :password, :database])
+      |> Postgrex.start_link()
+
+    Postgrex.query!(holder, "BEGIN", [])
+
+    Postgrex.query!(holder, "SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [
+      Ecto.UUID.dump!(organization.id)
+    ])
+
+    completion =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        Castmill.Resources.complete_media_transcode(media.id, organization.id, %{})
+      end)
+
+    await_lock_waiters(1)
+
+    # The completion has not locked the media yet, so the deletion can go on
+    # to remove it (cascade) without deadlocking.
+    Postgrex.query!(holder, "SELECT id FROM medias WHERE id = $1 FOR UPDATE NOWAIT", [media.id])
+
+    Postgrex.query!(holder, "DELETE FROM organizations WHERE id = $1", [
+      Ecto.UUID.dump!(organization.id)
+    ])
+
+    Postgrex.query!(holder, "COMMIT", [])
+
+    # A media gone with its organization is a rejected completion.
+    assert Task.await(completion, 10_000) == {:error, :not_transcoding}
+  end
+
+  defp await_lock_waiters(count, attempts \\ 100) do
+    %{rows: [[waiting]]} = Repo.query!("SELECT count(*) FROM pg_locks WHERE NOT granted")
+
+    cond do
+      waiting >= count -> :ok
+      attempts == 0 -> flunk("Expected #{count} sessions waiting for a lock, got #{waiting}")
+      true -> Process.sleep(20) && await_lock_waiters(count, attempts - 1)
+    end
+  end
 end

@@ -110,22 +110,15 @@ defmodule Castmill.Widgets.Authoring.Ops do
   defp apply_op(doc, %{"op" => "move", "from" => from, "path" => path}) do
     with {:ok, from_segs, from_fixed} <- target(doc, from),
          {:ok, value} <- fetch(doc, from_segs),
-         {:ok, to_segs, _fixed} <- target(doc, path),
-         :ok <- not_into_itself(from_segs, to_segs),
-         {:ok, removed_doc} <- remove(doc, from_segs),
-         # The destination is resolved again once the value is removed (RFC 6902).
-         {:ok, to_segs, to_fixed} <- target(removed_doc, path),
-         {:ok, new_doc, landed, added} <- add(removed_doc, to_segs, value) do
-      # Moved nodes keep their $ids, unless the value came from outside the
-      # template with ids the template already has. Nodes moved out of the
-      # template are gone from it, so the move writes them too.
-      ensure_ids(
-        new_doc,
-        landed,
-        [slot(doc, from_segs) | gone_nodes(doc, from_segs, new_doc)] ++
-          writes(removed_doc, to_segs, added),
-        index_reads(doc, from_segs, from_fixed) ++ index_reads(removed_doc, to_segs, to_fixed)
-      )
+         {:ok, to_segs, to_fixed} <- target(doc, path),
+         :ok <- not_into_itself(from_segs, to_segs) do
+      # Moving a value onto itself changes nothing (RFC 6902); removing it
+      # first could take away the node the destination address names.
+      if from_segs == to_segs,
+        do:
+          {:ok, doc, [],
+           index_reads(doc, from_segs, from_fixed) ++ index_reads(doc, to_segs, to_fixed), []},
+        else: move(doc, from_segs, from_fixed, value, path)
     end
   end
 
@@ -259,6 +252,24 @@ defmodule Castmill.Widgets.Authoring.Ops do
   defp node_count(value), do: length(walk(value, [], []))
 
   defp json_bytes(value), do: value |> Jason.encode_to_iodata!() |> IO.iodata_length()
+
+  defp move(doc, from_segs, from_fixed, value, path) do
+    with {:ok, removed_doc} <- remove(doc, from_segs),
+         # The destination is resolved again once the value is removed (RFC 6902).
+         {:ok, to_segs, to_fixed} <- target(removed_doc, path),
+         {:ok, new_doc, landed, added} <- add(removed_doc, to_segs, value) do
+      # Moved nodes keep their $ids, unless the value came from outside the
+      # template with ids the template already has. Nodes moved out of the
+      # template are gone from it, so the move writes them too.
+      ensure_ids(
+        new_doc,
+        landed,
+        [slot(doc, from_segs) | gone_nodes(doc, from_segs, new_doc)] ++
+          writes(removed_doc, to_segs, added),
+        index_reads(doc, from_segs, from_fixed) ++ index_reads(removed_doc, to_segs, to_fixed)
+      )
+    end
+  end
 
   defp not_into_itself(from, to) do
     if from != to and prefix?(from, to),
