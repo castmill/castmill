@@ -33,12 +33,15 @@ defmodule Castmill.PublicStorage.Fake do
         with fun when is_function(fun, 0) <- Process.delete({__MODULE__, :on_put}), do: fun.()
         Process.put({__MODULE__, :files}, Map.put(files(), key, {body, content_type}))
         send(self(), {:feed_media_put, key})
-        {:ok, "https://cdn.test/" <> key}
+        {:ok, url(key)}
 
       reason ->
         {:error, reason}
     end
   end
+
+  @impl true
+  def url(key), do: "https://cdn.test/" <> key
 
   @impl true
   def delete(key) do

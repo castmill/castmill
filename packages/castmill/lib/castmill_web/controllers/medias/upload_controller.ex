@@ -87,7 +87,7 @@ defmodule CastmillWeb.UploadController do
         |> json(%{error: "Storage quota exceeded", message: storage_error})
         |> halt()
       else
-        case upload_file(path, filename) do
+        case upload_file(path) do
           {:ok, destpath} ->
             # Extract the name from the filename without extension
             name = Path.basename(filename, Path.extname(filename))
@@ -129,30 +129,10 @@ defmodule CastmillWeb.UploadController do
                     |> halt()
                 end
 
-              {:error, reason}
-              when reason in [:storage_quota_exceeded, :network_storage_exceeded] ->
-                conn
-                |> put_status(:forbidden)
-                |> json(%{error: "Storage quota exceeded", message: storage_message(reason)})
-                |> halt()
-
-              {:error, :quota_exceeded} ->
-                conn
-                |> put_status(:forbidden)
-                |> json(%{
-                  error: "Media quota exceeded",
-                  message: "You have reached your media quota limit"
-                })
-                |> halt()
-
-              {:error, _changeset} ->
-                conn
-                |> put_status(:bad_request)
-                |> json(%{
-                  error: "Failed to create media",
-                  message: "An error occurred while creating the media"
-                })
-                |> halt()
+              {:error, reason} ->
+                # No media tracks the staged input, so nothing else deletes it.
+                delete_staged_upload(destpath)
+                create_media_error(conn, reason)
             end
 
           {:error, reason} ->
@@ -162,6 +142,42 @@ defmodule CastmillWeb.UploadController do
         end
       end
     end
+  end
+
+  defp create_media_error(conn, reason)
+       when reason in [:storage_quota_exceeded, :network_storage_exceeded] do
+    conn
+    |> put_status(:forbidden)
+    |> json(%{error: "Storage quota exceeded", message: storage_message(reason)})
+    |> halt()
+  end
+
+  defp create_media_error(conn, :quota_exceeded) do
+    conn
+    |> put_status(:forbidden)
+    |> json(%{
+      error: "Media quota exceeded",
+      message: "You have reached your media quota limit"
+    })
+    |> halt()
+  end
+
+  defp create_media_error(conn, _changeset) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{
+      error: "Failed to create media",
+      message: "An error occurred while creating the media"
+    })
+    |> halt()
+  end
+
+  # Deletes an input staged by `upload_file/2` that no media will transcode.
+  defp delete_staged_upload("file://" <> local_path), do: File.rm(local_path)
+
+  defp delete_staged_upload("s3://" <> bucket_and_key) do
+    [bucket, key] = String.split(bucket_and_key, "/", parts: 2)
+    S3.delete_object(bucket, key) |> ExAws.request()
   end
 
   defp storage_message(:network_storage_exceeded),
@@ -187,13 +203,15 @@ defmodule CastmillWeb.UploadController do
     end
   end
 
-  defp upload_file(path, filename) do
+  # Stages the input under a per-request unique name, so cleaning up one
+  # request's input can never touch another upload's.
+  defp upload_file(path) do
     case Application.get_env(:castmill, :file_storage) do
       :local ->
-        upload_to_local(path, get_temp_file())
+        upload_to_local(path, Path.join(System.tmp_dir!(), staging_name()))
 
       :s3 ->
-        upload_to_s3(path, filename, System.get_env("AWS_S3_TMP_BUCKET"))
+        upload_to_s3(path, staging_name(), System.get_env("AWS_S3_TMP_BUCKET"))
     end
   end
 
@@ -204,13 +222,13 @@ defmodule CastmillWeb.UploadController do
     end
   end
 
-  defp upload_to_s3(path, filename, bucket_name) do
+  defp upload_to_s3(path, key, bucket_name) do
     case File.stream!(path, @chunk_size)
-         |> S3.upload(bucket_name, filename)
+         |> S3.upload(bucket_name, key)
          |> ExAws.request() do
       {:ok, _response} ->
         # Return a success message with the S3 path
-        {:ok, "s3://#{bucket_name}/#{filename}"}
+        {:ok, "s3://#{bucket_name}/#{key}"}
 
       {:error, reason} ->
         # Return the error as-is
@@ -233,9 +251,5 @@ defmodule CastmillWeb.UploadController do
     |> then(&Regex.compile!("^" <> &1 <> "$"))
   end
 
-  defp get_temp_file() do
-    temp_dir = System.tmp_dir!()
-    file_name = UUID.uuid4() <> ".tmp"
-    Path.join(temp_dir, file_name)
-  end
+  defp staging_name, do: UUID.uuid4() <> ".tmp"
 end

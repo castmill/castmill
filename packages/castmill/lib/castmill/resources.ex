@@ -1815,15 +1815,32 @@ defmodule Castmill.Resources do
   bring back a media that is already `:ready` or `:failed`, or whose
   reservation has lapsed, without reserving its storage again. Progress
   renews the reservation; setting the media `:ready` or `:failed` ends it.
+  Renewals take the storage quota lock (`Castmill.Quotas.lock_storage/1`)
+  and check the expiry once they hold it, so a reservation that a concurrent
+  storage writer already counted as expired cannot come back. Callers ending
+  the reservation hold that lock already.
   Returns `:ok` or `{:error, :not_transcoding}`.
   """
   def update_media_transcode(media_id, fields) do
-    now = DateTime.utc_now() |> DateTime.truncate(:second)
+    if fields[:status] in [:ready, :failed] do
+      set_media_transcode(media_id, fields, nil)
+    else
+      Repo.transaction(fn ->
+        organization_id =
+          Repo.one(from(m in Media, where: m.id == ^media_id, select: m.organization_id))
 
-    reserved_until =
-      if fields[:status] in [:ready, :failed],
-        do: nil,
-        else: Castmill.Quotas.upload_reservation_expiry()
+        if organization_id, do: Castmill.Quotas.lock_storage(organization_id)
+
+        set_media_transcode(media_id, fields, Castmill.Quotas.upload_reservation_expiry())
+      end)
+      |> elem(1)
+    end
+  end
+
+  # The reserving check reads the clock when the query is built, so it must be
+  # built after taking the storage lock.
+  defp set_media_transcode(media_id, fields, reserved_until) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     from(m in Castmill.Quotas.reserving_uploads(Media), where: m.id == ^media_id)
     |> Repo.update_all(

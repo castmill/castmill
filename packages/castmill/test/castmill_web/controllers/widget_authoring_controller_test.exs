@@ -189,6 +189,7 @@ defmodule CastmillWeb.WidgetAuthoringControllerTest do
       assert String.starts_with?(data["node_path"], "/template/components/")
 
       assert json_response(get(conn, "#{ctx.base}/#{id}/draft?sections=everything"), 400)
+      assert json_response(get(conn, "#{ctx.base}/#{id}/draft?sections[][foo]=bar"), 400)
       assert json_response(get(conn, "#{ctx.base}/#{id}/draft?node_id=missing"), 404)
     end
   end

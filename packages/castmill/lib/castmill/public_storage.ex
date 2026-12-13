@@ -9,12 +9,16 @@ defmodule Castmill.PublicStorage do
 
   @callback put(String.t(), binary(), String.t()) :: {:ok, String.t()} | {:error, term()}
   @callback delete(String.t()) :: :ok | {:error, term()}
+  @callback url(String.t()) :: String.t()
 
   @doc "Stores `body` under `key` and returns its public URL."
   def put(key, body, content_type), do: impl().put(key, body, content_type)
 
   @doc "Deletes the file stored under `key`. Missing files are not an error."
   def delete(key), do: impl().delete(key)
+
+  @doc "The public URL of the file stored under `key` (the URL `put/3` returns)."
+  def url(key), do: impl().url(key)
 
   defp impl, do: Application.get_env(:castmill, :public_storage, __MODULE__.Default)
 
@@ -32,7 +36,7 @@ defmodule Castmill.PublicStorage do
 
           case ExAws.S3.put_object(bucket, key, body, content_type: content_type)
                |> ExAws.request() do
-            {:ok, _} -> {:ok, Helpers.get_public_uri(bucket, key)}
+            {:ok, _} -> {:ok, url(key)}
             {:error, reason} -> {:error, reason}
           end
 
@@ -41,8 +45,16 @@ defmodule Castmill.PublicStorage do
 
           with :ok <- File.mkdir_p(Path.dirname(path)),
                :ok <- File.write(path, body) do
-            {:ok, "#{Helpers.get_media_base_url()}/medias/#{key}"}
+            {:ok, url(key)}
           end
+      end
+    end
+
+    @impl true
+    def url(key) do
+      case Application.get_env(:castmill, :file_storage) do
+        :s3 -> Helpers.get_public_uri(System.get_env("AWS_S3_BUCKET"), key)
+        _local -> "#{Helpers.get_media_base_url()}/medias/#{key}"
       end
     end
 
