@@ -951,22 +951,6 @@ defmodule Castmill.Widgets.Authoring do
   # it compiles to the widget's fields: unlike them, it keeps the asset
   # placeholders.
   defp published_document(%Widget{} = widget) do
-    fields = %{
-      "template" => widget.template,
-      "options_schema" => widget.options_schema || %{},
-      "data_schema" => widget.data_schema || %{},
-      "translations" => widget.translations || %{},
-      "fonts" => widget.fonts || [],
-      "assets" => widget.assets || %{},
-      "fixtures" => [default_fixture()],
-      "active_fixture" => @default_fixture,
-      "settings" => %{
-        "description" => widget.description,
-        "aspect_ratio" => widget.aspect_ratio,
-        "update_interval_seconds" => widget.update_interval_seconds
-      }
-    }
-
     {content, asset_keys} =
       Repo.one(
         from(p in WidgetPackage,
@@ -977,13 +961,32 @@ defmodule Castmill.Widgets.Authoring do
         )
       ) || {nil, []}
 
-    {package_source(fields, content) || fields, asset_keys}
+    inherit = &inherited_assets(&1, widget.slug, asset_keys)
+
+    fields = %{
+      "template" => widget.template,
+      "options_schema" => widget.options_schema || %{},
+      "data_schema" => widget.data_schema || %{},
+      "translations" => widget.translations || %{},
+      "fonts" => widget.fonts || [],
+      "assets" => inherit.(widget.assets || %{}),
+      "fixtures" => [default_fixture()],
+      "active_fixture" => @default_fixture,
+      "settings" => %{
+        "description" => widget.description,
+        "aspect_ratio" => widget.aspect_ratio,
+        "update_interval_seconds" => widget.update_interval_seconds
+      }
+    }
+
+    {package_source(fields, content, inherit) || fields, asset_keys}
   end
 
   @compiled ~w(template options_schema data_schema translations fonts)
 
-  defp package_source(fields, content) when is_binary(content) do
+  defp package_source(fields, content, inherit) when is_binary(content) do
     with {:ok, %{} = package} <- Jason.decode(content),
+         package = Map.replace_lazy(package, "assets", inherit),
          source = Map.merge(fields, Map.take(package, @compiled ++ ["assets"])),
          :ok <- validate_document(source),
          {:ok, compiled} <- compile(source),
@@ -994,7 +997,49 @@ defmodule Castmill.Widgets.Authoring do
     end
   end
 
-  defp package_source(_fields, _content), do: nil
+  defp package_source(_fields, _content, _inherit), do: nil
+
+  # Manifests of installed or uploaded ZIP packages list their assets by `path`
+  # only: a draft needs each one's URL (and storage key) to resolve
+  # `{{asset:...}}` placeholders, as installed. Package assets are under
+  # content-hash keys (`Packages.asset_key/3`); organization uploads under
+  # `/widget_assets/<slug>/` (`AssetStorage`).
+  defp inherited_assets(%{} = assets, slug, keys) do
+    Map.new(assets, fn
+      {category, %{} = entries} ->
+        {category,
+         Map.new(entries, fn {name, entry} -> {name, inherited_entry(entry, slug, keys)} end)}
+
+      other ->
+        other
+    end)
+  end
+
+  defp inherited_assets(assets, _slug, _keys), do: assets
+
+  defp inherited_entry(%{"path" => path} = entry, slug, keys)
+       when is_binary(path) and not is_map_key(entry, "url") do
+    stored = String.replace_prefix(path, "assets/", "")
+
+    cond do
+      key = Enum.find(keys, &match?([_, _, _, ^stored], String.split(&1, "/", parts: 4))) ->
+        Map.merge(entry, %{"url" => Castmill.PublicStorage.url(key), "key" => key})
+
+      uploaded_asset?(slug, path) ->
+        url = "#{CastmillWeb.Endpoint.url()}#{AssetStorage.widget_assets_url(slug)}/#{path}"
+        Map.put(entry, "url", url)
+
+      true ->
+        entry
+    end
+  end
+
+  defp inherited_entry(entry, _slug, _keys), do: entry
+
+  defp uploaded_asset?(slug, path) do
+    AssetStorage.valid_slug?(slug) and Path.safe_relative(path) != :error and
+      File.regular?(Path.join(AssetStorage.widget_assets_dir(slug), path))
+  end
 
   defp default_fixture, do: %{"name" => @default_fixture, "options" => %{}, "data" => %{}}
 

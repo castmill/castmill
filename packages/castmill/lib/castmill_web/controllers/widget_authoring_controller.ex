@@ -146,7 +146,8 @@ defmodule CastmillWeb.WidgetAuthoringController do
         json(conn, %{
           data: %{
             revision: draft.revision,
-            sessions: CastmillWeb.WidgetDesignerChannel.designer_state(draft.widget_id)
+            sessions:
+              CastmillWeb.WidgetDesignerChannel.designer_state(draft.widget_id, organization_id)
           }
         })
 
