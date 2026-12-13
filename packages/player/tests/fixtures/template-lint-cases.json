@@ -1640,6 +1640,557 @@
       ]
     },
     {
+      "name": "a concat of many choices renders a bounded number of candidates",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "color": {
+              "concat": [
+                {
+                  "switch": {
+                    "key": "options.s",
+                    "cases": {
+                      "a": "a",
+                      "b": "b",
+                      "c": "c",
+                      "d": "d",
+                      "e": "e",
+                      "default": "default"
+                    }
+                  }
+                },
+                {
+                  "switch": {
+                    "key": "options.s",
+                    "cases": {
+                      "a": "a",
+                      "b": "b",
+                      "c": "c",
+                      "d": "d",
+                      "e": "e",
+                      "default": "default"
+                    }
+                  }
+                },
+                {
+                  "switch": {
+                    "key": "options.s",
+                    "cases": {
+                      "a": "a",
+                      "b": "b",
+                      "c": "c",
+                      "d": "d",
+                      "e": "e",
+                      "default": "default"
+                    }
+                  }
+                },
+                {
+                  "switch": {
+                    "key": "options.s",
+                    "cases": {
+                      "a": "a",
+                      "b": "b",
+                      "c": "c",
+                      "d": "d",
+                      "e": "e",
+                      "default": "default"
+                    }
+                  }
+                },
+                {
+                  "switch": {
+                    "key": "options.s",
+                    "cases": {
+                      "a": "a",
+                      "b": "b",
+                      "c": "c",
+                      "d": "d",
+                      "e": "e",
+                      "default": "default"
+                    }
+                  }
+                },
+                {
+                  "switch": {
+                    "key": "options.s",
+                    "cases": {
+                      "a": "a",
+                      "b": "b",
+                      "c": "c",
+                      "d": "d",
+                      "e": "e",
+                      "default": "default"
+                    }
+                  }
+                },
+                {
+                  "switch": {
+                    "key": "options.s",
+                    "cases": {
+                      "a": "a",
+                      "b": "b",
+                      "c": "c",
+                      "d": "d",
+                      "e": "e",
+                      "default": "default"
+                    }
+                  }
+                },
+                {
+                  "switch": {
+                    "key": "options.s",
+                    "cases": {
+                      "a": "a",
+                      "b": "b",
+                      "c": "c",
+                      "d": "d",
+                      "e": "e",
+                      "default": "default"
+                    }
+                  }
+                },
+                {
+                  "switch": {
+                    "key": "options.s",
+                    "cases": {
+                      "a": "a",
+                      "b": "b",
+                      "c": "c",
+                      "d": "d",
+                      "e": "e",
+                      "default": "default"
+                    }
+                  }
+                },
+                {
+                  "switch": {
+                    "key": "options.s",
+                    "cases": {
+                      "a": "a",
+                      "b": "b",
+                      "c": "c",
+                      "d": "d",
+                      "e": "e",
+                      "default": "default"
+                    }
+                  }
+                },
+                {
+                  "switch": {
+                    "key": "options.s",
+                    "cases": {
+                      "a": "a",
+                      "b": "b",
+                      "c": "c",
+                      "d": "d",
+                      "e": "e",
+                      "default": "default"
+                    }
+                  }
+                },
+                {
+                  "switch": {
+                    "key": "options.s",
+                    "cases": {
+                      "a": "a",
+                      "b": "b",
+                      "c": "c",
+                      "d": "d",
+                      "e": "e",
+                      "default": "default"
+                    }
+                  }
+                },
+                {
+                  "switch": {
+                    "key": "options.s",
+                    "cases": {
+                      "a": "a",
+                      "b": "b",
+                      "c": "c",
+                      "d": "d",
+                      "e": "e",
+                      "default": "default"
+                    }
+                  }
+                },
+                {
+                  "switch": {
+                    "key": "options.s",
+                    "cases": {
+                      "a": "a",
+                      "b": "b",
+                      "c": "c",
+                      "d": "d",
+                      "e": "e",
+                      "default": "default"
+                    }
+                  }
+                },
+                {
+                  "switch": {
+                    "key": "options.s",
+                    "cases": {
+                      "a": "a",
+                      "b": "b",
+                      "c": "c",
+                      "d": "d",
+                      "e": "e",
+                      "default": "default"
+                    }
+                  }
+                },
+                {
+                  "switch": {
+                    "key": "options.s",
+                    "cases": {
+                      "a": "a",
+                      "b": "b",
+                      "c": "c",
+                      "d": "d",
+                      "e": "e",
+                      "default": "default"
+                    }
+                  }
+                },
+                " #abcdef12"
+              ]
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/color",
+          "node_name": "root",
+          "params": {
+            "property": "color",
+            "feature": "#rrggbbaa"
+          }
+        }
+      ]
+    },
+    {
+      "name": "concatenated parts are checked as the CSS they render together",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "fontScale": true,
+          "style": {
+            "display": {
+              "concat": ["inline-gr", "id"]
+            },
+            "color": {
+              "concat": ["#ff00", "ff80"]
+            },
+            "background-color": {
+              "concat": [
+                {
+                  "key": "options.base",
+                  "default": "#abcdef"
+                },
+                "12"
+              ]
+            },
+            "width": {
+              "concat": [
+                "cl",
+                {
+                  "key": "options.w",
+                  "default": "amp(1em, 50%, 9em)"
+                }
+              ]
+            },
+            "background": {
+              "fmt": "linear-gradient(red, va{options.x | default:'r(--x)'})"
+            },
+            "height": {
+              "fmt": "{options.h}px"
+            },
+            "position": "STICKY",
+            "top": "1EM"
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/background",
+          "node_name": "root",
+          "params": {
+            "property": "background",
+            "feature": "var()"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/background-color",
+          "node_name": "root",
+          "params": {
+            "property": "background-color",
+            "feature": "#rrggbbaa"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/color",
+          "node_name": "root",
+          "params": {
+            "property": "color",
+            "feature": "#rrggbbaa"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/display",
+          "node_name": "root",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "font-scale-unit",
+          "path": "/template/style/height",
+          "node_name": "root",
+          "params": {
+            "property": "height",
+            "feature": "px/rem/viewport unit"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "css-degraded",
+          "path": "/template/style/position",
+          "node_name": "root",
+          "params": {
+            "property": "position",
+            "feature": "sticky"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/width",
+          "node_name": "root",
+          "params": {
+            "property": "width",
+            "feature": "clamp()/min()/max()"
+          }
+        }
+      ]
+    },
+    {
+      "name": "URLs, quoted strings and unknown parts never look like CSS tokens",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "fontScale": true,
+          "style": {
+            "background-image": {
+              "concat": ["url(https://x.example/admin(1)/a.png#abcdef12", ")"]
+            },
+            "border-image": {
+              "concat": [
+                "url('/var(x)/",
+                {
+                  "key": "options.path"
+                },
+                "')"
+              ]
+            },
+            "list-style-image": "url(\"/a)b/min(1)/c.png#ab12\")",
+            "background": {
+              "concat": [
+                "url(data:image/svg+xml;utf8,<svg fill='%23abcdef12' width='10px'",
+                "/>) no-repeat"
+              ]
+            },
+            "font-family": "'Clamp(Display) #abcd 12px', sans-serif",
+            "color": {
+              "concat": [
+                "#abcd",
+                {
+                  "key": "options.more"
+                }
+              ]
+            },
+            "border-color": {
+              "concat": [
+                "#",
+                {
+                  "key": "options.hex"
+                }
+              ]
+            },
+            "display": {
+              "concat": [
+                {
+                  "key": "options.prefix"
+                },
+                "grid"
+              ]
+            },
+            "outline-color": {
+              "concat": [
+                "rgba(",
+                {
+                  "key": "options.rgba"
+                },
+                ")"
+              ]
+            },
+            "width": "-webkit-max-content",
+            "max-width": "calc(100% - 1em)",
+            "transition": "max-height 1s"
+          },
+          "components": []
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "Chrome 38 drops modern properties and values",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "translate": "10% 0",
+            "margin-inline-start": "1em",
+            "inset-block": "0",
+            "animation-name": "spin",
+            "grid-auto-flow": "row",
+            "-webkit-backdrop-filter": "blur(1em)",
+            "mask-image": "none",
+            "-webkit-mask-image": "none",
+            "-webkit-filter": "blur(1em)",
+            "display": "contents",
+            "width": "max-content",
+            "color": "rgb(0 0 0 / 50%)",
+            "background-color": "rgba(0, 0, 0, 0.5)"
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/-webkit-backdrop-filter",
+          "node_name": "root",
+          "params": {
+            "property": "-webkit-backdrop-filter",
+            "feature": "-webkit-backdrop-filter"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/animation-name",
+          "node_name": "root",
+          "params": {
+            "property": "animation-name",
+            "feature": "animation-name"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/color",
+          "node_name": "root",
+          "params": {
+            "property": "color",
+            "feature": "space-separated rgb()/hsl()"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/display",
+          "node_name": "root",
+          "params": {
+            "property": "display",
+            "feature": "contents/flow-root"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/grid-auto-flow",
+          "node_name": "root",
+          "params": {
+            "property": "grid-auto-flow",
+            "feature": "grid-auto-flow"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/inset-block",
+          "node_name": "root",
+          "params": {
+            "property": "inset-block",
+            "feature": "inset-block"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/margin-inline-start",
+          "node_name": "root",
+          "params": {
+            "property": "margin-inline-start",
+            "feature": "margin-inline-start"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/mask-image",
+          "node_name": "root",
+          "params": {
+            "property": "mask-image",
+            "feature": "mask-image"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/translate",
+          "node_name": "root",
+          "params": {
+            "property": "translate",
+            "feature": "translate"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/width",
+          "node_name": "root",
+          "params": {
+            "property": "width",
+            "feature": "unprefixed min/max/fit-content"
+          }
+        }
+      ]
+    },
+    {
       "name": "keyword bans apply only to the properties they belong to",
       "widget": {
         "template": {
@@ -1888,6 +2439,345 @@
         }
       },
       "expected": []
+    },
+    {
+      "name": "every choice of a concat is checked, even past the candidate cap",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "width": {
+              "concat": [
+                {
+                  "key": "options.width",
+                  "default": "max(1em, 2em)"
+                },
+                {
+                  "switch": {
+                    "key": "options.size",
+                    "cases": {
+                      "s00": " 1em",
+                      "s01": " 2em",
+                      "s02": " 3em",
+                      "s03": " 4em",
+                      "s04": " 5em",
+                      "s05": " 6em",
+                      "s06": " 7em",
+                      "s07": " 8em",
+                      "s08": " 9em",
+                      "s09": " 10em",
+                      "s10": " 11em",
+                      "s11": " 12em",
+                      "s12": " 13em",
+                      "s13": " 14em",
+                      "s14": " 15em",
+                      "s15": " 16em",
+                      "s16": " 17em",
+                      "s17": " 18em",
+                      "s18": " 19em",
+                      "s19": " 20em",
+                      "s20": " 21em",
+                      "s21": " 22em",
+                      "s22": " 23em",
+                      "s23": " 24em",
+                      "s24": " 25em",
+                      "s25": " 26em",
+                      "s26": " 27em",
+                      "s27": " 28em",
+                      "s28": " 29em",
+                      "s29": " 30em",
+                      "s30": " 31em",
+                      "s31": " 32em",
+                      "s32": " 33em",
+                      "s33": " 34em",
+                      "s34": " 35em",
+                      "s35": " 36em",
+                      "s36": " 37em",
+                      "s37": " 38em",
+                      "s38": " 39em",
+                      "s39": " 40em",
+                      "s40": " 41em",
+                      "s41": " 42em",
+                      "s42": " 43em",
+                      "s43": " 44em",
+                      "s44": " 45em",
+                      "s45": " 46em",
+                      "s46": " 47em",
+                      "s47": " 48em",
+                      "s48": " 49em",
+                      "s49": " 50em",
+                      "s50": " 51em",
+                      "s51": " 52em",
+                      "s52": " 53em",
+                      "s53": " 54em",
+                      "s54": " 55em",
+                      "s55": " 56em",
+                      "s56": " 57em",
+                      "s57": " 58em",
+                      "s58": " 59em",
+                      "s59": " 60em",
+                      "s60": " 61em",
+                      "s61": " 62em",
+                      "s62": " 63em",
+                      "default": " 1em"
+                    }
+                  }
+                }
+              ]
+            },
+            "color": {
+              "concat": [
+                {
+                  "switch": {
+                    "key": "options.colour",
+                    "cases": {
+                      "c00": "#100000",
+                      "c01": "#100001",
+                      "c02": "#100002",
+                      "c03": "#100003",
+                      "c04": "#100004",
+                      "c05": "#100005",
+                      "c06": "#100006",
+                      "c07": "#100007",
+                      "c08": "#100008",
+                      "c09": "#100009",
+                      "c10": "#100010",
+                      "c11": "#100011",
+                      "c12": "#100012",
+                      "c13": "#100013",
+                      "c14": "#100014",
+                      "c15": "#100015",
+                      "c16": "#100016",
+                      "c17": "#100017",
+                      "c18": "#100018",
+                      "c19": "#100019",
+                      "c20": "#100020",
+                      "c21": "#100021",
+                      "c22": "#100022",
+                      "c23": "#100023",
+                      "c24": "#100024",
+                      "c25": "#100025",
+                      "c26": "#100026",
+                      "c27": "#100027",
+                      "c28": "#100028",
+                      "c29": "#100029",
+                      "c30": "#100030",
+                      "c31": "#100031",
+                      "c32": "#100032",
+                      "c33": "#100033",
+                      "c34": "#100034",
+                      "c35": "#100035",
+                      "c36": "#100036",
+                      "c37": "#100037",
+                      "c38": "#100038",
+                      "c39": "#100039",
+                      "c40": "#100040",
+                      "c41": "#100041",
+                      "c42": "#100042",
+                      "c43": "#100043",
+                      "c44": "#100044",
+                      "c45": "#100045",
+                      "c46": "#100046",
+                      "c47": "#100047",
+                      "c48": "#100048",
+                      "c49": "#100049",
+                      "c50": "#100050",
+                      "c51": "#100051",
+                      "c52": "#100052",
+                      "c53": "#100053",
+                      "c54": "#100054",
+                      "c55": "#100055",
+                      "c56": "#100056",
+                      "c57": "#100057",
+                      "c58": "#100058",
+                      "c59": "#100059",
+                      "c60": "#100060",
+                      "c61": "#100061",
+                      "c62": "#100062",
+                      "c63": "#100063",
+                      "c64": "#100064",
+                      "c65": "#100065",
+                      "c66": "#100066",
+                      "c67": "#100067",
+                      "c68": "#100068",
+                      "default": "#abcdef12"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/color",
+          "node_name": "root",
+          "params": {
+            "property": "color",
+            "feature": "#rrggbbaa"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/width",
+          "node_name": "root",
+          "params": {
+            "property": "width",
+            "feature": "clamp()/min()/max()"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Chrome 38 drops modern layout, colour and unit features",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "place-items": "center",
+            "writing-mode": "vertical-rl",
+            "-webkit-writing-mode": "vertical-rl",
+            "column-count": "2",
+            "-webkit-column-count": "2",
+            "column-gap": "1em",
+            "justify-content": "space-evenly",
+            "align-items": "center",
+            "overflow": "clip",
+            "overflow-y": "hidden",
+            "height": "100dvh",
+            "min-height": "100vh",
+            "width": "50cqw",
+            "max-width": "100%",
+            "color": "oklch(70% 0.1 200)",
+            "border-color": "COLOR-MIX(in srgb, red, blue)",
+            "padding-top": "env(safe-area-inset-top)",
+            "background": "url(\"/env(x)/a-10dvh.png\") #fff",
+            "background-color": "#fff",
+            "font-family": "'Lab(One) 10vb', sans-serif",
+            "text-overflow": "clip"
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/border-color",
+          "node_name": "root",
+          "params": {
+            "property": "border-color",
+            "feature": "env()/color-mix()/lab()/lch()/hwb()"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/color",
+          "node_name": "root",
+          "params": {
+            "property": "color",
+            "feature": "env()/color-mix()/lab()/lch()/hwb()"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/column-count",
+          "node_name": "root",
+          "params": {
+            "property": "column-count",
+            "feature": "column-count"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "css-degraded",
+          "path": "/template/style/column-gap",
+          "node_name": "root",
+          "params": {
+            "property": "column-gap",
+            "feature": "column-gap"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/height",
+          "node_name": "root",
+          "params": {
+            "property": "height",
+            "feature": "dvh/svh/lvh/vi/vb/cq* unit"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/justify-content",
+          "node_name": "root",
+          "params": {
+            "property": "justify-content",
+            "feature": "space-evenly"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/overflow",
+          "node_name": "root",
+          "params": {
+            "property": "overflow",
+            "feature": "overflow: clip"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/padding-top",
+          "node_name": "root",
+          "params": {
+            "property": "padding-top",
+            "feature": "env()/color-mix()/lab()/lch()/hwb()"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/place-items",
+          "node_name": "root",
+          "params": {
+            "property": "place-items",
+            "feature": "place-items"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/width",
+          "node_name": "root",
+          "params": {
+            "property": "width",
+            "feature": "dvh/svh/lvh/vi/vb/cq* unit"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/writing-mode",
+          "node_name": "root",
+          "params": {
+            "property": "writing-mode",
+            "feature": "writing-mode"
+          }
+        }
+      ]
     }
   ]
 }

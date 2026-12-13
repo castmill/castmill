@@ -1,5 +1,5 @@
 {
-  "$comment": "Template lint rule table, shared by Castmill.Widgets.TemplateLint (Elixir) and lintTemplate (@castmill/player/lint). Edit it here; both read it. A css value pattern with `properties` only applies to those properties. Cases: packages/player/tests/fixtures/template-lint-cases.json. Docs: agents/systems/WIDGET-TEMPLATE-LINT.md.",
+  "$comment": "Template lint rule table, shared by Castmill.Widgets.TemplateLint (Elixir) and lintTemplate (@castmill/player/lint). Edit it here; both read it. A css property ending in * matches every property with that prefix; a css value pattern with `properties` only applies to those properties. Values are matched as the CSS text a style value can render (ASCII lowercased, url(...) and quoted strings blanked), where a value only known on the player renders as `opaque` (U+FDD0): patterns spell out ASCII token boundaries (never \\b, \\w or \\d, which differ between PCRE and JavaScript) and count `opaque` as unknown text, never as a boundary. Cases: packages/player/tests/fixtures/template-lint-cases.json. Docs: agents/systems/WIDGET-TEMPLATE-LINT.md.",
   "version": 1,
   "nodeKeys": [
     "type",
@@ -98,32 +98,96 @@
     "css-unsupported": {
       "properties": [
         "aspect-ratio",
-        "inset",
+        "inset*",
         "backdrop-filter",
+        "-webkit-backdrop-filter",
         "mix-blend-mode",
         "filter",
         "clip-path",
         "mask",
-        "animation",
-        "grid-template-columns",
-        "grid-template-rows",
-        "grid-template-areas",
-        "grid-area",
-        "grid-column",
-        "grid-row"
+        "mask-image",
+        "mask-size",
+        "mask-position",
+        "mask-repeat",
+        "mask-origin",
+        "mask-clip",
+        "mask-composite",
+        "mask-mode",
+        "animation*",
+        "translate",
+        "rotate",
+        "scale",
+        "grid*",
+        "margin-inline*",
+        "margin-block*",
+        "padding-inline*",
+        "padding-block*",
+        "border-inline*",
+        "border-block*",
+        "inline-size",
+        "block-size",
+        "min-inline-size",
+        "max-inline-size",
+        "min-block-size",
+        "max-block-size",
+        "place-*",
+        "writing-mode",
+        "columns",
+        "column-count",
+        "column-width",
+        "column-span",
+        "column-fill",
+        "column-rule*"
       ],
       "values": [
         {
           "name": "grid",
-          "pattern": "\\bgrid\\b",
+          "pattern": "(^|[^0-9a-z_\ufdd0])grid(?![0-9a-z_\ufdd0])",
           "properties": ["display"]
         },
-        { "name": "var()", "pattern": "var\\(" },
-        { "name": "clamp()/min()/max()", "pattern": "\\b(clamp|min|max)\\(" },
-        { "name": "conic-gradient", "pattern": "conic-gradient" },
+        {
+          "name": "contents/flow-root",
+          "pattern": "(^|[^0-9a-z_\ufdd0-])(contents|flow-root)(?![0-9a-z_\ufdd0-])",
+          "properties": ["display"]
+        },
+        { "name": "var()", "pattern": "(^|[^0-9a-z_\ufdd0-])var\\(" },
+        {
+          "name": "clamp()/min()/max()",
+          "pattern": "(^|[^0-9a-z_\ufdd0-])(clamp|min|max)\\("
+        },
+        {
+          "name": "conic-gradient",
+          "pattern": "(^|[^0-9a-z_\ufdd0-])(repeating-)?conic-gradient\\("
+        },
         {
           "name": "#rrggbbaa",
-          "pattern": "#[0-9a-fA-F]{8}\\b|#[0-9a-fA-F]{4}\\b"
+          "pattern": "(^|[^0-9a-z_\ufdd0#-])#([0-9a-f]{8}|[0-9a-f]{4})(?![0-9a-z_\ufdd0-])"
+        },
+        {
+          "name": "space-separated rgb()/hsl()",
+          "pattern": "(^|[^0-9a-z_\ufdd0-])(rgb|hsl)a?\\([^,)\ufdd0]*\\)"
+        },
+        {
+          "name": "unprefixed min/max/fit-content",
+          "pattern": "(^|[^0-9a-z_\ufdd0-])(min|max|fit)-content(?![0-9a-z_\ufdd0-])"
+        },
+        {
+          "name": "env()/color-mix()/lab()/lch()/hwb()",
+          "pattern": "(^|[^0-9a-z_\ufdd0-])(env|color-mix|lab|lch|oklab|oklch|hwb|color)\\("
+        },
+        {
+          "name": "dvh/svh/lvh/vi/vb/cq* unit",
+          "pattern": "[0-9\ufdd0]([dsl]v(h|w|i|b|min|max)|v[ib]|cq(w|h|i|b|min|max))(?![0-9a-z_\ufdd0])"
+        },
+        {
+          "name": "space-evenly",
+          "pattern": "(^|[^0-9a-z_\ufdd0-])space-evenly(?![0-9a-z_\ufdd0-])",
+          "properties": ["justify-content", "align-content"]
+        },
+        {
+          "name": "overflow: clip",
+          "pattern": "(^|[^0-9a-z_\ufdd0-])clip(?![0-9a-z_\ufdd0-])",
+          "properties": ["overflow", "overflow-x", "overflow-y"]
         }
       ]
     },
@@ -132,7 +196,7 @@
       "values": [
         {
           "name": "sticky",
-          "pattern": "\\bsticky\\b",
+          "pattern": "(^|[^0-9a-z_\ufdd0])sticky(?![0-9a-z_\ufdd0])",
           "properties": ["position"]
         }
       ]
@@ -142,7 +206,7 @@
       "values": [
         {
           "name": "px/rem/viewport unit",
-          "pattern": "\\d(px|rem|vw|vh|vmin|vmax)\\b|^(px|rem|vw|vh|vmin|vmax)$"
+          "pattern": "[0-9\ufdd0](px|rem|vw|vh|vmin|vmax)(?![0-9a-z_\ufdd0])"
         }
       ]
     }
@@ -193,7 +257,8 @@
     "immediateRender",
     "overwrite"
   ],
-  "limits": { "templateBytes": 240000 },
+  "limits": { "templateBytes": 240000, "cssCandidates": 64 },
+  "opaque": "\ufdd0",
   "rules": {
     "unknown-type": {
       "severity": "error",
