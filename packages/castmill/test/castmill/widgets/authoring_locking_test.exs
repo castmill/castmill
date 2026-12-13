@@ -384,6 +384,140 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert Repo.get_by!(WidgetDraft, widget_id: widget.id).settings["description"] =~ url
   end
 
+  # A widget of `organization` whose published template references a stored
+  # asset of each of `owners` (slugs).
+  defp widget_referencing(organization, slug, owners) do
+    items =
+      for owner <- owners do
+        url = "https://cdn.test/widget-assets/#{owner}/0123456789abcdef/images/logo.png"
+        %{"type" => "image", "name" => owner, "opts" => %{"url" => url}}
+      end
+
+    widget_fixture(%{
+      is_system: false,
+      slug: slug,
+      organization_id: organization.id,
+      template: %{"type" => "group", "components" => items}
+    })
+  end
+
+  # Runs `operation` while another session holds `owner`'s asset lock
+  # exclusively, and checks that while `operation` waits for it, it holds no
+  # lock on the rows of `widgets` (every asset lock comes before the rows).
+  defp waits_for_owner_before_rows(owner, widgets, operation) do
+    test_pid = self()
+
+    holder =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Repo.transaction(fn ->
+          Packages.lock_slug(owner)
+          send(test_pid, :owner_locked)
+          receive do: (:go -> :ok)
+        end)
+      end)
+
+    assert_receive :owner_locked, 5_000
+
+    task =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        operation.()
+      end)
+
+    await_lock_waiters(1)
+
+    for widget <- widgets do
+      assert {:error, :row_free} =
+               Repo.transaction(fn ->
+                 Repo.query!("SELECT 1 FROM widgets WHERE id = $1 FOR UPDATE NOWAIT", [widget.id])
+                 Repo.rollback(:row_free)
+               end),
+             "the widget row #{widget.slug} was locked while waiting for an asset lock"
+    end
+
+    send(holder.pid, :go)
+    assert {:ok, :ok} = Task.await(holder, 10_000)
+    Task.await(task, 10_000)
+  end
+
+  test "a publish takes the locks of the owners its draft references before the widget row", %{
+    organization: organization
+  } do
+    n = System.unique_integer([:positive])
+    owner = "zzz-#{n}"
+    widget = widget_referencing(organization, "aaa-#{n}", [owner])
+    {:ok, draft} = Authoring.get_draft(organization.id, widget.id)
+
+    assert {:ok, %{widget: %Widget{published: true}}} =
+             waits_for_owner_before_rows(owner, [widget], fn ->
+               Authoring.publish(organization.id, nil, widget.id, draft.revision)
+             end)
+  end
+
+  test "a clone takes the locks of the owners its rows reference before the source row", %{
+    organization: organization
+  } do
+    n = System.unique_integer([:positive])
+    owner = "zzz-#{n}"
+    source = widget_referencing(organization, "aaa-#{n}", [owner])
+
+    assert {:ok, %{widget: %Widget{}}} =
+             waits_for_owner_before_rows(owner, [source], fn ->
+               Authoring.clone(organization.id, nil, source.id)
+             end)
+  end
+
+  test "publishes of two widgets referencing each other's assets don't deadlock", %{
+    organization: organization
+  } do
+    n = System.unique_integer([:positive])
+    {slug_a, slug_b} = {"aaa-#{n}", "bbb-#{n}"}
+
+    widgets = [
+      widget_referencing(organization, slug_a, [slug_b]),
+      widget_referencing(organization, slug_b, [slug_a])
+    ]
+
+    drafts = Enum.map(widgets, &elem(Authoring.get_draft(organization.id, &1.id), 1))
+    test_pid = self()
+
+    # Both slugs are held so the publishes start together once they're freed.
+    holder =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Repo.transaction(fn ->
+          Packages.lock_assets([slug_a, slug_b])
+          send(test_pid, :locked)
+          receive do: (:go -> :ok)
+        end)
+      end)
+
+    assert_receive :locked, 5_000
+
+    publishes =
+      for {widget, draft} <- Enum.zip(widgets, drafts) do
+        Task.async(fn ->
+          :ok = Sandbox.checkout(Repo, sandbox: false)
+
+          try do
+            Authoring.publish(organization.id, nil, widget.id, draft.revision)
+          rescue
+            error in Postgrex.Error -> {:error, error.postgres.code}
+          end
+        end)
+      end
+
+    await_lock_waiters(2)
+    send(holder.pid, :go)
+    assert {:ok, :ok} = Task.await(holder, 10_000)
+
+    for publish <- publishes,
+        do: assert({:ok, %{widget: %Widget{published: true}}} = Task.await(publish, 10_000))
+  end
+
   test "an upload taking the storage quota lock waits for owners it discovers first", %{
     organization: organization
   } do

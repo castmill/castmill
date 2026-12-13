@@ -558,7 +558,8 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
       assert LockProbe.held?("widget-package:owner-a")
       assert LockProbe.held?("widget-package:owner-b")
 
-      # Owners that sort after the held locks are taken without starting over.
+      # Owners that sort after the held locks start over too: the snapshot may
+      # hold rows, which come after every asset lock.
       key = "widget-assets/owner-c/1/c.png"
 
       queries =
@@ -566,8 +567,11 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
           assert {:v, [^key]} = Packages.lock_snapshot(fn -> {:v, [key]} end, ["owner-b"])
         end)
 
-      assert [{:lock, "widget-package:owner-b"}, {:lock, "widget-package:owner-c"}] =
-               Enum.filter(queries, &match?({:lock, _}, &1))
+      assert [
+               {:lock, "widget-package:owner-b"},
+               {:lock, "widget-package:owner-b"},
+               {:lock, "widget-package:owner-c"}
+             ] = Enum.filter(queries, &match?({:lock, _}, &1))
     end)
   end
 
