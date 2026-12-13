@@ -1,5 +1,5 @@
 {
-  "$comment": "Template lint rule table, shared by Castmill.Widgets.TemplateLint (Elixir) and lintTemplate (@castmill/player/lint). Edit it here; both read it. A css property ending in * matches every property with that prefix; a css value pattern with `properties` only applies to those properties. Values are matched as the CSS text a style value can render (ASCII lowercased, url(...) and quoted strings blanked), where a value only known on the player renders as `opaque` (U+FDD0): patterns spell out ASCII token boundaries (never \\b, \\w or \\d, which differ between PCRE and JavaScript) and count `opaque` as unknown text, never as a boundary. Cases: packages/player/tests/fixtures/template-lint-cases.json. Docs: agents/systems/WIDGET-TEMPLATE-LINT.md.",
+  "$comment": "Template lint rule table, shared by Castmill.Widgets.TemplateLint (Elixir) and lintTemplate (@castmill/player/lint). Edit it here; both read it. A css property ending in * matches every property with that prefix; a css value pattern with `properties` only applies to those properties. Values are matched as the CSS text a style value can render (ASCII lowercased, url(...) and quoted strings blanked), where a value only known on the player renders as `opaque` (U+FDD0): patterns spell out ASCII token boundaries (never \\b, \\w or \\d, which differ between PCRE and JavaScript) and count `opaque` as unknown text, never as a boundary. A css value pattern reads at most `limits.cssWindow` characters, counting the one after a match, except for a repeated character class that may be empty (the arguments of rgb()/hsl()), which shorter text matches too, and no match holds a `cssBreak` character after its first. Cases: packages/player/tests/fixtures/template-lint-cases.json. Docs: agents/systems/WIDGET-TEMPLATE-LINT.md.",
   "version": 1,
   "nodeKeys": [
     "type",
@@ -261,10 +261,13 @@
   "limits": {
     "templateBytes": 240000,
     "cssCandidates": 64,
-    "renderedBytes": 2000000,
+    "renderedBytes": 1000000,
+    "renderingCost": 16,
+    "cssWindow": 27,
     "videoDecoders": 2
   },
   "opaque": "\ufdd0",
+  "cssBreak": ",",
   "rules": {
     "unknown-type": {
       "severity": "error",
@@ -392,9 +395,9 @@
       "message": "autofit.minSize scrolls text that does not fit; size the box so the text fits instead."
     },
     "bindings-too-complex": {
-      "severity": "error",
+      "severity": "warning",
       "category": "size",
-      "message": "The style bindings render more than {limit} bytes of text, too much to check; use fewer alternatives."
+      "message": "The style bindings render more than {limit} bytes of text, so their CSS could not be fully checked for old (Chrome 38) players; simplify them (fewer alternatives, option keys or list parts)."
     },
     "template-size": {
       "severity": "warning",
