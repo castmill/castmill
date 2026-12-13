@@ -58,6 +58,10 @@ describe('template lint', () => {
     });
   });
 
+  it('reads date fields with the date formatter tokens', () => {
+    expect(TEMPLATE_LINT_RULES.dateTokens).to.deep.equal(player.DATE_TOKENS);
+  });
+
   it('warns about templates over the size limit', () => {
     const limit = TEMPLATE_LINT_RULES.limits.templateBytes;
     const template = {

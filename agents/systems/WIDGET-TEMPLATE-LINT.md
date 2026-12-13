@@ -94,8 +94,10 @@ Notes on the choices:
   value that prints `""` in the fmt, as does a placeholder that reads a
   literal `[]`, and any formatter empties it);
   `trim`, `truncate` with a whole length and the case formatters rewrite a
-  known text exactly as the player does, while a number or date that
-  `number` or `date` formats for the player's locale renders as `opaque`),
+  known text exactly as the player does, while a number that `number`
+  formats for the player's locale renders as `opaque` and `date` renders its
+  pattern with `[literal]` and other text kept and each field token
+  (`dateTokens`, the player's `DATE_TOKENS`) as `opaque`),
   parsed with the fmt grammar (`parseFmt`,
   `TemplateBindings.segments/1`)), never key paths, formatter syntax or
   comparison operands. Whatever can resolve to nothing renders `""`, as in

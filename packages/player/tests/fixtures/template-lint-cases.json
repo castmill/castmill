@@ -8275,6 +8275,38 @@
         }
       },
       "expected": []
+    },
+    {
+      "name": "a date pattern keeps its literal text and marks its fields unknown",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "display": { "fmt": "{options.day | date:'[grid]'}" },
+            "position": { "fmt": "{options.day | date:'[stick]y'}" },
+            "color": { "fmt": "{options.day | date:'[#]DDDDDDDD'}" },
+            "width": { "fmt": "{options.day | date:'D[px]'}" }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/display",
+          "node_name": "root",
+          "params": { "feature": "grid", "property": "display" }
+        },
+        {
+          "severity": "warning",
+          "rule": "css-degraded",
+          "path": "/template/style/position",
+          "node_name": "root",
+          "params": { "feature": "sticky", "property": "position" }
+        }
+      ]
     }
   ]
 }
