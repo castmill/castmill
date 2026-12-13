@@ -430,7 +430,7 @@ defmodule CastmillWeb.OrganizationController do
 
   # Validates a widget definition without saving it (see Castmill.Widgets.Validation):
   # an available widget by `widget_id`, or an inline `widget` (template, options_schema,
-  # data_schema, fonts). Optional `data` is sample data for the data schema.
+  # data_schema, meta, fonts). Optional `data` is sample data for the data schema.
   def validate_widget(conn, %{"organization_id" => organization_id} = params) do
     widget =
       case params do

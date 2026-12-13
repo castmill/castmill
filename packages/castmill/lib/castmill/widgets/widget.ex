@@ -78,27 +78,29 @@ defmodule Castmill.Widgets.Widget do
     timestamps()
   end
 
+  @fields [
+    :name,
+    :slug,
+    :description,
+    :template,
+    :options_schema,
+    :data_schema,
+    :meta,
+    :aspect_ratio,
+    :update_interval_seconds,
+    :icon,
+    :small_icon,
+    :is_system,
+    :webhook_url,
+    :fonts,
+    :assets,
+    :translations
+  ]
+
   @doc false
   def changeset(widget, attrs) do
     widget
-    |> cast(attrs, [
-      :name,
-      :slug,
-      :description,
-      :template,
-      :options_schema,
-      :data_schema,
-      :meta,
-      :aspect_ratio,
-      :update_interval_seconds,
-      :icon,
-      :small_icon,
-      :is_system,
-      :webhook_url,
-      :fonts,
-      :assets,
-      :translations
-    ])
+    |> cast(attrs, @fields)
     |> validate_required([:name, :template])
     |> unique_constraint(:name)
     |> unique_constraint(:slug)
@@ -107,6 +109,15 @@ defmodule Castmill.Widgets.Widget do
     |> validate_schema(:options_schema, choices: true, visible_when: true)
     |> validate_schema(:data_schema)
     |> validate_choices_provider()
+  end
+
+  @doc """
+  The fields of `attrs` that `changeset/2` cannot cast (a value of the wrong type), as
+  `{field, type}`.
+  """
+  def cast_errors(attrs) do
+    for {field, {_message, [{:type, type} | _]}} <- cast(%__MODULE__{}, attrs, @fields).errors,
+        do: {field, type}
   end
 
   @doc """
@@ -168,28 +179,32 @@ defmodule Castmill.Widgets.Widget do
     end)
   end
 
-  # Widgets whose options take values from integration choices need a fetcher that provides them.
   defp validate_choices_provider(changeset) do
-    options_schema = get_field(changeset, :options_schema)
-
-    needs_provider? =
-      Enum.any?(options_schema || %{}, fn
-        {_key, %{"choices" => %{"list" => list}}} ->
-          not Castmill.Widgets.Integrations.Choices.builtin_list?(list)
-
-        _ ->
-          false
-      end)
-
-    if needs_provider? and
-         not Castmill.Widgets.Integrations.Choices.provider_for_meta?(get_field(changeset, :meta)) do
-      add_error(
-        changeset,
-        :options_schema,
-        "uses choices but the widget's integration fetcher does not implement choices/3"
-      )
-    else
-      changeset
+    case choices_provider_error(
+           get_field(changeset, :options_schema),
+           get_field(changeset, :meta)
+         ) do
+      nil -> changeset
+      message -> add_error(changeset, :options_schema, message)
     end
+  end
+
+  @doc """
+  Widgets whose options take values from integration choices need a fetcher that
+  provides them. Returns `nil` or the error message.
+  """
+  def choices_provider_error(options_schema, meta) do
+    needs_provider? =
+      is_map(options_schema) and
+        Enum.any?(options_schema, fn
+          {_key, %{"choices" => %{"list" => list}}} ->
+            not Castmill.Widgets.Integrations.Choices.builtin_list?(list)
+
+          _ ->
+            false
+        end)
+
+    if needs_provider? and not Castmill.Widgets.Integrations.Choices.provider_for_meta?(meta),
+      do: "uses choices but the widget's integration fetcher does not implement choices/3"
   end
 end

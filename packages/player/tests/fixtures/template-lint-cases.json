@@ -838,11 +838,12 @@
         },
         {
           "severity": "error",
-          "rule": "switch-default",
+          "rule": "malformed-binding",
           "path": "/template/style/background/switch",
           "node_name": "root",
           "params": {
-            "key": null
+            "binding": "switch",
+            "expected": "a string key and a cases object"
           }
         },
         {
@@ -1524,6 +1525,33 @@
                   "fmt": "{options.d} grid"
                 }
               }
+            },
+            {
+              "type": "group",
+              "name": "fmt-placeholder",
+              "style": {
+                "display": {
+                  "fmt": "{options.grid}"
+                }
+              }
+            },
+            {
+              "type": "group",
+              "name": "fmt-default",
+              "style": {
+                "display": {
+                  "fmt": "{options.d | default:'grid'}"
+                }
+              }
+            },
+            {
+              "type": "group",
+              "name": "fmt-invalid",
+              "style": {
+                "display": {
+                  "fmt": "grid {options.d"
+                }
+              }
             }
           ]
         }
@@ -1598,6 +1626,16 @@
             "property": "display",
             "feature": "grid"
           }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/11/style/display",
+          "node_name": "fmt-default",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
         }
       ]
     },
@@ -1637,6 +1675,219 @@
           }
         }
       ]
+    },
+    {
+      "name": "malformed bindings the player throws on",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "background": {
+              "switch": {
+                "cases": {
+                  "default": "red"
+                }
+              }
+            },
+            "border-color": {
+              "switch": {
+                "key": 5,
+                "cases": {
+                  "default": "red"
+                }
+              }
+            },
+            "color": {
+              "cond": {
+                "then": "red",
+                "else": "blue"
+              }
+            },
+            "height": {
+              "cond": "options.h"
+            },
+            "left": {
+              "key": 7,
+              "default": "0"
+            },
+            "top": {
+              "key": null
+            },
+            "width": {
+              "list": {
+                "key": "options.widths",
+                "where": [
+                  {
+                    "eq": 1
+                  },
+                  null,
+                  {
+                    "key": 3,
+                    "eq": 1
+                  }
+                ],
+                "join": " "
+              }
+            }
+          },
+          "components": [
+            {
+              "type": "text",
+              "name": "editable",
+              "opts": {
+                "text": "Hi"
+              },
+              "editable": {
+                "key": {
+                  "fmt": "{$.id}"
+                },
+                "label": "Name"
+              },
+              "style": {
+                "color": {
+                  "list": {
+                    "key": 5,
+                    "items": ["red"],
+                    "join": ""
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "malformed-binding",
+          "path": "/template/style/background/switch",
+          "node_name": "root",
+          "params": {
+            "binding": "switch",
+            "expected": "a string key and a cases object"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "malformed-binding",
+          "path": "/template/style/border-color/switch",
+          "node_name": "root",
+          "params": {
+            "binding": "switch",
+            "expected": "a string key and a cases object"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "malformed-binding",
+          "path": "/template/style/color/cond",
+          "node_name": "root",
+          "params": {
+            "binding": "cond",
+            "expected": "a string key"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "malformed-binding",
+          "path": "/template/style/height/cond",
+          "node_name": "root",
+          "params": {
+            "binding": "cond",
+            "expected": "a string key"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "malformed-binding",
+          "path": "/template/style/left/key",
+          "node_name": "root",
+          "params": {
+            "binding": "key",
+            "expected": "a string key"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "malformed-binding",
+          "path": "/template/style/top/key",
+          "node_name": "root",
+          "params": {
+            "binding": "key",
+            "expected": "a string key"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "malformed-binding",
+          "path": "/template/style/width/list/where/0",
+          "node_name": "root",
+          "params": {
+            "binding": "list",
+            "expected": "where conditions with a string key"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "malformed-binding",
+          "path": "/template/style/width/list/where/1",
+          "node_name": "root",
+          "params": {
+            "binding": "list",
+            "expected": "where conditions with a string key"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "malformed-binding",
+          "path": "/template/style/width/list/where/2/key",
+          "node_name": "root",
+          "params": {
+            "binding": "key",
+            "expected": "a string key"
+          }
+        }
+      ],
+      "messages": [
+        "/template/style/background/switch: This switch binding needs a string key and a cases object; the player throws without it.",
+        "/template/style/border-color/switch: This switch binding needs a string key and a cases object; the player throws without it.",
+        "/template/style/color/cond: This cond binding needs a string key; the player throws without it.",
+        "/template/style/height/cond: This cond binding needs a string key; the player throws without it.",
+        "/template/style/left/key: This key binding needs a string key; the player throws without it.",
+        "/template/style/top/key: This key binding needs a string key; the player throws without it.",
+        "/template/style/width/list/where/0: This list binding needs where conditions with a string key; the player throws without it.",
+        "/template/style/width/list/where/1: This list binding needs where conditions with a string key; the player throws without it.",
+        "/template/style/width/list/where/2/key: This key binding needs a string key; the player throws without it."
+      ]
+    },
+    {
+      "name": "switch case labels are values, not binding operators",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "color": {
+              "switch": {
+                "key": "options.mode",
+                "cases": {
+                  "switch": "red",
+                  "cond": "green",
+                  "key": "data.nope",
+                  "list": "blue",
+                  "fmt": "{data.nope}",
+                  "default": "black"
+                }
+              }
+            }
+          }
+        },
+        "data_schema": {
+          "mode": "string"
+        }
+      },
+      "expected": []
     }
   ]
 }
