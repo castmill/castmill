@@ -281,7 +281,7 @@ defmodule CastmillWeb.MCP.Server do
       tool: name,
       arguments: loggable_arguments(args),
       method: log.method,
-      path: log.path,
+      path: loggable_path(log.path),
       http_status: log.http_status,
       status: if(is_error, do: "error", else: "success"),
       error: if(is_error, do: error_text(result, args)),
@@ -334,6 +334,22 @@ defmodule CastmillWeb.MCP.Server do
       to_string(key)
     )
   end
+
+  # Path segments are built from arguments (percent-encoded), so URLs in them
+  # are decoded and redacted like those in the logged arguments.
+  defp loggable_path(path) when is_binary(path) do
+    path
+    |> String.split("/")
+    |> Enum.map_join("/", fn segment ->
+      decoded = URI.decode(segment)
+      redacted = redact_url_parts(decoded, false)
+      if redacted == decoded, do: segment, else: URI.encode(redacted, &URI.char_unreserved?/1)
+    end)
+  rescue
+    ArgumentError -> redact_url_parts(path, false)
+  end
+
+  defp loggable_path(path), do: path
 
   defp error_text(%{"content" => [%{"text" => text} | _]}, args),
     do: args |> sensitive_values() |> redact_text(text) |> String.slice(0, 2_000)

@@ -144,6 +144,28 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
       refute Jason.encode!(action.arguments) =~ "pa55word"
     end
 
+    test "URL secrets in arguments sent in the request path are not stored in its log", ctx do
+      %{"widget" => %{"id" => id}} = create(ctx.secret)
+
+      call_tool(ctx.secret, "set_widget_fixture", %{
+        "widget_id" => id,
+        "name" => "https://user:pa55word@h.example/x?sig=s3cret",
+        "options" => %{}
+      })
+
+      assert %{data: [action | _]} =
+               Agents.list_actions(ctx.organization.id, %{"agent_id" => ctx.agent.id})
+
+      assert action.tool == "set_widget_fixture"
+      assert action.path =~ "/fixtures/https"
+      assert URI.decode(action.path) =~ "h.example/x?[REDACTED]"
+
+      for secret <- ["pa55word", "s3cret"] do
+        refute URI.decode(action.path) =~ secret
+        refute Jason.encode!(action.arguments) =~ secret
+      end
+    end
+
     test "URLs clipped inside their userinfo keep no part of it" do
       for clipped <- ["https://user:pa5", "x https://user:pa5\n[truncated]"] do
         refute CastmillWeb.MCP.Server.redact_url_parts(clipped) =~ "pa5"
@@ -669,6 +691,77 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
                "pointer" => "/options_schema/missing"
              })
            ) =~ "Nothing at pointer"
+  end
+
+  test "child_offset into a value that fits still pages it from the offset", %{secret: secret} do
+    %{"widget" => %{"id" => id}} = create(secret)
+    schema = Map.new(1..3, &{"field_#{&1}", %{"type" => "string"}})
+
+    secret
+    |> call_tool("patch_widget_draft", %{
+      "widget_id" => id,
+      "base_revision" => 0,
+      "ops" => [%{"op" => "replace", "path" => "/options_schema", "value" => schema}]
+    })
+    |> ok!()
+
+    args = %{"widget_id" => id, "pointer" => "/options_schema", "child_offset" => 1}
+
+    assert %{"value" => %{"total" => 3, "entries" => entries} = value} =
+             secret |> call_tool("get_widget_draft", args) |> decoded_text!()
+
+    assert Map.keys(entries) == ["field_2", "field_3"]
+    refute Map.has_key?(value, "next_child_offset")
+
+    # Without an offset a value that fits is still returned whole.
+    assert %{"value" => ^schema} =
+             secret
+             |> call_tool("get_widget_draft", Map.delete(args, "child_offset"))
+             |> decoded_text!()
+  end
+
+  test "a continuation of a scalar or a short string is not an omission", %{secret: secret} do
+    %{"widget" => %{"id" => id}} = create(secret)
+    schema = %{"field" => %{"type" => "number", "default" => 5}}
+
+    secret
+    |> call_tool("patch_widget_draft", %{
+      "widget_id" => id,
+      "base_revision" => 0,
+      "ops" => [%{"op" => "replace", "path" => "/options_schema", "value" => schema}]
+    })
+    |> ok!()
+
+    read = fn pointer ->
+      args = %{"widget_id" => id, "pointer" => pointer, "child_offset" => 1}
+      secret |> call_tool("get_widget_draft", args) |> decoded_text!()
+    end
+
+    assert %{"value" => 5} = read.("/options_schema/field/default")
+
+    assert %{"value" => %{"text" => "umber", "note" => "Paged" <> _} = page} =
+             read.("/options_schema/field/type")
+
+    refute Map.has_key?(page, "next_child_offset")
+  end
+
+  test "object keys longer than a page can address are rejected", %{secret: secret} do
+    %{"widget" => %{"id" => id}} = create(secret)
+    long_key = String.duplicate("a", 100_000)
+
+    assert secret
+           |> call_tool("patch_widget_draft", %{
+             "widget_id" => id,
+             "base_revision" => 0,
+             "ops" => [
+               %{
+                 "op" => "replace",
+                 "path" => "/options_schema",
+                 "value" => %{long_key => %{"type" => "string"}}
+               }
+             ]
+           })
+           |> error_text() =~ "object keys must be at most"
   end
 
   # A template whose outline alone is over the result cap.

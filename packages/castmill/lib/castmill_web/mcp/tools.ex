@@ -771,7 +771,9 @@ defmodule CastmillWeb.MCP.Tools do
   # depth-limited outline whose ids can be fetched with node_id, the report
   # keeps its counts and the findings that fit, and other sections a note.
   defp fit_draft(data, offset \\ 0, pointer \\ nil) do
-    if json_size(data) <= @draft_budget do
+    # A continuation (child_offset into the value at a pointer) is always
+    # paged, even when the value alone fits, so it never repeats entries.
+    if json_size(data) <= @draft_budget and not paged_value?(data, offset, pointer) do
       data
     else
       data = clip_node_path(data)
@@ -791,7 +793,7 @@ defmodule CastmillWeb.MCP.Tools do
         share = div(room, length(sections) - index) - byte_size(key) - 4
 
         value =
-          if size <= share,
+          if size <= share and not (key == "value" and paged_value?(data, offset, pointer)),
             do: data[key],
             else: fit_section(key, data[key], size, share, offset, pointer)
 
@@ -800,6 +802,13 @@ defmodule CastmillWeb.MCP.Tools do
       |> elem(0)
     end
   end
+
+  # Only objects, arrays and strings are paged; a scalar is always whole.
+  defp paged_value?(%{"value" => value}, offset, pointer),
+    do:
+      offset > 0 and is_binary(pointer) and (is_map(value) or is_list(value) or is_binary(value))
+
+  defp paged_value?(_data, _offset, _pointer), do: false
 
   @max_path_bytes 1_000
 
@@ -925,7 +934,7 @@ defmodule CastmillWeb.MCP.Tools do
   defp resolve_pointer(_value, _segments), do: :error
 
   @page_overhead 400
-  @page_note "Over the result size cap: read the entries in large_entries with " <>
+  @page_note "Paged (result size cap): read the entries in large_entries with " <>
                "get_widget_draft pointer, and the rest with the same pointer and " <>
                "child_offset: next_child_offset."
 
