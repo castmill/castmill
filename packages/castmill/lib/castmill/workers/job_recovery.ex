@@ -123,10 +123,12 @@ defmodule Castmill.Workers.JobRecovery do
     }
 
     cond do
+      # Created without a recorded input (for example before it was recorded).
+      is_nil(media.upload_uri) ->
+        {:error, :no_upload}
+
       image?(media.mimetype) ->
-        # For images we need the filepath. The original upload path is stored
-        # in media.path (set by upload_controller as the original filename).
-        # In the upload flow, the file is stored at uploads/<filename>.
+        # The transcoder reads the input staged by the upload (`upload_uri`).
         BullMQHelper.add_job(
           "image_transcoder",
           "image_transcode",
@@ -155,15 +157,9 @@ defmodule Castmill.Workers.JobRecovery do
     end
   end
 
-  defp upload_path(media) do
-    # The upload controller stores files using the original filename in media.path.
-    # The file location depends on the storage backend (local or S3).
-    # For S3, the filepath in the job data is the S3 key; for local, it's the
-    # filesystem path. Since both transcoders call Helpers.get_file_from_uri/1
-    # which handles both local paths and URLs, we can use media.path directly —
-    # the transcoder will resolve it the same way the original upload did.
-    media.path
-  end
+  # The staged input recorded by the upload (`file://` or `s3://`), which the
+  # transcoders resolve as they did for the original job.
+  defp upload_path(media), do: media.upload_uri
 
   defp image?(mimetype) when is_binary(mimetype), do: String.starts_with?(mimetype, "image/")
   defp image?(_), do: false

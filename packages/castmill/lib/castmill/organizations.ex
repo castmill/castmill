@@ -944,6 +944,27 @@ defmodule Castmill.Organizations do
     members + extra <= Castmill.Quotas.get_quota_for_organization(organization_id, :users)
   end
 
+  @doc """
+  Locks an organization's row (`FOR SHARE`) until the current transaction
+  ends, before the transaction locks or writes rows that reference it.
+  Deleting an organization locks it and then its rows (cascade): writers
+  locking it first too are serialized with the deletion instead of
+  deadlocking with it, and they read its current network (a network move
+  waits for them). Returns `{:ok, network_id}` or `{:error, :not_found}`.
+  """
+  def lock_organization(organization_id) do
+    from(o in Organization,
+      where: o.id == ^organization_id,
+      lock: "FOR SHARE",
+      select: o.network_id
+    )
+    |> Repo.all()
+    |> case do
+      [network_id] -> {:ok, network_id}
+      [] -> {:error, :not_found}
+    end
+  end
+
   # Invitations and acceptances check the `users` quota and then write: a
   # transaction lock per organization, taken before counting and held until
   # the write commits, keeps them from filling the same place together. It

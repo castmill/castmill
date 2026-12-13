@@ -210,6 +210,10 @@ defmodule CastmillWeb.UploadControllerTest do
     assert media.mimetype == "image/webp"
     assert media.status == :ready
 
+    # The staged input is recorded so job recovery can transcode it again.
+    assert "file://" <> staged = media.upload_uri
+    assert Path.dirname(staged) == Path.expand(System.tmp_dir!())
+
     for context <- ["thumbnail", "preview", "poster"] do
       file = media.files[context]
       assert file.mimetype == "image/jpeg"

@@ -59,8 +59,16 @@ defmodule CastmillWeb.WidgetDesignerChannel do
   def handle_info(:after_join, socket) do
     if still_authorized?(socket) do
       user = socket.assigns.user
-      {:ok, _ref} = Presence.track(socket, user.id, %{name: user.name, view: %{}})
-      presences = current_authors(Presence.list(socket), socket.assigns.organization_id)
+      organization_id = socket.assigns.organization_id
+
+      {:ok, _ref} =
+        Presence.track(socket, user.id, %{
+          name: user.name,
+          view: %{},
+          organization_id: organization_id
+        })
+
+      presences = current_authors(Presence.list(socket), organization_id)
       push(socket, "presence_state", presences)
       {:noreply, assign(socket, :shown_refs, refs(presences))}
     else
@@ -134,14 +142,19 @@ defmodule CastmillWeb.WidgetDesignerChannel do
         do: %{user_id: user_id, name: meta.name, view: meta.view}
   end
 
-  # Sessions of users who may author the given (already authorized)
-  # organization's widgets. Presence of a channel that lost access (e.g. after the widget moved
-  # to another organization) lingers until that channel handles its next
-  # message, so it is filtered out before being exposed to anyone.
+  # Sessions (presence metas) opened for the given (already authorized)
+  # organization by users who may still author its widgets. A session's
+  # presence lingers until its channel handles its next message, so sessions
+  # opened for a previous owner (e.g. after the widget moved to another
+  # organization, even by a user who belongs to both) or by users who lost
+  # access are filtered out before being exposed to anyone.
   defp current_authors(presences, organization_id) do
-    Map.filter(presences, fn {user_id, _} ->
-      Organizations.has_access(organization_id, user_id, "widgets", :update)
-    end)
+    for {user_id, %{metas: metas} = presence} <- presences,
+        metas = Enum.filter(metas, &(Map.get(&1, :organization_id) == organization_id)),
+        metas != [],
+        Organizations.has_access(organization_id, user_id, "widgets", :update),
+        into: %{},
+        do: {user_id, %{presence | metas: metas}}
   end
 
   # The organization owns the widget (now) and the user may author its widgets.

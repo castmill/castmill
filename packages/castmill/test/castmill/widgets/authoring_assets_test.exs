@@ -102,6 +102,27 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     collect_queries([])
   end
 
+  # The SQL of the queries `fun` makes.
+  defp record_sql(fun) do
+    test = self()
+    id = "sql-#{System.unique_integer()}"
+
+    :telemetry.attach(
+      id,
+      [:castmill, :repo, :query],
+      fn _, _, %{query: query}, _ -> if self() == test, do: send(test, {:query, query}) end,
+      nil
+    )
+
+    try do
+      fun.()
+    after
+      :telemetry.detach(id)
+    end
+
+    collect_queries([])
+  end
+
   defp collect_queries(acc) do
     receive do
       {:query, query} -> collect_queries([query | acc])
@@ -774,6 +795,168 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     Packages.release_assets("clone-source", [], delete: delete)
     assert_received {:deleted, ^option}
     assert_received {:deleted, ^data}
+  end
+
+  test "creating a widget from sections checks and locks the assets they reference", ctx do
+    source = create(ctx)
+    {:ok, %{draft: source_draft}} = put(ctx, source, "logo", image(10))
+    url = source_draft.assets["images"]["logo"]["url"]
+    template = %{"type" => "image", "name" => "i", "opts" => %{"url" => url}}
+
+    create = fn ->
+      Authoring.create_widget(ctx.organization.id, ctx.user.id, %{
+        "name" => "Copy",
+        "template" => template
+      })
+    end
+
+    queries = record_queries(fn -> assert {:ok, _} = create.() end)
+    assert {:lock, "widget-package:#{source.slug}"} in queries
+
+    Repo.delete_all(from(d in Castmill.Widgets.WidgetDraft, where: d.widget_id != ^source.id))
+
+    {:ok, _} =
+      Authoring.delete_asset(ctx.organization.id, ctx.user.id, source.id, "images", "logo")
+
+    refute Map.has_key?(
+             Castmill.PublicStorage.Fake.files(),
+             source_draft.assets["images"]["logo"]["key"]
+           )
+
+    assert {:error, {:invalid_document, _}} = create.()
+  end
+
+  test "uploads with a category that is not a string are invalid", ctx do
+    widget = create(ctx)
+
+    assert {:error, {:invalid_asset, _}} =
+             Authoring.put_asset(
+               ctx.organization.id,
+               ctx.user.id,
+               widget.id,
+               %{},
+               "logo",
+               "a.png",
+               image(1)
+             )
+  end
+
+  test "removing a deleted widget's asset URL from a draft releases the asset", ctx do
+    source = create(ctx)
+    {:ok, %{draft: source_draft}} = put(ctx, source, "logo", image(10))
+    %{"url" => url, "key" => key} = source_draft.assets["images"]["logo"]
+    widget = create(ctx)
+    op = %{"op" => "add", "path" => "/template/style/background-image", "value" => "url(#{url})"}
+    {:ok, _} = Authoring.apply_ops(ctx.organization.id, ctx.user.id, widget.id, 0, [op])
+
+    {:ok, keys} = Packages.delete_organization_widget(ctx.organization.id, source)
+    Packages.release_assets(source.slug, keys)
+    assert Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+
+    remove = %{"op" => "remove", "path" => "/template/style/background-image"}
+    {:ok, _} = Authoring.apply_ops(ctx.organization.id, ctx.user.id, widget.id, 1, [remove])
+    refute Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+  end
+
+  # A widget whose draft references (by URL) an asset of a deleted widget,
+  # which is kept only because of that reference.
+  defp referenced_deleted_asset(ctx) do
+    source = create(ctx)
+    {:ok, %{draft: source_draft}} = put(ctx, source, "logo", image(10))
+    %{"url" => url, "key" => key} = source_draft.assets["images"]["logo"]
+    widget = create(ctx)
+    op = %{"op" => "add", "path" => "/template/style/background-image", "value" => "url(#{url})"}
+    {:ok, _} = Authoring.apply_ops(ctx.organization.id, ctx.user.id, widget.id, 0, [op])
+
+    {:ok, keys} = Packages.delete_organization_widget(ctx.organization.id, source)
+    Packages.release_assets(source.slug, keys)
+    assert Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+    {widget, url, key}
+  end
+
+  test "deleting the widget referencing a deleted widget's asset releases the asset", ctx do
+    {widget, _url, key} = referenced_deleted_asset(ctx)
+
+    {:ok, keys} = Packages.delete_organization_widget(ctx.organization.id, widget)
+    Packages.release_assets(widget.slug, keys)
+    refute Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+  end
+
+  test "republishing without a deleted widget's asset URL releases the asset", ctx do
+    {widget, _url, key} = referenced_deleted_asset(ctx)
+    assert {:ok, _} = Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, 1)
+
+    remove = %{"op" => "remove", "path" => "/template/style/background-image"}
+    {:ok, _} = Authoring.apply_ops(ctx.organization.id, ctx.user.id, widget.id, 1, [remove])
+    # The published widget row still references it.
+    assert Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+
+    assert {:ok, _} = Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, 2)
+    refute Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+  end
+
+  test "the daily sweep releases assets whose saved playlist item reference is gone", ctx do
+    {widget, url, key} = referenced_deleted_asset(ctx)
+    item_widget = widget_fixture(%{is_system: false, organization_id: ctx.organization.id})
+    playlist = playlist_fixture(%{organization_id: ctx.organization.id, name: "Lobby"})
+
+    {:ok, _} =
+      Resources.insert_item_into_playlist(playlist.id, nil, item_widget.id, 0, 1000, %{
+        "image" => url
+      })
+
+    remove = %{"op" => "remove", "path" => "/template/style/background-image"}
+    {:ok, _} = Authoring.apply_ops(ctx.organization.id, ctx.user.id, widget.id, 1, [remove])
+    assert Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+
+    Repo.delete!(playlist)
+    Packages.release_deferred_assets()
+    refute Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+  end
+
+  test "checking asset directories serializes each row once, however many there are", ctx do
+    {_widget, url, _key} = referenced_deleted_asset(ctx)
+    [dir] = Packages.asset_dirs(url)
+    gone = for i <- 1..20, do: "widget-assets/gone/#{String.pad_leading("#{i}", 16, "0")}/"
+
+    assert Packages.missing_asset_dirs([dir | gone]) == gone
+
+    # The directories are matched against each row's text, not joined to it.
+    queries =
+      record_sql(fn -> Packages.missing_asset_dirs(gone) end)
+
+    assert queries != []
+    for sql <- queries, do: refute(sql =~ ~r/unnest|strpos/)
+  end
+
+  test "checking asset directories takes one query per source, however many there are" do
+    count = fn dirs ->
+      test = self()
+      id = "count-#{System.unique_integer()}"
+
+      :telemetry.attach(
+        id,
+        [:castmill, :repo, :query],
+        fn _, _, _, _ ->
+          if self() == test, do: send(test, :query)
+        end,
+        nil
+      )
+
+      try do
+        assert Packages.missing_asset_dirs(dirs) == dirs
+      after
+        :telemetry.detach(id)
+      end
+
+      Stream.repeatedly(fn -> receive do: (:query -> 1), after: (0 -> nil) end)
+      |> Enum.take_while(& &1)
+      |> length()
+    end
+
+    dirs = for i <- 1..20, do: "widget-assets/gone/#{String.pad_leading("#{i}", 16, "0")}/"
+    assert count.(Enum.take(dirs, 1)) == count.(dirs)
+    assert count.(dirs) <= 5
   end
 
   test "assets that could not be deleted are retried by storage cleanups" do

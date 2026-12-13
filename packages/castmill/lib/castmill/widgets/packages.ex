@@ -279,13 +279,38 @@ defmodule Castmill.Widgets.Packages do
       with %Widget{} = widget <-
              Widgets.get_organization_widget(organization_id, widget.id, lock: :update),
            asset_keys = asset_keys(widget.id),
+           dirs = widget_rows_dirs(widget),
            {:ok, _} <- Widgets.delete_widget_with_cascade(widget) do
-        asset_keys
+        {asset_keys, dirs}
       else
         nil -> Repo.rollback(:not_found)
         {:error, reason} -> Repo.rollback(reason)
       end
     end)
+    |> case do
+      {:ok, {asset_keys, dirs}} ->
+        # Other widgets' assets its rows referenced (its own are the caller's).
+        dirs |> Enum.reject(&(key_owner(&1) == widget.slug)) |> release_unreferenced()
+        {:ok, asset_keys}
+
+      error ->
+        error
+    end
+  end
+
+  # The directories a widget's row, drafts and saved playlist items reference.
+  defp widget_rows_dirs(widget) do
+    drafts = Repo.all(from(d in Castmill.Widgets.WidgetDraft, where: d.widget_id == ^widget.id))
+
+    configs =
+      Repo.all(
+        from(c in WidgetConfig,
+          where: c.widget_id == ^widget.id,
+          select: %WidgetConfig{options: c.options, data: c.data}
+        )
+      )
+
+    Enum.flat_map([widget | drafts ++ configs], &referenced_dirs/1) |> Enum.uniq()
   end
 
   @doc """
@@ -474,6 +499,27 @@ defmodule Castmill.Widgets.Packages do
   end
 
   @doc """
+  Retries the deferred keys of the owners of `dirs` (`asset_dirs/1`) with
+  `release_assets/3`: call it after a write that stopped referencing them
+  commits, since keys kept only because something referenced them are released
+  only when their owner's deferred keys are retried.
+  """
+  def release_unreferenced(dirs) do
+    dirs |> key_owners() |> Enum.uniq() |> Enum.each(&release_assets(&1, []))
+  end
+
+  @doc """
+  Retries every slug's deferred keys (`release_assets/3`). Run daily: it
+  releases keys kept only because a reference that is gone now held them,
+  whatever write removed it (e.g. a saved playlist item's options).
+  """
+  def release_deferred_assets do
+    from(a in WidgetDeferredAsset, distinct: true, select: a.slug)
+    |> Repo.all()
+    |> Enum.each(&release_assets(&1, []))
+  end
+
+  @doc """
   The public storage keys a widget's kept versions and draft use (release them
   with `release_assets/3` after deleting the widget).
   """
@@ -542,6 +588,8 @@ defmodule Castmill.Widgets.Packages do
 
   # A stored key's content-hash directory, inside a URL or a key (`asset_key/3`).
   @asset_dir ~r"widget-assets/[^/\"\\\s?#]+/[0-9a-f]{16}/"
+  # The same pattern for PostgreSQL (`missing_asset_dirs/1`).
+  @asset_dir_sql ~S(widget-assets/[^/"\\[:space:]?#]+/[0-9a-f]{16}/)
 
   @doc """
   The content-hash directories (`widget-assets/<slug>/<hash>/`) of the stored
@@ -553,59 +601,81 @@ defmodule Castmill.Widgets.Packages do
     Regex.scan(@asset_dir, Jason.encode!(term)) |> List.flatten() |> Enum.uniq()
   end
 
+  # Where a directory is in use: a key of a kept version or draft, or text of
+  # saved playlist items, widget rows or draft documents.
+  @dir_sources [
+    {WidgetPackage, [:asset_keys]},
+    {Castmill.Widgets.WidgetDraft,
+     [
+       :asset_keys,
+       :template,
+       :options_schema,
+       :data_schema,
+       :fonts,
+       :fixtures,
+       :translations,
+       :settings
+     ]},
+    {WidgetConfig, [:options, :data]},
+    {Widget,
+     [
+       :icon,
+       :small_icon,
+       :fonts,
+       :template,
+       :options_schema,
+       :data_schema,
+       :assets,
+       :translations
+     ]}
+  ]
+
+  @doc """
+  The directories (`asset_dirs/1`) a widget row, draft or saved playlist item
+  references: deleting or rewriting it may release them
+  (`release_unreferenced/1`).
+  """
+  def referenced_dirs(%schema{} = row) do
+    for({^schema, fields} <- @dir_sources, field <- fields, field != :asset_keys, do: field)
+    |> then(&Map.take(row, &1))
+    |> asset_dirs()
+  end
+
   @doc """
   The directories among `dirs` (`asset_dirs/1`) whose assets were released:
   no kept version or draft uses a key in them and nothing references them.
   Call it holding their owners' locks.
   """
   def missing_asset_dirs(dirs) do
-    Enum.reject(dirs, fn dir ->
-      in_use? = fn schema ->
-        from(r in schema,
-          where:
-            fragment(
-              "EXISTS (SELECT 1 FROM unnest(?) AS k WHERE starts_with(k, ?))",
-              r.asset_keys,
-              ^dir
-            )
-        )
-        |> Repo.exists?()
-      end
+    dirs = Enum.uniq(dirs)
 
-      in_use?.(WidgetPackage) or in_use?.(Castmill.Widgets.WidgetDraft) or referenced?(dir)
-    end)
+    # One scan per source, each over all the directories not found yet.
+    kept =
+      Enum.reduce(@dir_sources, MapSet.new(), fn source, kept ->
+        case Enum.reject(dirs, &MapSet.member?(kept, &1)) do
+          [] -> kept
+          left -> left |> dirs_in(source) |> MapSet.new() |> MapSet.union(kept)
+        end
+      end)
+
+    Enum.reject(dirs, &MapSet.member?(kept, &1))
   end
 
-  defp referenced?(dir) do
-    from(wc in WidgetConfig,
-      where:
-        fragment("strpos(?::text, ?) > 0", wc.options, ^dir) or
-          fragment("strpos(?::text, ?) > 0", wc.data, ^dir)
-    )
-    |> Repo.exists?() or
-      from(w in Widget,
-        where:
-          fragment("strpos(?, ?) > 0", w.icon, ^dir) or
-            fragment("strpos(?, ?) > 0", w.small_icon, ^dir) or
-            fragment("strpos(?::text, ?) > 0", w.fonts, ^dir) or
-            fragment("strpos(?::text, ?) > 0", w.template, ^dir) or
-            fragment("strpos(?::text, ?) > 0", w.options_schema, ^dir) or
-            fragment("strpos(?::text, ?) > 0", w.data_schema, ^dir) or
-            fragment("strpos(?::text, ?) > 0", w.assets, ^dir) or
-            fragment("strpos(?::text, ?) > 0", w.translations, ^dir)
-      )
-      |> Repo.exists?() or
-      from(d in Castmill.Widgets.WidgetDraft,
-        where:
-          fragment("strpos(?::text, ?) > 0", d.template, ^dir) or
-            fragment("strpos(?::text, ?) > 0", d.options_schema, ^dir) or
-            fragment("strpos(?::text, ?) > 0", d.data_schema, ^dir) or
-            fragment("strpos(?::text, ?) > 0", d.fonts, ^dir) or
-            fragment("strpos(?::text, ?) > 0", d.fixtures, ^dir) or
-            fragment("strpos(?::text, ?) > 0", d.translations, ^dir) or
-            fragment("strpos(?::text, ?) > 0", d.settings, ^dir)
-      )
-      |> Repo.exists?()
+  # The directories among `dirs` that `source` uses. Each row's fields are
+  # serialized and scanned once (`@asset_dir`), whatever the number of `dirs`.
+  defp dirs_in(dirs, {schema, fields}) do
+    text =
+      Enum.map_join(fields, ", ", &~s|r."#{schema.__schema__(:field_source, &1)}"::text|)
+
+    Repo.query!(
+      """
+      SELECT DISTINCT m.dir[1] FROM "#{schema.__schema__(:source)}" AS r
+      CROSS JOIN LATERAL regexp_matches(concat_ws(' ', #{text}), $1, 'g') AS m(dir)
+      WHERE m.dir[1] = ANY($2)
+      """,
+      [@asset_dir_sql, dirs]
+    ).rows
+    |> List.flatten()
   end
 
   defp widget_attrs(widget_data, slug, urls) do
