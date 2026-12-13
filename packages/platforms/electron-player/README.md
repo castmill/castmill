@@ -99,5 +99,8 @@ from the update host.
 
 Update App is offered only by packaged builds that can replace themselves: the
 NSIS install on Windows, and an AppImage on Linux. An AppImage must be run
-from a file the player's user can write (e.g. `~/Applications`), and needs
-FUSE (`libfuse2`).
+from a file the player's user can write, and needs FUSE (`libfuse2`). Install
+it under a name without a version, e.g.
+`~/Applications/castmill-player.AppImage`: electron-updater replaces that file,
+but if the name contains a version it saves the update under the new version's
+name and deletes the old file, breaking autostart entries that point to it.

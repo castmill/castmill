@@ -8,9 +8,12 @@
 //
 // The renderer passes the version's manifest.json, after checking that it is
 // on the update host of the server the player uses (`requireUpdateTarget`).
-// electron-updater is pointed at that folder, so it installs exactly that
-// version, also a lower one (rollback), and checks its sha512.
-import { app } from 'electron';
+// The main process checks again that it is the folder of a version for this
+// platform on one of the build's update hosts, so not even a compromised
+// renderer can install anything else. electron-updater is pointed at that
+// folder, so it installs exactly that version, also a lower one (rollback),
+// and checks its sha512.
+import { app, net } from 'electron';
 import { is } from '@electron-toolkit/utils';
 import { autoUpdater } from 'electron-updater';
 
@@ -35,6 +38,32 @@ const PLATFORMS: Record<string, string> = {
 };
 const ARCHS = ['x64', 'arm64'];
 const VERSION = /^\d{1,9}(\.\d{1,9}){2}$/;
+const FOLDER =
+  /^([a-z]+-[a-z0-9]+)\/(\d{1,9}(?:\.\d{1,9}){2})\/manifest\.json$/;
+
+/** Inlined by electron.vite.config.ts. */
+declare const __CASTMILL_UPDATE_URLS__: string[] | undefined;
+const updateUrls = (): string[] =>
+  typeof __CASTMILL_UPDATE_URLS__ === 'undefined'
+    ? []
+    : __CASTMILL_UPDATE_URLS__;
+
+/**
+ * The platform and version of a manifest URL in a version folder on one of
+ * the build's update hosts, `<host>/electron/app/<platform>/<version>/`.
+ */
+const parseManifestUrl = (
+  manifestUrl: string
+): { platform: string; version: string } | undefined => {
+  if (typeof manifestUrl !== 'string') return undefined;
+  for (const updateUrl of updateUrls()) {
+    const base = `${updateUrl}/electron/app/`;
+    if (!manifestUrl.startsWith(base)) continue;
+    const match = FOLDER.exec(manifestUrl.slice(base.length));
+    if (match) return { platform: match[1], version: match[2] };
+  }
+  return undefined;
+};
 
 /** The platform of this build on the update host, e.g. linux-x64. */
 export const getAppPlatform = (): string | undefined => {
@@ -78,14 +107,23 @@ const configure = () => {
   });
 };
 
-const readManifest = async (manifestUrl: string): Promise<Manifest> => {
-  const response = await fetch(manifestUrl, { cache: 'no-store' });
+const readManifest = async (
+  manifestUrl: string,
+  folderVersion: string
+): Promise<Manifest> => {
+  // Electron's network stack, which uses the system's proxy settings.
+  const response = await net.fetch(manifestUrl, { cache: 'no-store' });
   if (!response.ok) {
     throw new Error(`Unable to read ${manifestUrl}: ${response.status}`);
   }
   const manifest = (await response.json()) as Partial<Manifest>;
   if (typeof manifest.version !== 'string' || !VERSION.test(manifest.version)) {
     throw new Error(`Invalid version in ${manifestUrl}`);
+  }
+  if (manifest.version !== folderVersion) {
+    throw new Error(
+      `The manifest is for ${manifest.version}, expected ${folderVersion}`
+    );
   }
   const platform = getAppPlatform();
   if (manifest.platform !== platform) {
@@ -100,10 +138,17 @@ const install = async (manifestUrl: string): Promise<void> => {
   if (!canUpdate()) {
     throw new Error('This installation of the player cannot update itself');
   }
-  if (!/^https:\/\/[^?#]+\/manifest\.json$/.test(manifestUrl)) {
+  const folder = parseManifestUrl(manifestUrl);
+  if (!folder) {
     throw new Error(`Invalid update manifest: ${manifestUrl}`);
   }
-  const manifest = await readManifest(manifestUrl);
+  const platform = getAppPlatform();
+  if (folder.platform !== platform) {
+    throw new Error(
+      `The update is for ${folder.platform}, this player is ${platform}`
+    );
+  }
+  const manifest = await readManifest(manifestUrl, folder.version);
   if (manifest.version === app.getVersion()) {
     console.log(`Version ${manifest.version} is already installed`);
     return;

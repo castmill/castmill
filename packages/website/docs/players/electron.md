@@ -73,7 +73,7 @@ yarn package:release --win nsis --x64           # windows-x64
 
 ## Install
 
-On Windows, run the installer. It installs the player for the current user without prompts. On Linux, copy the AppImage to a folder the player's user can write, such as `~/Applications`, make it executable, and run it. AppImages need FUSE (`libfuse2`). The player must be able to replace the AppImage to update itself. Start the player. It opens the **Register Your Device** screen with a pincode. Register it as described in [Players overview](overview.md#how-registration-works).
+On Windows, run the installer. It installs the player for the current user without prompts. On Linux, copy the AppImage to a folder the player's user can write under a name without a version, such as `~/Applications/castmill-player.AppImage`, make it executable, and run it. Updates replace that file. If its name contains a version, the update is saved under the new version's name and the old file is deleted, which breaks autostart entries and shortcuts that point to it. AppImages need FUSE (`libfuse2`). The player must be able to replace the AppImage to update itself. Start the player. It opens the **Register Your Device** screen with a pincode. Register it as described in [Players overview](overview.md#how-registration-works).
 
 ## Update the player
 

@@ -16,8 +16,10 @@ const mockAutoUpdater = {
 
 vi.mock('electron-updater', () => ({ autoUpdater: mockAutoUpdater }));
 vi.mock('@electron-toolkit/utils', () => ({ is: { dev: false } }));
+const fetchMock = vi.fn();
 vi.mock('electron', () => ({
   app: { getVersion: vi.fn(), isPackaged: true },
+  net: { fetch: (...args: unknown[]) => fetchMock(...args) },
 }));
 
 const base = 'https://update.example.com/electron/app/linux-x64/1.3.0/';
@@ -33,7 +35,6 @@ const setProcess = (platform: string, arch: string) => {
   Object.defineProperty(process, 'arch', { value: arch, configurable: true });
 };
 
-const fetchMock = vi.fn();
 const respond = (manifest: unknown, ok = true) =>
   fetchMock.mockResolvedValue({
     ok,
@@ -46,7 +47,10 @@ const loadUpdater = () => import('../../src/main/api/updater');
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
-  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('__CASTMILL_UPDATE_URLS__', [
+    'https://update.example.com',
+    'https://update.example.dev',
+  ]);
   vi.stubEnv('APPIMAGE', '/opt/castmill-player.AppImage');
   vi.spyOn(console, 'log').mockImplementation(() => {});
   setProcess('linux', 'x64');
@@ -126,6 +130,49 @@ describe('update', () => {
 
     expect(mockAutoUpdater.checkForUpdates).not.toHaveBeenCalled();
     expect(mockAutoUpdater.quitAndInstall).not.toHaveBeenCalled();
+  });
+
+  it('only reads manifests of version folders on the update hosts', async () => {
+    const { update } = await loadUpdater();
+
+    for (const url of [
+      'https://evil.example.com/electron/app/linux-x64/1.3.0/manifest.json',
+      'https://update.example.com.evil.com/electron/app/linux-x64/1.3.0/manifest.json',
+      'https://update.example.com/electron/app/linux-x64/../1.3.0/manifest.json',
+      'https://update.example.com/electron/app/linux-x64/1.3.0/manifest.json?x',
+      'https://update.example.com/android/app/1.3.0/manifest.json',
+    ]) {
+      await expect(update(url)).rejects.toThrow('Invalid update manifest');
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await update(
+      'https://update.example.dev/electron/app/linux-x64/1.3.0/manifest.json'
+    );
+    expect(mockAutoUpdater.quitAndInstall).toHaveBeenCalledOnce();
+  });
+
+  it('refuses a folder for another platform before reading it', async () => {
+    const { update } = await loadUpdater();
+
+    await expect(
+      update(
+        'https://update.example.com/electron/app/windows-x64/1.3.0/manifest.json'
+      )
+    ).rejects.toThrow(
+      'The update is for windows-x64, this player is linux-x64'
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses a manifest for another version than its folder', async () => {
+    respond({ version: '1.2.0', platform: 'linux-x64' });
+    const { update } = await loadUpdater();
+
+    await expect(update(manifestUrl)).rejects.toThrow(
+      'The manifest is for 1.2.0, expected 1.3.0'
+    );
+    expect(mockAutoUpdater.setFeedURL).not.toHaveBeenCalled();
   });
 
   it('refuses a build for another platform', async () => {

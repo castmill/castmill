@@ -30,6 +30,8 @@ defmodule Castmill.PlayerUpdatesTest do
     "electron/app/linux-x64/1.3.0/manifest.json",
     "electron/app/windows-x64/1.2.0/manifest.json",
     "electron/app/linux-x64/1.4.0-rc.1/manifest.json",
+    "electron/app/linux-x64/2.0/manifest.json",
+    "electron/app/linux-x64/1.5.0.1/manifest.json",
     # Not a platform.
     "electron/app/beos-ppc/9.0.0/manifest.json"
   ]

@@ -56,6 +56,8 @@ defmodule Castmill.PlayerUpdates do
 
   # Electron builds are per platform (device info `appPlatform`).
   @electron_platform ~r/^(linux|windows|mac)-(x64|arm64)$/
+  # electron-updater only installs x.y.z versions
+  @electron_version ~r/^\d{1,9}\.\d{1,9}\.\d{1,9}$/
 
   @version ~r/^\d{1,9}(\.\d{1,9}){0,5}(-[0-9A-Za-z.-]{1,40})?$/
 
@@ -128,9 +130,10 @@ defmodule Castmill.PlayerUpdates do
           else: []
 
       ["electron", "app", platform, version, "manifest.json"] ->
-        if Regex.match?(@electron_platform, platform) and release_version?(version),
-          do: [{{"electron-app", platform}, version, key}],
-          else: []
+        if Regex.match?(@electron_platform, platform) and
+             Regex.match?(@electron_version, version),
+           do: [{{"electron-app", platform}, version, key}],
+           else: []
 
       ["webos", "firmware", series, file] when series != "" ->
         version = String.replace_suffix(file, ".epk", "")
