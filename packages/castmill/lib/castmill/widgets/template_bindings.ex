@@ -342,22 +342,37 @@ defmodule Castmill.Widgets.TemplateBindings do
   @doc """
   Parses a `fmt` text and checks its formatters. Returns `:ok` or `{:error, message}`.
   """
-  def parse(fmt) when is_binary(fmt), do: literal(String.graphemes(fmt), 0)
+  def parse(fmt) when is_binary(fmt) do
+    with {:ok, _segments} <- segments(fmt), do: :ok
+  end
 
-  defp literal([], _pos), do: :ok
-  defp literal(["{", "{" | rest], pos), do: literal(rest, pos + 2)
-  defp literal(["}", "}" | rest], pos), do: literal(rest, pos + 2)
-  defp literal(["}" | _], pos), do: {:error, "unexpected \"}\" at position #{pos}"}
+  @doc """
+  Parses a `fmt` text into `{:ok, segments}` or `{:error, message}`, like `parseFmt` in
+  the player: each segment is a literal string or `{path, [{formatter, args}]}`.
+  """
+  def segments(fmt) when is_binary(fmt), do: literal(String.graphemes(fmt), 0, "", [])
 
-  defp literal(["{" | rest], pos) do
-    with {:ok, parts, rest, next} <-
+  defp literal([], _pos, text, acc), do: {:ok, Enum.reverse(push_literal(acc, text))}
+  defp literal(["{", "{" | rest], pos, text, acc), do: literal(rest, pos + 2, text <> "{", acc)
+  defp literal(["}", "}" | rest], pos, text, acc), do: literal(rest, pos + 2, text <> "}", acc)
+  defp literal(["}" | _], pos, _text, _acc), do: {:error, "unexpected \"}\" at position #{pos}"}
+
+  defp literal(["{" | rest], pos, text, acc) do
+    with {:ok, [[path] | formatters] = parts, rest, next} <-
            placeholder(rest, pos + 1, [[]], "", nil, 0, pos),
          :ok <- check_placeholder(parts, pos) do
-      literal(rest, next)
+      segment = {path, Enum.map(formatters, fn [name | args] -> {name, args} end)}
+      literal(rest, next, "", [segment | push_literal(acc, text)])
+    else
+      {:ok, parts, _rest, _next} -> check_placeholder(parts, pos)
+      error -> error
     end
   end
 
-  defp literal([_ | rest], pos), do: literal(rest, pos + 1)
+  defp literal([char | rest], pos, text, acc), do: literal(rest, pos + 1, text <> char, acc)
+
+  defp push_literal(acc, ""), do: acc
+  defp push_literal(acc, text), do: [text | acc]
 
   # Collects "|"-separated parts of ":"-separated items until the closing "}".
   defp placeholder([], _pos, _parts, _current, _quoted, _bracket_depth, start),

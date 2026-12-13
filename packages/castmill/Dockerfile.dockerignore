@@ -1,4 +1,6 @@
-# This file excludes paths from the Docker build context.
+# This file excludes paths from the Docker build context of packages/castmill/Dockerfile,
+# which is the repository root (BuildKit reads <Dockerfile>.dockerignore), so the
+# paths start at the root.
 #
 # By default, Docker's build context includes all files (and folders) in the
 # current directory. Even if a file isn't copied into the container it is still sent to
@@ -14,7 +16,7 @@
 # More information on using .dockerignore is available here:
 # https://docs.docker.com/engine/reference/builder/#dockerignore-file
 
-.dockerignore
+**/.dockerignore
 
 # Ignore git, but keep git HEAD and refs to access current commit hash if needed:
 #
@@ -25,21 +27,24 @@
 !.git/refs
 
 # Common development/test artifacts
-/cover/
-/doc/
-/test/
-/tmp/
+packages/castmill/cover/
+packages/castmill/doc/
+packages/castmill/test/
+packages/castmill/tmp/
 .elixir_ls
 
 # Mix artifacts
-/_build/
-/deps/
-*.ez
+packages/castmill/_build/
+packages/castmill/deps/
+**/*.ez
 
 # Generated on crash by the VM
 erl_crash.dump
 
 # Static artifacts - These should be fetched and built inside the Docker image
-/assets/node_modules/
-/priv/static/assets/
-/priv/static/cache_manifest.json
+packages/castmill/assets/node_modules/
+packages/castmill/priv/static/assets/
+packages/castmill/priv/static/cache_manifest.json
+
+# Workspace dependencies are not used by this image.
+**/node_modules
