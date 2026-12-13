@@ -133,6 +133,48 @@ describe('widget draft ops', () => {
     });
   });
 
+  describe('budget (same estimate as Castmill.Widgets.Authoring.Ops)', () => {
+    it('counts the key of a replaced property once', () => {
+      const big = {
+        ...document,
+        translations: { en: { x: 'x'.repeat(8_000_000) } },
+      };
+      for (const op of ['replace', 'add']) {
+        const result = applyOps(big, [
+          { op, path: '/translations/en/x', value: 'x'.repeat(7_999_999) },
+        ]);
+        expect(result.ok, (result as any).message).to.equal(true);
+        if (!result.ok) return;
+        expect((result.document as any).translations.en.x).to.have.length(
+          7_999_999
+        );
+      }
+    });
+
+    it("doesn't lower the size estimate when moving array elements", () => {
+      const fixtures = Array.from({ length: 11 }, (_, i) => ({
+        name: `f${i}`,
+      }));
+      const empty = { ...document, fixtures, translations: { p: '' } };
+      // The fixture document is ASCII: its JSON length is its byte size.
+      const pad = 7_999_995 - JSON.stringify(empty).length;
+      const full = { ...empty, translations: { p: 'x'.repeat(pad) } };
+      expect(JSON.stringify(full).length).to.equal(7_999_995);
+
+      const moves = Array.from({ length: 20 }, () => ({
+        op: 'move',
+        from: '/fixtures/10',
+        path: '/fixtures/-',
+      }));
+      const grow = { op: 'add', path: '/translations/q', value: '0123456789' };
+      const result = applyOps(full, [...moves, grow]);
+      expect(result.ok).to.equal(false);
+      if (result.ok) return;
+      expect(result.index).to.equal(20);
+      expect(result.message).to.match(/^the draft would exceed /);
+    });
+  });
+
   it('is not part of the device bundle', () => {
     expect((player as any).applyOps).to.equal(undefined);
   });

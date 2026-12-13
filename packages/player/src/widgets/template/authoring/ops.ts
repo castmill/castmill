@@ -265,8 +265,8 @@ function budget(doc: Json, bytes: number, op: Json): number {
   let newBytes = bytes;
   const nodes = templateNodes(doc.template).length;
   let newNodes = nodes;
-  for (const [segs, value] of added) {
-    newBytes += jsonBytes(value) + extraBytes(segs, value);
+  for (const [segs, value, key] of added) {
+    newBytes += jsonBytes(value) + key + extraBytes(segs, value);
     if (segs[0] === 'template') newNodes += nodeCount(value);
   }
   for (const [removedBytes, removedNodes] of removed) {
@@ -284,18 +284,21 @@ function budget(doc: Json, bytes: number, op: Json): number {
 
 type Removal = [bytes: number, nodes: number];
 
-/** What `op` adds, as `[segments, value]`, and removes, as `removal`s. */
+/**
+ * What `op` adds, as `[segments, value, keyBytes]`, and removes, as
+ * `removal`s.
+ */
 function change(
   doc: Json,
   op: Json
-): { added: [Segs, Json][]; removed: Removal[] } {
+): { added: [Segs, Json, number][]; removed: Removal[] } {
   const none = { added: [], removed: [] };
   if (!isMap(op)) return none;
   try {
     if ((op.op === 'add' || op.op === 'replace') && has(op, 'value')) {
       const { segs } = locate(doc, op.path);
       return {
-        added: [[segs, op.value]],
+        added: [[segs, op.value, keyBytes(doc, segs)]],
         removed: replaced(doc, segs, op.op === 'add'),
       };
     }
@@ -312,7 +315,7 @@ function change(
       const moved = op.op === 'move' ? [removal(doc, fromSegs, value)] : [];
       const { segs } = locate(base, op.path);
       return {
-        added: [[segs, value]],
+        added: [[segs, value, keyBytes(base, segs)]],
         removed: [...moved, ...replaced(base, segs, true)],
       };
     }
@@ -334,22 +337,37 @@ function replaced(doc: Json, segs: Segs, inserts: boolean): Removal[] {
   return found.ok ? [removal(doc, segs, found.value)] : [];
 }
 
-/** The JSON bytes and template nodes of `doc` that removing `value` at `segs` takes away. */
+/**
+ * The JSON bytes (with its key and separators, as `keyBytes` counts them for
+ * what is added) and template nodes of `doc` that removing `value` at `segs`
+ * takes away.
+ */
 function removal(doc: Json, segs: Segs, value: Json): Removal {
   return [
-    jsonBytes(value),
+    jsonBytes(value) + keyBytes(doc, segs),
     templateNodes(doc.template).filter((entry) => prefix(segs, entry.segs))
       .length,
   ];
 }
 
 /**
- * What a value takes besides its JSON: its key, separators and the `$id`s its
- * nodes may get in the template.
+ * What a value written at `segs` takes besides its JSON and key: the `$id`s
+ * its nodes may get in the template.
  */
 function extraBytes(segs: Segs, value: Json): number {
-  const base = utf8Bytes(segs[segs.length - 1]) + 4;
-  return segs[0] === 'template' ? base + NODE_BYTES * nodeCount(value) : base;
+  return segs[0] === 'template' ? NODE_BYTES * nodeCount(value) : 0;
+}
+
+/**
+ * What the value at `segs` of `doc` takes besides its JSON: an array element
+ * its comma, an object member its key with quotes, colon and comma. Adds and
+ * removals count the same, so the estimate can't drift below the real size.
+ */
+function keyBytes(doc: Json, segs: Segs): number {
+  const parent = fetch(doc, segs.slice(0, -1));
+  return parent.ok && Array.isArray(parent.value)
+    ? 1
+    : utf8Bytes(segs[segs.length - 1]) + 4;
 }
 
 /** The nodes in a value written to the template: a node or a list of them. */
