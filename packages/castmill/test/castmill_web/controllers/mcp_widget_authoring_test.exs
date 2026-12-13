@@ -1030,8 +1030,14 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
 
       # The public developer docs describe the link the same way.
       website = File.read!(Path.expand("../../../../website/docs/developers/mcp.md", __DIR__))
-      refute website =~ ~r/sees each change|link to the designer/i
       assert website =~ ~r/designer_url`? that opens the widget in the dashboard/
+
+      # No public page promises watching the draft live before the designer UI.
+      for page <- Path.wildcard(Path.expand("../../../../website/docs/**/*.md", __DIR__)) do
+        refute File.read!(page) =~
+                 ~r/sees each change|link to the designer|links to the widget designer|watch the agent/i,
+               page
+      end
     end
 
     test "design_widget and make_responsive render the authoring workflows", %{
