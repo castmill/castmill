@@ -87,7 +87,7 @@ defmodule Castmill.Widgets.Validation do
     })
   end
 
-  # Saving accepts a missing or empty schema (it is never cast as a change).
+  # Saving accepts a missing or empty schema (see Widget.validate_schema/3).
   defp schema(_rule, _path, schema, _opts) when schema in [nil, %{}], do: []
 
   defp schema(rule, path, schema, opts) do

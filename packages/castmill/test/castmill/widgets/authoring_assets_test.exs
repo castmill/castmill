@@ -1,0 +1,268 @@
+defmodule Castmill.Widgets.AuthoringAssetsTest do
+  # Not async: assets use the in-process public storage fake.
+  use Castmill.DataCase, async: false
+
+  import Castmill.NetworksFixtures
+  import Castmill.OrganizationsFixtures
+  import Castmill.PlaylistsFixtures
+
+  alias Castmill.{Networks, Quotas, Repo, Resources}
+  alias Castmill.Widgets.{AssetStorage, Authoring, Packages}
+
+  @png <<0x89, "PNG", 13, 10, 26, 10>>
+
+  # Records which asset locks this connection holds while a file is stored.
+  defmodule LockProbe do
+    @behaviour Castmill.PublicStorage
+
+    def put(key, body, content_type) do
+      send(self(), {:locks_while_storing, Process.get(:probe_locks, []) |> Enum.filter(&held?/1)})
+      Castmill.PublicStorage.Fake.put(key, body, content_type)
+    end
+
+    def delete(key), do: Castmill.PublicStorage.Fake.delete(key)
+
+    def held?(name) do
+      %{rows: [[held]]} =
+        Repo.query!(
+          """
+          SELECT count(*) > 0 FROM pg_locks
+          WHERE locktype = 'advisory' AND pid = pg_backend_pid()
+            AND objid = (hashtext($1)::bigint & 4294967295)::oid
+          """,
+          [name]
+        )
+
+      held
+    end
+  end
+
+  setup do
+    Castmill.PublicStorage.Fake.install()
+    network = network_fixture()
+    organization = organization_fixture(%{network_id: network.id})
+    user = user_fixture(%{organization_id: organization.id})
+    %{network: network, organization: organization, user: user}
+  end
+
+  defp create(ctx) do
+    {:ok, %{widget: widget}} =
+      Authoring.create_widget(ctx.organization.id, ctx.user.id, %{
+        "name" => "Promo #{System.unique_integer([:positive])}",
+        "starter" => "announcement"
+      })
+
+    widget
+  end
+
+  defp put(ctx, widget, name, body),
+    do:
+      Authoring.put_asset(
+        ctx.organization.id,
+        ctx.user.id,
+        widget.id,
+        "images",
+        name,
+        "a.png",
+        body
+      )
+
+  defp image(bytes), do: @png <> :binary.copy("a", bytes)
+
+  # The advisory locks and table reads `fun` makes, in order (the sandbox keeps
+  # transaction locks until the test ends, so pg_locks can't tell calls apart).
+  defp record_queries(fun) do
+    test = self()
+    id = "queries-#{System.unique_integer()}"
+
+    :telemetry.attach(
+      id,
+      [:castmill, :repo, :query],
+      fn _event, _measurements, %{query: query, params: params}, _ ->
+        if self() == test do
+          case Regex.run(~r/pg_advisory_xact_lock|FROM "(\w+)"/, query) do
+            ["pg_advisory_xact_lock"] -> send(test, {:query, {:lock, hd(params)}})
+            [_, table] -> send(test, {:query, {:from, table}})
+            nil -> :ok
+          end
+        end
+      end,
+      nil
+    )
+
+    try do
+      fun.()
+    after
+      :telemetry.detach(id)
+    end
+
+    collect_queries([])
+  end
+
+  defp collect_queries(acc) do
+    receive do
+      {:query, query} -> collect_queries([query | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
+
+  test "storing a key that is already stored needs no more quota", ctx do
+    Quotas.set_organization_quota(ctx.organization.id, :storage, 1)
+    widget = create(ctx)
+    body = image(600_000)
+
+    assert {:ok, _} = put(ctx, widget, "logo", body)
+    # The same file again (e.g. a retried upload) has the same key.
+    assert {:ok, _} = put(ctx, widget, "logo", body)
+    assert Authoring.storage_used(ctx.organization.id) == byte_size(body)
+
+    assert {:error, :quota_exceeded} = put(ctx, widget, "other", image(600_001))
+  end
+
+  test "keys a kept version retains still count after the draft drops them", ctx do
+    widget = create(ctx)
+    body = image(10)
+    {:ok, %{draft: draft}} = put(ctx, widget, "logo", body)
+
+    {:ok, _} = Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+
+    {:ok, _} =
+      Authoring.delete_asset(ctx.organization.id, ctx.user.id, widget.id, "images", "logo")
+
+    assert Authoring.storage_used(ctx.organization.id) == byte_size(body)
+    assert Authoring.network_storage_used(ctx.network.id) == byte_size(body)
+    assert Quotas.get_network_storage_used(ctx.network.id) == byte_size(body)
+  end
+
+  test "the storage quota and slug locks are held while the file is stored", ctx do
+    Application.put_env(:castmill, :public_storage, LockProbe)
+    {:ok, _} = Networks.set_storage_limit(ctx.network, 10)
+    widget = create(ctx)
+    locks = ["widget-package:#{widget.slug}", "storage-quota:#{ctx.network.id}"]
+    Process.put(:probe_locks, locks)
+
+    assert {:ok, _} = put(ctx, widget, "logo", image(10))
+    assert_received {:locks_while_storing, ^locks}
+  end
+
+  test "deleting an asset the draft references by URL is refused", ctx do
+    widget = create(ctx)
+    {:ok, %{draft: draft}} = put(ctx, widget, "logo", image(10))
+    url = draft.assets["images"]["logo"]["url"]
+
+    {:ok, _} =
+      Authoring.apply_ops(ctx.organization.id, ctx.user.id, widget.id, draft.revision, [
+        %{"op" => "add", "path" => "/template/style/background-image", "value" => "url(#{url})"}
+      ])
+
+    assert {:error, :asset_in_use} =
+             Authoring.delete_asset(ctx.organization.id, ctx.user.id, widget.id, "images", "logo")
+  end
+
+  test "releasing keeps keys saved items of any widget reference, locking their owner", ctx do
+    widget =
+      widget_fixture(%{
+        is_system: false,
+        organization_id: ctx.organization.id,
+        options_schema: %{"title" => %{"type" => "string"}}
+      })
+
+    key = "widget-assets/clone-source/0123456789abcdef/images/a.png"
+    playlist = playlist_fixture(%{organization_id: ctx.organization.id, name: "Lobby"})
+
+    {:ok, _} =
+      Resources.insert_item_into_playlist(playlist.id, nil, widget.id, 0, 1000, %{
+        "title" => "https://cdn.test/" <> key
+      })
+
+    test = self()
+    delete = fn key -> send(test, {:deleted, key}) && :ok end
+
+    Packages.release_assets("a-clone", [key], delete: delete)
+    refute_received {:deleted, ^key}
+
+    Repo.delete!(playlist)
+    # The deferred key is retried by a later release that wasn't passed it.
+    queries = record_queries(fn -> Packages.release_assets("a-clone", [], delete: delete) end)
+    assert_received {:deleted, ^key}
+    assert {:lock, "widget-package:clone-source"} in queries
+  end
+
+  test "clone reads its source holding the source's asset lock", ctx do
+    source = create(ctx)
+    {:ok, _} = put(ctx, source, "logo", image(10))
+
+    queries =
+      record_queries(fn ->
+        assert {:ok, _} = Authoring.clone(ctx.organization.id, ctx.user.id, source.id)
+      end)
+
+    lock = {:lock, "widget-package:#{source.slug}"}
+    assert lock in queries
+    assert index(queries, lock) < index(queries, {:from, "widget_drafts"})
+  end
+
+  test "deleting a widget collects its keys under its asset lock and releases them", ctx do
+    widget = create(ctx)
+    {:ok, %{draft: draft}} = put(ctx, widget, "logo", image(10))
+    [key] = draft.asset_keys
+    assert Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+
+    queries =
+      record_queries(fn ->
+        conn =
+          CastmillWeb.OrganizationController.delete_widget(Phoenix.ConnTest.build_conn(), %{
+            "organization_id" => ctx.organization.id,
+            "widget_id" => widget.id
+          })
+
+        assert conn.status == 204
+      end)
+
+    assert index(queries, {:lock, "widget-package:#{widget.slug}"}) <
+             index(queries, {:from, "widget_packages"})
+
+    refute Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+  end
+
+  defp index(queries, query), do: Enum.find_index(queries, &(&1 == query))
+
+  test "lock_snapshot holds the asset locks of the slugs owning its keys" do
+    Repo.transaction(fn ->
+      keys = ["widget-assets/owner-a/1/a.png", "widget-assets/owner-b/2/b.png"]
+      assert {:v, ^keys} = Packages.lock_snapshot(fn -> {:v, keys} end)
+      assert LockProbe.held?("widget-package:owner-a")
+      assert LockProbe.held?("widget-package:owner-b")
+    end)
+  end
+
+  test "clones of ZIP-uploaded widgets get their own copy of its local assets", ctx do
+    slug = "zip-#{System.unique_integer([:positive])}"
+    url = "#{AssetStorage.widget_assets_url(slug)}/images/a.png"
+    file = Path.join(AssetStorage.widget_assets_dir(slug), "images/a.png")
+    File.mkdir_p!(Path.dirname(file))
+    File.write!(file, image(10))
+    on_exit(fn -> AssetStorage.delete_assets(slug) end)
+
+    source =
+      widget_fixture(%{
+        is_system: false,
+        slug: slug,
+        organization_id: ctx.organization.id,
+        icon: url,
+        template: %{"type" => "image", "name" => "i", "opts" => %{"url" => url}}
+      })
+
+    {:ok, %{widget: clone, draft: draft}} =
+      Authoring.clone(ctx.organization.id, ctx.user.id, source.id)
+
+    on_exit(fn -> AssetStorage.delete_assets(clone.slug) end)
+    clone_url = "#{AssetStorage.widget_assets_url(clone.slug)}/images/a.png"
+    assert clone.icon == clone_url
+    assert draft.template["opts"]["url"] == clone_url
+
+    AssetStorage.delete_assets(slug)
+    assert File.exists?(Path.join(AssetStorage.widget_assets_dir(clone.slug), "images/a.png"))
+  end
+end

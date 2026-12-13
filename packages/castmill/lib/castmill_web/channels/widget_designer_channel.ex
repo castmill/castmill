@@ -7,8 +7,9 @@ defmodule CastmillWeb.WidgetDesignerChannel do
 
     * Pushes `"draft"` after every draft write (`Castmill.Widgets.Authoring`
       broadcasts on this topic): `%{widget_id, revision, ops, actor_id,
-      actor_name}`; `ops` is nil for discard and publish (refetch the draft),
-      and publish adds `published_version`.
+      actor_name}`; `ops` is nil for discard, publish and writes that gave
+      new nodes `$id`s (refetch the draft), and publish adds
+      `published_version`.
     * Tracks who has the designer open (`CastmillWeb.Presence`, pushed as
       `"presence_state"` and `"presence_diff"`), with each session's view state,
       which clients set with `"view"`: the selected node `$id`, active fixture,
