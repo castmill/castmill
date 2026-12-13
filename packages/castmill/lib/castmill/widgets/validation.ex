@@ -120,11 +120,12 @@ defmodule Castmill.Widgets.Validation do
   defp describe_type({:array, :map}), do: "a list of objects"
   defp describe_type(type), do: "a #{inspect(type)}"
 
-  # Omitted sample data is not checked; anything else must match the data schema.
+  # Omitted sample data is not checked; anything else must match the data
+  # schema. Like fixtures, sample data may hold safe embedded images.
   defp sample_data(_schema, nil), do: []
 
   defp sample_data(schema, data) do
-    case Schema.validate_data(schema, data) do
+    case Schema.validate_data(schema, data, embedded_images: true) do
       {:ok, _} -> []
       {:error, message} -> [finding(:error, "data", "/data", %{"message" => to_string(message)})]
     end

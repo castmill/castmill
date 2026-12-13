@@ -107,8 +107,13 @@ defmodule Castmill.Widgets.SafeSvg do
     end
   end
 
+  # xml:base would let local fragment references resolve against another
+  # document, so only the XML attributes that do not affect URLs are allowed.
+  defp attribute_allowed?(@xml_ns, _prefix, name, value),
+    do: name in ~w(lang space id) and css_safe?(value)
+
   defp attribute_allowed?(uri, _prefix, _name, value),
-    do: uri in [@xml_ns | @metadata_ns] and css_safe?(value)
+    do: uri in @metadata_ns and css_safe?(value)
 
   defp safe_ref?(value) do
     value

@@ -23,6 +23,7 @@ defmodule Castmill.Widgets.SafeSvgTest do
                 ~s|<rect fill="url( #g )"/><use xlink:href="#g"/><use href="#g"/>|
             ),
             svg(~s|<image href="data:image/png;base64,iVBORw0KGgo="/>|),
+            svg(~s|<text xml:lang="en" xml:space="preserve">a</text>|),
             svg(~s|<style>rect { fill: url(#g); }</style><rect/>|),
             ~s|<?xml version="1.0" encoding="UTF-8"?>| <>
               svg(
@@ -60,6 +61,10 @@ defmodule Castmill.Widgets.SafeSvgTest do
             svg(~s|<use xlink:href="&#x6a;avascript:x()"/>|),
             svg(~s|<image href="data:image/svg+xml,&lt;svg/&gt;"/>|),
             svg(~s|<use x:href="#a"/>|),
+            svg(~s|<use href="#a"/>|, ~s| xml:base="https://example.com/a.svg"|),
+            svg(~s|<g xml:base="https://example.com/"><use href="#a"/></g>|),
+            svg(~s|<style>@font-face { src: url(https://example.com/f.woff) }</style>|),
+            svg(~s|<rect style="fill: image-set('#a' 1x)"/>|),
             svg(~s|<rect fill="url(https://example.com/a.svg#g)"/>|),
             svg(~s|<rect style="fill: url( 'https://example.com/a' )"/>|),
             svg(~s|<rect style="fill: url(#a) url(//example.com/b)"/>|),
