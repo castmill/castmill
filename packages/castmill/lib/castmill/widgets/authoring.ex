@@ -67,6 +67,9 @@ defmodule Castmill.Widgets.Authoring do
     with {:ok, document} <- initial_document(attrs),
          :ok <- validate_document(document) do
       Repo.transaction(fn ->
+        with {:error, reason} <- hold_assets(referenced_dirs(document)),
+             do: Repo.rollback(reason)
+
         insert = fn name, slug ->
           widget_attrs = %{
             "name" => name,
@@ -172,10 +175,10 @@ defmodule Castmill.Widgets.Authoring do
             [slug]
           )
 
-        with {:ok, {draft, document, touched, ids, added_dirs}} <- result,
+        with {:ok, {draft, document, touched, ids, added_dirs, removed_dirs}} <- result,
              :ok <- assets_present(added_dirs),
              {:ok, draft} <- write(draft, document, ops, touched, actor_id) do
-          {draft, ids}
+          {draft, ids, removed_dirs}
         else
           {:conflict, draft} -> Repo.rollback({:conflict, draft})
           {:error, reason} -> Repo.rollback(reason)
@@ -183,7 +186,8 @@ defmodule Castmill.Widgets.Authoring do
       end)
     end
     |> case do
-      {:ok, {draft, ids}} ->
+      {:ok, {draft, ids, removed_dirs}} ->
+        Packages.release_unreferenced(removed_dirs)
         # The ops don't carry the `$id`s given to new nodes: clients refetch.
         broadcast(draft, if(ids == [], do: ops, else: nil), actor_id)
         {:ok, %{draft: draft, report: report(draft), assigned_ids: ids}}
@@ -215,8 +219,8 @@ defmodule Castmill.Widgets.Authoring do
                apply_to(draft, base_revision, ops),
              :ok <- validate_document(document),
              :ok <- if(Ops.overlap?(touched ++ reads, since), do: :conflict, else: :ok) do
-          added = referenced_dirs(document) -- referenced_dirs(WidgetDraft.document(draft))
-          {{:ok, {draft, document, touched, ids, added}}, added}
+          {added, removed} = changed_dirs(WidgetDraft.document(draft), document)
+          {{:ok, {draft, document, touched, ids, added, removed}}, added}
         else
           :conflict -> {{:conflict, draft}, []}
           error -> {error, []}
@@ -226,6 +230,20 @@ defmodule Castmill.Widgets.Authoring do
 
   # The manifest's keys are the draft's asset keys; other sections may hold URLs.
   defp referenced_dirs(document), do: document |> Map.delete("assets") |> Packages.asset_dirs()
+
+  # The stored asset directories a write makes a document reference, and stops
+  # referencing (released once it commits, `Packages.release_unreferenced/1`).
+  defp changed_dirs(old, new) do
+    {old, new} = {referenced_dirs(old), referenced_dirs(new)}
+    {new -- old, old -- new}
+  end
+
+  # Holds the asset locks of the owners of `dirs` until commit (a document about
+  # to be written references them) and checks the assets still exist.
+  defp hold_assets(dirs) do
+    Packages.lock_assets(Enum.map(dirs, &Packages.key_owner/1))
+    assets_present(dirs)
+  end
 
   defp assets_present(dirs) do
     case Packages.missing_asset_dirs(dirs) do
@@ -324,8 +342,10 @@ defmodule Castmill.Widgets.Authoring do
         draft = locked_draft(widget)
         {document, asset_keys} = published_document(widget)
 
+        {_added, removed} = changed_dirs(WidgetDraft.document(draft), document)
+
         case write(draft, put_ids(document), [], [""], actor_id, asset_keys: asset_keys) do
-          {:ok, updated} -> {widget, updated, draft.asset_keys -- asset_keys}
+          {:ok, updated} -> {widget, updated, draft.asset_keys -- asset_keys, removed}
           {:error, reason} -> Repo.rollback(reason)
         end
 
@@ -333,8 +353,9 @@ defmodule Castmill.Widgets.Authoring do
         Repo.rollback(:not_published)
     end)
     |> case do
-      {:ok, {widget, draft, dropped_keys}} ->
+      {:ok, {widget, draft, dropped_keys, removed_dirs}} ->
         Packages.release_assets(widget.slug, dropped_keys)
+        Packages.release_unreferenced(removed_dirs)
         broadcast(draft, nil, actor_id)
         {:ok, %{draft: draft, report: report(draft)}}
 
@@ -370,18 +391,20 @@ defmodule Castmill.Widgets.Authoring do
              |> Widget.changeset(attrs)
              |> Ecto.Changeset.put_change(:published, true),
            :ok <- compatible(widget, changeset),
-           {:ok, widget} <- Repo.update(changeset),
+           {:ok, updated} <- Repo.update(changeset),
            {:ok, version, pruned_keys} <-
-             Packages.record_version(widget, package(widget, draft), actor_id) do
-        {widget, draft, version, report, pruned_keys}
+             Packages.record_version(updated, package(updated, draft), actor_id) do
+        removed = Packages.referenced_dirs(widget) -- Packages.referenced_dirs(updated)
+        {updated, draft, version, report, pruned_keys, removed}
       else
         :conflict -> Repo.rollback({:conflict, draft})
         {:error, reason} -> Repo.rollback(reason)
       end
     end)
     |> case do
-      {:ok, {widget, draft, version, report, pruned_keys}} ->
+      {:ok, {widget, draft, version, report, pruned_keys, removed_dirs}} ->
         Packages.release_assets(widget.slug, pruned_keys)
+        Packages.release_unreferenced(removed_dirs)
         Packages.notify_playlists(widget.id)
         broadcast(draft, nil, actor_id, %{published_version: version})
 
@@ -713,7 +736,7 @@ defmodule Castmill.Widgets.Authoring do
   `:network_storage_exceeded` or a storage error.
   """
   def put_asset(organization_id, actor_id, widget_id, category, name, filename, body) do
-    with :ok <- valid_asset_name(name) do
+    with :ok <- valid_asset_name(category, name) do
       ext = filename |> Path.extname() |> String.downcase()
       # The whole name keeps paths unique ("logo" and "logo.png" are two assets).
       path = "assets/#{category}/#{name}#{ext}"
@@ -854,13 +877,16 @@ defmodule Castmill.Widgets.Authoring do
     end
   end
 
-  defp valid_asset_name(name) when is_binary(name) do
+  defp valid_asset_name(category, name) when is_binary(category) and is_binary(name) do
     if name =~ ~r/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$/,
       do: :ok,
       else: {:error, {:invalid_asset, "name must be letters, digits, _, - or . (64 at most)"}}
   end
 
-  defp valid_asset_name(_name), do: {:error, {:invalid_asset, "name is required"}}
+  defp valid_asset_name(category, _name) when not is_binary(category),
+    do: {:error, {:invalid_asset, "category is required"}}
+
+  defp valid_asset_name(_category, _name), do: {:error, {:invalid_asset, "name is required"}}
 
   defp invalid_asset({:error, message}), do: {:error, {:invalid_asset, message}}
   defp invalid_asset(ok), do: ok
@@ -1128,19 +1154,12 @@ defmodule Castmill.Widgets.Authoring do
     end
   end
 
-  # Locks the organization (shared) before an authoring transaction locks its
-  # widgets and inserts rows referencing it (widgets, stored assets). Its
-  # deletion locks it and then its widgets (cascade): locking it first here too
-  # serializes the two instead of deadlocking. A shared lock also waits for a
-  # network move to commit, so stored assets record its current network.
+  # Locks the organization (`Organizations.lock_organization/1`) before an
+  # authoring transaction locks its widgets and inserts rows referencing it,
+  # rolling back with `:not_found` when it does not exist.
   defp lock_organization(organization_id) do
-    Repo.one(
-      from(o in Castmill.Organizations.Organization,
-        where: o.id == ^organization_id,
-        lock: "FOR SHARE",
-        select: o.id
-      )
-    ) || Repo.rollback(:not_found)
+    with {:error, reason} <- Castmill.Organizations.lock_organization(organization_id),
+         do: Repo.rollback(reason)
   end
 
   defp lock_slug(%Widget{slug: slug}), do: Packages.lock_slug(slug)

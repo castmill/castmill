@@ -20,6 +20,9 @@ defmodule Castmill.Workers.FeedMediaCleanup do
     # Retry stored objects left by deletions (e.g. of organizations)
     storage = Castmill.StorageCleanups.run()
     Logger.info("[FeedMediaCleanup] storage cleanups: #{inspect(storage)}")
+
+    # Release widget assets kept only by references that are gone now
+    Castmill.Widgets.Packages.release_deferred_assets()
     :ok
   end
 

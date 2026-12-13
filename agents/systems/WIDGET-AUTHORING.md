@@ -214,6 +214,18 @@ placeholder template that is never played.
     content-hash directory is still present, so a key with the same content
     as one still used, or one referenced from any draft or widget field
     (translations and settings included), is never deleted on its own.
+    `create_widget/3` from sections locks and checks the directories its
+    document references the same way. Writes that stop referencing a
+    directory (`apply_ops/5`, `discard_draft/3`, `publish/4` dropping it from
+    the widget row, `Packages.delete_organization_widget/2` for the deleted
+    widget's row, drafts and playlist items) retry its owner's deferred keys
+    after commit (`Packages.release_unreferenced/1`, with
+    `Packages.referenced_dirs/1` for a row), so a key kept only by that
+    reference is released. Any other removed reference (e.g. a saved playlist
+    item's options) is caught by the daily `Packages.release_deferred_assets/0`
+    (run by `Castmill.Workers.FeedMediaCleanup`). `missing_asset_dirs/1`
+    scans each source table once for all the directories, serializing each
+    row once and matching its text with the directory pattern.
   - Assets of organization widgets uploaded as ZIPs (`/widget_assets/<slug>/`,
     deleted with the widget) are copied to the clone's directory and its URLs
     rewritten.
@@ -401,10 +413,13 @@ actor_name}`. `ops` is nil for discard, publish and writes that assigned new
   `revision` is theirs + 1, and refetch otherwise.
 - **Presence** (`CastmillWeb.Presence`, Phoenix.Presence, so it works across
   nodes): each open designer is tracked under its user id with
-  `%{name, view}`; clients get `presence_state` and `presence_diff`. Both
-  show only sessions of users who may author the current owner's widgets (the
-  topic outlives a transfer); a diff's leaves are limited to the sessions
-  (`phx_ref`s) that client was shown.
+  `%{name, view, organization_id}` (the organization the session was opened
+  for); clients get `presence_state` and `presence_diff`. Both show only
+  sessions opened for the current owning organization by users who may still
+  author its widgets (the topic outlives a transfer, and an author may belong
+  to both organizations); a diff's leaves are limited to the sessions
+  (`phx_ref`s) that client was shown. `designer_state/1` applies the same
+  filter.
 - **View state:** clients push `view` with `selected` (node `$id`), `fixture`,
   `shape`, `size` and `time`. Other keys are dropped, and values must be short
   scalars. Throttle `time` on the client.
