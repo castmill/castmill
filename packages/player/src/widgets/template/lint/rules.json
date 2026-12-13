@@ -94,7 +94,7 @@
     },
     "image-carousel": {
       "opts": ["images", "imageDuration", "transition"],
-      "optTypes": { "images": "array" },
+      "optTypes": { "images": "array of strings" },
       "requiresOpts": true
     },
     "layout": {

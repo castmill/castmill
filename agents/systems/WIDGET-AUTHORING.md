@@ -242,11 +242,18 @@ placeholder template that is never played.
     config updates), which first share-locks the widget's slug and the owners
     of the directories the options/data reference, so the trigger only
     re-acquires locks already held (as do writers holding the slug's lock
-    exclusively). Authoring transactions (`with_own_widget`, `apply_ops/5`)
-    likewise take, through `Packages.lock_snapshot/3`, the locks of the
-    owners of what the draft's first creation, a description sync or a
-    publish will newly reference (plus their own slug) before the widget
-    and draft rows, retrying when the locked snapshot reveals more owners.
+    exclusively). Authoring writes follow one lock order: organization,
+    then the asset locks of every owner the current and the new content
+    reference (sorted by slug, plus the widget's own slug), then the widget
+    row, then the storage quota lock (uploads; taken once the snapshot has
+    settled the owner set), then the draft row.
+    `with_own_widget` (first draft access, description sync, publish,
+    discard, uploads), `apply_ops/5` (and the fixture writes built on it)
+    and `clone/4` discover those owners with `Packages.lock_snapshot/3`:
+    the snapshot reads (and locks) the rows, and when it reveals an owner
+    not locked yet, every lock it took (asset and row) is rolled back to a
+    savepoint and it starts over with all the owners known so far, so no
+    asset lock is ever awaited while holding a widget or draft row.
     A write that adds a reference after a release committed points at a
     deleted file, like any stale URL.
   - Assets of organization widgets uploaded as ZIPs (`/widget_assets/<slug>/`,

@@ -335,11 +335,11 @@ defmodule Castmill.Widgets.Packages do
   Calls `snapshot` (returning `{value, asset_keys}`) holding the asset locks of
   `slugs` and of the slugs owning its keys, so the keys can't be released before
   the caller's transaction commits its use. Locks are only ever taken in slug
-  order (`lock_assets/2`): when the snapshot reveals an owner that sorts before
-  a lock already held, the locks taken here are released (rolled back to a
-  savepoint) and it starts over with all the owners known so far. The last of
-  `@snapshot_attempts` attempts takes the missing locks anyway (PostgreSQL
-  detects a resulting deadlock).
+  order (`lock_assets/2`) and before any row the snapshot locks: when the
+  snapshot reveals an owner not locked yet, the locks taken here (asset and
+  row locks) are released (rolled back to a savepoint) and it starts over with
+  all the owners known so far. The last of `@snapshot_attempts` attempts takes
+  the missing locks anyway (PostgreSQL detects a resulting deadlock).
 
   The snapshot may lock rows (released with the savepoint too) and, as a
   1-arity function, gets the set of slugs whose locks are held: a write in it
@@ -376,9 +376,8 @@ defmodule Castmill.Widgets.Packages do
       MapSet.size(missing) == 0 ->
         result
 
-      # Still in slug order (or out of attempts): take them after the held ones.
-      # With none held yet, start over all the same: the snapshot may hold rows.
-      attempts <= 1 or (MapSet.size(locked) > 0 and Enum.min(missing) > Enum.max(locked)) ->
+      # Out of attempts: take them after the held ones (and the snapshot's rows).
+      attempts <= 1 ->
         lock_assets(MapSet.to_list(missing), share: opts[:share])
         take_snapshot(snapshot, MapSet.union(locked, missing), opts, attempts)
 

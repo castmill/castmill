@@ -497,17 +497,19 @@ defmodule Castmill.Widgets.Authoring do
         Repo.transaction(fn ->
           lock_organization(organization_id)
 
-          # Under the source's asset lock (publish/4 holds it), read afresh: the
-          # widget row (share-locked, so its access can't change until commit)
-          # and the document. Access may have changed while waiting for the locks.
+          # Under the source's asset lock (publish/4 holds it) and those of the
+          # owners of every stored asset the clone's rows will reference, read
+          # afresh: the widget row (share-locked, so its access can't change
+          # until commit) and the document. Access may have changed while
+          # waiting for the locks.
           {source, document, asset_keys} =
             Packages.lock_snapshot(
               fn -> clone_snapshot(organization_id, widget_id) end,
               [source_slug]
             )
             |> case do
-              {nil, _keys} -> Repo.rollback(:not_found)
-              {{source, document}, asset_keys} -> {source, document, asset_keys}
+              {nil, _dirs} -> Repo.rollback(:not_found)
+              {source_document_keys, _dirs} -> source_document_keys
             end
 
           insert = fn name, slug ->
@@ -551,9 +553,11 @@ defmodule Castmill.Widgets.Authoring do
     end
   end
 
-  # The source of a clone, if still available to the organization, and its
-  # document: the organization's draft of its own widget, else the published one.
-  # Returns `{{source, document} | nil, asset_keys}` (see `Packages.lock_snapshot/2`).
+  # The source of a clone, if still available to the organization, its
+  # document (the organization's draft of its own widget, else the published
+  # one) and asset keys. Returns `{{source, document, asset_keys} | nil, dirs}`
+  # (`dirs`: the stored asset directories the clone's rows reference, see
+  # `Packages.lock_snapshot/3`).
   defp clone_snapshot(organization_id, widget_id) do
     case Widgets.get_available_widget(organization_id, widget_id, lock: true) do
       nil ->
@@ -566,7 +570,8 @@ defmodule Castmill.Widgets.Authoring do
             _ -> published_document(source)
           end
 
-        {{source, document}, asset_keys}
+        dirs = Packages.asset_dirs([document, asset_keys, source.icon, source.small_icon])
+        {{source, document, asset_keys}, dirs}
     end
   end
 
