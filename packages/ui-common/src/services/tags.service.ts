@@ -234,6 +234,32 @@ export class TagsService {
   }
 
   /**
+   * The tags and tag groups of an organization, for the tag pickers. The two
+   * lists load independently: when one fails the other is still returned,
+   * with the first failure in `error`.
+   */
+  async listTagsAndGroups(
+    organizationId: string
+  ): Promise<{ tags: Tag[]; tagGroups: TagGroup[]; error?: unknown }> {
+    const [tags, tagGroups] = await Promise.all([
+      this.listTags(organizationId).then(
+        (value) => ({ value }),
+        (error: unknown) => ({ value: [] as Tag[], error })
+      ),
+      this.listTagGroups(organizationId).then(
+        (value) => ({ value }),
+        (error: unknown) => ({ value: [] as TagGroup[], error })
+      ),
+    ]);
+    const failed = [tags, tagGroups].find((result) => 'error' in result);
+    return {
+      tags: tags.value,
+      tagGroups: tagGroups.value,
+      ...(failed ? { error: (failed as { error: unknown }).error } : {}),
+    };
+  }
+
+  /**
    * Get a single tag by ID.
    */
   async getTag(organizationId: string, tagId: number): Promise<Tag> {

@@ -80,10 +80,36 @@ Notes on the choices:
   checks the first path segment after `data.`.
 - CSS checks read only what a style value can render: literals and the
   value-producing parts of bindings (`key` default, `switch` cases, `cond`
-  then/else, `first`, `concat`, `list` items/item/join, and a `fmt`'s
-  literals and `default` fallbacks, parsed with the fmt grammar
-  (`parseFmt`, `TemplateBindings.segments/1`)), never key paths, formatter
-  syntax or comparison operands.
+  then/else, `first`, `list` items/item/join, and a `fmt`'s literals and
+  `default` fallbacks, parsed with the fmt grammar (`parseFmt`,
+  `TemplateBindings.segments/1`)), never key paths, formatter syntax or
+  comparison operands. A `concat` or `fmt` renders every combination of its
+  parts' candidates (at most `limits.cssCandidates`, 64, plus one
+  concatenation per index so every candidate of every part is still checked
+  past the cap), so
+  `["inline-gr", "id"]` is read as `inline-grid` and
+  `["url(https://x/a#abcdef12", ")"]` as one URL. A value only known on the
+  player (a key without default, a fmt placeholder) renders as `opaque`
+  (U+FDD0), unknown text that patterns never read as a token or a token
+  boundary: `["#abcd", {key}]` may still become `#abcdef`, so it is not
+  flagged, while `{fmt: "{size}px"}` is a px unit.
+- Before matching, the text is ASCII-lowercased and `url(...)` (closed or
+  not) and quoted strings are blanked, so URLs, data URIs and font names
+  never look like `#rrggbbaa`, `var()` or `min()`. Patterns spell out ASCII
+  token boundaries (`(^|[^0-9a-z_<opaque>-])var\(`) instead of `\b`, `\w`
+  or `\d`, whose meaning differs between PCRE (Elixir) and JavaScript.
+- A property ending in `*` in `rules.json` matches every property with that
+  prefix (`grid*`, `animation*`, `margin-inline*`, ...). Besides the weather
+  list, Chrome 38 drops individual transforms (`translate`, `rotate`,
+  `scale`), unprefixed `animation-*` (Chrome 43) and `mask-*`, logical
+  properties (`margin-inline-start`, `inset-block`, `inline-size`, ...),
+  `-webkit-backdrop-filter`, `display: contents/flow-root`, unprefixed
+  `min/max/fit-content` (Chrome 46; `-webkit-` works), space-separated
+  `rgb()/hsl()`, `place-*` and `justify-content: space-evenly` (Chrome 59/60),
+  unprefixed `writing-mode` and `column-*` multi-column properties (Chrome
+  48/50; `-webkit-` works), `overflow: clip`, `env()`, `color-mix()`,
+  `lab()/lch()/oklab()/oklch()/hwb()/color()` and `dvh`/`svh`/`lvh`/`vi`/`vb`/
+  `cq*` units. Unprefixed `transform`, `transition` and flexbox work.
 - A CSS value pattern with `properties` in `rules.json` only applies to those
   properties (`grid` to `display`, `sticky` to `position`), so a font named
   "Grid Sans" is fine.

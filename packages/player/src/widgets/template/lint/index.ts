@@ -66,7 +66,8 @@ interface RuleTable {
   css: Record<string, CssRule>;
   genericFontFamilies: string[];
   animationProperties: string[];
-  limits: { templateBytes: number };
+  limits: { templateBytes: number; cssCandidates: number };
+  opaque: string;
   rules: Record<
     string,
     { severity: LintSeverity; category: string; message: string }
@@ -77,6 +78,14 @@ interface RuleTable {
 export const TEMPLATE_LINT_RULES = rulesTable as unknown as RuleTable;
 
 const RULES = TEMPLATE_LINT_RULES;
+
+// A css property name ending in `*` matches every property with that prefix.
+const matchesProperty = (names: string[], prop: string) =>
+  names.some((name) =>
+    name.charAt(name.length - 1) === '*'
+      ? prop.indexOf(name.slice(0, -1)) === 0
+      : name === prop
+  );
 
 const CSS_RULES = Object.keys(RULES.css)
   .sort()
@@ -388,55 +397,114 @@ const styleMaps = (
   ),
 ];
 
+/** A value only known on the player: css patterns never read it as a token. */
+const OPAQUE = RULES.opaque;
+
+const unique = (texts: string[]) =>
+  texts.filter((text, i) => texts.indexOf(text) === i);
+
+const union = (values: Json[]) =>
+  unique(values.reduce<string[]>((a, v) => a.concat(renderings(v)), []));
+
 /**
- * The strings a style value can render: literals and the value-producing parts
- * of bindings (defaults, cases, branches...), in the precedence of
- * `resolveOption` (binding.ts), never key paths or comparison operands. Other
- * objects (`list` items) are resolved deeply, so all their values count.
+ * Every concatenation of one candidate per part, in order, at most
+ * `limits.cssCandidates`, plus enough concatenations that every candidate of
+ * every part renders in at least one (the k-th of each part, cycling). A part
+ * that renders nothing renders "" (as in `resolveConcatBinding`).
  */
-const strings = (value: Json): string[] => {
-  if (typeof value === 'string') return [value];
-  if (Array.isArray(value))
-    return value.reduce<string[]>((a, v) => a.concat(strings(v)), []);
-  if (!isObject(value)) return [];
-  if (typeof value.fmt === 'string')
-    return fmtSegments(value.fmt).reduce<string[]>(
-      (texts, segment) => texts.concat(fmtOutput(segment)),
-      []
-    );
-  const { list, first, switch: sw, cond, concat } = value;
-  if (isObject(list)) return strings([list.items, list.item, list.join]);
-  if (Array.isArray(first)) return strings(first);
-  if (has(value, 'switch'))
-    return isObject(sw) && isObject(sw.cases)
-      ? strings(objectValues(sw.cases))
-      : [];
-  if (has(value, 'cond'))
-    return isObject(cond) ? strings([cond.then, cond.else]) : [];
-  if (Array.isArray(concat)) return strings(concat);
-  if (has(value, 'key')) return strings(value.default);
-  return strings(objectValues(value));
+const combine = (parts: string[][]) => {
+  const choices = parts.map((texts) => (texts.length ? texts : ['']));
+  const product = choices.reduce<string[]>(
+    (acc, texts) => {
+      const next: string[] = [];
+      for (const head of acc) for (const text of texts) next.push(head + text);
+      return unique(next).slice(0, RULES.limits.cssCandidates);
+    },
+    ['']
+  );
+  const longest = choices.reduce((n, texts) => Math.max(n, texts.length), 0);
+  const covering: string[] = [];
+  for (let k = 0; k < longest; k++)
+    covering.push(choices.map((texts) => texts[k % texts.length]).join(''));
+  return unique(product.concat(covering));
 };
 
-// A fmt renders its literals and `default` fallbacks, never its paths or
-// formatter syntax; an invalid fmt renders nothing.
+// Integers render exactly; other numbers only keep their shape (digits and a
+// decimal point), so both implementations print them alike.
+const numberText = (value: number) => {
+  if (!isFinite(value)) return '0';
+  const whole = value < 0 ? Math.ceil(value) : Math.floor(value);
+  if (Math.abs(whole) >= 1e15) return '0';
+  return String(whole) + (whole === value ? '' : '.5');
+};
+
+/**
+ * The texts a style value can render: literals, and for bindings their
+ * possible outputs in the precedence of `resolveOption` (binding.ts): a key's
+ * value (OPAQUE) or default, switch cases, cond branches, `first` and `list`
+ * entries, and for `concat` and `fmt` every combination of their parts (a fmt
+ * placeholder renders OPAQUE or its `default`), never key paths, formatter
+ * syntax or comparison operands. Other objects are resolved deeply.
+ */
+const renderings = (value: Json): string[] => {
+  if (typeof value === 'string') return [value];
+  if (typeof value === 'number') return [numberText(value)];
+  if (typeof value === 'boolean') return [String(value)];
+  if (Array.isArray(value)) return union(value);
+  if (!isObject(value)) return [];
+  if (typeof value.fmt === 'string') {
+    const segments = fmtSegments(value.fmt);
+    return segments ? combine(segments.map(fmtOutput)) : [];
+  }
+  const { list, first, switch: sw, cond, concat } = value;
+  if (isObject(list)) return union([list.items, list.item, list.join]);
+  if (Array.isArray(first)) return union(first);
+  if (has(value, 'switch'))
+    return isObject(sw) && isObject(sw.cases)
+      ? union(objectValues(sw.cases))
+      : [];
+  if (has(value, 'cond'))
+    return isObject(cond) ? union([cond.then, cond.else]) : [];
+  if (Array.isArray(concat)) return combine(concat.map(renderings));
+  if (has(value, 'key'))
+    return unique([OPAQUE].concat(renderings(value.default)));
+  return union(objectValues(value));
+};
+
 const fmtOutput = (segment: FmtSegment): string[] =>
   'literal' in segment
     ? [segment.literal]
-    : segment.formatters
-        .filter(({ name, args }) => name === 'default' && args.length === 1)
-        .map(({ args }) => args[0]);
+    : [OPAQUE].concat(
+        segment.formatters
+          .filter(({ name, args }) => name === 'default' && args.length === 1)
+          .map(({ args }) => args[0])
+      );
 
-const fmtSegments = (fmt: string): FmtSegment[] => {
+// An invalid fmt renders nothing.
+const fmtSegments = (fmt: string): FmtSegment[] | null => {
   try {
     return parseFmt(fmt);
   } catch (error) {
-    return [];
+    return null;
   }
 };
 
 const objectValues = (object: Json): Json[] =>
-  isObject(object) ? Object.keys(object).map((key) => object[key]) : [];
+  isObject(object) ? sortedKeys(object).map((key) => object[key]) : [];
+
+/**
+ * The CSS text patterns read: ASCII lowercased, with url(...) contents
+ * (closed or not) and quoted strings blanked, so URLs, data URIs and font
+ * names never look like tokens.
+ */
+const cssText = (text: string) =>
+  text
+    .replace(/[A-Z]+/g, (upper) => upper.toLowerCase())
+    .replace(
+      /url\(([ \t\n\r\f]*"[^"]*"[ \t\n\r\f]*|[ \t\n\r\f]*'[^']*'[ \t\n\r\f]*|[^)]*)(\)|$)/g,
+      'url()'
+    )
+    .replace(/"[^"]*"|'[^']*'/g, '""');
 
 const genericFallback = (value: string) => {
   const families = value.split(',');
@@ -459,18 +527,16 @@ const css = (
     for (const prop of sortedKeys(style)) {
       const value = style[prop];
       const propPath = join(stylePath, prop);
-      const texts = strings(value).map((s) =>
-        s.replace(/url\([^)]*\)/g, 'url()')
-      );
+      const texts = renderings(value).map(cssText);
 
       for (const rule of CSS_RULES) {
         if (rule.fontScaleOnly && !ctx.fontScale) continue;
         const features = [
-          ...(rule.properties.indexOf(prop) >= 0 ? [prop] : []),
+          ...(matchesProperty(rule.properties, prop) ? [prop] : []),
           ...rule.values
             .filter(
               ({ regex, only }) =>
-                (!only || only.indexOf(prop) >= 0) &&
+                (!only || matchesProperty(only, prop)) &&
                 texts.some((text) => regex.test(text))
             )
             .map(({ name }) => name),
@@ -535,7 +601,7 @@ const binding = (value: Json, path: string, node: Json, acc: Acc) => {
   bindingShape(bindingKind(value), value, path, node, acc);
   stringKey(value, path, acc);
   if (typeof value.fmt === 'string') {
-    for (const segment of fmtSegments(value.fmt)) {
+    for (const segment of fmtSegments(value.fmt) || []) {
       if ('path' in segment) dataKey(acc, segment.path, join(path, 'fmt'));
     }
   }
@@ -703,7 +769,9 @@ const animations = (
     acc.findings.push(finding('animation-transform-style', animPath, node));
   }
   if (
-    strings(objectValues(node.style)).some((s) => s.indexOf('data:image') >= 0)
+    renderings(objectValues(node.style)).some(
+      (s) => s.indexOf('data:image') >= 0
+    )
   ) {
     acc.findings.push(finding('animated-data-uri', animPath, node));
   }

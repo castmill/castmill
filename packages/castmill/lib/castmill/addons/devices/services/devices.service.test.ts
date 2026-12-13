@@ -425,6 +425,23 @@ describe('DevicesService - Andromote', () => {
     );
   });
 
+  it('requests updates and exposes refusal codes', async () => {
+    const payload = { installation: null, session: null };
+    respond(payload);
+    expect(await DevicesService.updateAndromote(baseUrl, deviceId)).toEqual(
+      payload
+    );
+    expect(fetch).toHaveBeenLastCalledWith(
+      `${root}/update`,
+      expect.objectContaining({ method: 'POST' })
+    );
+
+    respond({ error: 'session_open' }, 409);
+    await expect(
+      DevicesService.updateAndromote(baseUrl, deviceId)
+    ).rejects.toMatchObject({ message: 'session_open', status: 409 });
+  });
+
   it('throws HttpError with the status on failures', async () => {
     respond({ errors: { detail: 'Forbidden' } }, 403);
     await expect(

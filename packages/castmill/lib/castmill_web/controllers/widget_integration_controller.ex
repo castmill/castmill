@@ -582,24 +582,14 @@ defmodule CastmillWeb.WidgetIntegrationController do
       is_nil(current_actor) ->
         {:error, :unauthorized, "Authentication required"}
 
+      is_nil(Widgets.get_organization_widget_config(organization_id, widget_id, widget_config_id)) ->
+        {:error, :not_found, "Widget config not found"}
+
+      Organizations.has_access(organization_id, current_actor.id, "playlists", :show) ->
+        :ok
+
       true ->
-        with {:ok, widget_config} <- get_widget_config_or_error(widget_config_id),
-             true <- widget_config.widget_id == widget_id,
-             ^organization_id <-
-               Widgets.get_organization_id_for_widget_config(widget_config.id) do
-          if Organizations.has_access(
-               organization_id,
-               current_actor.id,
-               "playlists",
-               :show
-             ) do
-            :ok
-          else
-            {:error, :forbidden, "You don't have access to this widget data"}
-          end
-        else
-          _ -> {:error, :not_found, "Widget config not found"}
-        end
+        {:error, :forbidden, "You don't have access to this widget data"}
     end
   end
 
