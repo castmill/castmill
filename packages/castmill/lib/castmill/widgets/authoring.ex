@@ -141,12 +141,8 @@ defmodule Castmill.Widgets.Authoring do
   The draft of an organization's own widget, created from its published version
   on first access. Returns `{:ok, draft}` or `{:error, :not_found}`.
   """
-  def get_draft(organization_id, widget_id) do
-    case Widgets.get_organization_widget(organization_id, widget_id) do
-      %Widget{} = widget -> {:ok, ensure_draft(widget)}
-      nil -> {:error, :not_found}
-    end
-  end
+  def get_draft(organization_id, widget_id),
+    do: with_own_widget(organization_id, widget_id, :share, &ensure_draft/1)
 
   @doc """
   Applies `ops` (see `Castmill.Widgets.Authoring.Ops`) to the draft of an
@@ -161,34 +157,32 @@ defmodule Castmill.Widgets.Authoring do
   """
   def apply_ops(organization_id, actor_id, widget_id, base_revision, ops)
       when is_integer(base_revision) do
-    with {:ok, draft} <- get_draft(organization_id, widget_id) do
-      Repo.transaction(fn ->
-        draft = lock_draft(draft)
+    with_own_widget(organization_id, widget_id, :share, fn widget ->
+      draft = locked_draft(widget)
 
-        with {:ok, since} <- writes_since(draft, base_revision),
-             {:ok, %{document: document, touched: touched, reads: reads, assigned_ids: ids}} <-
-               apply_to(draft, base_revision, ops),
-             :ok <- validate_document(document),
-             :ok <- if(Ops.overlap?(touched ++ reads, since), do: :conflict, else: :ok),
-             {:ok, draft} <- write(draft, document, ops, touched, actor_id) do
-          {draft, ids}
-        else
-          :conflict -> Repo.rollback({:conflict, draft})
-          {:error, reason} -> Repo.rollback(reason)
-        end
-      end)
-      |> case do
-        {:ok, {draft, ids}} ->
-          # The ops don't carry the `$id`s given to new nodes: clients refetch.
-          broadcast(draft, if(ids == [], do: ops, else: nil), actor_id)
-          {:ok, %{draft: draft, report: report(draft), assigned_ids: ids}}
-
-        {:error, {:conflict, draft}} ->
-          {:error, :conflict, draft}
-
-        error ->
-          error
+      with {:ok, since} <- writes_since(draft, base_revision),
+           {:ok, %{document: document, touched: touched, reads: reads, assigned_ids: ids}} <-
+             apply_to(draft, base_revision, ops),
+           :ok <- validate_document(document),
+           :ok <- if(Ops.overlap?(touched ++ reads, since), do: :conflict, else: :ok),
+           {:ok, draft} <- write(draft, document, ops, touched, actor_id) do
+        {draft, ids}
+      else
+        :conflict -> Repo.rollback({:conflict, draft})
+        {:error, reason} -> Repo.rollback(reason)
       end
+    end)
+    |> case do
+      {:ok, {draft, ids}} ->
+        # The ops don't carry the `$id`s given to new nodes: clients refetch.
+        broadcast(draft, if(ids == [], do: ops, else: nil), actor_id)
+        {:ok, %{draft: draft, report: report(draft), assigned_ids: ids}}
+
+      {:error, {:conflict, draft}} ->
+        {:error, :conflict, draft}
+
+      error ->
+        error
     end
   end
 
@@ -232,16 +226,10 @@ defmodule Castmill.Widgets.Authoring do
   `{:ok, widget}`, `{:error, :not_found}` or `{:error, changeset}`.
   """
   def update_details(organization_id, actor_id, widget_id, attrs) do
-    with %Widget{} = widget <-
-           Widgets.get_organization_widget(organization_id, widget_id) || {:error, :not_found},
-         {:ok, {widget, written}} <-
-           Repo.transaction(fn ->
-             # publish/4's lock order (widget, then draft).
-             Widgets.lock_widget!(widget.id)
-             draft = Repo.get_by(WidgetDraft, widget_id: widget.id)
+    with {:ok, {widget, written}} <-
+           with_own_widget(organization_id, widget_id, :update, fn current ->
+             draft = Repo.get_by(WidgetDraft, widget_id: current.id)
              draft = draft && lock_draft(draft)
-
-             current = Repo.get!(Widget, widget.id)
 
              with {:ok, updated} <- Widgets.update_organization_widget(current, attrs),
                   {:ok, written} <- sync_description(draft, current, updated, actor_id) do
@@ -285,30 +273,28 @@ defmodule Castmill.Widgets.Authoring do
   `{:ok, %{draft, report}}`, `{:error, :not_found}` or `{:error, :not_published}`.
   """
   def discard_draft(organization_id, actor_id, widget_id) do
-    with %Widget{published: true} = widget <-
-           Widgets.get_organization_widget(organization_id, widget_id) || {:error, :not_found},
-         draft = ensure_draft(widget),
-         {:ok, {draft, dropped_keys}} <-
-           Repo.transaction(fn ->
-             # publish/4's lock order, so a concurrent publish is seen whole.
-             Packages.lock_slug(widget.slug)
-             Widgets.lock_widget!(widget.id)
-             widget = Repo.get!(Widget, widget.id)
-             draft = lock_draft(draft)
-             {document, asset_keys} = published_document(widget)
-             document = put_ids(document)
+    # publish/4's slug lock, so a concurrent publish is seen whole.
+    with_own_widget(organization_id, widget_id, :update, &lock_slug/1, fn
+      %Widget{published: true} = widget ->
+        draft = locked_draft(widget)
+        {document, asset_keys} = published_document(widget)
 
-             case write(draft, document, [], [""], actor_id, asset_keys: asset_keys) do
-               {:ok, updated} -> {updated, draft.asset_keys -- asset_keys}
-               {:error, reason} -> Repo.rollback(reason)
-             end
-           end) do
-      Packages.release_assets(widget.slug, dropped_keys)
-      broadcast(draft, nil, actor_id)
-      {:ok, %{draft: draft, report: report(draft)}}
-    else
-      %Widget{} -> {:error, :not_published}
-      error -> error
+        case write(draft, put_ids(document), [], [""], actor_id, asset_keys: asset_keys) do
+          {:ok, updated} -> {widget, updated, draft.asset_keys -- asset_keys}
+          {:error, reason} -> Repo.rollback(reason)
+        end
+
+      %Widget{} ->
+        Repo.rollback(:not_published)
+    end)
+    |> case do
+      {:ok, {widget, draft, dropped_keys}} ->
+        Packages.release_assets(widget.slug, dropped_keys)
+        broadcast(draft, nil, actor_id)
+        {:ok, %{draft: draft, report: report(draft)}}
+
+      error ->
+        error
     end
   end
 
@@ -325,54 +311,47 @@ defmodule Castmill.Widgets.Authoring do
   `{:error, :conflict, current_draft}` when the draft is not at `base_revision`.
   """
   def publish(organization_id, actor_id, widget_id, base_revision) do
-    with {:ok, draft} <- get_draft(organization_id, widget_id) do
-      widget = Widgets.get_widget(draft.widget_id)
+    # Lock order: slug (assets), widget (playlist items hold a share lock on it
+    # while saving their options), draft.
+    with_own_widget(organization_id, widget_id, :update, &lock_slug/1, fn widget ->
+      draft = locked_draft(widget)
 
-      Repo.transaction(fn ->
-        # Lock order: slug (assets), widget (playlist items hold a share lock on
-        # it while saving their options), draft.
-        Packages.lock_slug(widget.slug)
-        Widgets.lock_widget!(widget.id)
-        widget = Repo.get!(Widget, widget.id)
-        draft = lock_draft(draft)
-
-        with :ok <- if(draft.revision == base_revision, do: :ok, else: :conflict),
-             {:ok, attrs} <- compile(WidgetDraft.document(draft)),
-             report = report(draft),
-             :ok <- if(report.valid, do: :ok, else: {:error, {:invalid, report}}),
-             changeset =
-               widget
-               |> Widget.changeset(attrs)
-               |> Ecto.Changeset.put_change(:published, true),
-             :ok <- compatible(widget, changeset),
-             {:ok, widget} <- Repo.update(changeset),
-             {:ok, version, pruned_keys} <-
-               Packages.record_version(widget, package(widget, draft), actor_id) do
-          {widget, draft, version, report, pruned_keys}
-        else
-          :conflict -> Repo.rollback({:conflict, draft})
-          {:error, reason} -> Repo.rollback(reason)
-        end
-      end)
-      |> case do
-        {:ok, {widget, draft, version, report, pruned_keys}} ->
-          Packages.release_assets(widget.slug, pruned_keys)
-          Packages.notify_playlists(widget.id)
-          broadcast(draft, nil, actor_id, %{published_version: version})
-
-          {:ok,
-           %{
-             widget: Widgets.put_access(widget, organization_id),
-             version: version,
-             report: report
-           }}
-
-        {:error, {:conflict, draft}} ->
-          {:error, :conflict, draft}
-
-        error ->
-          error
+      with :ok <- if(draft.revision == base_revision, do: :ok, else: :conflict),
+           {:ok, attrs} <- compile(WidgetDraft.document(draft)),
+           report = report(draft),
+           :ok <- if(report.valid, do: :ok, else: {:error, {:invalid, report}}),
+           changeset =
+             widget
+             |> Widget.changeset(attrs)
+             |> Ecto.Changeset.put_change(:published, true),
+           :ok <- compatible(widget, changeset),
+           {:ok, widget} <- Repo.update(changeset),
+           {:ok, version, pruned_keys} <-
+             Packages.record_version(widget, package(widget, draft), actor_id) do
+        {widget, draft, version, report, pruned_keys}
+      else
+        :conflict -> Repo.rollback({:conflict, draft})
+        {:error, reason} -> Repo.rollback(reason)
       end
+    end)
+    |> case do
+      {:ok, {widget, draft, version, report, pruned_keys}} ->
+        Packages.release_assets(widget.slug, pruned_keys)
+        Packages.notify_playlists(widget.id)
+        broadcast(draft, nil, actor_id, %{published_version: version})
+
+        {:ok,
+         %{
+           widget: Widgets.put_access(widget, organization_id),
+           version: version,
+           report: report
+         }}
+
+      {:error, {:conflict, draft}} ->
+        {:error, :conflict, draft}
+
+      error ->
+        error
     end
   end
 
@@ -678,18 +657,16 @@ defmodule Castmill.Widgets.Authoring do
   `:network_storage_exceeded` or a storage error.
   """
   def put_asset(organization_id, actor_id, widget_id, category, name, filename, body) do
-    with {:ok, draft} <- get_draft(organization_id, widget_id),
-         :ok <- valid_asset_name(name),
+    with :ok <- valid_asset_name(name),
          {:ok, content_type} <-
            invalid_asset(PackageProcessor.validate_asset(category, filename, body)) do
-      slug = Widgets.get_widget(draft.widget_id).slug
       ext = filename |> Path.extname() |> String.downcase()
       # The whole name keeps paths unique ("logo" and "logo.png" are two assets).
       path = "assets/#{category}/#{name}#{ext}"
+      lock_assets = &Packages.lock_assets([&1.slug], quota: organization_id)
 
-      Repo.transaction(fn ->
-        Packages.lock_assets([slug], quota: organization_id)
-        draft = lock_draft(draft)
+      with_own_widget(organization_id, widget_id, :share, lock_assets, fn %{slug: slug} = widget ->
+        draft = locked_draft(widget)
         key = Packages.asset_key(slug, path, body)
         old_entry = asset_entry(draft.assets, category, name)
 
@@ -700,15 +677,15 @@ defmodule Castmill.Widgets.Authoring do
           {op, assets} = put_manifest(draft.assets, category, name, entry)
 
           case write_assets(draft, assets, op, category, name, old_entry["key"], key, actor_id) do
-            {:ok, result} -> result
-            {:error, reason} -> Repo.rollback({reason, key})
+            {:ok, result} -> Tuple.insert_at(result, 0, slug)
+            {:error, reason} -> Repo.rollback({reason, slug, key})
           end
         else
           {:error, reason} -> Repo.rollback(reason)
         end
       end)
       |> case do
-        {:ok, {draft, op, dropped}} ->
+        {:ok, {slug, draft, op, dropped}} ->
           Packages.release_assets(slug, dropped)
           broadcast(draft, [op], actor_id)
 
@@ -716,7 +693,7 @@ defmodule Castmill.Widgets.Authoring do
            %{draft: draft, report: report(draft), reference: "{{asset:#{category}.#{name}}}"}}
 
         # The stored file is unused when the write fails.
-        {:error, {reason, key}} when is_binary(key) ->
+        {:error, {reason, slug, key}} when is_binary(key) ->
           Packages.release_assets(slug, [key])
           {:error, reason}
 
@@ -733,41 +710,37 @@ defmodule Castmill.Widgets.Authoring do
   Returns `{:ok, %{draft, report}}` or `{:error, reason}`.
   """
   def delete_asset(organization_id, actor_id, widget_id, category, name) do
-    with {:ok, draft} <- get_draft(organization_id, widget_id),
-         %{} <- asset_entry(draft.assets, category, name) || {:error, :not_found} do
-      slug = Widgets.get_widget(draft.widget_id).slug
-      reference = ~r/\{\{\s*asset:#{Regex.escape(category)}\.#{Regex.escape(name)}\s*\}\}/
+    reference = ~r/\{\{\s*asset:#{Regex.escape(category)}\.#{Regex.escape(name)}\s*\}\}/
 
-      Repo.transaction(fn ->
-        draft = lock_draft(draft)
-        entry = asset_entry(draft.assets, category, name)
+    with_own_widget(organization_id, widget_id, :share, fn widget ->
+      draft = locked_draft(widget)
+      entry = asset_entry(draft.assets, category, name)
 
-        cond do
-          is_nil(entry) ->
-            Repo.rollback(:not_found)
+      cond do
+        is_nil(entry) ->
+          Repo.rollback(:not_found)
 
-          references?(draft, [reference | direct_references(entry)]) ->
-            Repo.rollback(:asset_in_use)
+        references?(draft, [reference | direct_references(entry)]) ->
+          Repo.rollback(:asset_in_use)
 
-          true ->
-            assets = Map.update!(draft.assets, category, &Map.delete(&1, name))
-            op = %{"op" => "remove", "path" => Ops.pointer(["assets", category, name])}
+        true ->
+          assets = Map.update!(draft.assets, category, &Map.delete(&1, name))
+          op = %{"op" => "remove", "path" => Ops.pointer(["assets", category, name])}
 
-            case write_assets(draft, assets, op, category, name, entry["key"], nil, actor_id) do
-              {:ok, result} -> result
-              {:error, reason} -> Repo.rollback(reason)
-            end
-        end
-      end)
-      |> case do
-        {:ok, {draft, op, dropped}} ->
-          Packages.release_assets(slug, dropped)
-          broadcast(draft, [op], actor_id)
-          {:ok, %{draft: draft, report: report(draft)}}
-
-        error ->
-          error
+          case write_assets(draft, assets, op, category, name, entry["key"], nil, actor_id) do
+            {:ok, result} -> Tuple.insert_at(result, 0, widget.slug)
+            {:error, reason} -> Repo.rollback(reason)
+          end
       end
+    end)
+    |> case do
+      {:ok, {slug, draft, op, dropped}} ->
+        Packages.release_assets(slug, dropped)
+        broadcast(draft, [op], actor_id)
+        {:ok, %{draft: draft, report: report(draft)}}
+
+      error ->
+        error
     end
   end
 
@@ -1016,6 +989,32 @@ defmodule Castmill.Widgets.Authoring do
   defp package_source(_fields, _content), do: nil
 
   defp default_fixture, do: %{"name" => @default_fixture, "options" => %{}, "data" => %{}}
+
+  # Runs `fun.(widget)` in a transaction holding a lock on the row of the
+  # organization's own widget (`:share`, or `:update` to write the row), taken
+  # after `before.(widget)` (asset locks, which come first in the lock order)
+  # and before the draft's lock. The ownership is checked again on the locked
+  # row (a transfer, `Widgets.set_widget_scope/2`, locks it for update), so it
+  # holds until commit. `fun` returns the result or rolls back. Returns
+  # `{:ok, result}` or `{:error, reason}` (`:not_found` when not owned).
+  defp with_own_widget(organization_id, widget_id, lock, before \\ & &1, fun) do
+    with %Widget{} = widget <-
+           Widgets.get_organization_widget(organization_id, widget_id) || {:error, :not_found} do
+      Repo.transaction(fn ->
+        before.(widget)
+
+        case Widgets.get_organization_widget(organization_id, widget.id, lock: lock) do
+          %Widget{} = widget -> fun.(widget)
+          nil -> Repo.rollback(:not_found)
+        end
+      end)
+    end
+  end
+
+  defp lock_slug(%Widget{slug: slug}), do: Packages.lock_slug(slug)
+
+  # The widget's draft (created on first access), locked for update.
+  defp locked_draft(%Widget{} = widget), do: widget |> ensure_draft() |> lock_draft()
 
   defp lock_draft(%WidgetDraft{id: id}),
     do: Repo.one!(from(d in WidgetDraft, where: d.id == ^id, lock: "FOR UPDATE"))
