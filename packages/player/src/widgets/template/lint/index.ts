@@ -920,6 +920,10 @@ const texts = (value: Json) => {
 /**
  * `texts` for checks other than the css rules, on a render budget of their own,
  * so they do not depend on where in the walk the css checks ran out of it.
+ * Running out of this budget renders OPAQUE (any text), which each check reads
+ * as it reads a value only known on the player, and leaves the css budget state
+ * exactly as it was: it never hides css findings nor reports
+ * `bindings-too-complex`.
  */
 const ownBudgetTexts = (value: Json) => {
   const [budget, complex] = [renderBudget, tooComplex];
@@ -929,7 +933,7 @@ const ownBudgetTexts = (value: Json) => {
     return texts(value);
   } finally {
     renderBudget = budget;
-    tooComplex = complex || tooComplex;
+    tooComplex = complex;
   }
 };
 

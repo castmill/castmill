@@ -555,7 +555,10 @@ defmodule Castmill.Widgets.TemplateLint do
   end
 
   # `texts` for checks other than the css rules, on a render budget of their own, so
-  # they do not depend on where in the walk the css checks ran out of it.
+  # they do not depend on where in the walk the css checks ran out of it. Running out of
+  # this budget renders @unknown (any text), which each check reads as it reads a value
+  # only known on the player, and leaves the css budget state exactly as it was: it
+  # never hides css findings nor reports `bindings-too-complex`.
   defp own_budget_texts(value) do
     {budget, complex} = {Process.get(@render_budget), Process.get(@too_complex)}
     Process.put(@render_budget, @rendered_bytes)
@@ -565,7 +568,7 @@ defmodule Castmill.Widgets.TemplateLint do
       texts(value)
     after
       Process.put(@render_budget, budget)
-      if complex, do: Process.put(@too_complex, true)
+      Process.put(@too_complex, complex)
     end
   end
 
