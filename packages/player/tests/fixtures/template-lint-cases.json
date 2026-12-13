@@ -9655,7 +9655,7 @@
           "path": "/template/components/3/opts/images",
           "node_name": "carousel-string",
           "params": {
-            "expected": "array",
+            "expected": "array of strings",
             "opt": "images",
             "type": "image-carousel"
           }
@@ -9665,7 +9665,7 @@
         "/template/components/0/opts/items: opts.items of a paginated-list must be a JSON array or a binding.",
         "/template/components/1/opts/items: opts.items of a scroller must be a JSON array or a binding.",
         "/template/components/2/opts/containers: opts.containers of a layout must be a JSON array of objects or a binding.",
-        "/template/components/3/opts/images: opts.images of a image-carousel must be a JSON array or a binding."
+        "/template/components/3/opts/images: opts.images of a image-carousel must be a JSON array of strings or a binding."
       ]
     },
     {
@@ -9784,6 +9784,127 @@
         "/template/components/0/opts/containers/2: opts.containers of a layout must be a JSON array of objects or a binding.",
         "/template/components/0/opts/containers/3: opts.containers of a layout must be a JSON array of objects or a binding.",
         "/template/components/0/opts/containers/4: opts.containers of a layout must be a JSON array of objects or a binding."
+      ]
+    },
+    {
+      "name": "image-carousel images must be strings when listed literally; bound arrays are checked on the player",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "image-carousel",
+              "name": "entries",
+              "opts": {
+                "images": [
+                  42,
+                  null,
+                  {},
+                  [],
+                  {
+                    "key": "options.image"
+                  },
+                  "https://example.com/a.png"
+                ],
+                "imageDuration": 5
+              }
+            },
+            {
+              "type": "image-carousel",
+              "name": "strings",
+              "opts": {
+                "images": [
+                  "https://example.com/a.png",
+                  "https://example.com/b.png"
+                ],
+                "imageDuration": 5
+              }
+            },
+            {
+              "type": "image-carousel",
+              "name": "bound",
+              "opts": {
+                "images": {
+                  "key": "options.images"
+                },
+                "imageDuration": 5
+              }
+            },
+            {
+              "type": "image-carousel",
+              "name": "unset",
+              "opts": {
+                "images": null,
+                "imageDuration": 5
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "opt-type",
+          "path": "/template/components/0/opts/images/0",
+          "node_name": "entries",
+          "params": {
+            "expected": "array of strings",
+            "opt": "images",
+            "type": "image-carousel"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "opt-type",
+          "path": "/template/components/0/opts/images/1",
+          "node_name": "entries",
+          "params": {
+            "expected": "array of strings",
+            "opt": "images",
+            "type": "image-carousel"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "opt-type",
+          "path": "/template/components/0/opts/images/2",
+          "node_name": "entries",
+          "params": {
+            "expected": "array of strings",
+            "opt": "images",
+            "type": "image-carousel"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "opt-type",
+          "path": "/template/components/0/opts/images/3",
+          "node_name": "entries",
+          "params": {
+            "expected": "array of strings",
+            "opt": "images",
+            "type": "image-carousel"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "opt-type",
+          "path": "/template/components/0/opts/images/4",
+          "node_name": "entries",
+          "params": {
+            "expected": "array of strings",
+            "opt": "images",
+            "type": "image-carousel"
+          }
+        }
+      ],
+      "messages": [
+        "/template/components/0/opts/images/0: opts.images of a image-carousel must be a JSON array of strings or a binding.",
+        "/template/components/0/opts/images/1: opts.images of a image-carousel must be a JSON array of strings or a binding.",
+        "/template/components/0/opts/images/2: opts.images of a image-carousel must be a JSON array of strings or a binding.",
+        "/template/components/0/opts/images/3: opts.images of a image-carousel must be a JSON array of strings or a binding.",
+        "/template/components/0/opts/images/4: opts.images of a image-carousel must be a JSON array of strings or a binding."
       ]
     },
     {

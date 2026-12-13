@@ -439,6 +439,10 @@ export const resolveOption = (
 export const isPlainObject = (value: unknown): value is Record<string, any> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/** A JSON string. */
+export const isString = (value: unknown): value is string =>
+  typeof value === 'string';
+
 /**
  * Resolves an option the player iterates (list items, layout containers):
  * anything but an array, such as a binding to an object, renders as empty,
