@@ -428,14 +428,19 @@ defmodule Castmill.Widgets do
 
   @doc """
   Gets a widget owned by the organization (organization scope), otherwise nil.
+
+  Pass `lock: :share` (or `:update`) inside a transaction to lock the widget row
+  as it is read, so its ownership (changed by `set_widget_scope/2`, which locks
+  the row for update) stays valid until the transaction ends. A concurrent scope
+  change is waited for and the ownership checked on the row it left.
   """
-  def get_organization_widget(organization_id, widget_id) do
+  def get_organization_widget(organization_id, widget_id, opts \\ []) do
     with {:ok, id} <- cast_widget_id(widget_id),
          {:ok, organization_id} <- Ecto.UUID.cast(organization_id),
          %Widget{} = widget <-
-           Repo.one(
-             from(w in Widget, where: w.id == ^id and w.organization_id == ^organization_id)
-           ) do
+           from(w in Widget, where: w.id == ^id and w.organization_id == ^organization_id)
+           |> lock_row(opts[:lock])
+           |> Repo.one() do
       widget |> sanitize_widget_assets() |> put_access(organization_id)
     else
       _ -> nil
@@ -461,6 +466,10 @@ defmodule Castmill.Widgets do
     do: "organization"
 
   def scope(%Widget{}), do: "unassigned"
+
+  defp lock_row(query, :share), do: lock(query, "FOR SHARE")
+  defp lock_row(query, :update), do: lock(query, "FOR UPDATE")
+  defp lock_row(query, nil), do: query
 
   # Lock first, in its own statement: a scope change holds the row FOR UPDATE, and
   # the availability check after it then runs with a fresh snapshot that includes it.
