@@ -873,6 +873,22 @@ defmodule Castmill.Widgets.AuthoringTest do
       assert cloned.asset_keys == ["widget-assets/x/1/a.png"]
     end
 
+    test "shortens a full-length name to fit the uniqueness suffix", ctx do
+      # 255 codepoints; the two-codepoint grapheme straddles the cut and is dropped whole.
+      base = String.pad_trailing("#{System.unique_integer([:positive])}", 250, "a")
+      source = widget_fixture(%{name: base <> "é" <> "bcd"})
+
+      assert {:ok, %{widget: clone}} =
+               Authoring.clone(ctx.organization.id, ctx.user.id, source.id)
+
+      assert clone.name == base <> " (2)"
+
+      assert {:ok, %{widget: again}} =
+               Authoring.clone(ctx.organization.id, ctx.user.id, source.id)
+
+      assert again.name == base <> " (3)"
+    end
+
     test "widgets that are not available can't be cloned", ctx do
       other = organization_fixture(%{network_id: ctx.network.id, name: "Other"})
       %{widget: widget} = create(ctx)
