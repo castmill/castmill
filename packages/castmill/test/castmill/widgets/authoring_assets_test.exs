@@ -231,6 +231,33 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     assert {:lock, "widget-package:clone-source"} in queries
   end
 
+  test "releasing keeps keys any widget row's icons or fonts reference", ctx do
+    test = self()
+    delete = fn key -> send(test, {:deleted, key}) && :ok end
+    icon = "widget-assets/clone-source/0123456789abcdef/icon.png"
+    small = "widget-assets/clone-source/1123456789abcdef/small.png"
+    font = "widget-assets/clone-source/2123456789abcdef/fonts/a.woff2"
+
+    # A clone keeps its source's icon and font URLs on its row, outside its draft.
+    clone =
+      widget_fixture(%{
+        is_system: false,
+        organization_id: ctx.organization.id,
+        icon: "https://cdn.test/" <> icon,
+        small_icon: "https://cdn.test/" <> small,
+        fonts: [%{"name" => "A", "url" => "https://cdn.test/" <> font}]
+      })
+
+    Packages.release_assets("clone-source", [icon, small, font], delete: delete)
+    refute_received {:deleted, _}
+
+    clone |> Ecto.Changeset.change(icon: nil, small_icon: nil, fonts: []) |> Repo.update!()
+    Packages.release_assets("clone-source", [], delete: delete)
+    assert_received {:deleted, ^icon}
+    assert_received {:deleted, ^small}
+    assert_received {:deleted, ^font}
+  end
+
   test "clone reads its source holding the source's asset lock", ctx do
     source = create(ctx)
     {:ok, _} = put(ctx, source, "logo", image(10))

@@ -508,10 +508,11 @@ defmodule Castmill.Widgets.Packages do
     :ok
   end
 
-  # The keys among `keys` that saved playlist items of any widget still
-  # reference (clones share keys), e.g. an asset URL the playlist editor copied
-  # from an option's default. Matched by their content-hash directory, so files
-  # with the same content are kept together.
+  # The keys among `keys` that saved playlist items or widget rows of any widget
+  # still reference (clones share keys), e.g. an asset URL the playlist editor
+  # copied from an option's default, or a clone's icon copied from its source.
+  # Matched by their content-hash directory, so files with the same content are
+  # kept together.
   defp saved_references([]), do: MapSet.new()
 
   defp saved_references(keys) do
@@ -531,7 +532,16 @@ defmodule Castmill.Widgets.Packages do
         fragment("strpos(?::text, ?) > 0", wc.options, ^dir) or
           fragment("strpos(?::text, ?) > 0", wc.data, ^dir)
     )
-    |> Repo.exists?()
+    |> Repo.exists?() or
+      from(w in Widget,
+        where:
+          fragment("strpos(?, ?) > 0", w.icon, ^dir) or
+            fragment("strpos(?, ?) > 0", w.small_icon, ^dir) or
+            fragment("strpos(?::text, ?) > 0", w.fonts, ^dir) or
+            fragment("strpos(?::text, ?) > 0", w.template, ^dir) or
+            fragment("strpos(?::text, ?) > 0", w.assets, ^dir)
+      )
+      |> Repo.exists?()
   end
 
   defp widget_attrs(widget_data, slug, urls) do

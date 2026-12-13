@@ -66,10 +66,14 @@ defmodule Castmill.Workers.JobRecovery do
   ## Options
 
     * `:max_age_hours` — Only recover media stuck for at most this many hours.
-      Defaults to 168 (7 days). Older media is marked `:failed` directly.
+      Defaults to `Castmill.Quotas.upload_reservation_ttl_hours/0`, after
+      which the media no longer reserves storage. Older media is marked
+      `:failed` directly.
   """
   def recover_stuck_media(opts \\ []) do
-    max_age_hours = Keyword.get(opts, :max_age_hours, 168)
+    max_age_hours =
+      Keyword.get(opts, :max_age_hours, Castmill.Quotas.upload_reservation_ttl_hours())
+
     cutoff = DateTime.utc_now() |> DateTime.add(-max_age_hours * 3600, :second)
 
     # Fetch media stuck in processing states

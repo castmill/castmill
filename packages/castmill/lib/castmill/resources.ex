@@ -1796,6 +1796,83 @@ defmodule Castmill.Resources do
   end
 
   @doc """
+  Updates a media's transcoding `fields` (a keyword list such as
+  `status: :transcoding, status_message: "50"`) only while its upload still
+  reserves storage (`Castmill.Quotas.reserving_uploads/1`), so a job can never
+  bring back a media that is already `:ready` or `:failed`, or whose
+  reservation has lapsed, without reserving its storage again. Returns `:ok`
+  or `{:error, :not_transcoding}`.
+  """
+  def update_media_transcode(media_id, fields) do
+    now = NaiveDateTime.utc_now() |> NaiveDateTime.truncate(:second)
+
+    from(m in Castmill.Quotas.reserving_uploads(Media), where: m.id == ^media_id)
+    |> Repo.update_all(set: Keyword.put(fields, :updated_at, now))
+    |> case do
+      {1, _} -> :ok
+      {0, _} -> {:error, :not_transcoding}
+    end
+  end
+
+  @doc """
+  Ends a media's transcoding successfully: stores its transcoded `files`
+  (`%{context => {uri, size, mimetype}}`) and sets it `:ready` in one
+  transaction under the storage quota lock (`Castmill.Quotas.lock_storage/1`),
+  so its files replace its upload reservation atomically. Only a media still
+  reserving storage can complete (`update_media_transcode/2`). Returns
+  `{:ok, %{context => %Castmill.Files.File{}}}` or `{:error, reason}`.
+  """
+  def complete_media_transcode(media_id, organization_id, files) do
+    Repo.transaction(fn ->
+      Castmill.Quotas.lock_storage(organization_id)
+
+      with {:error, reason} <-
+             update_media_transcode(media_id, status: :ready, status_message: "100") do
+        Repo.rollback(reason)
+      end
+
+      Map.new(files, fn {context, {uri, size, mimetype}} ->
+        attrs = %{
+          media_id: media_id,
+          name: "#{media_id}-#{context}",
+          uri: uri,
+          size: size,
+          organization_id: organization_id,
+          mimetype: mimetype
+        }
+
+        with {:ok, file} <- Castmill.Files.create_file(attrs),
+             {:ok, _} <- Castmill.Files.add_file_to_media(file.id, media_id, context) do
+          {context, file}
+        else
+          {:error, _reason} -> Repo.rollback("Failed to persist transcoded #{context} file")
+        end
+      end)
+    end)
+  end
+
+  @doc """
+  Ends a media's transcoding with a failure: sets it `:failed` with `message`
+  under the storage quota lock, which releases its upload reservation. Only a
+  media still reserving storage can fail (`update_media_transcode/2`). Returns
+  `:ok` or `{:error, :not_transcoding}`.
+  """
+  def fail_media_transcode(media_id, organization_id, message) do
+    Repo.transaction(fn ->
+      Castmill.Quotas.lock_storage(organization_id)
+
+      with {:error, reason} <-
+             update_media_transcode(media_id, status: :failed, status_message: message) do
+        Repo.rollback(reason)
+      end
+    end)
+    |> case do
+      {:ok, :ok} -> :ok
+      error -> error
+    end
+  end
+
+  @doc """
     Updates a media. Note that only the name of a media can be updated, the rest
     of the fields are immutable. If field other than name is passed in, it will
     be ignored.

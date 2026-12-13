@@ -4,7 +4,6 @@ defmodule Castmill.Workers.VideoTranscoder do
   alias Castmill.Repo
   alias Castmill.Resources
   alias Castmill.Resources.Media
-  alias Castmill.Files
   alias Castmill.Workers.Helpers
   alias Castmill.Workers.BullMQHelper
   alias Castmill.Notifications.Events
@@ -20,18 +19,21 @@ defmodule Castmill.Workers.VideoTranscoder do
   Processes the video transcoding job.
   This is called by BullMQ worker.
   """
-  def process(%BullMQ.Job{data: args}) do
+  def process(%BullMQ.Job{data: args} = job) do
     media = args["media"]
     organization_id = media["organization_id"]
     media_id = media["id"]
 
     # Start by setting media status to :transcoding with progress 0%
-    {:ok, _media} =
-      Resources.update_media(%Media{id: media_id}, %{
-        status: :transcoding,
-        status_message: "0"
-      })
+    case Helpers.start_transcode(media_id) do
+      :ok -> transcode(job, args, media_id, organization_id)
+      :skip -> {:ok, %{"skipped" => media_id}}
+    end
+  end
 
+  defdelegate on_failed(job, reason), to: Helpers, as: :on_transcode_failed
+
+  defp transcode(job, args, media_id, organization_id) do
     # Input file path or URL
     input_uri = args["filepath"]
 
@@ -52,10 +54,10 @@ defmodule Castmill.Workers.VideoTranscoder do
             cleanup_downloaded_input_file(input_file, input_uri)
           end
 
-        handle_process_result(media_id, result)
+        handle_process_result(job, media_id, organization_id, result)
 
       {:error, reason} ->
-        handle_process_result(media_id, {:error, reason})
+        handle_process_result(job, media_id, organization_id, {:error, reason})
     end
   end
 
@@ -65,8 +67,12 @@ defmodule Castmill.Workers.VideoTranscoder do
          {:ok, transcoded_files_metadata, total_size} <-
            transcode_assets(input_file, media_id, organization_id, total_duration),
          {:ok, media_file_records} <-
-           persist_transcoded_files(transcoded_files_metadata, media_id, organization_id) do
-      notify_media_progress(media_id, 100.0, media_file_records, total_size, actor_id: actor_id)
+           Resources.complete_media_transcode(
+             media_id,
+             organization_id,
+             transcoded_files_metadata
+           ) do
+      notify_media_ready(media_id, media_file_records, total_size, actor_id)
       {:ok, media_file_records, total_size}
     end
   end
@@ -161,46 +167,6 @@ defmodule Castmill.Workers.VideoTranscoder do
     end
   end
 
-  defp persist_transcoded_files(transcoded_files_metadata, media_id, organization_id) do
-    Repo.transaction(fn ->
-      Enum.reduce(transcoded_files_metadata, %{}, fn {context, {uri, size, mimetype}}, acc ->
-        attrs = %{
-          media_id: media_id,
-          name: "#{media_id}-#{context}",
-          uri: uri,
-          size: size,
-          organization_id: organization_id,
-          mimetype: mimetype
-        }
-
-        with {:ok, file} <- Files.create_file(attrs),
-             {:ok, _file_media} <- Files.add_file_to_media(file.id, media_id, context) do
-          Map.put(acc, context, file)
-        else
-          {:error, %Ecto.Changeset{} = changeset} ->
-            reason = "Failed to persist transcoded #{context} file"
-
-            Logger.error("#{reason} for media #{media_id}: #{format_changeset_errors(changeset)}")
-
-            Repo.rollback(reason)
-
-          {:error, reason} ->
-            formatted_reason = normalize_error_message(reason)
-
-            Logger.error(
-              "Failed to associate transcoded #{context} file for media #{media_id}: #{formatted_reason}"
-            )
-
-            Repo.rollback("Failed to associate transcoded #{context} file")
-        end
-      end)
-    end)
-    |> case do
-      {:ok, media_file_records} -> {:ok, media_file_records}
-      {:error, reason} -> {:error, reason}
-    end
-  end
-
   defp get_input_file(input_uri) do
     {:ok, Helpers.get_file_from_uri(input_uri)}
   rescue
@@ -221,21 +187,16 @@ defmodule Castmill.Workers.VideoTranscoder do
     end
   end
 
-  defp format_changeset_errors(changeset) do
-    changeset
-    |> Ecto.Changeset.traverse_errors(fn {message, opts} ->
-      Enum.reduce(opts, message, fn {key, value}, acc ->
-        String.replace(acc, "%{#{key}}", to_string(value))
-      end)
-    end)
-    |> inspect()
-  end
-
   # On success, return a structured result carrying the full notification
   # payload. BullMQ stores this as the job's return value so a QueueEvents
   # completion listener (on a separate web node) can broadcast the update
   # without a secondary database lookup.
-  defp handle_process_result(media_id, {:ok, media_file_records, total_size}) do
+  defp handle_process_result(
+         _job,
+         media_id,
+         _organization_id,
+         {:ok, media_file_records, total_size}
+       ) do
     {:ok,
      %{
        "media_id" => media_id,
@@ -246,22 +207,8 @@ defmodule Castmill.Workers.VideoTranscoder do
      }}
   end
 
-  defp handle_process_result(media_id, {:error, reason}) do
-    status_message = normalize_error_message(reason)
-
-    {:ok, _media} =
-      Resources.update_media(%Media{id: media_id}, %{
-        status: :failed,
-        status_message: status_message
-      })
-
-    Phoenix.PubSub.broadcast(Castmill.PubSub, "resource:media:#{media_id}", %{
-      status: :failed,
-      status_message: status_message,
-      files: nil,
-      size: nil
-    })
-
+  defp handle_process_result(job, media_id, organization_id, {:error, reason}) do
+    Helpers.fail_transcode(job, media_id, organization_id, normalize_error_message(reason))
     {:error, reason}
   end
 
@@ -442,10 +389,7 @@ defmodule Castmill.Workers.VideoTranscoder do
           # TODO: only broadcast if progress has changed
 
           # Update media status and broadcast progress
-          {:ok, _media} =
-            Resources.update_media(%Media{id: media_id}, %{
-              status_message: "#{progress}"
-            })
+          Resources.update_media_transcode(media_id, status_message: "#{progress}")
 
           Phoenix.PubSub.broadcast(Castmill.PubSub, "resource:media:#{media_id}", %{
             status_message: "#{progress}"
@@ -530,52 +474,50 @@ defmodule Castmill.Workers.VideoTranscoder do
     end
   end
 
-  defp notify_media_progress(
-         media_id,
-         progress,
-         media_file_records \\ nil,
-         total_size \\ nil,
-         notification \\ nil
-       ) do
-    # Update media status and broadcast progress
-    status = if progress == 100.0, do: :ready, else: :transcoding
-
-    {:ok, _media} =
-      Resources.update_media(%Media{id: media_id}, %{
-        status: status,
-        status_message: "#{progress}"
-      })
-
-    # Send notification only when explicitly requested (final 100% with files)
-    # `notification` (a keyword list, `actor_id:` the uploader) sends the
-    # "media uploaded" notification: only for the final 100%, with files.
-    if notification && progress == 100.0 do
-      # Get the full media record to access organization_id, name, and mimetype
-      media = Resources.get_media(media_id)
-
-      Logger.info(
-        "Sending media upload notification for media: #{media.id}, org: #{media.organization_id}, name: #{media.name}"
-      )
-
-      # Organization-wide notification, naming the uploader if known
-      result =
-        Events.notify_media_uploaded(
-          media.id,
-          media.name,
-          media.mimetype,
-          nil,
-          media.organization_id,
-          # no role filter - all users in org will see it
-          [],
-          Keyword.take(notification, [:actor_id])
-        )
-
-      Logger.info("Notification result: #{inspect(result)}")
-    end
+  # Progress while transcoding: the media stays `:transcoding` (still counting
+  # its upload reservation) until `Resources.complete_media_transcode/3`
+  # stores its files and sets it `:ready`. Public for tests only.
+  @doc false
+  def notify_media_progress(media_id, progress) do
+    Resources.update_media_transcode(media_id,
+      status: :transcoding,
+      status_message: "#{progress}"
+    )
 
     Phoenix.PubSub.broadcast(Castmill.PubSub, "resource:media:#{media_id}", %{
       status_message: "#{progress}",
-      status: status,
+      status: :transcoding,
+      files: nil,
+      size: nil
+    })
+  end
+
+  # Tells the organization (naming the uploader if known) and connected
+  # dashboards that the media is ready.
+  defp notify_media_ready(media_id, media_file_records, total_size, actor_id) do
+    media = Resources.get_media(media_id)
+
+    Logger.info(
+      "Sending media upload notification for media: #{media.id}, org: #{media.organization_id}, name: #{media.name}"
+    )
+
+    result =
+      Events.notify_media_uploaded(
+        media.id,
+        media.name,
+        media.mimetype,
+        nil,
+        media.organization_id,
+        # no role filter - all users in org will see it
+        [],
+        actor_id: actor_id
+      )
+
+    Logger.info("Notification result: #{inspect(result)}")
+
+    Phoenix.PubSub.broadcast(Castmill.PubSub, "resource:media:#{media_id}", %{
+      status_message: "100.0",
+      status: :ready,
       files: media_file_records,
       size: total_size
     })
