@@ -55,6 +55,8 @@ interface ComponentSpec {
    * without resolving them (list items), so they hold no bindings.
    */
   dataOpts?: string[];
+  /** The JSON type the player requires of each literal opt (`typeof`). */
+  optTypes?: Record<string, string>;
   /**
    * Node keys (`keyEntries`) and opts (`optEntries`) the player does not
    * resolve as a whole, only the listed entries inside them (a text's
@@ -357,6 +359,18 @@ const opts = (
       );
     }
   }
+  const types = spec.optTypes || {};
+  for (const opt of sortedKeys(types)) {
+    if (has(options, opt) && !optTypeValid(options[opt], types[opt])) {
+      acc.findings.push(
+        finding('opt-type', join(path, 'opts', opt), node, {
+          opt,
+          type,
+          expected: types[opt],
+        })
+      );
+    }
+  }
   if (
     type === 'text' &&
     isObject(options.autofit) &&
@@ -371,6 +385,12 @@ const opts = (
     );
   }
 };
+
+// A literal opt the player reads as `expected` (unset or a binding always passes).
+const optTypeValid = (value: Json, expected: string) =>
+  value === null ||
+  typeof value === expected ||
+  (isObject(value) && bindingKind(value) !== undefined);
 
 const validStylesEntry = (entry: Json) =>
   isObject(entry) &&

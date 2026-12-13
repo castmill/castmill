@@ -307,6 +307,24 @@ defmodule Castmill.Widgets.TemplateLint do
               )
           end
 
+        types = spec["optTypes"] || %{}
+
+        acc =
+          for opt <- sorted_keys(types),
+              Map.has_key?(opts, opt),
+              not opt_type?(opts[opt], types[opt]),
+              reduce: acc do
+            acc ->
+              add(
+                acc,
+                finding("opt-type", join(path, ["opts", opt]), node, %{
+                  "opt" => opt,
+                  "type" => type,
+                  "expected" => types[opt]
+                })
+              )
+          end
+
         case opts["autofit"] do
           %{"minSize" => _} when type == "text" ->
             add(
@@ -324,6 +342,18 @@ defmodule Castmill.Widgets.TemplateLint do
           else: acc
     end
   end
+
+  # A literal opt the player reads as `expected` (unset or a binding always passes).
+  defp opt_type?(nil, _expected), do: true
+
+  defp opt_type?(value, expected),
+    do: typeof(value) == expected or (is_map(value) and binding_kind(value) != nil)
+
+  # JavaScript's `typeof` of a decoded JSON value.
+  defp typeof(value) when is_binary(value), do: "string"
+  defp typeof(value) when is_number(value), do: "number"
+  defp typeof(value) when is_boolean(value), do: "boolean"
+  defp typeof(_value), do: "object"
 
   defp styles(acc, node, type, spec, path) do
     supported = spec["styles"] == true

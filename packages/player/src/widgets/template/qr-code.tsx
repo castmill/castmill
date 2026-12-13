@@ -154,14 +154,17 @@ export const QRCode: Component<QRCodeProps> = (props: QRCodeProps) => {
   let containerRef: HTMLDivElement | undefined;
   let cleanUpAnimations: () => void;
 
-  const hasValidContent = createMemo(
-    () => !!props.opts.content && props.opts.content.trim() !== ''
-  );
+  // Bindings can resolve to any value: only non-blank text is content.
+  const content = createMemo(() => {
+    const value: unknown = props.opts.content;
+    return typeof value === 'string' && value.trim() !== '' ? value : '';
+  });
+  const hasValidContent = () => content() !== '';
   const qr = createMemo((): QRCodeModules | undefined => {
-    const content = props.opts.content;
-    if (!content || content.trim() === '') return undefined;
+    const text = content();
+    if (!text) return undefined;
     try {
-      return generateQRModules(content, props.opts.errorCorrectionLevel);
+      return generateQRModules(text, props.opts.errorCorrectionLevel);
     } catch (error) {
       console.error('Failed to generate QR code:', error);
       return undefined;

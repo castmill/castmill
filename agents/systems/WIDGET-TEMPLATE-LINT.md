@@ -45,7 +45,7 @@ collapsing layout or colour). **Warnings** degrade rendering or are ignored.
 
 | Category  | Errors                                                     | Warnings                                                                   |
 | --------- | ---------------------------------------------------------- | -------------------------------------------------------------------------- |
-| structure | `unknown-type`, `children`, `missing-opts`                 | `unknown-key`, `unknown-opt`, `deprecated-type`                            |
+| structure | `unknown-type`, `children`, `missing-opts`, `opt-type`     | `unknown-key`, `unknown-opt`, `deprecated-type`                            |
 | engine    | `styles-ignored`, `styles-shape`, `animation-shape`        | `animations-ignored`                                                       |
 | css       | `css-unsupported` (grid, `var()`, `clamp/min/max()`, `#rrggbbaa`, `aspect-ratio`, `inset`, unprefixed `filter`, ...) | `css-degraded` (`gap`, `sticky`), `font-scale-unit` (px/rem/vw under `fontScale`) |
 | bindings  | `malformed-binding`, `switch-default`, `filter-value`      | `unbound-data-key`                                                         |
@@ -62,6 +62,11 @@ Notes on the choices:
   designed breakpoint never applies); only `group`, `text`, `image`,
   `qr-code` and `web` call `applyAnimations` (ignored animations are only
   decoration, so a warning). Every type except `group` dereferences `opts`.
+- `opt-type` is an error: a component's `optTypes` in `rules.json` lists
+  the JSON type the player requires of a literal opt (a `qr-code`'s
+  `content` must be a string, or `content.trim()` throws). Null and bindings
+  always pass: a binding's value is only known on the player, so the
+  `qr-code` treats any non-string result as no content instead of failing.
 - `gap` is a warning: three shipped system widgets (location demo, RSS news,
   stock ticker) use it, and Chrome 38 only loses the spacing.
 - `malformed-binding` is an error: the player calls `resolveKey(key)`
