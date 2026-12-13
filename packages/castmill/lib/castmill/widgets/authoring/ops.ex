@@ -564,28 +564,83 @@ defmodule Castmill.Widgets.Authoring.Ops do
   end
 
   # New ids for the nodes at or under `segs` that have none or one that is taken,
-  # by nodes elsewhere or earlier in the subtree.
+  # by nodes elsewhere or earlier in the subtree. One traversal (in `nodes/1`
+  # order) rebuilds only the nodes on the way to `segs` and under it.
   defp ensure_ids(doc, ["template" | _] = segs, writes, reads) do
-    {inside, outside} = Enum.split_with(nodes(doc["template"]), fn {s, _} -> prefix?(segs, s) end)
-    taken = MapSet.new(outside, fn {_segs, node} -> node["$id"] end)
+    taken =
+      for {s, node} <- nodes(doc["template"]),
+          not prefix?(segs, s),
+          into: MapSet.new(),
+          do: node["$id"]
 
-    {doc, _taken, ids} =
-      Enum.reduce(inside, {doc, taken, []}, fn {node_segs, node}, {doc, taken, ids} ->
-        id = node["$id"]
+    case node_ids(doc["template"], ["template"], segs, taken, []) do
+      {_template, _taken, []} ->
+        {:ok, doc, writes, reads, []}
 
-        if is_binary(id) and Regex.match?(@id_pattern, id) and not MapSet.member?(taken, id) do
-          {doc, MapSet.put(taken, id), ids}
-        else
-          id = new_id(taken)
-          {:ok, doc} = update(doc, node_segs, &{:ok, Map.put(&1, "$id", id)})
-          {doc, MapSet.put(taken, id), [id | ids]}
-        end
-      end)
-
-    {:ok, doc, writes, reads, Enum.reverse(ids)}
+      {template, _taken, ids} ->
+        {:ok, %{doc | "template" => template}, writes, reads, Enum.reverse(ids)}
+    end
   end
 
   defp ensure_ids(doc, _segs, writes, reads), do: {:ok, doc, writes, reads, []}
+
+  # `node` (at `node_segs`) with ids for it and the nodes under it that are at or
+  # under `segs`, new ids prepended to `ids`. Children come like in `walk/3`.
+  defp node_ids(%{} = node, node_segs, segs, taken, ids) do
+    cond do
+      prefix?(segs, node_segs) ->
+        {node, taken, ids} = own_id(node, taken, ids)
+        children_ids(node, node_segs, segs, taken, ids)
+
+      prefix?(node_segs, segs) ->
+        children_ids(node, node_segs, segs, taken, ids)
+
+      true ->
+        {node, taken, ids}
+    end
+  end
+
+  defp node_ids(value, _node_segs, _segs, taken, ids), do: {value, taken, ids}
+
+  defp children_ids(node, node_segs, segs, taken, ids) do
+    {node, taken, ids} =
+      case node["components"] do
+        children when is_list(children) ->
+          {children, {taken, ids}} =
+            children
+            |> Enum.with_index()
+            |> Enum.map_reduce({taken, ids}, fn {child, index}, {taken, ids} ->
+              child_segs = node_segs ++ ["components", Integer.to_string(index)]
+              {child, taken, ids} = node_ids(child, child_segs, segs, taken, ids)
+              {child, {taken, ids}}
+            end)
+
+          {Map.put(node, "components", children), taken, ids}
+
+        _ ->
+          {node, taken, ids}
+      end
+
+    case node["component"] do
+      %{} = child ->
+        {child, taken, ids} = node_ids(child, node_segs ++ ["component"], segs, taken, ids)
+        {Map.put(node, "component", child), taken, ids}
+
+      _ ->
+        {node, taken, ids}
+    end
+  end
+
+  defp own_id(node, taken, ids) do
+    id = node["$id"]
+
+    if is_binary(id) and Regex.match?(@id_pattern, id) and not MapSet.member?(taken, id) do
+      {node, MapSet.put(taken, id), ids}
+    else
+      id = new_id(taken)
+      {Map.put(node, "$id", id), MapSet.put(taken, id), [id | ids]}
+    end
+  end
 
   defp new_id(taken) do
     id = 5 |> :crypto.strong_rand_bytes() |> Base.encode32(case: :lower, padding: false)

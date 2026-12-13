@@ -109,6 +109,16 @@ defmodule Castmill.Widgets.SafeSvgTest do
       refute SafeSvg.safe?("<svg")
       refute SafeSvg.safe?(nil)
     end
+
+    test "documents in encodings other than UTF-8" do
+      doctype = ~s|<!DOCTYPE svg [<!ENTITY a "b">]>| <> svg("<text>&a;</text>")
+
+      for body <- [doctype, svg("")],
+          encoding <- [{:utf16, :little}, {:utf16, :big}, {:utf32, :little}],
+          bom <- ["", <<0xFF, 0xFE>>, <<0xFE, 0xFF>>] do
+        refute SafeSvg.safe?(bom <> :unicode.characters_to_binary(body, :utf8, encoding))
+      end
+    end
   end
 
   describe "PackageProcessor.validate_asset/3" do
