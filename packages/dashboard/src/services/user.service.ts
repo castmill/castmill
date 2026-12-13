@@ -36,6 +36,22 @@ export class AccountDeletionRefusedError extends Error {
   }
 }
 
+let pendingPreferences:
+  | { userId: string; promise: Promise<UserPreferences> }
+  | undefined;
+
+async function fetchPreferences(userId: string) {
+  const response = await authFetch(
+    `${baseUrl}/dashboard/users/${userId}/preferences`,
+    { method: 'GET' }
+  );
+
+  const json = await handleResponse<{ data: UserPreferences }>(response, {
+    parse: true,
+  });
+  return json.data;
+}
+
 export const UserService = {
   /**
    * Update current user's profile information
@@ -53,18 +69,20 @@ export const UserService = {
   },
 
   /**
-   * Get the current user's dashboard UI preferences (e.g. theme)
+   * Get the current user's dashboard UI preferences (theme and language).
+   * Concurrent calls for the same user share one request, as the theme and
+   * the language both load them when the user signs in.
    */
-  async getPreferences(userId: string) {
-    const response = await authFetch(
-      `${baseUrl}/dashboard/users/${userId}/preferences`,
-      { method: 'GET' }
-    );
-
-    const json = await handleResponse<{ data: UserPreferences }>(response, {
-      parse: true,
-    });
-    return json.data;
+  getPreferences(userId: string): Promise<UserPreferences> {
+    if (pendingPreferences?.userId !== userId) {
+      const promise = fetchPreferences(userId).finally(() => {
+        if (pendingPreferences?.promise === promise) {
+          pendingPreferences = undefined;
+        }
+      });
+      pendingPreferences = { userId, promise };
+    }
+    return pendingPreferences.promise;
   },
 
   /**

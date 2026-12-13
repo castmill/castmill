@@ -6,7 +6,9 @@ import {
   waitFor,
 } from '@solidjs/testing-library';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
-import SettingsPage from './settings-page';
+import SettingsPage, { settingsAddons } from './settings-page';
+import { setStore } from '../../store/store';
+import type { AddOn } from '../../interfaces/addon.interface';
 import { I18nProvider } from '../../i18n';
 import { ToastProvider } from '@castmill/ui-common';
 import { resetPasskeyRpId } from '../../services/passkey-rp-id';
@@ -48,6 +50,13 @@ vi.mock('../../services/user.service', async (importOriginal) => ({
     registerCredential: vi.fn(),
     beginCredentialRegistration: vi.fn(),
   },
+}));
+
+// Add-on components are loaded from the server; render a stand-in instead.
+vi.mock('../../components/addon-component/addon-component', () => ({
+  wrapLazyComponent: (addon: { id: string; name: string }) => () => (
+    <p data-testid={`addon-${addon.id}`}>{addon.name} component</p>
+  ),
 }));
 
 // Mock WebAuthn API
@@ -721,6 +730,92 @@ describe('SettingsPage', () => {
       delete (global as any).PublicKeyCredential;
       vi.unstubAllGlobals();
       consoleWarn.mockRestore();
+    });
+  });
+
+  describe('Add-on sections', () => {
+    const addon = (overrides: Partial<AddOn>): AddOn =>
+      ({
+        id: 'addon',
+        name: 'Addon',
+        description: '',
+        version: '1.0.0',
+        author: '',
+        license: '',
+        path: '/addon/index.js',
+        mount_point: 'settings.addon',
+        icon: '',
+        component: '',
+        ...overrides,
+      }) as AddOn;
+
+    afterEach(() => {
+      setStore('addons', []);
+    });
+
+    it('renders add-ons mounted at settings.* as sections of the page', async () => {
+      setStore('addons', [
+        addon({
+          id: 'newsletter',
+          name: 'Newsletter',
+          name_key: 'settings.languageSettings',
+          mount_point: 'settings.newsletter',
+        }),
+        addon({ id: 'other', name: 'Email digest', name_key: 'missing.key' }),
+        addon({
+          id: 'billing',
+          name: 'Billing',
+          mount_point: 'sidepanel.bottom.billing',
+        }),
+        addon({
+          id: 'network',
+          name: 'Domains',
+          mount_point: 'network.settings',
+        }),
+      ]);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      renderWithProviders(() => <SettingsPage />);
+
+      // Titled with the translated name, or the name without a translation.
+      const newsletter = await screen.findByRole('region', {
+        name: 'Language Settings',
+      });
+      expect(newsletter).toHaveAttribute('data-section-card');
+      expect(newsletter).toHaveClass('settings-section');
+      expect(newsletter).toContainElement(
+        screen.getByTestId('addon-newsletter')
+      );
+
+      const other = screen.getByRole('region', { name: 'Email digest' });
+      expect(other).toContainElement(screen.getByTestId('addon-other'));
+
+      expect(screen.queryByTestId('addon-billing')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('addon-network')).not.toBeInTheDocument();
+
+      // Account management (the danger zone) stays last.
+      const sections = document.querySelectorAll('.settings-section');
+      expect(sections[sections.length - 1]).toHaveClass('danger-zone');
+      expect(sections[sections.length - 2]).toBe(other);
+      warn.mockRestore();
+    });
+
+    it('renders no extra sections without settings add-ons', () => {
+      renderWithProviders(() => <SettingsPage />);
+
+      expect(document.querySelectorAll('[data-section-card]')).toHaveLength(0);
+    });
+
+    it('selects add-ons by mount point', () => {
+      const addons = [
+        addon({ id: 'a', mount_point: 'settings.a' }),
+        addon({ id: 'b', mount_point: 'settingsx' }),
+        addon({ id: 'c', mount_point: 'sidepanel.settings' }),
+        addon({ id: 'd', mount_point: undefined as unknown as string }),
+      ];
+
+      expect(settingsAddons(addons).map((a) => a.id)).toEqual(['a']);
+      expect(settingsAddons()).toEqual([]);
     });
   });
 });

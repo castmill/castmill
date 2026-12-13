@@ -70,3 +70,67 @@ describe('UserService.deleteAccount', () => {
     expect(error.reason).toBe('root_admin');
   });
 });
+
+describe('UserService.getPreferences', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const ok = (data: unknown) => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ data }),
+  });
+
+  it('shares one request between concurrent loads of the same user', async () => {
+    (global.fetch as any).mockResolvedValue(
+      ok({ theme: 'light', locale: 'ar' })
+    );
+
+    const [theme, locale] = await Promise.all([
+      UserService.getPreferences('u1'),
+      UserService.getPreferences('u1'),
+    ]);
+
+    expect(theme).toEqual({ theme: 'light', locale: 'ar' });
+    expect(locale).toBe(theme);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(global.fetch).toHaveBeenCalledWith(
+      'https://api.example.com/dashboard/users/u1/preferences',
+      { method: 'GET' }
+    );
+
+    // A later load asks the server again.
+    await UserService.getPreferences('u1');
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('loads other users and retries after a failure', async () => {
+    (global.fetch as any).mockRejectedValueOnce(new Error('offline'));
+    await expect(UserService.getPreferences('u1')).rejects.toThrow('offline');
+
+    (global.fetch as any).mockResolvedValue(ok({ locale: 'sv' }));
+    await expect(UserService.getPreferences('u1')).resolves.toEqual({
+      locale: 'sv',
+    });
+    await UserService.getPreferences('u2');
+    expect(global.fetch).toHaveBeenLastCalledWith(
+      'https://api.example.com/dashboard/users/u2/preferences',
+      { method: 'GET' }
+    );
+  });
+
+  it('saves the locale with the other preferences', async () => {
+    (global.fetch as any).mockResolvedValue(ok({ locale: 'ko' }));
+
+    await UserService.updatePreferences('u1', { locale: 'ko' });
+
+    expect(global.fetch).toHaveBeenCalledWith(
+      'https://api.example.com/dashboard/users/u1/preferences',
+      expect.objectContaining({
+        method: 'PUT',
+        body: JSON.stringify({ preferences: { locale: 'ko' } }),
+      })
+    );
+  });
+});

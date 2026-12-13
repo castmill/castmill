@@ -759,29 +759,48 @@ defmodule Castmill.Accounts do
     end
   end
 
-  @themes ["light", "dark"]
+  # Dashboard UI preferences and their allowed values. `"locale"` is the
+  # dashboard language, also used for emails that are localized.
+  @preference_values %{
+    "theme" => ["light", "dark"],
+    "locale" => ~w(en es sv de fr zh ar ko ja)
+  }
+  @preference_keys Map.keys(@preference_values)
+
+  @doc "The dashboard languages a user can choose (`\"locale\"` preference)."
+  def supported_locales, do: @preference_values["locale"]
 
   @doc """
-  Returns the dashboard UI preferences stored in the user's meta map.
-
-  Currently only `"theme"` (`"light"` or `"dark"`) is supported. Missing
-  preferences are omitted so the client can fall back to its own defaults.
+  Returns the dashboard UI preferences stored in the user's meta map:
+  `"theme"` (`"light"` or `"dark"`) and `"locale"` (one of
+  `supported_locales/0`). Missing preferences are omitted so the client can
+  fall back to its own defaults.
   """
   def get_user_preferences(%User{} = user) do
     (user.meta || %{})
     |> Map.get("preferences", %{})
-    |> Map.take(["theme"])
+    |> Map.take(@preference_keys)
   end
 
   @doc """
   Updates the dashboard UI preferences stored in the user's meta map.
 
-  Unknown keys are ignored. Returns `{:error, :invalid_preferences}` when a
-  known key has an invalid value.
+  Only the given keys change. Unknown keys are ignored. Returns
+  `{:error, :invalid_preferences}` when a known key has an invalid value.
   """
   def update_user_preferences(%User{} = user, attrs) when is_map(attrs) do
-    case Map.fetch(attrs, "theme") do
-      {:ok, theme} when theme in @themes ->
+    changes = Map.take(attrs, @preference_keys)
+
+    cond do
+      Enum.any?(changes, fn {key, value} -> value not in @preference_values[key] end) ->
+        {:error, :invalid_preferences}
+
+      changes == %{} ->
+        {:ok, user}
+
+      true ->
+        # Merged in the database, so concurrent updates of other meta keys
+        # (such as credential names) are kept.
         query =
           from u in User,
             where: u.id == ^user.id,
@@ -789,10 +808,10 @@ defmodule Castmill.Accounts do
               set: [
                 meta:
                   fragment(
-                    "jsonb_set(COALESCE(?, '{}'::jsonb), '{preferences}', COALESCE(?->'preferences', '{}'::jsonb) || jsonb_build_object('theme', ?::text), true)",
+                    "jsonb_set(COALESCE(?, '{}'::jsonb), '{preferences}', COALESCE(?->'preferences', '{}'::jsonb) || ?::jsonb, true)",
                     u.meta,
                     u.meta,
-                    ^theme
+                    type(^changes, :map)
                   )
               ]
             ]
@@ -801,12 +820,6 @@ defmodule Castmill.Accounts do
           {1, _} -> {:ok, Repo.get!(User, user.id)}
           {0, _} -> {:error, :user_not_found}
         end
-
-      {:ok, _invalid} ->
-        {:error, :invalid_preferences}
-
-      :error ->
-        {:ok, user}
     end
   end
 

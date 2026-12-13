@@ -1,6 +1,12 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { createSignal } from 'solid-js';
 import { render, screen, cleanup, waitFor } from '@solidjs/testing-library';
-import { I18nProvider, useI18n } from './i18n-context';
+import {
+  I18nProvider,
+  LocalePreferencesApi,
+  isLocale,
+  useI18n,
+} from './i18n-context';
 import { LOCALE_STORAGE_KEY } from './types';
 
 // Test component that uses i18n
@@ -192,5 +198,146 @@ describe('I18n Context', () => {
     expect(text).toContain('January');
     expect(text).toContain('15');
     expect(text).toContain('2024');
+  });
+});
+
+describe('I18n locale preference', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  const renderWithPreferences = (
+    preferences: LocalePreferencesApi,
+    initialUserId?: string
+  ) => {
+    const [userId, setUserId] = createSignal<string | undefined>(initialUserId);
+    render(() => (
+      <I18nProvider userId={userId} preferences={preferences}>
+        <TestComponent />
+      </I18nProvider>
+    ));
+    return { setUserId };
+  };
+
+  const locale = () => screen.getByTestId('current-locale').textContent;
+
+  it('saves the chosen language to the signed-in user', async () => {
+    const preferences = {
+      load: vi.fn().mockResolvedValue({ locale: 'en' }),
+      save: vi.fn().mockResolvedValue({}),
+    };
+    renderWithPreferences(preferences, 'user-1');
+    await waitFor(() =>
+      expect(preferences.load).toHaveBeenCalledWith('user-1')
+    );
+
+    screen.getByTestId('change-locale').click();
+
+    await waitFor(() =>
+      expect(preferences.save).toHaveBeenCalledWith('user-1', 'es')
+    );
+    expect(preferences.save).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('es');
+  });
+
+  it('adopts the language stored in the preferences on sign-in', async () => {
+    const preferences = {
+      load: vi.fn().mockResolvedValue({ locale: 'sv' }),
+      save: vi.fn().mockResolvedValue({}),
+    };
+    const { setUserId } = renderWithPreferences(preferences);
+    expect(preferences.load).not.toHaveBeenCalled();
+
+    setUserId('user-1');
+
+    await waitFor(() => expect(locale()).toBe('sv'));
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('sv');
+    // Adopting the stored language does not save it again.
+    expect(preferences.save).not.toHaveBeenCalled();
+  });
+
+  it('saves the current language for users without one', async () => {
+    localStorage.setItem(LOCALE_STORAGE_KEY, 'de');
+    const preferences = {
+      load: vi.fn().mockResolvedValue({ theme: 'dark' }),
+      save: vi.fn().mockResolvedValue({}),
+    };
+    renderWithPreferences(preferences, 'user-1');
+
+    await waitFor(() =>
+      expect(preferences.save).toHaveBeenCalledWith('user-1', 'de')
+    );
+    expect(locale()).toBe('de');
+  });
+
+  it('ignores unknown stored languages and keeps a choice made while loading', async () => {
+    let resolveLoad: (value: { locale?: string }) => void = () => {};
+    const preferences = {
+      load: vi.fn(
+        () =>
+          new Promise<{ locale?: string }>((resolve) => {
+            resolveLoad = resolve;
+          })
+      ),
+      save: vi.fn().mockResolvedValue({}),
+    };
+    renderWithPreferences(preferences, 'user-1');
+
+    screen.getByTestId('change-locale').click();
+    resolveLoad({ locale: 'ja' });
+
+    await waitFor(() => expect(locale()).toBe('es'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(locale()).toBe('es');
+    expect(preferences.save).toHaveBeenCalledTimes(1);
+    expect(preferences.save).toHaveBeenCalledWith('user-1', 'es');
+
+    expect(isLocale('ja')).toBe(true);
+    expect(isLocale('pt')).toBe(false);
+    expect(isLocale(undefined)).toBe(false);
+  });
+
+  it('keeps working when the preferences cannot be loaded or saved', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const preferences = {
+      load: vi.fn().mockRejectedValue(new Error('offline')),
+      save: vi.fn().mockRejectedValue(new Error('offline')),
+    };
+    renderWithPreferences(preferences, 'user-1');
+    await waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(
+        'Failed to load language preference',
+        expect.any(Error)
+      )
+    );
+
+    screen.getByTestId('change-locale').click();
+
+    await waitFor(() => expect(locale()).toBe('es'));
+    await waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(
+        'Failed to save language preference',
+        expect.any(Error)
+      )
+    );
+    warn.mockRestore();
+  });
+
+  it('does not save when nobody is signed in', async () => {
+    const preferences = {
+      load: vi.fn().mockResolvedValue({}),
+      save: vi.fn().mockResolvedValue({}),
+    };
+    renderWithPreferences(preferences);
+
+    screen.getByTestId('change-locale').click();
+
+    await waitFor(() => expect(locale()).toBe('es'));
+    expect(preferences.load).not.toHaveBeenCalled();
+    expect(preferences.save).not.toHaveBeenCalled();
   });
 });

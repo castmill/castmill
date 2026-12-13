@@ -8,6 +8,8 @@
  * - Date/time formatting
  * - Number formatting
  * - Currency formatting
+ * - Persisting the chosen language to the user's server-side preferences, so
+ *   it follows the user across devices and emails can use it
  */
 
 import {
@@ -15,6 +17,7 @@ import {
   useContext,
   createSignal,
   createEffect,
+  on,
   JSX,
   Accessor,
 } from 'solid-js';
@@ -65,6 +68,15 @@ interface I18nContextValue {
 
 const I18nContext = createContext<I18nContextValue>();
 
+/** Loads and saves the language in the signed-in user's preferences. */
+export interface LocalePreferencesApi {
+  load: (userId: string) => Promise<{ locale?: string } | undefined>;
+  save: (userId: string, locale: Locale) => Promise<unknown>;
+}
+
+export const isLocale = (value: unknown): value is Locale =>
+  SUPPORTED_LOCALES.some((l) => l.code === value);
+
 /**
  * Load translations for a given locale
  */
@@ -87,8 +99,8 @@ async function loadTranslations(locale: Locale): Promise<Translations> {
 function getInitialLocale(): Locale {
   // Check localStorage first
   const stored = localStorage.getItem(LOCALE_STORAGE_KEY);
-  if (stored && SUPPORTED_LOCALES.some((l) => l.code === stored)) {
-    return stored as Locale;
+  if (isLocale(stored)) {
+    return stored;
   }
 
   // Try to detect from browser
@@ -131,7 +143,12 @@ function getPluralForm(count: number, locale: Locale): PluralForm {
 /**
  * I18n Provider Component
  */
-export function I18nProvider(props: { children: JSX.Element }) {
+export function I18nProvider(props: {
+  children: JSX.Element;
+  /** Id of the signed-in user, used to sync with server preferences. */
+  userId?: Accessor<string | undefined>;
+  preferences?: LocalePreferencesApi;
+}) {
   const initialLocale = getInitialLocale();
   const [requestedLocale, setRequestedLocale] =
     createSignal<Locale>(initialLocale);
@@ -176,16 +193,75 @@ export function I18nProvider(props: { children: JSX.Element }) {
     });
   });
 
-  /**
-   * Set locale and persist to localStorage
-   */
-  const setLocale = (newLocale: Locale) => {
+  let localeChangeRevision = 0;
+  let preferenceSaveQueue: Promise<unknown> = Promise.resolve();
+
+  const savePreference = (newLocale: Locale) => {
+    const userId = props.userId?.();
+    const preferences = props.preferences;
+    if (!userId || !preferences) {
+      return;
+    }
+    // Saves run in order, so the last choice wins.
+    preferenceSaveQueue = preferenceSaveQueue
+      .catch(() => undefined)
+      .then(() => preferences.save(userId, newLocale))
+      .catch((error) => {
+        console.warn('Failed to save language preference', error);
+      });
+  };
+
+  const applyLocale = (newLocale: Locale) => {
     if (newLocale === requestedLocale()) {
       return;
     }
     localStorage.setItem(LOCALE_STORAGE_KEY, newLocale);
     setRequestedLocale(newLocale);
   };
+
+  /**
+   * Set locale and persist it to localStorage and the user's preferences
+   */
+  const setLocale = (newLocale: Locale) => {
+    if (newLocale === requestedLocale()) {
+      return;
+    }
+    localeChangeRevision += 1;
+    applyLocale(newLocale);
+    savePreference(newLocale);
+  };
+
+  // When a user signs in, adopt the language stored in their preferences.
+  // Users without one get the language they are using saved.
+  createEffect(
+    on(
+      () => props.userId?.(),
+      (userId) => {
+        if (!userId || !props.preferences) {
+          return;
+        }
+        const revision = localeChangeRevision;
+        props.preferences
+          .load(userId)
+          .then((preferences) => {
+            if (
+              props.userId?.() !== userId ||
+              localeChangeRevision !== revision
+            ) {
+              return;
+            }
+            if (isLocale(preferences?.locale)) {
+              applyLocale(preferences.locale);
+            } else {
+              savePreference(requestedLocale());
+            }
+          })
+          .catch((error) => {
+            console.warn('Failed to load language preference', error);
+          });
+      }
+    )
+  );
 
   /**
    * Translation function with parameter interpolation

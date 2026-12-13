@@ -1,7 +1,8 @@
 defmodule CastmillWeb.UserPreferencesController do
   @moduledoc """
   Reads and updates the current user's dashboard UI preferences, such as the
-  light/dark theme. Users can only access their own preferences.
+  light/dark theme and the dashboard language. Users can only access their
+  own preferences.
   """
   use CastmillWeb, :controller
 
