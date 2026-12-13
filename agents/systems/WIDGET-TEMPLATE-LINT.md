@@ -14,8 +14,10 @@ implementations that must agree:
 | Combined dry run         | `Castmill.Widgets.Validation` (bindings + schemas + lint)           |
 
 The Elixir module reads `rules.json` at compile time (`@external_resource`),
-so the backend build needs the player package next to it (the root
-`Dockerfile` copies the whole repository).
+so the backend build needs the player package next to it: the root
+`Dockerfile` copies the whole repository, and `packages/castmill/Dockerfile`
+is built from the repository root and copies `rules.json` to the same
+relative path.
 
 ## Report shape
 
@@ -45,7 +47,7 @@ collapsing layout or colour). **Warnings** degrade rendering or are ignored.
 | structure | `unknown-type`, `children`, `missing-opts`                 | `unknown-key`, `unknown-opt`, `deprecated-type`                            |
 | engine    | `styles-ignored`, `styles-shape`, `animation-shape`        | `animations-ignored`                                                       |
 | css       | `css-unsupported` (grid, `var()`, `clamp/min/max()`, `#rrggbbaa`, `aspect-ratio`, `inset`, unprefixed `filter`, ...) | `css-degraded` (`gap`, `sticky`), `font-scale-unit` (px/rem/vw under `fontScale`) |
-| bindings  | `switch-default`, `filter-value`                           | `unbound-data-key`                                                         |
+| bindings  | `malformed-binding`, `switch-default`, `filter-value`      | `unbound-data-key`                                                         |
 | animation |                                                            | `animated-text`, `animation-transform-style`, `animation-property`, `animated-data-uri`, `perpetual-loop`, `one-shot-conditioned` |
 | media     | `video-in-list` (two decoders at most)                     |                                                                            |
 | text      |                                                            | `autofit-min-size`                                                         |
@@ -61,6 +63,15 @@ Notes on the choices:
   decoration, so a warning). Every type except `group` dereferences `opts`.
 - `gap` is a warning: three shipped system widgets (location demo, RSS news,
   stock ticker) use it, and Chrome 38 only loses the spacing.
+- `malformed-binding` is an error: the player calls `resolveKey(key)`
+  without checking, so a `switch` without a string `key` and a `cases`
+  object, a `cond` without a string `key`, a `key` binding whose key is not
+  a string, or a `list` `where` condition without a key throws. Bindings are
+  recognised in the precedence of `resolveOption`; the object of a
+  `switch`/`cond`/`list` is its spec (switch case labels are values to
+  match, not operators), and only `when` and `context` are node-level
+  bindings (`style`, `opts`, `editable`, `filter` hold one per entry), as in
+  `TemplateBindings`.
 - `switch-default` is an error: `@shape`/`@size` are undefined on old players,
   so a switch on them without `default` renders nothing exactly there.
 - Weather-specific conventions (30 s chapter loops, the 4-layer budget per
@@ -69,8 +80,10 @@ Notes on the choices:
   checks the first path segment after `data.`.
 - CSS checks read only what a style value can render: literals and the
   value-producing parts of bindings (`key` default, `switch` cases, `cond`
-  then/else, `first`, `concat`, `fmt`, `list` items/item/join), never key
-  paths or comparison operands.
+  then/else, `first`, `concat`, `list` items/item/join, and a `fmt`'s
+  literals and `default` fallbacks, parsed with the fmt grammar
+  (`parseFmt`, `TemplateBindings.segments/1`)), never key paths, formatter
+  syntax or comparison operands.
 - A CSS value pattern with `properties` in `rules.json` only applies to those
   properties (`grid` to `display`, `sticky` to `position`), so a font named
   "Grid Sans" is fine.
@@ -95,8 +108,12 @@ Notes on the choices:
   `Validation.report/2`; at most 200 findings, errors first, whole findings
   within 80,000 bytes of JSON (MCP results are capped at 100,000), string
   params and node names cut to 500 characters, `truncated` when any were left out. Sample
-  `data` is only checked when the data schema is valid. Binding and
-  schema problems use the same shape with rules `bindings`,
+  `data`, when given, is checked (it must be an object) unless the data
+  schema is invalid. It runs every definition check of `Widget.changeset/2`,
+  including field types (`Widget.cast_errors/1`) and the choices provider
+  (`Widget.choices_provider_error/2`, which reads `meta`), so a valid
+  definition saves; only the name is left to saving. Binding, field and
+  schema problems use the same shape with rules `bindings`, `field`,
   `options-schema`, `data-schema` and `data` (`message_key`
   `widgetValidation.<rule>`). The MCP `validate_widget` tool maps to it.
 - The MCP resource `castmill://docs/widget-authoring` is
@@ -104,8 +121,8 @@ Notes on the choices:
   (components, rules, CSS lists generated from `rules.json`).
 - The dashboard designer will import `@castmill/player/lint` for live
   feedback. The subpath is a separate Vite entry (`dist/lint.js`); it is not
-  exported from `src/index.ts`, so `dist/index.js`, which devices bundle,
-  does not change.
+  exported from `src/index.ts`, so devices never bundle it. Both entries
+  share the fmt parser through a chunk (`dist/fmt-*.js`).
 
 ## Changing rules
 

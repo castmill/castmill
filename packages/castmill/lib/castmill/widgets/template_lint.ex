@@ -16,6 +16,8 @@ defmodule Castmill.Widgets.TemplateLint do
   what degrades it or is ignored.
   """
 
+  alias Castmill.Widgets.TemplateBindings
+
   @rules_path Path.expand(
                 "../../../../player/src/widgets/template/lint/rules.json",
                 __DIR__
@@ -386,7 +388,10 @@ defmodule Castmill.Widgets.TemplateLint do
   # are resolved deeply, so all their values count.
   defp strings(value) when is_binary(value), do: [value]
   defp strings(value) when is_list(value), do: Enum.flat_map(value, &strings/1)
-  defp strings(%{"fmt" => fmt}) when is_binary(fmt), do: [fmt]
+
+  defp strings(%{"fmt" => fmt}) when is_binary(fmt) do
+    for segment <- fmt_segments(fmt), text <- fmt_output(segment), do: text
+  end
 
   defp strings(%{"list" => list}) when is_map(list),
     do: strings([list["items"], list["item"], list["join"]])
@@ -408,54 +413,63 @@ defmodule Castmill.Widgets.TemplateLint do
   defp strings(value) when is_map(value), do: strings(Map.values(value))
   defp strings(_value), do: []
 
+  # A fmt renders its literals and `default` fallbacks, never its paths or formatter
+  # syntax; an invalid fmt renders nothing.
+  defp fmt_output(literal) when is_binary(literal), do: [literal]
+  defp fmt_output({_path, formatters}), do: for({"default", [text]} <- formatters, do: text)
+
+  defp fmt_segments(fmt) do
+    case TemplateBindings.segments(fmt) do
+      {:ok, segments} -> segments
+      {:error, _message} -> []
+    end
+  end
+
   defp style_values(style) when is_map(style), do: Map.values(style)
   defp style_values(_style), do: []
 
   # --- bindings -------------------------------------------------------------------
 
-  defp bindings(acc, node, spec, path) do
-    children = [spec["children"]]
+  # Only `when` and `context` are bindings themselves; the other node maps (style, opts,
+  # editable, filter) hold one value or binding per entry.
+  @binding_node_keys ~w(when context)
 
-    for key <- sorted_keys(node), key not in children, reduce: acc do
-      acc -> binding(acc, node[key], join(path, key), node)
+  defp bindings(acc, node, spec, path) do
+    for key <- sorted_keys(node), key != spec["children"], reduce: acc do
+      acc ->
+        value = node[key]
+
+        if is_map(value) and key not in @binding_node_keys,
+          do: binding_values(acc, value, join(path, key), node),
+          else: binding(acc, value, join(path, key), node)
+    end
+  end
+
+  defp binding_values(acc, map, path, node) do
+    for {key, value} <- sorted_entries(map), reduce: acc do
+      acc -> binding(acc, value, join(path, key), node)
     end
   end
 
   defp binding(acc, value, path, node) when is_map(value) do
     acc =
-      case value do
-        %{"switch" => %{"cases" => %{"default" => _}}} ->
-          acc
-
-        %{"switch" => switch} ->
-          key = if is_map(switch), do: switch["key"]
-          add(acc, finding("switch-default", join(path, "switch"), node, %{"key" => key}))
-
-        _ ->
-          acc
-      end
-
-    acc =
-      case value do
-        %{"key" => key} when is_binary(key) -> data_key(acc, key, join(path, "key"))
-        _ -> acc
-      end
+      acc
+      |> binding_shape(binding_kind(value), value, path, node)
+      |> string_key(value, path)
 
     acc =
       case value do
         %{"fmt" => fmt} when is_binary(fmt) ->
-          # "{{" and "}}" are literal braces, not placeholders.
-          ~r/\{([\w$.\[\]@]+)/
-          |> Regex.scan(String.replace(fmt, ~r/\{\{|\}\}/, ""), capture: :all_but_first)
-          |> List.flatten()
-          |> Enum.reduce(acc, &data_key(&2, &1, join(path, "fmt")))
+          for {key, _formatters} <- fmt_segments(fmt),
+              reduce: acc,
+              do: (acc -> data_key(acc, key, join(path, "fmt")))
 
         _ ->
           acc
       end
 
     for {key, child} <- sorted_entries(value), reduce: acc do
-      acc -> binding(acc, child, join(path, key), node)
+      acc -> operand(acc, key, child, join(path, key), node)
     end
   end
 
@@ -466,6 +480,91 @@ defmodule Castmill.Widgets.TemplateLint do
   end
 
   defp binding(acc, _value, _path, _node), do: acc
+
+  # The binding a map resolves as, in the precedence of `resolveOption` (binding.ts).
+  defp binding_kind(%{"fmt" => fmt}) when is_binary(fmt), do: "fmt"
+  defp binding_kind(%{"list" => list}) when is_map(list), do: "list"
+  defp binding_kind(%{"first" => first}) when is_list(first), do: "first"
+  defp binding_kind(%{"switch" => _}), do: "switch"
+  defp binding_kind(%{"cond" => _}), do: "cond"
+  defp binding_kind(%{"concat" => parts}) when is_list(parts), do: "concat"
+  defp binding_kind(%{"key" => _}), do: "key"
+  defp binding_kind(_value), do: nil
+
+  # The fields the player reads without checking them (`resolveKey` calls key.slice).
+  defp binding_shape(acc, "switch", %{"switch" => switch}, path, node) do
+    case switch do
+      %{"key" => key, "cases" => %{"default" => _}} when is_binary(key) ->
+        acc
+
+      %{"key" => key, "cases" => cases} when is_binary(key) and is_map(cases) ->
+        add(acc, finding("switch-default", join(path, "switch"), node, %{"key" => key}))
+
+      _ ->
+        malformed(acc, join(path, "switch"), node, "switch", "a string key and a cases object")
+    end
+  end
+
+  defp binding_shape(acc, "cond", %{"cond" => %{"key" => key}}, _path, _node)
+       when is_binary(key),
+       do: acc
+
+  defp binding_shape(acc, "cond", _value, path, node),
+    do: malformed(acc, join(path, "cond"), node, "cond", "a string key")
+
+  defp binding_shape(acc, "key", %{"key" => key}, _path, _node) when is_binary(key), do: acc
+
+  defp binding_shape(acc, "key", _value, path, node),
+    do: malformed(acc, join(path, "key"), node, "key", "a string key")
+
+  # A condition with a non-string key is a malformed key binding of its own.
+  defp binding_shape(acc, "list", %{"list" => %{"where" => where}}, path, node)
+       when is_list(where) do
+    where
+    |> Enum.with_index()
+    |> Enum.reduce(acc, fn
+      {%{"key" => _}, _i}, acc ->
+        acc
+
+      {_condition, i}, acc ->
+        malformed(
+          acc,
+          join(path, ["list", "where", i]),
+          node,
+          "list",
+          "where conditions with a string key"
+        )
+    end)
+  end
+
+  defp binding_shape(acc, _kind, _value, _path, _node), do: acc
+
+  defp malformed(acc, path, node, binding, expected),
+    do:
+      add(
+        acc,
+        finding("malformed-binding", path, node, %{"binding" => binding, "expected" => expected})
+      )
+
+  defp string_key(acc, %{"key" => key}, path) when is_binary(key),
+    do: data_key(acc, key, join(path, "key"))
+
+  defp string_key(acc, _map, _path), do: acc
+
+  # The object of a switch, cond or list is the binding's spec, not a binding: its key is
+  # a path and switch case labels are values to match, so only the values are bindings.
+  defp operand(acc, op, spec, path, node) when op in ~w(switch cond list) and is_map(spec) do
+    acc = string_key(acc, spec, path)
+
+    for {key, child} <- sorted_entries(spec), key != "key", reduce: acc do
+      acc ->
+        if op == "switch" and key == "cases" and is_map(child),
+          do: binding_values(acc, child, join(path, key), node),
+          else: binding(acc, child, join(path, key), node)
+    end
+  end
+
+  defp operand(acc, _key, child, path, node), do: binding(acc, child, path, node)
 
   defp data_key({findings, keys}, "data." <> rest, path) do
     case Regex.run(~r/^[^.\[]+/, rest) do

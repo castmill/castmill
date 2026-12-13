@@ -260,6 +260,11 @@
       "category": "css",
       "message": "{property}: {feature} does not follow fontScale; use em or %."
     },
+    "malformed-binding": {
+      "severity": "error",
+      "category": "bindings",
+      "message": "This {binding} binding needs {expected}; the player throws without it."
+    },
     "switch-default": {
       "severity": "error",
       "category": "bindings",

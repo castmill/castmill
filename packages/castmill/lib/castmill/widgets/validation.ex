@@ -5,11 +5,13 @@ defmodule Castmill.Widgets.Validation do
   one report in the `TemplateLint` finding shape plus an English `message`. Used by the
   MCP `validate_widget` tool through `POST .../widgets/validate`. Saves nothing.
 
-  A widget is valid when the report has no errors: the same errors make
-  `Castmill.Widgets.Widget.changeset/2` reject it.
+  A widget is valid when the report has no errors. It runs every definition check of
+  `Castmill.Widgets.Widget.changeset/2` (field types, and the choices provider, which
+  needs `meta`), so a valid definition saves; only the name and its uniqueness are left to
+  saving.
   """
 
-  alias Castmill.Widgets.{Schema, TemplateBindings, TemplateLint}
+  alias Castmill.Widgets.{Schema, TemplateBindings, TemplateLint, Widget}
 
   @max_findings 200
   # Findings echo template values (keys, font stacks...), so the listed findings also
@@ -24,7 +26,7 @@ defmodule Castmill.Widgets.Validation do
   within #{@max_findings_bytes} bytes of JSON, with string params and node names cut to
   #{@max_param_length} characters. `truncated` is true when findings were left out.
 
-  Options: `:data`, sample data checked against the data schema.
+  Options: `:data`, sample data checked against the data schema when given.
   """
   def report(widget, opts \\ []) do
     widget = normalize(widget)
@@ -38,6 +40,8 @@ defmodule Castmill.Widgets.Validation do
           choices: true,
           visible_when: true
         ) ++
+        choices_provider(widget["options_schema"], widget["meta"]) ++
+        cast_errors(widget) ++
         data_schema ++
         if(data_schema == [], do: sample_data(widget["data_schema"], data), else: []) ++
         Enum.map(TemplateLint.check(widget, data: data), fn finding ->
@@ -93,14 +97,38 @@ defmodule Castmill.Widgets.Validation do
     end
   end
 
-  defp sample_data(schema, data) when is_map(schema) and is_map(data) do
+  defp choices_provider(options_schema, meta) do
+    case Widget.choices_provider_error(options_schema, meta) do
+      nil -> []
+      message -> [finding(:error, "options-schema", "/options_schema", %{"message" => message})]
+    end
+  end
+
+  # Values the changeset cannot cast, such as a string `meta` or `fonts`. The template
+  # and schemas have checks of their own that reject the same values.
+  defp cast_errors(widget) do
+    for {field, type} <- Widget.cast_errors(widget),
+        field not in [:template, :options_schema, :data_schema] do
+      finding(:error, "field", "/#{field}", %{
+        "message" => "#{field} must be #{describe_type(type)}"
+      })
+    end
+  end
+
+  defp describe_type(:map), do: "an object"
+  defp describe_type(:integer), do: "an integer"
+  defp describe_type({:array, :map}), do: "a list of objects"
+  defp describe_type(type), do: "a #{inspect(type)}"
+
+  # Omitted sample data is not checked; anything else must match the data schema.
+  defp sample_data(_schema, nil), do: []
+
+  defp sample_data(schema, data) do
     case Schema.validate_data(schema, data) do
       {:ok, _} -> []
       {:error, message} -> [finding(:error, "data", "/data", %{"message" => to_string(message)})]
     end
   end
-
-  defp sample_data(_schema, _data), do: []
 
   defp finding(severity, rule, path, params) do
     finding =

@@ -134,6 +134,53 @@ defmodule Castmill.Widgets.TemplateLintTest do
     assert message =~ "flag"
   end
 
+  test "Validation.report checks sample data that is not an object" do
+    widget = %{"template" => %{"type" => "group"}, "data_schema" => %{"flag" => "boolean"}}
+
+    assert %{valid: false, findings: [%{rule: "data", path: "/data"}]} =
+             Validation.report(widget, data: ["wrong"])
+
+    assert %{valid: true} = Validation.report(widget)
+  end
+
+  test "Validation.report rejects choices without a provider, like Widget.changeset" do
+    widget = %{
+      "name" => "Listings",
+      "template" => %{"type" => "group"},
+      "options_schema" => %{
+        "listing" => %{"type" => "string", "choices" => %{"list" => "listings"}}
+      }
+    }
+
+    assert %{valid: false, findings: [%{rule: "options-schema", message: message}]} =
+             Validation.report(widget)
+
+    assert %{options_schema: [^message]} = errors_on(Widget.changeset(%Widget{}, widget))
+
+    feeds = put_in(widget, ["options_schema", "listing", "choices", "list"], "feeds")
+    assert %{valid: true} = Validation.report(feeds)
+  end
+
+  test "Validation.report rejects fields the changeset cannot cast" do
+    widget = %{"name" => "Typed", "template" => %{"type" => "group"}}
+
+    for {field, value, message} <- [
+          {"meta", "x", "meta must be an object"},
+          {"fonts", "x", "fonts must be a list of objects"},
+          {"fonts", [1], "fonts must be a list of objects"}
+        ] do
+      widget = Map.put(widget, field, value)
+
+      assert %{valid: false, findings: [%{rule: "field", path: path, message: ^message}]} =
+               Validation.report(widget)
+
+      assert path == "/" <> field
+      assert Map.has_key?(errors_on(Widget.changeset(%Widget{}, widget)), String.to_atom(field))
+    end
+
+    assert %{valid: true} = Validation.report(widget)
+  end
+
   test "Validation.report skips sample data when the data schema is invalid" do
     widget = %{"template" => %{"type" => "group"}, "data_schema" => %{"flag" => "bool"}}
 

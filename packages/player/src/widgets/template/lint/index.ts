@@ -11,6 +11,7 @@
  * Exported as `@castmill/player/lint`, never from the main entry, so devices
  * do not bundle it.
  */
+import { FmtSegment, parseFmt } from '../format/fmt';
 import rulesTable from './rules.json';
 
 export type LintSeverity = 'error' | 'warning';
@@ -398,7 +399,11 @@ const strings = (value: Json): string[] => {
   if (Array.isArray(value))
     return value.reduce<string[]>((a, v) => a.concat(strings(v)), []);
   if (!isObject(value)) return [];
-  if (typeof value.fmt === 'string') return [value.fmt];
+  if (typeof value.fmt === 'string')
+    return fmtSegments(value.fmt).reduce<string[]>(
+      (texts, segment) => texts.concat(fmtOutput(segment)),
+      []
+    );
   const { list, first, switch: sw, cond, concat } = value;
   if (isObject(list)) return strings([list.items, list.item, list.join]);
   if (Array.isArray(first)) return strings(first);
@@ -411,6 +416,23 @@ const strings = (value: Json): string[] => {
   if (Array.isArray(concat)) return strings(concat);
   if (has(value, 'key')) return strings(value.default);
   return strings(objectValues(value));
+};
+
+// A fmt renders its literals and `default` fallbacks, never its paths or
+// formatter syntax; an invalid fmt renders nothing.
+const fmtOutput = (segment: FmtSegment): string[] =>
+  'literal' in segment
+    ? [segment.literal]
+    : segment.formatters
+        .filter(({ name, args }) => name === 'default' && args.length === 1)
+        .map(({ args }) => args[0]);
+
+const fmtSegments = (fmt: string): FmtSegment[] => {
+  try {
+    return parseFmt(fmt);
+  } catch (error) {
+    return [];
+  }
 };
 
 const objectValues = (object: Json): Json[] =>
@@ -473,7 +495,9 @@ const css = (
 
 // --- bindings ------------------------------------------------------------------
 
-const FMT_PATH = /\{([\w$.[\]@]+)/g;
+// Only `when` and `context` are bindings themselves; the other node objects
+// (style, opts, editable, filter) hold one value or binding per entry.
+const BINDING_NODE_KEYS = ['when', 'context'];
 
 const bindings = (
   node: Record<string, Json>,
@@ -482,8 +506,23 @@ const bindings = (
   acc: Acc
 ) => {
   for (const key of sortedKeys(node)) {
-    if (key !== spec.children) binding(node[key], join(path, key), node, acc);
+    if (key === spec.children) continue;
+    if (isObject(node[key]) && BINDING_NODE_KEYS.indexOf(key) < 0) {
+      bindingValues(node[key], join(path, key), node, acc);
+    } else {
+      binding(node[key], join(path, key), node, acc);
+    }
   }
+};
+
+const bindingValues = (
+  object: Record<string, Json>,
+  path: string,
+  node: Json,
+  acc: Acc
+) => {
+  for (const key of sortedKeys(object))
+    binding(object[key], join(path, key), node, acc);
 };
 
 const binding = (value: Json, path: string, node: Json, acc: Acc) => {
@@ -493,28 +532,107 @@ const binding = (value: Json, path: string, node: Json, acc: Acc) => {
   }
   if (!isObject(value)) return;
 
-  if (has(value, 'switch')) {
-    const sw = value.switch;
-    if (!(isObject(sw) && isObject(sw.cases) && has(sw.cases, 'default'))) {
-      acc.findings.push(
-        finding('switch-default', join(path, 'switch'), node, {
-          key: isObject(sw) && has(sw, 'key') ? sw.key : null,
-        })
-      );
-    }
-  }
-  if (typeof value.key === 'string') dataKey(acc, value.key, join(path, 'key'));
+  bindingShape(bindingKind(value), value, path, node, acc);
+  stringKey(value, path, acc);
   if (typeof value.fmt === 'string') {
-    // "{{" and "}}" are literal braces, not placeholders.
-    const fmt = value.fmt.replace(/\{\{|\}\}/g, '');
-    let match: RegExpExecArray | null;
-    FMT_PATH.lastIndex = 0;
-    while ((match = FMT_PATH.exec(fmt))) {
-      dataKey(acc, match[1], join(path, 'fmt'));
+    for (const segment of fmtSegments(value.fmt)) {
+      if ('path' in segment) dataKey(acc, segment.path, join(path, 'fmt'));
     }
   }
   for (const key of sortedKeys(value))
-    binding(value[key], join(path, key), node, acc);
+    operand(key, value[key], join(path, key), node, acc);
+};
+
+/** The binding an object resolves as, in the precedence of `resolveOption`. */
+const bindingKind = (value: Record<string, Json>) => {
+  if (typeof value.fmt === 'string') return 'fmt';
+  if (isObject(value.list)) return 'list';
+  if (Array.isArray(value.first)) return 'first';
+  if (has(value, 'switch')) return 'switch';
+  if (has(value, 'cond')) return 'cond';
+  if (Array.isArray(value.concat)) return 'concat';
+  if (has(value, 'key')) return 'key';
+  return undefined;
+};
+
+/** The fields the player reads without checking (`resolveKey` calls key.slice). */
+const bindingShape = (
+  kind: string | undefined,
+  value: Record<string, Json>,
+  path: string,
+  node: Json,
+  acc: Acc
+) => {
+  const malformed = (at: string, binding: string, expected: string) =>
+    acc.findings.push(
+      finding('malformed-binding', at, node, { binding, expected })
+    );
+  const { switch: sw, cond, list } = value;
+
+  if (kind === 'switch') {
+    if (!isObject(sw) || typeof sw.key !== 'string' || !isObject(sw.cases)) {
+      malformed(
+        join(path, 'switch'),
+        'switch',
+        'a string key and a cases object'
+      );
+    } else if (!has(sw.cases, 'default')) {
+      acc.findings.push(
+        finding('switch-default', join(path, 'switch'), node, { key: sw.key })
+      );
+    }
+  } else if (kind === 'cond') {
+    if (!isObject(cond) || typeof cond.key !== 'string') {
+      malformed(join(path, 'cond'), 'cond', 'a string key');
+    }
+  } else if (kind === 'key') {
+    if (typeof value.key !== 'string') {
+      malformed(join(path, 'key'), 'key', 'a string key');
+    }
+  } else if (kind === 'list' && Array.isArray(list.where)) {
+    // A condition with a non-string key is a malformed key binding of its own.
+    list.where.forEach((condition: Json, i: number) => {
+      if (!isObject(condition) || !has(condition, 'key')) {
+        malformed(
+          join(path, 'list', 'where', i),
+          'list',
+          'where conditions with a string key'
+        );
+      }
+    });
+  }
+};
+
+const stringKey = (object: Record<string, Json>, path: string, acc: Acc) => {
+  if (typeof object.key === 'string')
+    dataKey(acc, object.key, join(path, 'key'));
+};
+
+/**
+ * The object of a switch, cond or list is the binding's spec, not a binding:
+ * its key is a path and switch case labels are values to match, so only the
+ * values are bindings.
+ */
+const operand = (
+  op: string,
+  spec: Json,
+  path: string,
+  node: Json,
+  acc: Acc
+) => {
+  if (['switch', 'cond', 'list'].indexOf(op) < 0 || !isObject(spec)) {
+    binding(spec, path, node, acc);
+    return;
+  }
+  stringKey(spec, path, acc);
+  for (const key of sortedKeys(spec)) {
+    if (key === 'key') continue;
+    if (op === 'switch' && key === 'cases' && isObject(spec.cases)) {
+      bindingValues(spec.cases, join(path, key), node, acc);
+    } else {
+      binding(spec[key], join(path, key), node, acc);
+    }
+  }
 };
 
 const dataKey = (acc: Acc, key: string, path: string) => {
