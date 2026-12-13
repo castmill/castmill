@@ -384,7 +384,7 @@ defmodule Castmill.Organizations do
   end
 
   # The stored objects an organization owns: its media files, copied feed
-  # media and its own widgets' assets.
+  # media, its own widgets' assets and its widget designer uploads.
   defp stored_objects(organization_id) do
     files =
       from(f in Castmill.Files.File,
@@ -403,15 +403,33 @@ defmodule Castmill.Organizations do
       |> Repo.all()
       |> Enum.map(&{"feed_media", %{"key" => &1}})
 
-    widget_assets =
+    widgets =
       from(w in Castmill.Widgets.Widget,
         where: w.organization_id == ^organization_id,
-        select: w.slug
+        select: {w.id, w.slug}
       )
       |> Repo.all()
-      |> Enum.map(&{"widget_assets", %{"slug" => &1}})
 
-    files ++ feed_media ++ widget_assets
+    widget_assets = Enum.map(widgets, fn {_id, slug} -> {"widget_assets", %{"slug" => slug}} end)
+
+    # Designer uploads and the own widgets' version/draft assets (their
+    # records cascade with the organization) may be shared with widgets that
+    # outlive it, so they are released by reference.
+    designer_assets =
+      from(a in Castmill.Widgets.WidgetStoredAsset,
+        where: a.organization_id == ^organization_id,
+        select: a.key
+      )
+      |> Repo.all()
+      |> Kernel.++(
+        Enum.flat_map(widgets, fn {id, _slug} -> Castmill.Widgets.Packages.asset_keys(id) end)
+      )
+      |> Enum.uniq()
+      |> Enum.group_by(&Castmill.Widgets.Packages.key_owner/1)
+      |> Enum.reject(fn {slug, _keys} -> is_nil(slug) end)
+      |> Enum.map(fn {slug, keys} -> {"widget_asset_keys", %{"slug" => slug, "keys" => keys}} end)
+
+    files ++ feed_media ++ widget_assets ++ designer_assets
   end
 
   @doc """

@@ -294,8 +294,18 @@ contains the placeholder, the entry's URL or its key (`:asset_in_use`). Files
 are deleted by `Packages.release_assets/3`, holding the locks of the slugs
 owning the keys (sorted), once no draft, kept version or saved playlist item of
 any widget uses them (clones share keys). Deleting an organization widget
-collects the keys of its draft and versions (`Packages.asset_keys/1`) and
-deletes it in one transaction holding its asset lock, then releases them.
+(`Packages.delete_organization_widget/2`) takes its asset lock, locks the
+widget row and checks its owner again (a concurrent scope change may have
+moved it), collects the keys of its draft and versions
+(`Packages.asset_keys/1`) and deletes it in that transaction, then releases
+them. Deleting an organization records its `widget_stored_assets` keys and its
+own widgets' version/draft keys (`Packages.asset_keys/1`) before they cascade
+(a `"widget_asset_keys"` storage cleanup per owning slug) and releases them
+with `release_assets/3` after commit, so files no widget uses any more are
+deleted from public storage and those still used are kept.
+`release_assets/3` returns `{:error, {:not_deleted, keys}}` when a delete
+fails, so the cleanup row stays and the daily `StorageCleanups.run/1` retries
+it.
 
 ## Dashboard API
 

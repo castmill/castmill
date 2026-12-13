@@ -91,8 +91,10 @@ defmodule Castmill.Widgets.SafeSvg do
 
   defp event(_event, _location, state), do: state
 
-  defp element_allowed?(uri, name, stack) when uri in ["", @svg_ns],
-    do: name in @elements and (stack != [] or name == "svg")
+  # The root must be the SVG-namespace svg element, whatever its prefix.
+  defp element_allowed?(uri, name, []), do: uri == @svg_ns and name == "svg"
+
+  defp element_allowed?(uri, name, _stack) when uri in ["", @svg_ns], do: name in @elements
 
   defp element_allowed?(uri, _name, stack), do: uri in @metadata_ns and stack != []
 

@@ -270,6 +270,80 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
 
   defp index(queries, query), do: Enum.find_index(queries, &(&1 == query))
 
+  test "deleting a widget read before a scope change moved it away deletes nothing", ctx do
+    widget = create(ctx)
+    other = organization_fixture(%{network_id: ctx.network.id, name: "Other"})
+    {:ok, _} = Castmill.Widgets.set_widget_scope(widget, %{organization_id: other.id})
+
+    assert Packages.delete_organization_widget(ctx.organization.id, widget) ==
+             {:error, :not_found}
+
+    assert Repo.get(Castmill.Widgets.Widget, widget.id)
+  end
+
+  test "deleting the organization releases its designer uploads", ctx do
+    widget = create(ctx)
+    {:ok, %{draft: %{asset_keys: [key]}}} = put(ctx, widget, "logo", image(10))
+
+    {:ok, _} = Castmill.Organizations.delete_organization(ctx.organization)
+
+    refute Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+    assert Repo.all(Castmill.StorageCleanups.StorageCleanup) == []
+  end
+
+  test "deleting the organization retries designer uploads it could not delete", ctx do
+    widget = create(ctx)
+    {:ok, %{draft: %{asset_keys: [key]}}} = put(ctx, widget, "logo", image(10))
+
+    Castmill.PublicStorage.Fake.fail(:unavailable)
+    {:ok, _} = Castmill.Organizations.delete_organization(ctx.organization)
+    Process.delete({Castmill.PublicStorage.Fake, :fail})
+
+    assert Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+    assert [_ | _] = Repo.all(Castmill.StorageCleanups.StorageCleanup)
+
+    Castmill.StorageCleanups.run()
+
+    refute Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+    assert Repo.all(Castmill.StorageCleanups.StorageCleanup) == []
+  end
+
+  test "deleting the organization releases its own widgets' version assets", ctx do
+    widget = create(ctx)
+    key = Packages.asset_key(widget.slug, "assets/images/v.png", "v")
+    {:ok, _} = Castmill.PublicStorage.Fake.put(key, "v", "image/png")
+
+    Repo.insert!(%Castmill.Widgets.WidgetPackage{
+      widget_id: widget.id,
+      version: 99,
+      filename: "widget.json",
+      content_type: "application/json",
+      size: 2,
+      sha256: "0",
+      content: "{}",
+      asset_keys: [key]
+    })
+
+    {:ok, _} = Castmill.Organizations.delete_organization(ctx.organization)
+
+    refute Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+  end
+
+  test "deleting the organization keeps designer uploads a widget still uses", ctx do
+    widget = create(ctx)
+    {:ok, %{draft: %{asset_keys: [key]}}} = put(ctx, widget, "logo", image(10))
+
+    {:ok, _} =
+      Castmill.Widgets.set_widget_scope(widget, %{
+        organization_id: nil,
+        network_id: ctx.network.id
+      })
+
+    {:ok, _} = Castmill.Organizations.delete_organization(ctx.organization)
+
+    assert Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+  end
+
   test "lock_snapshot holds the asset locks of the slugs owning its keys" do
     Repo.transaction(fn ->
       keys = ["widget-assets/owner-a/1/a.png", "widget-assets/owner-b/2/b.png"]

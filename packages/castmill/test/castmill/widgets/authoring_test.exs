@@ -534,15 +534,17 @@ defmodule Castmill.Widgets.AuthoringTest do
       assert published.meta == widget.meta
     end
 
-    test "starter sample data with embedded images is a valid fixture", ctx do
-      for starter <- ["headline-image", "image-carousel"] do
+    test "every fixture of every starter can be activated as it is", ctx do
+      for %{"id" => starter} <- Authoring.Starters.list() do
         %{widget: widget, draft: draft} = create(ctx, %{"starter" => starter})
-        [%{"name" => "Default"}] = draft.fixtures
 
-        assert {:ok, %{draft: %{active_fixture: "Default"}}} =
-                 Authoring.put_fixture(ctx.organization.id, ctx.user.id, widget.id, "Default", %{
-                   "active" => true
-                 })
+        for %{"name" => name} <- draft.fixtures do
+          assert {:ok, %{draft: %{active_fixture: ^name}}} =
+                   Authoring.put_fixture(ctx.organization.id, ctx.user.id, widget.id, name, %{
+                     "active" => true
+                   }),
+                 "#{starter}: #{name}"
+        end
       end
 
       # Only sample data accepts them: saved items still need HTTP(S) URLs.
@@ -904,6 +906,12 @@ defmodule Castmill.Widgets.AuthoringTest do
     )
 
     assert_received {:deleted, ^key}
+  end
+
+  test "the outline tolerates malformed style bindings kept in a draft" do
+    template = %{"$id" => "a", "type" => "text", "style" => %{"color" => %{"key" => %{}}}}
+
+    assert %{"style" => "color:…"} = Authoring.outline(template)
   end
 
   test "the outline of a weather-size template stays compact" do

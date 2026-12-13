@@ -75,6 +75,14 @@ same slot duration. Their root timelines also stop at the end so preparing the
 next widget cannot briefly restart the outgoing one. Single-item playlists and
 standalone previews retain the loop-back transition.
 
+Chrome 38 ignores flexbox `gap`. The scroller applies its `gap` option as a
+physical margin after every item in the scroll axis (`margin-right` or
+`margin-bottom`, uniform in RTL too) and measures one loop as the layout
+offset from the first item to its duplicate (whole layout pixels), so the
+loop matches the rendered spacing. A `ResizeObserver`, where available, watches
+the item wrappers because the content box fills the container and does not grow
+with them. Templates should space flex children with margins as well.
+
 Autofitted text keeps its initial synchronous fit for readiness. Coalesce later
 resize and content notifications into one animation-frame fit, using the latest
 text and container dimensions, and cancel queued work on cleanup.

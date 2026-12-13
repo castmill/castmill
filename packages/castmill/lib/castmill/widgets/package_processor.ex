@@ -331,7 +331,8 @@ defmodule Castmill.Widgets.PackageProcessor do
   defp content_matches?(".ttf", <<"true", _::binary>>), do: true
   defp content_matches?(".otf", <<"OTTO", _::binary>>), do: true
   defp content_matches?(".css", body), do: String.valid?(body)
-  defp content_matches?(".svg", body), do: String.valid?(body) and body =~ ~r/<svg[\s>]/i
+  # SafeSvg checks the root element (with its namespace) after parsing.
+  defp content_matches?(".svg", body), do: String.valid?(body)
   defp content_matches?(_ext, _body), do: false
 
   defp get_asset_category(path) do

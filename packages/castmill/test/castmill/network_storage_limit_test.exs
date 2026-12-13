@@ -75,6 +75,61 @@ defmodule Castmill.NetworkStorageLimitTest do
     assert Quotas.check_storage(org_a.id, 10 * @mb) == :ok
   end
 
+  defp upload(organization, opts) do
+    Castmill.Resources.create_media(
+      %{
+        name: "Upload",
+        organization_id: organization.id,
+        mimetype: "image/png",
+        status: :uploading,
+        meta: opts[:meta]
+      },
+      Keyword.take(opts, [:reserve_storage])
+    )
+  end
+
+  test "uploads reserve their size until their files are stored", %{
+    network: network,
+    org_a: org_a,
+    org_b: org_b
+  } do
+    {:ok, _} = Networks.set_storage_limit(network, 10)
+    assert {:ok, media} = upload(org_a, reserve_storage: 6 * @mb)
+
+    assert Quotas.get_quota_used_for_organization(org_a.id, :storage) == 6 * @mb
+    assert Quotas.get_network_storage_used(network.id) == 6 * @mb
+    assert upload(org_b, reserve_storage: 5 * @mb) == {:error, :network_storage_exceeded}
+
+    Quotas.add_quota_to_organization(org_b.id, :storage, 3)
+    assert upload(org_b, reserve_storage: 4 * @mb) == {:error, :storage_quota_exceeded}
+
+    # Once transcoded, its files count instead.
+    media |> Ecto.Changeset.change(status: :ready) |> Repo.update!()
+    assert Quotas.get_network_storage_used(network.id) == 0
+  end
+
+  test "clients cannot set a storage reservation", %{network: network, org_a: org_a} do
+    assert {:ok, media} = upload(org_a, meta: %{"upload_size" => -100 * @mb, "kept" => 1})
+    assert media.meta == %{"kept" => 1}
+    assert Quotas.get_network_storage_used(network.id) == 0
+  end
+
+  test "storage writers take the network's storage quota lock", %{network: network, org_a: org_a} do
+    Repo.transaction(fn ->
+      assert Quotas.reserve_storage(org_a.id, 1) == :ok
+
+      assert %{rows: [[true]]} =
+               Repo.query!(
+                 """
+                 SELECT count(*) > 0 FROM pg_locks
+                 WHERE locktype = 'advisory' AND pid = pg_backend_pid()
+                   AND objid = (hashtext($1)::bigint & 4294967295)::oid
+                 """,
+                 ["storage-quota:#{network.id}"]
+               )
+    end)
+  end
+
   test "is not part of the network settings and rejects negative limits", %{network: network} do
     changeset = Castmill.Networks.Network.changeset(network, %{"max_storage_mb" => 1})
     refute Map.has_key?(changeset.changes, :max_storage_mb)

@@ -1747,19 +1747,52 @@ defmodule Castmill.Resources do
 
       iex> create_media(%{field: bad_value})
       {:error, %Ecto.Changeset{}}
+
+  With `reserve_storage: bytes` (an upload about to be transcoded) the media
+  reserves that much storage until its files are stored
+  (`Castmill.Quotas.reserve_storage/2`), returning
+  `{:error, :storage_quota_exceeded}` or `{:error, :network_storage_exceeded}`
+  when it does not fit.
   """
   def create_media(attrs \\ %{}, opts \\ []) do
     organization_id = Map.get(attrs, "organization_id") || Map.get(attrs, :organization_id)
+    bytes = opts[:reserve_storage]
 
-    # Check quota before creating the media
-    with :ok <- check_resource_quota(organization_id, Media, :medias) do
-      %Media{}
-      |> Media.changeset(attrs)
-      |> Creator.put(opts)
-      |> Repo.insert()
-    else
-      {:error, :quota_exceeded} -> {:error, :quota_exceeded}
+    Repo.transaction(fn ->
+      # Check quota before creating the media
+      with :ok <- check_resource_quota(organization_id, Media, :medias),
+           :ok <- reserve_media_storage(organization_id, bytes),
+           {:ok, media} <-
+             %Media{}
+             |> Media.changeset(attrs)
+             |> put_upload_reservation(bytes)
+             |> Creator.put(opts)
+             |> Repo.insert() do
+        media
+      else
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+  end
+
+  defp reserve_media_storage(_organization_id, nil), do: :ok
+
+  defp reserve_media_storage(organization_id, bytes) do
+    case Castmill.Quotas.reserve_storage(organization_id, bytes) do
+      {:error, :quota_exceeded} -> {:error, :storage_quota_exceeded}
+      other -> other
     end
+  end
+
+  # Only the server sets the reservation: a client-supplied one is dropped.
+  defp put_upload_reservation(changeset, bytes) do
+    key = Castmill.Quotas.upload_reservation_key()
+    meta = Map.delete(Ecto.Changeset.get_field(changeset, :meta) || %{}, key)
+    meta = if is_integer(bytes), do: Map.put(meta, key, bytes), else: meta
+
+    if meta == %{} and is_nil(Ecto.Changeset.get_field(changeset, :meta)),
+      do: changeset,
+      else: Ecto.Changeset.put_change(changeset, :meta, meta)
   end
 
   @doc """
