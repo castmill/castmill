@@ -283,6 +283,26 @@
     "videoDecoders": 2
   },
   "opaque": "\ufdd0",
+  "dateTokens": [
+    "YYYY",
+    "MMMM",
+    "dddd",
+    "MMM",
+    "ddd",
+    "YY",
+    "MM",
+    "DD",
+    "HH",
+    "hh",
+    "mm",
+    "M",
+    "D",
+    "d",
+    "H",
+    "h",
+    "m",
+    "A"
+  ],
   "cssBreak": ",",
   "rules": {
     "unknown-type": {
