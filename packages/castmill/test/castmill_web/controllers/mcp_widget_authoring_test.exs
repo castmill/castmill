@@ -837,6 +837,59 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
            } = secret |> call_tool("get_widget_draft", args) |> decoded_text!()
   end
 
+  test "fixture names and widget settings are bounded so they cannot hide outline ids", %{
+    secret: secret
+  } do
+    fixture = &%{"name" => &1, "options" => %{}, "data" => %{}}
+    args = %{"name" => "Long names", "template" => wide_template()}
+
+    # Over-long names are rejected (they used to fail with a server error). The
+    # limit counts codepoints like the database: 255 "e" + combining accent
+    # graphemes are 510 codepoints.
+    for long <- [String.duplicate("n", 95_000), String.duplicate("e\u0301", 255)],
+        extra <- [
+          %{"fixtures" => [fixture.(long)], "active_fixture" => long},
+          %{"fixtures" => [fixture.("a"), fixture.(long)]},
+          %{"description" => long},
+          %{"aspect_ratio" => long}
+        ] do
+      assert error_text(call_tool(secret, "create_widget", Map.merge(args, extra))) =~
+               "at most 255 characters"
+    end
+
+    assert error_text(
+             call_tool(secret, "create_widget", %{
+               args
+               | "name" => String.duplicate("e\u0301", 255)
+             })
+           ) =~ "at most 255 character"
+
+    name = String.duplicate("n", 255)
+    others = for i <- 1..300, do: fixture.(String.pad_trailing("#{i}", 255, "f"))
+
+    %{"widget" => %{"id" => id}, "outline" => %{"id" => root_id}} =
+      secret
+      |> call_tool(
+        "create_widget",
+        Map.merge(args, %{
+          "fixtures" => [fixture.(name) | others],
+          "active_fixture" => name,
+          "description" => name
+        })
+      )
+      |> decoded_text!()
+
+    for sections <- [["outline"], ["outline", "fixtures"]] do
+      args = %{"widget_id" => id, "sections" => sections}
+
+      assert %{
+               "widget_id" => ^id,
+               "active_fixture" => ^name,
+               "outline" => %{"id" => ^root_id, "children" => [%{"id" => _} | _]}
+             } = secret |> call_tool("get_widget_draft", args) |> decoded_text!()
+    end
+  end
+
   test "agent writes reach open designers like dashboard writes", %{secret: secret} do
     %{"widget" => %{"id" => id}, "outline" => outline} = create(secret)
     Phoenix.PubSub.subscribe(Castmill.PubSub, Authoring.topic(id))
