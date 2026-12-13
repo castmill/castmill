@@ -59,4 +59,75 @@ defmodule Castmill.Workers.JobRecoveryTest do
 
     assert Repo.get!(Media, media.id).status == :uploading
   end
+
+  # Runs on real connections: the recovery must wait on, and then respect, a
+  # reservation renewed by a transaction that commits while it runs.
+  test "does not fail an upload whose reservation is renewed while recovery waits" do
+    alias Ecto.Adapters.SQL.Sandbox
+
+    past = DateTime.utc_now() |> DateTime.add(-60, :second) |> DateTime.truncate(:second)
+
+    organization = Sandbox.unboxed_run(Repo, fn -> organization_fixture() end)
+
+    on_exit(fn ->
+      Sandbox.unboxed_run(Repo, fn ->
+        Repo.delete_all(from(m in Media, where: m.organization_id == ^organization.id))
+        Repo.delete!(organization)
+        Repo.delete!(%Castmill.Networks.Network{id: organization.network_id})
+      end)
+    end)
+
+    media =
+      Sandbox.unboxed_run(Repo, fn ->
+        media = uploading_media(organization, [])
+        Repo.update_all(from(m in Media, where: m.id == ^media.id), set: [reserved_until: past])
+        media
+      end)
+
+    test_pid = self()
+
+    renewer =
+      Task.async(fn ->
+        Sandbox.unboxed_run(Repo, fn ->
+          Repo.transaction(fn ->
+            Repo.update_all(from(m in Media, where: m.id == ^media.id),
+              set: [reserved_until: Castmill.Quotas.upload_reservation_expiry()]
+            )
+
+            send(test_pid, :renewed)
+            receive do: (:commit -> :ok)
+          end)
+        end)
+      end)
+
+    assert_receive :renewed, 5_000
+
+    recovery =
+      Task.async(fn ->
+        Sandbox.unboxed_run(Repo, fn ->
+          capture_log(fn -> send(test_pid, {:result, JobRecovery.recover_stuck_media()}) end)
+        end)
+      end)
+
+    wait_until_blocked_on_lock()
+    send(renewer.pid, :commit)
+    Task.await(renewer)
+    Task.await(recovery)
+
+    assert_receive {:result, %{expired: 0}}, 5_000
+    assert Sandbox.unboxed_run(Repo, fn -> Repo.get!(Media, media.id).status end) == :uploading
+  end
+
+  defp wait_until_blocked_on_lock(attempts \\ 100) do
+    %{rows: [[waiting]]} =
+      Repo.query!(
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0"
+      )
+
+    cond do
+      waiting > 0 -> :ok
+      attempts == 0 -> flunk("recovery never waited on the renewed row")
+      true -> Process.sleep(20) && wait_until_blocked_on_lock(attempts - 1)
+    end
+  end
 end
