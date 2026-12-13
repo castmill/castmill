@@ -1240,19 +1240,26 @@ defmodule Castmill.Widgets.TemplateLint do
       acc ->
         value = node[key]
 
-        if is_map(value) and key not in @binding_node_keys,
-          do: binding_values(acc, value, join(path, key), node),
-          else: binding(acc, value, join(path, key), node)
+        if is_map(value) and key not in @binding_node_keys do
+          data = if key == "opts", do: spec["dataOpts"] || [], else: []
+          binding_values(acc, value, join(path, key), node, data)
+        else
+          binding(acc, value, join(path, key), node, false)
+        end
     end
   end
 
-  defp binding_values(acc, map, path, node) do
+  # `data` names the entries whose resolved lists the player passes to the children as
+  # data without resolving them (list items), so they hold no bindings.
+  defp binding_values(acc, map, path, node, data) do
     for {key, value} <- sorted_entries(map), reduce: acc do
-      acc -> binding(acc, value, join(path, key), node)
+      acc -> binding(acc, value, join(path, key), node, key in data)
     end
   end
 
-  defp binding(acc, value, path, node) when is_map(value) do
+  # `data`: a list this value resolves to is data, not bindings. It carries on to the
+  # binding's resolved values (case values, then/else, first entries, list item).
+  defp binding(acc, value, path, node, data) when is_map(value) do
     acc =
       acc
       |> binding_shape(binding_kind(value), value, path, node)
@@ -1269,31 +1276,36 @@ defmodule Castmill.Widgets.TemplateLint do
           acc
       end
 
-    for {segments, child} <- child_bindings(value), reduce: acc do
+    for {segments, child, resolved} <- child_bindings(value), reduce: acc do
       acc ->
         case segments do
           [_op, "key"] when is_binary(child) -> data_key(acc, child, join(path, segments))
           [_op, "key"] -> acc
-          _segments -> binding(acc, child, join(path, segments), node)
+          _segments -> binding(acc, child, join(path, segments), node, data and resolved)
         end
     end
   end
 
-  defp binding(acc, value, path, node) when is_list(value) do
+  defp binding(acc, value, _path, _node, true) when is_list(value), do: acc
+
+  defp binding(acc, value, path, node, false) when is_list(value) do
     value
     |> Enum.with_index()
-    |> Enum.reduce(acc, fn {child, i}, acc -> binding(acc, child, join(path, i), node) end)
+    |> Enum.reduce(acc, fn {child, i}, acc -> binding(acc, child, join(path, i), node, false) end)
   end
 
-  defp binding(acc, _value, _path, _node), do: acc
+  defp binding(acc, _value, _path, _node, _data), do: acc
 
-  # The values in a binding map that are bindings, with their path. The map of a switch,
-  # cond or list is the binding's spec, not a binding: its key is a path (returned as is)
-  # and switch case labels are values to match, so only the case values are bindings.
+  # The values in a binding map that are bindings, with their path and whether the
+  # binding resolves to them as they are. The map of a switch, cond or list is the
+  # binding's spec, not a binding: its key is a path (returned as is) and switch case
+  # labels are values to match, so only the case values are bindings.
+  @resolved_fields %{"cond" => ~w(then else), "list" => ~w(item)}
+
   defp child_bindings(value) do
     Enum.flat_map(sorted_entries(value), fn
       {op, spec} when op in ~w(switch cond list) and is_map(spec) ->
-        own = if Map.has_key?(spec, "key"), do: [{[op, "key"], spec["key"]}], else: []
+        own = if Map.has_key?(spec, "key"), do: [{[op, "key"], spec["key"], false}], else: []
 
         own ++
           Enum.flat_map(sorted_entries(spec), fn
@@ -1301,14 +1313,18 @@ defmodule Castmill.Widgets.TemplateLint do
               []
 
             {"cases", cases} when op == "switch" and is_map(cases) ->
-              for {label, child} <- sorted_entries(cases), do: {[op, "cases", label], child}
+              for {label, child} <- sorted_entries(cases),
+                  do: {[op, "cases", label], child, true}
 
             {field, child} ->
-              [{[op, field], child}]
+              [{[op, field], child, field in Map.get(@resolved_fields, op, [])}]
           end)
 
+      {"first", entries} when is_list(entries) ->
+        for {child, i} <- Enum.with_index(entries), do: {["first", i], child, true}
+
       {key, child} ->
-        [{[key], child}]
+        [{[key], child, false}]
     end)
   end
 
