@@ -141,10 +141,9 @@ function applyOp(doc: Json, op: Json): OpResult {
     case 'remove': {
       needs('path');
       const { segs, fixed } = target(doc, op.path);
-      const removed = remove(doc, segs);
       return {
-        doc: removed.doc,
-        writes: [key(doc, removed.written)],
+        doc: remove(doc, segs),
+        writes: overwrites(doc, segs),
         reads: indexReads(doc, segs, fixed),
         ids: [],
       };
@@ -159,7 +158,7 @@ function applyOp(doc: Json, op: Json): OpResult {
       return ensureIds(
         newDoc,
         segs,
-        writesOf(doc, segs, segs),
+        overwrites(doc, segs),
         indexReads(doc, segs, fixed)
       );
     }
@@ -173,20 +172,17 @@ function applyOp(doc: Json, op: Json): OpResult {
       }
       const removed = remove(doc, from.segs);
       // The destination is resolved again once the value is removed (RFC 6902).
-      const dest = target(removed.doc, op.path);
-      const added = add(removed.doc, dest.segs, value);
+      const dest = target(removed, op.path);
+      const added = add(removed, dest.segs, value);
       // Moved nodes keep their $ids, unless the value came from outside the
       // template with ids the template already has.
       return ensureIds(
         added.doc,
         added.landed,
-        [
-          key(doc, removed.written),
-          ...writesOf(removed.doc, dest.segs, added.written),
-        ],
+        [slot(doc, from.segs), ...writesOf(removed, dest.segs, added.written)],
         [
           ...indexReads(doc, from.segs, from.fixed),
-          ...indexReads(removed.doc, dest.segs, dest.fixed),
+          ...indexReads(removed, dest.segs, dest.fixed),
         ]
       );
     }
@@ -201,7 +197,7 @@ function applyOp(doc: Json, op: Json): OpResult {
         added.landed,
         writesOf(doc, to.segs, added.written),
         [
-          key(doc, from.segs),
+          ...subtree(doc, from.segs),
           ...indexReads(doc, from.segs, from.fixed),
           ...indexReads(doc, to.segs, to.fixed),
         ]
@@ -215,7 +211,7 @@ function applyOp(doc: Json, op: Json): OpResult {
       return {
         doc,
         writes: [],
-        reads: [key(doc, segs), ...indexReads(doc, segs, fixed)],
+        reads: [...subtree(doc, segs), ...indexReads(doc, segs, fixed)],
         ids: [],
       };
     }
@@ -301,28 +297,67 @@ function key(doc: Json, segs: Segs): string {
 }
 
 /**
- * The keys a write at `segs` touched (`written`: what add/replace changed).
- * Overwriting a value also writes every template node inside it.
+ * The key of the position of the value at `segs`: the array for an element
+ * (its index can shift), else its key anchored to the node containing it (not
+ * to the value itself, so replacing a node there writes its position).
  */
+function slot(doc: Json, segs: Segs): string {
+  const parent = segs.slice(0, -1);
+  const found = fetch(doc, parent);
+  if (found.ok && Array.isArray(found.value)) return key(doc, parent);
+  return key(doc, parent) + pointer(segs.slice(-1));
+}
+
+/** The keys of the template nodes at or under `segs`. */
+function innerNodes(doc: Json, segs: Segs): string[] {
+  if (segs[0] !== 'template') return [];
+  return templateNodes(doc.template)
+    .filter(
+      ({ segs: nodeSegs, node }) => has(node, '$id') && prefix(segs, nodeSegs)
+    )
+    .map(({ node }) => '#' + node.$id);
+}
+
+/**
+ * The keys a read of the value at `segs` depends on: the value and every node
+ * inside it (their keys are anchored to them).
+ */
+function subtree(doc: Json, segs: Segs): string[] {
+  return [key(doc, segs), ...innerNodes(doc, segs)];
+}
+
+/**
+ * The keys overwriting or removing the value at `segs` writes: its position
+ * and every node inside it, so it conflicts with stale edits of those nodes
+ * and with stale paths that would now reach what replaced it.
+ */
+function overwrites(doc: Json, segs: Segs): string[] {
+  return [slot(doc, segs), ...innerNodes(doc, segs)];
+}
+
+/** The keys an add at `segs` touched (`written`: what add changed). */
 function writesOf(doc: Json, segs: Segs, written: Segs): string[] {
-  if (sameSegs(written, segs) && segs[0] === 'template') {
-    const inner = templateNodes(doc.template)
-      .filter(
-        ({ segs: nodeSegs, node }) => has(node, '$id') && prefix(segs, nodeSegs)
-      )
-      .map(({ node }) => '#' + node.$id);
-    return [key(doc, written), ...inner];
-  }
+  if (sameSegs(written, segs)) return overwrites(doc, segs);
   return [key(doc, written)];
 }
 
-/** The keys of the arrays the path's indexes (after `fixed` segments) go through. */
+/**
+ * The positions a path goes through after the `fixed` segments a node address
+ * resolved: every array an index goes through and every template node a JSON
+ * pointer goes through, as what is there may have changed since.
+ */
 function indexReads(doc: Json, segs: Segs, fixed: number): string[] {
+  const nodeSegs = templateNodes(doc.template).map((entry) => entry.segs);
   const keys: string[] = [];
-  for (let i = fixed; i <= segs.length - 1; i++) {
-    const container = segs.slice(0, i);
-    const found = fetch(doc, container);
-    if (found.ok && Array.isArray(found.value)) keys.push(key(doc, container));
+  for (let i = fixed + 1; i <= segs.length; i++) {
+    const child = segs.slice(0, i);
+    const found = fetch(doc, segs.slice(0, i - 1));
+    if (
+      nodeSegs.some((node) => sameSegs(node, child)) ||
+      (found.ok && Array.isArray(found.value))
+    ) {
+      keys.push(slot(doc, child));
+    }
   }
   return keys;
 }
@@ -388,13 +423,12 @@ function add(doc: Json, segs: Segs, value: Json) {
   return fail('path not found');
 }
 
-/** Removes the value at `segs`: the document and what it touched. */
-function remove(doc: Json, segs: Segs) {
+/** Removes the value at `segs`. */
+function remove(doc: Json, segs: Segs): Json {
   unwrap(fetch(doc, segs));
   const parentSegs = segs.slice(0, -1);
   const last = segs[segs.length - 1];
-  const parent = unwrap(fetch(doc, parentSegs));
-  const newDoc = update(doc, parentSegs, (container) => {
+  return update(doc, parentSegs, (container) => {
     if (Array.isArray(container)) {
       const copy = container.slice();
       copy.splice(parseInt(last, 10), 1);
@@ -404,7 +438,6 @@ function remove(doc: Json, segs: Segs) {
     delete copy[last];
     return copy;
   });
-  return { doc: newDoc, written: Array.isArray(parent) ? parentSegs : segs };
 }
 
 function putExisting(container: Json, last: string, value: Json): Json {
