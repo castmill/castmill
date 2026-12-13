@@ -8,10 +8,20 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
   import Ecto.Query
   import Castmill.NetworksFixtures
   import Castmill.OrganizationsFixtures
+  import Castmill.PlaylistsFixtures
 
   alias Castmill.Repo
   alias Castmill.Widgets
-  alias Castmill.Widgets.{Authoring, Widget, WidgetDraft, WidgetPackage}
+
+  alias Castmill.Widgets.{
+    Authoring,
+    Packages,
+    Widget,
+    WidgetDeferredAsset,
+    WidgetDraft,
+    WidgetPackage
+  }
+
   alias Ecto.Adapters.SQL.Sandbox
 
   @png <<0x89, "PNG", 13, 10, 26, 10, "v1">>
@@ -183,6 +193,114 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert {:ok, _} = Task.await(release)
     assert {:error, {:invalid_document, _}} = Task.await(write, 10_000)
     assert Repo.get_by!(WidgetDraft, widget_id: widget.id).revision == 0
+  end
+
+  test "a release waits for an uncommitted playlist item save referencing the asset", %{
+    organization: organization
+  } do
+    test_pid = self()
+    slug = "held-#{System.unique_integer([:positive])}"
+    key = "widget-assets/#{slug}/0123456789abcdef/images/logo.png"
+    item_widget = widget_fixture(%{is_system: false, organization_id: organization.id})
+    playlist = playlist_fixture(%{organization_id: organization.id, name: "Lobby"})
+
+    # A playlist item save referencing the asset, held open before commit.
+    save =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Repo.transaction(fn ->
+          {:ok, _} =
+            Castmill.Resources.insert_item_into_playlist(
+              playlist.id,
+              nil,
+              item_widget.id,
+              0,
+              1000,
+              %{"image" => "https://cdn.test/#{key}"}
+            )
+
+          send(test_pid, :saved)
+          receive do: (:finish -> :ok)
+        end)
+      end)
+
+    assert_receive :saved, 5_000
+
+    release =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Packages.release_assets(slug, [key],
+          delete: fn key ->
+            send(test_pid, {:deleted, key})
+            :ok
+          end
+        )
+      end)
+
+    # The release waits for the save to commit, then sees its reference.
+    await_lock_waiters(1)
+    send(save.pid, :finish)
+    assert {:ok, _} = Task.await(save)
+    assert :ok = Task.await(release, 10_000)
+    refute_received {:deleted, ^key}
+    assert Repo.exists?(from(a in WidgetDeferredAsset, where: a.key == ^key))
+
+    Repo.delete!(playlist)
+    Repo.delete_all(from(a in WidgetDeferredAsset, where: a.slug == ^slug))
+  end
+
+  test "a playlist item save referencing its widget's assets and a publish don't deadlock", %{
+    organization: organization
+  } do
+    test_pid = self()
+    widget = widget_fixture(%{is_system: false, organization_id: organization.id})
+    playlist = playlist_fixture(%{organization_id: organization.id, name: "Lobby"})
+    url = "https://cdn.test/widget-assets/#{widget.slug}/0123456789abcdef/images/logo.png"
+
+    in_session = fn fun ->
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        try do
+          Repo.transaction(fun)
+        rescue
+          error in Postgrex.Error -> {:error, error.postgres.code}
+        end
+      end)
+    end
+
+    # The save holds its widget lock (`lock: true`), then writes options newly
+    # referencing the widget's own asset directory.
+    save =
+      in_session.(fn ->
+        true = Widgets.available?(organization.id, widget.id, lock: true)
+        send(test_pid, :locked)
+        receive do: (:go -> :ok)
+
+        {:ok, _} =
+          Castmill.Resources.insert_item_into_playlist(playlist.id, nil, widget.id, 0, 1000, %{
+            "image" => url
+          })
+      end)
+
+    assert_receive :locked, 5_000
+
+    # Publish's lock order: the slug's asset lock, then the widget row.
+    publish =
+      in_session.(fn ->
+        Packages.lock_slug(widget.slug)
+        Widgets.lock_widget!(widget.id)
+      end)
+
+    await_lock_waiters(1)
+    send(save.pid, :go)
+
+    assert {:ok, _} = Task.await(save, 10_000)
+    assert {:ok, _} = Task.await(publish, 10_000)
+
+    Repo.delete!(playlist)
   end
 
   test "a clone waiting for the source's asset lock sees access changed meanwhile", %{

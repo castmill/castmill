@@ -1189,7 +1189,7 @@ defmodule Castmill.Resources do
       if is_nil(playlist) do
         Repo.rollback("Playlist not found")
       else
-        with :ok <- ensure_widget_available(playlist.organization_id, widget_id),
+        with :ok <- ensure_widget_available(playlist.organization_id, widget_id, options),
              {:ok, prev_item, next_item_id} <- get_prev_and_next_items(playlist_id, prev_item_id),
              # Validate circular references BEFORE creating the playlist item
              :ok <-
@@ -1288,9 +1288,10 @@ defmodule Castmill.Resources do
     end
   end
 
-  # Share-locks the widget so its scope cannot change before the item is committed.
-  defp ensure_widget_available(organization_id, widget_id) do
-    if Castmill.Widgets.available?(organization_id, widget_id, lock: true),
+  # Share-locks the widget so its scope cannot change before the item is committed
+  # (and the asset locks of what its options reference, `Widgets.share_lock_widget/2`).
+  defp ensure_widget_available(organization_id, widget_id, options) do
+    if Castmill.Widgets.available?(organization_id, widget_id, lock: true, references: options),
       do: :ok,
       else: {:error, :not_found}
   end
