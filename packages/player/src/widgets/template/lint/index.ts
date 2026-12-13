@@ -84,6 +84,8 @@ interface RuleTable {
     videoDecoders: number;
   };
   opaque: string;
+  /** The date formatter's field tokens, longest first (`formatDate`). */
+  dateTokens: string[];
   cssBreak: string;
   rules: Record<
     string,
@@ -1152,9 +1154,9 @@ const fmtRenderings = (fmt: string, at: Assignment) => {
  * reads, or a `default` it reaches: one applied while the value can be empty
  * (a KEPT value is not empty and prints "" in the fmt). `trim`, `truncate`
  * (a whole length) and the case formatters rewrite a known text as the player
- * does, and a formatted number or date renders OPAQUE; a formatter keeps an
- * empty value empty and empties a KEPT one (`formatterEmpties`). "" marks a
- * placeholder that can end empty.
+ * does, a formatted number renders OPAQUE and a date its pattern
+ * (`datePattern`); a formatter keeps an empty value empty and empties a KEPT
+ * one (`formatterEmpties`). "" marks a placeholder that can end empty.
  */
 const fmtOutput = (segment: FmtSegment, at: Assignment): string[] => {
   if ('literal' in segment) return [segment.literal];
@@ -1247,7 +1249,7 @@ const formatted = (name: string, args: string[], text: string) => {
       !/^-?[0-9]+(\.[0-9]+)?$/.test(text.replace(TRIM, ''))
       ? text
       : OPAQUE;
-  if (name === 'date') return OPAQUE;
+  if (name === 'date') return datePattern(args[0]);
   if (name === 'trim') return text.replace(TRIM, '');
   if (name === 'upper') return text.toUpperCase();
   if (name === 'lower') return text.toLowerCase();
@@ -1264,6 +1266,37 @@ const formatted = (name: string, args: string[], text: string) => {
   return characters.length > length
     ? characters.slice(0, length).join('').replace(TRAILING_SPACE, '') + '…'
     : text;
+};
+
+/**
+ * The text a date pattern formats a valid date as (`formatDate`): its
+ * [bracketed] and other literal text kept and each field OPAQUE. An invalid
+ * date formats as nothing (`formatterEmpties`).
+ */
+const datePattern = (pattern: string) => {
+  const lastClosingBracket = pattern.lastIndexOf(']');
+  let text = '';
+  let index = 0;
+  while (index < pattern.length) {
+    const closingBracket =
+      pattern.charAt(index) === '[' && index <= lastClosingBracket
+        ? pattern.indexOf(']', index + 1)
+        : -1;
+    const token = RULES.dateTokens.filter(
+      (candidate) => pattern.substr(index, candidate.length) === candidate
+    )[0];
+    if (closingBracket >= 0) {
+      text += pattern.slice(index + 1, closingBracket);
+      index = closingBracket + 1;
+    } else if (token) {
+      text += OPAQUE;
+      index += token.length;
+    } else {
+      text += pattern.charAt(index);
+      index++;
+    }
+  }
+  return text;
 };
 
 // An invalid fmt has no segments (and renders "").

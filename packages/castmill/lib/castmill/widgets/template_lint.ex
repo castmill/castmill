@@ -56,6 +56,8 @@ defmodule Castmill.Widgets.TemplateLint do
   @many_videos @video_decoders + 1
   # A value only known on the player: css patterns never read it as a token.
   @unknown @table["opaque"]
+  # The date formatter's field tokens, longest first (`formatDate`).
+  @date_tokens @table["dateTokens"]
   # A map that is not a binding prints as this (`String({})`).
   @object "[object Object]"
   # What a non-empty list that prints "" renders (`[""]`, `[nil]`, `[[]]`):
@@ -1289,7 +1291,7 @@ defmodule Castmill.Widgets.TemplateLint do
        else: text
   end
 
-  defp formatted("date", _args, _text), do: @unknown
+  defp formatted("date", [pattern | _], _text), do: date_pattern(pattern)
 
   defp formatted("trim", _args, text),
     do: Regex.replace(~r/\A#{@space}+|#{@space}+\z/u, text, "")
@@ -1321,6 +1323,36 @@ defmodule Castmill.Widgets.TemplateLint do
   end
 
   defp formatted(_name, _args, text), do: text
+
+  # The text a date pattern formats a valid date as (`formatDate`): its [bracketed] and
+  # other literal text kept and each field @unknown. An invalid date formats as nothing
+  # (`formatter_empties?`). Like the player, a "[" after the last "]" is literal.
+  defp date_pattern(pattern) do
+    last_closing = :binary.matches(pattern, "]") |> List.last({-1, 0}) |> elem(0)
+    date_pattern(pattern, 0, last_closing, "")
+  end
+
+  defp date_pattern(pattern, index, _last_closing, text) when index >= byte_size(pattern),
+    do: text
+
+  defp date_pattern(pattern, index, last_closing, text) do
+    rest = binary_part(pattern, index, byte_size(pattern) - index)
+    token = Enum.find(@date_tokens, &String.starts_with?(rest, &1))
+
+    cond do
+      String.starts_with?(rest, "[") and index <= last_closing ->
+        [literal, _] = :binary.split(binary_part(rest, 1, byte_size(rest) - 1), "]")
+        date_pattern(pattern, index + byte_size(literal) + 2, last_closing, text <> literal)
+
+      token ->
+        date_pattern(pattern, index + byte_size(token), last_closing, text <> @unknown)
+
+      true ->
+        <<char::utf8, _::binary>> = rest
+        size = byte_size(<<char::utf8>>)
+        date_pattern(pattern, index + size, last_closing, text <> binary_part(rest, 0, size))
+    end
+  end
 
   # An invalid fmt has no segments.
   defp fmt_segments(fmt) do
