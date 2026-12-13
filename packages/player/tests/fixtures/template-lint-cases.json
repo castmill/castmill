@@ -8692,6 +8692,194 @@
       ]
     },
     {
+      "name": "a transition that exhausts its own render budget keeps the css checks",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "display": "grid"
+          },
+          "components": [
+            {
+              "type": "paginated-list",
+              "name": "pages",
+              "opts": {
+                "items": [],
+                "pageSize": 1,
+                "activeOnly": true,
+                "transition": {
+                  "concat": [
+                    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                    {
+                      "switch": {
+                        "key": "options.a",
+                        "cases": {
+                          "l00": "a0",
+                          "l01": "a1",
+                          "l02": "a2",
+                          "l03": "a3",
+                          "l04": "a4",
+                          "l05": "a5",
+                          "l06": "a6",
+                          "l07": "a7",
+                          "l08": "a8",
+                          "l09": "a9",
+                          "l10": "a10",
+                          "l11": "a11",
+                          "l12": "a12",
+                          "l13": "a13",
+                          "l14": "a14",
+                          "l15": "a15",
+                          "l16": "a16",
+                          "l17": "a17",
+                          "l18": "a18",
+                          "l19": "a19",
+                          "l20": "a20",
+                          "l21": "a21",
+                          "l22": "a22",
+                          "l23": "a23",
+                          "l24": "a24",
+                          "l25": "a25",
+                          "l26": "a26",
+                          "l27": "a27",
+                          "l28": "a28",
+                          "l29": "a29",
+                          "l30": "a30",
+                          "l31": "a31",
+                          "l32": "a32",
+                          "l33": "a33",
+                          "l34": "a34",
+                          "l35": "a35",
+                          "l36": "a36",
+                          "l37": "a37",
+                          "l38": "a38",
+                          "l39": "a39",
+                          "l40": "a40",
+                          "l41": "a41",
+                          "l42": "a42",
+                          "l43": "a43",
+                          "l44": "a44",
+                          "l45": "a45",
+                          "l46": "a46",
+                          "l47": "a47",
+                          "l48": "a48",
+                          "l49": "a49",
+                          "l50": "a50",
+                          "l51": "a51",
+                          "l52": "a52",
+                          "l53": "a53",
+                          "l54": "a54",
+                          "l55": "a55",
+                          "l56": "a56",
+                          "l57": "a57",
+                          "l58": "a58",
+                          "l59": "a59",
+                          "l60": "a60",
+                          "l61": "a61",
+                          "l62": "a62",
+                          "l63": "a63",
+                          "default": "a0"
+                        }
+                      }
+                    },
+                    {
+                      "switch": {
+                        "key": "options.b",
+                        "cases": {
+                          "l00": "b0",
+                          "l01": "b1",
+                          "l02": "b2",
+                          "l03": "b3",
+                          "l04": "b4",
+                          "l05": "b5",
+                          "l06": "b6",
+                          "l07": "b7",
+                          "l08": "b8",
+                          "l09": "b9",
+                          "l10": "b10",
+                          "l11": "b11",
+                          "l12": "b12",
+                          "l13": "b13",
+                          "l14": "b14",
+                          "l15": "b15",
+                          "l16": "b16",
+                          "l17": "b17",
+                          "l18": "b18",
+                          "l19": "b19",
+                          "l20": "b20",
+                          "l21": "b21",
+                          "l22": "b22",
+                          "l23": "b23",
+                          "l24": "b24",
+                          "l25": "b25",
+                          "l26": "b26",
+                          "l27": "b27",
+                          "l28": "b28",
+                          "l29": "b29",
+                          "l30": "b30",
+                          "l31": "b31",
+                          "l32": "b32",
+                          "l33": "b33",
+                          "l34": "b34",
+                          "l35": "b35",
+                          "l36": "b36",
+                          "l37": "b37",
+                          "l38": "b38",
+                          "l39": "b39",
+                          "l40": "b40",
+                          "l41": "b41",
+                          "l42": "b42",
+                          "l43": "b43",
+                          "l44": "b44",
+                          "l45": "b45",
+                          "l46": "b46",
+                          "l47": "b47",
+                          "l48": "b48",
+                          "l49": "b49",
+                          "l50": "b50",
+                          "l51": "b51",
+                          "l52": "b52",
+                          "l53": "b53",
+                          "l54": "b54",
+                          "l55": "b55",
+                          "l56": "b56",
+                          "l57": "b57",
+                          "l58": "b58",
+                          "l59": "b59",
+                          "l60": "b60",
+                          "l61": "b61",
+                          "l62": "b62",
+                          "l63": "b63",
+                          "default": "b0"
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              "component": {
+                "type": "video",
+                "name": "v",
+                "opts": {
+                  "url": "a.mp4"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/display",
+          "node_name": "root",
+          "params": { "property": "display", "feature": "grid" }
+        }
+      ]
+    },
+    {
       "name": "switches on an element key whose literal picks no known label pick the same case",
       "widget": {
         "template": {

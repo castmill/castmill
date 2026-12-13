@@ -180,7 +180,11 @@ Notes on the choices:
   engine and binding checks still run and report their errors, and the
   values other checks render (a list's `transition`, an animated node's
   style) get a budget of their own, so where the CSS ran out never changes
-  them. So `{concat: ["inline-gr", "id"]}` is read as `inline-grid` and
+  them. Running out of that own budget never touches the CSS budget state
+  (no `bindings-too-complex`, no hidden CSS findings): the value then renders
+  as `opaque`, read like any value only known on the player (a transition
+  that may be `slide-left` counts two mounted pages, as an unknown key
+  transition does). So `{concat: ["inline-gr", "id"]}` is read as `inline-grid` and
   `{concat: ["url(https://x/a#abcdef12", ")"]}` as one URL. A value only known on the
   player (a key's value, a fmt placeholder) renders as `opaque` (U+FDD0, or
   `""`), unknown text that patterns never read as a token or a token
