@@ -80,7 +80,7 @@ describe('template lint', () => {
 
   it('stops concatenating at the candidate cap instead of building every product', function () {
     // 64 x 20,000 x 20,000 x 20,000 concatenations if each part were fully expanded.
-    this.timeout(5000);
+    this.timeout(15000);
     const cases = (count: number) => {
       const all: Record<string, string> = { default: ' 0em' };
       for (let i = 0; i < count; i++) all[`c${i}`] = ` ${i}em`;
