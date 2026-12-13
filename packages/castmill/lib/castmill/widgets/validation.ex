@@ -26,7 +26,8 @@ defmodule Castmill.Widgets.Validation do
   within #{@max_findings_bytes} bytes of JSON, with string params and node names cut to
   #{@max_param_length} characters. `truncated` is true when findings were left out.
 
-  Options: `:data`, sample data checked against the data schema when given.
+  Options: `:data` and `:options`, sample data and option values checked against the
+  data and options schemas when given.
   """
   def report(widget, opts \\ []) do
     widget = normalize(widget)
@@ -34,16 +35,23 @@ defmodule Castmill.Widgets.Validation do
 
     data_schema = schema("data-schema", "/data_schema", widget["data_schema"], [])
 
+    options_schema =
+      schema("options-schema", "/options_schema", widget["options_schema"],
+        choices: true,
+        visible_when: true
+      )
+
     findings =
       bindings(widget["template"]) ++
-        schema("options-schema", "/options_schema", widget["options_schema"],
-          choices: true,
-          visible_when: true
+        options_schema ++
+        if(options_schema == [],
+          do: sample("options", widget["options_schema"], opts[:options]),
+          else: []
         ) ++
         choices_provider(widget["options_schema"], widget["meta"]) ++
         cast_errors(widget) ++
         data_schema ++
-        if(data_schema == [], do: sample_data(widget["data_schema"], data), else: []) ++
+        if(data_schema == [], do: sample("data", widget["data_schema"], data), else: []) ++
         Enum.map(TemplateLint.check(widget, data: data), fn finding ->
           finding = clip_params(finding)
           Map.put(finding, :message, TemplateLint.message(finding))
@@ -120,14 +128,17 @@ defmodule Castmill.Widgets.Validation do
   defp describe_type({:array, :map}), do: "a list of objects"
   defp describe_type(type), do: "a #{inspect(type)}"
 
-  # Omitted sample data is not checked; anything else must match the data
-  # schema. Like fixtures, sample data may hold safe embedded images.
-  defp sample_data(_schema, nil), do: []
+  # Omitted sample values (`rule`: "data" or "options") are not checked; anything
+  # else must match its schema. Like fixtures, they may hold safe embedded images.
+  defp sample(_rule, _schema, nil), do: []
 
-  defp sample_data(schema, data) do
-    case Schema.validate_data(schema, data, embedded_images: true) do
-      {:ok, _} -> []
-      {:error, message} -> [finding(:error, "data", "/data", %{"message" => to_string(message)})]
+  defp sample(rule, schema, value) do
+    case Schema.validate_data(schema || %{}, value, embedded_images: true) do
+      {:ok, _} ->
+        []
+
+      {:error, message} ->
+        [finding(:error, rule, "/" <> rule, %{"message" => to_string(message)})]
     end
   end
 

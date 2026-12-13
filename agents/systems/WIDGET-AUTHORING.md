@@ -82,8 +82,14 @@ Rules (`Ops`):
   taken one, so a copy never steals the original's. Results report these as
   `assigned_ids`. `move` keeps ids, except ids the template already has
   (a value moved in from outside the template).
+- Ops can't grow the document past a budget: 8,000,000 bytes of JSON and a
+  template of `limits.templateBytes / 18` nodes (as many as fit in the template
+  size limit). Each op is checked before it runs, from the sizes of what it adds
+  and removes (including what it overwrites), so copies of a value into itself can't blow up a write. Ops that
+  shrink a document already over budget still apply.
 - Every write runs `Validation.report/2` on the compiled draft, with the active
-  fixture's data as sample data, and returns it. Template findings get a
+  fixture's data and options as sample values (`data` and `options` errors,
+  validated like `put_fixture/5`, missing ones as empty), and returns it. Template findings get a
   `node_id`. An unresolvable placeholder is an `asset` error. Drafts with errors
   are saved; they can't be published.
 - Every write is broadcast on PubSub `widget_designer:<widget_id>` as

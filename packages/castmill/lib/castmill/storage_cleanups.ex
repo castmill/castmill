@@ -9,7 +9,8 @@ defmodule Castmill.StorageCleanups do
   is gone, so restarts and temporary storage errors are retried.
 
   Kinds:
-    * `"file"` – a media file (`%{"uri", "organization_id"}`);
+    * `"file"` – a media file (`%{"uri", "organization_id"}`), deleted only
+      when no file record still uses it;
     * `"feed_media"` – a copied feed media object (`%{"key"}`), deleted only
       when no feed media record still uses it;
     * `"widget_assets"` – a widget's uploaded assets (`%{"slug"}`), deleted
@@ -86,16 +87,9 @@ defmodule Castmill.StorageCleanups do
   end
 
   defp perform(%StorageCleanup{kind: "file", data: %{"uri" => uri, "organization_id" => org_id}}) do
-    file = %Castmill.Files.File{uri: uri, organization_id: org_id}
-
-    case safely(fn -> Castmill.Resources.delete_stored_file(file) end) do
-      :ok -> :ok
-      {:ok, _} -> :ok
-      {:error, :enoent} -> :ok
-      {:error, {:http_error, 404, _}} -> :ok
-      {:error, reason} -> {:error, reason}
-      other -> {:error, other}
-    end
+    if Repo.exists?(from(f in Castmill.Files.File, where: f.uri == ^uri)),
+      do: :ok,
+      else: delete_stored_file(%Castmill.Files.File{uri: uri, organization_id: org_id})
   end
 
   defp perform(%StorageCleanup{kind: "feed_media", data: %{"key" => key}}) do
@@ -120,6 +114,17 @@ defmodule Castmill.StorageCleanups do
        do: safely(fn -> Castmill.Widgets.Packages.release_assets(slug, keys) end)
 
   defp perform(%StorageCleanup{} = cleanup), do: {:error, {:unknown_cleanup, cleanup.kind}}
+
+  defp delete_stored_file(file) do
+    case safely(fn -> Castmill.Resources.delete_stored_file(file) end) do
+      :ok -> :ok
+      {:ok, _} -> :ok
+      {:error, :enoent} -> :ok
+      {:error, {:http_error, 404, _}} -> :ok
+      {:error, reason} -> {:error, reason}
+      other -> {:error, other}
+    end
+  end
 
   defp safely(fun) do
     fun.()

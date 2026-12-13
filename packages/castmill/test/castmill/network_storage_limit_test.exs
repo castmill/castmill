@@ -171,6 +171,54 @@ defmodule Castmill.NetworkStorageLimitTest do
     assert Quotas.get_network_storage_used(network.id) == 9 * @mb
   end
 
+  # Writes a transcoded output to local storage, as a transcoder uploads it.
+  defp stored_output(organization, media, name) do
+    path =
+      Path.join([
+        Application.app_dir(:castmill, "priv/static/medias"),
+        organization.id,
+        "#{media.id}",
+        name
+      ])
+
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, "output")
+    on_exit(fn -> File.rm_rf!(Path.dirname(path)) end)
+
+    {"http://localhost/medias/#{organization.id}/#{media.id}/#{name}", path}
+  end
+
+  test "rejected completions delete their uploaded files unless a file record uses them", %{
+    org_a: org_a
+  } do
+    alias Castmill.Resources
+
+    # A media failed (or deleted) while its transcoder ran.
+    assert {:ok, failed} = upload(org_a, reserve_storage: 1 * @mb)
+    assert Resources.fail_media_transcode(failed.id, org_a.id, "lost") == :ok
+    {uri, path} = stored_output(org_a, failed, "poster.png")
+
+    assert Resources.complete_media_transcode(failed.id, org_a.id, %{
+             "poster" => {uri, 6, "image/png"}
+           }) == {:error, :not_transcoding}
+
+    refute File.exists?(path)
+
+    # A late duplicate completion of a media already completed with the
+    # same outputs keeps them.
+    assert {:ok, done} = upload(org_a, reserve_storage: 1 * @mb)
+    {uri, path} = stored_output(org_a, done, "poster.png")
+    files = %{"poster" => {uri, 6, "image/png"}}
+    assert {:ok, _} = Resources.complete_media_transcode(done.id, org_a.id, files)
+
+    assert Resources.complete_media_transcode(done.id, org_a.id, files) ==
+             {:error, :not_transcoding}
+
+    assert File.exists?(path)
+    assert [_] = Castmill.Files.get_media_files(done.id)
+    assert Repo.all(Castmill.StorageCleanups.StorageCleanup) == []
+  end
+
   test "reservations of uploads stuck past their lifetime stop counting", %{
     network: network,
     org_a: org_a

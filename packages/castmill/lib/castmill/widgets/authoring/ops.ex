@@ -15,6 +15,13 @@ defmodule Castmill.Widgets.Authoring.Ops do
   get a new `$id` when they have none or a taken one (a copy never steals the
   original's). The asset manifest (`/assets`) is read-only: the asset API manages it.
 
+  Ops can't grow a document past a budget: 8,000,000 bytes of JSON and a
+  template of as many nodes as fit in the template size limit (lint
+  `limits.templateBytes` over the bytes of a node with its `$id`). Each op is
+  checked against it from the sizes of what it adds and removes, before it runs,
+  so a few ops can't build a huge document (copies of a value into itself double
+  it). Ops that shrink a document already over budget still apply.
+
   Besides the new document, applying ops returns the keys they wrote and read,
   which `Castmill.Widgets.Authoring` compares to rebase writes based on an older
   revision: a write commutes with the writes since its base when none of its keys
@@ -33,10 +40,16 @@ defmodule Castmill.Widgets.Authoring.Ops do
   addresses don't).
   """
 
-  alias Castmill.Widgets.WidgetDraft
+  alias Castmill.Widgets.{TemplateLint, WidgetDraft}
 
   @read_only_sections ["assets"]
   @id_pattern ~r/^[A-Za-z0-9_-]{1,32}$/
+  # The document budget (see the moduledoc). The bytes are the API's request
+  # body limit; the nodes those of a template within its size limit, as every
+  # node takes at least `{"$id":"<8 characters>"}`.
+  @max_bytes 8_000_000
+  @node_bytes 18
+  @max_nodes div(TemplateLint.table()["limits"]["templateBytes"], @node_bytes)
 
   @doc """
   Applies `ops` in order. Returns `{:ok, %{document, touched, reads, assigned_ids}}`
@@ -47,18 +60,19 @@ defmodule Castmill.Widgets.Authoring.Ops do
   def apply_ops(document, ops) when is_list(ops) do
     ops
     |> Enum.with_index()
-    |> Enum.reduce_while({:ok, document, [], [], []}, fn {op, index},
-                                                         {:ok, doc, writes, reads, ids} ->
-      case apply_op(doc, op) do
-        {:ok, doc, op_writes, op_reads, op_ids} ->
-          {:cont, {:ok, doc, writes ++ op_writes, reads ++ op_reads, ids ++ op_ids}}
-
-        {:error, message} ->
-          {:halt, {:error, {:invalid_op, index, message}}}
+    |> Enum.reduce_while({:ok, document, json_bytes(document), [], [], []}, fn {op, index},
+                                                                               {:ok, doc, bytes,
+                                                                                writes, reads,
+                                                                                ids} ->
+      with {:ok, bytes} <- budget(doc, bytes, op),
+           {:ok, doc, op_writes, op_reads, op_ids} <- apply_op(doc, op) do
+        {:cont, {:ok, doc, bytes, writes ++ op_writes, reads ++ op_reads, ids ++ op_ids}}
+      else
+        {:error, message} -> {:halt, {:error, {:invalid_op, index, message}}}
       end
     end)
     |> case do
-      {:ok, doc, writes, reads, ids} ->
+      {:ok, doc, _bytes, writes, reads, ids} ->
         writes = Enum.uniq(writes)
 
         {:ok,
@@ -143,6 +157,108 @@ defmodule Castmill.Widgets.Authoring.Ops do
 
   defp apply_op(_doc, _op),
     do: {:error, "op must be add, remove, replace, move, copy or test"}
+
+  # --- Budget -------------------------------------------------------------------
+
+  # The document's JSON size (an estimate, `bytes` before the op) after `op`, or
+  # an error when the op would grow the document past the budget. Computed from
+  # what the op adds and removes, before it runs. Ops that fail to resolve are
+  # left to `apply_op/2`.
+  defp budget(doc, bytes, op) do
+    {added, removed} = change(doc, op)
+
+    new_bytes =
+      bytes +
+        Enum.sum(for {segs, value} <- added, do: json_bytes(value) + extra_bytes(segs, value)) -
+        Enum.sum(for {removed_bytes, _nodes} <- removed, do: removed_bytes)
+
+    nodes = length(nodes(doc["template"]))
+
+    new_nodes =
+      nodes + Enum.sum(for {["template" | _], value} <- added, do: node_count(value)) -
+        Enum.sum(for {_bytes, removed_nodes} <- removed, do: removed_nodes)
+
+    cond do
+      new_bytes > bytes and new_bytes > @max_bytes ->
+        {:error, "the draft would exceed #{@max_bytes} bytes"}
+
+      new_nodes > nodes and new_nodes > @max_nodes ->
+        {:error, "the template would exceed #{@max_nodes} nodes"}
+
+      true ->
+        {:ok, new_bytes}
+    end
+  end
+
+  # What `op` adds, as `{segments, value}`, and removes, as `removal/3`s.
+  defp change(doc, %{"op" => op, "path" => path} = op_map)
+       when op in ~w(add replace) and is_map_key(op_map, "value") do
+    case locate(doc, path) do
+      {:ok, segs, _fixed} -> {[{segs, op_map["value"]}], replaced(doc, segs, op == "add")}
+      _ -> {[], []}
+    end
+  end
+
+  defp change(doc, %{"op" => "remove", "path" => path}) do
+    case locate(doc, path) do
+      {:ok, segs, _fixed} -> {[], replaced(doc, segs, false)}
+      _ -> {[], []}
+    end
+  end
+
+  defp change(doc, %{"op" => op, "from" => from, "path" => path}) when op in ~w(copy move) do
+    # A move writes to the document without its source (RFC 6902), and both
+    # overwrite the value at their destination.
+    with {:ok, from_segs, _} <- locate(doc, from),
+         {:ok, value} <- fetch(doc, from_segs),
+         {:ok, base, moved} <- move_source(doc, op, from_segs, value),
+         {:ok, segs, _} <- locate(base, path) do
+      {[{segs, value}], moved ++ replaced(base, segs, true)}
+    else
+      _ -> {[], []}
+    end
+  end
+
+  defp change(_doc, _op), do: {[], []}
+
+  defp move_source(doc, "move", from_segs, value) do
+    with {:ok, base} <- remove(doc, from_segs), do: {:ok, base, [removal(doc, from_segs, value)]}
+  end
+
+  defp move_source(doc, _op, _from_segs, _value), do: {:ok, doc, []}
+
+  # The value at `segs` that a write there removes (as a `removal/3`), if any:
+  # none when it `inserts` into an array.
+  defp replaced(doc, segs, inserts) do
+    {parent_segs, _last} = Enum.split(segs, -1)
+
+    with false <- inserts and match?({:ok, list} when is_list(list), fetch(doc, parent_segs)),
+         {:ok, value} <- fetch(doc, segs) do
+      [removal(doc, segs, value)]
+    else
+      _ -> []
+    end
+  end
+
+  # The JSON bytes and template nodes of `doc` that removing `value` at `segs`
+  # takes away.
+  defp removal(doc, segs, value) do
+    {json_bytes(value),
+     Enum.count(nodes(doc["template"]), fn {node_segs, _} -> prefix?(segs, node_segs) end)}
+  end
+
+  # What a value takes besides its JSON: its key, separators and the `$id`s
+  # its nodes may get in the template.
+  defp extra_bytes(["template" | _] = segs, value),
+    do: byte_size(List.last(segs)) + 4 + @node_bytes * node_count(value)
+
+  defp extra_bytes(segs, _value), do: byte_size(List.last(segs)) + 4
+
+  # The nodes in a value written to the template: a node or a list of them.
+  defp node_count(list) when is_list(list), do: list |> Enum.map(&node_count/1) |> Enum.sum()
+  defp node_count(value), do: length(walk(value, [], []))
+
+  defp json_bytes(value), do: value |> Jason.encode_to_iodata!() |> IO.iodata_length()
 
   defp not_into_itself(from, to) do
     if from != to and prefix?(from, to),

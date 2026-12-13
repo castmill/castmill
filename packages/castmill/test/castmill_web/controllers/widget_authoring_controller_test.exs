@@ -229,7 +229,8 @@ defmodule CastmillWeb.WidgetAuthoringControllerTest do
       %{"data" => %{"revision" => revision}} =
         ctx
         |> patch_ops(id, 0, [
-          %{"op" => "add", "path" => "/options_schema/count", "value" => required}
+          %{"op" => "add", "path" => "/options_schema/count", "value" => required},
+          %{"op" => "add", "path" => "/fixtures/0/options/count", "value" => 1}
         ])
         |> json_response(200)
 

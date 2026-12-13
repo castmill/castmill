@@ -47,6 +47,33 @@ defmodule Castmill.Workers.VideoTranscoderTest do
 
       assert Repo.get!(Media, media.id).status == :transcoding
     end
+
+    test "does not announce progress of a media that is no longer transcoding" do
+      organization = organization_fixture(%{network_id: network_fixture().id})
+
+      {:ok, media} =
+        Castmill.Resources.create_media(
+          %{
+            name: "video.mp4",
+            mimetype: "video/mp4",
+            organization_id: organization.id,
+            status: :uploading
+          },
+          reserve_storage: 0
+        )
+
+      assert Castmill.Resources.fail_media_transcode(media.id, organization.id, "lost") == :ok
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "resource:media:#{media.id}")
+
+      assert VideoTranscoder.notify_media_progress(media.id, 50.0) == {:error, :not_transcoding}
+
+      assert Castmill.Workers.Helpers.report_progress(media.id, 60.0) ==
+               {:error, :not_transcoding}
+
+      refute_received %{status: :transcoding}
+      refute_received %{status_message: _}
+      assert %{status: :failed, status_message: "lost"} = Repo.get!(Media, media.id)
+    end
   end
 
   describe "extract_thumbnail/2" do
