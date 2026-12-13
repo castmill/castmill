@@ -104,9 +104,12 @@ defmodule CastmillWeb.MCP.Prompts do
     set it with patch_widget_draft {op: "add", path: "node:<root $id>/fontScale", value: \
     true} (add also replaces an existing value).
     2. Keep each node's unfiltered style as the landscape composition. For every group or \
-    text node whose layout must change, add a $styles list with patch_widget_draft, e.g. \
-    {op: "add", path: "node:<$id>/$styles", value: [{filter: {"@shape": "portrait"}, \
-    style: {"flex-direction": "column", width: "100%"}}]}. Only group and text apply \
+    text node whose layout must change, fetch it first (get_widget_draft node_id) and keep \
+    its existing $styles rules: when it has a $styles list, append each rule with \
+    patch_widget_draft {op: "add", path: "node:<$id>/$styles/-", value: {filter: \
+    {"@shape": "portrait"}, style: {"flex-direction": "column", width: "100%"}}}; only \
+    when it has none, add the list with {op: "add", path: "node:<$id>/$styles", value: \
+    [<rule>]} (an add on /$styles replaces the whole list). Only group and text apply \
     $styles: wrap other components in a group. Use em and % so sizes follow the zone.
     3. Use filter on a node to show it on some shapes only, and switch bindings on @shape \
     with a default case for values that differ per shape.

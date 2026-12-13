@@ -610,6 +610,40 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
     assert %{"widget" => %{"id" => _}, "revision" => 0, "outline" => %{"note" => _}} = cloned
   end
 
+  # A single chain of `depth` nested groups with long names.
+  defp deep_template(depth) do
+    Enum.reduce(depth..1//-1, nil, fn level, child ->
+      %{"type" => "group", "name" => "Level #{level} " <> String.duplicate("x", 200)}
+      |> Map.merge(if child, do: %{"components" => [child]}, else: %{})
+    end)
+  end
+
+  test "cutting a deep outline to the result cap costs linear, not quadratic, work", %{
+    secret: secret
+  } do
+    # Reductions spent reading the draft of a chain of `depth` groups, which is
+    # over the cap: its outline is cut at the deepest level that fits.
+    read_cost = fn depth ->
+      %{"widget" => %{"id" => id}, "outline" => outline} =
+        secret
+        |> call_tool("create_widget", %{
+          "name" => "Deep #{depth}",
+          "template" => deep_template(depth)
+        })
+        |> decoded_text!()
+
+      assert outline["note"] =~ "node_id"
+
+      {:reductions, before} = Process.info(self(), :reductions)
+      secret |> call_tool("get_widget_draft", %{"widget_id" => id}) |> decoded_text!()
+      {:reductions, after_read} = Process.info(self(), :reductions)
+      after_read - before
+    end
+
+    # Scanning every depth makes doubling the depth cost several times more.
+    assert read_cost.(1600) < 3 * read_cost.(800)
+  end
+
   test "a node with more direct children than fit pages them by child_offset", %{
     secret: secret
   } do
@@ -1141,6 +1175,30 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
 
       {:ok, draft} = Authoring.get_draft(organization.id, id)
       assert draft.template["fontScale"] == true
+
+      # The $styles op the prompt suggests appends to an existing list, so a
+      # starter's own breakpoint rules survive.
+      assert text =~ ~s(path: "node:<$id>/$styles/-")
+
+      %{"widget" => %{"id" => id}, "outline" => outline} =
+        create(secret, %{"starter" => "headline-image"})
+
+      copy = Enum.find(outline["children"], &(&1["name"] == "copy"))
+      rule = %{"filter" => %{"@shape" => "portrait"}, "style" => %{"padding" => "3em"}}
+
+      secret
+      |> call_tool("patch_widget_draft", %{
+        "widget_id" => id,
+        "base_revision" => 0,
+        "ops" => [%{"op" => "add", "path" => "node:#{copy["id"]}/$styles/-", "value" => rule}]
+      })
+      |> ok!()
+
+      {:ok, draft} = Authoring.get_draft(organization.id, id)
+      node = Enum.find(draft.template["components"], &(&1["name"] == "copy"))
+
+      assert [%{"style" => %{"left" => "0", "top" => "50%", "height" => "50%"}}, ^rule] =
+               node["$styles"]
 
       assert %{"error" => %{"code" => -32602, "message" => message}} =
                secret

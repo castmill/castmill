@@ -831,11 +831,25 @@ defmodule CastmillWeb.MCP.Tools do
     if json_size(outline) <= room do
       outline
     else
-      (outline_depth(outline) - 1)..1//-1
-      |> Stream.map(&prune_outline(outline, &1))
-      |> Stream.map(&Map.put(&1, "note", @outline_cut_note))
-      |> Enum.find(&(json_size(&1) <= room)) || widest_outline(outline, room, offset)
+      cut = &(outline |> prune_outline(&1) |> Map.put("note", @outline_cut_note))
+
+      deepest_fit(1, outline_depth(outline) - 1, cut, &(json_size(&1) <= room)) ||
+        widest_outline(outline, room, offset)
     end
+  end
+
+  # Binary search for the largest depth in lo..hi whose cut fits, as a cut
+  # only grows with its depth: O(log depth) cuts are built and encoded instead
+  # of one per depth. nil when not even `lo` fits.
+  defp deepest_fit(lo, hi, _cut, _fits?) when lo > hi, do: nil
+
+  defp deepest_fit(lo, hi, cut, fits?) do
+    depth = div(lo + hi + 1, 2)
+    candidate = cut.(depth)
+
+    if fits?.(candidate),
+      do: deepest_fit(depth + 1, hi, cut, fits?) || candidate,
+      else: deepest_fit(lo, depth - 1, cut, fits?)
   end
 
   # A childless root too, so its id survives oversized labels.
