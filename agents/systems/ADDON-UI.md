@@ -2,7 +2,7 @@
 
 ## Overview
 
-An add-on (core, or external such as castmill-saas) adds UI to the dashboard
+An add-on (built in, or an external one) adds UI to the dashboard
 by returning a `Castmill.Addons.ComponentInfo` from `component_info/0`. The
 dashboard receives the list of visible add-ons when a user signs in
 (`store.addons`) and places each one by its `mount_point`, a dot-separated
