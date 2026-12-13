@@ -7,7 +7,7 @@
  * failed import or render shows an error instead of breaking the page.
  */
 import { Component, For, lazy, ErrorBoundary, createEffect } from 'solid-js';
-import { useSearchParams, useNavigate, useLocation } from '@solidjs/router';
+import { useSearchParams, useNavigate } from '@solidjs/router';
 import { useToast } from '@castmill/ui-common';
 import { baseUrl } from '../../env';
 import { useI18n } from '../../i18n';
@@ -21,7 +21,6 @@ export const wrapLazyComponent = (addon: { path: string; name: string }) => {
     const routeParams = props.routeParams;
     const i18n = useI18n();
     const navigate = useNavigate();
-    const location = useLocation();
 
     // Initial synchronous update of store with i18n functions
     setStore('i18n', {
@@ -37,7 +36,7 @@ export const wrapLazyComponent = (addon: { path: string; name: string }) => {
     // Also track locale changes to update store reactively when language changes
     createEffect(() => {
       // Access locale() to create reactive dependency
-      const currentLocale = i18n.locale();
+      i18n.locale();
       // Update the store when locale changes
       setStore('i18n', {
         t: i18n.t,

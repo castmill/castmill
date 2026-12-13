@@ -301,6 +301,31 @@ describe('I18n locale preference', () => {
     expect(isLocale(undefined)).toBe(false);
   });
 
+  it('keeps choosing the shown language while the preferences load', async () => {
+    localStorage.setItem(LOCALE_STORAGE_KEY, 'es');
+    let resolveLoad: (value: { locale?: string }) => void = () => {};
+    const preferences = {
+      load: vi.fn(
+        () =>
+          new Promise<{ locale?: string }>((resolve) => {
+            resolveLoad = resolve;
+          })
+      ),
+      save: vi.fn().mockResolvedValue({}),
+    };
+    renderWithPreferences(preferences, 'user-1');
+    expect(locale()).toBe('es');
+
+    screen.getByTestId('change-locale').click();
+    resolveLoad({ locale: 'ja' });
+
+    await waitFor(() =>
+      expect(preferences.save).toHaveBeenCalledWith('user-1', 'es')
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(locale()).toBe('es');
+  });
+
   it('keeps working when the preferences cannot be loaded or saved', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const preferences = {

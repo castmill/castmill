@@ -199,6 +199,36 @@ defmodule Castmill.EmailLayoutTest do
       assert text =~ "[Huge]"
     end
 
+    test "linked images always have an accessible name" do
+      {html, _text} =
+        render(EmailBrand.castmill(), [
+          {:feature,
+           %{
+             title: "Rotate",
+             text: "Text",
+             image: "https://cdn.test/f.png",
+             url: "https://x.test/f"
+           }},
+          {:image, "https://cdn.test/deco.png", "", url: "https://x.test/deco"}
+        ])
+
+      # A linked feature image without alt text uses the title.
+      assert html =~ ~s(<img src="https://cdn.test/f.png" alt="Rotate")
+      # A decorative image (empty alt) is not linked.
+      refute html =~ ~s(href="https://x.test/deco")
+      assert html =~ ~s(<img src="https://cdn.test/deco.png" alt="")
+    end
+
+    test "decorative images with blank alt are left out of both parts" do
+      {html, text} =
+        render(EmailBrand.castmill(), [
+          {:image, "https://cdn.test/deco.png", "  ", url: "https://x.test/deco"}
+        ])
+
+      refute html =~ "https://x.test/deco"
+      refute text =~ "https://x.test/deco"
+    end
+
     test "drop URLs that are not http(s), mailto or relative" do
       unsafe = [
         "javascript:alert(1)",

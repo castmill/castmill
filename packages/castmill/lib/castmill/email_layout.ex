@@ -29,7 +29,8 @@ defmodule Castmill.EmailLayout do
     * `{:note, inline}`: small print below a rule, such as a security notice
     * `{:image, url, alt}` or `{:image, url, alt, opts}`: an image as wide as
       the card. Options: `:width` (pixels, for smaller images) and `:url`
-      (makes the image a link)
+      (makes the image a link; decorative images with blank alt text stay
+      unlinked)
     * `{:list, [inline]}`: a bulleted list
     * `{:divider}`: a horizontal rule between sections
     * `{:feature, %{title: text, text: inline}}`: a card that presents one
@@ -292,7 +293,10 @@ defmodule Castmill.EmailLayout do
       src ->
         width = image_width(opts[:width], @content_width)
 
-        ~s(<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin: 0 0 20px 0;"><tr><td align="center">#{linked(image(src, alt, width, "8px"), opts[:url])}</td></tr></table>)
+        # A decorative image (empty alt) is not linked: the link would have no name.
+        url = if blank?(alt), do: nil, else: opts[:url]
+
+        ~s(<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin: 0 0 20px 0;"><tr><td align="center">#{linked(image(src, alt, width, "8px"), url)}</td></tr></table>)
     end
   end
 
@@ -321,7 +325,7 @@ defmodule Castmill.EmailLayout do
           ""
 
         src ->
-          ~s(<tr><td style="padding: 0 0 16px 0;">#{linked(image(src, feature[:image_alt], @feature_width, "6px"), url)}</td></tr>)
+          ~s(<tr><td style="padding: 0 0 16px 0;">#{linked(image(src, image_alt(feature), @feature_width, "6px"), url)}</td></tr>)
       end
 
     title = esc(feature[:title])
@@ -355,6 +359,15 @@ defmodule Castmill.EmailLayout do
 
   # `width` is set as an attribute for Outlook; other clients scale the image
   # down to the card on small screens.
+  # A linked feature image needs a name, so the title is the fallback alt.
+  defp image_alt(feature) do
+    if blank?(feature[:image_alt]) && feature[:url],
+      do: feature[:title],
+      else: feature[:image_alt]
+  end
+
+  defp blank?(value), do: value |> to_string() |> String.trim() == ""
+
   defp image(src, alt, width, radius) do
     ~s(<img src="#{esc(src)}" alt="#{esc(alt)}" width="#{width}" style="display: block; width: 100%; max-width: #{width}px; height: auto; border: 0; border-radius: #{radius};">)
   end
@@ -504,7 +517,7 @@ defmodule Castmill.EmailLayout do
   # The alt text stands in for the image; empty for decorative images.
   defp block_text({:image, url, alt, opts}) do
     cond do
-      is_nil(safe_url(url)) or alt in [nil, ""] -> nil
+      is_nil(safe_url(url)) or blank?(alt) -> nil
       link = safe_url(opts[:url]) -> "#{alt} (#{link})"
       true -> "[#{alt}]"
     end

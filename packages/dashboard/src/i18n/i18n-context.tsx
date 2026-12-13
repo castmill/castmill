@@ -223,9 +223,8 @@ export function I18nProvider(props: {
    * Set locale and persist it to localStorage and the user's preferences
    */
   const setLocale = (newLocale: Locale) => {
-    if (newLocale === requestedLocale()) {
-      return;
-    }
+    // Every explicit choice is recorded, even the language already shown,
+    // so a preference that is still loading does not replace it.
     localeChangeRevision += 1;
     applyLocale(newLocale);
     savePreference(newLocale);
