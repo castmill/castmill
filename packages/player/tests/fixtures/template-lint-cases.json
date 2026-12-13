@@ -808,10 +808,7 @@
               "$styles": [
                 {
                   "filter": {
-                    "data.flags": [
-                      1,
-                      2
-                    ]
+                    "data.flags": [1, 2]
                   },
                   "style": {
                     "color": "red"
@@ -1345,10 +1342,7 @@
               "name": "object"
             },
             {
-              "type": [
-                "x",
-                1
-              ],
+              "type": ["x", 1],
               "name": "array"
             }
           ]
@@ -1372,10 +1366,7 @@
           "path": "/template/components/1",
           "node_name": "array",
           "params": {
-            "type": [
-              "x",
-              1
-            ]
+            "type": ["x", 1]
           }
         }
       ],
@@ -1894,16 +1885,10 @@
           "fontScale": true,
           "style": {
             "display": {
-              "concat": [
-                "inline-gr",
-                "id"
-              ]
+              "concat": ["inline-gr", "id"]
             },
             "color": {
-              "concat": [
-                "#ff00",
-                "ff80"
-              ]
+              "concat": ["#ff00", "ff80"]
             },
             "background-color": {
               "concat": [
@@ -2017,10 +2002,7 @@
           "fontScale": true,
           "style": {
             "background-image": {
-              "concat": [
-                "url(https://x.example/admin(1)/a.png#abcdef12",
-                ")"
-              ]
+              "concat": ["url(https://x.example/admin(1)/a.png#abcdef12", ")"]
             },
             "border-image": {
               "concat": [
@@ -2317,9 +2299,7 @@
                 "color": {
                   "list": {
                     "key": 5,
-                    "items": [
-                      "red"
-                    ],
+                    "items": ["red"],
                     "join": ""
                   }
                 }
@@ -4454,55 +4434,36 @@
           "style": {
             "display": {
               "list": {
-                "items": [
-                  "gr",
-                  "id"
-                ],
+                "items": ["gr", "id"],
                 "join": ""
               }
             },
             "color": {
               "list": {
-                "items": [
-                  "#ab",
-                  "cd"
-                ],
+                "items": ["#ab", "cd"],
                 "join": ""
               }
             },
             "background-color": {
               "list": {
-                "items": [
-                  "#abcd",
-                  "ef"
-                ],
+                "items": ["#abcd", "ef"],
                 "join": ""
               }
             },
             "border-color": {
               "list": {
-                "items": [
-                  "rgb(1",
-                  "2",
-                  "3)"
-                ]
+                "items": ["rgb(1", "2", "3)"]
               }
             },
             "outline-color": {
               "list": {
-                "items": [
-                  "rgb(1",
-                  "2",
-                  "3)"
-                ],
+                "items": ["rgb(1", "2", "3)"],
                 "join": " "
               }
             },
             "justify-content": {
               "list": {
-                "items": [
-                  "center"
-                ],
+                "items": ["center"],
                 "join": " space-evenly "
               }
             },
@@ -4517,10 +4478,7 @@
             },
             "text-decoration-color": {
               "list": {
-                "items": [
-                  "#abcd",
-                  "ef"
-                ],
+                "items": ["#abcd", "ef"],
                 "where": [
                   {
                     "key": "$",
@@ -4532,32 +4490,21 @@
             },
             "border-top-color": {
               "list": {
-                "items": [
-                  "#abcdef",
-                  "12",
-                  "#ab",
-                  "cd"
-                ],
+                "items": ["#abcdef", "12", "#ab", "cd"],
                 "skip": 2,
                 "join": ""
               }
             },
             "caret-color": {
               "list": {
-                "items": [
-                  "#abcdef",
-                  "12"
-                ],
+                "items": ["#abcdef", "12"],
                 "limit": 1,
                 "join": ""
               }
             },
             "fill": {
               "list": {
-                "items": [
-                  "ef",
-                  "#abcd"
-                ],
+                "items": ["ef", "#abcd"],
                 "sort": "$",
                 "join": ""
               }
@@ -4580,10 +4527,7 @@
             },
             "stroke": {
               "list": {
-                "items": [
-                  1,
-                  2
-                ],
+                "items": [1, 2],
                 "item": {
                   "switch": {
                     "key": "$.k",
@@ -4946,10 +4890,7 @@
           "name": "root",
           "style": {
             "display": {
-              "first": [
-                "flex",
-                "grid"
-              ]
+              "first": ["flex", "grid"]
             },
             "color": {
               "first": [
@@ -4961,10 +4902,7 @@
               ]
             },
             "order": {
-              "first": [
-                0,
-                "grid"
-              ]
+              "first": [0, "grid"]
             },
             "justify-content": {
               "cond": {
@@ -5373,10 +5311,7 @@
             },
             "background-color": {
               "list": {
-                "items": [
-                  "a",
-                  "b"
-                ],
+                "items": ["a", "b"],
                 "item": {
                   "key": "$",
                   "default": "#abcd"
@@ -5978,42 +5913,24 @@
           "style": {
             "color": {
               "list": {
-                "items": [
-                  "#",
-                  [
-                    ""
-                  ],
-                  "de"
-                ],
+                "items": ["#", [""], "de"],
                 "join": "abc"
               }
             },
             "border-color": {
               "list": {
-                "items": [
-                  "#",
-                  [
-                    null
-                  ],
-                  "de"
-                ],
+                "items": ["#", [null], "de"],
                 "join": "abc"
               }
             },
             "outline-color": {
               "list": {
-                "items": [
-                  "#",
-                  "x",
-                  "de"
-                ],
+                "items": ["#", "x", "de"],
                 "item": {
                   "cond": {
                     "key": "$",
                     "eq": "x",
-                    "then": [
-                      []
-                    ],
+                    "then": [[]],
                     "else": {
                       "key": "$"
                     }
@@ -6023,23 +5940,14 @@
               }
             },
             "background-color": {
-              "first": [
-                [
-                  ""
-                ],
-                "#abcd"
-              ]
+              "first": [[""], "#abcd"]
             },
             "fill": {
               "concat": [
                 "#abc",
                 {
                   "list": {
-                    "items": [
-                      [
-                        ""
-                      ]
-                    ]
+                    "items": [[""]]
                   }
                 },
                 "d"
