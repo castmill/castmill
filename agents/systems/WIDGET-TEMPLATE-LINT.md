@@ -64,9 +64,12 @@ Notes on the choices:
   decoration, so a warning). Every type except `group` dereferences `opts`.
 - `opt-type` is an error: a component's `optTypes` in `rules.json` lists
   the JSON type the player requires of a literal opt (a `qr-code`'s
-  `content` must be a string, or `content.trim()` throws). Null and bindings
-  always pass: a binding's value is only known on the player, so the
-  `qr-code` treats any non-string result as no content instead of failing.
+  `content` must be a string, or `content.trim()` throws; the iterated
+  `paginated-list`/`scroller` `items`, `layout` `containers` and
+  `image-carousel` `images` must be arrays). Null and bindings always pass: a
+  binding's value is only known on the player, so the `qr-code` treats any
+  non-string result as no content, and iterated options resolve through
+  `resolveArrayOption`, which renders any non-array as empty.
 - `gap` is a warning: three shipped system widgets (location demo, RSS news,
   stock ticker) use it, and Chrome 38 only loses the spacing.
 - `malformed-binding` is an error: the player calls `resolveKey(key)`

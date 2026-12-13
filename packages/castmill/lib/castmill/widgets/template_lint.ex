@@ -349,7 +349,8 @@ defmodule Castmill.Widgets.TemplateLint do
   defp opt_type?(value, expected),
     do: typeof(value) == expected or (is_map(value) and binding_kind(value) != nil)
 
-  # JavaScript's `typeof` of a decoded JSON value.
+  # JavaScript's `typeof` of a decoded JSON value, with arrays as "array".
+  defp typeof(value) when is_list(value), do: "array"
   defp typeof(value) when is_binary(value), do: "string"
   defp typeof(value) when is_number(value), do: "number"
   defp typeof(value) when is_boolean(value), do: "boolean"
