@@ -50,6 +50,11 @@ interface ComponentSpec {
   list?: boolean;
   /** Opts whose array entries have a `style` (layout containers). */
   optStyles?: string[];
+  /**
+   * Opts whose literal arrays the player passes to the children as data
+   * without resolving them (list items), so they hold no bindings.
+   */
+  dataOpts?: string[];
   scroller?: boolean;
   deprecated?: string;
 }
@@ -1243,26 +1248,43 @@ const bindings = (
   for (const key of sortedKeys(node)) {
     if (key === spec.children) continue;
     if (isObject(node[key]) && BINDING_NODE_KEYS.indexOf(key) < 0) {
-      bindingValues(node[key], join(path, key), node, acc);
+      const data = key === 'opts' ? spec.dataOpts || [] : [];
+      bindingValues(node[key], join(path, key), node, acc, data);
     } else {
-      binding(node[key], join(path, key), node, acc);
+      binding(node[key], join(path, key), node, acc, false);
     }
   }
 };
 
+// `data` names the entries whose resolved arrays are data, not bindings.
 const bindingValues = (
   object: Record<string, Json>,
   path: string,
   node: Json,
-  acc: Acc
+  acc: Acc,
+  data: string[]
 ) => {
   for (const key of sortedKeys(object))
-    binding(object[key], join(path, key), node, acc);
+    binding(object[key], join(path, key), node, acc, data.indexOf(key) >= 0);
 };
 
-const binding = (value: Json, path: string, node: Json, acc: Acc) => {
+/**
+ * `data`: an array this value resolves to is data, not bindings. It carries on
+ * to the binding's resolved values (case values, then/else, first entries,
+ * list item).
+ */
+const binding = (
+  value: Json,
+  path: string,
+  node: Json,
+  acc: Acc,
+  data: boolean
+) => {
   if (Array.isArray(value)) {
-    value.forEach((child, i) => binding(child, join(path, i), node, acc));
+    if (!data)
+      value.forEach((child, i) =>
+        binding(child, join(path, i), node, acc, false)
+      );
     return;
   }
   if (!isObject(value)) return;
@@ -1274,34 +1296,46 @@ const binding = (value: Json, path: string, node: Json, acc: Acc) => {
       if ('path' in segment) dataKey(acc, segment.path, join(path, 'fmt'));
     }
   }
-  for (const [segments, child] of childBindings(value)) {
+  for (const [segments, child, resolved] of childBindings(value)) {
     if (segments[1] !== 'key' || segments.length > 2)
-      binding(child, join(path, ...segments), node, acc);
+      binding(child, join(path, ...segments), node, acc, data && resolved);
     else if (typeof child === 'string')
       dataKey(acc, child, join(path, ...segments));
   }
 };
 
+const RESOLVED_FIELDS: Record<string, string[]> = {
+  cond: ['then', 'else'],
+  list: ['item'],
+};
+
 /**
- * The values in a binding object that are bindings, with their path. The
- * object of a switch, cond or list is the binding's spec, not a binding: its
- * key is a path (returned as is) and switch case labels are values to match,
- * so only the case values are bindings.
+ * The values in a binding object that are bindings, with their path and
+ * whether the binding resolves to them as they are. The object of a switch,
+ * cond or list is the binding's spec, not a binding: its key is a path
+ * (returned as is) and switch case labels are values to match, so only the
+ * case values are bindings.
  */
 const childBindings = (value: Record<string, Json>) => {
-  const found: [string[], Json][] = [];
+  const found: [(string | number)[], Json, boolean][] = [];
   for (const key of sortedKeys(value)) {
     const spec = value[key];
-    if (['switch', 'cond', 'list'].indexOf(key) < 0 || !isObject(spec)) {
-      found.push([[key], spec]);
+    if (key === 'first' && Array.isArray(spec)) {
+      spec.forEach((child, i) => found.push([[key, i], child, true]));
       continue;
     }
-    if (has(spec, 'key')) found.push([[key, 'key'], spec.key]);
+    if (['switch', 'cond', 'list'].indexOf(key) < 0 || !isObject(spec)) {
+      found.push([[key], spec, false]);
+      continue;
+    }
+    if (has(spec, 'key')) found.push([[key, 'key'], spec.key, false]);
+    const resolved = RESOLVED_FIELDS[key] || [];
     for (const field of sortedKeys(spec)) {
       if (key === 'switch' && field === 'cases' && isObject(spec.cases))
         for (const label of sortedKeys(spec.cases))
-          found.push([[key, field, label], spec.cases[label]]);
-      else if (field !== 'key') found.push([[key, field], spec[field]]);
+          found.push([[key, field, label], spec.cases[label], true]);
+      else if (field !== 'key')
+        found.push([[key, field], spec[field], resolved.indexOf(field) >= 0]);
     }
   }
   return found;

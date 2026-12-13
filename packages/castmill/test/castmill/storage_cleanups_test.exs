@@ -43,6 +43,15 @@ defmodule Castmill.StorageCleanupsTest do
     assert File.exists?(dir)
   end
 
+  test "file records can be looked up by uri without scanning the table" do
+    # File cleanups check whether a file record still uses their uri.
+    assert %{rows: [[_]]} =
+             Repo.query!("""
+             SELECT indexname FROM pg_indexes
+             WHERE tablename = 'files' AND indexdef LIKE '%(uri)%'
+             """)
+  end
+
   test "keeps failed cleanups for a later retry" do
     [id] = StorageCleanups.record([{"unknown", %{}}])
 

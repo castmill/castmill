@@ -542,6 +542,47 @@ defmodule Castmill.Widgets.AuthoringTest do
                Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
     end
 
+    test "fixture options that don't match the options schema are a finding", ctx do
+      %{widget: widget} = create(ctx)
+
+      {:ok, %{draft: draft}} =
+        ops(ctx, widget, 0, [
+          %{"op" => "add", "path" => "/options_schema/flag", "value" => "boolean"},
+          %{"op" => "replace", "path" => "/fixtures/0/options", "value" => %{"flag" => "yes"}}
+        ])
+
+      assert %{valid: false, findings: findings} = Authoring.report(draft)
+      assert Enum.any?(findings, &(&1.rule == "options" and &1.severity == :error))
+
+      assert {:error, {:invalid_fixture, "options: " <> _}} =
+               Authoring.put_fixture(ctx.organization.id, ctx.user.id, widget.id, "Flags", %{
+                 "options" => %{"flag" => "yes"}
+               })
+
+      assert {:error, {:invalid, _report}} =
+               Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+    end
+
+    test "a fixture without options is checked as empty options", ctx do
+      %{widget: widget} = create(ctx)
+
+      {:ok, %{draft: draft}} =
+        ops(ctx, widget, 0, [
+          %{
+            "op" => "add",
+            "path" => "/options_schema/count",
+            "value" => %{"type" => "number", "required" => true}
+          },
+          %{"op" => "remove", "path" => "/fixtures/0/options"}
+        ])
+
+      assert %{valid: false, findings: findings} = Authoring.report(draft)
+      assert Enum.any?(findings, &(&1.rule == "options" and &1.severity == :error))
+
+      assert {:error, {:invalid, _report}} =
+               Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+    end
+
     test "validates choices against the widget's integration, outside the draft", ctx do
       widget =
         published_widget(ctx, %{
@@ -648,7 +689,9 @@ defmodule Castmill.Widgets.AuthoringTest do
             "op" => "add",
             "path" => "/options_schema/count",
             "value" => %{"type" => "number", "required" => true}
-          }
+          },
+          # The sample options must match the options schema too.
+          %{"op" => "add", "path" => "/fixtures/0/options/count", "value" => 1}
         ])
 
       assert {:error, {:incompatible, [%{playlist_id: playlist_id}]}} =

@@ -24,6 +24,30 @@ defmodule Castmill.Workers.Helpers do
   end
 
   @doc """
+  Reports a transcoding job's `progress`: keeps its media `:transcoding` with
+  the progress as status message (renewing its storage reservation) and
+  broadcasts it on `"resource:media:<id>"`. Returns
+  `{:error, :not_transcoding}` without broadcasting when the media no longer
+  reserves storage, so a late report cannot announce a media that is already
+  `:ready`, `:failed` or deleted as transcoding again
+  (see `Castmill.Resources.update_media_transcode/2`).
+  """
+  def report_progress(media_id, progress) do
+    status_message = "#{progress}"
+
+    with :ok <-
+           Castmill.Resources.update_media_transcode(media_id,
+             status: :transcoding,
+             status_message: status_message
+           ) do
+      Phoenix.PubSub.broadcast(Castmill.PubSub, "resource:media:#{media_id}", %{
+        status: :transcoding,
+        status_message: status_message
+      })
+    end
+  end
+
+  @doc """
   Ends a failed transcoding attempt: unless BullMQ will retry it, fails its
   media (see `fail_transcode/3`).
   """
