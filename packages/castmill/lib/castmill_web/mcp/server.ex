@@ -325,7 +325,22 @@ defmodule CastmillWeb.MCP.Server do
   end
 
   defp redact(list) when is_list(list), do: Enum.map(list, &redact/1)
+  defp redact(value) when is_binary(value), do: redact_url(value)
   defp redact(value), do: value
+
+  # URLs (e.g. an asset to download) can carry secrets in their userinfo or
+  # query string, such as passwords or presigned signatures: both are dropped.
+  defp redact_url(value) do
+    case URI.new(value) do
+      {:ok, %URI{scheme: scheme, host: host} = uri}
+      when is_binary(scheme) and is_binary(host) and
+             (not is_nil(uri.userinfo) or not is_nil(uri.query)) ->
+        URI.to_string(%{uri | userinfo: nil, query: uri.query && "[REDACTED]"})
+
+      _ ->
+        value
+    end
+  end
 
   defp sensitive_key?(key) do
     Regex.match?(
@@ -346,6 +361,10 @@ defmodule CastmillWeb.MCP.Server do
   end
 
   defp sensitive_values(list) when is_list(list), do: Enum.flat_map(list, &sensitive_values/1)
+
+  defp sensitive_values(value) when is_binary(value),
+    do: if(redact_url(value) == value, do: [], else: [value])
+
   defp sensitive_values(_), do: []
 
   defp value_strings(value) when is_binary(value) and value != "", do: [value]
