@@ -1163,4 +1163,38 @@ describe('TemplateWidget.show', () => {
     await widget.unload();
     expect(removed).to.equal(2);
   });
+  it('does not start a layout timeline after the layout is disposed', async () => {
+    const clock = useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+    });
+    try {
+      const root = dom.window.document.getElementById('root');
+      const widget = new TemplateWidget({} as any, {
+        widget: {
+          name: 'layout',
+          template: {
+            type: 'layout',
+            name: 'layout',
+            opts: { containers: [] },
+          },
+        } as any,
+        config: { options: {}, data: {} } as any,
+        globals: { target: 'poster' },
+      });
+      // The widget timeline is running when the layout mounts, so the
+      // layout schedules its own start.
+      const playing = widget.play(new Subject<number>()).subscribe();
+      const showing = widget.show(root, 0).subscribe();
+
+      playing.unsubscribe();
+      showing.unsubscribe();
+      widget.stop();
+      await widget.unload();
+      clock.tick(1000);
+
+      expect(clock.countTimers()).to.equal(0);
+    } finally {
+      clock.restore();
+    }
+  });
 });

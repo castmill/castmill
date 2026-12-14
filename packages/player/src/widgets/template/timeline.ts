@@ -360,6 +360,17 @@ export class Timeline implements TimelineBasic {
         this.pauseItem(item, true); // Force pause all items, including infinite-repeat
       }
     });
+    // A nested timeline started by its own component (e.g. a layout mounted
+    // under a running parent) stays in `items` until the next tick.
+    this.items.forEach((item) => {
+      if (!this.coasting.has(item)) this.pauseRunningTimeline(item);
+    });
+  }
+
+  private pauseRunningTimeline(item: TimelineItem) {
+    if (item.child instanceof Timeline && item.child.isRunning()) {
+      item.child.pause();
+    }
   }
 
   // Moves a playing item back to the items list but lets it run.
@@ -430,6 +441,8 @@ export class Timeline implements TimelineBasic {
 
     if (this.playing.delete(item) || this.coasting.delete(item)) {
       item.child.pause();
+    } else {
+      this.pauseRunningTimeline(item);
     }
 
     this.nextEndTick = 0;

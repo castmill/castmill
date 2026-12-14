@@ -277,10 +277,9 @@ export class Layer extends EventEmitter {
 
     dataset['layer'] = this.name;
 
-    // Set up ResizeObserver for dynamic aspect ratio adjustment
-    if (this.widgetAspectRatio !== null) {
-      this.setupResizeObserver();
-    }
+    // The aspect-ratio observer (or window resize listener) is set up lazily
+    // in show(): hidden layers that are never shown (e.g. a layout's
+    // duration-only playlists) must not leave listeners on window.
   }
 
   private forwardErrors(globals: PlayerGlobals): void {

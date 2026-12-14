@@ -980,3 +980,43 @@ describe('Children added after positioning', () => {
     now.restore();
   });
 });
+
+describe('Nested timelines started outside the parent tick', () => {
+  let clock: SinonFakeTimers;
+
+  beforeEach(() => {
+    clock = useFakeTimers();
+  });
+
+  afterEach(() => {
+    clock.restore();
+  });
+
+  const setup = () => {
+    const parent = new Timeline('parent');
+    const child = new Timeline('child');
+    const item: TimelineItem = { start: 0, repeat: true, child };
+    parent.play(0);
+    parent.add(item);
+    // A layout mounted under a running parent starts its own timeline.
+    child.play(0);
+    return { parent, child, item };
+  };
+
+  it('stops a running child timeline that is removed before the next tick', () => {
+    const { parent, child, item } = setup();
+
+    parent.remove(item);
+
+    expect(child.isRunning()).to.equal(false);
+    parent.pause();
+  });
+
+  it('stops a running child timeline when the parent pauses before the next tick', () => {
+    const { parent, child } = setup();
+
+    parent.pause();
+
+    expect(child.isRunning()).to.equal(false);
+  });
+});
