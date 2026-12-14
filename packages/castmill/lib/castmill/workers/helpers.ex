@@ -12,14 +12,16 @@ defmodule Castmill.Workers.Helpers do
   job's staged `input_uri`.
   """
   def start_transcode(media_id, input_uri \\ nil) do
+    # Uploads queued before media recorded their staged input don't have it:
+    # record the job's in the same update, so it is deleted once the media is
+    # final, also by a completion or failure committed right after.
     case Castmill.Resources.update_media_transcode(media_id,
            status: :transcoding,
-           status_message: "0"
+           status_message: "0",
+           upload_uri: input_uri
          ) do
       :ok ->
-        # Uploads queued before media recorded their staged input don't have
-        # it: record the job's, so it is deleted once the media is final.
-        Castmill.Resources.put_missing_upload_uri(media_id, input_uri)
+        :ok
 
       {:error, :not_transcoding} ->
         Logger.warning("Skipping transcoding job for media #{media_id}: no longer transcoding")
@@ -48,31 +50,40 @@ defmodule Castmill.Workers.Helpers do
   end
 
   @doc """
+  Tracks output files a transcoding job of `media_id` just stored
+  (`Castmill.StorageCleanups`, kind `"file"`): kept while the media is
+  transcoding, then deleted unless its completion stored a file record for
+  them. So outputs of an attempt that fails for good, crashes, or whose media
+  (or organization) is deleted meanwhile are not left behind.
+  """
+  def track_outputs(media_id, organization_id, uris) do
+    Castmill.StorageCleanups.record(
+      for uri <- uris,
+          do:
+            {"file",
+             %{"uri" => uri, "organization_id" => organization_id, "media_id" => media_id}}
+    )
+
+    :ok
+  end
+
+  @doc """
   Ends a failed transcoding attempt: unless BullMQ will retry it, fails its
-  media (see `fail_transcode/3`).
+  media (see `fail_media/4`).
   """
-  def fail_transcode(%BullMQ.Job{} = job, media_id, organization_id, message) do
-    unless BullMQ.Job.should_retry?(job), do: fail_transcode(media_id, organization_id, message)
+  def fail_transcode(%BullMQ.Job{data: args} = job, media_id, organization_id, message) do
+    unless BullMQ.Job.should_retry?(job),
+      do: fail_media(media_id, organization_id, message, args["filepath"])
+
     :ok
   end
 
   @doc """
-  Marks a media whose transcoding failed for good `:failed` with `message`
-  (releasing its storage reservation, see
-  `Castmill.Resources.fail_media_transcode/3`) and broadcasts the failure.
-  Does nothing when the media is no longer transcoding.
+  BullMQ `on_failed` handler of the transcoder queues: fails the job's media
+  (see `fail_media/4`), also when BullMQ fails the job without its processor
+  returning (a stalled job or an exit).
   """
-  def fail_transcode(media_id, organization_id, message) do
-    Castmill.Resources.fail_media_transcode(media_id, organization_id, message)
-    :ok
-  end
-
-  @doc """
-  BullMQ `on_failed` handler of the transcoder queues: fails the job's media,
-  also when BullMQ fails the job without its processor returning (a stalled
-  job or an exit).
-  """
-  def on_transcode_failed(%BullMQ.Job{data: %{"media" => media}}, reason) do
+  def on_transcode_failed(%BullMQ.Job{data: %{"media" => media} = args}, reason) do
     message =
       cond do
         is_binary(reason) -> reason
@@ -80,10 +91,27 @@ defmodule Castmill.Workers.Helpers do
         true -> inspect(reason)
       end
 
-    fail_transcode(media["id"], media["organization_id"], message)
+    fail_media(media["id"], media["organization_id"], message, args["filepath"])
   end
 
   def on_transcode_failed(_job, _reason), do: :ok
+
+  # Marks a media whose transcoding failed for good `:failed` with `message`
+  # (releasing its storage reservation and staged input, see
+  # `Castmill.Resources.fail_media_transcode/4`) and broadcasts the failure.
+  # The job's `input_uri` is released too: recorded for a media queued before
+  # media recorded it, or released directly when the media is no longer
+  # transcoding, as nothing will transcode it any more (`start_transcode/2`).
+  defp fail_media(media_id, organization_id, message, input_uri) do
+    case Castmill.Resources.fail_media_transcode(media_id, organization_id, message,
+           upload_uri: input_uri
+         ) do
+      :ok -> :ok
+      {:error, :not_transcoding} -> Castmill.Resources.release_staged_uploads([input_uri])
+    end
+
+    :ok
+  end
 
   def get_file_from_uri(uri) do
     file =

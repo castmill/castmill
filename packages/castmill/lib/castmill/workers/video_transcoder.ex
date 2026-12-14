@@ -105,6 +105,7 @@ defmodule Castmill.Workers.VideoTranscoder do
         with :ok <- extract_thumbnail(input_file, output_image_path),
              {thumbnail_uri, thumbnail_size} <-
                upload_file(output_image_path, organization_id, media_id, output_image_filename) do
+          Helpers.track_outputs(media_id, organization_id, [thumbnail_uri])
           {:ok, thumbnail_uri, thumbnail_size}
         else
           {:error, reason} -> {:error, "Thumbnail extraction failed: #{inspect(reason)}"}
@@ -136,6 +137,8 @@ defmodule Castmill.Workers.VideoTranscoder do
                 :ok ->
                   {uri, size} =
                     upload_file(output_path, organization_id, media_id, output_filename)
+
+                  Helpers.track_outputs(media_id, organization_id, [uri])
 
                   new_progress =
                     Float.floor(acc_progress + 100 / length(@file_sizes_and_contexts))

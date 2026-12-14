@@ -10,7 +10,9 @@ defmodule Castmill.StorageCleanups do
 
   Kinds:
     * `"file"` – a media file (`%{"uri", "organization_id"}`), deleted only
-      when no file record still uses it;
+      when no file record still uses it. With `"media_id"` (a transcoder's
+      output, see `Castmill.Workers.Helpers.track_outputs/3`) it is kept,
+      untouched, while that media is still transcoding;
     * `"feed_media"` – a copied feed media object (`%{"key"}`), deleted only
       when no feed media record still uses it;
     * `"widget_assets"` – a widget's uploaded assets (`%{"slug"}`), deleted
@@ -71,6 +73,9 @@ defmodule Castmill.StorageCleanups do
     |> Repo.all()
     |> Enum.reduce(%{done: 0, failed: 0}, fn cleanup, acc ->
       case perform(cleanup) do
+        :keep ->
+          acc
+
         :ok ->
           Repo.delete(cleanup)
           %{acc | done: acc.done + 1}
@@ -89,10 +94,17 @@ defmodule Castmill.StorageCleanups do
     end)
   end
 
-  defp perform(%StorageCleanup{kind: "file", data: %{"uri" => uri, "organization_id" => org_id}}) do
-    if Repo.exists?(from(f in Castmill.Files.File, where: f.uri == ^uri)),
-      do: :ok,
-      else: delete_stored_file(%Castmill.Files.File{uri: uri, organization_id: org_id})
+  # Checked in this order: a transcode ends by storing its file records and
+  # leaving the transcoding statuses in one transaction.
+  defp perform(%StorageCleanup{
+         kind: "file",
+         data: %{"uri" => uri, "organization_id" => org_id} = data
+       }) do
+    cond do
+      transcoding?(data["media_id"]) -> :keep
+      Repo.exists?(from(f in Castmill.Files.File, where: f.uri == ^uri)) -> :ok
+      true -> delete_stored_file(%Castmill.Files.File{uri: uri, organization_id: org_id})
+    end
   end
 
   defp perform(%StorageCleanup{kind: "feed_media", data: %{"key" => key}}) do
@@ -104,11 +116,8 @@ defmodule Castmill.StorageCleanups do
       else: safely(fn -> Castmill.PublicStorage.delete(key) end)
   end
 
-  defp perform(%StorageCleanup{kind: "widget_assets", data: %{"slug" => slug}}) do
-    if Repo.exists?(from(w in Castmill.Widgets.Widget, where: w.slug == ^slug)),
-      do: :ok,
-      else: safely(fn -> Castmill.Widgets.Packages.delete_local_assets(slug) end)
-  end
+  defp perform(%StorageCleanup{kind: "widget_assets", data: %{"slug" => slug}}),
+    do: safely(fn -> Castmill.Widgets.Packages.delete_local_assets(slug) end)
 
   defp perform(%StorageCleanup{
          kind: "widget_asset_keys",
@@ -125,6 +134,15 @@ defmodule Castmill.StorageCleanups do
   end
 
   defp perform(%StorageCleanup{} = cleanup), do: {:error, {:unknown_cleanup, cleanup.kind}}
+
+  defp transcoding?(nil), do: false
+
+  defp transcoding?(media_id) do
+    from(m in Castmill.Quotas.reserving_uploads(Castmill.Resources.Media),
+      where: m.id == ^media_id
+    )
+    |> Repo.exists?()
+  end
 
   defp delete_stored_file(file) do
     case safely(fn -> Castmill.Resources.delete_stored_file(file) end) do

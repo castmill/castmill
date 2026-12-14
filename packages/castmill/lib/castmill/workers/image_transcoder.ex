@@ -69,6 +69,8 @@ defmodule Castmill.Workers.ImageTranscoder do
           |> Image.thumbnail!(size)
           |> upload_image(organization_id, media_id, "#{context}#{extension}")
 
+        Helpers.track_outputs(media_id, organization_id, [uri])
+
         new_progress = Float.floor(acc_progress + 100 / length(@file_sizes_and_contexts))
 
         # Update media progress (it stays :transcoding until its files are

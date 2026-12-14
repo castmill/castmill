@@ -68,6 +68,11 @@ interface ComponentSpec {
   /** The JSON type the player requires of each literal opt (`typeof`). */
   optTypes?: Record<string, string>;
   /**
+   * Opts the player never reads when any of the listed opts is set (not
+   * null): a layout's `containers` once it has `zones`.
+   */
+  optShadows?: Record<string, string[]>;
+  /**
    * Node keys (`keyEntries`) and opts (`optEntries`) the player does not
    * resolve as a whole, only the listed entries inside them (a text's
    * `editable`, its `autofit`), so only those hold bindings.
@@ -354,6 +359,16 @@ const unknownKeys = (
   }
 };
 
+/** Whether the player never reads `opt` of `options` (`optShadows`). */
+const shadowedOpt = (spec: ComponentSpec, options: Json, opt: string) => {
+  const shadows = spec.optShadows || {};
+  return (
+    isObject(options) &&
+    has(shadows, opt) &&
+    shadows[opt].some((by) => has(options, by) && options[by] !== null)
+  );
+};
+
 const opts = (
   node: Record<string, Json>,
   type: string,
@@ -382,7 +397,7 @@ const opts = (
   }
   const types = spec.optTypes || {};
   for (const opt of sortedKeys(types)) {
-    if (!has(options, opt)) continue;
+    if (!has(options, opt) || shadowedOpt(spec, options, opt)) continue;
     for (const at of optTypeErrors(options[opt], types[opt])) {
       acc.findings.push(
         finding('opt-type', join(path, 'opts', opt, ...at), node, {
@@ -771,11 +786,17 @@ const literalEntries = (value: Json, path: string): Reached =>
  */
 const optItemEntries = (
   node: Record<string, Json>,
+  spec: ComponentSpec,
   opt: string,
   path: string
 ) => {
   const entries: [Record<string, Json>, string, boolean][] = [];
-  if (!isObject(node.opts) || !has(node.opts, opt)) return entries;
+  if (
+    !isObject(node.opts) ||
+    !has(node.opts, opt) ||
+    shadowedOpt(spec, node.opts, opt)
+  )
+    return entries;
   const optPath = join(path, 'opts', opt);
   const seen: Record<string, boolean> = {};
   let reached: Reached;
@@ -823,7 +844,7 @@ const optStyleMaps = (
   const maps: [string, Json, boolean][] = [];
   const optStyles = spec.optStyles || {};
   for (const opt of sortedKeys(optStyles)) {
-    const entries = optItemEntries(node, opt, path);
+    const entries = optItemEntries(node, spec, opt, path);
     const unread = new Set(
       entries.length === 0
         ? []
@@ -1784,18 +1805,23 @@ const fmtSegments = (fmt: string): FmtSegment[] | null => {
 const objectValues = (object: Json): Json[] =>
   isObject(object) ? sortedKeys(object).map((key) => object[key]) : [];
 
+/** A CSS escape (kept) or quoted string, closed or not (blanked). */
+const CSS_STRING =
+  /\\[\s\S]|"(?:[^"\\]|\\[\s\S]?)*("|$)|'(?:[^'\\]|\\[\s\S]?)*('|$)/g;
+
 /**
  * The CSS text patterns read: ASCII lowercased, with url(...) contents
  * (closed or not) and quoted strings blanked, so URLs, data URIs and font
- * names never look like tokens.
+ * names never look like tokens. A backslash escapes the next character, inside
+ * strings (`"a\" b"`) and out (kept as is).
  */
 const cssText = (text: string) =>
   lowerAscii(text)
     .replace(
-      /url\(([ \t\n\r\f]*"[^"]*"[ \t\n\r\f]*|[ \t\n\r\f]*'[^']*'[ \t\n\r\f]*|[^)]*)(\)|$)/g,
+      /url\(([ \t\n\r\f]*"(?:[^"\\]|\\[\s\S])*"[ \t\n\r\f]*|[ \t\n\r\f]*'(?:[^'\\]|\\[\s\S])*'[ \t\n\r\f]*|(?:[^)\\]|\\[\s\S]?)*)(\)|$)/g,
       'url()'
     )
-    .replace(/"[^"]*"|'[^']*'/g, '""');
+    .replace(CSS_STRING, (match) => (match.charAt(0) === '\\' ? match : '""'));
 
 const genericFallback = (value: string) => {
   const families = value.split(',');
@@ -1895,6 +1921,7 @@ const bindings = (
     else if (key === 'opts' && isObject(value))
       for (const opt of sortedKeys(value)) {
         const optAt = join(at, opt);
+        if (shadowedOpt(spec, value, opt)) continue;
         if (has(optEntries, opt))
           bindingValues(value[opt], optAt, node, acc, all, optEntries[opt]);
         else if (has(optItems, opt)) {
@@ -1903,6 +1930,7 @@ const bindings = (
           binding(value[opt], optAt, node, acc, true);
           for (const [entry, entryAt, walked] of optItemEntries(
             node,
+            spec,
             opt,
             path
           ))
@@ -2173,12 +2201,13 @@ const animations = (
   const list = node.animations;
   const animPath = join(path, 'animations');
   if (list === undefined || list === null) return;
-  if (!Array.isArray(list)) {
-    acc.findings.push(finding('animation-shape', animPath, node));
-    return;
-  }
+  // The player never reads the animations of a component that ignores them.
   if (spec.animations !== true) {
     acc.findings.push(finding('animations-ignored', animPath, node, { type }));
+    return;
+  }
+  if (!Array.isArray(list)) {
+    acc.findings.push(finding('animation-shape', animPath, node));
     return;
   }
   if (list.length === 0) return;

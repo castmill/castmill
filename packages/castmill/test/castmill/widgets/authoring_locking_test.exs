@@ -990,6 +990,94 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     refute Repo.get(Widget, cloned.id)
   end
 
+  test "a local assets cleanup waits for the slug's writer and keeps what it commits" do
+    alias Castmill.Widgets.AssetStorage
+
+    slug = "zip-#{System.unique_integer([:positive])}"
+    file = Path.join(AssetStorage.widget_assets_dir(slug), "images/a.png")
+    File.mkdir_p!(Path.dirname(file))
+    File.write!(file, "png")
+    on_exit(fn -> File.rm_rf!(AssetStorage.widget_assets_dir(slug)) end)
+
+    # Another session writes the slug's directory for a widget it has not
+    # committed yet (a clone or ZIP upload), holding the name lock it took to
+    # insert it.
+    holder = start_holder()
+    Postgrex.query!(holder, "BEGIN", [])
+    Postgrex.query!(holder, "SELECT pg_advisory_xact_lock(hashtext($1))", ["widget-names"])
+
+    test_pid = self()
+
+    cleanup =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        send(test_pid, {:session, session()})
+        Packages.delete_local_assets(slug)
+      end)
+
+    assert_receive {:session, cleanup_session}, 5_000
+    await_waiting([cleanup_session])
+
+    # Inserted without an organization, which takes no name lock.
+    widget = widget_fixture(%{is_system: false, slug: slug})
+    Postgrex.query!(holder, "COMMIT", [])
+
+    result = Task.await(cleanup, 10_000)
+    Repo.delete!(widget)
+    assert :ok = result
+    assert File.exists?(file)
+  end
+
+  test "a clone copying local assets takes no asset lock after the name lock", %{
+    organization: organization
+  } do
+    alias Castmill.Widgets.AssetStorage
+
+    slug = "zip-#{System.unique_integer([:positive])}"
+    url = "#{AssetStorage.widget_assets_url(slug)}/images/a.png"
+    file = Path.join(AssetStorage.widget_assets_dir(slug), "images/a.png")
+    File.mkdir_p!(Path.dirname(file))
+    File.write!(file, "png")
+    on_exit(fn -> File.rm_rf!(AssetStorage.widget_assets_dir(slug)) end)
+
+    source =
+      widget_fixture(%{
+        is_system: false,
+        slug: slug,
+        organization_id: organization.id,
+        template: %{"type" => "image", "name" => "i", "opts" => %{"url" => url}}
+      })
+
+    # Another session holds the clone's target slug's asset lock, as a clone
+    # of a widget referencing a deleted widget's keys under that slug does
+    # before taking the name lock. Waiting for it while holding the name lock
+    # would deadlock with that session.
+    name = "Lock order #{System.unique_integer([:positive])}"
+    target = Packages.slugify(name)
+    on_exit(fn -> File.rm_rf!(AssetStorage.widget_assets_dir(target)) end)
+
+    holder = start_holder()
+    Postgrex.query!(holder, "BEGIN", [])
+
+    Postgrex.query!(holder, "SELECT pg_advisory_xact_lock(hashtext($1))", [
+      "widget-package:#{target}"
+    ])
+
+    clone =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        Authoring.clone(organization.id, nil, source.id, name)
+      end)
+
+    # It finishes without waiting for that lock.
+    result = Task.yield(clone, 5_000)
+    Postgrex.query!(holder, "COMMIT", [])
+    unless result, do: Task.await(clone, 10_000)
+
+    assert {:ok, {:ok, %{widget: %{slug: ^target}}}} = result
+    assert File.exists?(Path.join(AssetStorage.widget_assets_dir(target), "images/a.png"))
+  end
+
   test "concurrent clones can't copy local assets past the storage quota together", %{
     organization: organization
   } do

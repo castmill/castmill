@@ -26,6 +26,7 @@ defmodule Castmill.Widgets.Authoring do
   import Ecto.Query, only: [from: 2]
 
   alias Castmill.Repo
+  alias Castmill.Text
   alias Castmill.Widgets
 
   alias Castmill.Widgets.{
@@ -647,15 +648,22 @@ defmodule Castmill.Widgets.Authoring do
   # records them in the organization's storage (`AssetStorage.stored_key/1`).
   defp copy_local_assets(_organization_id, _from_slug, _to_slug, nil), do: :ok
 
+  # No widget had the clone's slug, so files under it are leftovers of a
+  # deleted widget: removed first, so the copy is exactly the source's. A
+  # failed copy is removed too; a crash before the clone commits leaves it to
+  # `Packages.release_orphaned_local_assets/0`.
   defp copy_local_assets(organization_id, from_slug, to_slug, bytes) do
     record_storage(organization_id, AssetStorage.stored_key(to_slug), bytes)
+    target = AssetStorage.widget_assets_dir(to_slug)
+    File.rm_rf!(target)
 
-    case File.cp_r(
-           AssetStorage.widget_assets_dir(from_slug),
-           AssetStorage.widget_assets_dir(to_slug)
-         ) do
-      {:ok, _files} -> :ok
-      {:error, reason, _file} -> {:error, "Failed to copy assets: #{inspect(reason)}"}
+    case File.cp_r(AssetStorage.widget_assets_dir(from_slug), target) do
+      {:ok, _files} ->
+        :ok
+
+      {:error, reason, _file} ->
+        File.rm_rf(target)
+        {:error, "Failed to copy assets: #{inspect(reason)}"}
     end
   end
 
@@ -869,7 +877,13 @@ defmodule Castmill.Widgets.Authoring do
       ext = filename |> Path.extname() |> String.downcase()
       # The whole name keeps paths unique ("logo" and "logo.png" are two assets).
       path = "assets/#{category}/#{name}#{ext}"
-      locks = [assets: :exclusive, quota: organization_id]
+      # The key is tracked before storing it, so a failure (or a crash) before
+      # the manifest commits can't leave the stored file behind.
+      track = fn %{slug: slug} ->
+        Packages.track_assets(slug, [Packages.asset_key(slug, path, body)])
+      end
+
+      locks = [assets: :exclusive, quota: organization_id, before: track]
 
       # The content is checked once the widget is known to be the caller's.
       with_own_widget(organization_id, widget_id, :share, locks, fn %{slug: slug} = widget ->
@@ -919,8 +933,6 @@ defmodule Castmill.Widgets.Authoring do
   Returns `{:ok, %{draft, report}}` or `{:error, reason}`.
   """
   def delete_asset(organization_id, actor_id, widget_id, category, name) do
-    reference = ~r/\{\{\s*asset:#{Regex.escape(category)}\.#{Regex.escape(name)}\s*\}\}/
-
     with_own_widget(organization_id, widget_id, :share, fn widget ->
       draft = locked_draft(widget)
       entry = asset_entry(draft.assets, category, name)
@@ -929,7 +941,7 @@ defmodule Castmill.Widgets.Authoring do
         is_nil(entry) ->
           Repo.rollback(:not_found)
 
-        references?(draft, [reference | direct_references(entry)]) ->
+        references?(draft, [{category, name} | direct_references(entry)]) ->
           Repo.rollback(:asset_in_use)
 
         true ->
@@ -965,13 +977,22 @@ defmodule Castmill.Widgets.Authoring do
   defp direct_references(entry), do: [entry["url"], entry["key"]]
 
   # Whether the draft outside its manifest contains any of `patterns`.
+  # A `{category, name}` pattern is the asset's placeholder, found in the raw
+  # strings with the publishing resolver's syntax
+  # (`PackageProcessor.asset_references/1`).
   defp references?(draft, patterns) do
-    content = WidgetDraft.document(draft) |> Map.delete("assets") |> Jason.encode!()
+    document = WidgetDraft.document(draft) |> Map.delete("assets")
+    content = Jason.encode!(document)
 
     Enum.any?(patterns, fn
-      %Regex{} = regex -> content =~ regex
-      text when is_binary(text) and text != "" -> String.contains?(content, text)
-      _ -> false
+      {_category, _name} = placeholder ->
+        placeholder in PackageProcessor.asset_references(document)
+
+      text when is_binary(text) and text != "" ->
+        String.contains?(content, text)
+
+      _ ->
+        false
     end)
   end
 
@@ -1316,13 +1337,16 @@ defmodule Castmill.Widgets.Authoring do
   # The ownership is checked again on the locked row (a transfer,
   # `Widgets.set_widget_scope/2`, locks it for update), so it holds until
   # commit. `fun` returns the result or rolls back. Returns `{:ok, result}` or
-  # `{:error, reason}` (`:not_found` when not owned).
+  # `{:error, reason}` (`:not_found` when not owned). `before:` (opts) is
+  # called with the widget, as read before, ahead of the transaction.
   defp with_own_widget(organization_id, widget_id, lock, opts \\ [], fun) do
     references = Keyword.get(opts, :references, fn _widget -> nil end)
     exclusive = opts[:assets] == :exclusive
 
     with %Widget{} = widget <-
            Widgets.get_organization_widget(organization_id, widget_id) || {:error, :not_found} do
+      with before when is_function(before, 1) <- opts[:before], do: before.(widget)
+
       Repo.transaction(fn ->
         lock_organization(organization_id)
 
@@ -1568,14 +1592,14 @@ defmodule Castmill.Widgets.Authoring do
   # The suffix must fit the column, so the base name is shortened for it.
   defp numbered(base, n) do
     suffix = " (#{n})"
-    truncate_codepoints(base, @max_label_length - String.length(suffix)) <> suffix
+    Text.truncate_codepoints(base, @max_label_length - String.length(suffix)) <> suffix
   end
 
   # The names (downcased) of the widgets that may be numbered copies of `base`,
   # in one query: those ending in a " (n)" suffix that start with the part of
   # `base` the longest suffix leaves.
   defp numbered_names(base) do
-    prefix = truncate_codepoints(base, @max_label_length - String.length(" (1000000)"))
+    prefix = Text.truncate_codepoints(base, @max_label_length - String.length(" (1000000)"))
     pattern = like_prefix(prefix)
 
     # `lower(name) LIKE` a prefix uses the `widgets_lower_name_index`.
@@ -1609,17 +1633,6 @@ defmodule Castmill.Widgets.Authoring do
     else
       _ -> nil
     end
-  end
-
-  # The longest prefix of whole graphemes with at most `max` codepoints.
-  defp truncate_codepoints(string, max) do
-    string
-    |> String.graphemes()
-    |> Enum.reduce_while({"", 0}, fn grapheme, {prefix, count} ->
-      count = count + length(String.codepoints(grapheme))
-      if count <= max, do: {:cont, {prefix <> grapheme, count}}, else: {:halt, {prefix, count}}
-    end)
-    |> elem(0)
   end
 
   defp unique_slug(name) do
