@@ -113,10 +113,20 @@ their admin/manager role again under it (`Organizations.lock_role_in?/3`), so
 no invitation is issued after their access ended or their role changed, and
 one issued while the grant ends commits before `ended_at` and is revoked with
 it. After writing the invitation it calls
-`Organizations.lock_membership_active_at/3` (membership still active by the
+`Organizations.lock_membership_active_at/4` (membership still active by the
 database clock and lasting past the invitation's `inserted_at`) and rolls
 back otherwise, so time passing between the check and the insert cannot
-leave an invitation outside the revoked window. Team invitations are stamped
+leave an invitation outside the revoked window. That helper is the shared
+"lock the caller's membership, then check it" step: it locks the row first
+and checks it in a later statement, so the database clock is read after any
+wait for the lock. Creating a team from the dashboard (`Teams.create_team/3`
+with `authorize: true`, every caller but root) re-runs the dashboard's
+`teams:create` check for the creator once the team and its creator
+membership are written (`Organizations.lock_access?/4`: the membership row
+is locked, last as in the lock order, then `has_access/4`, so parent-org
+admins and explicit grants still pass), so a creator whose access ended
+meanwhile creates nothing, and a removal that starts later waits and
+deletes the new team membership. Team invitations are stamped
 with the database clock (`Repo.db_now/0`), as `ended_at`, membership expiry
 and the window cleanup revokes are, so a skewed app node clock cannot move
 one outside the other. Network staff inviting to an organization pass
@@ -131,18 +141,27 @@ The dashboard's extend, convert and end calls (`SupportAccessController`)
 pass `authorize: true` to `extend/4`, `convert/4` and `end_grant/4`: inside
 the write's transaction they lock the caller's networks_users row `FOR SHARE`
 and the members lock before the grant, then the caller's organizations_users
-row `FOR SHARE` (`Organizations.lock_membership/2`) after it, and run
+row `FOR SHARE` (`Organizations.lock_membership/3`) after it, and run
 `authorize/3` again (`:forbidden` rolls back), so a caller demoted while the
 write waits for its locks cannot still convert, extend or end the grant.
+`Organizations.remove_user/3` with an `:actor_id` takes the same locks
+(`SupportAccess.lock_actor/3` in place of the members lock, then
+`end_grant_in_transaction/4` with `authorize: true`) when it removes a
+support member.
 `extend/4` and `convert/4` call
 `Organizations.broadcast_membership_changed/2` after commit, as role updates
 do, so open Andromote relays check access and deadline again. `convert/4` requires the active membership's
 `support_grant_id` to be the grant's (`:not_active` otherwise), so an
-expired grant whose membership an invitation replaced converts nothing.
+expired grant whose membership an invitation replaced converts nothing. It
+locks that membership row `FOR UPDATE` before checking it
+(`lock_membership_active_at/4` with `:update`), so a transaction holding the
+row (a team invitation from the member) cannot make it wait past the grant's
+end and then make an expired membership permanent.
 
 Global lock order: network row (`FOR NO KEY UPDATE`, role changes only) →
 networks_users row → organization members advisory lock → grant rows →
-organizations_users rows. A role change to `:member` and
+organizations_users rows (the actor's and the member's; checks of a row
+come after its lock). A role change to `:member` and
 `remove_user_from_network/2` end the user's grants in the network
 (`SupportAccess.close_user_grants/3` with `:network_id`) in the same
 transaction, while holding the networks_users row `FOR UPDATE`, and notify

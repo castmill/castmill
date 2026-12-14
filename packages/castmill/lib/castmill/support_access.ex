@@ -26,9 +26,12 @@ defmodule Castmill.SupportAccess do
   holding a grant. Ending a grant locks its membership row before deleting
   it. Losing network staff status ends the user's grants in the same
   transaction, under their networks_users row lock (`close_user_grants/3`).
-  Writes made with `authorize: true` check the actor's right again: they
-  lock the actor's networks_users row and the members lock before the grant,
-  and the actor's organizations_users row after it.
+  Writes made with `authorize: true` (and `Organizations.remove_user/3` with
+  an actor) check the actor's right again: they lock the actor's
+  networks_users row and the members lock before the grant (`lock_actor/3`),
+  and the actor's organizations_users row after it. `convert/4` locks the
+  member's organizations_users row `FOR UPDATE` before checking it is still
+  active, so a wait for that row cannot outlast the grant unnoticed.
   Lock order: network row, networks_users row, members lock, grants,
   organizations_users rows (account deletion takes the user's networks_users
   rows first too, `Networks.lock_user_networks/1`). Organization deletion
@@ -236,7 +239,7 @@ defmodule Castmill.SupportAccess do
   authorized was written at `at` (database clock). Locks the user's network
   membership (`Networks.lock_network_role/2`; take it before the members
   lock, see `onboard_invite_opts/2`) and, for a manager onboarding through a
-  grant, its support membership (`Organizations.lock_membership_active_at/3`),
+  grant, its support membership (`Organizations.lock_membership_active_at/4`),
   so a demotion or the grant's end either commits first and refuses it, or
   waits for it.
   """
@@ -328,17 +331,25 @@ defmodule Castmill.SupportAccess do
   # right (`authorize/3`) is checked again inside the write's transaction, so
   # a check made before it cannot be outdated by a role change that commits
   # while the write waits for its locks. `lock_authority/3` runs first: it
-  # locks the actor's network membership and the members lock, in the lock
+  # locks the actor's network membership (`lock_actor/3`) and the members lock, in the lock
   # order. `reauthorize!/4` runs once the grant is locked: it locks the
   # actor's membership row (after the grants, as the lock order requires),
   # so a demotion either commits first and is seen, or waits for the write.
   defp lock_authority(%SupportGrant{} = grant, actor_id, opts) do
-    if Keyword.get(opts, :authorize, false) do
-      Networks.lock_network_role(actor_id, grant.network_id)
-      Organizations.lock_members(grant.organization_id)
-    end
+    if Keyword.get(opts, :authorize, false),
+      do: lock_actor(grant.network_id, grant.organization_id, actor_id)
 
     :ok
+  end
+
+  @doc false
+  # The first half of `authorize: true` for writes outside this module that
+  # end grants with `end_grant_in_transaction/4` (`Organizations.remove_user/3`
+  # with an actor): call it first in the transaction, in place of
+  # `Organizations.lock_members/1`.
+  def lock_actor(network_id, organization_id, actor_id) do
+    Networks.lock_network_role(actor_id, network_id)
+    Organizations.lock_members(organization_id)
   end
 
   defp reauthorize!(%SupportGrant{} = grant, actor_id, action, opts) do
@@ -593,8 +604,16 @@ defmodule Castmill.SupportAccess do
         reauthorize!(grant, actor_id, :convert, opts)
 
         # The active membership must be this grant's: an expired grant's
-        # membership may have been replaced by an accepted invitation.
-        case Organizations.get_organizations_user(grant.organization_id, grant.user_id) do
+        # membership may have been replaced by an accepted invitation. It is
+        # locked for the update below before it is checked, so a wait for
+        # the row (e.g. a team invitation holding it) cannot let the grant
+        # expire between the check and the update.
+        case Organizations.lock_membership_active_at(
+               grant.organization_id,
+               grant.user_id,
+               nil,
+               :update
+             ) do
           %OrganizationsUsers{support_grant_id: ^id} -> :ok
           _ -> Repo.rollback(:not_active)
         end

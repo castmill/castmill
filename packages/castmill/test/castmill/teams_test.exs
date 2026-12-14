@@ -90,6 +90,47 @@ defmodule Castmill.TeamsTest do
                Teams.list_users(%{team_id: team.id, page_size: 10})
     end
 
+    test "create_team/3 with authorize: true needs the creator's right to create teams" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      member = user_fixture(%{network_id: network.id})
+      {:ok, _} = Castmill.Organizations.add_user(organization.id, member.id, :manager)
+      outsider = user_fixture(%{network_id: network.id})
+      attrs = %{name: "Ops", organization_id: organization.id}
+
+      assert {:ok, _team} = Teams.create_team(attrs, member, authorize: true)
+
+      assert {:error, :forbidden} =
+               Teams.create_team(%{attrs | name: "Other"}, outsider, authorize: true)
+
+      assert [%{name: "Ops"}] = Teams.list_teams(organization.id)
+    end
+
+    # The same check as the dashboard's (`has_access/4`): users with access
+    # but no membership of the organization may still create teams.
+    test "create_team/3 with authorize: true lets parent admins and explicit grants in" do
+      network = network_fixture()
+      parent = organization_fixture(%{network_id: network.id, name: "Parent org"})
+
+      organization =
+        organization_fixture(%{
+          network_id: network.id,
+          organization_id: parent.id,
+          name: "Child org"
+        })
+
+      parent_admin = user_fixture(%{network_id: network.id})
+      {:ok, _} = Castmill.Organizations.add_user(parent.id, parent_admin.id, :admin)
+      granted = user_fixture(%{network_id: network.id})
+      Castmill.Organizations.give_access(organization.id, granted.id, "teams", "create")
+      attrs = %{name: "Parent", organization_id: organization.id}
+
+      assert {:ok, _} = Teams.create_team(attrs, parent_admin, authorize: true)
+
+      assert {:ok, _} =
+               Teams.create_team(%{attrs | name: "Granted"}, granted, authorize: true)
+    end
+
     test "create_team/2 rolls back when membership fails" do
       network = network_fixture()
       organization = organization_fixture(%{network_id: network.id})

@@ -122,7 +122,13 @@ defmodule Castmill.Teams do
   def get_team(id), do: Repo.get(Team, id)
 
   @doc """
-  Creates a team.
+  Creates a team; `creator` (a user or id) becomes its admin. With
+  `authorize: true` (a creator who is not root), the creator's right to
+  create teams is checked again once the team is written, under their
+  membership row lock (`Organizations.lock_access?/4`), as for team
+  invitations: if their access ended meanwhile, nothing is created
+  (`{:error, :forbidden}`); if it ends later, the removal waits and takes
+  the team membership with it.
 
   ## Examples
 
@@ -133,7 +139,7 @@ defmodule Castmill.Teams do
       {:error, %Ecto.Changeset{}}
 
   """
-  def create_team(attrs \\ %{}, creator \\ nil) do
+  def create_team(attrs \\ %{}, creator \\ nil, opts \\ []) do
     organization_id = Map.get(attrs, "organization_id") || Map.get(attrs, :organization_id)
     creator_id = normalize_creator(creator)
 
@@ -156,13 +162,30 @@ defmodule Castmill.Teams do
           multi
         end
 
+      # Checked after the writes, so the membership row is locked last
+      # (the lock order) and its expiry read by the database clock.
+      multi =
+        if creator_id && opts[:authorize],
+          do:
+            Multi.run(multi, :creator_access, check_creator_access(organization_id, creator_id)),
+          else: multi
+
       case Repo.transaction(multi) do
         {:ok, %{team: team}} -> {:ok, team}
+        {:error, _step, :forbidden, _changes_so_far} -> {:error, :forbidden}
         {:error, :team, changeset, _changes_so_far} -> {:error, changeset}
         {:error, :membership, changeset, _changes_so_far} -> {:error, changeset}
       end
     else
       {:error, :quota_exceeded} -> {:error, :quota_exceeded}
+    end
+  end
+
+  defp check_creator_access(organization_id, creator_id) do
+    fn _repo, _changes ->
+      if Castmill.Organizations.lock_access?(organization_id, creator_id, "teams", :create),
+        do: {:ok, :authorized},
+        else: {:error, :forbidden}
     end
   end
 
@@ -677,7 +700,7 @@ defmodule Castmill.Teams do
   access ended or their role changed, so ending their membership revokes
   every invitation they sent themselves. Once written, the invitation is
   rolled back if their membership expired meanwhile, by the database clock
-  (`Organizations.lock_membership_active_at/3`). Returns `{:error, :unauthorized}`
+  (`Organizations.lock_membership_active_at/4`). Returns `{:error, :unauthorized}`
   when they may not invite any more.
   """
   def add_invitation_to_team(_organization_id, team_id, email, role \\ :member, opts \\ []) do

@@ -402,8 +402,13 @@ defmodule Castmill.SupportAccessLockingTest do
   defp support_write(:end, grant, actor_id),
     do: SupportAccess.end_grant(grant, :revoked, actor_id, authorize: true)
 
+  # "Remove member" on a support member ends the grant with the same recheck.
+  defp support_write(:remove, grant, actor_id),
+    do: Organizations.remove_user(grant.organization_id, grant.user_id, actor_id: actor_id)
+
   defp assert_refused_after_demotion(grant, actor_id, action, demote) do
-    refute match?({:error, _}, SupportAccess.authorize(grant, actor_id, action))
+    right = if action == :remove, do: :end, else: action
+    refute match?({:error, _}, SupportAccess.authorize(grant, actor_id, right))
     parent = self()
 
     demoting =
@@ -428,7 +433,7 @@ defmodule Castmill.SupportAccessLockingTest do
     assert Organizations.get_user_role(grant.organization_id, grant.user_id) == :manager
   end
 
-  for action <- [:convert, :extend, :end] do
+  for action <- [:convert, :extend, :end, :remove] do
     test "#{action} by an organization admin demoted meanwhile is refused",
          %{organization: org, manager: manager, customer: customer, co_admin: co_admin} do
       {:ok, grant} = SupportAccess.grant(org, manager, actor_id: manager.id)
@@ -440,13 +445,130 @@ defmodule Castmill.SupportAccessLockingTest do
     end
   end
 
-  test "end by a network admin demoted meanwhile is refused",
-       %{organization: org, manager: manager, network: network, staff_admin: staff_admin} do
-    {:ok, grant} = SupportAccess.grant(org, manager, actor_id: manager.id)
+  for action <- [:end, :remove] do
+    test "#{action} by a network admin demoted meanwhile is refused",
+         %{organization: org, manager: manager, network: network, staff_admin: staff_admin} do
+      {:ok, grant} = SupportAccess.grant(org, manager, actor_id: manager.id)
 
-    assert_refused_after_demotion(grant, staff_admin.id, :end, fn ->
-      Castmill.Networks.set_network_role(staff_admin.id, network.id, :manager)
-    end)
+      assert_refused_after_demotion(grant, staff_admin.id, unquote(action), fn ->
+        Castmill.Networks.set_network_role(staff_admin.id, network.id, :manager)
+      end)
+    end
+  end
+
+  # A team created by a member whose access ends meanwhile: the creation
+  # waits for the removal and creates nothing, so no team membership
+  # outlives the organization membership.
+  test "a team created while the creator's grant ends is not created",
+       %{organization: org, manager: manager} do
+    {:ok, grant} = SupportAccess.grant(org, manager, actor_id: manager.id)
+    parent = self()
+
+    ending =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          SupportAccess.end_grant_in_transaction(grant, :revoked, nil)
+          send(parent, :ended)
+          receive do: (:commit -> :ok)
+        end)
+      end)
+
+    assert_receive :ended, 5_000
+
+    creating =
+      in_own_session(fn ->
+        Teams.create_team(%{name: "Late", organization_id: org.id}, manager, authorize: true)
+      end)
+
+    await_lock_waiters(1)
+    send(ending.pid, :commit)
+
+    assert {:ok, _} = Task.await(ending, 5_000)
+    assert {:error, :forbidden} = Task.await(creating, 5_000)
+    assert Teams.list_teams(org.id) == []
+
+    refute Repo.exists?(from(tu in Castmill.Teams.TeamsUsers, where: tu.user_id == ^manager.id))
+  end
+
+  # Team creation locks the creator's membership row only after its writes
+  # (the lock order: the organization row, through the team's foreign key,
+  # before organizations_users), so it cannot deadlock with an organization
+  # deletion that locks the organization and then its memberships.
+  test "a team created while its organization is being deleted does not deadlock",
+       %{organization: org, customer: customer} do
+    parent = self()
+
+    deleting =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          Repo.one!(
+            from(o in Castmill.Organizations.Organization,
+              where: o.id == ^org.id,
+              lock: "FOR UPDATE"
+            )
+          )
+
+          send(parent, :locked)
+          receive do: (:continue -> :ok)
+          Repo.delete_all(from(ou in OrganizationsUsers, where: ou.organization_id == ^org.id))
+        end)
+      end)
+
+    assert_receive :locked, 5_000
+
+    creating =
+      in_own_session(fn ->
+        Teams.create_team(%{name: "Racing", organization_id: org.id}, customer, authorize: true)
+      end)
+
+    await_lock_waiters(1)
+    send(deleting.pid, :continue)
+
+    assert {:ok, _} = Task.await(deleting, 5_000)
+    assert {:error, :forbidden} = Task.await(creating, 5_000)
+    assert Teams.list_teams(org.id) == []
+  end
+
+  # The member's membership row is held (here by a team invitation from
+  # them) until the grant has expired: converting waits for the row and then
+  # finds the grant over instead of making the expired membership permanent.
+  test "converting a grant that expires while waiting for its membership is refused",
+       %{organization: org, manager: manager, customer: customer} do
+    {:ok, grant} = SupportAccess.grant(org, manager, actor_id: manager.id)
+    expires_at = db_now() |> DateTime.add(2) |> DateTime.truncate(:second)
+
+    from(g in SupportGrant, where: g.id == ^grant.id)
+    |> Repo.update_all(set: [expires_at: expires_at])
+
+    from(ou in OrganizationsUsers, where: ou.support_grant_id == ^grant.id)
+    |> Repo.update_all(set: [expires_at: expires_at])
+
+    parent = self()
+
+    holding =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          true = Organizations.lock_role_in?(org.id, manager.id, [:manager])
+          send(parent, :locked)
+          receive do: (:commit -> :ok)
+        end)
+      end)
+
+    assert_receive :locked, 5_000
+    converting = in_own_session(fn -> SupportAccess.convert(grant, "admin", customer.id) end)
+    await_lock_waiters(1)
+    await_db_time_past(expires_at)
+    send(holding.pid, :commit)
+
+    assert {:ok, _} = Task.await(holding, 5_000)
+    assert {:error, :not_active} = Task.await(converting, 5_000)
+    assert %{status: "active"} = Repo.get!(SupportGrant, grant.id)
+
+    assert Repo.exists?(
+             from(ou in OrganizationsUsers,
+               where: ou.support_grant_id == ^grant.id and not is_nil(ou.expires_at)
+             )
+           )
   end
 
   # Account deletion locks the user's networks_users rows, then the members

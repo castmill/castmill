@@ -570,40 +570,64 @@ defmodule Castmill.Organizations do
   end
 
   @doc """
-  Locks the user's membership row of the organization (`FOR SHARE`, expired
-  or not) until the caller's transaction commits, so a role change or
-  removal waits for it; role checks made afterwards read what is committed.
-  Lock order as in `lock_role_in?/3`.
+  Like `has_access/4` (the check `AuthorizeDash` makes, so parent-organization
+  admins and explicit grants count), but first locks the user's membership
+  row of the organization, as `lock_role_in?/3` does. Call it after the
+  write it authorizes, so the row is locked last and its expiry is read by
+  the database clock.
   """
-  def lock_membership(organization_id, user_id) do
+  def lock_access?(organization_id, user_id, resource_type, action) do
+    lock_membership(organization_id, user_id)
+    has_access(organization_id, user_id, resource_type, action)
+  end
+
+  @doc """
+  Locks the user's membership row of the organization (`FOR SHARE`, or
+  `FOR UPDATE` with `:update` for a caller that writes it; expired or not)
+  until the caller's transaction commits, so a role change or removal waits
+  for it; checks made afterwards, in later statements, read what is
+  committed. Lock order as in `lock_role_in?/3`.
+  """
+  def lock_membership(organization_id, user_id, strength \\ :share) do
     # membership-scope: all (only the row lock; callers check the role)
-    from(ou in OrganizationsUsers,
-      where: ou.organization_id == ^organization_id and ou.user_id == ^user_id,
-      lock: "FOR SHARE",
-      select: ou.user_id
-    )
+    query =
+      from(ou in OrganizationsUsers,
+        where: ou.organization_id == ^organization_id and ou.user_id == ^user_id,
+        select: ou.user_id
+      )
+
+    case strength do
+      :share -> lock(query, "FOR SHARE")
+      :update -> lock(query, "FOR UPDATE")
+    end
     |> Repo.all()
 
     :ok
   end
 
   @doc """
-  Locks the user's membership row of the organization (`FOR SHARE`) until
-  the caller's transaction commits and returns it when it gives access now,
-  by the database clock, and still gave it at `at` (when something it
-  authorized was written); nil otherwise. A check made earlier in the
-  transaction does not stop the membership from expiring before the write:
-  call it last, after the write, and roll back on nil. Lock order as in
-  `lock_role_in?/3`.
+  Locks the user's membership row of the organization (`lock_membership/3`,
+  `strength` as there) until the caller's transaction commits and returns
+  it when it gives access now, by the database clock, and (with `at`) still
+  gave it at `at` (when something it authorized was written); nil
+  otherwise. The check is a statement of its own, made once the lock is
+  held, so it reads the clock after any wait for the lock. A check made
+  earlier in the transaction does not stop the membership from expiring
+  before the write: call it last, after (or, for a write that waits for
+  this row, instead of before) the write, and roll back on nil. Lock order
+  as in `lock_role_in?/3`.
   """
-  def lock_membership_active_at(organization_id, user_id, %DateTime{} = at) do
-    from(ou in OrganizationsUsers,
-      where: ou.organization_id == ^organization_id and ou.user_id == ^user_id,
-      where: OrganizationsUsers.active_membership?(ou),
-      where: is_nil(ou.expires_at) or ou.expires_at >= ^at,
-      lock: "FOR SHARE"
-    )
-    |> Repo.one()
+  def lock_membership_active_at(organization_id, user_id, at \\ nil, strength \\ :share) do
+    lock_membership(organization_id, user_id, strength)
+
+    case get_organizations_user(organization_id, user_id) do
+      %OrganizationsUsers{expires_at: %DateTime{} = expires_at} = membership
+      when not is_nil(at) ->
+        if DateTime.compare(expires_at, at) == :lt, do: nil, else: membership
+
+      membership ->
+        membership
+    end
   end
 
   defp normalize_role_input(nil), do: nil
@@ -2158,13 +2182,27 @@ defmodule Castmill.Organizations do
     If this is the user's last organization, their account will be deleted automatically.
 
     `actor_id:` in `opts` is the user who removed them, shown in the notification.
+    Removing a support member as an actor checks their right again under the
+    write's locks (`SupportAccess.end_grant/4`'s `authorize: true`).
   """
   def remove_user(organization_id, user_id, opts \\ []) do
     # Under the members lock, so an invitation accepted or a grant given
     # meanwhile cannot replace the membership between choosing how to remove
-    # it (from the current membership) and removing it.
+    # it (from the current membership) and removing it. An actor's network
+    # membership is locked before it (the lock order), for the recheck.
     Repo.transaction(fn ->
-      lock_members(organization_id)
+      case Keyword.fetch(opts, :actor_id) do
+        {:ok, actor_id} when is_binary(actor_id) ->
+          case Repo.one(
+                 from(o in Organization, where: o.id == ^organization_id, select: o.network_id)
+               ) do
+            nil -> Repo.rollback(:not_found)
+            network_id -> Castmill.SupportAccess.lock_actor(network_id, organization_id, actor_id)
+          end
+
+        _ ->
+          lock_members(organization_id)
+      end
 
       {kind, removal} =
         case Castmill.SupportAccess.membership_grant(organization_id, user_id) do
@@ -2211,7 +2249,10 @@ defmodule Castmill.Organizations do
   # no `:actor_id`. Runs in `remove_user/3`'s transaction.
   defp remove_support_member(grant, actor) do
     with {:ok, actor_id, reason} <- support_removal(grant, actor) do
-      {:ok, Castmill.SupportAccess.end_grant_in_transaction(grant, reason, actor_id)}
+      {:ok,
+       Castmill.SupportAccess.end_grant_in_transaction(grant, reason, actor_id,
+         authorize: not is_nil(actor_id)
+       )}
     end
   end
 
