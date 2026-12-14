@@ -38,7 +38,6 @@ defmodule Castmill.Widgets.TemplateLint do
 
                {id, rule["properties"] || [], values, rule["fontScaleOnly"] == true}
              end)
-  @css_rule_ids Enum.map(@css_rules, &elem(&1, 0))
   @generic_fonts @table["genericFontFamilies"]
   @animation_properties @table["animationProperties"]
   # The keys every plain object has (`Object.prototype`): `Model.get` reads them.
@@ -53,6 +52,9 @@ defmodule Castmill.Widgets.TemplateLint do
   @render_budget {__MODULE__, :render_budget}
   @outcome_budget {__MODULE__, :outcome_budget}
   @too_complex {__MODULE__, :too_complex}
+  # The css findings rendered from bindings or found in style maps read from list elements,
+  # which give way past the render budget.
+  @bound_css {__MODULE__, :bound_css}
   @video_decoders @table["limits"]["videoDecoders"]
   # Whole numbers below this print alike in both implementations.
   @exact_numbers @table["limits"]["exactNumbers"]
@@ -125,6 +127,7 @@ defmodule Castmill.Widgets.TemplateLint do
 
     Process.put(@render_budget, @rendered_bytes)
     Process.put(@outcome_budget, @rendered_bytes)
+    Process.put(@bound_css, MapSet.new())
 
     try do
       {findings, data_keys} = walk(template, "/template", ctx, {[], []})
@@ -135,12 +138,15 @@ defmodule Castmill.Widgets.TemplateLint do
           do: Enum.reject(findings, &(&1.rule == "too-many-videos")),
           else: findings
 
-      # Past the render budget the css checks are incomplete: only they give way.
+      # Past the render budget the css checks of bindings and of style maps read from list
+      # elements are incomplete: only their findings give way. Property names and
+      # binding-free values elsewhere are checked in full.
       if Process.get(@too_complex) do
         limit =
           finding("bindings-too-complex", "/template", nil, %{"limit" => @rendered_bytes})
 
-        {Enum.reject(findings, &(&1.rule in @css_rule_ids)) ++ [limit], data_keys}
+        bound = Process.get(@bound_css)
+        {Enum.reject(findings, &MapSet.member?(bound, &1)) ++ [limit], data_keys}
       else
         {findings, data_keys}
       end
@@ -148,6 +154,7 @@ defmodule Castmill.Widgets.TemplateLint do
       Process.delete(@render_budget)
       Process.delete(@outcome_budget)
       Process.delete(@too_complex)
+      Process.delete(@bound_css)
     end
   end
 
@@ -478,11 +485,11 @@ defmodule Castmill.Widgets.TemplateLint do
   # unless it is a binding, else what its switch cases, cond branches and reachable first
   # entries (`resolved_children`) can resolve to, and what a key binding reads
   # (`element_reads`), plus :unknown for anything else: data, or what a binding resolves
-  # to besides its literals (such as `undefined`), which may be empty and which a `$` key
-  # may fail to read (a list, concat or fmt builds an array or a string, so it reaches no
-  # literal map). `walked`: `binding` checks the bindings in the value as non-data; a
-  # key's `default` it never walks. `elements`: what a list `item` resolves against, nil
-  # when the list elements are data (or outside an item).
+  # to besides its literals (such as `undefined`; see `beyond_children?`), which may be
+  # empty and which a `$` key may fail to read (a list, concat or fmt builds an array or
+  # a string, so it reaches no literal map). `walked`: `binding` checks the bindings in
+  # the value as non-data; a key's `default` it never walks. `elements`: what a list
+  # `item` resolves against, nil when the list elements are data (or outside an item).
   defp outcomes(value, path, walked, elements \\ nil) do
     reach(
       case if(is_map(value), do: binding_kind(value)) do
@@ -496,16 +503,22 @@ defmodule Castmill.Widgets.TemplateLint do
           [{:unknown, path, walked}]
 
         _kind ->
-          [
-            {:unknown, path, walked}
-            | for(
-                {_at, _child, found} <- resolved_children(value, path, walked, elements),
-                outcome <- found,
-                do: outcome
-              )
-          ]
+          children = resolved_children(value, path, walked, elements)
+          found = for {_at, _child, found} <- children, outcome <- found, do: outcome
+
+          if beyond_children?(value, children),
+            do: [{:unknown, path, walked} | found],
+            else: found
       end
     )
+  end
+
+  # Whether a binding may resolve to something besides what its children resolve to: a
+  # `first` only when its last reached entry may be empty (it returns `undefined` when
+  # every entry is), any other kind always.
+  defp beyond_children?(value, children) do
+    binding_kind(value) != "first" or children == [] or
+      may_be_empty?(children |> List.last() |> elem(2))
   end
 
   # Listing outcomes costs one unit of a budget of `renderedBytes` per check for each
@@ -647,8 +660,8 @@ defmodule Castmill.Widgets.TemplateLint do
 
   # The entries of every array a value can resolve to, with their paths and whether
   # `binding` already walks them (see `reachable_literals`): a literal list's, those of the
-  # arrays its switch cases, cond branches, reachable first entries and key `default` can
-  # resolve to, and a list binding's (without a string `join`): each literal its `item`
+  # arrays its switch cases, cond branches and reachable first entries can resolve to, a
+  # key `default` that is a literal list's, and a list binding's (without a string `join`): each literal its `item`
   # can resolve to against the list's elements, else each literal its `items` can
   # (`resolveDeep`; `binding` walks list items as non-data). Without `read_elements`, an
   # `item` resolves as if the elements were data: work linear in the value, and still every
@@ -656,14 +669,11 @@ defmodule Castmill.Widgets.TemplateLint do
   defp reachable_entries(value, path, read_elements \\ true) do
     case if(is_map(value), do: binding_kind(value)) do
       nil ->
-        if is_list(value),
-          do: for({entry, i} <- Enum.with_index(value), do: {entry, join(path, i), false}),
-          else: []
+        literal_entries(value, path)
 
+      # `resolveBinding` returns the default as is: a binding there never resolves.
       "key" ->
-        if Map.has_key?(value, "default"),
-          do: reachable_entries(value["default"], join(path, "default"), read_elements),
-          else: []
+        literal_entries(value["default"], join(path, "default"))
 
       "list" ->
         list_entries(value["list"], join(path, "list"), read_elements)
@@ -674,6 +684,12 @@ defmodule Castmill.Widgets.TemplateLint do
             do: found
     end
   end
+
+  # The entries of a literal list, with their paths; none of anything else.
+  defp literal_entries(value, path) when is_list(value),
+    do: for({entry, i} <- Enum.with_index(value), do: {entry, join(path, i), false})
+
+  defp literal_entries(_value, _path), do: []
 
   defp list_entries(%{"join" => separator}, _path, _read_elements) when is_binary(separator),
     do: []
@@ -715,15 +731,9 @@ defmodule Castmill.Widgets.TemplateLint do
       catch
         @too_complex ->
           # Past the outcome budget the entries are listed without reading list elements,
-          # unbudgeted as that work is linear, so the walk still checks every entry's fields.
+          # so the walk still checks every entry's fields.
           Process.put(@too_complex, true)
-          left = Process.put(@outcome_budget, :unbounded)
-
-          try do
-            reachable_entries(opts[opt], at, false)
-          after
-            Process.put(@outcome_budget, left)
-          end
+          unread_entries(opts[opt], at)
       end
 
     for {entry, at, walked} <- reached, is_map(entry), uniq: true, do: {entry, at, walked}
@@ -731,15 +741,38 @@ defmodule Castmill.Widgets.TemplateLint do
 
   defp opt_item_entries(_node, _opt, _path), do: []
 
-  # The style maps of the entries of `optStyles` opts (layout containers).
+  # `reachable_entries` without reading list elements, unbudgeted as that work is linear:
+  # the entries listed whatever the outcome budget.
+  defp unread_entries(value, path) do
+    left = Process.put(@outcome_budget, :unbounded)
+
+    try do
+      reachable_entries(value, path, false)
+    after
+      Process.put(@outcome_budget, left)
+    end
+  end
+
+  # The style maps of the entries of `optStyles` opts (layout containers), and whether
+  # their entry is read from list elements, so only listed within the outcome budget.
   defp opt_style_maps(node, spec, path) do
     opt_styles = spec["optStyles"] || %{}
 
     for opt <- sorted_keys(opt_styles),
-        {entry, at, _walked} <- opt_item_entries(node, opt, path),
+        entries = opt_item_entries(node, opt, path),
+        unread = unread_paths(entries, node, opt, path),
+        {entry, at, _walked} <- entries,
         {key, rendered} <- Enum.sort(opt_styles[opt]),
         is_map(entry[key]),
-        do: {join(at, key), rendered_style(entry[key], rendered)}
+        do: {join(at, key), rendered_style(entry[key], rendered), not MapSet.member?(unread, at)}
+  end
+
+  defp unread_paths([], _node, _opt, _path), do: MapSet.new()
+
+  defp unread_paths(_entries, node, opt, path) do
+    node["opts"][opt]
+    |> unread_entries(join(path, ["opts", opt]))
+    |> MapSet.new(fn {_entry, at, _walked} -> at end)
   end
 
   # `true`: every property renders; a list: only those properties (a rect's sides).
@@ -747,13 +780,19 @@ defmodule Castmill.Widgets.TemplateLint do
   defp rendered_style(style, properties), do: Map.take(style, properties)
 
   defp css(acc, node, spec, path, ctx) do
-    for {style_path, style} <- style_maps(node, spec, path) ++ opt_style_maps(node, spec, path),
+    maps = for({at, style} <- style_maps(node, spec, path), do: {at, style, false})
+
+    for {style_path, style, read} <- maps ++ opt_style_maps(node, spec, path),
         prop <- sorted_keys(style),
         reduce: acc do
       acc ->
         value = style[prop]
         prop_path = join(style_path, prop)
-        texts = value |> texts() |> Enum.map(&css_text/1)
+        # A binding-free value renders as it is: its texts never depend on the budget. A map
+        # read from list elements is only reached within it.
+        bound = not binding_free?(value)
+        texts = if(bound, do: texts(value), else: own_budget_texts(value))
+        texts = Enum.map(texts, &css_text/1)
 
         acc =
           for {rule, properties, values, font_scale_only} <- ctx.css,
@@ -761,17 +800,23 @@ defmodule Castmill.Widgets.TemplateLint do
               feature <- css_features(prop, texts, properties, values),
               reduce: acc do
             acc ->
-              add(
-                acc,
-                finding(rule, prop_path, node, %{"property" => prop, "feature" => feature})
-              )
+              found = finding(rule, prop_path, node, %{"property" => prop, "feature" => feature})
+
+              if read or (bound and feature != prop), do: bound_css(found)
+              add(acc, found)
           end
 
-        if prop == "font-family" and is_binary(value) and not generic_fallback?(value),
-          do: add(acc, finding("font-stack", prop_path, node, %{"value" => value})),
-          else: acc
+        if prop == "font-family" and is_binary(value) and not generic_fallback?(value) do
+          found = finding("font-stack", prop_path, node, %{"value" => value})
+          if read, do: bound_css(found)
+          add(acc, found)
+        else
+          acc
+        end
     end
   end
+
+  defp bound_css(found), do: Process.put(@bound_css, MapSet.put(Process.get(@bound_css), found))
 
   defp css_features(prop, texts, properties, values) do
     if(property?(properties, prop), do: [prop], else: []) ++
@@ -1958,6 +2003,12 @@ defmodule Castmill.Widgets.TemplateLint do
         [{[key], child, false}]
     end)
   end
+
+  # Whether a value holds no binding, so it renders as it is: a map that is not a binding
+  # prints as @object, whatever it holds.
+  defp binding_free?(value) when is_list(value), do: Enum.all?(value, &binding_free?/1)
+  defp binding_free?(value) when is_map(value), do: binding_kind(value) == nil
+  defp binding_free?(_value), do: true
 
   # The binding a map resolves as, in the precedence of `resolveOption` (binding.ts).
   defp binding_kind(%{"fmt" => fmt}) when is_binary(fmt), do: "fmt"

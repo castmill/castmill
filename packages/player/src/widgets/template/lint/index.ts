@@ -145,8 +145,6 @@ const CSS_RULES = Object.keys(RULES.css)
     };
   });
 
-const CSS_RULE_IDS = new Set(CSS_RULES.map(({ id }) => id));
-
 type Json = any;
 type DataKey = [string, string];
 
@@ -223,6 +221,7 @@ export const lintTemplate = (
   const acc: Acc = { findings: [], keys: [] };
   renderBudget = outcomeBudget = RULES.limits.renderedBytes;
   tooComplex = false;
+  boundCss = new Set();
   charged = 0;
   const { bytes, depth } = jsonStats(template === undefined ? null : template);
 
@@ -247,12 +246,14 @@ export const lintTemplate = (
       acc.findings = acc.findings.filter(
         (found) => found.rule !== 'too-many-videos'
       );
-    // Past the render budget the css checks are incomplete: only they give way.
+    // Past the render budget the css checks of bindings and of style maps read
+    // from list elements are incomplete: only their findings give way.
+    // Property names and binding-free values elsewhere are checked in full.
     if (tooComplex) {
       const limit = RULES.limits.renderedBytes;
       acc.findings = [
         finding('bindings-too-complex', '/template', null, { limit }),
-        ...acc.findings.filter((found) => !CSS_RULE_IDS.has(found.rule)),
+        ...acc.findings.filter((found) => !boundCss.has(found)),
       ];
     }
   } else {
@@ -546,11 +547,12 @@ const reachableLiterals = (
  * What a value can resolve to (`resolveOption`), with their paths: the value
  * itself unless it is a binding, else what its switch cases, cond branches
  * and reachable first entries (`resolvedChildren`) can resolve to, and what a
- * key binding reads (`elementReads`), plus UNKNOWN for anything else (a list,
- * concat or fmt builds an array or a string, so it reaches no literal
- * object). `walked`: `binding` checks the bindings in the value as non-data;
- * a key's `default` it never walks. `elements`: what a list `item` resolves
- * against, undefined when the list elements are data (or outside an item).
+ * key binding reads (`elementReads`), plus UNKNOWN for anything else (see
+ * `beyondChildren`; a list, concat or fmt builds an array or a string, so it
+ * reaches no literal object). `walked`: `binding` checks the bindings in the
+ * value as non-data; a key's `default` it never walks. `elements`: what a list
+ * `item` resolves against, undefined when the list elements are data (or
+ * outside an item).
  */
 const outcomes = (
   value: Json,
@@ -559,17 +561,26 @@ const outcomes = (
   elements?: Reached
 ): Reached => {
   const kind = isObject(value) ? bindingKind(value) : undefined;
-  const found: Reached =
-    kind === undefined
-      ? [[value, path, walked]]
-      : kind === 'key'
-        ? elementReads(value, path, elements)
-        : [[UNKNOWN, path, walked]];
-  if (kind !== undefined && kind !== 'key' && kind !== 'list')
-    for (const [, , child] of resolvedChildren(value, path, walked, elements))
-      append(found, child);
+  if (kind === undefined) return reach([[value, path, walked]]);
+  if (kind === 'key') return reach(elementReads(value, path, elements));
+  if (kind === 'list') return reach([[UNKNOWN, path, walked]]);
+  const children = resolvedChildren(value, path, walked, elements);
+  const found: Reached = beyondChildren(kind, children)
+    ? [[UNKNOWN, path, walked]]
+    : [];
+  for (const [, , child] of children) append(found, child);
   return reach(found);
 };
+
+/**
+ * Whether a binding may resolve to something besides what its children
+ * resolve to: a `first` only when its last reached entry may be empty (it
+ * returns `undefined` when every entry is), any other kind always.
+ */
+const beyondChildren = (kind: string, children: [string, Json, Reached][]) =>
+  kind !== 'first' ||
+  children.length === 0 ||
+  mayBeEmpty(children[children.length - 1][2]);
 
 // Listing outcomes costs one unit of a budget of `limits.renderedBytes` per
 // lint for each outcome a value lists and each value a key step reads, so
@@ -703,13 +714,14 @@ const nestedLiterals = (
 /**
  * The entries of every array a value can resolve to, with their paths and
  * whether `binding` already walks them (see `reachableLiterals`): a literal
- * array's, those of the arrays its switch cases, cond branches, reachable
- * first entries and key `default` can resolve to, and a list's (without a
- * string `join`): each literal its `item` can resolve to against the list's
- * elements, else each literal its `items` can (`resolveDeep`; `binding` walks
- * list items as non-data). Without `readElements`, an `item` resolves as if
- * the elements were data: work linear in the value, and still every entry
- * `binding` does not walk (those read from elements it walks as list items).
+ * array's, those of the arrays its switch cases, cond branches and reachable
+ * first entries can resolve to, a key `default` that is a literal array's,
+ * and a list's (without a string `join`): each literal its `item` can resolve
+ * to against the list's elements, else each literal its `items` can
+ * (`resolveDeep`; `binding` walks list items as non-data). Without
+ * `readElements`, an `item` resolves as if the elements were data: work
+ * linear in the value, and still every entry `binding` does not walk (those
+ * read from elements it walks as list items).
  */
 const reachableEntries = (
   value: Json,
@@ -717,14 +729,10 @@ const reachableEntries = (
   readElements = true
 ): Reached => {
   const kind = isObject(value) ? bindingKind(value) : undefined;
-  if (kind === undefined)
-    return Array.isArray(value)
-      ? value.map((entry: Json, i: number) => [entry, join(path, i), false])
-      : [];
+  if (kind === undefined) return literalEntries(value, path);
+  // `resolveBinding` returns the default as is: a binding there never resolves.
   if (kind === 'key')
-    return has(value, 'default')
-      ? reachableEntries(value.default, join(path, 'default'), readElements)
-      : [];
+    return literalEntries(value.default, join(path, 'default'));
   if (kind === 'list') {
     const list = value.list;
     if (typeof list.join === 'string') return [];
@@ -750,6 +758,12 @@ const reachableEntries = (
   return found;
 };
 
+/** The entries of a literal array, with their paths; none of anything else. */
+const literalEntries = (value: Json, path: string): Reached =>
+  Array.isArray(value)
+    ? value.map((entry: Json, i: number) => [entry, join(path, i), false])
+    : [];
+
 /**
  * The object entries of every array an `optItems` opt can resolve to, with
  * their paths and whether `binding` already walks them: the player resolves
@@ -770,16 +784,9 @@ const optItemEntries = (
   } catch (error) {
     if (error !== TOO_COMPLEX) throw error;
     // Past the outcome budget the entries are listed without reading list
-    // elements, unbudgeted as that work is linear, so the walk still checks
-    // every entry's fields.
+    // elements, so the walk still checks every entry's fields.
     tooComplex = true;
-    const left = outcomeBudget;
-    outcomeBudget = Infinity;
-    try {
-      reached = reachableEntries(node.opts[opt], optPath, false);
-    } finally {
-      outcomeBudget = left;
-    }
+    reached = unreadEntries(node.opts[opt], optPath);
   }
   for (const [entry, at, walked] of reached)
     if (isObject(entry) && !has(seen, at)) {
@@ -789,16 +796,42 @@ const optItemEntries = (
   return entries;
 };
 
-/** The style maps of the entries of `optStyles` opts (layout containers). */
+/**
+ * `reachableEntries` without reading list elements, unbudgeted as that work is
+ * linear: the entries listed whatever the outcome budget.
+ */
+const unreadEntries = (value: Json, path: string) => {
+  const left = outcomeBudget;
+  outcomeBudget = Infinity;
+  try {
+    return reachableEntries(value, path, false);
+  } finally {
+    outcomeBudget = left;
+  }
+};
+
+/**
+ * The style maps of the entries of `optStyles` opts (layout containers), and
+ * whether their entry is read from list elements, so only listed within the
+ * outcome budget.
+ */
 const optStyleMaps = (
   node: Record<string, Json>,
   spec: ComponentSpec,
   path: string
 ) => {
-  const maps: [string, Json][] = [];
+  const maps: [string, Json, boolean][] = [];
   const optStyles = spec.optStyles || {};
-  for (const opt of sortedKeys(optStyles))
-    for (const [entry, at] of optItemEntries(node, opt, path))
+  for (const opt of sortedKeys(optStyles)) {
+    const entries = optItemEntries(node, opt, path);
+    const unread = new Set(
+      entries.length === 0
+        ? []
+        : unreadEntries(node.opts[opt], join(path, 'opts', opt)).map(
+            ([, at]) => at
+          )
+    );
+    for (const [entry, at] of entries)
       for (const key of sortedKeys(optStyles[opt])) {
         const style = entry[key];
         if (!isObject(style)) continue;
@@ -806,8 +839,10 @@ const optStyleMaps = (
         maps.push([
           join(at, key),
           rendered === true ? style : pick(style, rendered),
+          !unread.has(at),
         ]);
       }
+  }
   return maps;
 };
 
@@ -867,6 +902,9 @@ const KEY_STATES: KeyState[] = ['missing', 'empty', 'value'];
 const TOO_COMPLEX = new Error('too complex');
 let renderBudget = 0;
 let tooComplex = false;
+// The css findings rendered from bindings or found in style maps read from list
+// elements, which give way past the render budget.
+let boundCss = new Set<LintFinding>();
 // Every byte charged to a render budget by the last `lintTemplate` call.
 let charged = 0;
 
@@ -1776,14 +1814,19 @@ const css = (
   acc: Acc,
   ctx: Ctx
 ) => {
-  const maps = styleMaps(node, spec, path).concat(
-    optStyleMaps(node, spec, path)
-  );
-  for (const [stylePath, style] of maps) {
+  const maps = styleMaps(node, spec, path)
+    .map(([at, style]): [string, Json, boolean] => [at, style, false])
+    .concat(optStyleMaps(node, spec, path));
+  for (const [stylePath, style, read] of maps) {
     for (const prop of sortedKeys(style)) {
       const value = style[prop];
       const propPath = join(stylePath, prop);
-      const rendered = texts(value).map(cssText);
+      // A binding-free value renders as it is: its texts never depend on the
+      // budget. A map read from list elements is only reached within it.
+      const bound = !bindingFree(value);
+      const rendered = (bound ? texts(value) : ownBudgetTexts(value)).map(
+        cssText
+      );
 
       for (const rule of CSS_RULES) {
         if (rule.fontScaleOnly && !ctx.fontScale) continue;
@@ -1798,9 +1841,12 @@ const css = (
             .map(({ name }) => name),
         ];
         for (const feature of features) {
-          acc.findings.push(
-            finding(rule.id, propPath, node, { property: prop, feature })
-          );
+          const found = finding(rule.id, propPath, node, {
+            property: prop,
+            feature,
+          });
+          if (read || (bound && feature !== prop)) boundCss.add(found);
+          acc.findings.push(found);
         }
       }
 
@@ -1809,7 +1855,9 @@ const css = (
         typeof value === 'string' &&
         !genericFallback(value)
       ) {
-        acc.findings.push(finding('font-stack', propPath, node, { value }));
+        const found = finding('font-stack', propPath, node, { value });
+        if (read) boundCss.add(found);
+        acc.findings.push(found);
       }
     }
   }
@@ -2001,6 +2049,15 @@ const childBindings = (value: Record<string, Json>) => {
   }
   return found;
 };
+
+/**
+ * Whether a value holds no binding, so it renders as it is: an object that is
+ * not a binding prints as OBJECT, whatever it holds.
+ */
+const bindingFree = (value: Json): boolean =>
+  Array.isArray(value)
+    ? value.every(bindingFree)
+    : !isObject(value) || bindingKind(value) === undefined;
 
 /** The binding an object resolves as, in the precedence of `resolveOption`. */
 const bindingKind = (value: Record<string, Json>) => {
