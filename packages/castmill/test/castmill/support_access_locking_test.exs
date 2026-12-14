@@ -982,6 +982,95 @@ defmodule Castmill.SupportAccessLockingTest do
     assert Organizations.get_organizations_user(org.id, manager.id) == nil
   end
 
+  # The actor's admin membership is checked under its lock: a removal of the
+  # actor that commits while the change waits for the target's membership
+  # refuses the change.
+  test "a role change by an admin removed meanwhile is refused",
+       %{manager: manager, network: network, staff_admin: actor} do
+    # The rows are locked in id order: the target's first.
+    assert membership_id(manager, network) < membership_id(actor, network)
+    parent = self()
+
+    holding =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          Castmill.Networks.lock_network_role(manager.id, network.id)
+          send(parent, :held)
+          receive do: (:continue -> :ok)
+        end)
+      end)
+
+    assert_receive :held, 5_000
+
+    promotion =
+      in_own_session(fn ->
+        Castmill.Networks.set_network_role(manager.id, network.id, :admin, actor.id)
+      end)
+
+    await_lock_waiters(1)
+
+    removal =
+      in_own_session(fn -> Castmill.Networks.remove_user_from_network(actor.id, network.id) end)
+
+    assert {:ok, _} = Task.await(removal, 5_000)
+    send(holding.pid, :continue)
+
+    assert {:ok, :ok} = Task.await(holding, 5_000)
+    assert {:error, :actor_not_admin} = Task.await(promotion, 5_000)
+    assert Castmill.Networks.network_role(manager.id, network.id) == :manager
+  end
+
+  defp membership_id(user, network) do
+    Repo.one!(
+      from(nu in Castmill.Networks.NetworksUsers,
+        where: nu.user_id == ^user.id and nu.network_id == ^network.id,
+        select: nu.id
+      )
+    )
+  end
+
+  # Grant creation locks the organization before it deletes an expired
+  # membership, as organization deletion locks the organization before its
+  # memberships: one waits for the other instead of deadlocking.
+  test "a grant replacing an expired membership while the organization is deleted does not deadlock",
+       %{organization: org, manager: manager} do
+    {:ok, _} = Organizations.add_user(org.id, manager.id, :editor)
+    past = DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second)
+
+    from(ou in OrganizationsUsers,
+      where: ou.organization_id == ^org.id and ou.user_id == ^manager.id
+    )
+    |> Repo.update_all(set: [expires_at: past])
+
+    parent = self()
+
+    # The deletion holds the organization row while the grant starts.
+    deleting =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          Repo.one!(
+            from(o in Castmill.Organizations.Organization,
+              where: o.id == ^org.id,
+              lock: "FOR UPDATE"
+            )
+          )
+
+          send(parent, :held)
+          receive do: (:continue -> :ok)
+          Organizations.remove_organization(org)
+        end)
+      end)
+
+    assert_receive :held, 5_000
+    granting = in_own_session(fn -> SupportAccess.grant(org, manager, actor_id: manager.id) end)
+    await_lock_waiters(1)
+    send(deleting.pid, :continue)
+
+    assert {:ok, %{deleted: _}} = Task.await(deleting, 5_000)
+    assert {:error, :not_found} = Task.await(granting, 5_000)
+    refute Repo.exists?(from(g in SupportGrant, where: g.user_id == ^manager.id))
+  end
+
   # Losing staff status and losing the grants commit together: while a grant
   # is held by another transaction, the change waits with the user still
   # staff instead of committing first and leaving a regular network member

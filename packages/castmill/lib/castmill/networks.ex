@@ -576,15 +576,8 @@ defmodule Castmill.Networks do
       Repo.one(from(n in Network, where: n.id == ^network_id, lock: "FOR NO KEY UPDATE")) ||
         Repo.rollback(:network_not_found)
 
-      if actor_id && !is_network_admin?(actor_id, network_id), do: Repo.rollback(:actor_not_admin)
-
       membership =
-        Repo.one(
-          from(nu in NetworksUsers,
-            where: nu.user_id == ^user_id and nu.network_id == ^network_id,
-            lock: "FOR UPDATE"
-          )
-        ) ||
+        lock_role_change(user_id, network_id, actor_id) ||
           Repo.rollback(
             if(Repo.get(User, user_id), do: :user_not_in_network, else: :user_not_found)
           )
@@ -625,6 +618,42 @@ defmodule Castmill.Networks do
 
   def set_network_role(_user_id, _network_id, _role, _actor_id, _opts),
     do: {:error, :invalid_role}
+
+  # Locks the user's membership (`FOR UPDATE`) and the actor's
+  # (`FOR SHARE`, `lock_network_role/2`) in row id order, so it forms no
+  # cycle with another transaction locking both, and rolls back with
+  # `:actor_not_admin` unless the actor is an admin by the role it reads
+  # under that lock: a removal or demotion of the actor waits until this
+  # change commits, or refuses it. Returns the user's membership or nil.
+  defp lock_role_change(user_id, network_id, actor_id) do
+    locked =
+      from(nu in NetworksUsers,
+        where:
+          nu.network_id == ^network_id and
+            nu.user_id in ^Enum.reject([user_id, actor_id], &is_nil/1),
+        order_by: nu.id,
+        select: nu.user_id
+      )
+      |> Repo.all()
+      |> Map.new(fn
+        ^user_id ->
+          {user_id,
+           Repo.one(
+             from(nu in NetworksUsers,
+               where: nu.user_id == ^user_id and nu.network_id == ^network_id,
+               lock: "FOR UPDATE"
+             )
+           )}
+
+        actor ->
+          {actor, lock_network_role(actor, network_id)}
+      end)
+
+    membership = locked[user_id]
+    actor_role = if actor_id == user_id, do: membership && membership.role, else: locked[actor_id]
+    if actor_id && actor_role != :admin, do: Repo.rollback(:actor_not_admin)
+    membership
+  end
 
   # A user who is no longer network staff loses their support grants in the
   # same transaction, while their network membership row is locked: a grant

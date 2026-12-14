@@ -186,9 +186,19 @@ invitation from the member) cannot make them wait past the grant's end and
 then extend an expired grant or make an expired membership permanent.
 
 Global lock order: network row (`FOR NO KEY UPDATE`, role changes only) →
-networks_users row → organization members advisory lock → grant rows →
-organizations_users rows (the actor's and the member's; checks of a row
-come after its lock). A role change to `:member` and
+networks_users rows (several in row id order; a role change locks the
+actor's `FOR SHARE` and re-checks it is an admin, and the target's
+`FOR UPDATE`) → organization members advisory lock → grant rows →
+organization row (`FOR KEY SHARE`, `Organizations.lock_organization_key/1`,
+for grant creation and invitation acceptance; `FOR UPDATE` for deletion) →
+organizations_invitations and organizations_users rows (the actor's and the
+member's; checks of a row come after its lock). The organization-row step
+binds writers that hold no grant row: one that holds a grant row
+(`close!/4`, used by the sweeper, `end_grant/3`, `close_user_grants/3` and
+deletion) may lock that grant's organizations_users row before its audit
+event takes the organization `KEY SHARE`, because deletion locks grant rows
+before the organization row, so no deletion can hold the organization while
+waiting for that grant. A role change to `:member` and
 `remove_user_from_network/2` end the user's grants in the network
 (`SupportAccess.close_user_grants/3` with `:network_id`) in the same
 transaction, while holding the networks_users row `FOR UPDATE`, and notify
@@ -213,6 +223,14 @@ foreign-key `KEY SHARE` lock on its row) while holding the grant, so
 organization deletion (`Organizations.remove_organization/1`) locks the
 organization's feeds and active grants (`SupportAccess.lock_organization_grants/1`)
 before the organization row (`FOR UPDATE`): grant rows → organization row.
+Grant creation (`grant_in_transaction/3`) locks the user's active grants in
+the organization, then the organization row (`FOR KEY SHARE`), and only then
+deletes an expired membership and inserts the grant, so it never holds a
+membership row while waiting for an organization being deleted.
+`Organizations.accept_invitation/2` likewise locks the organization row
+after the members lock and before the invitation row, as deletion's
+cascade reaches the invitation and membership rows only after it locks the
+organization.
 A grant or feed created meanwhile makes the deletion start again
 (`:contents_changed`, retried) instead of waiting for it while holding the
 organization.

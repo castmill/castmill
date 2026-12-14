@@ -215,4 +215,44 @@ defmodule Castmill.OrganizationsInvitationLockingTest do
     assert Enum.count(results, &match?({:ok, _}, &1)) == 1
     assert Enum.count(results, &(&1 == {:error, :quota_exceeded})) == 1
   end
+
+  # Acceptance locks the organization before the invitation row, as deletion
+  # locks the organization before its cascade reaches the invitation: one
+  # waits for the other instead of deadlocking.
+  test "an acceptance while the organization is deleted does not deadlock", %{
+    organization: organization,
+    user: user,
+    invitation: invitation
+  } do
+    parent = self()
+
+    # The deletion holds the organization row while the acceptance starts.
+    deleting =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          Repo.one!(
+            from(o in Castmill.Organizations.Organization,
+              where: o.id == ^organization.id,
+              lock: "FOR UPDATE"
+            )
+          )
+
+          send(parent, :held)
+          receive do: (:continue -> :ok)
+          Organizations.remove_organization(organization)
+        end)
+      end)
+
+    assert_receive :held, 5_000
+
+    accepting =
+      in_own_session(fn -> Organizations.accept_invitation(invitation.token, user.id) end)
+
+    await_lock_waiters(1)
+    send(deleting.pid, :continue)
+
+    assert {:ok, %{deleted: _}} = Task.await(deleting, 5_000)
+    assert {:error, "Invalid token"} = Task.await(accepting, 5_000)
+    refute Organizations.get_organizations_user(organization.id, user.id)
+  end
 end

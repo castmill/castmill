@@ -387,7 +387,8 @@ defmodule Castmill.SupportAccess do
 
   Returns `{:ok, grant}` or `{:error, reason}`: `:invalid_role`,
   `:not_staff` (not staff of the organization's network), `:already_member`
-  (a grant never replaces or downgrades a membership) or a changeset.
+  (a grant never replaces or downgrades a membership), `:not_found` (the
+  organization was deleted meanwhile) or a changeset.
   """
   def grant(%Organization{} = organization, %User{} = user, opts \\ []) do
     case Repo.transaction(fn -> grant_in_transaction(organization, user, opts) end) do
@@ -482,12 +483,21 @@ defmodule Castmill.SupportAccess do
 
     # An expired grant the sweeper has not ended yet is ended now (with its
     # membership), so the new grant can replace it.
-    ended =
+    expired =
       from(g in SupportGrant,
         where: g.organization_id == ^organization.id and g.user_id == ^user.id
       )
       |> lock_active()
-      |> Enum.map(&close!(&1, :expired, nil))
+
+    # The lock order of organization deletion: grants, then the organization
+    # row, then its memberships. The grant and its event reference the
+    # organization (their foreign keys take this lock anyway), so take it
+    # before the memberships below: a deletion either commits first or
+    # waits for this grant (and then starts again, see
+    # `Organizations.remove_organization/1`).
+    Organizations.lock_organization_key(organization.id) || Repo.rollback(:not_found)
+
+    ended = Enum.map(expired, &close!(&1, :expired, nil))
 
     # An expired membership left by an earlier invitation goes.
     Organizations.delete_membership(organization.id, user.id,

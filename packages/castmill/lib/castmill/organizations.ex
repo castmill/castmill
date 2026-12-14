@@ -586,6 +586,16 @@ defmodule Castmill.Organizations do
     has_access(organization_id, user_id, resource_type, action)
   end
 
+  @doc false
+  # Locks the organization row `FOR KEY SHARE` (what a foreign key to it
+  # takes) and returns it, or nil once it is deleted. A writer about to
+  # lock or delete the organization's invitation or membership rows takes
+  # it first: organization deletion locks the organization (`FOR UPDATE`)
+  # before its cascade reaches those rows, so taking it later deadlocks.
+  def lock_organization_key(organization_id) do
+    Repo.one(from(o in Organization, where: o.id == ^organization_id, lock: "FOR KEY SHARE"))
+  end
+
   @doc """
   Locks the user's membership row of the organization (`FOR SHARE`, or
   `FOR UPDATE` with `:update` for a caller that writes it; expired or not)
@@ -1563,8 +1573,13 @@ defmodule Castmill.Organizations do
 
       if organization_id, do: lock_members(organization_id)
 
+      # The organization row comes before the invitation and membership
+      # rows (`lock_organization_key/1`); an organization deleted meanwhile
+      # took its invitations with it.
+      organization = organization_id && lock_organization_key(organization_id)
+
       invitation =
-        organization_id &&
+        organization &&
           Repo.one(
             from(i in OrganizationsInvitation,
               where: i.token == ^token,
@@ -1606,8 +1621,6 @@ defmodule Castmill.Organizations do
               # The user may already have an account in another network (for
               # example from before their company got its own network). Joining
               # an organization also makes them a member of its network.
-              organization = Repo.get!(Organization, invitation.organization_id)
-
               with {:error, changeset} <-
                      Castmill.Networks.ensure_member(organization.network_id, user_id) do
                 Repo.rollback(changeset)
