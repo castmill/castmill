@@ -47,6 +47,7 @@ defmodule Castmill.Widgets.Authoring do
   @kept_ops 100
   @default_fixture "Default"
   @settings ~w(description aspect_ratio update_interval_seconds)
+  @schemas ~w(options_schema data_schema)
   @max_label_length 255
   # Object keys anywhere in a draft: each must fit, with its JSON pointer, in
   # one page of a size-capped (MCP) read, so every entry stays addressable.
@@ -683,9 +684,22 @@ defmodule Castmill.Widgets.Authoring do
         {:ok, attrs} ->
           {attrs, []}
 
-        {:error, message} ->
-          {Map.update!(document, "template", &Ops.strip_ids/1),
-           [Validation.finding(:error, "asset", "/assets", %{"message" => message})]}
+        {:error, _message} ->
+          # Each unresolvable placeholder, where it is. The others are resolved
+          # and the schema values holding one left out of the checks (they'd
+          # also be type errors).
+          url = asset_url(document["assets"])
+          document = Map.drop(document, ~w(fixtures active_fixture))
+          errors = PackageProcessor.asset_reference_errors(document, url)
+
+          widget =
+            for {[section | _] = path, _message} <- errors,
+                section in @schemas,
+                reduce: PackageProcessor.replace_asset_references(document, url),
+                do: (widget -> widget |> pop_in(Enum.map(path, &access/1)) |> elem(1))
+
+          {Map.update!(widget, "template", &Ops.strip_ids/1),
+           Validation.asset_findings(errors, :error)}
       end
 
     # The widget's integration (`meta`) is not part of the draft, but its choices
@@ -720,15 +734,26 @@ defmodule Castmill.Widgets.Authoring do
 
   # `data` (a map) with its asset placeholders replaced with the URLs of the
   # manifest's entries (`{path, url}`).
-  defp resolve_assets(data, assets) do
+  defp resolve_assets(data, assets),
+    do:
+      PackageProcessor.resolve_asset_references(
+        Map.put(data, "assets", assets),
+        asset_url(assets)
+      )
+
+  # The URL of a manifest entry's `path` (`PackageProcessor`'s `url_for`).
+  defp asset_url(assets) do
     urls =
       for {_category, %{} = entries} <- assets,
           {_name, %{"path" => path, "url" => url}} <- entries,
           into: %{},
           do: {path, url}
 
-    PackageProcessor.resolve_asset_references(Map.put(data, "assets", assets), &Map.get(urls, &1))
+    &Map.get(urls, &1)
   end
+
+  defp access(index) when is_integer(index), do: Access.at(index)
+  defp access(key), do: key
 
   # A fixture's values as publishing would resolve them (fixtures may hold
   # placeholders, e.g. defaults of URL options), so they validate against the

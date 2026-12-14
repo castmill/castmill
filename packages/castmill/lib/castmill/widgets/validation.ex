@@ -186,6 +186,17 @@ defmodule Castmill.Widgets.Validation do
     Map.put(finding, :message, finding.params["message"])
   end
 
+  @doc """
+  `severity` findings of the `asset` rule for asset reference errors
+  (`Castmill.Widgets.PackageProcessor.asset_reference_errors/2`), at their paths.
+  """
+  def asset_findings(errors, severity) do
+    for {path, message} <- errors do
+      pointer = path |> Enum.map(&to_string/1) |> Castmill.Widgets.Authoring.Ops.pointer()
+      finding(severity, "asset", pointer, %{"message" => message})
+    end
+  end
+
   # Node names are echoed too, and can be as long as any template string.
   defp clip_params(finding),
     do: %{finding | params: clip(finding.params), node_name: clip(finding.node_name)}

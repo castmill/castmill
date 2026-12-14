@@ -65,7 +65,18 @@ writer. Agents are users, so it also records an agent.
 resolved at publish, and in the validation report, from the manifest entries'
 `url` (`PackageProcessor.resolve_asset_references/2`, the same resolver uploads
 use). So players only ever get absolute URLs, and device pre-caching and legacy
-players work unchanged.
+players work unchanged. Anything written as a placeholder (`{{asset:...}}`,
+also without a category or with spaces in the name) must resolve: a malformed
+one is an error like an unknown one, never published as a literal URL
+(`PackageProcessor.asset_reference_errors/2` lists them all with their paths).
+MCP `validate_widget` warns of placeholders in an inline widget, which has no
+manifest to resolve them against.
+
+Direct asset URLs are not placeholders and are checked less: a write that
+makes the draft reference a stored-asset directory (`widget-assets/<slug>/<hash>/`)
+that no longer exists is refused (`invalid_document`), but only the directory
+is checked, not the file name, and local ZIP-asset URLs
+(`/widget_assets/<slug>/...`) are not checked at all. Prefer placeholders.
 
 ## Ops: the only write path
 
@@ -127,9 +138,11 @@ Rules (`Ops`):
   fixture's data and options as sample values (`data` and `options` errors,
   validated like `put_fixture/5`, missing ones as empty), and returns it. Template findings get a
   `node_id` (`bindings` findings carry the JSON pointer of the value, so it is
-  the component containing it). An unresolvable placeholder is an `asset`
-  error, built and budgeted like the other findings (clipped params, report
-  byte and count limits). Drafts with errors are saved; they can't be published.
+  the component containing it). Each unresolvable or malformed placeholder is
+  an `asset` error at the pointer of its string (with its `node_id` in the
+  template), built and budgeted like the other findings (clipped params, report
+  byte and count limits); the schema values holding one are left out of the
+  schema checks so they aren't also reported as type errors. Drafts with errors are saved; they can't be published.
 - Every write is broadcast on PubSub `widget_designer:<widget_id>` as
   `{:widget_draft, %{widget_id, revision, ops, actor_id, actor_name}}`. `ops`
   is nil for discard, publish (which also adds `published_version`) and

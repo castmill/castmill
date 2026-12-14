@@ -1147,6 +1147,14 @@ describe('TemplateWidget.show', () => {
       observer?.callback([], {} as ResizeObserver);
       expect(item.style.marginBottom).to.equal('20px');
 
+      // Like row-gap, against the content box: the padding is left out.
+      container.style.paddingTop = '20px';
+      container.style.paddingBottom = '20px';
+      height = 400;
+      observer?.callback([], {} as ResizeObserver);
+      expect(item.style.marginBottom).to.equal('36px');
+      container.style.padding = '';
+
       // An auto height grows with the gaps and never settles: no gap.
       Object.defineProperty(container, 'clientHeight', {
         configurable: true,

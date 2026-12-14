@@ -389,6 +389,11 @@ defmodule Castmill.Widgets.PackageProcessor do
   end
 
   @asset_reference ~r/\{\{\s*asset:([A-Za-z0-9_-]+)\.([A-Za-z0-9_.-]+)\s*\}\}/
+  @exact_asset_reference ~r/\A\{\{\s*asset:([A-Za-z0-9_-]+)\.([A-Za-z0-9_.-]+)\s*\}\}\z/
+  # Anything written as a placeholder, also with a syntax `@asset_reference`
+  # doesn't match (no category, a space in the name...): a malformed one is an
+  # error instead of being published as a literal URL.
+  @asset_placeholder ~r/\{\{\s*asset\s*:[^{}]*\}\}/
 
   @doc """
   Replaces `{{asset:category.name}}` placeholders with the URLs of stored assets.
@@ -400,24 +405,72 @@ defmodule Castmill.Widgets.PackageProcessor do
   strings or part of one (e.g. a CSS `url(...)`), anywhere except in `assets`
   itself.
 
-  Returns `{:ok, widget_data}` or `{:error, message}` for unknown references.
+  Returns `{:ok, widget_data}` or `{:error, message}`, the message of the first
+  of `asset_reference_errors/2` (unknown or malformed references).
   """
   def resolve_asset_references(widget_data, url_for) when is_function(url_for, 1) do
+    case asset_reference_errors(widget_data, url_for) do
+      [] -> {:ok, replace_asset_references(widget_data, url_for)}
+      [{_path, message} | _] -> {:error, message}
+    end
+  end
+
+  @doc """
+  `widget_data` with the placeholders `resolve_asset_references/2` resolves
+  replaced, keeping the others (`asset_reference_errors/2`) as they are.
+  """
+  def replace_asset_references(widget_data, url_for) when is_function(url_for, 1) do
     {assets, rest} = Map.pop(widget_data, "assets")
+    resolve = resolver(assets, url_for)
+
+    replaced =
+      map_strings(rest, fn value ->
+        Regex.replace(@asset_placeholder, value, fn placeholder ->
+          case resolve.(placeholder) do
+            {:ok, url} -> url
+            {:error, _message} -> placeholder
+          end
+        end)
+      end)
+
+    if is_nil(assets), do: replaced, else: Map.put(replaced, "assets", assets)
+  end
+
+  @doc """
+  Every placeholder in `widget_data` (outside `assets`) that
+  `resolve_asset_references/2` can't resolve, malformed ones included, as
+  `{path, message}`: `path` lists the keys and list indexes of the string
+  holding it. Ordered by path.
+  """
+  def asset_reference_errors(widget_data, url_for) when is_function(url_for, 1) do
+    {assets, rest} = Map.pop(widget_data, "assets")
+    resolve = resolver(assets, url_for)
+
+    for {path, string} <- strings(rest, []),
+        [placeholder] <- Regex.scan(@asset_placeholder, string),
+        {:error, message} <- [resolve.(placeholder)],
+        do: {path, message}
+  end
+
+  # A function resolving a placeholder (a match of `@asset_placeholder`) to
+  # `{:ok, url}` or `{:error, message}`.
+  defp resolver(assets, url_for) do
     declared = if is_map(assets), do: assets, else: %{}
 
-    resolve = fn category, name ->
-      with %{} = entries <- declared[category],
-           %{"path" => path} when is_binary(path) <- entries[name],
-           url when is_binary(url) <- url_for.(path) do
-        {:ok, url}
-      else
-        _ -> {:error, "Unknown asset reference {{asset:#{category}.#{name}}}"}
-      end
-    end
+    fn placeholder ->
+      case Regex.run(@exact_asset_reference, placeholder) do
+        [_placeholder, category, name] ->
+          with %{} = entries <- declared[category],
+               %{"path" => path} when is_binary(path) <- entries[name],
+               url when is_binary(url) <- url_for.(path) do
+            {:ok, url}
+          else
+            _ -> {:error, "Unknown asset reference {{asset:#{category}.#{name}}}"}
+          end
 
-    with {:ok, resolved} <- replace_references(rest, resolve) do
-      {:ok, if(is_nil(assets), do: resolved, else: Map.put(resolved, "assets", assets))}
+        nil ->
+          {:error, "Malformed asset reference #{placeholder} (use {{asset:category.name}})"}
+      end
     end
   end
 
@@ -427,52 +480,33 @@ defmodule Castmill.Widgets.PackageProcessor do
   syntax `resolve_asset_references/2` resolves, so a check for a placeholder
   finds exactly the ones publishing would resolve.
   """
-  def asset_references(value) when is_binary(value),
-    do:
-      for(
-        [_placeholder, category, name] <- Regex.scan(@asset_reference, value),
+  def asset_references(value) do
+    for {_path, string} <- strings(value, []),
+        [_placeholder, category, name] <- Regex.scan(@asset_reference, string),
         do: {category, name}
-      )
-
-  def asset_references(value) when is_map(value),
-    do: value |> Map.values() |> asset_references()
-
-  def asset_references(value) when is_list(value), do: Enum.flat_map(value, &asset_references/1)
-  def asset_references(_value), do: []
-
-  defp replace_references(value, resolve) when is_binary(value) do
-    Regex.scan(@asset_reference, value)
-    |> Enum.reduce_while({:ok, value}, fn [placeholder, category, name], {:ok, acc} ->
-      case resolve.(category, name) do
-        {:ok, url} -> {:cont, {:ok, String.replace(acc, placeholder, url)}}
-        error -> {:halt, error}
-      end
-    end)
   end
 
-  defp replace_references(value, resolve) when is_map(value) do
-    Enum.reduce_while(value, {:ok, %{}}, fn {key, item}, {:ok, acc} ->
-      case replace_references(item, resolve) do
-        {:ok, resolved} -> {:cont, {:ok, Map.put(acc, key, resolved)}}
-        error -> {:halt, error}
-      end
-    end)
-  end
+  # `{path, string}` of every string in `value`, ordered by path.
+  defp strings(value, path) when is_binary(value), do: [{Enum.reverse(path), value}]
 
-  defp replace_references(value, resolve) when is_list(value) do
-    Enum.reduce_while(value, {:ok, []}, fn item, {:ok, acc} ->
-      case replace_references(item, resolve) do
-        {:ok, resolved} -> {:cont, {:ok, [resolved | acc]}}
-        error -> {:halt, error}
-      end
-    end)
-    |> case do
-      {:ok, items} -> {:ok, Enum.reverse(items)}
-      error -> error
-    end
-  end
+  defp strings(value, path) when is_map(value) and not is_struct(value),
+    do: value |> Enum.sort() |> Enum.flat_map(fn {key, item} -> strings(item, [key | path]) end)
 
-  defp replace_references(value, _resolve), do: {:ok, value}
+  defp strings(value, path) when is_list(value),
+    do:
+      value
+      |> Enum.with_index()
+      |> Enum.flat_map(fn {item, index} -> strings(item, [index | path]) end)
+
+  defp strings(_value, _path), do: []
+
+  defp map_strings(value, fun) when is_binary(value), do: fun.(value)
+
+  defp map_strings(value, fun) when is_map(value) and not is_struct(value),
+    do: Map.new(value, fn {k, v} -> {k, map_strings(v, fun)} end)
+
+  defp map_strings(value, fun) when is_list(value), do: Enum.map(value, &map_strings(&1, fun))
+  defp map_strings(value, _fun), do: value
 
   @doc """
   Clean up temporary asset files after processing.
