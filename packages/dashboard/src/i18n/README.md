@@ -6,7 +6,7 @@ This directory contains the internationalization system for the Castmill Dashboa
 
 - 🌍 Support for 9 languages (English, Spanish, Swedish, German, French, Chinese, Arabic, Korean, Japanese)
 - 🔄 Automatic language detection from browser settings
-- 💾 Language preference persistence in localStorage
+- 💾 Language preference persistence in localStorage and in the signed-in user's server-side preferences (`locale`), so it follows the user across devices and localized emails can use it
 - 🎯 Type-safe translation keys
 - 🤖 AI-friendly JSON translation format
 - ⚡ Dynamic translation loading (code-splitting)

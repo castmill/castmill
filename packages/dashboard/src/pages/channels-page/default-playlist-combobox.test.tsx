@@ -40,6 +40,13 @@ vi.mock('@castmill/ui-common', () => ({
   ),
 }));
 
+vi.mock('@solidjs/router', () => ({
+  A: (props: Record<string, unknown>) => <a {...props} />,
+}));
+vi.mock('../../store', () => ({
+  store: { organizations: { selectedId: 'org-1' } },
+}));
+
 import { DefaultPlaylistComboBox } from './default-playlist-combobox';
 
 describe('DefaultPlaylistComboBox', () => {
@@ -112,5 +119,38 @@ describe('DefaultPlaylistComboBox', () => {
 
     setChannel({ ...channel(), id: 4 });
     await waitFor(() => expect(fetchPlaylist).toHaveBeenCalledTimes(3));
+  });
+
+  const openLink = () => screen.queryByRole('link', { name: /^Open playlist/ });
+
+  it('links to the default playlist in the current organization', async () => {
+    await setup();
+
+    const link = openLink()!;
+    expect(link).toHaveAccessibleName('Open playlist "Playlist 1"');
+    expect(link).toHaveTextContent('Open playlist');
+    expect(link).toHaveAttribute(
+      'href',
+      '/org/org-1/content/playlists?itemId=1'
+    );
+  });
+
+  it('follows the selected default playlist and hides when cleared', async () => {
+    await setup();
+
+    fireEvent.click(screen.getByText('select'));
+    await waitFor(() =>
+      expect(openLink()).toHaveAttribute(
+        'href',
+        '/org/org-1/content/playlists?itemId=2'
+      )
+    );
+    expect(updateChannel).toHaveBeenCalledWith({
+      id: 3,
+      default_playlist_id: 2,
+    });
+
+    fireEvent.click(screen.getByText('clear'));
+    await waitFor(() => expect(openLink()).toBeNull());
   });
 });

@@ -3,7 +3,7 @@ import { baseUrl } from '../env';
 import { HttpError } from '@castmill/ui-common';
 import { handleResponse } from './util';
 
-import { authFetch } from '../components/auth';
+import { authFetch, getAuthSession } from '../components/auth';
 export class SoleAdministratorError extends Error {
   constructor(
     public organizationName?: string,
@@ -36,6 +36,22 @@ export class AccountDeletionRefusedError extends Error {
   }
 }
 
+let pendingPreferences:
+  | { session: object; userId: string; promise: Promise<UserPreferences> }
+  | undefined;
+
+async function fetchPreferences(userId: string) {
+  const response = await authFetch(
+    `${baseUrl}/dashboard/users/${userId}/preferences`,
+    { method: 'GET' }
+  );
+
+  const json = await handleResponse<{ data: UserPreferences }>(response, {
+    parse: true,
+  });
+  return json.data;
+}
+
 export const UserService = {
   /**
    * Update current user's profile information
@@ -53,18 +69,25 @@ export const UserService = {
   },
 
   /**
-   * Get the current user's dashboard UI preferences (e.g. theme)
+   * Get the current user's dashboard UI preferences (theme and language).
+   * Concurrent calls for the same user in the same sign-in session share
+   * one request, as the theme and the language both load them when the user
+   * signs in. A new session always starts a fresh request.
    */
-  async getPreferences(userId: string) {
-    const response = await authFetch(
-      `${baseUrl}/dashboard/users/${userId}/preferences`,
-      { method: 'GET' }
-    );
-
-    const json = await handleResponse<{ data: UserPreferences }>(response, {
-      parse: true,
-    });
-    return json.data;
+  getPreferences(userId: string): Promise<UserPreferences> {
+    const session = getAuthSession();
+    if (
+      pendingPreferences?.userId !== userId ||
+      pendingPreferences.session !== session
+    ) {
+      const promise = fetchPreferences(userId).finally(() => {
+        if (pendingPreferences?.promise === promise) {
+          pendingPreferences = undefined;
+        }
+      });
+      pendingPreferences = { session, userId, promise };
+    }
+    return pendingPreferences.promise;
   },
 
   /**

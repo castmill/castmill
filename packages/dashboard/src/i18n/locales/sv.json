@@ -864,6 +864,8 @@
     "currentPlaylist": "Aktuell spellista",
     "selectPlaylist": "Välj spellista",
     "clearDefaultPlaylist": "Rensa standardspellista",
+    "openPlaylist": "Öppna spellista",
+    "openPlaylistNamed": "Öppna spellistan \"{{name}}\"",
     "dragPlaylists": "Dra spellistor",
     "retryPlaylists": "Försök igen",
     "repeatWeekly": "Upprepa varje vecka?",

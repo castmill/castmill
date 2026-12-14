@@ -545,6 +545,20 @@ const LayoutContainer: Component<{
           });
       };
 
+      // The first frame is shown: playback can start.
+      const markReady = () => {
+        if (isReady) return;
+        isReady = true;
+        showingSubscription?.unsubscribe();
+        props.onReady();
+        // If play was called before show completed, start playback now
+        if (pendingPlayOffset !== null) {
+          const offset = pendingPlayOffset;
+          pendingPlayOffset = null;
+          seekToPlay(offset);
+        }
+      };
+
       const originalSeek = timeline.seek.bind(timeline);
       (timeline as any).seek = (time: number) => {
         // Track that we're seeking and to what position
@@ -568,7 +582,12 @@ const LayoutContainer: Component<{
           .pipe(switchMap(() => playlist.show(renderer!)))
           .subscribe(() => {
             isSeeking = false;
+            // Playback starts below from the seek position instead.
+            pendingPlayOffset = null;
             originalSeek(time);
+            // Its frame may have replaced the first one before that showed
+            // (e.g. a catch-up seek on mount), so it also makes us ready.
+            markReady();
             // If we should be playing, start playback from the seek position
             if (isPlaying) {
               startPlaybackImmediate(time);
@@ -581,16 +600,7 @@ const LayoutContainer: Component<{
         .show(renderer!)
         .pipe(take(1))
         .subscribe({
-          next: () => {
-            isReady = true;
-            props.onReady();
-            // If play was called before show completed, start playback now
-            if (pendingPlayOffset !== null) {
-              const offset = pendingPlayOffset;
-              pendingPlayOffset = null;
-              seekToPlay(offset);
-            }
-          },
+          next: markReady,
           error: (err) => {
             console.error('Error showing playlist in layout container', err);
           },

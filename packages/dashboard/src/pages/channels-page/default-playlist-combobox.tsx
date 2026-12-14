@@ -1,6 +1,6 @@
 import { JsonPlaylist } from '@castmill/player';
 import { ComboBox, useToast } from '@castmill/ui-common';
-import { Component, createEffect, createSignal, on } from 'solid-js';
+import { Component, createEffect, createSignal, on, Show } from 'solid-js';
 
 import { baseUrl } from '../../env';
 import { store } from '../../store';
@@ -9,6 +9,7 @@ import styles from './default-playlist-combobox.module.scss';
 
 import { ChannelsService, JsonChannel } from '../../services/channels.service';
 import { useI18n } from '../../i18n';
+import { OpenPlaylistLink } from './open-playlist-link';
 
 export const DefaultPlaylistComboBox: Component<{
   channel: JsonChannel;
@@ -66,65 +67,70 @@ export const DefaultPlaylistComboBox: Component<{
   );
 
   return (
-    <ComboBox<JsonPlaylist>
-      closeLabel={t('common.close')}
-      id={123}
-      label={t('channels.defaultPlaylist')}
-      placeholder={t('channels.selectPlaylist')}
-      value={defaultPlaylist()}
-      clearable={true}
-      clearLabel={t('channels.clearDefaultPlaylist')}
-      renderItem={(item: JsonPlaylist) => {
-        return (
-          <div class={styles['playlist-combobox']}>
-            {/* TODO: Add Thumbnail support */}
-            <div>{item.name}</div>
-          </div>
-        );
-      }}
-      fetchItems={async (page: number, pageSize: number, search: string) => {
-        return channelsService.fetchPlaylists({
-          page: {
-            num: page,
-            size: pageSize,
-          },
-          sortOptions: {
-            key: 'name',
-            direction: 'ascending',
-          },
-          search,
-        });
-      }}
-      onSelect={async (playlist: JsonPlaylist) => {
-        try {
-          // Update the channel
-          await channelsService.updateChannel({
-            id: props.channel.id,
-            default_playlist_id: playlist.id,
-          });
-          setDefaultPlaylist(playlist);
-          toast.success(t('channels.success.updateDefaultPlaylist'));
-        } catch (e) {
-          toast.error(
-            t('channels.errors.updateDefaultPlaylist', { error: String(e) })
+    <div>
+      <ComboBox<JsonPlaylist>
+        closeLabel={t('common.close')}
+        id={123}
+        label={t('channels.defaultPlaylist')}
+        placeholder={t('channels.selectPlaylist')}
+        value={defaultPlaylist()}
+        clearable={true}
+        clearLabel={t('channels.clearDefaultPlaylist')}
+        renderItem={(item: JsonPlaylist) => {
+          return (
+            <div class={styles['playlist-combobox']}>
+              {/* TODO: Add Thumbnail support */}
+              <div>{item.name}</div>
+            </div>
           );
-        }
-      }}
-      onClear={async () => {
-        try {
-          // Update the channel to remove default playlist
-          await channelsService.updateChannel({
-            id: props.channel.id,
-            default_playlist_id: null,
+        }}
+        fetchItems={async (page: number, pageSize: number, search: string) => {
+          return channelsService.fetchPlaylists({
+            page: {
+              num: page,
+              size: pageSize,
+            },
+            sortOptions: {
+              key: 'name',
+              direction: 'ascending',
+            },
+            search,
           });
-          setDefaultPlaylist(undefined);
-          toast.success(t('channels.success.clearDefaultPlaylist'));
-        } catch (e) {
-          toast.error(
-            t('channels.errors.clearDefaultPlaylist', { error: String(e) })
-          );
-        }
-      }}
-    />
+        }}
+        onSelect={async (playlist: JsonPlaylist) => {
+          try {
+            // Update the channel
+            await channelsService.updateChannel({
+              id: props.channel.id,
+              default_playlist_id: playlist.id,
+            });
+            setDefaultPlaylist(playlist);
+            toast.success(t('channels.success.updateDefaultPlaylist'));
+          } catch (e) {
+            toast.error(
+              t('channels.errors.updateDefaultPlaylist', { error: String(e) })
+            );
+          }
+        }}
+        onClear={async () => {
+          try {
+            // Update the channel to remove default playlist
+            await channelsService.updateChannel({
+              id: props.channel.id,
+              default_playlist_id: null,
+            });
+            setDefaultPlaylist(undefined);
+            toast.success(t('channels.success.clearDefaultPlaylist'));
+          } catch (e) {
+            toast.error(
+              t('channels.errors.clearDefaultPlaylist', { error: String(e) })
+            );
+          }
+        }}
+      />
+      <Show when={defaultPlaylist()}>
+        {(playlist) => <OpenPlaylistLink playlist={playlist()} />}
+      </Show>
+    </div>
   );
 };

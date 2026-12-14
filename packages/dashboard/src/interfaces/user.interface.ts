@@ -11,4 +11,6 @@ export interface User {
 
 export interface UserPreferences {
   theme?: 'light' | 'dark';
+  /** Dashboard language, one of the supported locales. */
+  locale?: string;
 }

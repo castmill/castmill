@@ -1,4 +1,5 @@
 import { gsap } from 'gsap';
+import { untrack } from 'solid-js';
 
 /**
  * This class represents a timeline.
@@ -237,20 +238,11 @@ export class Timeline implements TimelineBasic {
         this.nextEndTick = Math.min(this.nextEndTick, item.start + duration);
       }
 
-      // Calculate the offset to pass to the child
-      // For GSAP timelines, convert ms to seconds
-      // For repeat items, use modulo (but only if duration > 0 to avoid NaN)
-      // For regular items, use effectivePosition directly
-      let childOffset: number;
-      if (item.child instanceof gsap.core.Timeline) {
-        childOffset = effectivePosition / 1000;
-      } else if (item.repeat && duration > 0) {
-        childOffset = effectivePosition % duration;
-      } else {
-        // For repeat items with duration 0, just use 0 as offset
-        // (the child timeline will start from the beginning)
-        childOffset = duration > 0 ? effectivePosition : 0;
-      }
+      // The offset to pass to the child (GSAP timelines take seconds).
+      const childOffset =
+        item.child instanceof gsap.core.Timeline
+          ? effectivePosition / 1000
+          : this.childOffset(item, effectivePosition);
 
       // For GSAP timelines with infinite repeat that are already playing,
       // don't restart them - let them continue seamlessly
@@ -317,16 +309,7 @@ export class Timeline implements TimelineBasic {
       return;
     }
 
-    const hasRepeatCycle = Boolean(item.repeat && item.duration);
-    const itemDuration = item.duration || this.childDuration(item);
-    let targetOffset: number;
-
-    if (hasRepeatCycle && item.duration) {
-      targetOffset = relativeOffset % item.duration;
-    } else {
-      const clamped = Math.min(Math.max(relativeOffset, 0), itemDuration);
-      targetOffset = clamped;
-    }
+    const targetOffset = this.childOffset(item, relativeOffset);
 
     if (item.child instanceof gsap.core.Timeline) {
       const seconds = targetOffset / 1000;
@@ -339,6 +322,24 @@ export class Timeline implements TimelineBasic {
     } else {
       item.child.seek(targetOffset);
     }
+  }
+
+  /**
+   * The position within `item` at `relativeOffset` from its start, for its
+   * seek or play.
+   */
+  private childOffset(item: TimelineItem, relativeOffset: number) {
+    const duration = item.duration || this.childDuration(item);
+    if (item.repeat && duration > 0) {
+      // A repeating item (e.g. a layout zone) may be in a later cycle.
+      return relativeOffset % duration;
+    }
+    if (!duration && item.child instanceof Timeline) {
+      // A nested timeline without a known end (e.g. a layout whose zones
+      // repeat) keeps the offset, so its own children get their position.
+      return relativeOffset;
+    }
+    return Math.min(Math.max(relativeOffset, 0), duration);
   }
 
   private childDuration(item: TimelineItem) {
@@ -383,13 +384,42 @@ export class Timeline implements TimelineBasic {
     this.items.push(item);
     this.items.sort((a, b) => a.start - b.start);
 
-    // Animations mounted later (e.g. a layout swapped on resize) show the
-    // frame at the current time, also while paused, where nothing else would
-    // apply their `set` steps. While playing, the next tick plays them from
-    // that same position.
-    if (this.positioned && item.child instanceof gsap.core.Timeline) {
-      this.seekItem(item, this.clock ? this.clock() : this.time);
+    // Children mounted later (e.g. a `when` branch or a layout swapped on
+    // resize) catch up with the current time. While paused, any child shows
+    // its frame there through its own seek (a video seeks without playing),
+    // since nothing else would position it. While playing, the next tick
+    // plays them from that position; animations also get that frame now.
+    // Untracked: a child added from an effect must not make that effect
+    // depend on the signals its seek reads, or it would remount the child.
+    if (!this.positioned) return;
+    const clock = this.clock;
+    if (!clock) {
+      const seek = item.child.seek;
+      untrack(() => this.seekItem(item, this.time));
+      // A child that wraps its seek right after registering (e.g. a layout
+      // container) gets the catch-up again through its wrapper.
+      Promise.resolve().then(() => {
+        if (
+          item.child.seek !== seek &&
+          this.positioned &&
+          !this.clock &&
+          this.items.indexOf(item) >= 0
+        ) {
+          untrack(() => this.seekItem(item, this.time));
+        }
+      });
+    } else if (item.child instanceof gsap.core.Timeline) {
+      untrack(() => this.seekItem(item, clock()));
     }
+  }
+
+  /**
+   * Forgets the playback position, e.g. when the widget is unloaded: what
+   * mounts next waits for its own seek or play instead of showing the
+   * frame where the previous show ended.
+   */
+  reset() {
+    this.positioned = false;
   }
 
   remove(item: TimelineItem) {
@@ -406,17 +436,6 @@ export class Timeline implements TimelineBasic {
     this.hasRepeat =
       this.items.some((item) => item.repeat) ||
       [...this.playing].some((item) => item.repeat);
-
-    // Emptied while stopped (e.g. the widget was unloaded): the next mount
-    // waits for its own seek or play instead of showing a stale frame.
-    if (
-      !this.intervalTimer &&
-      !this.items.length &&
-      !this.playing.size &&
-      !this.coasting.size
-    ) {
-      this.positioned = false;
-    }
   }
 
   isPlaying(item: TimelineItem) {
