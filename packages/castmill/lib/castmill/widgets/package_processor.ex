@@ -231,12 +231,9 @@ defmodule Castmill.Widgets.PackageProcessor do
   end
 
   # Rejects "..", absolute paths and backslashes, so extraction and storage stay
-  # inside their directories (zip slip).
-  defp safe_relative_path?(path) do
-    not String.contains?(path, "\\") and
-      match?({:ok, _}, Path.safe_relative(path)) and
-      ".." not in Path.split(path)
-  end
+  # inside their directories (zip slip), and unnormalized paths ("a//b",
+  # "a/./b"), which are not valid storage keys either.
+  defp safe_relative_path?(path), do: Castmill.PublicStorage.valid_key?(path)
 
   defp valid_asset_file?(path) do
     ext = Path.extname(path) |> String.downcase()
@@ -294,14 +291,15 @@ defmodule Castmill.Widgets.PackageProcessor do
   def validate_asset(category, filename, body) when is_binary(filename) and is_binary(body) do
     ext = filename |> Path.extname() |> String.downcase()
 
+    with :ok <- validate_asset_type(category, filename) do
+      validate_asset_content(category, ext, body, filename)
+    end
+  end
+
+  def validate_asset(_category, _filename, _body), do: {:error, "Invalid asset"}
+
+  defp validate_asset_content(category, ext, body, filename) do
     cond do
-      not Map.has_key?(@allowed_extensions, category) ->
-        {:error, "Unknown asset category (use #{Enum.join(Map.keys(@allowed_extensions), ", ")})"}
-
-      ext not in @allowed_extensions[category] ->
-        {:error,
-         "#{category} must be one of #{Enum.join(@allowed_extensions[category], ", ")} files"}
-
       byte_size(body) > @max_file_size[category] ->
         {:error, "Asset exceeds maximum size of #{format_size(@max_file_size[category])}"}
 
@@ -318,7 +316,29 @@ defmodule Castmill.Widgets.PackageProcessor do
     end
   end
 
-  def validate_asset(_category, _filename, _body), do: {:error, "Invalid asset"}
+  @doc """
+  Checks that `category` is an asset category (`images`, `icons`, ...) and
+  that `filename` has one of its extensions: both end up in the asset's path
+  and storage key, so check them before building either. Returns `:ok` or
+  `{:error, message}`.
+  """
+  def validate_asset_type(category, filename) when is_binary(filename) do
+    ext = filename |> Path.extname() |> String.downcase()
+
+    cond do
+      not (is_binary(category) and Map.has_key?(@allowed_extensions, category)) ->
+        {:error, "Unknown asset category (use #{Enum.join(Map.keys(@allowed_extensions), ", ")})"}
+
+      ext not in @allowed_extensions[category] ->
+        {:error,
+         "#{category} must be one of #{Enum.join(@allowed_extensions[category], ", ")} files"}
+
+      true ->
+        :ok
+    end
+  end
+
+  def validate_asset_type(_category, _filename), do: {:error, "Invalid asset"}
 
   defp content_matches?(".png", <<0x89, "PNG", 13, 10, 26, 10, _::binary>>), do: true
   defp content_matches?(ext, <<0xFF, 0xD8, 0xFF, _::binary>>) when ext in ~w(.jpg .jpeg), do: true

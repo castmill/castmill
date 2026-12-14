@@ -639,6 +639,8 @@ defmodule Castmill.Widgets.PackagesTest do
         :zip.create(String.to_charlist(path), [
           {~c"widget.json", ~s({"name": "x", "template": {}})},
           {~c"assets/../../escaped.png", @logo},
+          {~c"assets/images//double.png", @logo},
+          {~c"assets/./images/dot.png", @logo},
           {~c"assets/images/ok.png", @logo}
         ])
 
@@ -647,6 +649,18 @@ defmodule Castmill.Widgets.PackagesTest do
       assert {:ok, _data, %{files: files} = assets} = PackageProcessor.process_zip_package(path)
       assert Map.keys(files) == ["assets/images/ok.png"]
       PackageProcessor.cleanup_assets(assets)
+    end
+
+    test "installs a package with unnormalized asset paths, skipping them", ctx do
+      extra = [
+        {~c"assets/images//double.png", @logo},
+        {~c"assets/./images/dot.png", @logo}
+      ]
+
+      assert {:ok, %{version: 1}} = install(ctx, zip(widget_json(ctx), extra))
+      assert_received {:stored, key, @logo, _type}
+      assert key =~ ~r"^widget-assets/#{ctx.slug}/\w+/images/logo\.png$"
+      refute_received {:stored, _key, @logo, _type}
     end
 
     test "resolves asset references anywhere but in the declaration" do
@@ -671,6 +685,52 @@ defmodule Castmill.Widgets.PackagesTest do
                  %{"assets" => "nope", "t" => "{{asset:fonts.bg}}"},
                  url_for
                )
+    end
+  end
+
+  describe "storage keys" do
+    test "asset_key/3 refuses a path or slug escaping the slug's directory" do
+      assert Packages.asset_key("w", "assets/images/a.png", "x") =~ ~r"^widget-assets/w/"
+
+      for {slug, path} <- [
+            {"w", "assets/../../other/a.png"},
+            {"w", "assets/images/../a.png"},
+            {"w", "assets/images//a.png"},
+            {"w", "assets/images\\a.png"},
+            {"w/..", "assets/images/a.png"},
+            {"", "assets/images/a.png"}
+          ] do
+        assert_raise ArgumentError, fn -> Packages.asset_key(slug, path, "x") end
+      end
+    end
+
+    @tag capture_log: true
+    test "public storage refuses keys leaving its directory, deleting nothing" do
+      Castmill.PublicStorage.Fake.install()
+
+      assert Castmill.PublicStorage.valid_key?("widget-assets/w/0123/images/a.png")
+      assert {:ok, _url} = Castmill.PublicStorage.put("a/b.png", "x", "image/png")
+
+      for key <- ["../a/b.png", "a/../b.png", "/a/b.png", "a\\b", "a/\0", "", nil] do
+        refute Castmill.PublicStorage.valid_key?(key)
+        assert {:error, :invalid_key} = Castmill.PublicStorage.put(key, "x", "image/png")
+        assert :ok = Castmill.PublicStorage.delete(key)
+      end
+
+      assert Map.keys(Castmill.PublicStorage.Fake.files()) == ["a/b.png"]
+      refute_received {:feed_media_deleted, _key}
+    end
+
+    test "public storage refuses to store unnormalized keys but still deletes them" do
+      Castmill.PublicStorage.Fake.install()
+
+      # Stored by older versions, which kept zip entry paths as they were.
+      for key <- ["a//b.png", "a/./b.png"] do
+        refute Castmill.PublicStorage.valid_key?(key)
+        assert {:error, :invalid_key} = Castmill.PublicStorage.put(key, "x", "image/png")
+        assert :ok = Castmill.PublicStorage.delete(key)
+        assert_received {:feed_media_deleted, ^key}
+      end
     end
   end
 

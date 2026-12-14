@@ -11,7 +11,7 @@ defmodule Castmill.Widgets.PackagesLockingTest do
 
   alias Castmill.{Networks, Organizations, Repo}
   alias Castmill.Networks.Network
-  alias Castmill.Widgets.{Packages, Widget}
+  alias Castmill.Widgets.{Packages, Widget, WidgetDeferredAsset}
   alias Ecto.Adapters.SQL.Sandbox
 
   setup do
@@ -135,6 +135,52 @@ defmodule Castmill.Widgets.PackagesLockingTest do
           true -> storing_or_waiting(attempts - 1)
         end
     end
+  end
+
+  test "an install whose tracker a release forgets before it locks tracks it again", %{
+    network: network
+  } do
+    test_pid = self()
+    slug = "tracked-#{System.unique_integer([:positive])}"
+    body = <<137, 80, 78, 71, 13, 10, 26, 10, "tracked">>
+    key = Packages.asset_key(slug, "assets/images/logo.png", body)
+    tracked? = fn -> Repo.exists?(from(a in WidgetDeferredAsset, where: a.key == ^key)) end
+
+    # Another session holds the network, so the install waits there after
+    # tracking its keys and before taking the slug's asset lock.
+    {:ok, holder} =
+      Repo.config()
+      |> Keyword.take([:hostname, :port, :username, :password, :database])
+      |> Postgrex.start_link()
+
+    Postgrex.query!(holder, "BEGIN", [])
+
+    Postgrex.query!(holder, "SELECT id FROM networks WHERE id = $1 FOR UPDATE", [
+      Ecto.UUID.dump!(network.id)
+    ])
+
+    # Whether the stored file has a tracker a later sweep could reclaim it by,
+    # were the install to die before committing.
+    store = fn key, _body, _type ->
+      send(test_pid, {:tracked_when_stored, tracked?.()})
+      {:ok, "https://cdn.test/" <> key}
+    end
+
+    install = install_async(network.id, package(slug, body), store)
+
+    await_lock_waiters(1)
+    assert tracked?.()
+
+    # A release of the slug finds the key unused (nothing stored or uses it yet).
+    assert :ok = Packages.release_assets(slug, [], delete: fn _key -> :ok end)
+    refute tracked?.()
+
+    Postgrex.query!(holder, "COMMIT", [])
+
+    result = Task.await(install, 10_000)
+    Repo.delete_all(from(a in WidgetDeferredAsset, where: a.slug == ^slug))
+    assert {:ok, _} = result
+    assert_received {:tracked_when_stored, true}
   end
 
   test "updates referencing each other's assets do not deadlock", %{network: network} do

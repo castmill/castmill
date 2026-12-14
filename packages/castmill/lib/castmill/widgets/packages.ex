@@ -114,7 +114,8 @@ defmodule Castmill.Widgets.Packages do
 
   # Storing a slug's assets, committing its package and deleting its unused assets
   # hold the slug's lock: cleanup can't delete an asset (same content, same key)
-  # that a concurrent upload stored and is about to commit.
+  # that a concurrent upload stored and is about to commit. The keys are tracked
+  # first (`with_tracked_assets/4`), so a failure or crash can't leave them.
   defp do_install(network_id, widget_data, assets, package, opts) do
     store = Keyword.get(opts, :store, &Castmill.PublicStorage.put/3)
     slug = widget_data["slug"] || slugify(widget_data["name"])
@@ -123,34 +124,37 @@ defmodule Castmill.Widgets.Packages do
     with :ok <- valid_slug(slug),
          :ok <- Integrations.validate_integration_meta(integration) do
       widget_data = Map.put(widget_data, "integration", integration)
-      track_assets(slug, asset_keys_to_store(slug, assets))
+      keys_to_store = asset_keys_to_store(slug, assets)
 
-      Repo.transaction(fn ->
-        # The network's organizations and the network first, in the global lock
-        # order (organizations, network, asset locks, rows) that network
-        # deletion and authoring writes follow: before the widget row (locked
-        # or inserted, referencing the network), the access policy written for
-        # a new widget and the asset locks.
-        :ok = NetworkAccess.lock_network(network_id)
-        # Its own slug exclusively and, shared, the owners of the other widgets'
-        # asset directories it references, which the `widget_asset_dir_refs`
-        # trigger takes when the widget row references them: all in slug order
-        # up front, so two installs referencing each other's assets don't
-        # deadlock.
-        widget_data |> asset_dirs() |> key_owners() |> lock_assets(share: true, exclusive: slug)
+      with_tracked_assets(slug, keys_to_store, fn ->
+        Repo.transaction(fn ->
+          # The network's organizations and the network first, in the global lock
+          # order (organizations, network, asset locks, rows) that network
+          # deletion and authoring writes follow: before the widget row (locked
+          # or inserted, referencing the network), the access policy written for
+          # a new widget and the asset locks.
+          :ok = NetworkAccess.lock_network(network_id)
+          # Its own slug exclusively and, shared, the owners of the other widgets'
+          # asset directories it references, which the `widget_asset_dir_refs`
+          # trigger takes when the widget row references them: all in slug order
+          # up front, so two installs referencing each other's assets don't
+          # deadlock.
+          widget_data |> asset_dirs() |> key_owners() |> lock_assets(share: true, exclusive: slug)
+          assert_tracked(slug, keys_to_store)
 
-        with {:ok, existing} <- replaceable(network_id, slug),
-             {:ok, urls, keys} <- store_assets(slug, assets, store) do
-          package = Map.put(package, :asset_keys, keys)
+          with {:ok, existing} <- replaceable(network_id, slug),
+               {:ok, urls, keys} <- store_assets(slug, assets, store) do
+            package = Map.put(package, :asset_keys, keys)
 
-          case install_widget(network_id, existing, widget_data, slug, urls, package, opts) do
-            {:ok, result, pruned} -> {result, pruned}
-            {:error, reason} -> Repo.rollback({reason, keys})
+            case install_widget(network_id, existing, widget_data, slug, urls, package, opts) do
+              {:ok, result, pruned} -> {result, pruned}
+              {:error, reason} -> Repo.rollback({reason, keys})
+            end
+          else
+            {:error, reason, keys} -> Repo.rollback({reason, keys})
+            {:error, reason} -> Repo.rollback({reason, []})
           end
-        else
-          {:error, reason, keys} -> Repo.rollback({reason, keys})
-          {:error, reason} -> Repo.rollback({reason, []})
-        end
+        end)
       end)
       |> case do
         {:ok, {result, {pruned_keys, pruned_dirs}}} ->
@@ -162,6 +166,9 @@ defmodule Castmill.Widgets.Packages do
         {:error, {reason, keys}} ->
           release_assets(slug, keys, opts)
           {:error, reason}
+
+        {:error, :assets_untracked} ->
+          {:error, "The widget's assets are being cleaned up, please try again"}
       end
     end
   end
@@ -458,10 +465,18 @@ defmodule Castmill.Widgets.Packages do
     with {:ok, url} <- store.(key, body, content_type), do: {:ok, url, key}
   end
 
-  @doc "The content-hash storage key `store_asset/5` stores an asset under."
+  @doc """
+  The content-hash storage key `store_asset/5` stores an asset under. Raises
+  `ArgumentError` when `slug` or `path` would make a key outside the slug's
+  directory (callers validate both first).
+  """
   def asset_key(slug, path, body) do
     hash = :crypto.hash(:sha256, body) |> Base.encode16(case: :lower) |> binary_part(0, 16)
-    "widget-assets/#{slug}/#{hash}/#{String.replace_prefix(path, "assets/", "")}"
+    key = "widget-assets/#{slug}/#{hash}/#{String.replace_prefix(path, "assets/", "")}"
+
+    if Castmill.PublicStorage.valid_key?(key) and key_owner(key) == slug,
+      do: key,
+      else: raise(ArgumentError, "invalid widget asset #{inspect(slug)} #{inspect(path)}")
   end
 
   @doc """
@@ -669,6 +684,50 @@ defmodule Castmill.Widgets.Packages do
   lock while storing and committing, so a release waits for it.
   """
   def track_assets(slug, keys), do: defer_assets(slug, keys)
+
+  @doc """
+  Runs `transaction` (a function running the transaction that stores `keys`
+  for `slug` holding the slug's asset lock) with the keys tracked first
+  (`track_assets/2`). `transaction` must call `assert_tracked/2` once it holds
+  the lock: a release that ran between tracking and locking found the keys
+  unused and forgot them, so they are tracked again and `transaction` retried
+  (up to `attempts` times, then `{:error, :assets_untracked}`). A stored key
+  thus keeps its tracker until the write using it commits.
+  """
+  def with_tracked_assets(slug, keys, transaction, attempts \\ 3)
+
+  def with_tracked_assets(_slug, [], transaction, _attempts), do: transaction.()
+
+  def with_tracked_assets(slug, keys, transaction, attempts) do
+    track_assets(slug, keys)
+
+    case transaction.() do
+      {:error, :assets_untracked} when attempts > 1 ->
+        with_tracked_assets(slug, keys, transaction, attempts - 1)
+
+      result ->
+        result
+    end
+  end
+
+  @doc """
+  Rolls back with `:assets_untracked` unless every key in `keys` is still
+  tracked for `slug` (see `with_tracked_assets/4`). Call it holding the slug's
+  asset lock, which releases hold while forgetting trackers.
+  """
+  def assert_tracked(_slug, []), do: :ok
+
+  def assert_tracked(slug, keys) do
+    keys = Enum.uniq(keys)
+
+    tracked =
+      Repo.aggregate(
+        from(a in WidgetDeferredAsset, where: a.slug == ^slug and a.key in ^keys),
+        :count
+      )
+
+    if tracked == length(keys), do: :ok, else: Repo.rollback(:assets_untracked)
+  end
 
   # Deferred keys are kept under the releasing slug and the slug owning them, so
   # either one's next release retries them.
