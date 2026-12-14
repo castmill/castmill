@@ -198,6 +198,29 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
       end
     end
 
+    test "URLs with whitespace in their userinfo sent in the request path keep no password",
+         ctx do
+      %{"widget" => %{"id" => id}} = create(ctx.secret)
+
+      call_tool(ctx.secret, "set_widget_fixture", %{
+        "widget_id" => id,
+        "name" => "https://user:pa55 word@h.example/x",
+        "options" => %{}
+      })
+
+      assert %{data: [action | _]} =
+               Agents.list_actions(ctx.organization.id, %{"agent_id" => ctx.agent.id})
+
+      assert action.tool == "set_widget_fixture"
+      assert URI.decode(action.path) =~ "/fixtures/https://h.example/x"
+
+      for part <- ["pa55", "word@", "user:"] do
+        refute URI.decode(action.path) =~ part, inspect(action.path)
+        refute Jason.encode!(action.arguments) =~ part
+        refute (action.error || "") =~ part
+      end
+    end
+
     test "scheme-relative signed URLs are not stored in the activity log", ctx do
       %{"widget" => %{"id" => id}} = create(ctx.secret)
       url = "//files.example.com/logo.png?X-Amz-Signature=s3cret"

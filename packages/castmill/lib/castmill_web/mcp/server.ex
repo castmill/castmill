@@ -353,18 +353,18 @@ defmodule CastmillWeb.MCP.Server do
     )
   end
 
-  # Path segments are built from arguments (percent-encoded), so URLs in them
-  # are decoded and redacted like those in the logged arguments.
+  # Path segments are built from arguments (percent-encoded), so they are
+  # decoded and go through the same `redact/1` as the logged arguments.
   defp loggable_path(path) when is_binary(path) do
     path
     |> String.split("/")
     |> Enum.map_join("/", fn segment ->
       decoded = URI.decode(segment)
-      redacted = redact_url_parts(decoded, false)
+      redacted = redact(decoded)
       if redacted == decoded, do: segment, else: URI.encode(redacted, &URI.char_unreserved?/1)
     end)
   rescue
-    ArgumentError -> redact_url_parts(path, false)
+    ArgumentError -> redact(path)
   end
 
   defp loggable_path(path), do: path
