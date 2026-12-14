@@ -26,7 +26,8 @@ defmodule Castmill.Repo.Migrations.CreateWidgetStoredAssets do
     create_if_not_exists(index(:widget_stored_assets, [:organization_id]))
   end
 
-  def down do
-    drop_if_exists(table(:widget_stored_assets))
-  end
+  # Keeps the table: it may have been created under the old version, which is
+  # still recorded, and dropping it would delete the stored assets' accounting.
+  # An unused table is harmless, and running up/0 again changes nothing.
+  def down, do: :ok
 end
