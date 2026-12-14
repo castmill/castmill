@@ -448,7 +448,10 @@ Types `support_access_granted`, `support_access_extended` and
 the organization and emailed to its admins (`Notifications.Email`). The
 support person also gets an in-app notification (`...titleSelf` /
 `...descriptionSelf` keys) and a direct email when someone else extended or
-ended their access. Translation keys:
+ended their access. The organization notification then lists them in
+`metadata.excluded_user_ids`, so a support person who is still a member
+(after an extension or a conversion) gets one notification and one email
+per event, not two. Translation keys:
 `organizations.notifications.types.supportAccess{Granted,Extended,Ended}.{title,description,titleSelf,descriptionSelf}`.
 Metadata: `grant_id, organization_id, organization_name, user_name,
 user_email, role, origin, expires_at, reason`.

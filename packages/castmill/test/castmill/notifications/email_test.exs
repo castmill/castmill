@@ -443,6 +443,27 @@ defmodule Castmill.Notifications.EmailTest do
     refute_email_sent()
   end
 
+  test "a support person who becomes an admin gets one email about it", %{
+    org: org,
+    admin: admin
+  } do
+    staff =
+      user_fixture(%{
+        email: "support@example.com",
+        network_id: org.network_id,
+        network_role: :manager
+      })
+
+    {:ok, grant} = Castmill.SupportAccess.grant(org, staff, actor_id: staff.id)
+    _ = sent_emails(2)
+
+    {:ok, _} = Castmill.SupportAccess.convert(grant, "admin", admin.id)
+    emails = sent_emails(2)
+    assert emails["support@example.com"].subject == "Your support access to Lobby Org ended"
+    assert emails["admin2@example.com"].subject == "Support access to Lobby Org ended"
+    refute_email_sent()
+  end
+
   # The emails sent, by recipient: recipients are emailed in no set order.
   defp sent_emails(count) do
     for _ <- 1..count, into: %{} do

@@ -1356,4 +1356,4 @@ The system was migrated from UUID primary keys to auto-incrementing integers for
 - `support_access_granted`, `support_access_extended` and
   `support_access_ended` are `:security` notifications, emailed to the
   organization's admins; the support person gets their own in-app
-  notification and email. See `agents/systems/SUPPORT-ACCESS.md`.
+  notification and email instead (excluded from the organization one). See `agents/systems/SUPPORT-ACCESS.md`.

@@ -6,7 +6,7 @@ defmodule Castmill.SupportAccessTest do
   import Castmill.TeamsFixtures
   import Castmill.MediasFixtures
 
-  alias Castmill.{Accounts, Networks, Organizations, Quotas, SupportAccess, Teams}
+  alias Castmill.{Accounts, Networks, Notifications, Organizations, Quotas, SupportAccess, Teams}
   alias Castmill.Authorization.ResourceAccess
   alias Castmill.Notifications.Notification
   alias Castmill.Organizations.OrganizationsUsers
@@ -847,6 +847,24 @@ defmodule Castmill.SupportAccessTest do
       assert events(grant) == ["activated", "extended", "extended"]
     end
 
+    test "the support person gets one notification when someone else extends it", %{
+      organization: org,
+      manager: manager,
+      customer: customer
+    } do
+      grant = grant!(org, manager)
+      unread = Notifications.count_unread_notifications(manager.id)
+      customer_unread = Notifications.count_unread_notifications(customer.id)
+
+      assert {:ok, _} = SupportAccess.extend(grant, 1, customer.id)
+      assert Notifications.count_unread_notifications(manager.id) == unread + 1
+      assert Notifications.count_unread_notifications(customer.id) == customer_unread + 1
+
+      # Extending it themselves, they see the organization notification.
+      assert {:ok, _} = SupportAccess.extend(grant, 1, manager.id)
+      assert Notifications.count_unread_notifications(manager.id) == unread + 2
+    end
+
     test "an expired grant cannot be extended", %{organization: org, manager: manager} do
       grant = org |> grant!(manager) |> expire!()
       assert {:error, :not_active} = SupportAccess.extend(grant, 1, nil)
@@ -873,6 +891,20 @@ defmodule Castmill.SupportAccessTest do
       assert Quotas.get_quota_used_for_organization(org.id, OrganizationsUsers) == 2
       assert {:error, :invalid_role} = SupportAccess.convert(grant, "boss", customer.id)
       assert {:error, :not_active} = SupportAccess.convert(grant, "admin", customer.id)
+    end
+
+    test "the converted member gets one notification about it", %{
+      organization: org,
+      manager: manager,
+      customer: customer
+    } do
+      grant = grant!(org, manager)
+      unread = Notifications.count_unread_notifications(manager.id)
+      customer_unread = Notifications.count_unread_notifications(customer.id)
+
+      assert {:ok, _} = SupportAccess.convert(grant, "editor", customer.id)
+      assert Notifications.count_unread_notifications(manager.id) == unread + 1
+      assert Notifications.count_unread_notifications(customer.id) == customer_unread + 1
     end
 
     test "refuses an expired grant whose membership an invitation replaced", %{

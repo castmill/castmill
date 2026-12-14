@@ -6,7 +6,9 @@ defmodule Castmill.SupportAccess.Notifier do
   notification (`:security` level: emailed to its admins, see
   `Castmill.Notifications.Email`). The support person gets an in-app
   notification and an email when someone else extended or ended their
-  access. Emails are in English, branded for the network.
+  access, and is then excluded from the organization one, so each person
+  gets one notification (and one email) per event. Emails are in English,
+  branded for the network.
   """
 
   require Logger
@@ -25,24 +27,43 @@ defmodule Castmill.SupportAccess.Notifier do
       grant,
       "support_access_granted",
       "supportAccessGranted",
-      grant.granted_by_id
+      grant.granted_by_id,
+      []
     )
   end
 
   def extended(%SupportGrant{} = grant, actor_id) do
-    notify_organization(grant, "support_access_extended", "supportAccessExtended", actor_id)
-    notify_support_user(grant, "support_access_extended", "supportAccessExtended", actor_id)
+    notify(grant, "support_access_extended", "supportAccessExtended", actor_id)
   end
 
   def ended(%SupportGrant{} = grant) do
-    notify_organization(grant, "support_access_ended", "supportAccessEnded", grant.ended_by_id)
-    notify_support_user(grant, "support_access_ended", "supportAccessEnded", grant.ended_by_id)
+    notify(grant, "support_access_ended", "supportAccessEnded", grant.ended_by_id)
   end
 
-  # Organization notifications need the organization (gone once deleted).
-  defp notify_organization(%SupportGrant{organization_id: nil}, _type, _key, _actor_id), do: :ok
+  # The support person is told when someone else changed their access. That
+  # personal notification replaces the organization one for them (they may
+  # still be a member, e.g. after an extension or a conversion).
+  defp notify(grant, type, key, actor_id) do
+    support_user = support_user(grant, actor_id)
+    excluded = if support_user, do: [support_user.id], else: []
+    notify_organization(grant, type, key, actor_id, excluded)
+    if support_user, do: notify_support_user(support_user, grant, type, key, actor_id)
+  end
 
-  defp notify_organization(grant, type, key, actor_id) do
+  defp support_user(%SupportGrant{user_id: nil}, _actor_id), do: nil
+  defp support_user(%SupportGrant{user_id: actor_id}, actor_id), do: nil
+  defp support_user(%SupportGrant{user_id: user_id}, _actor_id), do: Accounts.get_user(user_id)
+
+  # Organization notifications need the organization (gone once deleted).
+  defp notify_organization(%SupportGrant{organization_id: nil}, _type, _key, _actor, _excl),
+    do: :ok
+
+  defp notify_organization(grant, type, key, actor_id, excluded_user_ids) do
+    metadata =
+      if excluded_user_ids == [],
+        do: metadata(grant),
+        else: Map.put(metadata(grant), :excluded_user_ids, excluded_user_ids)
+
     Notifications.create_organization_notification(%{
       organization_id: grant.organization_id,
       title_key: "#{@types_key}.#{key}.title",
@@ -51,35 +72,24 @@ defmodule Castmill.SupportAccess.Notifier do
       actor_id: actor_id,
       actor_type: if(actor_id, do: "user", else: "system"),
       link: "/org/#{grant.organization_id}/organization",
-      metadata: metadata(grant)
+      metadata: metadata
     })
     |> log_error(type)
   end
 
-  # The support person is told when someone else changed their access.
-  defp notify_support_user(%SupportGrant{user_id: user_id}, _type, _key, actor_id)
-       when is_nil(user_id) or user_id == actor_id,
-       do: :ok
+  defp notify_support_user(user, grant, type, key, actor_id) do
+    Notifications.create_user_notification(%{
+      user_id: user.id,
+      title_key: "#{@types_key}.#{key}.titleSelf",
+      description_key: "#{@types_key}.#{key}.descriptionSelf",
+      type: type,
+      actor_id: actor_id,
+      actor_type: if(actor_id, do: "user", else: "system"),
+      metadata: metadata(grant)
+    })
+    |> log_error(type)
 
-  defp notify_support_user(grant, type, key, actor_id) do
-    case Accounts.get_user(grant.user_id) do
-      nil ->
-        :ok
-
-      user ->
-        Notifications.create_user_notification(%{
-          user_id: user.id,
-          title_key: "#{@types_key}.#{key}.titleSelf",
-          description_key: "#{@types_key}.#{key}.descriptionSelf",
-          type: type,
-          actor_id: actor_id,
-          actor_type: if(actor_id, do: "user", else: "system"),
-          metadata: metadata(grant)
-        })
-        |> log_error(type)
-
-        email_support_user(user, grant, type)
-    end
+    email_support_user(user, grant, type)
   end
 
   defp metadata(grant) do
