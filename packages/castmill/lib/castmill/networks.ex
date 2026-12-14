@@ -318,8 +318,10 @@ defmodule Castmill.Networks do
   defp blank?(_value), do: false
 
   @doc """
-  Deletes a network with everything in it (database cascade). The widget
-  assets its widgets and designer uploads stored are recorded for cleanup
+  Deletes a network with everything in it (database cascade). The stored
+  objects of its organizations (`Organizations.stored_objects/3`: media
+  files, feed media, staged uploads) and the widget assets its widgets and
+  designer uploads stored are recorded for cleanup
   (`Castmill.StorageCleanups`) in the same transaction and released by
   reference once it commits: assets still used elsewhere are kept. Returns
   `{:error, :organizations_changed}` if organizations or feeds keep being
@@ -379,13 +381,24 @@ defmodule Castmill.Networks do
          Castmill.Organizations.feeds_changed?(organizations, feed_ids),
        do: Repo.rollback(:organizations_changed)
 
+    widgets =
+      from(w in Castmill.Widgets.Widget,
+        where: w.network_id == ^network.id or w.organization_id in ^organization_ids
+      )
+
+    # Widget writers (package installs, access changes) hold the widget's row
+    # lock while they commit its assets: wait for them, after the network as
+    # `Widgets.NetworkAccess` does, so their keys are collected below.
+    widgets |> order_by([w], w.id) |> lock("FOR UPDATE") |> select([w], w.id) |> Repo.all()
+
     cleanups =
-      Castmill.Organizations.widget_stored_objects(
-        from(w in Castmill.Widgets.Widget,
-          where: w.network_id == ^network.id or w.organization_id in ^organization_ids
-        ),
+      Castmill.Organizations.stored_objects(
+        organization_ids,
+        widgets,
         from(a in Castmill.Widgets.WidgetStoredAsset, where: a.network_id == ^network.id)
       )
+
+    Castmill.Organizations.delete_feed_media(organization_ids)
 
     case Repo.delete(network) do
       {:ok, deleted} -> {deleted, Castmill.StorageCleanups.record(cleanups)}

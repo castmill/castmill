@@ -91,9 +91,14 @@ defmodule Castmill.Widgets.Authoring.Starters do
   end
 
   # The validated options (the fixture's values with the defaults, nested ones
-  # too) plus the values validation leaves out, such as unknown keys.
+  # too) plus the values validation leaves out, such as unknown keys, also in
+  # list items (validation keeps every item, in order).
   defp keep_unknown(raw, validated) when is_map(raw) and is_map(validated),
     do: Map.merge(raw, validated, fn _key, raw, validated -> keep_unknown(raw, validated) end)
+
+  defp keep_unknown(raw, validated)
+       when is_list(raw) and is_list(validated) and length(raw) == length(validated),
+       do: Enum.zip_with(raw, validated, &keep_unknown/2)
 
   defp keep_unknown(_raw, validated), do: validated
 end

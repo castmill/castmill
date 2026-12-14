@@ -16,7 +16,7 @@ defmodule Castmill.NetworkDeletionLockingTest do
   alias Castmill.{Networks, Quotas, Repo}
   alias Castmill.Feeds.{Feed, FeedMedia}
   alias Castmill.Networks.Network
-  alias Castmill.Widgets.{NetworkAccess, NetworkWidgetOrganization, WidgetStoredAsset}
+  alias Castmill.Widgets.{NetworkAccess, NetworkWidgetOrganization, Widget, WidgetStoredAsset}
   alias Ecto.Adapters.SQL.Sandbox
 
   setup do
@@ -274,6 +274,64 @@ defmodule Castmill.NetworkDeletionLockingTest do
     assert entry.widget.id == widget.id
     assert {:ok, _} = Task.await(deletion, 10_000)
     refute Repo.get(Network, network.id)
-    refute Repo.get(Castmill.Widgets.Widget, widget.id)
+    refute Repo.get(Widget, widget.id)
+  end
+
+  test "a package installed during the deletion has its assets cleaned up", %{
+    network: network
+  } do
+    test_pid = self()
+    widget = widget_fixture(%{is_system: false, network_id: network.id})
+    key = "widget-assets/#{widget.slug}/new.png"
+
+    # An installation of a new version of the widget: it holds the slug's and
+    # the widget's locks while it stores and commits the package's assets.
+    install =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Repo.transaction(fn ->
+          Castmill.Widgets.Packages.lock_slug(widget.slug)
+          Repo.one!(from(w in Widget, where: w.id == ^widget.id, lock: "FOR UPDATE"))
+          send(test_pid, :widget_locked)
+          receive do: (:finish -> :ok)
+
+          Repo.insert!(%Castmill.Widgets.WidgetPackage{
+            widget_id: widget.id,
+            version: 1,
+            filename: "widget.zip",
+            content_type: "application/zip",
+            size: 1,
+            sha256: "0",
+            content: "0",
+            asset_keys: [key]
+          })
+        end)
+      end)
+
+    assert_receive :widget_locked, 5_000
+
+    deletion =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        result = Networks.delete_network(network)
+        {result, deleted_keys([])}
+      end)
+
+    await_lock_waiters(1)
+    send(install.pid, :finish)
+
+    assert {:ok, _} = Task.await(install, 10_000)
+    assert {{:ok, _}, deleted} = Task.await(deletion, 10_000)
+    refute Repo.get(Widget, widget.id)
+    assert key in deleted
+  end
+
+  defp deleted_keys(keys) do
+    receive do
+      {:feed_media_deleted, key} -> deleted_keys([key | keys])
+    after
+      0 -> keys
+    end
   end
 end

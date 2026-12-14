@@ -994,7 +994,10 @@ defmodule Castmill.Widgets.AuthoringTest do
         widget_fixture(%{
           name: "Clock #{System.unique_integer([:positive])}",
           meta: %{"note" => "x"},
-          translations: %{"es" => %{"name" => "Reloj"}}
+          translations: %{
+            "es" => %{"name" => "Reloj", "options" => %{"title" => %{"label" => "Título"}}},
+            "sv" => %{"name" => "Klocka"}
+          }
         })
 
       assert {:ok, %{widget: clone, draft: draft, report: %{valid: true}}} =
@@ -1006,7 +1009,11 @@ defmodule Castmill.Widgets.AuthoringTest do
       assert clone.slug != source.slug
       assert clone.meta == nil
       assert Ops.strip_ids(draft.template) == source.template
-      assert draft.translations == source.translations
+      # The clone's own name is not hidden behind the source's translations.
+      assert draft.translations == %{
+               "es" => %{"options" => %{"title" => %{"label" => "Título"}}},
+               "sv" => %{}
+             }
 
       {:ok, %{widget: named}} =
         Authoring.clone(ctx.organization.id, ctx.user.id, source.id, "Mine")
