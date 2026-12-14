@@ -806,6 +806,8 @@
     "currentPlaylist": "Aktuelle Playlist",
     "selectPlaylist": "Playlist auswählen",
     "clearDefaultPlaylist": "Standard-Playlist löschen",
+    "openPlaylist": "Playlist öffnen",
+    "openPlaylistNamed": "Playlist „{{name}}“ öffnen",
     "dragPlaylists": "Playlists ziehen",
     "retryPlaylists": "Erneut versuchen",
     "repeatWeekly": "Wöchentlich wiederholen?",

@@ -73,6 +73,12 @@ vi.mock('@castmill/ui-common', async () => {
   };
 });
 vi.mock('../../components/auth', () => ({ authFetch: vi.fn() }));
+vi.mock('@solidjs/router', () => ({
+  A: (props: Record<string, unknown>) => <a {...props} />,
+}));
+vi.mock('../../store', () => ({
+  store: { organizations: { selectedId: 'org-1' } },
+}));
 
 const channel = { id: 3, name: 'Main', timezone: 'UTC' } as JsonChannel;
 
@@ -659,6 +665,9 @@ describe('CalendarView tap-to-add', () => {
 
     fireEvent.click(await screen.findByText('test'));
     expect(screen.getByText('Calendar entry details')).toBeInTheDocument();
+    expect(
+      screen.getByText('Open playlist').closest('a')?.getAttribute('href')
+    ).toBe('/org/org-1/content/playlists?itemId=2');
     // Tapping the entry doesn't also start adding a new one.
     expect(screen.queryByText(/Starts Wednesday/)).not.toBeInTheDocument();
 

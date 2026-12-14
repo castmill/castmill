@@ -869,6 +869,8 @@
     "currentPlaylist": "現在のプレイリスト",
     "selectPlaylist": "プレイリストを選択",
     "clearDefaultPlaylist": "デフォルトプレイリストをクリア",
+    "openPlaylist": "プレイリストを開く",
+    "openPlaylistNamed": "プレイリスト「{{name}}」を開く",
     "dragPlaylists": "プレイリストをドラッグ",
     "retryPlaylists": "再試行",
     "repeatWeekly": "毎週繰り返しますか？",

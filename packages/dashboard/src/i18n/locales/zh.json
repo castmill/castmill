@@ -869,6 +869,8 @@
     "currentPlaylist": "当前播放列表",
     "selectPlaylist": "选择播放列表",
     "clearDefaultPlaylist": "清除默认播放列表",
+    "openPlaylist": "打开播放列表",
+    "openPlaylistNamed": "打开播放列表“{{name}}”",
     "dragPlaylists": "拖动播放列表",
     "retryPlaylists": "重试",
     "repeatWeekly": "每周重复？",

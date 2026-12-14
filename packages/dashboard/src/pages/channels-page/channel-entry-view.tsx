@@ -4,6 +4,8 @@ import { createSignal, onMount } from 'solid-js';
 import { BsCheckLg, BsX } from 'solid-icons/bs';
 import { useI18n } from '../../i18n';
 
+import { OpenPlaylistLink } from './open-playlist-link';
+
 import styles from './channel-entry-view.module.scss';
 
 export const ChanneEntrylView = (props: {
@@ -31,7 +33,7 @@ export const ChanneEntrylView = (props: {
       }}
     >
       <div class={styles['main']}>
-        <span>Playlist: {props.entry.playlist.name}</span>
+        <OpenPlaylistLink playlist={props.entry.playlist} />
 
         <Switch
           name={t('channels.repeatWeekly')}
@@ -49,16 +51,16 @@ export const ChanneEntrylView = (props: {
         />
       </div>
 
-      <div class={styles['actions']}>
+      <div class={styles['actions']} data-modal-actions>
         <Button
-          label="Update"
+          label={t('common.update')}
           type="submit"
           disabled={!isFormModified()}
           icon={BsCheckLg}
           color="success"
         />
         <Button
-          label="Close"
+          label={t('common.close')}
           onClick={() => {
             props.onClose();
           }}

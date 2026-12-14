@@ -6,8 +6,15 @@ import {
   onCleanup,
   Show,
   For,
+  Suspense,
 } from 'solid-js';
-import { Button, FormItem, Timestamp, useToast } from '@castmill/ui-common';
+import {
+  Button,
+  FormItem,
+  SectionCard,
+  Timestamp,
+  useToast,
+} from '@castmill/ui-common';
 import { getUser, updateUser } from '../../components/auth';
 import {
   UserService,
@@ -24,7 +31,39 @@ import {
 import './settings-page.scss';
 import { useI18n, SUPPORTED_LOCALES } from '../../i18n';
 import { getPasskeyRpId } from '../../services/passkey-rp-id';
-import { setStore } from '../../store/store';
+import { setStore, store } from '../../store/store';
+import { AddOn } from '../../interfaces/addon.interface';
+import { wrapLazyComponent } from '../../components/addon-component/addon-component';
+
+/** Add-ons with a `settings.*` mount point add a section to this page. */
+export const SETTINGS_MOUNT_POINT = 'settings.';
+
+export const settingsAddons = (addons: AddOn[] = []) =>
+  addons.filter((addon) => addon.mount_point?.startsWith(SETTINGS_MOUNT_POINT));
+
+/** A section of the page rendered by an add-on, titled with its name. */
+const SettingsAddonSection: Component<{ addon: AddOn }> = (props) => {
+  const { t } = useI18n();
+  const AddonComponent = wrapLazyComponent(props.addon);
+  const titleId = `settings-addon-${props.addon.id}`;
+  const title = () => {
+    const key = props.addon.name_key;
+    const label = key ? t(key) : undefined;
+    return label && label !== key ? label : props.addon.name;
+  };
+
+  return (
+    <SectionCard class="settings-section" aria-labelledby={titleId}>
+      <h2 id={titleId}>{title()}</h2>
+      <div class="settings-content">
+        {/* Each add-on loads on its own; the rest of the page stays visible. */}
+        <Suspense>
+          <AddonComponent />
+        </Suspense>
+      </div>
+    </SectionCard>
+  );
+};
 
 const SettingsPage: Component = () => {
   const { t, locale, setLocale } = useI18n();
@@ -736,6 +775,10 @@ const SettingsPage: Component = () => {
             </Show>
           </div>
         </section>
+
+        <For each={settingsAddons(store.addons)}>
+          {(addon) => <SettingsAddonSection addon={addon} />}
+        </For>
 
         {/* Account Management */}
         <section class="settings-section danger-zone">

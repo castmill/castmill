@@ -6,7 +6,11 @@ import {
   waitFor,
 } from '@solidjs/testing-library';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
-import SettingsPage from './settings-page';
+import { Suspense } from 'solid-js';
+import { MemoryRouter, Route, createMemoryHistory } from '@solidjs/router';
+import SettingsPage, { settingsAddons } from './settings-page';
+import { setStore } from '../../store/store';
+import type { AddOn } from '../../interfaces/addon.interface';
 import { I18nProvider } from '../../i18n';
 import { ToastProvider } from '@castmill/ui-common';
 import { resetPasskeyRpId } from '../../services/passkey-rp-id';
@@ -50,6 +54,49 @@ vi.mock('../../services/user.service', async (importOriginal) => ({
   },
 }));
 
+// Add-on components are loaded from the server; render a stand-in instead,
+// unless a test opts into the real wrapper (lazy import + error boundary).
+const addonWrapper = vi.hoisted(() => ({ real: false }));
+vi.mock(
+  '../../components/addon-component/addon-component',
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import('../../components/addon-component/addon-component')
+      >();
+    return {
+      wrapLazyComponent: (addon: { id: string; name: string; path: string }) =>
+        addonWrapper.real
+          ? actual.wrapLazyComponent(addon)
+          : () => (
+              <p data-testid={`addon-${addon.id}`}>{addon.name} component</p>
+            ),
+    };
+  }
+);
+
+// Modules served for the real wrapper (see `addonWrapper`).
+const addonModules = vi.hoisted(() => ({
+  slow: { release: () => {} },
+}));
+vi.mock('http://localhost:4000/assets/addons/healthy/index.js', () => ({
+  default: () => <p data-testid="addon-healthy">Healthy add-on</p>,
+}));
+vi.mock('http://localhost:4000/assets/addons/slow/index.js', async () => {
+  await new Promise<void>((resolve) => {
+    addonModules.slow.release = resolve;
+  });
+  return { default: () => <p data-testid="addon-slow">Slow add-on</p> };
+});
+vi.mock('http://localhost:4000/assets/addons/broken/index.js', () => {
+  throw new Error('module not found');
+});
+vi.mock('http://localhost:4000/assets/addons/throws/index.js', () => ({
+  default: () => {
+    throw new Error('render failed');
+  },
+}));
+
 // Mock WebAuthn API
 const mockNavigatorCredentials = {
   create: vi.fn(),
@@ -89,6 +136,7 @@ describe('SettingsPage', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   describe('Basic Rendering', () => {
@@ -719,8 +767,187 @@ describe('SettingsPage', () => {
       });
 
       delete (global as any).PublicKeyCredential;
-      vi.unstubAllGlobals();
       consoleWarn.mockRestore();
+    });
+  });
+
+  describe('Add-on sections', () => {
+    const addon = (overrides: Partial<AddOn>): AddOn =>
+      ({
+        id: 'addon',
+        name: 'Addon',
+        description: '',
+        version: '1.0.0',
+        author: '',
+        license: '',
+        path: '/addon/index.js',
+        mount_point: 'settings.addon',
+        icon: '',
+        component: '',
+        ...overrides,
+      }) as AddOn;
+
+    afterEach(() => {
+      setStore('addons', []);
+    });
+
+    it('renders add-ons mounted at settings.* as sections of the page', async () => {
+      setStore('addons', [
+        addon({
+          id: 'newsletter',
+          name: 'Newsletter',
+          name_key: 'settings.languageSettings',
+          mount_point: 'settings.newsletter',
+        }),
+        addon({ id: 'other', name: 'Email digest', name_key: 'missing.key' }),
+        addon({
+          id: 'billing',
+          name: 'Billing',
+          mount_point: 'sidepanel.bottom.billing',
+        }),
+        addon({
+          id: 'network',
+          name: 'Domains',
+          mount_point: 'network.settings',
+        }),
+      ]);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      renderWithProviders(() => <SettingsPage />);
+
+      // Titled with the translated name, or the name without a translation.
+      const newsletter = await screen.findByRole('region', {
+        name: 'Language Settings',
+      });
+      expect(newsletter).toHaveAttribute('data-section-card');
+      expect(newsletter).toHaveClass('settings-section');
+      expect(newsletter).toContainElement(
+        screen.getByTestId('addon-newsletter')
+      );
+
+      const other = screen.getByRole('region', { name: 'Email digest' });
+      expect(other).toContainElement(screen.getByTestId('addon-other'));
+
+      expect(screen.queryByTestId('addon-billing')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('addon-network')).not.toBeInTheDocument();
+
+      // Account management (the danger zone) stays last.
+      const sections = document.querySelectorAll('.settings-section');
+      expect(sections[sections.length - 1]).toHaveClass('danger-zone');
+      expect(sections[sections.length - 2]).toBe(other);
+      warn.mockRestore();
+    });
+
+    describe('with the real add-on loader', () => {
+      beforeEach(() => {
+        addonWrapper.real = true;
+      });
+      afterEach(() => {
+        addonWrapper.real = false;
+      });
+
+      const renderInRouter = () => {
+        const history = createMemoryHistory();
+        history.set({ value: '/settings' });
+        return render(() => (
+          <I18nProvider>
+            <ToastProvider>
+              {/* Like the app, routes render inside a page-level Suspense. */}
+              <Suspense fallback={<p>Loading page</p>}>
+                <MemoryRouter history={history}>
+                  <Route path="/settings" component={SettingsPage} />
+                </MemoryRouter>
+              </Suspense>
+            </ToastProvider>
+          </I18nProvider>
+        ));
+      };
+
+      const withSibling = (failing: Partial<AddOn>) =>
+        setStore('addons', [
+          addon({ id: 'failing', name: 'Failing', ...failing }),
+          addon({
+            id: 'healthy',
+            name: 'Healthy',
+            path: '/healthy/index.js',
+          }),
+        ]);
+
+      const expectCoreSettingsAndSibling = async () => {
+        expect(screen.getByText('Profile Information')).toBeInTheDocument();
+        expect(screen.getByLabelText('Full Name')).toBeInTheDocument();
+        expect(screen.getByText('Account Management')).toBeInTheDocument();
+        const healthy = await screen.findByRole('region', { name: 'Healthy' });
+        expect(healthy).toContainElement(
+          await screen.findByTestId('addon-healthy')
+        );
+      };
+
+      it('keeps the page visible while an add-on is still loading', async () => {
+        withSibling({ path: '/slow/index.js' });
+
+        renderInRouter();
+
+        await expectCoreSettingsAndSibling();
+        const slow = screen.getByRole('region', { name: 'Failing' });
+        expect(screen.queryByTestId('addon-slow')).not.toBeInTheDocument();
+
+        addonModules.slow.release();
+
+        expect(slow).toContainElement(await screen.findByTestId('addon-slow'));
+      });
+
+      it('shows an error for an add-on that fails to load', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        withSibling({ path: '/broken/index.js' });
+
+        renderInRouter();
+
+        await expectCoreSettingsAndSibling();
+        const failing = screen.getByRole('region', { name: 'Failing' });
+        await waitFor(() =>
+          expect(failing.querySelector('.addon-error')).not.toBeNull()
+        );
+        expect(error).toHaveBeenCalledWith(
+          'Failed to load addon module: Failing',
+          expect.any(Error)
+        );
+      });
+
+      it('shows an error for an add-on that throws while rendering', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        withSibling({ path: '/throws/index.js' });
+
+        renderInRouter();
+
+        await expectCoreSettingsAndSibling();
+        const failing = screen.getByRole('region', { name: 'Failing' });
+        await waitFor(() =>
+          expect(failing.querySelector('.addon-error')).not.toBeNull()
+        );
+        expect(error).toHaveBeenCalledWith(
+          'Addon component error:',
+          expect.any(Error)
+        );
+      });
+    });
+
+    it('renders no extra sections without settings add-ons', () => {
+      renderWithProviders(() => <SettingsPage />);
+
+      expect(document.querySelectorAll('[data-section-card]')).toHaveLength(0);
+    });
+
+    it('selects add-ons by mount point', () => {
+      const addons = [
+        addon({ id: 'a', mount_point: 'settings.a' }),
+        addon({ id: 'b', mount_point: 'settingsx' }),
+        addon({ id: 'c', mount_point: 'sidepanel.settings' }),
+        addon({ id: 'd', mount_point: undefined as unknown as string }),
+      ];
+
+      expect(settingsAddons(addons).map((a) => a.id)).toEqual(['a']);
+      expect(settingsAddons()).toEqual([]);
     });
   });
 });
