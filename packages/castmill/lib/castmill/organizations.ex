@@ -565,7 +565,18 @@ defmodule Castmill.Organizations do
   is locked first.
   """
   def lock_role_in?(organization_id, user_id, roles) do
-    # membership-scope: all (only the row lock; the role check below filters)
+    lock_membership(organization_id, user_id)
+    has_any_role?(organization_id, user_id, roles)
+  end
+
+  @doc """
+  Locks the user's membership row of the organization (`FOR SHARE`, expired
+  or not) until the caller's transaction commits, so a role change or
+  removal waits for it; role checks made afterwards read what is committed.
+  Lock order as in `lock_role_in?/3`.
+  """
+  def lock_membership(organization_id, user_id) do
+    # membership-scope: all (only the row lock; callers check the role)
     from(ou in OrganizationsUsers,
       where: ou.organization_id == ^organization_id and ou.user_id == ^user_id,
       lock: "FOR SHARE",
@@ -573,7 +584,7 @@ defmodule Castmill.Organizations do
     )
     |> Repo.all()
 
-    has_any_role?(organization_id, user_id, roles)
+    :ok
   end
 
   @doc """
@@ -1879,7 +1890,7 @@ defmodule Castmill.Organizations do
       existing = get_organizations_user(organization_id, user_id)
 
       # A support member keeps the role of their grant; making them a
-      # permanent member is how they get another role (SupportAccess.convert/3).
+      # permanent member is how they get another role (SupportAccess.convert/4).
       if existing && existing.support_grant_id, do: Repo.rollback(:support_member)
 
       if existing && role != :admin do

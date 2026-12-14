@@ -61,7 +61,7 @@ Other rules:
   counted as admins. Account deletion ignores them when deciding whether an
   organization is left empty or without an admin.
 - A support member's role cannot be changed (`update_role` returns
-  `{:error, :support_member}`); "Make permanent" (`convert/3`) is the way
+  `{:error, :support_member}`); "Make permanent" (`convert/4`) is the way
   to give them another role (admin included). It needs room in the quota.
 
 ## How expiry is guaranteed
@@ -101,7 +101,7 @@ Other rules:
    alone. Granting again before the sweep ends the expired grant (`expired`
    event, notifications after commit) before inserting the new one.
 
-Locking: writes lock the grant row (`FOR UPDATE`). `grant/3`, `convert/3`
+Locking: writes lock the grant row (`FOR UPDATE`). `grant/3`, `convert/4`
 and `Organizations.remove_user/3` also take the organization's members
 advisory lock, and take it first, so no transaction waits for the members
 lock while holding a grant. Ending a grant locks its membership row before
@@ -127,9 +127,16 @@ members lock (the global order below), and its `:authorize` runs
 the support membership of a manager onboarding through a grant via the same
 helper, so a demotion or the grant's end either refuses the invitation or
 waits for it.
-`extend/3` and `convert/3` call
+The dashboard's extend, convert and end calls (`SupportAccessController`)
+pass `authorize: true` to `extend/4`, `convert/4` and `end_grant/4`: inside
+the write's transaction they lock the caller's networks_users row `FOR SHARE`
+and the members lock before the grant, then the caller's organizations_users
+row `FOR SHARE` (`Organizations.lock_membership/2`) after it, and run
+`authorize/3` again (`:forbidden` rolls back), so a caller demoted while the
+write waits for its locks cannot still convert, extend or end the grant.
+`extend/4` and `convert/4` call
 `Organizations.broadcast_membership_changed/2` after commit, as role updates
-do, so open Andromote relays check access and deadline again. `convert/3` requires the active membership's
+do, so open Andromote relays check access and deadline again. `convert/4` requires the active membership's
 `support_grant_id` to be the grant's (`:not_active` otherwise), so an
 expired grant whose membership an invitation replaced converts nothing.
 

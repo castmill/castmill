@@ -31,6 +31,12 @@ defmodule Castmill.SupportAccessLockingTest do
     customer = user_fixture(%{network_id: network.id})
     {:ok, _} = Organizations.add_user(organization.id, customer.id, :admin)
     manager = user_fixture(%{network_id: network.id, network_role: :manager})
+    co_admin = user_fixture(%{network_id: network.id})
+
+    staff_admins =
+      for _ <- 1..2, do: user_fixture(%{network_id: network.id, network_role: :admin})
+
+    users = [customer, manager, co_admin | staff_admins]
 
     on_exit(fn ->
       :ok = Sandbox.checkout(Repo, sandbox: false)
@@ -43,14 +49,12 @@ defmodule Castmill.SupportAccessLockingTest do
       # its user.
       Repo.delete_all(from(g in SupportGrant, where: g.network_id == ^network.id))
 
-      Repo.delete_all(
-        from(u in Castmill.Accounts.User, where: u.id in ^[customer.id, manager.id])
-      )
+      Repo.delete_all(from(u in Castmill.Accounts.User, where: u.id in ^Enum.map(users, & &1.id)))
 
       # The grant's notification emails.
       Repo.delete_all(
         from(d in Castmill.Notifications.NotificationEmailDelivery,
-          where: d.recipient_email in ^[customer.email, manager.email]
+          where: d.recipient_email in ^Enum.map(users, & &1.email)
         )
       )
 
@@ -63,7 +67,14 @@ defmodule Castmill.SupportAccessLockingTest do
       Repo.delete_all(from(n in Castmill.Networks.Network, where: n.id == ^network.id))
     end)
 
-    %{organization: organization, manager: manager, network: network}
+    %{
+      organization: organization,
+      manager: manager,
+      network: network,
+      customer: customer,
+      co_admin: co_admin,
+      staff_admin: hd(staff_admins)
+    }
   end
 
   defp in_own_session(fun) do
@@ -377,6 +388,65 @@ defmodule Castmill.SupportAccessLockingTest do
                where: i.organization_id == ^org.id and i.email == "new-admin@example.com"
              )
            )
+  end
+
+  # The dashboard checks the caller's right before a write and again under
+  # the write's locks (`authorize: true`): a caller demoted while the write
+  # waits for its locks is refused, and the grant is left as it was.
+  defp support_write(:convert, grant, actor_id),
+    do: SupportAccess.convert(grant, "admin", actor_id, authorize: true)
+
+  defp support_write(:extend, grant, actor_id),
+    do: SupportAccess.extend(grant, 1, actor_id, authorize: true)
+
+  defp support_write(:end, grant, actor_id),
+    do: SupportAccess.end_grant(grant, :revoked, actor_id, authorize: true)
+
+  defp assert_refused_after_demotion(grant, actor_id, action, demote) do
+    refute match?({:error, _}, SupportAccess.authorize(grant, actor_id, action))
+    parent = self()
+
+    demoting =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          {:ok, _} = demote.()
+          send(parent, :demoted)
+          receive do: (:commit -> :ok)
+        end)
+      end)
+
+    assert_receive :demoted, 5_000
+    writing = in_own_session(fn -> support_write(action, grant, actor_id) end)
+    await_blocked_or_done(writing)
+    send(demoting.pid, :commit)
+
+    assert {:ok, _} = Task.await(demoting, 5_000)
+    assert {:error, :forbidden} = Task.await(writing, 5_000)
+
+    expires_at = grant.expires_at
+    assert %{status: "active", expires_at: ^expires_at} = Repo.get!(SupportGrant, grant.id)
+    assert Organizations.get_user_role(grant.organization_id, grant.user_id) == :manager
+  end
+
+  for action <- [:convert, :extend, :end] do
+    test "#{action} by an organization admin demoted meanwhile is refused",
+         %{organization: org, manager: manager, customer: customer, co_admin: co_admin} do
+      {:ok, grant} = SupportAccess.grant(org, manager, actor_id: manager.id)
+      {:ok, _} = Organizations.add_user(org.id, co_admin.id, :admin)
+
+      assert_refused_after_demotion(grant, customer.id, unquote(action), fn ->
+        Organizations.update_role(org.id, customer.id, :editor, broadcast: false)
+      end)
+    end
+  end
+
+  test "end by a network admin demoted meanwhile is refused",
+       %{organization: org, manager: manager, network: network, staff_admin: staff_admin} do
+    {:ok, grant} = SupportAccess.grant(org, manager, actor_id: manager.id)
+
+    assert_refused_after_demotion(grant, staff_admin.id, :end, fn ->
+      Castmill.Networks.set_network_role(staff_admin.id, network.id, :manager)
+    end)
   end
 
   # Account deletion locks the user's networks_users rows, then the members

@@ -12,7 +12,9 @@ defmodule CastmillWeb.SupportAccessController do
     * `DELETE .../support-access/grants/:id` ends a grant: the grantee
       leaves, permanent admins and network admins revoke it.
 
-  Who may extend, end or convert is decided by `SupportAccess.authorize/3`.
+  Who may extend, end or convert is decided by `SupportAccess.authorize/3`:
+  checked before the write and again inside its transaction, under its locks
+  (`authorize: true`), so a role change committed meanwhile is respected.
   """
   use CastmillWeb, :controller
   use CastmillWeb.AccessActorBehaviour
@@ -24,6 +26,9 @@ defmodule CastmillWeb.SupportAccessController do
   alias Castmill.SupportAccess
 
   action_fallback(CastmillWeb.FallbackController)
+
+  # The writes check the caller's right again under their locks.
+  @recheck [authorize: true]
 
   @impl CastmillWeb.AccessActorBehaviour
   def check_access(actor_id, _action, %{"organization_id" => organization_id}) do
@@ -69,8 +74,8 @@ defmodule CastmillWeb.SupportAccessController do
 
     {action, run} =
       case params do
-        %{"convert" => role} -> {:convert, &SupportAccess.convert(&1, role, actor_id)}
-        %{"days" => days} -> {:extend, &SupportAccess.extend(&1, days, actor_id)}
+        %{"convert" => role} -> {:convert, &SupportAccess.convert(&1, role, actor_id, @recheck)}
+        %{"days" => days} -> {:extend, &SupportAccess.extend(&1, days, actor_id, @recheck)}
         _ -> {:invalid, nil}
       end
 
@@ -89,7 +94,7 @@ defmodule CastmillWeb.SupportAccessController do
 
     with {:ok, grant} <- fetch_grant(organization_id, id),
          {:ok, reason} <- SupportAccess.authorize(grant, actor_id, :end),
-         {:ok, grant} <- SupportAccess.end_grant(grant, reason, actor_id) do
+         {:ok, grant} <- SupportAccess.end_grant(grant, reason, actor_id, @recheck) do
       json(conn, %{data: grant})
     else
       error -> render_error(conn, error)

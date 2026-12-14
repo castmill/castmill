@@ -20,12 +20,15 @@ defmodule Castmill.SupportAccess do
   Grants never go through `Organizations.remove_user/3`: ending one is not
   subject to the last-organization or last-admin rules.
 
-  Locking: writes lock the grant row (`FOR UPDATE`). `grant/3`, `convert/3`
+  Locking: writes lock the grant row (`FOR UPDATE`). `grant/3`, `convert/4`
   and `Organizations.remove_user/3` also take the organization's members
   lock, and they take it first, so nothing waits for the members lock while
   holding a grant. Ending a grant locks its membership row before deleting
   it. Losing network staff status ends the user's grants in the same
   transaction, under their networks_users row lock (`close_user_grants/3`).
+  Writes made with `authorize: true` check the actor's right again: they
+  lock the actor's networks_users row and the members lock before the grant,
+  and the actor's organizations_users row after it.
   Lock order: network row, networks_users row, members lock, grants,
   organizations_users rows (account deletion takes the user's networks_users
   rows first too, `Networks.lock_user_networks/1`). Organization deletion
@@ -321,6 +324,36 @@ defmodule Castmill.SupportAccess do
     end
   end
 
+  # `authorize: true` (`extend/4`, `convert/4`, `end_grant/4`): the actor's
+  # right (`authorize/3`) is checked again inside the write's transaction, so
+  # a check made before it cannot be outdated by a role change that commits
+  # while the write waits for its locks. `lock_authority/3` runs first: it
+  # locks the actor's network membership and the members lock, in the lock
+  # order. `reauthorize!/4` runs once the grant is locked: it locks the
+  # actor's membership row (after the grants, as the lock order requires),
+  # so a demotion either commits first and is seen, or waits for the write.
+  defp lock_authority(%SupportGrant{} = grant, actor_id, opts) do
+    if Keyword.get(opts, :authorize, false) do
+      Networks.lock_network_role(actor_id, grant.network_id)
+      Organizations.lock_members(grant.organization_id)
+    end
+
+    :ok
+  end
+
+  defp reauthorize!(%SupportGrant{} = grant, actor_id, action, opts) do
+    if Keyword.get(opts, :authorize, false) do
+      Organizations.lock_membership(grant.organization_id, actor_id)
+
+      case authorize(grant, actor_id, action) do
+        {:error, reason} -> Repo.rollback(reason)
+        _ -> :ok
+      end
+    end
+
+    :ok
+  end
+
   # ---------------------------------------------------------------------------
   # Writes
   # ---------------------------------------------------------------------------
@@ -444,10 +477,14 @@ defmodule Castmill.SupportAccess do
   `actor_id` is nil for the system.
 
   Idempotent: returns `{:error, :not_active}` when the grant had already
-  ended.
+  ended. With `authorize: true`, `{:error, :forbidden}` when the actor may
+  no longer end it (checked under the write's locks).
   """
-  def end_grant(%SupportGrant{} = grant, reason, actor_id) do
-    Repo.transaction(fn -> end_grant_in_transaction(grant, reason, actor_id) end)
+  def end_grant(%SupportGrant{} = grant, reason, actor_id, opts \\ []) do
+    Repo.transaction(fn ->
+      lock_authority(grant, actor_id, opts)
+      end_grant_in_transaction(grant, reason, actor_id, opts)
+    end)
     |> case do
       {:ok, grant} ->
         after_grants_ended([grant])
@@ -462,25 +499,34 @@ defmodule Castmill.SupportAccess do
   # The database part of `end_grant/3`, inside the caller's transaction
   # (rolls back with `:not_active`). Once committed, pass the ended grant to
   # `after_grants_ended/1`.
-  def end_grant_in_transaction(%SupportGrant{id: id}, reason, actor_id) do
+  def end_grant_in_transaction(%SupportGrant{id: id}, reason, actor_id, opts \\ []) do
     case lock_active(from(g in SupportGrant, where: g.id == ^id)) do
-      [grant] -> close!(grant, reason, actor_id)
-      [] -> Repo.rollback(:not_active)
+      [grant] ->
+        reauthorize!(grant, actor_id, :end, opts)
+        close!(grant, reason, actor_id)
+
+      [] ->
+        Repo.rollback(:not_active)
     end
   end
 
   @doc """
   Extends an active, unexpired grant by `days` (clamped to the network's
   limits); the end is never more than `max_days` from now. Returns
-  `{:ok, grant}`, `{:error, :not_active}` or `{:error, :limit_reached}`.
+  `{:ok, grant}`, `{:error, :not_active}` or `{:error, :limit_reached}`
+  (`{:error, :forbidden}` with `authorize: true`, see `end_grant/4`).
   """
-  def extend(%SupportGrant{id: id}, days, actor_id) do
+  def extend(%SupportGrant{id: id} = grant, days, actor_id, opts \\ []) do
     Repo.transaction(fn ->
+      lock_authority(grant, actor_id, opts)
+
       grant =
         case lock_active(from(g in SupportGrant, where: g.id == ^id)) do
           [grant] -> grant
           [] -> Repo.rollback(:not_active)
         end
+
+      reauthorize!(grant, actor_id, :extend, opts)
 
       now = Repo.db_now()
       if DateTime.compare(grant.expires_at, now) != :gt, do: Repo.rollback(:not_active)
@@ -525,11 +571,17 @@ defmodule Castmill.SupportAccess do
   `role` (any role, admin included): the grant ends as `converted` and the
   membership stays, without expiry. The member must fit in the `users`
   quota. Returns `{:ok, grant}` or `{:error, :invalid_role | :not_active |
-  :quota_exceeded}`.
+  :quota_exceeded}` (`:forbidden` with `authorize: true`, see `end_grant/4`).
   """
-  def convert(%SupportGrant{id: id, organization_id: organization_id}, role, actor_id) do
+  def convert(
+        %SupportGrant{id: id, organization_id: organization_id} = grant,
+        role,
+        actor_id,
+        opts \\ []
+      ) do
     with {:ok, role} <- cast_role(role) do
       Repo.transaction(fn ->
+        lock_authority(grant, actor_id, opts)
         Organizations.lock_members(organization_id)
 
         grant =
@@ -537,6 +589,8 @@ defmodule Castmill.SupportAccess do
             [grant] -> grant
             [] -> Repo.rollback(:not_active)
           end
+
+        reauthorize!(grant, actor_id, :convert, opts)
 
         # The active membership must be this grant's: an expired grant's
         # membership may have been replaced by an accepted invitation.
