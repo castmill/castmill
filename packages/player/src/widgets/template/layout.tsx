@@ -341,6 +341,8 @@ export const Layout: Component<LayoutProps> = (props) => {
     if (props.timeline.isRunning()) {
       // Give a small delay to ensure container children have mounted and set up their play overrides
       startTimer = setTimeout(() => {
+        // The parent may have paused (without unloading us) meanwhile.
+        if (!props.timeline.isRunning()) return;
         timeline.play(props.timeline.time - timelineItem.start);
       }, 0);
     }
