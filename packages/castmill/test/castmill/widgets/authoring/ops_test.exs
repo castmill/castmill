@@ -237,7 +237,7 @@ defmodule Castmill.Widgets.Authoring.OpsTest do
     end
 
     test "node_id_at/2 finds the deepest node of a pointer", %{document: document} do
-      nodes = Ops.nodes(document["template"])
+      nodes = document["template"] |> Ops.nodes() |> Ops.node_index()
 
       assert Ops.node_id_at(nodes, "/template/components/1/components/0/style/color") == "c"
       assert Ops.node_id_at(nodes, "/template/components/1/name") == "b"

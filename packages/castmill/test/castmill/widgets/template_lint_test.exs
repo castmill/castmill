@@ -588,6 +588,31 @@ defmodule Castmill.Widgets.TemplateLintTest do
     assert byte_size(Jason.encode!(report)) < 100_000
   end
 
+  test "Validation.report annotates only the findings it can list" do
+    template = Map.new(1..500, &{"bogus#{&1}", 1}) |> Map.put("type", "group")
+
+    report =
+      Validation.report(%{"template" => template},
+        annotate: fn finding ->
+          send(self(), :annotated)
+          Map.put(finding, :node_id, "n")
+        end
+      )
+
+    assert report.warnings == 500
+    assert report.truncated
+    assert Enum.all?(report.findings, &(&1.node_id == "n"))
+    assert annotations() == 200
+  end
+
+  defp annotations(count \\ 0) do
+    receive do
+      :annotated -> annotations(count + 1)
+    after
+      0 -> count
+    end
+  end
+
   describe "Validation.template_warnings" do
     test "adds lint warnings to the binding warnings returned on upload" do
       widget = %Widget{

@@ -683,7 +683,7 @@ defmodule Castmill.Widgets.Authoring do
     # providers are validated against it.
     meta = Repo.one(from(w in Widget, where: w.id == ^draft.widget_id, select: w.meta))
 
-    nodes = Ops.nodes(draft.template)
+    nodes = draft.template |> Ops.nodes() |> Ops.node_index()
 
     Validation.report(Map.put(widget, "meta", meta),
       data: fixture && resolved_values(fixture["data"] || %{}, document),
