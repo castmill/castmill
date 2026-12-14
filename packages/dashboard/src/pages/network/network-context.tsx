@@ -62,21 +62,29 @@ export const NetworkProvider: Component<{
   const isNetworkManager = () => store.network?.role === 'manager';
   const [managerView, setManagerView] = createSignal(false);
 
+  // The latest load wins: an older answer (e.g. from before a demotion)
+  // must not restore admin-only data.
+  let loadRequest = 0;
+
   const loadNetworkData = async () => {
+    const request = ++loadRequest;
+    const stale = () => request !== loadRequest;
     setLoading(true);
     setError(null);
+    // Data and view from a previous role must not outlive it.
+    setSettings(null);
+    setStats(null);
+    setManagerView(false);
 
     try {
       if (!isNetworkAdmin() && isNetworkManager()) {
         setManagerView(true);
         setError(props.managerAccess ? null : 'manager_only');
-        setLoading(false);
         return;
       }
 
       if (!isNetworkAdmin()) {
         setError('not_admin');
-        setLoading(false);
         return;
       }
 
@@ -84,25 +92,30 @@ export const NetworkProvider: Component<{
         NetworkService.getSettings(),
         NetworkService.getStats(),
       ]);
+      if (stale()) return;
 
       setSettings(settingsData);
       setStats(statsData);
     } catch (err) {
+      if (stale()) return;
       console.error('Failed to load network data:', err);
       setError(
         err instanceof Error ? err.message : 'Failed to load network data'
       );
     } finally {
-      setLoading(false);
+      if (!stale()) setLoading(false);
     }
   };
 
   // The admin status loads with the dashboard: on a direct link to a network
-  // page it can still be pending, so wait for it before denying access.
+  // page it can still be pending, so wait for it before denying access. A
+  // role refresh (promotion or demotion) keeps it loaded, so the access
+  // decision also reruns whenever the role changes.
   createEffect(
     on(
-      () => store.network?.loaded,
-      (loaded) => {
+      () =>
+        [store.network?.loaded, isNetworkAdmin(), store.network?.role] as const,
+      ([loaded]) => {
         if (loaded) void loadNetworkData();
       }
     )

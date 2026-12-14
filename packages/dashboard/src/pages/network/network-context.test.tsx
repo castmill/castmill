@@ -129,6 +129,125 @@ describe('NetworkProvider', () => {
     expect(screen.queryByText(/access denied/i)).not.toBeInTheDocument();
   });
 
+  describe('role changes while a page is open', () => {
+    const adminState = () =>
+      createStore<{
+        network: { loaded: boolean; isAdmin: boolean; role?: string };
+      }>({ network: { loaded: true, isAdmin: true, role: 'admin' } });
+
+    it('deny an admin page and clear its data when the admin is demoted', async () => {
+      vi.mocked(NetworkService.getSettings).mockResolvedValue(mockSettings);
+      vi.mocked(NetworkService.getStats).mockResolvedValue(mockStats);
+      const [state, setState] = adminState();
+      mockStoreState = state;
+
+      renderProvider();
+      await waitFor(() =>
+        expect(screen.getByTestId('name').textContent).toBe('Test Network')
+      );
+
+      setState('network', { isAdmin: false, role: undefined });
+
+      await waitFor(() =>
+        expect(screen.getByText(/access denied/i)).toBeInTheDocument()
+      );
+      expect(screen.queryByTestId('name')).not.toBeInTheDocument();
+    });
+
+    it('send a demoted admin from an admin page to the organizations', async () => {
+      vi.mocked(NetworkService.getSettings).mockResolvedValue(mockSettings);
+      vi.mocked(NetworkService.getStats).mockResolvedValue(mockStats);
+      const [state, setState] = adminState();
+      mockStoreState = state;
+      const Location = () => (
+        <div data-testid="location">{useLocation().pathname}</div>
+      );
+      const history = createMemoryHistory();
+      history.set({ value: '/network/settings', replace: true, scroll: false });
+      vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+
+      render(() => (
+        <I18nProvider>
+          <MemoryRouter history={history}>
+            <Route
+              path="/network/settings"
+              component={() => (
+                <NetworkProvider>
+                  <ContextConsumer />
+                </NetworkProvider>
+              )}
+            />
+            <Route path="/network/organizations" component={Location} />
+          </MemoryRouter>
+        </I18nProvider>
+      ));
+      await waitFor(() =>
+        expect(screen.getByTestId('name').textContent).toBe('Test Network')
+      );
+
+      setState('network', { isAdmin: false, role: 'manager' });
+
+      await waitFor(() =>
+        expect(screen.getByTestId('location').textContent).toBe(
+          '/network/organizations'
+        )
+      );
+    });
+
+    it('load the admin data when a manager is promoted', async () => {
+      vi.mocked(NetworkService.getSettings).mockResolvedValue(mockSettings);
+      vi.mocked(NetworkService.getStats).mockResolvedValue(mockStats);
+      const [state, setState] = createStore<{
+        network: { loaded: boolean; isAdmin: boolean; role?: string };
+      }>({ network: { loaded: true, isAdmin: false, role: 'manager' } });
+      mockStoreState = state;
+
+      render(() => (
+        <I18nProvider>
+          <NetworkProvider managerAccess>
+            <ContextConsumer />
+          </NetworkProvider>
+        </I18nProvider>
+      ));
+      await waitFor(() =>
+        expect(screen.getByTestId('loading').textContent).toBe('false')
+      );
+      expect(NetworkService.getSettings).not.toHaveBeenCalled();
+
+      setState('network', { isAdmin: true, role: 'admin' });
+
+      await waitFor(() =>
+        expect(screen.getByTestId('name').textContent).toBe('Test Network')
+      );
+    });
+
+    it('ignore an admin load that answers after a demotion', async () => {
+      let resolveSettings!: (s: typeof mockSettings) => void;
+      vi.mocked(NetworkService.getSettings).mockReturnValue(
+        new Promise((resolve) => (resolveSettings = resolve))
+      );
+      vi.mocked(NetworkService.getStats).mockResolvedValue(mockStats);
+      const [state, setState] = adminState();
+      mockStoreState = state;
+
+      renderProvider();
+      await waitFor(() =>
+        expect(NetworkService.getSettings).toHaveBeenCalled()
+      );
+
+      setState('network', { isAdmin: false, role: undefined });
+      await waitFor(() =>
+        expect(screen.getByText(/access denied/i)).toBeInTheDocument()
+      );
+
+      resolveSettings(mockSettings);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(screen.getByText(/access denied/i)).toBeInTheDocument();
+      expect(screen.queryByTestId('name')).not.toBeInTheDocument();
+    });
+  });
+
   it('shows error state when API fails', async () => {
     vi.mocked(NetworkService.getSettings).mockRejectedValue(
       new Error('Network error')
