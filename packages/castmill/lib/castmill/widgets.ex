@@ -549,21 +549,47 @@ defmodule Castmill.Widgets do
 
   Fails with `{:error, {:in_use, organization_ids}}` if organizations that use the
   widget in their playlists would lose access, so existing playlists never reference
-  widgets their organization cannot use.
+  widgets their organization cannot use, and with `{:error, :not_found}` if the widget
+  no longer exists.
   """
-  def set_widget_scope(%Widget{} = widget, attrs) do
-    Repo.transaction(fn ->
-      lock_widget!(widget.id)
-      widget = Repo.get!(Widget, widget.id)
+  def set_widget_scope(%Widget{} = widget, attrs), do: set_widget_scope(widget, attrs, 3)
 
-      with {:ok, updated} <- widget |> Widget.scope_changeset(attrs) |> Repo.update(),
+  defp set_widget_scope(widget, attrs, attempts) do
+    Repo.transaction(fn ->
+      # Deleting an organization or a network locks it before its widgets:
+      # lock the current and the new owners first (`NetworkAccess.lock_owners/2`)
+      # and start again (when not in an outer transaction) if another transfer
+      # moved the widget meanwhile.
+      with %Widget{} = current <- Repo.get(Widget, widget.id),
+           new = Widget.scope_changeset(current, attrs),
+           :ok <-
+             Castmill.Widgets.NetworkAccess.lock_owners(
+               [current.organization_id, Ecto.Changeset.get_field(new, :organization_id)],
+               [current.network_id, Ecto.Changeset.get_field(new, :network_id)]
+             ),
+           %Widget{} = widget <-
+             Repo.one(from(w in Widget, where: w.id == ^widget.id, lock: "FOR UPDATE")),
+           true <- owners(widget) == owners(current) || {:error, :scope_changed},
+           {:ok, updated} <- widget |> Widget.scope_changeset(attrs) |> Repo.update(),
            :ok <- ensure_users_keep_access(updated) do
         updated
       else
+        nil -> Repo.rollback(:not_found)
         {:error, reason} -> Repo.rollback(reason)
       end
     end)
+    |> case do
+      {:error, :scope_changed} when attempts > 1 ->
+        if Repo.in_transaction?(),
+          do: {:error, :scope_changed},
+          else: set_widget_scope(widget, attrs, attempts - 1)
+
+      result ->
+        result
+    end
   end
+
+  defp owners(%Widget{} = widget), do: {widget.organization_id, widget.network_id}
 
   @doc """
   Enables a restricted system or network widget for an organization. Network widgets

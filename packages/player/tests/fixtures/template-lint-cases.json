@@ -11417,6 +11417,229 @@
       ]
     },
     {
+      "name": "groups whose videos are filtered on different values of one key are alternatives",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "group",
+              "name": "a",
+              "components": [
+                {
+                  "type": "video",
+                  "name": "va",
+                  "opts": {
+                    "url": "a.mp4"
+                  },
+                  "filter": {
+                    "options.mode": "a"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "group",
+              "name": "b",
+              "components": [
+                {
+                  "type": "group",
+                  "name": "inner",
+                  "components": [
+                    {
+                      "type": "video",
+                      "name": "vb",
+                      "opts": {
+                        "url": "a.mp4"
+                      },
+                      "filter": {
+                        "options.mode": "b"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "group",
+              "name": "c",
+              "components": [
+                {
+                  "type": "video",
+                  "name": "vc",
+                  "opts": {
+                    "url": "a.mp4"
+                  },
+                  "filter": {
+                    "options.mode": "c"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "video",
+              "name": "always",
+              "opts": {
+                "url": "a.mp4"
+              }
+            }
+          ]
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "videos filtered on context keys in groups of different contexts add up",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "group",
+              "name": "a",
+              "context": {
+                "key": "options.first"
+              },
+              "components": [
+                {
+                  "type": "video",
+                  "name": "va",
+                  "opts": {
+                    "url": "a.mp4"
+                  },
+                  "filter": {
+                    "$.kind": "a"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "group",
+              "name": "b",
+              "context": {
+                "key": "options.second"
+              },
+              "components": [
+                {
+                  "type": "video",
+                  "name": "vb",
+                  "opts": {
+                    "url": "a.mp4"
+                  },
+                  "filter": {
+                    "$.kind": "b"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "group",
+              "name": "c",
+              "context": {
+                "key": "options.third"
+              },
+              "components": [
+                {
+                  "type": "video",
+                  "name": "vc",
+                  "opts": {
+                    "url": "a.mp4"
+                  },
+                  "filter": {
+                    "$.kind": "c"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "too-many-videos",
+          "path": "/template/components/0/components/0",
+          "node_name": "va",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "too-many-videos",
+          "path": "/template/components/1/components/0",
+          "node_name": "vb",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "too-many-videos",
+          "path": "/template/components/2/components/0",
+          "node_name": "vc",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "name": "css comments are blanked after strings and before url()",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "display": "/* grid */ flex /* grid",
+            "font-family": "\"url(\", var(--font), sans-serif",
+            "flex-direction": "/* \" */ var(--dir)",
+            "width": "\"/*\" calc(1px + var(--w))",
+            "background-image": "url(a/*b.png), /* url( */ var(--bg)"
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/background-image",
+          "node_name": "root",
+          "params": {
+            "property": "background-image",
+            "feature": "var()"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/flex-direction",
+          "node_name": "root",
+          "params": {
+            "property": "flex-direction",
+            "feature": "var()"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/font-family",
+          "node_name": "root",
+          "params": {
+            "property": "font-family",
+            "feature": "var()"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/width",
+          "node_name": "root",
+          "params": {
+            "property": "width",
+            "feature": "var()"
+          }
+        }
+      ]
+    },
+    {
       "name": "animations of a component that ignores them are never read",
       "widget": {
         "template": {

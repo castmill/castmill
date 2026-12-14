@@ -874,5 +874,28 @@ defmodule Castmill.Widgets.PackagesTest do
       assert Migration.package_dirs(zip, counting) ==
                Enum.sort([dir, "widget-assets/esc/fedcba9876543210/"])
     end
+
+    test "decodes every JSON string escape in a widget.json larger than the limit" do
+      alias Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs, as: Migration
+
+      # Valid JSON for `widget-assets/other/0123456789abcdef/` and
+      # `widget-assets/uni/fedcba9876543210/`; an escaped backslash is not a slash.
+      unicode = ~S(widget-assets\u002fother\u002F0123456789abcdef\u002f)
+      mixed = ~S(widget\u002dassets/uni\/fedcba98765432\u00310/)
+      not_dir = ~S(widget-assets\\u002fno\\u002f0123456789abcdef\\u002f)
+      padding = :binary.copy(" ", 10 * 1024 * 1024 + 1)
+
+      huge =
+        ~s({"a":"#{unicode}a.png","pad":"#{padding}","b":"#{mixed}b.png","c":"#{not_dir}"})
+
+      assert Jason.decode!(huge)["a"] == "widget-assets/other/0123456789abcdef/a.png"
+
+      expected = ["widget-assets/other/0123456789abcdef/", "widget-assets/uni/fedcba9876543210/"]
+
+      for opts <- [[:memory], [:memory, uncompress: :all]] do
+        {:ok, {_name, zip}} = :zip.create(~c"package.zip", [{~c"widget.json", huge}], opts)
+        assert Migration.package_dirs(zip) == expected
+      end
+    end
   end
 end
