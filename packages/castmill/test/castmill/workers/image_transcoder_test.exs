@@ -90,6 +90,34 @@ defmodule Castmill.Workers.ImageTranscoderTest do
     assert Quotas.get_quota_used_for_organization(organization.id, :storage) == @reserved
   end
 
+  test "outputs of an attempt that fails midway are kept for a retry, then deleted", %{
+    organization: organization,
+    media: media
+  } do
+    path = Path.join(System.tmp_dir!(), "image_transcoder_#{media.id}.png")
+    Image.new!(64, 64, color: :red) |> Image.write!(path)
+    on_exit(fn -> File.rm(path) end)
+    dir = Path.join([Helpers.static_dir(), "medias", organization.id, "#{media.id}"])
+    thumbnail = Path.join(dir, "thumbnail.png")
+    # The preview can't be written: the attempt fails after storing the thumbnail.
+    File.mkdir_p!(Path.join(dir, "preview.png"))
+
+    capture_log(fn ->
+      assert {:error, _} = ImageTranscoder.process(job(media, "file://" <> path, attempts: 3))
+    end)
+
+    Castmill.StorageCleanups.run()
+    assert File.exists?(thumbnail)
+
+    capture_log(fn ->
+      assert {:error, _} = ImageTranscoder.process(job(media, "file://" <> path))
+    end)
+
+    assert Repo.get!(Media, media.id).status == :failed
+    Castmill.StorageCleanups.run()
+    refute File.exists?(thumbnail)
+  end
+
   test "a job for a media that is no longer transcoding leaves it alone", %{
     organization: organization,
     media: media

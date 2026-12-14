@@ -48,6 +48,24 @@ defmodule Castmill.Workers.Helpers do
   end
 
   @doc """
+  Tracks output files a transcoding job of `media_id` just stored
+  (`Castmill.StorageCleanups`, kind `"file"`): kept while the media is
+  transcoding, then deleted unless its completion stored a file record for
+  them. So outputs of an attempt that fails for good, crashes, or whose media
+  (or organization) is deleted meanwhile are not left behind.
+  """
+  def track_outputs(media_id, organization_id, uris) do
+    Castmill.StorageCleanups.record(
+      for uri <- uris,
+          do:
+            {"file",
+             %{"uri" => uri, "organization_id" => organization_id, "media_id" => media_id}}
+    )
+
+    :ok
+  end
+
+  @doc """
   Ends a failed transcoding attempt: unless BullMQ will retry it, fails its
   media (see `fail_transcode/3`).
   """

@@ -79,6 +79,26 @@ defmodule Castmill.Workers.JobRecoveryTest do
     refute File.exists?(path)
   end
 
+  test "the daily maintenance job fails uploads whose reservation lapsed", %{
+    organization: organization
+  } do
+    media = uploading_media(organization, [])
+    past = DateTime.utc_now() |> DateTime.add(-60, :second) |> DateTime.truncate(:second)
+
+    Repo.update_all(from(m in Media, where: m.id == ^media.id),
+      set: [status: :transcoding, status_message: "50", reserved_until: past]
+    )
+
+    capture_log(fn ->
+      assert :ok =
+               Castmill.Workers.FeedMediaCleanup.process(
+                 BullMQ.Job.new("maintenance", "feed_media_cleanup", %{})
+               )
+    end)
+
+    assert Repo.get!(Media, media.id).status == :failed
+  end
+
   # Runs on real connections: the recovery must wait on, and then respect, a
   # reservation renewed by a transaction that commits while it runs.
   test "does not fail an upload whose reservation is renewed while recovery waits" do

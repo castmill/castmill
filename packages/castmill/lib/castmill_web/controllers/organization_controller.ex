@@ -552,6 +552,9 @@ defmodule CastmillWeb.OrganizationController do
   # Inserting the widget first reserves its slug (unique index): a concurrent upload of
   # the same slug waits on it and fails before touching storage. So only this upload
   # writes the slug's assets directory, and only it removes it again on failure.
+  # The insert holds the name lock until commit (`Widget.lock_names/1`), so cleanups
+  # of a deleted widget of the slug (`Castmill.Widgets.Packages.delete_local_assets/1`)
+  # wait for it.
   defp create_widget_with_assets(organization_id, widget_data, widget_slug, assets) do
     alias Castmill.Widgets.AssetStorage
 

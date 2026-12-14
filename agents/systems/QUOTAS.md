@@ -116,8 +116,16 @@ not reported progress for `Quotas.upload_reservation_ttl_hours/0` (24 hours;
 each `Resources.update_media_transcode/2` progress update renews
 `reserved_until`, and video progress is continuous) stops counting, so a lost
 job cannot block uploads forever. `Castmill.Workers.JobRecovery` uses the
-same rule: on startup it re-enqueues stuck media that still reserves storage
-and marks the rest `:failed`.
+same rule: on startup and daily (from the maintenance job,
+`Castmill.Workers.FeedMediaCleanup`) it re-enqueues stuck media that still
+reserves storage and marks the rest `:failed`. Failure messages are cut to
+the column's 255 characters so a long decoder error can't stop the failure.
+
+Each transcoder output is tracked as a `"file"` storage cleanup with its
+`media_id` right after it is stored (`Helpers.track_outputs/3`): kept while
+the media is transcoding, then deleted unless a file record uses it, so the
+outputs of an attempt that fails for good, crashes, or whose media or
+organization is deleted are not left behind.
 
 Transcoders only change a media that still reserves storage
 (`Quotas.reserving_uploads/1`, used by `Resources.update_media_transcode/2`

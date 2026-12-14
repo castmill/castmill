@@ -1,7 +1,9 @@
 defmodule Castmill.Workers.FeedMediaCleanup do
   @moduledoc """
   Daily BullMQ job that removes feed media no longer referenced (or left by
-  deleted feeds) and re-queues lost downloads. See `Castmill.Feeds.Media.cleanup/0`.
+  deleted feeds) and re-queues lost downloads (see `Castmill.Feeds.Media.cleanup/0`),
+  retries storage cleanups, releases orphaned widget assets and recovers stuck
+  media transcodes (`Castmill.Workers.JobRecovery`).
   """
 
   require Logger
@@ -23,6 +25,11 @@ defmodule Castmill.Workers.FeedMediaCleanup do
 
     # Release widget assets kept only by references that are gone now
     Castmill.Widgets.Packages.release_deferred_assets()
+    Castmill.Widgets.Packages.release_orphaned_local_assets()
+
+    # Fail uploads whose reservation lapsed and re-queue lost transcodes, also
+    # on nodes that have not restarted since
+    Castmill.Workers.JobRecovery.recover_all()
     :ok
   end
 

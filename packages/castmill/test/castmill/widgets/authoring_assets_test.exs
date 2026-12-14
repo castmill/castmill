@@ -696,8 +696,84 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     assert {:error, :quota_exceeded} =
              Authoring.clone(ctx.organization.id, ctx.user.id, source.id)
 
+    # Kept while a widget has the slug.
+    Packages.delete_local_assets(clone.slug)
+    assert Authoring.storage_used(ctx.organization.id) == size
+    assert File.dir?(AssetStorage.widget_assets_dir(clone.slug))
+
+    Repo.delete!(clone)
     Packages.delete_local_assets(clone.slug)
     assert Authoring.storage_used(ctx.organization.id) == 0
+    refute File.exists?(AssetStorage.widget_assets_dir(clone.slug))
+  end
+
+  test "a clone whose copy of local assets fails leaves no copy behind", ctx do
+    source = zip_widget(ctx)
+    unreadable = Path.join(AssetStorage.widget_assets_dir(source.slug), "images/b.png")
+    File.write!(unreadable, image(10))
+    File.chmod!(unreadable, 0o000)
+    on_exit(fn -> File.chmod(unreadable, 0o644) end)
+    name = "Partial copy #{System.unique_integer([:positive])}"
+    slug = Packages.slugify(name)
+    on_exit(fn -> AssetStorage.delete_assets(slug) end)
+
+    assert {:error, "Failed to copy assets: " <> _} =
+             Authoring.clone(ctx.organization.id, ctx.user.id, source.id, name)
+
+    refute File.exists?(AssetStorage.widget_assets_dir(slug))
+    assert Authoring.storage_used(ctx.organization.id) == 0
+  end
+
+  test "a clone's copy of local assets replaces files left under its slug", ctx do
+    source = zip_widget(ctx)
+    name = "Reused slug #{System.unique_integer([:positive])}"
+    slug = Packages.slugify(name)
+    leftover = Path.join(AssetStorage.widget_assets_dir(slug), "images/old.png")
+    File.mkdir_p!(Path.dirname(leftover))
+    File.write!(leftover, image(10))
+    on_exit(fn -> AssetStorage.delete_assets(slug) end)
+
+    assert {:ok, %{widget: %{slug: ^slug}}} =
+             Authoring.clone(ctx.organization.id, ctx.user.id, source.id, name)
+
+    refute File.exists?(leftover)
+    assert File.exists?(Path.join(AssetStorage.widget_assets_dir(slug), "images/a.png"))
+  end
+
+  test "the daily sweep deletes stale local asset directories no widget has", ctx do
+    source = zip_widget(ctx)
+    stale = "orphan-#{System.unique_integer([:positive])}"
+    fresh = "orphan-#{System.unique_integer([:positive])}"
+
+    for slug <- [stale, fresh] do
+      File.mkdir_p!(Path.join(AssetStorage.widget_assets_dir(slug), "images"))
+      on_exit(fn -> AssetStorage.delete_assets(slug) end)
+    end
+
+    old = System.os_time(:second) - 25 * 3600
+
+    for slug <- [stale, source.slug],
+        do: File.touch!(AssetStorage.widget_assets_dir(slug), old)
+
+    Packages.release_orphaned_local_assets()
+
+    refute File.exists?(AssetStorage.widget_assets_dir(stale))
+    assert File.dir?(AssetStorage.widget_assets_dir(fresh))
+    assert File.dir?(AssetStorage.widget_assets_dir(source.slug))
+  end
+
+  test "an upload failing after storing its file leaves it to the next release", ctx do
+    widget = create(ctx)
+    body = image(10)
+    key = Packages.asset_key(widget.slug, "assets/images/logo.png", body)
+    # Aborts the transaction once the file is stored, so the manifest write raises.
+    Castmill.PublicStorage.Fake.on_put(fn -> Repo.query("SELECT 1/0") end)
+
+    assert_raise Postgrex.Error, fn -> put(ctx, widget, "logo", body) end
+    assert Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+
+    Packages.release_deferred_assets()
+    refute Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
   end
 
   test "a clone reserves its copy of local assets under the storage quota lock", ctx do

@@ -124,6 +124,8 @@ defmodule Castmill.Widgets.PackagesTest do
         Keyword.merge([store: ctx.store, delete: ctx.delete], opts)
       )
 
+  defp logo_key(ctx), do: Packages.asset_key(ctx.slug, "assets/images/logo.png", @logo)
+
   defp stored_keys do
     receive do
       {:stored, key, _body, _type} -> [key | stored_keys()]
@@ -328,7 +330,9 @@ defmodule Castmill.Widgets.PackagesTest do
 
       stored = stored_keys()
       assert length(stored) == 2
-      assert Enum.sort(deleted_keys()) == Enum.sort(stored)
+      # The logo's key was tracked before storing, so its deletion is tried too.
+      assert Enum.sort(stored) == Enum.sort(deleted_keys()) -- [logo_key(ctx)]
+      refute Repo.exists?(WidgetDeferredAsset)
     end
 
     test "refuses slugs used by other scopes and widgets the platform manages", ctx do
@@ -453,6 +457,21 @@ defmodule Castmill.Widgets.PackagesTest do
 
       assert is_nil(Integrations.get_integration_by_widget_and_name(widget.id, "listings"))
       assert Enum.map(Packages.list_versions(widget.id), & &1.version) == [1]
+    end
+
+    test "an install failing after storing its assets leaves them to the next release", ctx do
+      # Aborts the transaction once an asset is stored, so the install raises.
+      store = fn key, body, type ->
+        Repo.query("SELECT 1/0")
+        ctx.store.(key, body, type)
+      end
+
+      assert_raise Postgrex.Error, fn -> install(ctx, zip(widget_json(ctx)), store: store) end
+      stored = stored_keys()
+      assert length(stored) == 3
+
+      assert :ok = Packages.release_assets(ctx.slug, [], delete: ctx.delete)
+      assert Enum.sort(deleted_keys()) == Enum.sort(stored)
     end
 
     test "reports storage failures", ctx do

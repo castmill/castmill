@@ -1982,8 +1982,13 @@ defmodule Castmill.Resources do
   broadcasts the failure on `"resource:media:<id>"`. Only a media still
   reserving storage can fail (`update_media_transcode/2`). Returns `:ok` or
   `{:error, :not_transcoding}`.
+
+  The message is cut to the column's 255 codepoints: a longer one (such as a
+  decoder's error) must not stop the media from failing.
   """
   def fail_media_transcode(media_id, organization_id, message) do
+    message = Castmill.Text.truncate_codepoints(message, 255)
+
     Repo.transaction(fn ->
       Castmill.Quotas.lock_storage(organization_id)
 
