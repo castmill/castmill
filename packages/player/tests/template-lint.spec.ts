@@ -144,6 +144,229 @@ describe('template lint', () => {
     expect(big.reads).to.be.below(4 * small.reads);
   });
 
+  // Work is every proxy trap a template object hits: deterministic, unlike time.
+  const trapCounter = () => {
+    const counter = { reads: 0, counted: (value: object) => value };
+    const count = () => counter.reads++;
+    counter.counted = (value: object) =>
+      new Proxy(value, {
+        get: (target, key, receiver) => (
+          count(),
+          Reflect.get(target, key, receiver)
+        ),
+        has: (target, key) => (count(), Reflect.has(target, key)),
+        ownKeys: (target) => (count(), Reflect.ownKeys(target)),
+        getOwnPropertyDescriptor: (target, key) => (
+          count(),
+          Reflect.getOwnPropertyDescriptor(target, key)
+        ),
+      });
+    return counter;
+  };
+
+  it('finds the switches of a list item once for all its literal elements', () => {
+    const counter = trapCounter();
+    // A list of `count` literal elements whose item switches on an element key
+    // over 2000 cases.
+    const lint = (count: number) => {
+      const all: Record<string, string> = { default: '0' };
+      for (let i = 0; i < 2000; i++) all[`c${i}`] = `${i}px`;
+      const cases = counter.counted(all);
+      const items = Array.from({ length: count }, () => ({ k: 'c1' }));
+      const item = { switch: { key: '$.k', cases } };
+      counter.reads = 0;
+      const findings = lintTemplate({
+        template: {
+          type: 'group',
+          name: 'root',
+          style: { margin: { list: { items, item, join: ' ' } } },
+          components: [],
+        },
+      });
+      return { findings, reads: counter.reads };
+    };
+    const small = lint(50);
+    const big = lint(200);
+    expect(small.findings).to.deep.equal([]);
+    expect(big.findings).to.deep.equal([]);
+    // Four times the elements read the cases about as often, not four times.
+    expect(big.reads).to.be.below(2 * small.reads);
+  });
+
+  it('bounds what switch cases read from many list elements by the render budget', function () {
+    // Bounded by the work measure below; the timeout only stops a hang.
+    this.timeout(30000);
+    const counter = trapCounter();
+    // Layout containers a list lists from `count` literal elements, through a
+    // data switch whose `count` cases each read a key the elements lack.
+    const lint = (count: number) => {
+      const cases: Record<string, object> = { default: {} };
+      for (let i = 0; i < count; i++) cases[`c${i}`] = { key: '$.missing' };
+      const items = Array.from({ length: count }, () =>
+        counter.counted({ rect: {} })
+      );
+      const containers = {
+        list: { items, item: { switch: { key: 'options.s', cases } } },
+      };
+      counter.reads = 0;
+      const findings = lintTemplate({
+        template: { type: 'layout', name: 'root', opts: { containers } },
+      });
+      return { findings: project(findings), reads: counter.reads };
+    };
+    const small = lint(1000);
+    const big = lint(2000);
+    for (const { findings } of [small, big])
+      expect(findings.filter((f) => f.rule !== 'template-size')).to.deep.equal([
+        {
+          severity: 'warning',
+          rule: 'bindings-too-complex',
+          path: '/template',
+          node_name: null,
+          params: { limit: TEMPLATE_LINT_RULES.limits.renderedBytes },
+        },
+      ]);
+    // Past the budget the cases stop reading the elements: twice the cases
+    // and elements cost about the same work, not four times it.
+    expect(big.reads).to.be.below(1.5 * small.reads);
+  });
+
+  // Work is the budget the lint charges plus every element `concat` copies:
+  // deterministic, unlike time.
+  const copyingWork = (lint: () => any[]) => {
+    const concat = Array.prototype.concat;
+    let copied = 0;
+    Array.prototype.concat = function (this: any[], ...parts: any[]) {
+      copied += this.length;
+      for (const part of parts) copied += Array.isArray(part) ? part.length : 1;
+      return concat.apply(this, parts);
+    };
+    try {
+      const findings = lint();
+      return { findings: project(findings), work: lastLintWork() + copied };
+    } finally {
+      Array.prototype.concat = concat;
+    }
+  };
+
+  it('lists many layout container entries with work linear in their count', () => {
+    // Layout containers listed by a list of `count` literal items, then by a
+    // data switch of `count` cases.
+    const lint = (count: number) =>
+      copyingWork(() => {
+        const items = Array.from({ length: count }, () => ({}));
+        const cases: Record<string, object[]> = { default: [] };
+        for (let i = 0; i < count; i++) cases[`c${i}`] = [{}];
+        return lintTemplate({
+          template: {
+            type: 'group',
+            name: 'root',
+            components: [
+              {
+                type: 'layout',
+                name: 'a',
+                opts: { containers: { list: { items } } },
+              },
+              {
+                type: 'layout',
+                name: 'b',
+                opts: { containers: { switch: { key: 'options.s', cases } } },
+              },
+            ],
+          },
+        });
+      });
+    const small = lint(2000);
+    const big = lint(8000);
+    expect(small.findings).to.deep.equal([]);
+    expect(big.findings).to.deep.equal([]);
+    // Four times the entries cost about four times the work, not sixteen.
+    expect(big.work).to.be.below(6 * small.work);
+  });
+
+  it('merges the case labels of many switches on one key with linear work', () => {
+    // A margin joining `count` switches on one key, each with its own labels.
+    const lint = (count: number) =>
+      copyingWork(() => {
+        const concat = Array.from({ length: count }, (_, i) => ({
+          switch: {
+            key: 'options.s',
+            cases: { [`a${i}`]: '1px', [`b${i}`]: '2px', default: '0' },
+          },
+        }));
+        return lintTemplate({
+          template: {
+            type: 'group',
+            name: 'root',
+            style: { margin: { concat } },
+            components: [],
+          },
+        });
+      });
+    const small = lint(1000);
+    const big = lint(4000);
+    // Their combinations are too many to render, which the lint reports.
+    for (const { findings } of [small, big])
+      expect(findings.filter((f) => f.rule !== 'template-size')).to.deep.equal([
+        {
+          severity: 'warning',
+          rule: 'bindings-too-complex',
+          path: '/template',
+          node_name: null,
+          params: { limit: TEMPLATE_LINT_RULES.limits.renderedBytes },
+        },
+      ]);
+    // Four times the switches cost about four times the work, not sixteen.
+    expect(big.work).to.be.below(6 * small.work);
+  });
+
+  it('still checks the bindings of layout entries past the outcome budget', () => {
+    // A layout whose 400 switch cases each read 400 list elements uses up the
+    // outcome budget before the next layout is checked.
+    const cases: Record<string, object> = { default: {} };
+    for (let i = 0; i < 400; i++) cases[`c${i}`] = { key: '$.x' };
+    const items = Array.from({ length: 400 }, () => ({ x: { rect: {} } }));
+    const heavy = {
+      type: 'layout',
+      name: 'heavy',
+      opts: {
+        containers: {
+          list: { items, item: { switch: { key: 'options.s', cases } } },
+        },
+      },
+    };
+    const bad = {
+      type: 'layout',
+      name: 'bad',
+      opts: {
+        containers: {
+          switch: {
+            key: 'options.mode',
+            cases: { default: [{ playlist: { cond: { eq: 1 } } }] },
+          },
+        },
+      },
+    };
+    const findings = project(
+      lintTemplate({
+        template: {
+          type: 'group',
+          name: 'root',
+          components: [heavy, bad],
+        },
+      })
+    );
+    expect(
+      findings.map(({ severity, rule }) => `${severity} ${rule}`)
+    ).to.deep.equal([
+      'warning bindings-too-complex',
+      'error malformed-binding',
+    ]);
+    expect(findings[1].path).to.equal(
+      '/template/components/1/opts/containers/switch/cases/default/0/playlist/cond'
+    );
+  });
+
   it('keys with an index step only read what the steps after it reach', () => {
     const item = { style: { display: 'grid' }, c: [{ inner: {} }] };
     const layout = (key: string) => ({

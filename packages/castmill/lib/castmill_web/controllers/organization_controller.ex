@@ -741,6 +741,12 @@ defmodule CastmillWeb.OrganizationController do
         |> put_view(CastmillWeb.ChangesetJSON)
         |> render("error.json", changeset: changeset)
 
+      # The description would take the widget's draft over its budget.
+      {:error, {:invalid_document, message}} ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{error: message})
+
       {:error, reason} ->
         conn
         |> put_status(:bad_request)

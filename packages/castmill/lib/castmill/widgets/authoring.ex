@@ -302,7 +302,9 @@ defmodule Castmill.Widgets.Authoring do
   (`Widgets.update_organization_widget/2`). Its draft, if any, keeps the same
   description (`settings.description`, which publishing copies to the widget)
   through a write of its own, broadcast like other writes. Returns
-  `{:ok, widget}`, `{:error, :not_found}` or `{:error, changeset}`.
+  `{:ok, widget}`, `{:error, :not_found}`, `{:error, changeset}` or
+  `{:error, {:invalid_document, message}}` (the description would take the
+  draft over the budget of ops).
   """
   def update_details(organization_id, actor_id, widget_id, attrs) do
     # The description may newly reference stored assets.
@@ -326,7 +328,8 @@ defmodule Castmill.Widgets.Authoring do
   end
 
   # Writes a changed row description to the draft's settings, so an update
-  # that leaves the description alone keeps an unpublished draft edit.
+  # that leaves the description alone keeps an unpublished draft edit. Like an
+  # op, it can't grow the draft past the budget (`Ops.check_budget/2`).
   # Returns `{:ok, {draft, op} | nil}`.
   defp sync_description(
          %WidgetDraft{settings: settings} = draft,
@@ -342,7 +345,8 @@ defmodule Castmill.Widgets.Authoring do
       settings = Map.put(settings, "description", description)
       document = %{WidgetDraft.document(draft) | "settings" => settings}
 
-      with {:ok, draft} <- write(draft, document, [op], [op["path"]], actor_id),
+      with :ok <- op_within_budget(draft, op),
+           {:ok, draft} <- write(draft, document, [op], [op["path"]], actor_id),
            do: {:ok, {draft, op}}
     end
   end
@@ -835,7 +839,8 @@ defmodule Castmill.Widgets.Authoring do
 
   Returns `{:ok, %{draft, report, reference}}` or `{:error, reason}`:
   `:not_found`, `{:invalid_asset, message}`, `:asset_in_use`, `:quota_exceeded`,
-  `:network_storage_exceeded` or a storage error.
+  `:network_storage_exceeded`, `{:invalid_document, message}` (the manifest
+  entry would take the draft over the budget of ops) or a storage error.
   """
   def put_asset(organization_id, actor_id, widget_id, category, name, filename, body) do
     with :ok <- valid_asset_name(category, name) do
@@ -1020,7 +1025,8 @@ defmodule Castmill.Widgets.Authoring do
   end
 
   # Writes the manifest; `old_key` leaves the draft's asset keys when no other
-  # entry uses it. Returns `{:ok, {draft, op, dropped_keys}}`.
+  # entry uses it. Returns `{:ok, {draft, op, dropped_keys}}`. Like an op, it
+  # can't grow the draft past the budget (`Ops.check_budget/2`).
   defp write_assets(draft, assets, op, category, name, old_key, new_key, actor_id) do
     used = for {_c, %{} = entries} <- assets, {_n, %{"key" => key}} <- entries, do: key
     dropped = if old_key && old_key not in used, do: [old_key], else: []
@@ -1028,7 +1034,8 @@ defmodule Castmill.Widgets.Authoring do
     document = %{WidgetDraft.document(draft) | "assets" => assets}
     touched = [Ops.pointer(["assets", category, name])]
 
-    with {:ok, draft} <- write(draft, document, [op], touched, actor_id, asset_keys: asset_keys),
+    with :ok <- op_within_budget(draft, op),
+         {:ok, draft} <- write(draft, document, [op], touched, actor_id, asset_keys: asset_keys),
          do: {:ok, {draft, op, dropped}}
   end
 
@@ -1455,6 +1462,12 @@ defmodule Castmill.Widgets.Authoring do
   # A new draft (created or cloned) fits the budget its ops keep.
   defp within_budget(document) do
     with {:error, message} <- Ops.check_budget(document),
+         do: {:error, {:invalid_document, message}}
+  end
+
+  # A server-made `op` on the draft keeps the budget its ops keep.
+  defp op_within_budget(draft, op) do
+    with {:error, message} <- Ops.check_budget(WidgetDraft.document(draft), op),
          do: {:error, {:invalid_document, message}}
   end
 

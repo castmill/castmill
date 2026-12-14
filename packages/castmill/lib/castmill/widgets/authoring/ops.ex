@@ -124,6 +124,16 @@ defmodule Castmill.Widgets.Authoring.Ops do
     end
   end
 
+  @doc """
+  Checks one `op` on `document` against the budget, as `apply_ops/2` does: only
+  an op that grows a document past it is refused. For the writes the server
+  makes for an op of its own (the asset manifest, the synced description).
+  Returns `:ok` or `{:error, message}`.
+  """
+  def check_budget(document, op) do
+    with {:ok, _bytes} <- budget(document, json_bytes(document), op), do: :ok
+  end
+
   # How many of `nodes` `assign_ids/1` gives a new `$id`.
   defp new_ids(nodes) do
     {count, _taken} =

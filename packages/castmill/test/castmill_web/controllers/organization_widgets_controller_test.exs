@@ -175,6 +175,29 @@ defmodule CastmillWeb.OrganizationWidgetsControllerTest do
       end
     end
 
+    test "a description that would take the draft over its budget is a 422", ctx do
+      alias Castmill.Widgets.{Authoring, WidgetDraft}
+      {:ok, draft} = Authoring.get_draft(ctx.organization.id, ctx.draft.id)
+      fixture = %{"name" => "Pad", "data" => %{"pad" => ""}}
+      size = draft |> WidgetDraft.document() |> Jason.encode!() |> byte_size()
+      # 20 bytes under the budget, with the comma before the fixture.
+      pad = 8_000_000 - 20 - size - 1 - byte_size(Jason.encode!(fixture))
+      fixture = put_in(fixture, ["data", "pad"], String.duplicate("x", pad))
+      op = %{"op" => "add", "path" => "/fixtures/-", "value" => fixture}
+
+      {:ok, _} =
+        Authoring.apply_ops(ctx.organization.id, ctx.users.admin.id, ctx.draft.id, 0, [op])
+
+      conn =
+        build_conn()
+        |> assign(:current_user, ctx.users.admin)
+        |> patch("/dashboard/organizations/#{ctx.organization.id}/widgets/#{ctx.draft.id}", %{
+          "description" => String.duplicate("d", 200)
+        })
+
+      assert %{"error" => "the draft would exceed " <> _} = json_response(conn, 422)
+    end
+
     test "lists unpublished widgets only to authors who ask for drafts", ctx do
       list = fn query, role ->
         build_conn()
