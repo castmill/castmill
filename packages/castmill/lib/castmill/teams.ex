@@ -669,12 +669,41 @@ defmodule Castmill.Teams do
     end
   end
 
-  def add_invitation_to_team(_organization_id, team_id, email, role \\ :member) do
+  @doc """
+  Invites `email` to the team. With `invited_by: user_id` (an inviter who
+  is not root), the inviter's membership of the team's organization is
+  locked and their admin or manager role checked again in the transaction
+  (`Organizations.lock_role_in?/3`): no invitation is issued after their
+  access ended or their role changed, so ending their membership revokes
+  every invitation they sent themselves. Returns `{:error, :unauthorized}`
+  when they may not invite any more.
+  """
+  def add_invitation_to_team(_organization_id, team_id, email, role \\ :member, opts \\ []) do
     token =
       :crypto.strong_rand_bytes(16)
       |> Base.url_encode64(padding: false)
 
     Ecto.Multi.new()
+    # 0) The inviter may still invite
+    |> Ecto.Multi.run(:check_inviter, fn _repo, _changes ->
+      inviter_id = opts[:invited_by]
+      team = inviter_id && get_team(team_id)
+
+      cond do
+        is_nil(inviter_id) ->
+          {:ok, :no_inviter_check}
+
+        team &&
+            Castmill.Organizations.lock_role_in?(team.organization_id, inviter_id, [
+              :admin,
+              :manager
+            ]) ->
+          {:ok, :authorized}
+
+        true ->
+          {:error, :unauthorized}
+      end
+    end)
     # 1) Check if the user is already in the team
     |> Ecto.Multi.run(:check_membership, fn _repo, _changes ->
       if user_in_team?(team_id, email) do
@@ -740,6 +769,9 @@ defmodule Castmill.Teams do
         end
 
         {:ok, invitation.token}
+
+      {:error, :check_inviter, :unauthorized, _changes} ->
+        {:error, :unauthorized}
 
       # If membership check failed:
       {:error, :check_membership, :already_member, _changes} ->

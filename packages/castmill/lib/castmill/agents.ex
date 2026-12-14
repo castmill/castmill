@@ -213,15 +213,31 @@ defmodule Castmill.Agents do
       end)
       |> Ecto.Multi.run(:role, fn _repo, %{agent: updated} ->
         if role do
-          Castmill.Organizations.set_user_role(updated.organization_id, updated.user_id, role)
+          # Broadcast below, once this transaction commits.
+          Castmill.Organizations.set_user_role(
+            updated.organization_id,
+            updated.user_id,
+            role,
+            broadcast: false
+          )
         else
           {:ok, nil}
         end
       end)
       |> Repo.transaction()
       |> case do
-        {:ok, %{agent: updated}} -> {:ok, get_agent(updated.organization_id, updated.id)}
-        {:error, _step, reason, _} -> {:error, reason}
+        {:ok, %{agent: updated}} ->
+          if role,
+            do:
+              Castmill.Organizations.broadcast_membership_changed(
+                updated.user_id,
+                updated.organization_id
+              )
+
+          {:ok, get_agent(updated.organization_id, updated.id)}
+
+        {:error, _step, reason, _} ->
+          {:error, reason}
       end
     end
   end

@@ -550,6 +550,59 @@ defmodule Castmill.AndromoteTest do
       assert_receive :stop
     end
 
+    test "converting support access to a role without remote access closes the viewer relay",
+         %{device: device, organization: org} do
+      manager = user_fixture(%{network_id: org.network_id, network_role: :manager})
+      {:ok, grant} = Castmill.SupportAccess.grant(org, manager, actor_id: manager.id)
+      {:ok, session} = Andromote.create_session(device.id, manager.id)
+      state = init_viewer!(session, manager)
+
+      {:ok, _} = Castmill.SupportAccess.convert(grant, "guest", manager.id)
+
+      org_id = org.id
+      assert_receive {:membership_changed, ^org_id} = message
+
+      assert {:push, {:binary, frame}, _} =
+               CastmillWeb.AndromoteRelaySocket.handle_info(message, state)
+
+      assert IO.iodata_to_binary(frame) =~ ~s("reason":"revoked")
+    end
+
+    test "extending support access moves the viewer relay's deadline", %{
+      device: device,
+      organization: org
+    } do
+      manager = user_fixture(%{network_id: org.network_id, network_role: :manager})
+      {:ok, grant} = Castmill.SupportAccess.grant(org, manager, actor_id: manager.id)
+      {:ok, session} = Andromote.create_session(device.id, manager.id)
+      state = init_viewer!(session, manager)
+
+      {:ok, extended} = Castmill.SupportAccess.extend(grant, 1, manager.id)
+      assert DateTime.compare(extended.expires_at, state.membership_expires_at) == :gt
+
+      assert_receive {:membership_changed, _} = message
+      expires_at = extended.expires_at
+
+      assert {:ok, %{membership_expires_at: ^expires_at}} =
+               CastmillWeb.AndromoteRelaySocket.handle_info(message, state)
+    end
+
+    test "changing a member's role to one without remote access closes the viewer relay", %{
+      device: device,
+      user: user,
+      organization: org
+    } do
+      {:ok, _} = Castmill.Organizations.add_user(org.id, user.id, :manager)
+      {:ok, session} = Andromote.create_session(device.id, user.id)
+      state = init_viewer!(session, user)
+
+      {:ok, _} = Castmill.Organizations.update_role(org.id, user.id, :guest)
+      assert_receive {:membership_changed, _} = message
+
+      assert {:push, {:binary, _}, _} =
+               CastmillWeb.AndromoteRelaySocket.handle_info(message, state)
+    end
+
     test "viewer relay stays open when access remains after a membership ends", %{
       device: device,
       user: user,

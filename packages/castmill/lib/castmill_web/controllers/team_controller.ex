@@ -169,11 +169,20 @@ defmodule CastmillWeb.TeamController do
         _ -> :member
       end
 
-    case Teams.add_invitation_to_team(organization_id, team_id_int, email, role) do
+    # Checked again, locked, in the transaction (root needs no membership).
+    actor = conn.assigns[:current_actor] || conn.assigns[:current_user]
+    opts = if Map.get(actor, :is_root, false), do: [], else: [invited_by: Map.get(actor, :id)]
+
+    case Teams.add_invitation_to_team(organization_id, team_id_int, email, role, opts) do
       {:ok, _} ->
         conn
         |> put_status(:created)
         |> json(%{})
+
+      {:error, :unauthorized} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{message: "You do not have access to this resource."})
 
       {:error, %Ecto.Changeset{} = changeset} ->
         # Return errors only

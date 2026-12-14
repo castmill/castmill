@@ -207,9 +207,14 @@ are single purpose: the relay rejects tokens for ended sessions.
 A viewer connection is authorized when it connects and closes when the first
 temporary membership (or support grant) that may have authorized it expires.
 It also listens on `users:<user_id>`: when a membership of the user ends early
-(removal, revoked support access; `Organizations.broadcast_membership_ended/2`,
-sent after commit), it checks the access again and, if it is gone, closes with
-an `ended` frame (`reason: "revoked"`).
+(removal, revoked support access; `Organizations.broadcast_membership_ended/2`)
+or keeps going with another role or expiry (`Organizations.update_role/3`,
+support access extended or converted; `broadcast_membership_changed/2`), sent
+after commit (a caller running `update_role` inside its own transaction, such
+as `Agents.update_agent/2`, passes `broadcast: false` and broadcasts after its
+commit), it checks the access again and, if it is gone, closes with an
+`ended` frame (`reason: "revoked"`); otherwise it keeps the connection with
+the new deadline (timers for an earlier one are ignored).
 
 ## Relay WebSocket
 

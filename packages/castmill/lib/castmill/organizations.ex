@@ -496,10 +496,11 @@ defmodule Castmill.Organizations do
   end
 
   @doc """
-    Sets the role of a user in an organization.
+    Sets the role of a user in an organization. Takes the options of
+    `update_role/4`.
   """
-  def set_user_role(organization_id, user_id, role) do
-    update_role(organization_id, user_id, role)
+  def set_user_role(organization_id, user_id, role, opts \\ []) do
+    update_role(organization_id, user_id, role, opts)
   end
 
   @doc """
@@ -552,6 +553,27 @@ defmodule Castmill.Organizations do
 
     role != nil and
       (role in roles or Castmill.Organizations.Role.permissions_role(role) in roles)
+  end
+
+  @doc """
+  Like `has_any_role?/3`, but first locks the user's membership row of the
+  organization (`FOR SHARE`) until the caller's transaction commits. Removing
+  the membership (`delete_membership/3`) or changing its role then waits, so
+  what the role authorized is written before the access ends and is revoked
+  with it, never after (e.g. `Teams.add_invitation_to_team/5`). Call it
+  inside a transaction, before locking invitation rows: the membership row
+  is locked first.
+  """
+  def lock_role_in?(organization_id, user_id, roles) do
+    # membership-scope: all (only the row lock; the role check below filters)
+    from(ou in OrganizationsUsers,
+      where: ou.organization_id == ^organization_id and ou.user_id == ^user_id,
+      lock: "FOR SHARE",
+      select: ou.user_id
+    )
+    |> Repo.all()
+
+    has_any_role?(organization_id, user_id, roles)
   end
 
   defp normalize_role_input(nil), do: nil
@@ -1798,14 +1820,21 @@ defmodule Castmill.Organizations do
 
   @doc """
     Update the role for a member of an organization.
+
+    Broadcasts `{:membership_changed, organization_id}` once its transaction
+    commits. A caller that runs it inside its own transaction passes
+    `broadcast: false` and calls `broadcast_membership_changed/2` after that
+    transaction commits.
   """
-  def update_role(organization_id, user_id, role) when is_binary(role) do
+  def update_role(organization_id, user_id, role, opts \\ [])
+
+  def update_role(organization_id, user_id, role, opts) when is_binary(role) do
     # Convert string role to atom (e.g., "editor" -> :editor)
     role_atom = String.to_existing_atom(role)
-    update_role(organization_id, user_id, role_atom)
+    update_role(organization_id, user_id, role_atom, opts)
   end
 
-  def update_role(organization_id, user_id, role) when is_atom(role) do
+  def update_role(organization_id, user_id, role, opts) when is_atom(role) do
     Repo.transaction(fn ->
       lock_members(organization_id)
 
@@ -1830,6 +1859,14 @@ defmodule Castmill.Organizations do
         {:ok, membership} -> membership
         {:error, reason} -> Repo.rollback(reason)
       end
+    end)
+    |> tap(fn
+      {:ok, _} ->
+        if Keyword.get(opts, :broadcast, true),
+          do: broadcast_membership_changed(user_id, organization_id)
+
+      _ ->
+        :ok
     end)
   end
 
@@ -1960,6 +1997,19 @@ defmodule Castmill.Organizations do
       Castmill.PubSub,
       "users:#{user_id}",
       {:membership_started, organization_id}
+    )
+  end
+
+  @doc """
+  Like `broadcast_membership_ended/2`, for a membership that stays but whose
+  role or expiry changed: what checks the user's access (e.g. an open
+  Andromote relay) checks it again.
+  """
+  def broadcast_membership_changed(user_id, organization_id) do
+    Phoenix.PubSub.broadcast(
+      Castmill.PubSub,
+      "users:#{user_id}",
+      {:membership_changed, organization_id}
     )
   end
 

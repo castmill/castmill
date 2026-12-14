@@ -209,6 +209,81 @@ defmodule Castmill.SupportAccessLockingTest do
            )
   end
 
+  # Issuing a team invitation locks the inviter's membership (FOR SHARE) and
+  # checks their role again: ending the grant waits for it before reading its
+  # end time, and then revokes the invitation the support person sent
+  # themselves, even one written well after ending started.
+  test "a team invitation issued while the grant ends is revoked with it",
+       %{organization: org, manager: manager} do
+    {:ok, grant} = SupportAccess.grant(org, manager, actor_id: manager.id)
+    team = team_fixture(%{organization_id: org.id, name: "Ops"})
+    parent = self()
+
+    inviting =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          true = Organizations.lock_role_in?(org.id, manager.id, [:manager])
+          send(parent, :locked)
+          receive do: (:continue -> :ok)
+          # Past the second the grant would have ended in, had it not waited.
+          Process.sleep(1_100)
+
+          {:ok, token} =
+            Teams.add_invitation_to_team(org.id, team.id, manager.email, :member,
+              invited_by: manager.id
+            )
+
+          token
+        end)
+      end)
+
+    assert_receive :locked, 5_000
+    ending = in_own_session(fn -> SupportAccess.end_grant(grant, :revoked, nil) end)
+    await_lock_waiters(1)
+    send(inviting.pid, :continue)
+
+    assert {:ok, token} = Task.await(inviting, 5_000)
+    assert {:ok, %{status: "ended"}} = Task.await(ending, 5_000)
+    refute Repo.exists?(from(i in Teams.Invitation, where: i.token == ^token))
+  end
+
+  test "a team invitation issued while the grant ends after it is refused",
+       %{organization: org, manager: manager} do
+    {:ok, grant} = SupportAccess.grant(org, manager, actor_id: manager.id)
+    team = team_fixture(%{organization_id: org.id, name: "Ops"})
+    parent = self()
+
+    ending =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          SupportAccess.end_grant_in_transaction(grant, :revoked, nil)
+          send(parent, :ended)
+          receive do: (:commit -> :ok)
+        end)
+      end)
+
+    assert_receive :ended, 5_000
+
+    inviting =
+      in_own_session(fn ->
+        Teams.add_invitation_to_team(org.id, team.id, manager.email, :member,
+          invited_by: manager.id
+        )
+      end)
+
+    await_lock_waiters(1)
+    send(ending.pid, :commit)
+
+    assert {:ok, _} = Task.await(ending, 5_000)
+    assert {:error, :unauthorized} = Task.await(inviting, 5_000)
+
+    refute Repo.exists?(
+             from(i in Teams.Invitation,
+               where: i.team_id == ^team.id and i.email == ^manager.email
+             )
+           )
+  end
+
   # An organization invitation to the support person sent before the grant
   # is accepted while the grant ends: the acceptance locks the invitation and
   # then replaces the membership, ending the grant locks the membership. Ending

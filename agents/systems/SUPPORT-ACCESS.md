@@ -106,7 +106,15 @@ and `Organizations.remove_user/3` also take the organization's members
 advisory lock, and take it first, so no transaction waits for the members
 lock while holding a grant. Ending a grant locks its membership row before
 deleting it, so an invitation accepted meanwhile waits and its replacement
-membership is never deleted. `convert/3` requires the active membership's
+membership is never deleted; it takes that lock before reading `ended_at`.
+Issuing a team invitation from the dashboard (`Teams.add_invitation_to_team/5`
+with `invited_by:`) locks the inviter's membership row `FOR SHARE` and checks
+their admin/manager role again under it (`Organizations.lock_role_in?/3`), so
+no invitation is issued after their access ended or their role changed, and
+one issued while the grant ends commits before `ended_at` and is revoked with
+it. `extend/3` and `convert/3` call
+`Organizations.broadcast_membership_changed/2` after commit, as role updates
+do, so open Andromote relays check access and deadline again. `convert/3` requires the active membership's
 `support_grant_id` to be the grant's (`:not_active` otherwise), so an
 expired grant whose membership an invitation replaced converts nothing.
 

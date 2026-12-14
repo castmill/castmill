@@ -472,6 +472,7 @@ defmodule Castmill.SupportAccess do
     end)
     |> case do
       {:ok, grant} ->
+        Organizations.broadcast_membership_changed(grant.user_id, grant.organization_id)
         Notifier.extended(grant, actor_id)
         {:ok, grant}
 
@@ -516,6 +517,8 @@ defmodule Castmill.SupportAccess do
       end)
       |> case do
         {:ok, grant} ->
+          # The membership stays, with another role and no expiry.
+          Organizations.broadcast_membership_changed(grant.user_id, grant.organization_id)
           after_grants_ended([grant])
           {:ok, grant}
 
@@ -684,6 +687,14 @@ defmodule Castmill.SupportAccess do
   # converted) and records the event.
   defp close!(%SupportGrant{} = grant, reason, actor_id, data \\ %{}) do
     reason = to_string(reason)
+    deletes_membership? = grant.organization_id && reason != "converted"
+
+    # Locked until commit, and before `ended_at` is read: an invitation
+    # accepted meanwhile waits instead of replacing it between this check and
+    # the delete, and a team invitation issued under the membership (see
+    # `Teams.add_invitation_to_team/5`) commits before `ended_at`, so it falls
+    # in the window revoked below.
+    own_membership = if deletes_membership?, do: lock_grant_membership(grant), else: []
 
     ended =
       grant
@@ -695,30 +706,27 @@ defmodule Castmill.SupportAccess do
       )
       |> Repo.update!()
 
-    if grant.organization_id && reason != "converted" do
-      # Locked until commit: an invitation accepted meanwhile waits instead
-      # of replacing it between this check and the delete.
-      # membership-scope: all (the grant's own membership, expired or not)
-      own_membership =
-        from(ou in OrganizationsUsers,
-          where: ou.support_grant_id == ^grant.id,
-          lock: "FOR UPDATE",
-          select: ou.user_id
+    # Only team invitations sent while the grant was live: earlier or later
+    # ones were not sent with it.
+    if own_membership != [],
+      do:
+        Organizations.delete_membership(grant.organization_id, grant.user_id,
+          revoke_team_invitations_sent:
+            {grant.starts_at, Enum.min([grant.expires_at, ended.ended_at], DateTime)}
         )
-        |> Repo.all()
-
-      # Only team invitations sent while the grant was live: earlier or
-      # later ones were not sent with it.
-      if own_membership != [],
-        do:
-          Organizations.delete_membership(grant.organization_id, grant.user_id,
-            revoke_team_invitations_sent:
-              {grant.starts_at, Enum.min([grant.expires_at, ended.ended_at], DateTime)}
-          )
-    end
 
     record_event!(ended, reason, actor_id, data)
     ended
+  end
+
+  defp lock_grant_membership(%SupportGrant{id: id}) do
+    # membership-scope: all (the grant's own membership, expired or not)
+    from(ou in OrganizationsUsers,
+      where: ou.support_grant_id == ^id,
+      lock: "FOR UPDATE",
+      select: ou.user_id
+    )
+    |> Repo.all()
   end
 
   defp record_event!(%SupportGrant{} = grant, event, actor_id, data) do
