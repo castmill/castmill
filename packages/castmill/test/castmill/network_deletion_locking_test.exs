@@ -11,6 +11,7 @@ defmodule Castmill.NetworkDeletionLockingTest do
   import Ecto.Query
   import Castmill.NetworksFixtures
   import Castmill.OrganizationsFixtures
+  import Castmill.LockingHelpers
   import Castmill.PlaylistsFixtures
 
   alias Castmill.{Networks, Quotas, Repo}
@@ -59,16 +60,6 @@ defmodule Castmill.NetworkDeletionLockingTest do
     %{network: Repo.get!(Network, network.id), organization: organization}
   end
 
-  defp await_lock_waiters(count, attempts \\ 100) do
-    %{rows: [[waiting]]} = Repo.query!("SELECT count(*) FROM pg_locks WHERE NOT granted")
-
-    cond do
-      waiting >= count -> :ok
-      attempts == 0 -> flunk("Expected #{count} sessions waiting for a lock, got #{waiting}")
-      true -> Process.sleep(20) && await_lock_waiters(count, attempts - 1)
-    end
-  end
-
   test "a designer upload storing an asset during the deletion does not deadlock", %{
     network: network,
     organization: organization
@@ -79,9 +70,7 @@ defmodule Castmill.NetworkDeletionLockingTest do
     # A designer upload: it takes the storage lock (organization row first),
     # then records its asset, which references the network.
     upload =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           :ok = Quotas.lock_storage(organization.id)
           send(test_pid, :storage_locked)
@@ -99,13 +88,12 @@ defmodule Castmill.NetworkDeletionLockingTest do
     assert_receive :storage_locked, 5_000
 
     deletion =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Networks.delete_network(network)
       end)
 
     # The deletion waits for the upload, which then records its asset.
-    await_lock_waiters(1)
+    await_waiting(deletion)
     send(upload.pid, :finish)
 
     assert {:ok, _} = Task.await(upload, 10_000)
@@ -139,9 +127,7 @@ defmodule Castmill.NetworkDeletionLockingTest do
     # A download finishing (`Feeds.Media`): it holds the feed's lock, then
     # reserves storage (locking the organization) and records its object.
     download =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           Repo.one!(from(f in Feed, where: f.id == ^feed.id, lock: "FOR UPDATE"))
           send(test_pid, :feed_locked)
@@ -159,13 +145,12 @@ defmodule Castmill.NetworkDeletionLockingTest do
     assert_receive :feed_locked, 5_000
 
     deletion =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Networks.delete_network(network)
       end)
 
     # The deletion waits for the download, which then reserves its storage.
-    await_lock_waiters(1)
+    await_waiting(deletion)
     send(download.pid, :finish)
 
     assert {:ok, _} = Task.await(download, 10_000)
@@ -183,9 +168,7 @@ defmodule Castmill.NetworkDeletionLockingTest do
     # A writer holds the organization so the deletion waits after locking
     # the feeds, before it locks the network.
     holder =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           {:ok, _} = Castmill.Organizations.lock_organization(organization.id)
           send(test_pid, :organization_locked)
@@ -196,12 +179,11 @@ defmodule Castmill.NetworkDeletionLockingTest do
     assert_receive :organization_locked, 5_000
 
     deletion =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Networks.delete_network(network)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(deletion)
 
     added =
       organization_fixture(%{
@@ -232,9 +214,7 @@ defmodule Castmill.NetworkDeletionLockingTest do
     # Another session holding the widget's access row makes the access
     # change wait in the middle of its write, after the locks it takes first.
     holder =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           Repo.all(
             from(nwo in NetworkWidgetOrganization,
@@ -253,20 +233,18 @@ defmodule Castmill.NetworkDeletionLockingTest do
     # Selecting the organizations writes rows referencing the network and the
     # organization (the network's deletion cascades to the widget).
     writer =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         NetworkAccess.set_access(network.id, widget.id, "selected")
       end)
 
-    await_lock_waiters(1)
+    await_waiting(writer)
 
     deletion =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Networks.delete_network(network)
       end)
 
-    await_lock_waiters(2)
+    await_waiting([writer, deletion])
     send(holder.pid, :finish)
     assert {:ok, :ok} = Task.await(holder, 10_000)
 
@@ -285,9 +263,7 @@ defmodule Castmill.NetworkDeletionLockingTest do
     # An access change: it locks the network's organizations and the network,
     # then writes rows referencing the network's organizations.
     writer =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           :ok = NetworkAccess.lock_network(network.id)
           send(test_pid, :network_locked)
@@ -324,12 +300,11 @@ defmodule Castmill.NetworkDeletionLockingTest do
     |> Repo.insert!()
 
     deletion =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Networks.delete_network(network)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(deletion)
     send(writer.pid, :finish)
 
     assert {:ok, _} = Task.await(writer, 10_000)
@@ -348,9 +323,7 @@ defmodule Castmill.NetworkDeletionLockingTest do
     # Another session locks the network, so the deletion stops there, holding
     # the organizations' locks, and is first in line for the network.
     holder =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           Repo.all(from(n in Network, where: n.id == ^network.id, lock: "FOR UPDATE"))
           send(test_pid, :network_locked)
@@ -361,27 +334,24 @@ defmodule Castmill.NetworkDeletionLockingTest do
     assert_receive :network_locked, 5_000
 
     deletion =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Networks.delete_network(network)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(deletion)
 
     # Moving the organization's widget to the network references the network
     # (after the deletion): it must wait for the deletion before locking the
     # widget, which the deletion locks once it has the network.
     transfer =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Castmill.Widgets.set_widget_scope(widget, %{
           organization_id: nil,
           network_id: network.id
         })
       end)
 
-    await_lock_waiters(2)
+    await_waiting([deletion, transfer])
     send(holder.pid, :finish)
     assert {:ok, :ok} = Task.await(holder, 10_000)
 
@@ -401,9 +371,7 @@ defmodule Castmill.NetworkDeletionLockingTest do
     # An installation of a new version of the widget: it holds the slug's and
     # the widget's locks while it stores and commits the package's assets.
     install =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           Castmill.Widgets.Packages.lock_slug(widget.slug)
           Repo.one!(from(w in Widget, where: w.id == ^widget.id, lock: "FOR UPDATE"))
@@ -426,13 +394,12 @@ defmodule Castmill.NetworkDeletionLockingTest do
     assert_receive :widget_locked, 5_000
 
     deletion =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         result = Networks.delete_network(network)
         {result, deleted_keys([])}
       end)
 
-    await_lock_waiters(1)
+    await_waiting(deletion)
     send(install.pid, :finish)
 
     assert {:ok, _} = Task.await(install, 10_000)
@@ -467,9 +434,7 @@ defmodule Castmill.NetworkDeletionLockingTest do
     # Another session key-share locks the network, so the deletion stops
     # there, holding the organizations' locks.
     holder =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           Repo.all(from(n in Network, where: n.id == ^network.id, lock: "FOR KEY SHARE"))
           send(test_pid, :network_locked)
@@ -488,9 +453,7 @@ defmodule Castmill.NetworkDeletionLockingTest do
     end
 
     install =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Castmill.Widgets.Packages.install(
           network.id,
           %Plug.Upload{path: package, filename: "w.zip", content_type: "application/zip"},
@@ -502,17 +465,16 @@ defmodule Castmill.NetworkDeletionLockingTest do
     assert_receive {:storing, installer}, 5_000
 
     deletion =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Networks.delete_network(network)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(deletion)
     send(installer, :store)
 
     # Let the installation run until it finishes or waits for a lock before
     # the holder lets the deletion lock the network.
-    await_until(fn -> waiting_locks() >= 2 or not Process.alive?(install.pid) end)
+    await_until(fn -> waiting?(install) or not Process.alive?(install.pid) end)
     send(holder.pid, :finish)
     assert {:ok, :ok} = Task.await(holder, 10_000)
 
@@ -520,11 +482,6 @@ defmodule Castmill.NetworkDeletionLockingTest do
     assert {:ok, _} = Task.await(deletion, 10_000)
     refute Repo.get(Network, network.id)
     refute Repo.get(Widget, widget.id)
-  end
-
-  defp waiting_locks do
-    %{rows: [[waiting]]} = Repo.query!("SELECT count(*) FROM pg_locks WHERE NOT granted")
-    waiting
   end
 
   defp await_until(condition, attempts \\ 100) do

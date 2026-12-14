@@ -107,7 +107,7 @@ defmodule Castmill.Widgets.SafeSvg do
 
   defp element_allowed?(uri, name, _stack) when uri in ["", @svg_ns], do: name in @elements
 
-  defp element_allowed?(uri, _name, stack), do: uri in @metadata_ns and stack != []
+  defp element_allowed?(uri, _name, [_ | _]), do: uri in @metadata_ns
 
   # A prefix that is not bound to a namespace is refused.
   defp attribute_allowed?("", prefix, _name, _value) when prefix != "", do: false
