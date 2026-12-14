@@ -260,7 +260,7 @@ defmodule Castmill.Organizations do
       {:ok, removed} ->
         {:ok, after_organization_removed(organization, removed, opts)}
 
-      {:error, :feeds_changed} when attempts > 1 ->
+      {:error, :contents_changed} when attempts > 1 ->
         delete_organization(organization, opts, attempts - 1)
 
       error ->
@@ -271,7 +271,7 @@ defmodule Castmill.Organizations do
   @doc false
   # The database part of `delete_organization/2`, inside the caller's
   # transaction (account deletion uses it too). Rolls back with
-  # `:not_found`, `:feeds_changed` (retry) or `:has_child_organizations`.
+  # `:not_found`, `:contents_changed` (retry) or `:has_child_organizations`.
   # Once committed, pass the result to `after_organization_removed/3`.
   def remove_organization(%Organization{id: id} = organization) do
     # Feed media downloads store their object and record its key under the
@@ -280,21 +280,24 @@ defmodule Castmill.Organizations do
     # afterwards finds its media gone and deletes its own object.
     feed_ids = lock_feeds(id)
 
+    # Support grant writers lock the grant and then reference the
+    # organization (their audit event), so its grants are locked first too.
+    grants = Castmill.SupportAccess.lock_organization_grants(id)
+
     # Lock the organization so no child organization, file, device or feed
     # can be added while it is checked and its contents are collected.
     Repo.one(from(o in Organization, where: o.id == ^id, lock: "FOR UPDATE")) ||
       Repo.rollback(:not_found)
 
-    # A feed created before the organization was locked is not locked yet.
-    # Feed writers lock the feed and then reference the organization, so
-    # waiting for it now could deadlock: start again instead, locking it
-    # first.
+    # A feed or grant created before the organization was locked is not
+    # locked yet, and waiting for it now could deadlock: start again
+    # instead, locking it first.
     if Repo.exists?(
          from(f in Castmill.Feeds.Feed,
            where: f.organization_id == ^id and f.id not in ^feed_ids
          )
-       ),
-       do: Repo.rollback(:feeds_changed)
+       ) or Castmill.SupportAccess.other_active_grants?(id, Enum.map(grants, & &1.id)),
+       do: Repo.rollback(:contents_changed)
 
     if Repo.exists?(from(o in Organization, where: o.organization_id == ^id)),
       do: Repo.rollback(:has_child_organizations)
@@ -306,7 +309,7 @@ defmodule Castmill.Organizations do
     Enum.each(devices, &Repo.delete!/1)
 
     # Support grants are kept as the audit record; they end with it.
-    Castmill.SupportAccess.end_organization_grants(id)
+    Castmill.SupportAccess.end_organization_grants(grants)
 
     # Feed media records are kept (unlinked) when an organization goes;
     # delete them, their stored objects are recorded above.
@@ -1901,9 +1904,21 @@ defmodule Castmill.Organizations do
   membership may go (see `remove_user/3` and `Castmill.SupportAccess`) and,
   once committed, call `broadcast_membership_ended/2`.
 
+  With `revoke_team_invitations_sent: {from, until}` (access taken away,
+  not replaced), the pending invitations to the organization's teams
+  addressed to the user and sent in that window (`from` may be `nil`) are
+  deleted first, so none can give access back. They go before the team
+  memberships: a team invitation being accepted meanwhile either is deleted
+  before it is accepted or its team membership is deleted after.
+  Organization invitations are left alone (the user cannot be invited to an
+  organization they are a member of).
+
   Returns the number of memberships deleted (0 or 1).
   """
-  def delete_membership(organization_id, user_id) do
+  def delete_membership(organization_id, user_id, opts \\ []) do
+    if window = opts[:revoke_team_invitations_sent],
+      do: delete_pending_team_invitations(organization_id, user_id, window)
+
     # membership-scope: all (expired memberships are deleted too)
     {count, _} =
       from(ou in OrganizationsUsers,
@@ -1935,6 +1950,24 @@ defmodule Castmill.Organizations do
       "users:#{user_id}",
       {:membership_started, organization_id}
     )
+  end
+
+  defp delete_pending_team_invitations(organization_id, user_id, {since, until}) do
+    email = Repo.one(from(u in User, where: u.id == ^user_id, select: u.email))
+
+    if email do
+      query =
+        from(i in Castmill.Teams.Invitation,
+          join: t in assoc(i, :team),
+          where:
+            t.organization_id == ^organization_id and i.status == "invited" and
+              i.inserted_at <= ^until and
+              fragment("lower(?)", i.email) == ^String.downcase(email)
+        )
+
+      query = if since, do: where(query, [i], i.inserted_at >= ^since), else: query
+      Repo.delete_all(query)
+    end
   end
 
   defp delete_member_grants(organization_id, user_id) do
@@ -2076,7 +2109,10 @@ defmodule Castmill.Organizations do
            ),
          :ok <- ensure_additional_org_admins(organization_id, org_user),
          :ok <- ensure_user_has_other_organizations(user_id, organization_id) do
-      delete_membership(organization_id, user_id)
+      delete_membership(organization_id, user_id,
+        revoke_team_invitations_sent: {nil, DateTime.truncate(DateTime.utc_now(), :second)}
+      )
+
       {:ok, "User successfully removed."}
     else
       nil ->

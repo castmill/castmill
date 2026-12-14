@@ -124,6 +124,15 @@ members locks of their organizations, then ends their grants, so a demotion
 or removal racing the deletion waits on the networks_users row instead of
 deadlocking on a grant.
 
+Grant writers insert an audit event that references the organization (a
+foreign-key `KEY SHARE` lock on its row) while holding the grant, so
+organization deletion (`Organizations.remove_organization/1`) locks the
+organization's feeds and active grants (`SupportAccess.lock_organization_grants/1`)
+before the organization row (`FOR UPDATE`): grant rows → organization row.
+A grant or feed created meanwhile makes the deletion start again
+(`:contents_changed`, retried) instead of waiting for it while holding the
+organization.
+
 ## Ending a grant
 
 `SupportAccess.end_grant(grant, reason, actor_id)` never goes through
@@ -145,8 +154,20 @@ LiveView) revoke without the check. Grants also end when:
 - the organization is deleted: `cancelled` (the grant is kept with its
   snapshots, `organization_id` becomes NULL).
 
-`Organizations.delete_membership/2` is the shared helper that deletes a
-membership with its team memberships and explicit access grants.
+`Organizations.delete_membership/3` is the shared helper that deletes a
+membership with its team memberships and explicit access grants. Ending a
+grant passes `revoke_team_invitations_sent: {starts_at, min(expires_at,
+ended_at)}` (and `remove_user/3` passes `{nil, now}`), so it also deletes the
+pending team invitations of the organization addressed to the user (by
+email, case-insensitive) that were sent while they had access; invitations
+sent before the grant or after it expired are kept. Organization
+invitations are never touched: a member cannot be invited to the
+organization, and accepting one locks the invitation before the membership,
+the opposite of ending a grant. Team invitations go before the team
+memberships, and `Teams.accept_invitation/2` marks a pending, unexpired
+invitation accepted (locking its row) before adding the team membership, so
+an acceptance racing the end either finds its invitation gone or has its
+team membership deleted afterwards. A team invitation is accepted once only.
 
 ## Who may do what
 

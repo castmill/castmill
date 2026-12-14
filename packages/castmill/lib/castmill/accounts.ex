@@ -406,7 +406,7 @@ defmodule Castmill.Accounts do
 
         {:ok, "User successfully deleted."}
 
-      {:error, :feeds_changed} when attempts > 1 ->
+      {:error, :contents_changed} when attempts > 1 ->
         delete_user(user_id, attempts - 1)
 
       {:error, :not_found} ->

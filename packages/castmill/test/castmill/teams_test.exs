@@ -38,6 +38,32 @@ defmodule Castmill.TeamsTest do
       end)
     end
 
+    test "accept_invitation/2 accepts a pending, unexpired invitation only once" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      team = team_fixture(%{organization_id: organization.id})
+      user = user_fixture(%{network_id: network.id})
+      in_team? = fn -> Teams.user_in_team?(team.id, user.email) end
+
+      {:ok, token} = Teams.add_invitation_to_team(organization.id, team.id, user.email)
+      assert {:ok, %{status: "accepted"}} = Teams.accept_invitation(token, user.id)
+      assert in_team?.()
+
+      # An accepted token does not give the team back once the user left it.
+      {:ok, _} = Teams.remove_user_from_team(team.id, user.id)
+      assert {:error, "Invalid token"} = Teams.accept_invitation(token, user.id)
+      refute in_team?.()
+
+      {:ok, token} = Teams.add_invitation_to_team(organization.id, team.id, user.email)
+      past = DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second)
+
+      from(i in Teams.Invitation, where: i.token == ^token)
+      |> Repo.update_all(set: [expires_at: past])
+
+      assert {:error, "Invalid token"} = Teams.accept_invitation(token, user.id)
+      refute in_team?.()
+    end
+
     test "list_teams/1 returns all teams" do
       network = network_fixture()
       organization = organization_fixture(%{network_id: network.id})

@@ -28,7 +28,9 @@ defmodule Castmill.SupportAccess do
   transaction, under their networks_users row lock (`close_user_grants/3`).
   Lock order: network row, networks_users row, members lock, grants,
   organizations_users rows (account deletion takes the user's networks_users
-  rows first too, `Networks.lock_user_networks/1`).
+  rows first too, `Networks.lock_user_networks/1`). Organization deletion
+  locks the organization's grants before its row, because grant writers
+  reference the organization (audit events) while holding a grant.
   """
 
   import Ecto.Query, warn: false
@@ -550,13 +552,30 @@ defmodule Castmill.SupportAccess do
   end
 
   @doc false
-  # Ends the active grants of an organization being deleted, inside the
-  # caller's transaction. The grants stay as the audit record.
-  def end_organization_grants(organization_id) do
-    from(g in SupportGrant, where: g.organization_id == ^organization_id)
+  # Locks the active grants of an organization being deleted, before its
+  # row (grant writers hold the grant while their audit event references
+  # the organization). Pass them to `end_organization_grants/1`.
+  def lock_organization_grants(organization_id) do
+    from(g in SupportGrant, where: g.organization_id == ^organization_id, order_by: g.id)
     |> lock_active()
-    |> Enum.map(&close!(&1, :cancelled, nil))
   end
+
+  @doc false
+  # Whether the organization has active grants other than `grant_ids`.
+  def other_active_grants?(organization_id, grant_ids) do
+    Repo.exists?(
+      from(g in SupportGrant,
+        where:
+          g.organization_id == ^organization_id and g.status == "active" and
+            g.id not in ^grant_ids
+      )
+    )
+  end
+
+  @doc false
+  # Ends the locked grants of an organization being deleted, inside the
+  # caller's transaction. The grants stay as the audit record.
+  def end_organization_grants(grants), do: Enum.map(grants, &close!(&1, :cancelled, nil))
 
   @doc """
   Ends up to `limit` active grants whose time is up (or whose organization
@@ -681,8 +700,14 @@ defmodule Castmill.SupportAccess do
         )
         |> Repo.all()
 
+      # Only team invitations sent while the grant was live: earlier or
+      # later ones were not sent with it.
       if own_membership != [],
-        do: Organizations.delete_membership(grant.organization_id, grant.user_id)
+        do:
+          Organizations.delete_membership(grant.organization_id, grant.user_id,
+            revoke_team_invitations_sent:
+              {grant.starts_at, Enum.min([grant.expires_at, ended.ended_at], DateTime)}
+          )
     end
 
     record_event!(ended, reason, actor_id, data)

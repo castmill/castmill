@@ -320,8 +320,8 @@ defmodule CastmillWeb.OrganizationController do
             |> put_status(:conflict)
             |> json(%{error: "has_child_organizations"})
 
-          # Feeds kept being created while it was deleted.
-          {:error, :feeds_changed} ->
+          # Feeds or grants kept being created while it was deleted.
+          {:error, :contents_changed} ->
             conn
             |> put_status(:conflict)
             |> json(%{error: "try_again"})

@@ -818,40 +818,56 @@ defmodule Castmill.Teams do
 
   # Accepts an invitation by updating the status of the invitation to accepted and
   # adding the user to the team.
+  #
+  # Only a pending, unexpired invitation is accepted. It is marked accepted
+  # (locking its row) before the team membership is added, so ending the
+  # user's organization access, which deletes their pending invitations and
+  # then their team memberships, never leaves a membership behind.
   def accept_invitation(token, user_id) do
-    case get_invitation(token) do
-      nil ->
-        {:error, "Invalid token"}
+    Repo.transaction(fn ->
+      now = DateTime.utc_now()
 
-      invitation ->
-        # Convert atom role to string for add_user_to_team
-        role = Atom.to_string(invitation.role)
+      case Repo.update_all(
+             from(i in Invitation,
+               where:
+                 i.token == ^token and i.status == "invited" and
+                   (is_nil(i.expires_at) or i.expires_at > ^now),
+               select: i
+             ),
+             set: [status: "accepted"]
+           ) do
+        {1, [invitation]} ->
+          # Convert atom role to string for add_user_to_team
+          role = Atom.to_string(invitation.role)
 
-        case add_user_to_team(invitation.team_id, user_id, role) do
-          {:ok, _} ->
-            from(i in Invitation,
-              where: i.token == ^token
-            )
-            |> Repo.update_all(set: [status: "accepted"])
+          case add_user_to_team(invitation.team_id, user_id, role) do
+            {:ok, _} -> invitation
+            {:error, changeset} -> Repo.rollback(changeset)
+          end
 
-            # Send notification to team members that invitation was accepted
-            user = Castmill.Accounts.get_user(user_id)
-            team = get_team(invitation.team_id)
+        _ ->
+          Repo.rollback("Invalid token")
+      end
+    end)
+    |> case do
+      {:error, reason} ->
+        {:error, reason}
 
-            if user && team do
-              Castmill.Notifications.Events.notify_invitation_accepted(
-                user.name,
-                user_id,
-                nil,
-                invitation.team_id
-              )
-            end
+      {:ok, invitation} ->
+        # Send notification to team members that invitation was accepted
+        user = Castmill.Accounts.get_user(user_id)
+        team = get_team(invitation.team_id)
 
-            {:ok, invitation}
-
-          {:error, changeset} ->
-            {:error, changeset}
+        if user && team do
+          Castmill.Notifications.Events.notify_invitation_accepted(
+            user.name,
+            user_id,
+            nil,
+            invitation.team_id
+          )
         end
+
+        {:ok, invitation}
     end
   end
 

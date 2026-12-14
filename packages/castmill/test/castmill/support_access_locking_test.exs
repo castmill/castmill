@@ -14,7 +14,7 @@ defmodule Castmill.SupportAccessLockingTest do
 
   alias Castmill.{Organizations, Repo, SupportAccess, Teams}
   alias Castmill.Organizations.OrganizationsUsers
-  alias Castmill.SupportAccess.SupportGrant
+  alias Castmill.SupportAccess.{SupportGrant, SupportGrantEvent}
   alias Ecto.Adapters.SQL.Sandbox
 
   setup do
@@ -83,6 +83,16 @@ defmodule Castmill.SupportAccessLockingTest do
     end
   end
 
+  defp await_blocked_or_done(task, attempts \\ 100) do
+    %{rows: [[waiting]]} = Repo.query!("SELECT count(*) FROM pg_locks WHERE NOT granted")
+
+    cond do
+      waiting > 0 or not Process.alive?(task.pid) -> :ok
+      attempts == 0 -> flunk("Expected the task to finish or wait for a lock")
+      true -> Process.sleep(20) && await_blocked_or_done(task, attempts - 1)
+    end
+  end
+
   test "ending a stale grant while an invitation replaces its membership keeps the new access",
        %{organization: org, manager: manager} do
     {:ok, grant} = SupportAccess.grant(org, manager, actor_id: manager.id)
@@ -122,6 +132,123 @@ defmodule Castmill.SupportAccessLockingTest do
     assert Repo.exists?(
              from(tu in Castmill.Teams.TeamsUsers,
                where: tu.team_id == ^team.id and tu.user_id == ^manager.id
+             )
+           )
+  end
+
+  # Grant writers (extend, end, the sweeper) lock the grant and then insert
+  # its audit event, which references the organization: the deletion locks
+  # the organization's grants before its row, so it waits for the writer
+  # instead of deadlocking with it.
+  test "deleting the organization while a grant writer holds a grant does not deadlock",
+       %{organization: org, manager: manager} do
+    {:ok, grant} = SupportAccess.grant(org, manager, actor_id: manager.id)
+    parent = self()
+
+    writing =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          Repo.one!(from(g in SupportGrant, where: g.id == ^grant.id, lock: "FOR UPDATE"))
+          send(parent, :held)
+          receive do: (:continue -> :ok)
+
+          %SupportGrantEvent{}
+          |> SupportGrantEvent.changeset(%{
+            grant_id: grant.id,
+            organization_id: org.id,
+            actor_type: "system",
+            event: "extended"
+          })
+          |> Repo.insert!()
+        end)
+      end)
+
+    assert_receive :held, 5_000
+    deleting = in_own_session(fn -> Organizations.delete_organization(org) end)
+    await_lock_waiters(1)
+    send(writing.pid, :continue)
+
+    assert {:ok, _} = Task.await(writing, 5_000)
+    assert {:ok, _} = Task.await(deleting, 5_000)
+
+    assert %{status: "ended", end_reason: "cancelled", organization_id: nil} =
+             Repo.get!(SupportGrant, grant.id)
+  end
+
+  # Ending access deletes the user's pending team invitations before their
+  # team memberships: an acceptance in flight either finds its invitation
+  # gone or has its team membership deleted after it commits.
+  test "a team invitation accepted while the grant ends leaves no team membership",
+       %{organization: org, manager: manager} do
+    {:ok, grant} = SupportAccess.grant(org, manager, actor_id: manager.id)
+    team = team_fixture(%{organization_id: org.id, name: "Ops"})
+    {:ok, token} = Teams.add_invitation_to_team(org.id, team.id, manager.email)
+    parent = self()
+
+    acceptance =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          {:ok, _} = Teams.accept_invitation(token, manager.id)
+          send(parent, :accepted)
+          receive do: (:commit -> :ok)
+        end)
+      end)
+
+    assert_receive :accepted, 5_000
+    ending = in_own_session(fn -> SupportAccess.end_grant(grant, :revoked, nil) end)
+    await_lock_waiters(1)
+    send(acceptance.pid, :commit)
+
+    assert {:ok, _} = Task.await(acceptance, 5_000)
+    assert {:ok, %{status: "ended"}} = Task.await(ending, 5_000)
+
+    refute Repo.exists?(
+             from(tu in Castmill.Teams.TeamsUsers,
+               where: tu.team_id == ^team.id and tu.user_id == ^manager.id
+             )
+           )
+  end
+
+  # An organization invitation to the support person sent before the grant
+  # is accepted while the grant ends: the acceptance locks the invitation and
+  # then replaces the membership, ending the grant locks the membership. Ending
+  # it leaves organization invitations alone, so the two cannot deadlock.
+  test "ending a grant while an earlier organization invitation is accepted does not deadlock",
+       %{organization: org, manager: manager} do
+    {:ok, token} = Organizations.invite_user(org.id, manager.email, :editor)
+    {:ok, grant} = SupportAccess.grant(org, manager, actor_id: manager.id)
+    parent = self()
+
+    acceptance =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          # What Organizations.accept_invitation/2 locks, in its order.
+          Organizations.lock_members(org.id)
+
+          Repo.one!(
+            from(i in Castmill.Organizations.OrganizationsInvitation,
+              where: i.token == ^token,
+              lock: "FOR UPDATE"
+            )
+          )
+
+          send(parent, :held)
+          receive do: (:continue -> :ok)
+          Organizations.delete_membership(org.id, manager.id)
+        end)
+      end)
+
+    assert_receive :held, 5_000
+    ending = in_own_session(fn -> SupportAccess.end_grant(grant, :expired, nil) end)
+    await_blocked_or_done(ending)
+    send(acceptance.pid, :continue)
+
+    assert {:ok, %{status: "ended"}} = Task.await(ending, 5_000)
+    assert {:ok, _} = Task.await(acceptance, 5_000)
+
+    assert Repo.exists?(
+             from(i in Castmill.Organizations.OrganizationsInvitation,
+               where: i.token == ^token and i.status == "invited"
              )
            )
   end

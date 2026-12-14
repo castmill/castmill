@@ -351,6 +351,90 @@ defmodule Castmill.SupportAccessTest do
     end
   end
 
+  describe "pending invitations when access ends" do
+    setup %{organization: org} do
+      %{team: team_fixture(%{organization_id: org.id, name: "Ops"})}
+    end
+
+    defp end_access(:revoked, grant), do: SupportAccess.end_grant(grant, :revoked, nil)
+
+    defp end_access(:removed, grant),
+      do: Organizations.remove_user(grant.organization_id, grant.user_id)
+
+    defp end_access(:swept, grant) do
+      expire!(grant)
+      %{grants: 1} = SupportAccess.expire_due()
+      {:ok, :swept}
+    end
+
+    for how <- [:revoked, :removed, :swept] do
+      test "are revoked when the grant ends (#{how})", %{
+        organization: org,
+        manager: manager,
+        team: team
+      } do
+        grant = grant!(org, manager)
+        {:ok, team_token} = Teams.add_invitation_to_team(org.id, team.id, manager.email)
+
+        # Sent while the grant was live (the sweep moves its end to the past).
+        started = DateTime.utc_now() |> DateTime.add(-7200) |> DateTime.truncate(:second)
+
+        from(g in SupportGrant, where: g.id == ^grant.id)
+        |> Repo.update_all(set: [starts_at: started])
+
+        grant = Repo.get!(SupportGrant, grant.id)
+        sent = DateTime.add(started, 3600)
+        Repo.update_all(Teams.Invitation, set: [inserted_at: sent])
+
+        assert {:ok, _} = end_access(unquote(how), grant)
+
+        assert {:error, "Invalid token"} = Teams.accept_invitation(team_token, manager.id)
+        refute Teams.user_in_team?(team.id, manager.email)
+      end
+    end
+
+    test "sent before the grant are kept", %{organization: org, manager: manager, team: team} do
+      {:ok, team_token} = Teams.add_invitation_to_team(org.id, team.id, manager.email)
+      {:ok, org_token} = Organizations.invite_user(org.id, manager.email, :editor)
+      before = DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second)
+      Repo.update_all(Teams.Invitation, set: [inserted_at: before])
+      Repo.update_all(Castmill.Organizations.OrganizationsInvitation, set: [inserted_at: before])
+
+      grant = grant!(org, manager)
+      assert {:ok, _} = SupportAccess.end_grant(grant, :revoked, nil)
+
+      assert {:ok, _} = Teams.accept_invitation(team_token, manager.id)
+      assert Teams.user_in_team?(team.id, manager.email)
+      assert {:ok, _} = Organizations.accept_invitation(org_token, manager.id)
+      assert Organizations.get_user_role(org.id, manager.id) == :editor
+    end
+
+    test "sent after the grant expired are kept", %{
+      organization: org,
+      manager: manager,
+      team: team
+    } do
+      org |> grant!(manager) |> expire!()
+      {:ok, token} = Teams.add_invitation_to_team(org.id, team.id, manager.email)
+      assert %{grants: 1} = SupportAccess.expire_due()
+
+      assert {:ok, _} = Teams.accept_invitation(token, manager.id)
+      assert Teams.user_in_team?(team.id, manager.email)
+    end
+
+    test "of a removed member are revoked", %{organization: org, customer: customer, team: team} do
+      member = user_fixture(%{network_id: org.network_id})
+      other = organization_fixture(%{network_id: org.network_id})
+      {:ok, _} = Organizations.add_user(org.id, member.id, :manager)
+      {:ok, _} = Organizations.add_user(other.id, member.id, :member)
+      {:ok, token} = Teams.add_invitation_to_team(org.id, team.id, member.email)
+
+      assert {:ok, _} = Organizations.remove_user(org.id, member.id, actor_id: customer.id)
+      assert {:error, "Invalid token"} = Teams.accept_invitation(token, member.id)
+      refute Teams.user_in_team?(team.id, member.email)
+    end
+  end
+
   describe "extend/3" do
     test "extends up to the maximum from now", %{
       organization: org,
