@@ -7,6 +7,7 @@ defmodule CastmillWeb.MCPControllerTest do
   import Castmill.ChannelsFixtures
   import Castmill.DevicesFixtures
   import Castmill.TeamsFixtures
+  import CastmillWeb.MCPHelpers
 
   alias Castmill.Agents
   alias Castmill.Organizations
@@ -22,29 +23,6 @@ defmodule CastmillWeb.MCPControllerTest do
     %{organization: organization, agent: agent, secret: secret, network: network}
   end
 
-  defp mcp(secret, payload) do
-    build_conn()
-    |> put_req_header("content-type", "application/json")
-    |> put_req_header("accept", "application/json, text/event-stream")
-    |> put_req_header("authorization", "Bearer " <> secret)
-    |> post("/mcp", Jason.encode!(payload))
-  end
-
-  defp rpc(secret, method, params \\ %{}, id \\ 1) do
-    mcp(secret, %{"jsonrpc" => "2.0", "id" => id, "method" => method, "params" => params})
-  end
-
-  defp call_tool(secret, name, arguments) do
-    conn = rpc(secret, "tools/call", %{"name" => name, "arguments" => arguments})
-    %{"result" => result} = json_response(conn, 200)
-    result
-  end
-
-  defp decode(result) do
-    refute Map.has_key?(result, "structuredContent")
-    result |> Map.fetch!("content") |> hd() |> Map.fetch!("text") |> Jason.decode!()
-  end
-
   # Inserted without a quota check: `quotas_organizations` is keyed by
   # `resource` only, so a second organization cannot get a playlists quota.
   defp foreign_playlist_fixture(organization) do
@@ -54,11 +32,6 @@ defmodule CastmillWeb.MCPControllerTest do
       organization_id: organization.id
     })
     |> Castmill.Repo.insert!()
-  end
-
-  defp tool_names(secret) do
-    %{"result" => %{"tools" => tools}} = secret |> rpc("tools/list") |> json_response(200)
-    Map.new(tools, &{&1["name"], &1})
   end
 
   describe "authentication" do
@@ -726,6 +699,117 @@ defmodule CastmillWeb.MCPControllerTest do
       assert action.arguments["body"]["note"] == "kept"
       refute Jason.encode!(action.arguments) =~ "very-secret"
       refute (action.error || "") =~ "very-secret"
+    end
+
+    test "secrets in URLs are never stored in the activity log", %{
+      secret: secret,
+      agent: agent,
+      organization: organization
+    } do
+      call_tool(secret, "api_request", %{
+        "method" => "GET",
+        "path" => "/playlists",
+        "query" => %{
+          "source" => "https://user:pa55word@files.example.com/a.png?X-Amz-Signature=s1gn"
+        }
+      })
+
+      assert %{data: [action]} = Agents.list_actions(organization.id, %{"agent_id" => agent.id})
+      logged = Jason.encode!(action.arguments)
+      assert action.arguments["query"]["source"] == "[URL]"
+      refute logged =~ "pa55word"
+      refute logged =~ "s1gn"
+      refute (action.error || "") =~ "pa55word"
+    end
+
+    test "secrets in URLs embedded in text are never stored in the activity log", %{
+      secret: secret,
+      agent: agent,
+      organization: organization
+    } do
+      call_tool(secret, "api_request", %{
+        "method" => "GET",
+        "path" => "/playlists",
+        "query" => %{
+          "note" =>
+            "Logo: https://user:pa55word@files.example.com/a.png?sig=s1gn and https://example.com",
+          "host" => "https://u:pa55word@files.example.com"
+        }
+      })
+
+      assert %{data: [action]} = Agents.list_actions(organization.id, %{"agent_id" => agent.id})
+
+      assert action.arguments["query"]["note"] == "Logo: [URL] and [URL]"
+      assert action.arguments["query"]["host"] == "[URL]"
+      refute Jason.encode!(action.arguments) =~ "pa55word"
+      refute Jason.encode!(action.arguments) =~ "s1gn"
+    end
+
+    test "secrets in URLs used as map keys are never stored in the activity log", %{
+      secret: secret,
+      agent: agent,
+      organization: organization
+    } do
+      call_tool(secret, "api_request", %{
+        "method" => "GET",
+        "path" => "/playlists",
+        "query" => %{
+          "labels" => %{
+            "https://user:pa55word@files.example.com/logo.png?sig=s1gn" => "Logo",
+            "https://files.example.com/logo.png?[REDACTED]" => "Plain"
+          }
+        }
+      })
+
+      assert %{data: [action]} = Agents.list_actions(organization.id, %{"agent_id" => agent.id})
+
+      assert action.arguments["query"]["labels"] |> Map.values() |> Enum.sort() == [
+               "Logo",
+               "Plain"
+             ]
+
+      assert action.arguments["query"]["labels"] |> Map.keys() |> Enum.sort() ==
+               ["[URL]", "[URL] (2)"]
+
+      refute Jason.encode!(action.arguments) =~ "pa55word"
+      refute Jason.encode!(action.arguments) =~ "s1gn"
+      refute (action.error || "") =~ "pa55word"
+    end
+
+    test "many URL keys collapsing to one are de-duplicated in linear time" do
+      # Keys differing only in their query redact to the same text; each gets
+      # the next free suffix without rescanning the ones already taken.
+      args =
+        Map.new(1..30_000, &{"https://files.example.com/a.png?sig=#{&1}", &1})
+        |> Map.put("[URL] (3)", 0)
+
+      task = Task.async(fn -> CastmillWeb.MCP.Server.loggable_arguments(%{"labels" => args}) end)
+      assert %{"_truncated" => true} = Task.await(task, 15_000)
+    end
+
+    test "adjacent URLs are each redacted in the activity log", %{
+      secret: secret,
+      agent: agent,
+      organization: organization
+    } do
+      call_tool(secret, "api_request", %{
+        "method" => "GET",
+        "path" => "/playlists",
+        "query" => %{
+          "list" => "https://alice:first@a.example/x,https://bob:second@b.example/y",
+          "host" => "https://a.example,https://bob:second@b.example/",
+          "md" => "[a](https://alice:first@a.example/x)[b](https://bob:second@b.example/y)",
+          "fragment" => "https://a.example/x#f,https://bob:second@b.example/"
+        }
+      })
+
+      assert %{data: [action]} = Agents.list_actions(organization.id, %{"agent_id" => agent.id})
+      query = action.arguments["query"]
+      assert query["list"] == "[URL]"
+      assert query["host"] == "[URL]"
+      assert query["md"] == "[a]([URL]"
+      assert query["fragment"] == "[URL]"
+      refute Jason.encode!(action.arguments) =~ ~r/first|second/
     end
 
     test "malformed query parameters are tool errors", %{secret: secret} do
