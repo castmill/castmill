@@ -136,6 +136,48 @@ defmodule Castmill.Widgets.TemplateLintTest do
     assert big_work < 6 * small_work
   end
 
+  # A layout whose list item reads `$.c[0]` `steps` times from a literal item of
+  # `levels` nested `{c: [...]}` maps.
+  defp indexed_key_layout(levels, steps) do
+    item = Enum.reduce(1..levels, %{}, fn _, inner -> %{"c" => [inner]} end)
+    key = "$" <> String.duplicate(".c[0]", steps)
+    containers = %{"list" => %{"items" => [item], "item" => %{"key" => key}}}
+    %{"type" => "layout", "name" => "root", "opts" => %{"containers" => containers}}
+  end
+
+  test "resolves list item keys with index steps with work linear in the literal" do
+    {small_work, small_findings} =
+      work(fn -> TemplateLint.check(%{"template" => indexed_key_layout(12, 2)}) end)
+
+    {big_work, big_findings} =
+      work(fn -> TemplateLint.check(%{"template" => indexed_key_layout(12, 8)}) end)
+
+    assert small_findings == big_findings
+    # Each step lists every nested literal once: four times the steps cost at most
+    # about four times the work, not a power of the literal's size.
+    assert big_work < 4 * small_work
+  end
+
+  test "keys with an index step only read what the steps after it reach" do
+    item = %{"style" => %{"display" => "grid"}, "c" => [%{"inner" => %{}}]}
+
+    layout = fn key ->
+      containers = %{"list" => %{"items" => [item], "item" => %{"key" => key}}}
+      %{"type" => "layout", "name" => "root", "opts" => %{"containers" => containers}}
+    end
+
+    # `.inner` never reads the element's style, so it is not linted as one.
+    assert TemplateLint.check(%{"template" => layout.("$.c[0].inner")}) == []
+
+    assert [
+             %{
+               rule: "css-unsupported",
+               path: "/template/opts/containers/list/items/0/style/display"
+             }
+           ] =
+             TemplateLint.check(%{"template" => layout.("$.c[0]")})
+  end
+
   describe "nesting depth (same report as lintTemplate)" do
     @limit TemplateLint.table()["limits"]["templateDepth"]
 
@@ -255,6 +297,23 @@ defmodule Castmill.Widgets.TemplateLintTest do
              Validation.report(widget, data: %{"flag" => "yes"})
 
     assert message =~ "flag"
+  end
+
+  test "Validation.report returns template-depth for deep templates with linear work" do
+    deep = fn levels ->
+      text = Enum.reduce(1..levels, "{data.x}", &%{"a#{&1}" => &2})
+      %{"template" => %{"type" => "text", "opts" => %{"text" => text}}}
+    end
+
+    {small_work, small} = work(fn -> Validation.report(deep.(2_000)) end)
+    {big_work, big} = work(fn -> Validation.report(deep.(8_000)) end)
+
+    for report <- [small, big] do
+      assert %{valid: false, findings: [%{rule: "template-depth"}]} = report
+    end
+
+    # Four times the depth costs about four times the work, not sixteen.
+    assert big_work < 8 * small_work
   end
 
   test "Validation.report checks sample data that is not an object" do

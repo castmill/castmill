@@ -629,6 +629,9 @@ const elementReads = (
   let fails = false;
   steps.forEach((step, i) => {
     const next: Reached = [];
+    // The paths this step already listed, so each nested literal is
+    // enumerated once per step however many of `found` it is nested in.
+    const seen: Record<string, boolean> = {};
     for (const [value, at, walked] of found) {
       const known =
         value !== UNKNOWN &&
@@ -643,7 +646,7 @@ const elementReads = (
       } else {
         fails = true;
         if (!known && value !== UNKNOWN)
-          next.push(...nestedLiterals(value, at, walked));
+          nestedLiterals(value, at, walked, next, seen);
         if (!known) next.push([UNKNOWN, at, walked]);
       }
     }
@@ -653,22 +656,31 @@ const elementReads = (
   return fails ? found.concat(fallback) : found;
 };
 
-/** The literals a value and everything nested in it can resolve to. */
-const nestedLiterals = (value: Json, path: string, walked: boolean): Reached =>
-  reachableLiterals(value, path, walked).reduce<Reached>(
-    (found, [literal, at, w]) =>
-      (Array.isArray(literal)
-        ? literal.map((v: Json, i: number) => [v, i] as [Json, string | number])
-        : isObject(literal)
-          ? sortedKeys(literal).map((k) => [literal[k], k] as [Json, string])
-          : []
-      ).reduce<Reached>(
-        (inner, [child, segment]) =>
-          inner.concat(nestedLiterals(child, join(at, segment), w)),
-        found.concat([[literal, at, w]])
-      ),
-    []
-  );
+/**
+ * Adds the literals a value and everything nested in it can resolve to to
+ * `found`, skipping the paths in `seen`, so each is enumerated once.
+ */
+const nestedLiterals = (
+  value: Json,
+  path: string,
+  walked: boolean,
+  found: Reached,
+  seen: Record<string, boolean>
+) => {
+  for (const [literal, at, w] of reachableLiterals(value, path, walked)) {
+    const id = `${w ? 1 : 0}${at}`;
+    if (has(seen, id)) continue;
+    seen[id] = true;
+    found.push([literal, at, w]);
+    if (Array.isArray(literal))
+      literal.forEach((child: Json, i: number) =>
+        nestedLiterals(child, join(at, i), w, found, seen)
+      );
+    else if (isObject(literal))
+      for (const k of sortedKeys(literal))
+        nestedLiterals(literal[k], join(at, k), w, found, seen);
+  }
+};
 
 /**
  * The entries of every array a value can resolve to, with their paths and

@@ -76,6 +76,12 @@ defmodule Castmill.Widgets.TemplateLint do
   def table, do: @table
 
   @doc """
+  Whether a template is nested deeper than players check (`template-depth`). Checks that
+  walk a template run after this one, so a deeper template costs work linear in its size.
+  """
+  def too_deep?(template), do: json_depth(template) > @max_template_depth
+
+  @doc """
   Lints a widget: a map (string or atom keys) or a `Castmill.Widgets.Widget`.
 
   Options:
@@ -553,28 +559,35 @@ defmodule Castmill.Widgets.TemplateLint do
         steps
         |> Enum.with_index()
         |> Enum.reduce({elements, false}, fn {step, i}, {found, fails} ->
-          Enum.reduce(found, {[], fails}, fn {value, at, walked}, {next, fails} ->
-            known =
-              value != :unknown and is_map(value) and not String.contains?(step, "[") and
-                step != "__proto__" and not Map.has_key?(value, "__proto__")
+          # `seen`: the paths this step already listed, so each nested literal is
+          # enumerated once per step however many of `found` it is nested in.
+          {next, _seen, fails} =
+            Enum.reduce(found, {[], MapSet.new(), fails}, fn {value, at, walked},
+                                                             {next, seen, fails} ->
+              known =
+                value != :unknown and is_map(value) and not String.contains?(step, "[") and
+                  step != "__proto__" and not Map.has_key?(value, "__proto__")
 
-            cond do
-              known and Map.has_key?(value, step) ->
-                {next ++ outcomes(value[step], join(at, step), walked), fails}
+              cond do
+                known and Map.has_key?(value, step) ->
+                  {Enum.reverse(outcomes(value[step], join(at, step), walked), next), seen, fails}
 
-              known and step in @inherited_keys ->
-                {if(i < last, do: next ++ [{:unknown, at, walked}], else: next), fails}
+                known and step in @inherited_keys ->
+                  {if(i < last, do: [{:unknown, at, walked} | next], else: next), seen, fails}
 
-              known ->
-                {next, true}
+                known ->
+                  {next, seen, true}
 
-              value == :unknown ->
-                {next ++ [{:unknown, at, walked}], true}
+                value == :unknown ->
+                  {[{:unknown, at, walked} | next], seen, true}
 
-              true ->
-                {next ++ nested_literals(value, at, walked) ++ [{:unknown, at, walked}], true}
-            end
-          end)
+                true ->
+                  {next, seen} = nested_literals(value, at, walked, {next, seen})
+                  {[{:unknown, at, walked} | next], seen, true}
+              end
+            end)
+
+          {Enum.reverse(next), fails}
         end)
 
       fails = fails or Enum.any?(found, &match?({:unknown, _, _}, &1))
@@ -582,18 +595,20 @@ defmodule Castmill.Widgets.TemplateLint do
     end
   end
 
-  # The literals a value and everything nested in it can resolve to.
-  defp nested_literals(value, path, walked) do
-    for {literal, at, w} <- reachable_literals(value, path, walked),
-        found <- [
-          {literal, at, w}
-          | for(
-              {child, segment} <- nested_children(literal),
-              found <- nested_literals(child, join(at, segment), w),
-              do: found
-            )
-        ],
-        do: found
+  # Adds the literals a value and everything nested in it can resolve to (reversed) to
+  # `{found, seen}`, skipping the paths in `seen`, so each is enumerated once.
+  defp nested_literals(value, path, walked, acc) do
+    for {literal, at, w} = entry <- reachable_literals(value, path, walked), reduce: acc do
+      {found, seen} = acc ->
+        if MapSet.member?(seen, {at, w}) do
+          acc
+        else
+          for {child, segment} <- nested_children(literal),
+              reduce: {[entry | found], MapSet.put(seen, {at, w})} do
+            acc -> nested_literals(child, join(at, segment), w, acc)
+          end
+        end
+    end
   end
 
   defp nested_children(value) when is_list(value), do: Enum.with_index(value)
