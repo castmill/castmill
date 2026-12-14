@@ -7,6 +7,7 @@ import { PaginatedList } from '../../../../player/src/widgets/template/paginated
 import { Timeline } from '../../../../player/src/widgets/template/timeline';
 import type { ResourceManager } from '@castmill/cache';
 import { TemplateComponentType } from '../../../../player/src/widgets/template/template';
+import { stubScrollerLayout } from '../../../../player/tests/scroller-layout';
 
 vi.mock('../../../../player/src/widgets/template/item', () => ({
   Item: (props: { onReady: () => void }) => {
@@ -112,10 +113,10 @@ describe('rotated widget geometry', () => {
       ),
       root
     );
+    // Layout offsets ignore the device rotation, so the loop (one item plus
+    // its 1em gap) follows the logical width whatever the angle.
+    const content = await stubScrollerLayout(root, () => width / 2 + 10);
     await vi.advanceTimersByTimeAsync(100);
-    const content = root.querySelector(
-      '[data-component="scroller"]'
-    )!.firstElementChild!;
     const mounted = content.firstElementChild;
     const entries = [...timeline.items, ...timeline.playing];
     expect(entries).toHaveLength(1);
