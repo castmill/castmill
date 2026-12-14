@@ -223,7 +223,8 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteoTest do
                "wind_speed_10m,is_day,wind_direction_10m"
 
     assert params["hourly"] ==
-             "temperature_2m,weather_code,precipitation_probability,is_day,uv_index"
+             "temperature_2m,weather_code,precipitation_probability,is_day,uv_index," <>
+               "apparent_temperature"
 
     assert params["daily"] ==
              "weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset," <>
@@ -508,12 +509,228 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteoTest do
       transform!(full_response(%{"current" => %{"time" => time, "is_day" => is_day}}))["phase"]
     end
 
+    # Dawn and dusk last 30 minutes either side of sunrise (08:00) and sunset
+    # (16:00).
     assert phase.("2026-12-10T07:30", 0) == "dawn"
-    assert phase.("2026-12-10T08:45", 1) == "dawn"
+    assert phase.("2026-12-10T08:15", 1) == "dawn"
+    assert phase.("2026-12-10T08:30", 1) == "day"
     assert phase.("2026-12-10T15:30", 1) == "dusk"
-    assert phase.("2026-12-10T16:45", 0) == "dusk"
+    assert phase.("2026-12-10T16:15", 0) == "dusk"
+    assert phase.("2026-12-10T16:30", 0) == "night"
+    assert phase.("2026-12-10T07:15", 0) == "night"
     assert phase.("2026-12-10T12:00", 1) == "day"
     assert phase.("2026-12-10T22:00", 0) == "night"
+    # Tomorrow's sunrise after midnight.
+    assert phase.("2026-12-11T07:45", 0) == "dawn"
+  end
+
+  # Stockholm on 2026-12-14: sunrise 08:35, sunset 14:48 (UTC+1); tomorrow
+  # 08:36 and 14:48. The 15-minute observation is the 08:30 slot, still night.
+  defp stockholm_response(current \\ %{}, extra \\ %{}) do
+    times = for day <- 14..20, hour <- 0..23, do: "2026-12-#{day}T#{pad(hour)}:00"
+    days = for day <- 14..20, do: "2026-12-#{day}"
+
+    full_response(
+      Map.merge(
+        %{
+          "current" =>
+            Map.merge(
+              %{
+                "time" => "2026-12-14T08:30",
+                "temperature_2m" => -3.2,
+                "apparent_temperature" => -7.4,
+                "weather_code" => 0,
+                "is_day" => 0
+              },
+              current
+            ),
+          "hourly" =>
+            hourly(%{
+              "time" => times,
+              "temperature_2m" => List.duplicate(-3.0, 168),
+              "weather_code" => List.duplicate(0, 168),
+              "is_day" => for(i <- 0..167, do: if(rem(i, 24) in 9..14, do: 1, else: 0))
+            }),
+          "daily" => %{
+            "time" => days,
+            "temperature_2m_max" => List.duplicate(-1.0, 7),
+            "temperature_2m_min" => List.duplicate(-6.0, 7),
+            "sunrise" => ["2026-12-14T08:35" | Enum.map(Enum.drop(days, 1), &"#{&1}T08:36")],
+            "sunset" => Enum.map(days, &"#{&1}T14:48")
+          },
+          "timezone" => "Europe/Stockholm",
+          "utc_offset_seconds" => 3600
+        },
+        extra
+      )
+    )
+  end
+
+  defp utc_ms(iso),
+    do: iso |> DateTime.from_iso8601() |> elem(1) |> DateTime.to_unix(:millisecond)
+
+  test "schedules the daylight changes after the observation in $at" do
+    data = transform!(stockholm_response())
+
+    # The 08:30 observation: night by Open-Meteo, but already dawn.
+    assert data["is_day"] == 0
+    assert data["phase"] == "dawn"
+    assert data["art"] == "light"
+    assert hd(data["hours"])["glyph"] == Glyphs.uri("dawn", "light")
+
+    entries = data["$at"]
+    froms = Enum.map(entries, & &1["from"])
+    assert froms == Enum.sort(froms)
+
+    # Sunrise at 08:35 local is 07:35 UTC: day, deep art on the freezing
+    # ground, the sun on the arc and the sunset caption.
+    [sunrise | _] = entries
+    assert sunrise["from"] == utc_ms("2026-12-14T07:35:00Z")
+    set = sunrise["set"]
+    assert set["is_day"] == 1
+    refute Map.has_key?(set, "phase")
+    assert set["art"] == "deep"
+    assert set["sun_up"] == true
+    assert set["sun_caption"] == "Sunset"
+    assert set["sun_time"] == "14:48"
+    assert set["sun_x_pct"] == 10.0
+    assert set["hours[0].glyph"] == Glyphs.uri("dawn", "deep")
+    assert set["hours[0].glyph_light"] == Glyphs.uri("dawn", "light")
+    # Light art now, deep later: the other glyphs switch to the variants the
+    # payload carries.
+    assert set["hours[1].glyph"] == %{"key" => "data.hours[1].glyph_deep"}
+    assert set["hours[1].glyph_light"] == %{"key" => "data.hours[1].glyph"}
+    assert set["week[0].glyph"] == %{"key" => "data.week[0].glyph_deep"}
+    refute Map.has_key?(set, "hours[0].glyph_deep")
+    assert Enum.at(data["hours"], 1)["glyph_deep"] =~ "data:image/svg+xml"
+
+    by_time = Map.new(entries, &{&1["from"], &1["set"]})
+
+    # Dawn ends 30 minutes after sunrise.
+    day = by_time[utc_ms("2026-12-14T08:05:00Z")]
+    assert day["phase"] == "day"
+    assert day["hours[0].glyph"] == Glyphs.uri("clear-day", "deep")
+
+    # Dusk from 14:18, night from 14:48 (no sun on the arc, next sunrise) and
+    # the end of dusk at 15:18.
+    assert by_time[utc_ms("2026-12-14T13:18:00Z")]["phase"] == "dusk"
+    sunset = by_time[utc_ms("2026-12-14T13:48:00Z")]
+    # (Entries apply over the payload: night values like it are left out.)
+    assert sunset["phase"] == "dusk"
+    refute Map.has_key?(sunset, "is_day")
+    refute Map.has_key?(sunset, "sun_caption")
+    assert sunset["sun_time"] == "08:36"
+    assert by_time[utc_ms("2026-12-14T14:18:00Z")]["phase"] == "night"
+
+    assert by_time[utc_ms("2026-12-14T14:18:00Z")]["hours[0].glyph"] ==
+             Glyphs.uri("clear-night", "light")
+
+    # Tomorrow's dawn is within the 24-hour horizon, its sunrise is not. At
+    # dawn the payload applies again, but with tomorrow's sunrise.
+    assert by_time[utc_ms("2026-12-15T07:06:00Z")] == %{"sun_time" => "08:36"}
+    assert List.last(froms) == utc_ms("2026-12-15T07:06:00Z")
+  end
+
+  test "places $at in time with the zone's DST rules, else the UTC offset" do
+    # New York switches to summer time on 2027-03-14 at 02:00.
+    days = for day <- 13..19, do: "2027-03-#{day}"
+    times = for day <- 13..19, hour <- 0..23, do: "2027-03-#{day}T#{pad(hour)}:00"
+
+    response = fn zone ->
+      full_response(%{
+        "current" => %{"time" => "2027-03-13T22:15", "is_day" => 0},
+        "hourly" => hourly(%{"time" => times}),
+        "daily" => %{
+          "time" => days,
+          "sunrise" => Enum.map(days, &"#{&1}T07:10"),
+          "sunset" => Enum.map(days, &"#{&1}T19:05")
+        },
+        "timezone" => zone,
+        "utc_offset_seconds" => -18_000
+      })
+    end
+
+    sunrise = fn data ->
+      Enum.find(data["$at"], &(&1["set"]["is_day"] == 1))["from"]
+    end
+
+    # 07:10 EDT (UTC−4) on the 14th, though the offset at fetch was UTC−5.
+    assert sunrise.(transform!(response.("America/New_York"))) ==
+             utc_ms("2027-03-14T11:10:00Z")
+
+    assert sunrise.(transform!(response.(nil))) == utc_ms("2027-03-14T12:10:00Z")
+  end
+
+  test "schedules nothing without sunrise and sunset" do
+    polar = %{
+      "daily" => %{"sunrise" => List.duplicate(nil, 7), "sunset" => List.duplicate(nil, 7)}
+    }
+
+    data = transform!(stockholm_response(%{}, polar))
+
+    refute Map.has_key?(data, "$at")
+    # The observation's is_day is kept.
+    assert data["is_day"] == 0
+    assert data["phase"] == "night"
+    assert hd(data["hours"])["glyph"] == Glyphs.uri("clear-night", "light")
+
+    # Local times that cannot be placed in time schedule nothing either.
+    no_zone =
+      transform!(stockholm_response(%{}, %{"timezone" => nil, "utc_offset_seconds" => nil}))
+
+    refute Map.has_key?(no_zone, "$at")
+    assert no_zone["phase"] == "dawn"
+  end
+
+  test "shows the dawn and dusk glyphs for clear hours around sunrise and sunset" do
+    data = transform!(stockholm_response(%{"time" => "2026-12-14T06:30", "is_day" => 0}))
+
+    # 06:30 is night; the 09:00 slot is within dawn (until 09:05).
+    assert data["phase"] == "night"
+    [now, nine | _] = data["hours"]
+    assert now["glyph"] == Glyphs.uri("clear-night", "light")
+    assert nine["glyph"] == Glyphs.uri("dawn", "light")
+
+    # Overcast skies keep the cloud.
+    cloudy = transform!(stockholm_response(%{"weather_code" => 3}))
+    assert hd(cloudy["hours"])["glyph"] == Glyphs.uri("cloudy", "light")
+
+    dusk = transform!(stockholm_response(%{"time" => "2026-12-14T14:30", "is_day" => 1}))
+    assert dusk["phase"] == "dusk"
+    assert hd(dusk["hours"])["glyph"] == Glyphs.uri("dusk", "deep")
+  end
+
+  test "deep-art days switch the other glyphs to their light variant at sunset" do
+    data = transform!(stockholm_response(%{"time" => "2026-12-14T12:00", "is_day" => 1}))
+    assert data["art"] == "deep"
+    refute Map.has_key?(hd(data["week"]), "glyph_deep")
+
+    sunset = Enum.find(data["$at"], &(&1["set"]["is_day"] == 0))["set"]
+    assert sunset["art"] == "light"
+    assert sunset["hours[1].glyph"] == %{"key" => "data.hours[1].glyph_light"}
+    assert sunset["week[6].glyph"] == %{"key" => "data.week[6].glyph_light"}
+    refute Map.has_key?(sunset, "hours[1].glyph_light")
+    assert sunset["hours[0].glyph"] == Glyphs.uri("dusk", "light")
+    assert sunset["hours[0].glyph_light"] == nil
+  end
+
+  test "falls back to the hourly feels-like temperature" do
+    hourly_feels = %{"apparent_temperature" => List.duplicate(-6.4, 168)}
+
+    data =
+      transform!(
+        stockholm_response(%{"apparent_temperature" => nil}, %{
+          "hourly" => Map.merge(stockholm_response()["hourly"], hourly_feels)
+        })
+      )
+
+    assert data["feels"] == "−6°"
+    assert data["feels_like_value"] == -6.4
+    assert data["feels_like"] == "Feels like -6°C"
+
+    # Never invented when neither is known.
+    none = transform!(stockholm_response(%{"apparent_temperature" => nil}))
+    refute Map.has_key?(none, "feels")
   end
 
   test "places the sun on the arc at sunrise, noon and sunset" do
@@ -966,6 +1183,8 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteoTest do
       "clear-night" => {0, 0},
       "partly-day" => {2, 1},
       "partly-night" => {2, 0},
+      "dawn" => {0, 1, "dawn"},
+      "dusk" => {2, 0, "dusk"},
       "cloudy" => {3, 1},
       "fog" => {45, 1},
       "drizzle" => {51, 1},
@@ -978,9 +1197,15 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteoTest do
 
     assert Enum.sort(Map.keys(samples)) == Enum.sort(Glyphs.names())
 
-    for {name, {code, is_day}} <- samples, art <- ["light", "deep"] do
-      assert Glyphs.name(code, is_day) == name
-      svg = decode_glyph(Glyphs.uri(code, is_day, art))
+    for {name, sample} <- samples, art <- ["light", "deep"] do
+      {code, is_day, phase} =
+        case sample do
+          {code, is_day} -> {code, is_day, nil}
+          triple -> triple
+        end
+
+      assert Glyphs.name(code, is_day, phase) == name
+      svg = decode_glyph(Glyphs.uri(name, art))
       assert svg =~ "<svg"
       assert svg =~ ~r/viewBox="0 0 48 48"/
     end

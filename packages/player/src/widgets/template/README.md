@@ -14,6 +14,30 @@ Integrations deliver raw values (numbers, ISO 8601 dates, arrays of objects). Te
 `fmt`, `list` and `first` bindings below; the formatters live in `format/`. See
 `agents/systems/TEMPLATE-VALUE-FORMATTING.md` for the design.
 
+### Time-phased data (`$at`)
+
+An integration can send values that change at known instants, so the screen switches on time without a refetch
+(the weather widget turns to day at sunrise this way):
+
+```json
+{
+  "is_day": 0,
+  "$at": [
+    { "from": 1765697100000, "set": { "is_day": 1, "hours[0].glyph": "data:…" } },
+    { "from": 1765719000000, "set": { "is_day": 1, "phase": "dusk" } }
+  ]
+}
+```
+
+- `from` is an instant in epoch milliseconds (not a local time, so devices in another time zone agree).
+- The entry with the latest `from` that has passed applies over the payload; entries do not stack. Before the first
+  one the payload is used as sent.
+- `set` maps paths relative to `data` (dots and `[n]` indexes, whose parents must exist) to values. A value
+  `{ "key": "data.…" }` copies another value of the payload (e.g. a glyph variant it already carries).
+- Every config binding, `filter` and `when` reads the result, re-evaluated on the minute tick of `@now`; list
+  items (`$.…`) come from it too. Only the touched objects are copied, once per entry.
+- Players without this support ignore `$at` and show the payload. Implementation: `data/timed.ts`.
+
 ## Bindings
 
 Bindings allow templates to dynamically resolve values from configuration, data, or context. The template system

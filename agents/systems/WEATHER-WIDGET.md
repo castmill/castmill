@@ -89,7 +89,7 @@ render the hero-only poster.
 
 One Open-Meteo call per discriminator every 900 s:
 `current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,is_day,wind_direction_10m`,
-`hourly=temperature_2m,weather_code,precipitation_probability,is_day,uv_index`,
+`hourly=temperature_2m,weather_code,precipitation_probability,is_day,uv_index,apparent_temperature`,
 `daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max`,
 `forecast_days=7`, `timezone=auto`, `wind_speed_unit=kmh`. With an `apikey`
 credential the fetcher uses the commercial `customer-api` endpoint. The free
@@ -103,25 +103,54 @@ keys), each block in its own nil-safe function:
 | key | example | notes |
 |---|---|---|
 | `v` | `2` | only with 6 hours and 7 days; opens the story. **Never give it a data_schema default** (defaults are merged under old payloads) |
-| `band`, `is_day`, `art`, `phase` | `"warm"`, `1`, `"deep"`, `"dusk"` | band from °C (≤−10 frigid, ≤0 freezing, <10 cold, <18 mild, <26 warm, <34 hot, else scorching); `art` is `deep` (navy art) on light grounds by day |
+| `band`, `is_day`, `art`, `phase` | `"warm"`, `1`, `"deep"`, `"dusk"` | band from °C (≤−10 frigid, ≤0 freezing, <10 cold, <18 mild, <26 warm, <34 hot, else scorching); `art` is `deep` (navy art) on light grounds by day; `phase` is `dawn`/`dusk` within 30 min (`@twilight_minutes`) of sunrise/sunset, else `day`/`night` |
+| `$at` | `[{"from": 1765697700000, "set": {"is_day": 1}}]` | daylight schedule, see below; omitted without sunrise/sunset (polar day or night) or a time zone/UTC offset |
 | `intensity`, `freezing`, `hail` | `2`, `0`, `0` | from the WMO code |
 | `condition_detail` | `"Light rain"` | finer text; the template reads `first: [condition_detail, condition]` |
 | `temp_number`, `temp_digits`, `temp_minus` | `"−4"`, `"4"`, `1` | U+2212 minus, no negative zero |
-| `today_high`, `today_low`, `hilo`, `feels` | `"21°"`, `"H 21° · L 12°"` | |
+| `today_high`, `today_low`, `hilo`, `feels` | `"21°"`, `"H 21° · L 12°"` | `feels` (and `feels_like`) fall back to the current hour's forecast when the 15-minute slot has no `apparent_temperature`; the tile shows `—` without it |
 | `headline`, `headline_key` | `"Rain likely from 15:00"`, `"rain_from"` | rules below |
 | `wind_labels`, `wind_arrow_deg`, `wind_caption` | `{"auto": "11 km/h", ...}`, `45`, `"Wind\nSW"` | `auto` is mph with Fahrenheit; the caption puts the compass point on its own line (`pre-line`) |
 | `rain_chance`, `rain_chance_value` | `"40%"`, `40` | max over the next 3 h |
 | `sun_up`, `sun_x_pct`, `sun_y_pct`, `sun_time`, `sun_caption` | | sunset by day (with "UV n" when ≥ 3), next sunrise at night; omitted in polar day/night (null or equal sunrise/sunset) |
 | `labels` | `{"now": "Now", ...}` | chapter titles and tile labels |
-| `hours[6]` | `{label, temp, stem_pct, pop, glyph, glyph_light?, is_now}` | every 3 h from the current hour |
-| `week[7]` | `{date, day, glyph, glyph_light?, high, low, band, low_pct, span_pct, pop, is_today}` | percentages over the week's range |
+| `hours[6]` | `{label, temp, stem_pct, pop, glyph, glyph_light?, glyph_deep?, is_now}` | every 3 h from the current hour; clear and partly cloudy hours at dawn or dusk get the `dawn`/`dusk` glyph (sun on the horizon) |
+| `week[7]` | `{date, day, glyph, glyph_light?, glyph_deep?, high, low, band, low_pct, span_pct, pop, is_today}` | percentages over the week's range |
 | `observed_at`, `attribution` | `"Open-Meteo · Updated 14:00"` | |
 
 Mini glyphs are base64 SVG data URIs (offline-safe in the cached payload).
 `glyph` follows `art`; on deep-art days the fetcher also sends `glyph_light`,
 which the template uses for the `night` and `brand` themes (the theme is
-template-only, so the fetcher cannot know it). A payload is about 16 KB, about
-29 KB on deep-art days.
+template-only, so the fetcher cannot know it). When the art turns deep later
+in the schedule (a light-art night before a freezing or warm day), items also
+carry `glyph_deep`. A payload is about 16 KB, about 29 KB on deep-art days,
+plus 5 to 15 KB of `$at`.
+
+### Daylight schedule (`$at`)
+
+The payload describes Open-Meteo's 15-minute observation (`current.time`), so
+its `is_day` can be a few minutes behind (the 08:30 slot is night with sunrise
+at 08:35), and refetches come every 15 minutes. So the fetcher also sends
+`$at`, the player's generic time-phased data
+(`packages/player/src/widgets/template/data/timed.ts`, documented in the
+template README): at each dawn start (sunrise − 30 min), sunrise, dawn end,
+dusk start, sunset and dusk end after the observation and within 24 hours,
+the values that differ from the payload: `is_day`, `phase`, `art`, the `sun_*`
+keys, `headline`/`headline_key`, the "Now" glyph (`hours[0].glyph`,
+`hours[0].glyph_light`) and, when `art` changes, `{"key": …}` copies that
+switch the other hour and day glyphs to the variant the payload carries.
+Entries apply over the payload (they do not stack); `nil` clears a key.
+
+- Sunrise and sunset are Open-Meteo's local `daily` times (today, then
+  tomorrow after midnight), placed in time with the response `timezone`
+  (Tzdata, so DST changes are right), else `utc_offset_seconds`.
+- The player applies the entry in force on its minute tick, so the hero turns
+  to day at sunrise without a refetch. Players without `$at` support show the
+  payload, as before.
+- The hero shows the sun on the horizon (`sun-horizon`, one variant for both
+  grounds) for clear and mostly clear skies at dawn and dusk; the `sky` group
+  holding the sun and the moon is hidden then. The ground colours still switch
+  on `is_day`, at the real sunrise and sunset.
 
 Times are `HH:mm`, or `h A` for `en` with Fahrenheit. Strings are localized in
 `en es sv de fr zh ar ko ja`; Arabic wraps numeric parameters in LRM marks.
@@ -177,7 +206,7 @@ also runs with `motion: "still"`.
   field texture), transform and opacity only. Static layers (ground, veil,
   glow, slab) are painted once. No animated gradients, shadows, filters,
   sizes or full-screen opacity.
-- Template: about 238 KB minified. This is above the design's 120 KB
+- Template: about 240 KB minified. This is above the design's 120 KB
   estimate, because it carries three story layouts (paged, docked portrait,
   docked strip) and two branches (animated and still) per glyph layer; the
   server test caps it at 240 KB so it cannot grow unnoticed.

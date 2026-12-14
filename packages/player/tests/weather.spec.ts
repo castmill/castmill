@@ -16,7 +16,7 @@ import { JSDOM } from 'jsdom';
 import { readFileSync } from 'fs';
 import { firstValueFrom } from 'rxjs';
 
-import { Layer, TemplateWidget } from '../dist/index.js';
+import { Layer, TemplateWidget, tickClock } from '../dist/index.js';
 import { resolveOption } from '../src/widgets/template/binding';
 
 const fixture = (name: string) =>
@@ -106,10 +106,13 @@ describe('Weather template', function () {
     root = dom.window.document.getElementById('root');
   });
 
+  const realNow = Date.now;
+
   afterEach(async () => {
     await widget?.unload();
     widget = undefined;
     keys.forEach((key) => (g[key] = saved[key]));
+    Date.now = realNow;
   });
 
   // Renders the template in a widget of the given size (fontScale follows the
@@ -477,6 +480,118 @@ describe('Weather template', function () {
     bindings.forEach((binding) =>
       expect(JSON.stringify(binding)).to.equal(JSON.stringify(bindings[0]))
     );
+  });
+
+  // Sets the player clock and re-evaluates what depends on it, as the
+  // minute tick does.
+  const setClock = async (iso: string) => {
+    const time = Date.parse(iso);
+    Date.now = () => time;
+    tickClock();
+    await settle();
+  };
+
+  it('turns to day at sunrise by the player clock, without a refetch', async function () {
+    this.timeout(20000);
+    // The 08:30 observation (UTC here) is night by Open-Meteo; sunrise is at
+    // 08:35, so dawn runs 08:05-09:05. `$at` is what the fetcher sends.
+    const at = (iso: string) => Date.parse(iso);
+    const clear = {
+      ...data,
+      condition_key: 'clear_sky',
+      weather_code: 0,
+      is_day: 0,
+      phase: 'night',
+      art: 'light',
+      $at: [
+        { from: at('2026-12-14T08:05:00Z'), set: { phase: 'dawn' } },
+        {
+          from: at('2026-12-14T08:35:00Z'),
+          set: { is_day: 1, phase: 'dawn', art: 'deep' },
+        },
+        { from: at('2026-12-14T09:05:00Z'), set: { is_day: 1, art: 'deep' } },
+      ],
+    };
+    const sky = () =>
+      mounted(['core', 'core-still', 'moon', 'moon-still', 'horizon-still']);
+
+    await setClock('2026-12-14T07:50:00Z');
+    await show(clear);
+    expect(sky()).to.deep.equal(['moon']);
+    const night = one('weather').style.backgroundColor;
+
+    // Dawn before sunrise: the sun on the horizon, still the night ground.
+    await setClock('2026-12-14T08:06:00Z');
+    expect(sky()).to.deep.equal(['horizon-still']);
+    expect(one('weather').style.backgroundColor).to.equal(night);
+
+    // 08:36, past the 08:35 sunrise: day colours, the horizon sun stays.
+    await setClock('2026-12-14T08:36:00Z');
+    expect(sky()).to.deep.equal(['horizon-still']);
+    expect(one('weather').style.backgroundColor).to.not.equal(night);
+
+    // After dawn, the full sun.
+    await setClock('2026-12-14T09:06:00Z');
+    expect(sky()).to.deep.equal(['core']);
+
+    // Players keep the payload as sent before the first entry.
+    await setClock('2026-12-14T07:00:00Z');
+    expect(sky()).to.deep.equal(['moon']);
+  });
+
+  it('switches the hour glyphs inside the list with `$at`', async () => {
+    const [now, next] = data.hours;
+    await setClock('2026-12-14T10:00:00Z');
+    const config = {
+      options: {},
+      data: {
+        ...data,
+        $at: [
+          {
+            from: Date.parse('2026-12-14T09:00:00Z'),
+            set: {
+              'hours[0].glyph': 'data:image/svg+xml;base64,AA==',
+              'hours[1].glyph': { key: 'data.hours[1].glyph_light' },
+            },
+          },
+        ],
+      },
+    } as any;
+    // The hour columns bind `$.glyph` in the context of each hours[] item.
+    const hours = resolveOption({ key: 'data.hours' }, config, undefined, {});
+    const glyph = (item: any) =>
+      resolveOption({ key: '$.glyph' }, config, item, {});
+    expect(glyph(hours[0])).to.equal('data:image/svg+xml;base64,AA==');
+    expect(glyph(hours[1])).to.equal(next.glyph_light);
+    expect(glyph(hours[2])).to.equal(data.hours[2].glyph);
+    // The payload itself is never changed.
+    expect(data.hours[0].glyph).to.equal(now.glyph);
+  });
+
+  it('shows the feels-like value in every layout with the tile', async function () {
+    this.timeout(60000);
+    const sizes: [number, number][] = [
+      [1920, 1080],
+      [1000, 1000],
+      [1080, 1920],
+      [3840, 720],
+    ];
+    for (const size of sizes) {
+      for (const [feels, expected] of [
+        ['−7°', '−7°'],
+        ['18°', '18°'],
+        [undefined, '—'],
+      ]) {
+        await show({ ...data, feels }, {}, size);
+        const tiles = all('tile-feels');
+        expect(tiles, `${size}`).to.have.length(1);
+        expect(tiles[0].textContent, `${size} ${feels}`).to.contain(expected);
+        expect(tiles[0].textContent).to.contain('Feels like');
+        await widget?.unload();
+        widget = undefined;
+        root.innerHTML = '';
+      }
+    }
   });
 
   it('shows rain and storms by condition and motion tier', async () => {

@@ -1,7 +1,7 @@
 defmodule Castmill.Widgets.WeatherWidgetTest do
   @moduledoc """
   The system Weather widget ("Thermochrome"), as the RedesignWeatherWidget
-  migration leaves it: optional template-only options, data defaults that keep
+  and WeatherDaylight migrations leave it: optional template-only options, data defaults that keep
   older payloads rendering, the generated template (rendered with those
   defaults by packages/player/tests/weather.spec.ts) and the lint rules that
   keep that template playable on Chrome 38 players.
@@ -13,7 +13,7 @@ defmodule Castmill.Widgets.WeatherWidgetTest do
   import Castmill.PlaylistsFixtures
 
   alias Castmill.{Resources, Widgets}
-  alias Castmill.Repo.Migrations.RedesignWeatherWidget
+  alias Castmill.Repo.Migrations.{RedesignWeatherWidget, WeatherDaylight}
   alias Castmill.Widgets.Integrations
   alias Castmill.Widgets.Integrations.Fetchers.OpenMeteo
   alias Castmill.Widgets.{Schema, TemplateBindings, Widget}
@@ -21,6 +21,13 @@ defmodule Castmill.Widgets.WeatherWidgetTest do
   unless Code.ensure_loaded?(RedesignWeatherWidget) do
     Code.require_file(
       "../../../priv/repo/migrations/20261210120000_redesign_weather_widget.exs",
+      __DIR__
+    )
+  end
+
+  unless Code.ensure_loaded?(WeatherDaylight) do
+    Code.require_file(
+      "../../../priv/repo/migrations/20261214090000_weather_daylight.exs",
       __DIR__
     )
   end
@@ -40,24 +47,22 @@ defmodule Castmill.Widgets.WeatherWidgetTest do
               "../../../priv/repo/migrations/data/20261210120000_weather_previous.json",
               __DIR__
             )
+  @redesign_template Path.expand(
+                       "../../../priv/repo/migrations/data/20261210120000_weather_template.json",
+                       __DIR__
+                     )
 
   setup do
     %{widget: Widgets.get_widget_by_slug("weather")}
   end
 
-  defp run_migration(direction) do
+  defp run_migration(direction, migration \\ RedesignWeatherWidget) do
     {dir, op} = if direction == :up, do: {:forward, :up}, else: {:backward, :down}
 
-    Ecto.Migration.Runner.run(
-      Repo,
-      Repo.config(),
-      20_261_210_120_000,
-      RedesignWeatherWidget,
-      dir,
-      op,
-      op,
-      log: false
-    )
+    version =
+      if migration == WeatherDaylight, do: 20_261_214_090_000, else: 20_261_210_120_000
+
+    Ecto.Migration.Runner.run(Repo, Repo.config(), version, migration, dir, op, op, log: false)
   end
 
   describe "options" do
@@ -165,6 +170,7 @@ defmodule Castmill.Widgets.WeatherWidgetTest do
       assert widget.template["style"]["font-size"] == "1em"
       # Above the spec's 120 KB estimate (three story layouts, two motion
       # branches per glyph layer); this guard keeps it from growing further.
+      # (Check with Jason's encoding: the frozen file is the generator's.)
       assert byte_size(Jason.encode!(widget.template)) < 240_000
     end
 
@@ -286,6 +292,11 @@ defmodule Castmill.Widgets.WeatherWidgetTest do
     run_migration(:up)
     up = Repo.get!(Widget, widget.id)
 
+    # The redesign's own template; WeatherDaylight replaces it.
+    assert up.template == @redesign_template |> File.read!() |> Jason.decode!()
+    run_migration(:up, WeatherDaylight)
+    up = Repo.get!(Widget, widget.id)
+
     assert up.template == widget.template
     assert up.options_schema == widget.options_schema
     assert up.data_schema == widget.data_schema
@@ -301,11 +312,29 @@ defmodule Castmill.Widgets.WeatherWidgetTest do
     assert Repo.get!(Widget, widget.id).translations == widget.translations
   end
 
+  test "the daylight template comes and goes with WeatherDaylight", %{widget: widget} do
+    redesign = @redesign_template |> File.read!() |> Jason.decode!()
+    refute widget.template == redesign
+
+    run_migration(:down, WeatherDaylight)
+    down = Repo.get!(Widget, widget.id)
+    assert down.template == redesign
+    # Only the template changes.
+    assert down.data_schema == widget.data_schema
+    assert down.options_schema == widget.options_schema
+    assert down.translations == widget.translations
+
+    run_migration(:up, WeatherDaylight)
+    assert Repo.get!(Widget, widget.id).template == widget.template
+  end
+
   test "does nothing without a weather widget", %{widget: widget} do
     Repo.update!(Ecto.Changeset.change(widget, slug: "weather-renamed"))
 
+    run_migration(:down, WeatherDaylight)
     run_migration(:down)
     run_migration(:up)
+    run_migration(:up, WeatherDaylight)
 
     unchanged = Repo.get!(Widget, widget.id)
     assert unchanged.template == widget.template
