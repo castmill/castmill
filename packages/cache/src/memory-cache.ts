@@ -161,7 +161,9 @@ export class MemoryCache implements CacheBackend {
     while (this.maxItems && this.items.size > this.maxItems) {
       const oldest = this.items.values().next().value;
       if (!oldest) throw new Error('MemoryCache: No item to evict');
-      await this.del(oldest.url);
+      // Drop the metadata even when the delete fails, so a file that cannot
+      // be removed neither blocks eviction nor lets the map grow unbounded.
+      await this.invalidate(oldest.url);
     }
     return item;
   }

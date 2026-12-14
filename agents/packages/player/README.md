@@ -539,6 +539,39 @@ and `test/castmill/workers/video_transcoder_test.exs`.
 | Repeat with duration | Included (one loop cycle) | Scrollers, tickers with known duration |
 | Repeat without duration | Excluded from total | Indefinite background elements |
 
+## Resource cleanup
+
+Players run for weeks without a reload, so anything that outlives a widget,
+layer or download adds up. Follow these rules in player, device and platform
+code:
+
+- **Window/DOM listeners and observers are attached lazily.** `Layer` sets up
+  its `ResizeObserver` (or the window `resize` fallback on Chrome 38 / old
+  WebOS) in `show()`, never in the constructor, and removes it in `unload()`.
+  Hidden duration-only playlists (for example the copies `LayoutComponent`
+  builds to compute zone durations) are never shown, so they must not hold
+  window listeners.
+- **Nested timelines are always stopped.** `Timeline.remove()` and
+  `Timeline.pause()` also pause a nested `Timeline` that is running but not yet
+  moved into `playing` by the parent tick. `Layout` and `LayoutContainer` clear
+  their start timers and pause their own timeline in `onCleanup`.
+- **Caches stay bounded even when deletes fail.** `MemoryCache` evicts with
+  `invalidate()` (metadata first, delete errors logged) so a file that cannot be
+  removed never lets the map grow past `maxItems`.
+- **Long-lived maps are pruned.** Do not key per-playlist or per-rule state in
+  maps that are never cleared (`AutomationEngine.load()` keeps cooldowns only
+  for loaded rules).
+- **Partial downloads are cleaned up on start.** Android and Electron storage
+  delete stale `*.tmp` files in `init`/`initStorage` (Electron skips temp files
+  of downloads still active in the main process). The Android legacy adapter
+  deletes a native download whose file map could not be persisted.
+- **Electron downloads always settle.** `downloadFile` uses `stream.pipeline`
+  (backpressure), drains and aborts non-200 responses, and aborts after an idle
+  timeout.
+- **Native registrations happen once.** WebOS `SystemMonitor.start()` reuses an
+  in-flight registration; Android installs its `BridgeWebChromeClient` once in
+  `MainActivity.onCreate`, never in `onStart`.
+
 ## Legacy Android Compatibility
 
 For JavaScript, CSS, layout, SVG, auto-fit text, build-order, and ADB verification

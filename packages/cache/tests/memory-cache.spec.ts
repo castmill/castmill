@@ -186,6 +186,33 @@ describe('MemoryCache', () => {
     expect(await cache.get(third)).toBeDefined();
   });
 
+  it('keeps maxItems bounded when an evicted file cannot be deleted', async () => {
+    const urls = ['a', 'b', 'c', 'd', 'e'].map(
+      (name) => `https://castmill.test/${name}`
+    );
+    const storage = new StorageMockup(
+      Object.fromEntries(urls.map((url) => [url, url]))
+    );
+    const cache = new MemoryCache(storage, 2);
+    await cache.init();
+    const first = await cache.set(urls[0], ItemType.Media, 'text/plain');
+    await cache.set(urls[1], ItemType.Media, 'text/plain');
+    const deleteFile = storage.deleteFile.bind(storage);
+    vi.spyOn(storage, 'deleteFile').mockImplementation(async (cachedUrl) => {
+      if (cachedUrl === first?.cachedUrl) throw new Error('removeFile failed');
+      return deleteFile(cachedUrl);
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    for (const url of urls.slice(2)) {
+      await expect(
+        cache.set(url, ItemType.Media, 'text/plain')
+      ).resolves.toBeDefined();
+    }
+
+    expect(await cache.count(ItemType.Media)).toBeLessThanOrEqual(2);
+  });
+
   it('fetches channel JSON and widget code through memory-backed resources', async () => {
     vi.stubGlobal('indexedDB', undefined);
     const dataUrl = 'https://castmill.test/channels';

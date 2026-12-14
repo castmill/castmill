@@ -435,7 +435,9 @@ describe('AndroidStorage', () => {
 
       await storage.init();
 
-      expect(Filesystem.readdir).not.toHaveBeenCalled();
+      expect(Filesystem.readdir).not.toHaveBeenCalledWith(
+        expect.objectContaining({ directory: Directory.Documents })
+      );
       expect(Preferences.set).not.toHaveBeenCalled();
     });
 
@@ -471,10 +473,47 @@ describe('AndroidStorage', () => {
       expect(storage.canVerifyFile(publicFile)).toBe(true);
     });
 
+    it('removes temporary files left by an interrupted download', async () => {
+      vi.mocked(Filesystem.readdir).mockResolvedValueOnce({
+        files: [
+          { name: 'a.mp4', type: 'file', size: 10 },
+          { name: 'a.mp4-123.tmp', type: 'file', size: 5 },
+          { name: 'b.png-456.tmp', type: 'file', size: 5 },
+        ] as any,
+      });
+      vi.mocked(Filesystem.deleteFile)
+        .mockRejectedValueOnce(new Error('busy'))
+        .mockResolvedValueOnce();
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      await expect(storage.init()).resolves.toBeUndefined();
+
+      expect(Filesystem.readdir).toHaveBeenCalledWith({
+        path: testDir,
+        directory: Directory.Data,
+      });
+      // One failure does not stop the others from being removed.
+      expect(Filesystem.deleteFile).toHaveBeenCalledTimes(2);
+      expect(Filesystem.deleteFile).toHaveBeenCalledWith({
+        path: `${testDir}/a.mp4-123.tmp`,
+        directory: Directory.Data,
+      });
+      expect(Filesystem.deleteFile).toHaveBeenCalledWith({
+        path: `${testDir}/b.png-456.tmp`,
+        directory: Directory.Data,
+      });
+      expect(Filesystem.deleteFile).not.toHaveBeenCalledWith({
+        path: `${testDir}/a.mp4`,
+        directory: Directory.Data,
+      });
+    });
+
     it('does not migrate the public cache again', async () => {
       await storage.init();
 
-      expect(Filesystem.readdir).not.toHaveBeenCalled();
+      expect(Filesystem.readdir).not.toHaveBeenCalledWith(
+        expect.objectContaining({ directory: Directory.Documents })
+      );
       expect(Filesystem.rmdir).not.toHaveBeenCalled();
     });
 

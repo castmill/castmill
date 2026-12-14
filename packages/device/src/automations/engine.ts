@@ -95,7 +95,10 @@ export class AutomationEngine {
     this.stopSources();
     this.dropQueued('stopped');
     this.entries = [];
-    if (!payload || !Array.isArray(payload.automations)) return;
+    if (!payload || !Array.isArray(payload.automations)) {
+      this.lastAccepted = {};
+      return;
+    }
     this.validUntil = payload.valid_until || 0;
 
     payload.automations.forEach((automation, automationIndex) => {
@@ -141,12 +144,24 @@ export class AutomationEngine {
         }
       });
     });
+
+    // Keep cooldowns only for the loaded rules, so rules that were removed
+    // (or fired ad hoc with "Run now") do not accumulate for the page's life.
+    const lastAccepted: Record<string, number> = {};
+    for (let i = 0; i < this.entries.length; i++) {
+      const key = this.entries[i].key;
+      if (this.lastAccepted.hasOwnProperty(key)) {
+        lastAccepted[key] = this.lastAccepted[key];
+      }
+    }
+    this.lastAccepted = lastAccepted;
   }
 
   /** Stops everything without resuming programming (e.g. before a reload). */
   dispose() {
     this.stopSources();
     this.entries = [];
+    this.lastAccepted = {};
     this.dropQueued('stopped');
     const running = this.running;
     this.running = undefined;

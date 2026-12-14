@@ -327,8 +327,12 @@ export const Layout: Component<LayoutProps> = (props) => {
     )
   );
 
+  let startTimer: ReturnType<typeof setTimeout> | undefined;
+
   onCleanup(() => {
+    clearTimeout(startTimer);
     props.timeline.remove(timelineItem);
+    timeline.pause();
   });
 
   onMount(() => {
@@ -336,7 +340,9 @@ export const Layout: Component<LayoutProps> = (props) => {
     // we need to manually start our timeline since we missed the initial play call
     if (props.timeline.isRunning()) {
       // Give a small delay to ensure container children have mounted and set up their play overrides
-      setTimeout(() => {
+      startTimer = setTimeout(() => {
+        // The parent may have paused (without unloading us) meanwhile.
+        if (!props.timeline.isRunning()) return;
         timeline.play(props.timeline.time - timelineItem.start);
       }, 0);
     }
@@ -463,6 +469,7 @@ const LayoutContainer: Component<{
     seekToPlaySubscription?.unsubscribe();
     unsubscribePlaying?.();
     if (timelineItem) props.timeline.remove(timelineItem);
+    timeline?.pause();
     playlist.layers.forEach((item) => item.unload());
     renderer?.clean();
   });

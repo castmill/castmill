@@ -392,6 +392,21 @@ describe('AndroidLegacyFileStorage', () => {
     expect(await storage.retrieveFile(url)).toBe(second.item?.url);
   });
 
+  it('deletes a native download whose mapping could not be persisted', async () => {
+    const url = 'https://castmill.example/media/video.mp4';
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
+      throw new DOMException('Storage quota exceeded', 'QuotaExceededError');
+    });
+
+    const stored = await storage.storeFile(url, { type: 'media' });
+
+    expect(stored.result.code).toBe('FAILURE');
+    const downloaded = await vi.mocked(downloadFile).mock.results[0].value;
+    expect(downloaded).toMatch(/^content:\/\//);
+    expect(deleteFile).toHaveBeenCalledWith(downloaded);
+    expect(await storage.listFiles()).toEqual([]);
+  });
+
   it('deletes a superseded local URI without removing the current mapping', async () => {
     const url = 'https://castmill.example/media/image.png';
     const first = await storage.storeFile(url, { type: 'media' });

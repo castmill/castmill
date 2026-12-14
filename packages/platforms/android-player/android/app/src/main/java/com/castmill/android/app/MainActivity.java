@@ -18,6 +18,13 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(CastmillPlugin.class);
         super.onCreate(savedInstanceState);
 
+        // Once per activity: each BridgeWebChromeClient registers activity
+        // result launchers that are only released when the activity is
+        // destroyed, which a single task signage player never is.
+        if (getBridge() != null) {
+            getBridge().getWebView().setWebChromeClient(createVideoPosterClient());
+        }
+
         // Signage: the screen must not dim or lock while the player runs.
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         hideSystemBars();
@@ -33,19 +40,6 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
-    public void onStart() {
-        super.onStart();
-
-        // disables the ugly default video tag poster image
-        this.getBridge().getWebView().setWebChromeClient(new BridgeWebChromeClient(bridge) {
-            @Override
-            public Bitmap getDefaultVideoPoster() {
-                return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
-            }
-        });
-    }
-
-    @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
@@ -57,6 +51,16 @@ public class MainActivity extends BridgeActivity {
     @Override
     @SuppressWarnings({ "deprecation", "MissingSuperCall" })
     public void onBackPressed() {
+    }
+
+    /** Disables the ugly default video tag poster image. */
+    BridgeWebChromeClient createVideoPosterClient() {
+        return new BridgeWebChromeClient(getBridge()) {
+            @Override
+            public Bitmap getDefaultVideoPoster() {
+                return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+            }
+        };
     }
 
     /** Full screen: hides the status and navigation bars until swiped in. */
