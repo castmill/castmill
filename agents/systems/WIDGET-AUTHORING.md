@@ -175,7 +175,8 @@ options) and the draft lock, in that order. Then it:
    references, e.g. another widget's assets used by URL, indexed in
    `widget_asset_dir_refs` so they stay while the version is kept; deleting the
    widget releases them right away, and versions recorded before the column
-   existed, JSON and ZIP, were backfilled from their content);
+   existed, JSON and ZIP, were backfilled from their content; a ZIP's
+   `widget.json` over 10 MiB is scanned while inflating, not skipped);
 6. after commit, releases the assets and directories of pruned versions and notifies the
    playlists using the widget (`Packages.notify_playlists/1`, the same path as
    network package updates).
@@ -403,7 +404,9 @@ file the template references as `{{asset:category.name}}`:
    contains the old entry's URL or key (the placeholder follows the new file).
 
 `delete_asset/5` refuses while the draft (any section but `assets`) still
-contains the placeholder, the entry's URL or its key (`:asset_in_use`). Files
+contains the placeholder (found with the resolver's own syntax,
+`PackageProcessor.asset_references/1`, so `{{ asset:... }}` with any
+whitespace counts), the entry's URL or its key (`:asset_in_use`). Files
 are deleted by `Packages.release_assets/3`, holding the locks of the slugs
 owning the keys (sorted), once no draft, kept version or saved playlist item of
 any widget uses them (clones share keys). Deleting an organization widget

@@ -104,7 +104,7 @@ under the storage quota lock, for both the image and the video transcoder:
   records are stored, the stored outputs are deleted through
   `Castmill.StorageCleanups`, and it returns `{:error,
   :storage_quota_exceeded | :network_storage_exceeded}`.
-- `Castmill.Resources.fail_media_transcode/3` sets it `:failed`, via
+- `Castmill.Resources.fail_media_transcode/4` sets it `:failed`, via
   `Castmill.Workers.Helpers.fail_transcode/4` once BullMQ will not retry the
   job (an attempt that will be retried keeps the reservation). The transcoder
   queues' BullMQ `on_failed` callback (`Helpers.on_transcode_failed/2`) also

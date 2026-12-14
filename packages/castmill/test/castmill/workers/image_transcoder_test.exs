@@ -224,6 +224,71 @@ defmodule Castmill.Workers.ImageTranscoderTest do
       refute File.exists?(path)
     end
 
+    test "is recorded with the start transition when the upload did not record it", %{
+      media: media,
+      path: path
+    } do
+      media = media |> Ecto.Changeset.change(upload_uri: nil) |> Repo.update!()
+      uri = "file://" <> path
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "resource:media:#{media.id}")
+
+      assert Resources.update_media_transcode(media.id,
+               status: :transcoding,
+               status_message: "0",
+               upload_uri: uri
+             ) == :ok
+
+      assert Repo.get!(Media, media.id).upload_uri == uri
+      # The staged input is never broadcast to clients.
+      assert_received payload
+      assert payload == %{status: :transcoding, status_message: "0"}
+
+      # An input the media already recorded is kept.
+      assert Resources.update_media_transcode(media.id,
+               status: :transcoding,
+               status_message: "1",
+               upload_uri: "file:///other.png"
+             ) == :ok
+
+      assert Repo.get!(Media, media.id).upload_uri == uri
+    end
+
+    test "is not recorded for a media that is no longer transcoding", %{media: media} do
+      media =
+        media |> Ecto.Changeset.change(upload_uri: nil, status: :failed) |> Repo.update!()
+
+      assert Resources.update_media_transcode(media.id,
+               status: :transcoding,
+               status_message: "0",
+               upload_uri: "file:///late.png"
+             ) == {:error, :not_transcoding}
+
+      assert Repo.get!(Media, media.id).upload_uri == nil
+    end
+
+    test "is deleted when BullMQ fails the job without returning and the upload did not record it",
+         %{media: media, path: path} do
+      # Fails before its processor ever started transcoding.
+      media = media |> Ecto.Changeset.change(upload_uri: nil) |> Repo.update!()
+
+      ImageTranscoder.on_failed(job(media, "file://" <> path), "job stalled")
+
+      assert Repo.get!(Media, media.id).status == :failed
+      refute File.exists?(path)
+    end
+
+    test "is deleted when a job fails for good for a media no longer transcoding", %{
+      media: media,
+      path: path
+    } do
+      media =
+        media |> Ecto.Changeset.change(upload_uri: nil, status: :failed) |> Repo.update!()
+
+      ImageTranscoder.on_failed(job(media, "file://" <> path), "job stalled")
+
+      refute File.exists?(path)
+    end
+
     test "is deleted with its media", %{media: media, path: path} do
       assert {:ok, _} = Resources.delete_media(media)
       refute File.exists?(path)

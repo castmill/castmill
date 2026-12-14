@@ -933,8 +933,6 @@ defmodule Castmill.Widgets.Authoring do
   Returns `{:ok, %{draft, report}}` or `{:error, reason}`.
   """
   def delete_asset(organization_id, actor_id, widget_id, category, name) do
-    reference = ~r/\{\{\s*asset:#{Regex.escape(category)}\.#{Regex.escape(name)}\s*\}\}/
-
     with_own_widget(organization_id, widget_id, :share, fn widget ->
       draft = locked_draft(widget)
       entry = asset_entry(draft.assets, category, name)
@@ -943,7 +941,7 @@ defmodule Castmill.Widgets.Authoring do
         is_nil(entry) ->
           Repo.rollback(:not_found)
 
-        references?(draft, [reference | direct_references(entry)]) ->
+        references?(draft, [{category, name} | direct_references(entry)]) ->
           Repo.rollback(:asset_in_use)
 
         true ->
@@ -979,13 +977,22 @@ defmodule Castmill.Widgets.Authoring do
   defp direct_references(entry), do: [entry["url"], entry["key"]]
 
   # Whether the draft outside its manifest contains any of `patterns`.
+  # A `{category, name}` pattern is the asset's placeholder, found in the raw
+  # strings with the publishing resolver's syntax
+  # (`PackageProcessor.asset_references/1`).
   defp references?(draft, patterns) do
-    content = WidgetDraft.document(draft) |> Map.delete("assets") |> Jason.encode!()
+    document = WidgetDraft.document(draft) |> Map.delete("assets")
+    content = Jason.encode!(document)
 
     Enum.any?(patterns, fn
-      %Regex{} = regex -> content =~ regex
-      text when is_binary(text) and text != "" -> String.contains?(content, text)
-      _ -> false
+      {_category, _name} = placeholder ->
+        placeholder in PackageProcessor.asset_references(document)
+
+      text when is_binary(text) and text != "" ->
+        String.contains?(content, text)
+
+      _ ->
+        false
     end)
   end
 

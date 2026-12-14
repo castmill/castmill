@@ -674,6 +674,31 @@ defmodule Castmill.Widgets.PackagesTest do
     end
   end
 
+  describe "asset_references/1" do
+    test "finds exactly the placeholders publishing resolves, whitespace included" do
+      data = %{
+        "template" => %{"a" => ["url({{\n\tasset:images.logo }})", 1, nil]},
+        "icon" => "{{asset:fonts.main.woff}} {{asset:bad category.x}}"
+      }
+
+      assert Enum.sort(PackageProcessor.asset_references(data)) ==
+               [{"fonts", "main.woff"}, {"images", "logo"}]
+
+      declared = %{
+        "images" => %{"logo" => %{"path" => "l.png"}},
+        "fonts" => %{"main.woff" => %{"path" => "m.woff"}}
+      }
+
+      assert {:ok, resolved} =
+               PackageProcessor.resolve_asset_references(
+                 Map.put(data, "assets", declared),
+                 &("/u/" <> &1)
+               )
+
+      assert PackageProcessor.asset_references(Map.delete(resolved, "assets")) == []
+    end
+  end
+
   describe "IndexWidgetPackageAssetDirs migration" do
     unless Code.ensure_loaded?(Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs) do
       Code.require_file(
@@ -767,11 +792,27 @@ defmodule Castmill.Widgets.PackagesTest do
       assert_received {:inflated, size} when size == byte_size(json)
       refute_received {:inflated, _}
 
-      # A widget.json larger than the limit is not inflated.
-      huge = :binary.copy(" ", 10 * 1024 * 1024 + 1)
+      # A widget.json larger than the limit is scanned while inflating, not
+      # inflated whole, escaped slashes included.
+      escaped = "widget-assets\\/esc\\/fedcba9876543210\\/"
+      padding = :binary.copy(" ", 10 * 1024 * 1024 + 1)
+
+      huge =
+        ~s({"icon":"https://cdn.test/#{dir}a.png","pad":"#{padding}","b":"#{escaped}b.png"})
+
       {:ok, {_name, zip}} = :zip.create(~c"package.zip", [{~c"widget.json", huge}], [:memory])
-      assert Migration.package_dirs(zip, counting) == []
+
+      assert Migration.package_dirs(zip, counting) ==
+               Enum.sort([dir, "widget-assets/esc/fedcba9876543210/"])
+
       refute_received {:inflated, _}
+
+      # Also when stored uncompressed.
+      {:ok, {_name, zip}} =
+        :zip.create(~c"package.zip", [{~c"widget.json", huge}], [:memory, uncompress: :all])
+
+      assert Migration.package_dirs(zip, counting) ==
+               Enum.sort([dir, "widget-assets/esc/fedcba9876543210/"])
     end
   end
 end

@@ -398,6 +398,25 @@ defmodule Castmill.Widgets.PackageProcessor do
     end
   end
 
+  @doc """
+  The `{category, name}` of every `{{asset:category.name}}` placeholder in
+  the strings of `value` (maps and lists searched recursively), with the
+  syntax `resolve_asset_references/2` resolves, so a check for a placeholder
+  finds exactly the ones publishing would resolve.
+  """
+  def asset_references(value) when is_binary(value),
+    do:
+      for(
+        [_placeholder, category, name] <- Regex.scan(@asset_reference, value),
+        do: {category, name}
+      )
+
+  def asset_references(value) when is_map(value),
+    do: value |> Map.values() |> asset_references()
+
+  def asset_references(value) when is_list(value), do: Enum.flat_map(value, &asset_references/1)
+  def asset_references(_value), do: []
+
   defp replace_references(value, resolve) when is_binary(value) do
     Regex.scan(@asset_reference, value)
     |> Enum.reduce_while({:ok, value}, fn [placeholder, category, name], {:ok, acc} ->

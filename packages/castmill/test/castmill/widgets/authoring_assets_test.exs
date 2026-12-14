@@ -397,6 +397,24 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
              Authoring.delete_asset(ctx.organization.id, ctx.user.id, widget.id, "images", "logo")
   end
 
+  test "deleting an asset referenced by a placeholder with whitespace is refused", ctx do
+    widget = create(ctx)
+    {:ok, %{draft: draft}} = put(ctx, widget, "logo", image(10))
+
+    # Publishing resolves it like `{{asset:images.logo}}`.
+    {:ok, _} =
+      Authoring.apply_ops(ctx.organization.id, ctx.user.id, widget.id, draft.revision, [
+        %{
+          "op" => "add",
+          "path" => "/template/style/background",
+          "value" => "url({{\n\tasset:images.logo\n}})"
+        }
+      ])
+
+    assert {:error, :asset_in_use} =
+             Authoring.delete_asset(ctx.organization.id, ctx.user.id, widget.id, "images", "logo")
+  end
+
   test "replacing an asset the draft references by URL is refused, by placeholder allowed",
        ctx do
     widget = create(ctx)
