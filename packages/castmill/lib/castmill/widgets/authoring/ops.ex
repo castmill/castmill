@@ -618,14 +618,29 @@ defmodule Castmill.Widgets.Authoring.Ops do
   Whether two sets of keys overlap: one is a prefix of (or equal to) another.
   The key `""` (the whole draft) overlaps everything.
   """
-  def overlap?(keys, other) do
-    other = Enum.map(other, &String.split(&1, "/"))
+  def overlap?([], _other), do: false
+  def overlap?(_keys, []), do: false
 
-    Enum.any?(keys, fn key ->
-      segs = String.split(key, "/")
-      Enum.any?(other, &(&1 == [""] or segs == [""] or prefix?(&1, segs) or prefix?(segs, &1)))
-    end)
+  def overlap?(keys, other) do
+    if "" in keys or "" in other do
+      true
+    else
+      # Linear in the keys (not in their pairs): every prefix of the other
+      # keys, and the other keys themselves, as reversed segments.
+      other = Enum.map(other, &prefixes/1)
+      inside = other |> Enum.concat() |> MapSet.new()
+      whole = MapSet.new(other, &List.last/1)
+
+      Enum.any?(keys, fn key ->
+        [segs | _] = prefixes = key |> prefixes() |> Enum.reverse()
+        segs in inside or Enum.any?(prefixes, &(&1 in whole))
+      end)
+    end
   end
+
+  # The prefixes of a key's segments, shortest first, each reversed (so they
+  # share their tails).
+  defp prefixes(key), do: key |> String.split("/") |> Enum.scan([], &[&1 | &2])
 
   defp prefix?(prefix, segs), do: Enum.take(segs, length(prefix)) == prefix
 
