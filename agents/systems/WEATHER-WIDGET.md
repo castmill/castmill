@@ -114,7 +114,7 @@ keys), each block in its own nil-safe function:
 | `rain_chance`, `rain_chance_value` | `"40%"`, `40` | max over the next 3 h |
 | `sun_up`, `sun_x_pct`, `sun_y_pct`, `sun_time`, `sun_caption` | | sunset by day (with "UV n" when ≥ 3), next sunrise at night; omitted in polar day/night (null or equal sunrise/sunset) |
 | `labels` | `{"now": "Now", ...}` | chapter titles and tile labels |
-| `hours[6]` | `{label, temp, stem_pct, pop, glyph, glyph_light?, glyph_deep?, is_now}` | every 3 h from the current hour; clear and partly cloudy hours at dawn or dusk get the `dawn`/`dusk` glyph (sun on the horizon) |
+| `hours[6]` | `{label, temp, stem_pct, pop, glyph, glyph_light?, glyph_deep?, is_now}` | every 3 h from the current hour; clear and mostly clear hours at dawn or dusk get the `dawn`/`dusk` glyph (sun on the horizon), matching the main picture; partly cloudy hours keep their cloud |
 | `week[7]` | `{date, day, glyph, glyph_light?, glyph_deep?, high, low, band, low_pct, span_pct, pop, is_today}` | percentages over the week's range |
 | `observed_at`, `attribution` | `"Open-Meteo · Updated 14:00"` | |
 

@@ -695,6 +695,14 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteoTest do
     cloudy = transform!(stockholm_response(%{"weather_code" => 3}))
     assert hd(cloudy["hours"])["glyph"] == Glyphs.uri("cloudy", "light")
 
+    # Partly cloudy skies keep the cloud too, like the main weather picture.
+    partly = transform!(stockholm_response(%{"time" => "2026-12-14T08:30", "weather_code" => 2}))
+    assert partly["phase"] == "dawn"
+    assert hd(partly["hours"])["glyph"] == Glyphs.uri("partly-night", "light")
+
+    sunrise = Enum.find(partly["$at"], &(&1["set"]["is_day"] == 1))["set"]
+    assert sunrise["hours[0].glyph"] == Glyphs.uri("partly-day", "deep")
+
     dusk = transform!(stockholm_response(%{"time" => "2026-12-14T14:30", "is_day" => 1}))
     assert dusk["phase"] == "dusk"
     assert hd(dusk["hours"])["glyph"] == Glyphs.uri("dusk", "deep")
@@ -1184,7 +1192,7 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteoTest do
       "partly-day" => {2, 1},
       "partly-night" => {2, 0},
       "dawn" => {0, 1, "dawn"},
-      "dusk" => {2, 0, "dusk"},
+      "dusk" => {1, 0, "dusk"},
       "cloudy" => {3, 1},
       "fog" => {45, 1},
       "drizzle" => {51, 1},
@@ -1209,6 +1217,10 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteoTest do
       assert svg =~ "<svg"
       assert svg =~ ~r/viewBox="0 0 48 48"/
     end
+
+    # Partly cloudy skies keep their cloud at dawn and dusk.
+    assert Glyphs.name(2, 0, "dawn") == "partly-night"
+    assert Glyphs.name(2, 1, "dusk") == "partly-day"
 
     expected = %{
       0 => "clear-day",

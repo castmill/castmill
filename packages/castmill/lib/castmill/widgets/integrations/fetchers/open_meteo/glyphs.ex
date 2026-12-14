@@ -55,10 +55,12 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo.Glyphs do
 
   @doc """
   Maps a WMO weather code to a mini glyph name, given the daylight `phase`:
-  clear and partly cloudy skies at "dawn" or "dusk" (around sunrise and
-  sunset) show the sun on the horizon.
+  clear and mostly clear skies at "dawn" or "dusk" (around sunrise and
+  sunset) show the sun on the horizon. Partly cloudy skies keep their cloud,
+  like the template's main weather picture, which only uses the horizon sun
+  for clear and mostly clear skies.
   """
-  def name(code, _is_day, phase) when code in [0, 1, 2] and phase in ["dawn", "dusk"],
+  def name(code, _is_day, phase) when code in [0, 1] and phase in ["dawn", "dusk"],
     do: phase
 
   def name(code, is_day, _phase), do: name(code, is_day)
