@@ -3303,6 +3303,169 @@
       ]
     },
     {
+      "name": "an active-only list without pageSize mounts one page of one item",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "paginated-list",
+              "name": "unset",
+              "opts": {
+                "items": [],
+                "activeOnly": true
+              },
+              "component": {
+                "type": "video",
+                "name": "v1",
+                "opts": {
+                  "url": "a.mp4"
+                }
+              }
+            },
+            {
+              "type": "paginated-list",
+              "name": "cut",
+              "opts": {
+                "items": [],
+                "activeOnly": true,
+                "pageSize": null
+              },
+              "component": {
+                "type": "video",
+                "name": "v2",
+                "opts": {
+                  "url": "a.mp4"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "an active-only list pages items as the player rounds pageSize",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "paginated-list",
+              "name": "fraction",
+              "opts": {
+                "items": [],
+                "activeOnly": true,
+                "pageSize": 1.5
+              },
+              "component": {
+                "type": "video",
+                "name": "v1",
+                "opts": {
+                  "url": "a.mp4"
+                }
+              }
+            },
+            {
+              "type": "paginated-list",
+              "name": "two",
+              "opts": {
+                "items": [],
+                "activeOnly": true,
+                "pageSize": 2
+              },
+              "component": {
+                "type": "video",
+                "name": "v2",
+                "opts": {
+                  "url": "a.mp4"
+                }
+              }
+            },
+            {
+              "type": "paginated-list",
+              "name": "bound",
+              "opts": {
+                "items": [],
+                "activeOnly": true,
+                "pageSize": {
+                  "key": "options.n"
+                }
+              },
+              "component": {
+                "type": "video",
+                "name": "v3",
+                "opts": {
+                  "url": "a.mp4"
+                }
+              }
+            },
+            {
+              "type": "paginated-list",
+              "name": "pair",
+              "opts": {
+                "items": [],
+                "activeOnly": true,
+                "transition": "slide-left"
+              },
+              "component": {
+                "type": "group",
+                "name": "card",
+                "components": [
+                  {
+                    "type": "video",
+                    "name": "v4",
+                    "opts": {
+                      "url": "a.mp4"
+                    }
+                  },
+                  {
+                    "type": "video",
+                    "name": "v5",
+                    "opts": {
+                      "url": "a.mp4"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "video-in-list",
+          "path": "/template/components/1/component",
+          "node_name": "v2",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "video-in-list",
+          "path": "/template/components/2/component",
+          "node_name": "v3",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "video-in-list",
+          "path": "/template/components/3/component/components/0",
+          "node_name": "v4",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "video-in-list",
+          "path": "/template/components/3/component/components/1",
+          "node_name": "v5",
+          "params": {}
+        }
+      ]
+    },
+    {
       "name": "sibling sliding lists share the video decoders",
       "widget": {
         "template": {
