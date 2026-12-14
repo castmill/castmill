@@ -457,8 +457,28 @@ defmodule CastmillWeb.OrganizationController do
         |> json(%{errors: %{detail: "Pass a widget_id or a widget object"}})
 
       widget ->
-        json(conn, Castmill.Widgets.Validation.report(widget, data: params["data"]))
+        json(
+          conn,
+          Castmill.Widgets.Validation.report(widget,
+            data: params["data"],
+            findings: placeholder_findings(widget)
+          )
+        )
     end
+  end
+
+  # Only uploads and drafts resolve `{{asset:...}}` placeholders (against their
+  # packaged or uploaded assets, so stored widgets have none): an inline
+  # widget's would be shown as they are.
+  defp placeholder_findings(%Castmill.Widgets.Widget{}), do: []
+
+  defp placeholder_findings(widget) do
+    alias Castmill.Widgets.{PackageProcessor, Validation}
+
+    Validation.asset_findings(
+      PackageProcessor.asset_reference_errors(widget, fn _ -> nil end),
+      :warning
+    )
   end
 
   def create_widget(conn, %{

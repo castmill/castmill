@@ -957,6 +957,30 @@ defmodule CastmillWeb.MCPControllerTest do
              ] = findings
     end
 
+    test "validate_widget warns of asset placeholders, which inline widgets can't resolve",
+         %{secret: secret} do
+      widget = %{
+        "template" => %{
+          "type" => "image",
+          "name" => "logo",
+          "opts" => %{"url" => "{{asset:images.logo}}"},
+          "style" => %{"background-image" => "url({{asset:logo}})"}
+        }
+      }
+
+      assert %{"valid" => true, "warnings" => 2, "findings" => findings} =
+               decode(call_tool(secret, "validate_widget", %{"widget" => widget}))
+
+      assert [
+               %{"rule" => "asset", "severity" => "warning", "path" => "/template/opts/url"},
+               %{
+                 "rule" => "asset",
+                 "path" => "/template/style/background-image",
+                 "message" => "Malformed asset reference {{asset:logo}}" <> _
+               }
+             ] = Enum.filter(findings, &(&1["rule"] == "asset"))
+    end
+
     test "validate_widget validates an available widget by id", %{secret: secret} do
       widget = widget_fixture(%{name: "Valid widget"})
 
