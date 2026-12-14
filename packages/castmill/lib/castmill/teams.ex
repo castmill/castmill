@@ -147,9 +147,22 @@ defmodule Castmill.Teams do
 
     # Check quota before creating the team
     with :ok <- check_team_quota(organization_id) do
+      authorize? = creator_id && opts[:authorize]
+
+      # The members lock first (the global lock order): account deletion
+      # holds it while it ends the creator's grants (locking a support
+      # membership) before its `DELETE FROM users`, so team creation, which
+      # locks that membership while holding the users row through its team
+      # membership, waits for the whole deletion instead of deadlocking.
       multi =
-        Multi.new()
-        |> Multi.insert(:team, Team.changeset(%Team{}, attrs))
+        if authorize?,
+          do:
+            Multi.run(Multi.new(), :members_lock, fn _repo, _changes ->
+              {:ok, Castmill.Organizations.lock_members(organization_id)}
+            end),
+          else: Multi.new()
+
+      multi = Multi.insert(multi, :team, Team.changeset(%Team{}, attrs))
 
       multi =
         if creator_id,
@@ -158,14 +171,15 @@ defmodule Castmill.Teams do
 
       # Checked after the writes, so the membership row is locked last (the
       # lock order: the team membership's foreign key takes a `KEY SHARE`
-      # lock on the users row, which account deletion locks before the
-      # memberships) and its expiry read by the database clock. Only a
+      # lock on the users row, which account deletion's `DELETE FROM users`
+      # locks before its cascade reaches the memberships) and its expiry
+      # read by the database clock. Only a
       # member of the organization stays in the team: access inherited from
       # a parent organization (or an explicit grant) is not taken away with
       # the organization's memberships, so a team membership from it would
       # outlive it.
       multi =
-        if creator_id && opts[:authorize],
+        if authorize?,
           do:
             Multi.run(multi, :creator_access, check_creator_access(organization_id, creator_id)),
           else: multi

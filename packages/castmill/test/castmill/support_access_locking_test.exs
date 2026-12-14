@@ -907,6 +907,117 @@ defmodule Castmill.SupportAccessLockingTest do
     assert Teams.list_teams(org.id) == []
   end
 
+  # Ending the creator's grant locks its membership row before the
+  # deletion's `DELETE FROM users`. Team creation takes the members lock the
+  # deletion holds before it writes its team membership (a users row KEY
+  # SHARE) and locks that membership, so it waits for the whole deletion
+  # instead of each waiting for the other.
+  test "a team created by a support member whose account is deleted does not deadlock",
+       %{organization: org, manager: creator} do
+    {:ok, grant} = SupportAccess.grant(org, creator, actor_id: nil)
+    parent = self()
+
+    # Holds the support membership so the deletion waits right before
+    # ending the grant, and team creation queues behind it for that row.
+    holding =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          Repo.all(
+            from(ou in OrganizationsUsers,
+              where: ou.support_grant_id == ^grant.id,
+              lock: "FOR UPDATE"
+            )
+          )
+
+          send(parent, :holding)
+          receive do: (:release -> :ok)
+        end)
+      end)
+
+    assert_receive :holding, 5_000
+
+    deleting =
+      in_own_session(fn ->
+        rescue_db_error(fn -> Castmill.Accounts.delete_user(creator.id) end)
+      end)
+
+    await_lock_waiters(1)
+
+    creating =
+      in_own_session(fn ->
+        rescue_db_error(fn ->
+          Teams.create_team(%{name: "Deleting support creator", organization_id: org.id}, creator,
+            authorize: true
+          )
+        end)
+      end)
+
+    await_lock_waiters(2)
+    send(holding.pid, :release)
+
+    assert {:ok, _} = Task.await(holding, 5_000)
+    assert {:ok, _} = Task.await(deleting, 5_000)
+    assert {:error, %Ecto.Changeset{}} = Task.await(creating, 5_000)
+    assert Teams.list_teams(org.id) == []
+  end
+
+  # Deleting the only member removes their organization: the deletion locks
+  # the organization's grants (held here), then the organization row, and
+  # the users row only at its `DELETE FROM users`. A resource insert takes
+  # the organization KEY SHARE before the users KEY SHARE (`created_by_id`)
+  # and team creation queues on the members lock, so neither deadlocks.
+  test "writes by the only member while their account is deleted do not deadlock",
+       %{organization: org, manager: manager, customer: customer} do
+    {:ok, grant} = SupportAccess.grant(org, manager, actor_id: nil)
+    parent = self()
+
+    holding =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          Repo.all(from(g in SupportGrant, where: g.id == ^grant.id, lock: "FOR UPDATE"))
+          send(parent, :holding)
+          receive do: (:release -> :ok)
+        end)
+      end)
+
+    assert_receive :holding, 5_000
+
+    deleting =
+      in_own_session(fn ->
+        rescue_db_error(fn -> Castmill.Accounts.delete_user(customer.id) end)
+      end)
+
+    await_lock_waiters(1)
+
+    creating_playlist =
+      in_own_session(fn ->
+        rescue_db_error(fn ->
+          Castmill.Resources.create_playlist(%{name: "Racing", organization_id: org.id},
+            created_by_id: customer.id
+          )
+        end)
+      end)
+
+    await_blocked_or_done(creating_playlist)
+
+    creating_team =
+      in_own_session(fn ->
+        rescue_db_error(fn ->
+          Teams.create_team(%{name: "Racing", organization_id: org.id}, customer, authorize: true)
+        end)
+      end)
+
+    await_lock_waiters(2)
+    send(holding.pid, :release)
+
+    assert {:ok, _} = Task.await(holding, 5_000)
+    assert {:ok, _} = Task.await(deleting, 5_000)
+    assert {:ok, _} = Task.await(creating_playlist, 5_000)
+    # The organization went with its only member.
+    assert {:error, %Ecto.Changeset{}} = Task.await(creating_team, 5_000)
+    refute Repo.get(Castmill.Organizations.Organization, org.id)
+  end
+
   # Account deletion locks the user's networks_users rows, then the members
   # locks of their organizations. A staff invite racing it takes them in the
   # same order, so both finish instead of one being killed as a deadlock.

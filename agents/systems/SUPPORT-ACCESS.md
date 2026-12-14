@@ -242,7 +242,8 @@ then extend an expired grant or make an expired membership permanent.
 Global lock order: network row (`FOR NO KEY UPDATE`, role changes only) →
 networks_users rows (several in row id order; a role change locks the
 actor's `FOR SHARE` and re-checks it is an admin, and the target's
-`FOR UPDATE`) → organization members advisory lock → grant rows →
+`FOR UPDATE`) → organization members advisory lock (also taken first by
+team creation with `authorize: true`) → grant rows →
 organization row (`FOR KEY SHARE`, `Organizations.lock_organization_key/1`,
 for grant creation, permanent joins and invitation acceptance and
 deletion; `FOR UPDATE` for deletion) →
@@ -271,7 +272,17 @@ invitation holds its sender's membership row while writing the invitation,
 which is why `invited_by_id` is not a foreign key, and team creation writes
 the creator's `teams_users` row (a foreign key to `users`) before it locks
 their organizations_users row. So: users row (`KEY SHARE` from a foreign
-key, or the deletion's row lock) → organizations_users rows.
+key, or the deletion's row lock) → organizations_users rows. Ending a
+support member's grants locks their support membership rows before that
+`DELETE FROM users`, so team creation with `authorize: true` takes the
+organization's members advisory lock first (before its writes, as other
+membership writers do) and waits for a deletion holding it instead of
+holding the users row while it waits for that membership. The deletion
+locks the users row only at its `DELETE`, after the organization rows of
+the organizations it removes with the user: organization-scoped writes
+(a resource with `created_by_id`, a team and its membership) take the
+organization `KEY SHARE` before the users `KEY SHARE` without the members
+lock, so the users row must not be locked earlier in the deletion.
 
 Grant writers insert an audit event that references the organization (a
 foreign-key `KEY SHARE` lock on its row) while holding the grant, so

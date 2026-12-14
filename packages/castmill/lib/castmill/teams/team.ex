@@ -23,6 +23,7 @@ defmodule Castmill.Teams.Team do
     |> cast(attrs, [:name, :organization_id])
     |> validate_required([:name, :organization_id])
     |> unique_constraint([:organization_id, :name], name: :unique_team_name_per_org)
+    |> foreign_key_constraint(:organization_id, name: :teams_organization_id_fkey)
   end
 
   def base_query() do
