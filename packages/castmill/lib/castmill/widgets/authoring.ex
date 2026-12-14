@@ -622,13 +622,13 @@ defmodule Castmill.Widgets.Authoring do
   defp without_name_translations(document), do: document
 
   # Widgets uploaded as ZIPs by organizations keep their assets under
-  # /widget_assets/<slug>/, which is deleted with the widget. When `data` points
-  # there, a clone copies the directory: returns its bytes, else nil.
+  # /widget_assets/<slug>/, which is deleted with the widget (widgets without
+  # a slug have none). When `data` points there, a clone copies the directory:
+  # returns its bytes, else nil.
   defp local_assets_bytes(data, slug) do
-    dir = AssetStorage.widget_assets_dir(slug)
+    dir = AssetStorage.existing_assets_dir(slug)
 
-    if AssetStorage.valid_slug?(slug) and File.dir?(dir) and
-         Jason.encode!(data) =~ AssetStorage.widget_assets_url(slug) <> "/" do
+    if dir && Jason.encode!(data) =~ AssetStorage.widget_assets_url(slug) <> "/" do
       Path.join(dir, "**")
       |> Path.wildcard(match_dot: true)
       |> Enum.filter(&File.regular?/1)

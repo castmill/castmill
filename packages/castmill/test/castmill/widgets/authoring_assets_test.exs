@@ -709,6 +709,25 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     assert File.exists?(Path.join(AssetStorage.widget_assets_dir(clone.slug), "images/a.png"))
   end
 
+  test "widgets without a slug have no local assets: cloned and deleted without them", ctx do
+    source =
+      widget_fixture(%{
+        is_system: false,
+        slug: nil,
+        organization_id: ctx.organization.id,
+        template: %{"type" => "image", "name" => "i", "opts" => %{"url" => "/widget_assets/"}}
+      })
+
+    assert {:ok, %{widget: clone}} = Authoring.clone(ctx.organization.id, ctx.user.id, source.id)
+    on_exit(fn -> AssetStorage.delete_assets(clone.slug) end)
+    refute File.exists?(AssetStorage.widget_assets_dir(clone.slug))
+    assert Authoring.storage_used(ctx.organization.id) == 0
+
+    assert AssetStorage.existing_assets_dir(nil) == nil
+    assert AssetStorage.delete_assets(nil) == :ok
+    assert Packages.delete_local_assets(nil) == :ok
+  end
+
   test "a clone's copy of local assets counts in the storage quota until it is deleted", ctx do
     Quotas.set_organization_quota(ctx.organization.id, :storage, 1)
     source = zip_widget(ctx, 600_000)
