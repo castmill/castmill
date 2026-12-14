@@ -1210,6 +1210,39 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
              end)
   end
 
+  test "a ZIP upload locks the organization before the name lock, without deadlock", %{
+    organization: organization
+  } do
+    org_id = organization.id
+
+    # A session holding the organization's row lock (as its deletion does) that
+    # then needs the name lock (as a create or clone the deletion waits for
+    # does): an upload holding the name lock while waiting for the organization
+    # would deadlock with it.
+    holder = start_holder()
+    Postgrex.query!(holder, "BEGIN", [])
+
+    Postgrex.query!(holder, "SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [
+      Ecto.UUID.dump!(org_id)
+    ])
+
+    upload =
+      session_async(fn ->
+        Widgets.create_organization_widget(org_id, %{
+          "name" => "Zip #{System.unique_integer([:positive])}",
+          "slug" => "zip-#{System.unique_integer([:positive])}",
+          "template" => %{"type" => "text", "opts" => %{"text" => "Hello"}}
+        })
+      end)
+
+    await_waiting(upload)
+    refute holds_advisory_lock?(upload, "widget-names")
+    Postgrex.query!(holder, "SELECT pg_advisory_xact_lock(hashtext($1))", ["widget-names"])
+    Postgrex.query!(holder, "COMMIT", [])
+
+    assert {:ok, %Widget{organization_id: ^org_id}} = Task.await(upload, 10_000)
+  end
+
   test "a fixture validated before a concurrent schema change conflicts", %{
     organization: organization
   } do
