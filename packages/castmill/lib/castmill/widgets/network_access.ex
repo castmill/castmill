@@ -299,7 +299,9 @@ defmodule Castmill.Widgets.NetworkAccess do
   @doc """
   Key-share locks, for the current transaction and in the global lock order,
   the given organizations and every organization of the given networks (id
-  order), then the networks (id order). `nil` ids are ignored.
+  order), then the networks (id order), after a shared lock on the networks'
+  organization sets (`Castmill.Networks.lock_organization_set/2`). `nil` ids
+  are ignored.
 
   Deleting an organization or a network locks it (a network: its organizations
   first) before the widgets it owns, so a writer that locks a widget and then
@@ -308,6 +310,9 @@ defmodule Castmill.Widgets.NetworkAccess do
   def lock_owners(organization_ids, network_ids) do
     organization_ids = Enum.reject(organization_ids, &is_nil/1)
     network_ids = Enum.reject(network_ids, &is_nil/1)
+
+    # Organizations created in the networks after this are not locked below.
+    Castmill.Networks.lock_organization_set(network_ids, :shared)
 
     from(o in Organization,
       where: o.id in ^organization_ids or o.network_id in ^network_ids,

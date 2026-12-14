@@ -277,6 +277,67 @@ defmodule Castmill.NetworkDeletionLockingTest do
     refute Repo.get(Widget, widget.id)
   end
 
+  test "an access writer referencing an organization created after its locks does not deadlock",
+       %{network: network} do
+    test_pid = self()
+    widget = widget_fixture(%{is_system: false, network_id: network.id})
+
+    # An access change: it locks the network's organizations and the network,
+    # then writes rows referencing the network's organizations.
+    writer =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Repo.transaction(fn ->
+          :ok = NetworkAccess.lock_network(network.id)
+          send(test_pid, :network_locked)
+          receive do: (:finish -> :ok)
+
+          added =
+            Repo.one!(
+              from(o in Castmill.Organizations.Organization,
+                where: o.network_id == ^network.id,
+                order_by: o.id,
+                limit: 1
+              )
+            )
+
+          now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+          Repo.insert_all(NetworkWidgetOrganization, [
+            %{widget_id: widget.id, organization_id: added.id, inserted_at: now, updated_at: now}
+          ])
+        end)
+      end)
+
+    assert_receive :network_locked, 5_000
+
+    # Created meanwhile, sorting before the organizations the writer locked,
+    # so the deletion locks it before waiting for them.
+    suffix = :crypto.strong_rand_bytes(6) |> Base.encode16(case: :lower)
+
+    %Castmill.Organizations.Organization{id: "00000000-0000-4000-8000-" <> suffix}
+    |> Castmill.Organizations.Organization.changeset(%{
+      name: "Added #{System.unique_integer([:positive])}",
+      network_id: network.id
+    })
+    |> Repo.insert!()
+
+    deletion =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        Networks.delete_network(network)
+      end)
+
+    await_lock_waiters(1)
+    send(writer.pid, :finish)
+
+    assert {:ok, _} = Task.await(writer, 10_000)
+    assert {:ok, _} = Task.await(deletion, 10_000)
+    refute Repo.get(Network, network.id)
+    refute Repo.get(Widget, widget.id)
+  end
+
   test "a widget scope transfer during the deletion does not deadlock", %{
     network: network,
     organization: organization
