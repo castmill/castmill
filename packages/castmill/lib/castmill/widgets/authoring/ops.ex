@@ -17,7 +17,8 @@ defmodule Castmill.Widgets.Authoring.Ops do
 
   Ops can't grow a document past a budget: 8,000,000 bytes of JSON and a
   template of as many nodes as fit in the template size limit (lint
-  `limits.templateBytes` over the bytes of a node with its `$id`). Each op is
+  `limits.templateBytes` over the bytes of a node with its `$id`), nested at
+  most `limits.templateDepth` levels deep. Each op is
   checked against it from the sizes of what it adds and removes (a move onto
   itself neither), before it runs, so a few ops can't build a huge document
   (copies of a value into itself double it). Ops that shrink a document
@@ -51,6 +52,9 @@ defmodule Castmill.Widgets.Authoring.Ops do
   @max_bytes 8_000_000
   @node_bytes 18
   @max_nodes div(TemplateLint.table()["limits"]["templateBytes"], @node_bytes)
+  # Template nodes nest at most as deep as lint allows a template's JSON, so
+  # paths to them (`nodes/1`) stay short.
+  @max_depth TemplateLint.table()["limits"]["templateDepth"]
 
   @doc """
   Applies `ops` in order. Returns `{:ok, %{document, touched, reads, assigned_ids}}`
@@ -174,18 +178,22 @@ defmodule Castmill.Widgets.Authoring.Ops do
     new_bytes =
       bytes +
         Enum.sum(
-          # Nodes written to the template may get a `$id`.
-          for {value, key, nodes} <- added, do: json_bytes(value) + key + @node_bytes * nodes
+          # Nodes written to the template may get a new `$id`.
+          for {value, key, _nodes, new_ids} <- added,
+              do: json_bytes(value) + key + @node_bytes * new_ids
         ) -
         Enum.sum(for {removed_bytes, _nodes} <- removed, do: removed_bytes)
 
     nodes = length(nodes(doc["template"]))
 
     new_nodes =
-      nodes + Enum.sum(for {_value, _key, added_nodes} <- added, do: added_nodes) -
+      nodes + Enum.sum(for {_value, _key, added_nodes, _ids} <- added, do: added_nodes) -
         Enum.sum(for {_bytes, removed_nodes} <- removed, do: removed_nodes)
 
     cond do
+      :too_deep in added ->
+        {:error, "the template would nest nodes more than #{@max_depth} levels deep"}
+
       new_bytes > bytes and new_bytes > @max_bytes ->
         {:error, "the draft would exceed #{@max_bytes} bytes"}
 
@@ -197,16 +205,12 @@ defmodule Castmill.Widgets.Authoring.Ops do
     end
   end
 
-  # What `op` adds, as `{value, key_bytes/3, node_count/3}`, and removes, as
-  # `removal/3`s.
+  # What `op` adds, as `addition/4`s, and removes, as `removal/3`s.
   defp change(doc, %{"op" => op, "path" => path} = op_map)
        when op in ~w(add replace) and is_map_key(op_map, "value") do
     case locate(doc, path) do
       {:ok, segs, _fixed} ->
-        value = op_map["value"]
-
-        {[{value, key_bytes(doc, segs, op == "add"), node_count(doc, segs, value)}],
-         replaced(doc, segs, op == "add")}
+        {[addition(doc, segs, op_map["value"], op == "add")], replaced(doc, segs, op == "add")}
 
       _ ->
         {[], []}
@@ -229,8 +233,7 @@ defmodule Castmill.Widgets.Authoring.Ops do
          {:ok, value} <- fetch(doc, from_segs),
          {:ok, base, moved} <- move_source(doc, op, from_segs, value),
          {:ok, segs, _} <- locate(base, path) do
-      {[{value, key_bytes(base, segs, true), node_count(base, segs, value)}],
-       moved ++ replaced(base, segs, true)}
+      {[addition(base, segs, value, true)], moved ++ replaced(base, segs, true)}
     else
       _ -> {[], []}
     end
@@ -289,21 +292,46 @@ defmodule Castmill.Widgets.Authoring.Ops do
 
   defp separator(others), do: if(others > 0, do: 1, else: 0)
 
-  # The template nodes `value` brings when written at `segs` of `doc`: those of
-  # a node where `nodes/1` finds one, or of each node in a `components` array of
-  # a node. Values elsewhere, such as a node's `style` or `opts`, bring none.
-  defp node_count(doc, segs, value) do
+  # What writing `value` at `segs` of `doc` (where it `inserts`, as for
+  # `key_bytes/3`) adds: `{value, key_bytes/3, nodes, new_ids}`, with the
+  # template nodes it brings (those of a node where `nodes/1` finds one, or of
+  # each node in a `components` array of a node; values elsewhere, such as a
+  # node's `style` or `opts`, bring none) and how many of them `ensure_ids/4`
+  # gives a new `$id`: all but one per valid `$id` the template doesn't keep
+  # elsewhere, so moved nodes cost none. `:too_deep` when the nodes would nest
+  # deeper than the depth limit, checked before any path to them is built.
+  defp addition(doc, segs, value, inserts) do
     {parent, last} = Enum.split(segs, -1)
 
-    cond do
-      node_slot?(doc, segs) ->
-        length(walk(value, [], []))
+    roots =
+      cond do
+        node_slot?(doc, segs) -> [value]
+        last == ["components"] and is_list(value) and node_at?(doc, parent) -> value
+        true -> []
+      end
 
-      last == ["components"] and is_list(value) and node_at?(doc, parent) ->
-        value |> Enum.map(&length(walk(&1, [], []))) |> Enum.sum()
+    # A node slot's path names a node level with each `component(s)`.
+    levels = @max_depth - Enum.count(segs, &(&1 in ["component", "components"]))
+
+    cond do
+      not Enum.all?(roots, &within_depth?(&1, levels)) ->
+        :too_deep
+
+      roots == [] ->
+        {value, key_bytes(doc, segs, inserts), 0, 0}
 
       true ->
-        0
+        overwrites = replaced(doc, segs, inserts) != []
+
+        taken =
+          for {s, node} <- nodes(doc["template"]),
+              not (overwrites and prefix?(segs, s)),
+              into: MapSet.new(),
+              do: node["$id"]
+
+        ids = for root <- roots, {_segs, node} <- walk(root, [], []), do: node["$id"]
+        kept = ids |> Enum.filter(&free_id?(&1, taken)) |> Enum.uniq()
+        {value, key_bytes(doc, segs, inserts), length(ids), length(ids) - length(kept)}
     end
   end
 
@@ -629,6 +657,25 @@ defmodule Castmill.Widgets.Authoring.Ops do
   defp walk(_value, _segs, acc), do: acc
 
   @doc """
+  Whether the template's nodes (as `nodes/1` finds them) nest at most
+  `levels` deep (the template depth limit by default). Linear, and looks no
+  deeper than that.
+  """
+  def within_depth?(template, levels \\ @max_depth)
+
+  def within_depth?(%{} = node, levels) when levels > 0 do
+    children = if is_list(node["components"]), do: node["components"], else: []
+
+    Enum.all?([node["component"] | children], fn
+      %{} = child -> within_depth?(child, levels - 1)
+      _ -> true
+    end)
+  end
+
+  def within_depth?(%{}, _levels), do: false
+  def within_depth?(_value, _levels), do: true
+
+  @doc """
   Gives every template node without a valid, unique `$id` a new one. Returns
   `{template, assigned_ids}`.
   """
@@ -710,13 +757,16 @@ defmodule Castmill.Widgets.Authoring.Ops do
   defp own_id(node, taken, ids) do
     id = node["$id"]
 
-    if is_binary(id) and Regex.match?(@id_pattern, id) and not MapSet.member?(taken, id) do
+    if free_id?(id, taken) do
       {node, MapSet.put(taken, id), ids}
     else
       id = new_id(taken)
       {Map.put(node, "$id", id), MapSet.put(taken, id), [id | ids]}
     end
   end
+
+  defp free_id?(id, taken),
+    do: is_binary(id) and Regex.match?(@id_pattern, id) and not MapSet.member?(taken, id)
 
   defp new_id(taken) do
     id = 5 |> :crypto.strong_rand_bytes() |> Base.encode32(case: :lower, padding: false)
