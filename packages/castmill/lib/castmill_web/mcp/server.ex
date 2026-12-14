@@ -395,20 +395,21 @@ defmodule CastmillWeb.MCP.Server do
   defp value_strings(_), do: []
 
   # URLs anywhere in a string (an asset to download, a URL embedded in text)
-  # can carry secrets in their userinfo or query string, such as passwords or
-  # presigned signatures: both are dropped from every URL found. Error texts
+  # can carry secrets in their userinfo, query string or fragment, such as
+  # passwords, presigned signatures or OAuth implicit-flow tokens: all three
+  # are dropped from every URL found. Error texts
   # may hold URLs clipped by result fitting (`clipped?`), whose authority
   # without a terminator may have been cut inside its userinfo, so it is
-  # dropped whole. Another URL scheme in a URL's authority, path or fragment
+  # dropped whole. Another URL scheme in a URL's authority or path
   # (comma-separated URLs, adjacent Markdown links, schemes glued to text)
-  # ends the match, so every URL is redacted on its own; one in the query is
-  # dropped with it. Matches never overlap, the possessive quantifiers and the
+  # ends the match, so every URL is redacted on its own; one in the query or
+  # fragment is dropped with it, so no text glued to it survives. Matches never overlap, the possessive quantifiers and the
   # bounded lookahead keep the scan a single linear pass.
   @url_in_text ~r/
     [a-z][a-z0-9+.-]{0,31}:\/\/
     (?:(?![a-z][a-z0-9+.-]{0,31}:\/\/)(?:\\.|[^\s"\\?\#]))*+
     (?:\?(?:\\.|[^\s"\\\#])*+)?
-    (?:\#(?:(?![a-z][a-z0-9+.-]{0,31}:\/\/)(?:\\.|[^\s"\\]))*+)?
+    (?:\#(?:\\.|[^\s"\\])*+)?
   /ix
 
   @doc false
@@ -425,6 +426,7 @@ defmodule CastmillWeb.MCP.Server do
       {path, tail} = split_at_any(tail, ["?", "#"])
       {_query, fragment} = split_at_any(tail, ["#"])
       query = if tail != fragment, do: "?[REDACTED]", else: ""
+      fragment = if byte_size(fragment) > 1, do: "#[REDACTED]", else: fragment
       scheme <> "://" <> authority <> path <> query <> fragment
     end)
   end

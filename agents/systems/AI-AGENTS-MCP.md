@@ -80,8 +80,9 @@ in the path.
 - Store only the SHA-256 hash of a secret; show the secret once on create or rotate.
 - Never log secrets, `Authorization` headers or response bodies in
   `agent_actions`. Values of argument keys that look like secrets (`credentials`,
-  `password`, `token`, `api_key`, ...) are stored as `[REDACTED]`. Logged
-  arguments are capped at 8 KB.
+  `password`, `token`, `api_key`, ...) are stored as `[REDACTED]`. URLs in
+  logged arguments and errors lose their userinfo, and their query string and
+  fragment become `[REDACTED]`. Logged arguments are capped at 8 KB.
 - Tool results are capped at 100 KB and are always valid JSON: an oversized
   structured result is fitted before it is encoded (`encode_text/1`: the
   largest values first, lists keep the items that fit plus a note, strings a
@@ -160,7 +161,7 @@ Result shaping (`Tools.transform/4`):
   90 KB (`fit_draft/3`): other sections over their share return a page
   (`entries` that fit, `large_entries` by JSON pointer, `next_child_offset`);
   any value is read with `pointer` (e.g. `/options_schema/properties`) and
-  paged with `child_offset` (strings by characters), the outline (and an oversized `node`) a depth-limited outline whose cut
+  paged with `child_offset` (strings by UTF-8 bytes, cut at codepoint boundaries), the outline (and an oversized `node`) a depth-limited outline whose cut
   nodes keep `id`, `type`, `name` and `child_count` (fetch them with
   `node_id`). When not even a node's direct children fit, it lists the ones
   that do, with `omitted_children` and `next_child_offset` (pass it as

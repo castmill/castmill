@@ -811,7 +811,7 @@ defmodule CastmillWeb.MCPControllerTest do
       assert query["list"] == "https://a.example/x,https://b.example/y"
       assert query["host"] == "https://a.example,https://b.example/"
       assert query["md"] == "[a](https://a.example/x)[b](https://b.example/y)"
-      assert query["fragment"] == "https://a.example/x#f,https://b.example/"
+      assert query["fragment"] == "https://a.example/x#[REDACTED]"
       refute Jason.encode!(action.arguments) =~ ~r/first|second/
     end
 

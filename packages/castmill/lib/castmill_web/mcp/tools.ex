@@ -977,7 +977,7 @@ defmodule CastmillWeb.MCP.Tools do
                "child_offset: next_child_offset."
 
   # One page of an oversized object (its keys in order), array (its indexes)
-  # or string (its characters) from `offset`, instead of omitting it: entries
+  # or string (its UTF-8 bytes) from `offset`, instead of omitting it: entries
   # that fit are returned whole, entries too large for any page are listed by
   # pointer so they can be read (and paged) on their own. nil when nothing fits.
   defp page_value(value, room, offset, pointer) when is_map(value) or is_list(value) do
@@ -1021,18 +1021,19 @@ defmodule CastmillWeb.MCP.Tools do
         |> put_unless_empty("large_entries", Enum.reverse(large))
   end
 
+  # Strings are paged by bytes, cut only at codepoint boundaries: a single
+  # grapheme (a base letter with many combining marks) can exceed the cap.
   defp page_value(value, room, offset, pointer) when is_binary(value) do
     pointer = clip_path(pointer)
+    size = byte_size(value)
+    start = utf8_boundary(value, offset)
+    rest = binary_part(value, start, size - start)
+    chunk = fit_chunk(rest, room - @page_overhead - byte_size(pointer))
+    next = start + byte_size(chunk)
 
-    chunk =
-      fit_chunk(String.slice(value, offset..-1//1), room - @page_overhead - byte_size(pointer))
-
-    length = String.length(value)
-    next = offset + String.length(chunk)
-
-    if chunk == "" and offset < length,
+    if chunk == "" and start < size,
       do: nil,
-      else: pointer |> page(length, next) |> Map.put("text", chunk)
+      else: pointer |> page(size, next) |> Map.put("text", chunk)
   end
 
   defp page_value(_value, _room, _offset, _pointer), do: nil
@@ -1045,17 +1046,28 @@ defmodule CastmillWeb.MCP.Tools do
   defp put_unless_empty(map, _key, []), do: map
   defp put_unless_empty(map, key, value), do: Map.put(map, key, value)
 
-  # A prefix whose JSON fits in `room` bytes: at most `room` characters,
-  # halved until it fits (escaping can make characters longer than a byte).
+  # A prefix whose JSON fits in `room` bytes: at most `room` bytes ending at
+  # a codepoint boundary, halved until it fits (escaping can make a byte
+  # longer in JSON).
   defp fit_chunk(text, room, count \\ nil)
   defp fit_chunk(_text, room, _count) when room <= 2, do: ""
 
   defp fit_chunk(text, room, count) do
-    chunk = String.slice(text, 0, count || room)
+    chunk = binary_part(text, 0, utf8_boundary(text, count || room))
 
     if chunk == "" or json_size(chunk) <= room,
       do: chunk,
-      else: fit_chunk(chunk, room, div(String.length(chunk), 2))
+      else: fit_chunk(chunk, room, div(byte_size(chunk), 2))
+  end
+
+  # The largest codepoint boundary of a UTF-8 binary at or before `pos`
+  # (clamped to its size): steps back over continuation bytes.
+  defp utf8_boundary(binary, pos) do
+    cond do
+      pos >= byte_size(binary) -> byte_size(binary)
+      pos > 0 and :binary.at(binary, pos) in 0x80..0xBF -> utf8_boundary(binary, pos - 1)
+      true -> pos
+    end
   end
 
   defp escape_segment(key), do: key |> String.replace("~", "~0") |> String.replace("/", "~1")
@@ -1805,7 +1817,8 @@ defmodule CastmillWeb.MCP.Tools do
               "child_offset" => %{
                 "type" => "integer",
                 "description" =>
-                  "With node_id or pointer: skip this many children (or entries) of a " <>
+                  "With node_id or pointer: skip this many children (entries, or bytes of " <>
+                    "a string) of a " <>
                     "value too large for the result cap (the next_child_offset of the " <>
                     "previous result)"
               }

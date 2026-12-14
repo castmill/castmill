@@ -203,7 +203,24 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
       end
 
       assert CastmillWeb.MCP.Server.redact_url_parts("see https://u:p@h.example/x?sig=1#f") ==
-               "see https://h.example/x?[REDACTED]#f"
+               "see https://h.example/x?[REDACTED]#[REDACTED]"
+    end
+
+    test "URL fragments are redacted like query strings" do
+      redacted =
+        CastmillWeb.MCP.Server.redact_url_parts(
+          "https://example.com/callback#access_token=s3cret",
+          false
+        )
+
+      assert redacted == "https://example.com/callback#[REDACTED]"
+
+      # Text glued to a following URL stays inside the redacted fragment.
+      assert CastmillWeb.MCP.Server.redact_url_parts(
+               "https://ex.com/cb#tok=abc.defhttps://y",
+               false
+             ) ==
+               "https://ex.com/cb#[REDACTED]"
     end
 
     test "a URL glued to a long run of text is still redacted on its own" do
@@ -713,7 +730,7 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
     assert Enum.map(large, & &1["pointer"]) == ["/options_schema/huge"]
     assert Map.new(entries) == Map.delete(schema, "huge")
 
-    # A long string is paged by characters and reassembles exactly.
+    # A long string is paged by bytes and reassembles exactly.
     chunks =
       Stream.unfold(0, fn
         nil ->
@@ -753,6 +770,47 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
 
     assert text =~ "Nothing at pointer '…/tail'"
     assert byte_size(text) < 2_000
+  end
+
+  test "a single grapheme over the result cap is paged by bytes", %{secret: secret} do
+    # One grapheme of 120 KB: a base letter followed by combining accents.
+    long = "e" <> String.duplicate("\u0301", 60_000)
+    schema = %{"huge" => %{"type" => "string", "default" => long}}
+    %{"widget" => %{"id" => id}} = create(secret)
+
+    secret
+    |> call_tool("patch_widget_draft", %{
+      "widget_id" => id,
+      "base_revision" => 0,
+      "ops" => [%{"op" => "replace", "path" => "/options_schema", "value" => schema}]
+    })
+    |> ok!()
+
+    read = fn offset ->
+      %{"value" => value} =
+        secret
+        |> call_tool("get_widget_draft", %{
+          "widget_id" => id,
+          "pointer" => "/options_schema/huge/default",
+          "child_offset" => offset
+        })
+        |> decoded_text!()
+
+      value
+    end
+
+    chunks =
+      Stream.unfold(0, fn
+        nil -> nil
+        offset -> with(value = read.(offset), do: {value["text"], value["next_child_offset"]})
+      end)
+      |> Enum.to_list()
+
+    assert length(chunks) > 1
+    assert Enum.join(chunks) == long
+
+    # An offset inside a codepoint resumes at that codepoint's start.
+    assert String.starts_with?(read.(2)["text"], "\u0301")
   end
 
   test "child_offset into a value that fits still pages it from the offset", %{secret: secret} do
