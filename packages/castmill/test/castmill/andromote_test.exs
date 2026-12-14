@@ -566,6 +566,49 @@ defmodule Castmill.AndromoteTest do
                )
     end
 
+    # The database samples the deadline lookup's clock when the statement
+    # starts, so time spent before its reply arrives must not move the
+    # deadline later.
+    test "a slow deadline lookup does not extend viewer relay access", %{
+      device: device,
+      user: user,
+      organization: org
+    } do
+      {:ok, membership} = Castmill.Organizations.add_user(org.id, user.id, :admin)
+      expires_at = Repo.db_now() |> DateTime.add(60)
+      membership |> Ecto.Changeset.change(expires_at: expires_at) |> Repo.update!()
+      {:ok, session} = Andromote.create_session(device.id, user.id)
+      token = Andromote.sign_relay_token(session.id, "viewer", user.id)
+
+      # Telemetry runs in the querying process once the result has arrived.
+      handler_id = {__MODULE__, make_ref()}
+
+      :ok =
+        :telemetry.attach(
+          handler_id,
+          [:castmill, :repo, :query],
+          fn _event, _measurements, metadata, pid ->
+            # The deadline lookup (`Repo.db_now/0` reads the clock alone).
+            if self() == pid and metadata.query =~ ~r/min\(.*statement_timestamp\(\)/,
+              do: Process.sleep(2_000)
+          end,
+          self()
+        )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+
+      before = System.monotonic_time(:millisecond)
+
+      assert {:ok, state} =
+               CastmillWeb.AndromoteRelaySocket.connect(%{
+                 params: %{"token" => token},
+                 connect_info: %{}
+               })
+
+      assert System.monotonic_time(:millisecond) - before >= 2_000
+      assert state.membership_deadline - before <= 60_000
+    end
+
     # Connects a viewer and runs the socket's init in the test process, which
     # then receives what the socket process would.
     defp init_viewer!(session, user) do

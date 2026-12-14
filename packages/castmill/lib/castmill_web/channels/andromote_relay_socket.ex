@@ -259,6 +259,11 @@ defmodule CastmillWeb.AndromoteRelaySocket do
 
     org_ids = organization_line(org_id, [])
 
+    # Sampled before the query, as `statement_timestamp()` is taken when it
+    # starts: a slow query or reply then moves the deadline earlier, never
+    # later.
+    sampled_at = System.monotonic_time(:millisecond)
+
     # membership-scope: all (judged at the access check's DB instant)
     {expires_at, db_now} =
       from(ou in Castmill.Organizations.OrganizationsUsers,
@@ -276,7 +281,7 @@ defmodule CastmillWeb.AndromoteRelaySocket do
 
       expires_at ->
         remaining = DateTime.diff(expires_at, db_now, :millisecond)
-        {:ok, expires_at, System.monotonic_time(:millisecond) + remaining}
+        {:ok, expires_at, sampled_at + remaining}
     end
   end
 
