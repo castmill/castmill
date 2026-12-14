@@ -71,6 +71,7 @@ agents/
 - **[AUTOMATIONS.md](./systems/AUTOMATIONS.md)** - Automations: pluggable event sources and actions (clock → interrupt)
 - **[ANDROMOTE.md](./systems/ANDROMOTE.md)** - Unattended remote control, file transfer and clipboard for rooted Android players
   - **[Android compatibility](./packages/andromote/ANDROID-COMPATIBILITY.md)** - Keeping one APK working on Android 4.4, 5.1 and 11
+- **[ADDON-UI.md](./systems/ADDON-UI.md)** - Where add-ons show in the dashboard: `sidepanel.*`, `network.*` and `settings.*` mount points
 - **[EMAIL-BRANDING.md](./systems/EMAIL-BRANDING.md)** - White-label emails: sending network emails as the network, not Castmill
 - **[DEVICE-ERROR-REPORTING.md](./systems/DEVICE-ERROR-REPORTING.md)** - Bounded offline-capable player error diagnostics
 - **[SPOTIFY-WIDGET-POC.md](./systems/SPOTIFY-WIDGET-POC.md)** - Spotify "Now Playing" widget proof of concept
