@@ -29,6 +29,8 @@ describe('aspect-ratio layer under device rotation without ResizeObserver', () =
     const widget = document.createElement('div');
     layer.el.appendChild(widget);
     root.appendChild(layer.el);
+    // The resize fallback is attached when the layer is shown.
+    layer.show(0);
     return widget;
   };
 
