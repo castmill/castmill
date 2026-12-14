@@ -21,12 +21,17 @@ defmodule Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs do
     backfill_packages(repo())
   end
 
+  require Logger
+
   # `Castmill.Widgets.Packages.asset_dirs/1`: its pattern, matched in the
   # re-encoded decoded JSON, so escaped paths (`widget-assets\/...`) are found.
   @asset_dir ~r"widget-assets/[^/\"\\\s?#]+/[0-9a-f]{16}/"
-  # `Castmill.Widgets.PackageProcessor`'s package size limit, which also caps
-  # the `widget.json` inflated from a ZIP.
+  # A ZIP's `widget.json` up to this size is inflated and decoded in memory.
+  # Uploads only limited the compressed package, so a larger one is
+  # scanned while inflating instead (`stream_dirs/2`), in memory bounded by
+  # the chunks and this overlap kept between them (longer than any path).
   @max_widget_json 10 * 1024 * 1024
+  @overlap 64 * 1024
 
   @doc false
   def backfill_packages(repo) do
@@ -48,18 +53,21 @@ defmodule Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs do
   @doc """
   The directories a package's definition references: a JSON package's content,
   or the `widget.json` of a ZIP (its first entry of that name, as the upload
-  processor takes it). Only that entry is inflated (with `inflate`, given the
-  entry's reader), and only up to #{@max_widget_json} bytes; content that is not
-  JSON is scanned as is.
+  processor takes it). Only that entry is inflated: up to #{@max_widget_json}
+  bytes with `inflate` (given the entry's reader) and decoded; a larger one is
+  scanned while inflating (`stream_dirs/2`). Content that is not JSON is
+  scanned as is.
   """
   def package_dirs(content, inflate \\ & &1.()) do
     zip =
       :zip.foldl(
         fn
           name, get_info, get_bin, nil ->
-            if Path.basename(to_string(name)) == "widget.json",
-              do: {:found, elem(get_info.(), 1) <= @max_widget_json && inflate.(get_bin)},
-              else: nil
+            cond do
+              Path.basename(to_string(name)) != "widget.json" -> nil
+              elem(get_info.(), 1) <= @max_widget_json -> {:found, inflate.(get_bin)}
+              true -> {:large, name}
+            end
 
           _name, _info, _get_bin, found ->
             found
@@ -69,8 +77,9 @@ defmodule Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs do
       )
 
     case zip do
-      {:ok, {:found, json}} when is_binary(json) -> dirs(json)
-      {:ok, _none_or_too_large} -> []
+      {:ok, {:found, json}} -> dirs(json)
+      {:ok, {:large, name}} -> stream_dirs(content, name)
+      {:ok, nil} -> []
       _not_zip -> dirs(content)
     end
   end
@@ -83,6 +92,63 @@ defmodule Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs do
       end
 
     Regex.scan(@asset_dir, text) |> List.flatten() |> Enum.uniq()
+  end
+
+  @doc """
+  The directories referenced by the ZIP entry `name` of `zip`, scanned in
+  chunks while inflating it, with JSON's escaped slashes (`\\/`) unescaped.
+  An entry that can't be read is logged and has none.
+  """
+  def stream_dirs(zip, name) do
+    {:ok, entries} = :zip.list_dir(zip)
+    {:zip_file, _, _, _, offset, size} = List.keyfind(entries, name, 1)
+
+    <<_::binary-size(offset), 0x04034B50::little-32, _::binary-size(4), method::little-16,
+      _::binary-size(16), name_size::little-16, extra_size::little-16, _::binary>> = zip
+
+    data = binary_part(zip, offset + 30 + name_size + extra_size, size)
+
+    {dirs, _tail} = chunks(method, data, MapSet.new(), "")
+    Enum.sort(dirs)
+  rescue
+    error ->
+      Logger.warning(
+        "IndexWidgetPackageAssetDirs: skipped widget.json #{name}: #{Exception.message(error)}"
+      )
+
+      []
+  end
+
+  # Stored entry.
+  defp chunks(0, data, dirs, tail), do: scan(data, dirs, tail)
+
+  # Deflated entry.
+  defp chunks(8, data, dirs, tail) do
+    z = :zlib.open()
+
+    try do
+      :ok = :zlib.inflateInit(z, -15)
+      inflate_chunks(z, :zlib.safeInflate(z, data), dirs, tail)
+    after
+      :zlib.close(z)
+    end
+  end
+
+  defp inflate_chunks(z, {:continue, out}, dirs, tail) do
+    {dirs, tail} = scan(IO.iodata_to_binary(out), dirs, tail)
+    inflate_chunks(z, :zlib.safeInflate(z, []), dirs, tail)
+  end
+
+  defp inflate_chunks(_z, {:finished, out}, dirs, tail),
+    do: scan(IO.iodata_to_binary(out), dirs, tail)
+
+  # Scans a chunk after the end of the previous one (`tail`), so paths (and
+  # escapes) split between chunks are found.
+  defp scan(chunk, dirs, tail) do
+    text = tail <> chunk
+    found = Regex.scan(@asset_dir, String.replace(text, "\\/", "/")) |> List.flatten()
+    keep = min(byte_size(text), @overlap)
+    {Enum.into(found, dirs), binary_part(text, byte_size(text) - keep, keep)}
   end
 
   def down do

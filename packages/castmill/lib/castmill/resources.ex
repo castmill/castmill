@@ -1813,7 +1813,8 @@ defmodule Castmill.Resources do
 
   @doc """
   Updates a media's transcoding `fields` (a keyword list such as
-  `status: :transcoding, status_message: "50"`) only while its upload still
+  `status: :transcoding, status_message: "50"`; `upload_uri: uri` records the
+  job's staged input for a media that has none, in the same update) only while its upload still
   reserves storage (`Castmill.Quotas.reserving_uploads/1`), so a job can never
   bring back a media that is already `:ready` or `:failed`, or whose
   reservation has lapsed, without reserving its storage again. Progress
@@ -1830,7 +1831,7 @@ defmodule Castmill.Resources do
 
   Ending the reservation records the deletion of the media's staged input
   (`Castmill.StorageCleanups`) in the same transaction; it runs with the
-  daily cleanups (`complete_media_transcode/3` and `fail_media_transcode/3`
+  daily cleanups (`complete_media_transcode/3` and `fail_media_transcode/4`
   run it right after committing).
   Returns `:ok` or `{:error, :not_transcoding}`.
   """
@@ -1849,7 +1850,12 @@ defmodule Castmill.Resources do
 
         with {:ok, _upload_uri} <-
                set_media_transcode(media_id, fields, Castmill.Quotas.upload_reservation_expiry()) do
-          Phoenix.PubSub.broadcast(Castmill.PubSub, "resource:media:#{media_id}", Map.new(fields))
+          # The staged input is internal: clients only get the status fields.
+          Phoenix.PubSub.broadcast(
+            Castmill.PubSub,
+            "resource:media:#{media_id}",
+            fields |> Keyword.delete(:upload_uri) |> Map.new()
+          )
         end
       end)
       |> elem(1)
@@ -1858,10 +1864,16 @@ defmodule Castmill.Resources do
 
   # The reserving check reads the clock when the query is built, so it must be
   # built after taking the storage lock.
+  #
+  # `upload_uri: uri` among the `fields` records `uri` as the media's staged
+  # input when it has none (an upload queued before media recorded it), in
+  # the same update, so the input is released with the media's final status.
   defp set_media_transcode(media_id, fields, reserved_until) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
+    {input_uri, fields} = Keyword.pop(fields, :upload_uri)
 
     from(m in Castmill.Quotas.reserving_uploads(Media), where: m.id == ^media_id)
+    |> put_missing_upload_uri(input_uri)
     |> select([m], m.upload_uri)
     |> Repo.update_all(
       set: Keyword.merge(fields, updated_at: now, reserved_until: reserved_until)
@@ -1982,12 +1994,22 @@ defmodule Castmill.Resources do
   broadcasts the failure on `"resource:media:<id>"`. Only a media still
   reserving storage can fail (`update_media_transcode/2`). Returns `:ok` or
   `{:error, :not_transcoding}`.
+
+  The message is cut to the column's 255 codepoints: a longer one (such as a
+  decoder's error) must not stop the media from failing.
+
+  `upload_uri: uri` is the failed job's staged input: recorded (and so
+  released) for a media that has none, an upload queued before media
+  recorded it.
   """
-  def fail_media_transcode(media_id, organization_id, message) do
+  def fail_media_transcode(media_id, organization_id, message, opts \\ []) do
+    message = Castmill.Text.truncate_codepoints(message, 255)
+    fields = [status: :failed, status_message: message, upload_uri: opts[:upload_uri]]
+
     Repo.transaction(fn ->
       Castmill.Quotas.lock_storage(organization_id)
 
-      case end_media_transcode(media_id, status: :failed, status_message: message) do
+      case end_media_transcode(media_id, fields) do
         {:ok, cleanups} -> cleanups
         {:error, reason} -> Repo.rollback(reason)
       end
@@ -2009,19 +2031,10 @@ defmodule Castmill.Resources do
     end
   end
 
-  @doc """
-  Records `uri` as the staged input (`upload_uri`) of a media that has none
-  (an upload queued before media recorded it), so ending its transcoding
-  deletes it (`release_staged_uploads/1`). Returns `:ok`.
-  """
-  def put_missing_upload_uri(_media_id, nil), do: :ok
+  defp put_missing_upload_uri(query, nil), do: query
 
-  def put_missing_upload_uri(media_id, uri) do
-    from(m in Media, where: m.id == ^media_id and is_nil(m.upload_uri))
-    |> Repo.update_all(set: [upload_uri: uri])
-
-    :ok
-  end
+  defp put_missing_upload_uri(query, uri),
+    do: from(m in query, update: [set: [upload_uri: coalesce(m.upload_uri, type(^uri, :string))]])
 
   @doc """
   Deletes uploads' staged inputs (media `upload_uri`s) once nothing will

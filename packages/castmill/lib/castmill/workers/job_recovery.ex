@@ -18,8 +18,9 @@ defmodule Castmill.Workers.JobRecovery do
   ## When to Run
 
   - **On startup** — call `recover_all/0` after BullMQ workers are running.
-  - **Periodically** — schedule via a maintenance BullMQ job or a simple
-    `Process.send_after` loop.
+  - **Daily** — the maintenance job (`Castmill.Workers.FeedMediaCleanup`)
+    runs it, so media whose reservation lapsed is failed (and its staged
+    input deleted) without waiting for a restart.
   - **After BullMQ backend incident** — run manually via `iex`.
 
   ## Supported Recovery Targets

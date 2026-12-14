@@ -148,6 +148,20 @@ defmodule Castmill.NetworkStorageLimitTest do
     assert Quotas.get_network_storage_used(network.id) == 0
   end
 
+  test "a failed transcode keeps whole characters of a message too long for the column", %{
+    org_a: org_a
+  } do
+    assert {:ok, media} = upload(org_a, reserve_storage: 6 * @mb)
+    # Decomposed (NFD) text, as in a macOS filename: 2 codepoints a character.
+    message = String.duplicate("e\u0301", 300)
+
+    assert Castmill.Resources.fail_media_transcode(media.id, org_a.id, message) == :ok
+
+    media = Repo.get!(Castmill.Resources.Media, media.id)
+    assert media.status == :failed
+    assert media.status_message == String.duplicate("e\u0301", 127)
+  end
+
   test "media no longer reserving storage cannot be completed, failed or restarted", %{
     network: network,
     org_a: org_a

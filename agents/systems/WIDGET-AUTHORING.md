@@ -186,7 +186,8 @@ options) and the draft lock, in that order. Then it:
    references, e.g. another widget's assets used by URL, indexed in
    `widget_asset_dir_refs` so they stay while the version is kept; deleting the
    widget releases them right away, and versions recorded before the column
-   existed, JSON and ZIP, were backfilled from their content);
+   existed, JSON and ZIP, were backfilled from their content; a ZIP's
+   `widget.json` over 10 MiB is scanned while inflating, not skipped);
 6. after commit, releases the assets and directories of pruned versions and notifies the
    playlists using the widget (`Packages.notify_playlists/1`, the same path as
    network package updates).
@@ -414,7 +415,9 @@ file the template references as `{{asset:category.name}}`:
    contains the old entry's URL or key (the placeholder follows the new file).
 
 `delete_asset/5` refuses while the draft (any section but `assets`) still
-contains the placeholder, the entry's URL or its key (`:asset_in_use`). Files
+contains the placeholder (found with the resolver's own syntax,
+`PackageProcessor.asset_references/1`, so `{{ asset:... }}` with any
+whitespace counts), the entry's URL or its key (`:asset_in_use`). Files
 are deleted by `Packages.release_assets/3`, holding the locks of the slugs
 owning the keys (sorted), once no draft, kept version or saved playlist item of
 any widget uses them (clones share keys). Deleting an organization widget
@@ -456,6 +459,19 @@ the lock are retried in a savepoint with a fresh slug.
 `release_assets/3` returns `{:error, {:not_deleted, keys}}` when a delete
 fails, so the cleanup row stays and the daily `StorageCleanups.run/1` retries
 it.
+
+Writes that store keys (`put_asset/7`, `Packages.install/3`) first track them
+as deferred (`Packages.track_assets/2`, committed before their transaction),
+so a write that stores a file and then fails or dies before committing leaves
+it to the next release of the slug. Local asset directories
+(`/widget_assets/<slug>/`, ZIP uploads and clones' copies) are written
+after inserting the widget, holding the name lock (`Widget.lock_names/1`)
+until it commits; `Packages.delete_local_assets/1` takes the name lock and
+deletes nothing while a widget has the slug. (Not the slug's asset lock: the
+writers would take it after the name lock, against the lock order.) A clone
+removes leftovers under its new slug before copying, and a failed copy after;
+the daily `Packages.release_orphaned_local_assets/0` deletes directories no
+widget has that were not modified for a day.
 
 ## Dashboard API
 

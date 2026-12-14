@@ -102,6 +102,13 @@ Notes on the choices:
   `join` reaches each literal its `item` can resolve to, else each of its
   literal `items` (`.../list/items/0/style/inset`); `concat` and `fmt`
   build a string and reach no literal array.
+- A component's `optShadows` maps an opt to the opts the player reads
+  instead when they are set (not null): a `layout` with `zones` (literal or
+  bound) never reads its `containers`, so their type, bindings and CSS are
+  not checked.
+- Animations on a component that ignores them (`animations` not true, such
+  as `video`) only report `animations-ignored`, whatever their shape: the
+  player never reads them.
 - `gap` is a warning: three shipped system widgets (location demo, RSS news,
   stock ticker) use it, and Chrome 38 only loses the spacing.
 - `malformed-binding` is an error: the player calls `resolveKey(key)`
@@ -243,7 +250,10 @@ Notes on the choices:
   `#abcd`) and `{fmt: "{size}px"}` is a px unit.
 - Before matching, the text is ASCII-lowercased and `url(...)` (closed or
   not) and quoted strings are blanked, so URLs, data URIs and font names
-  never look like `#rrggbbaa`, `var()` or `min()`. Patterns spell out ASCII
+  never look like `#rrggbbaa`, `var()` or `min()`. A backslash escapes the
+  next character, as in CSS: `"Foo\" min("` is one string and `url(a\)b)`
+  one URL, and a string still open at the end of the value runs to the
+  end (`"Foo min(` is one string). Patterns spell out ASCII
   token boundaries (`(^|[^0-9a-z_<opaque>-])var\(`) instead of `\b`, `\w`
   or `\d`, whose meaning differs between PCRE (Elixir) and JavaScript.
   Repeats inside a match are bounded (`rgb(` reads at most 100 characters

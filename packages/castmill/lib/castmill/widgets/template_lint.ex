@@ -328,6 +328,7 @@ defmodule Castmill.Widgets.TemplateLint do
         acc =
           for opt <- sorted_keys(types),
               Map.has_key?(opts, opt),
+              not shadowed_opt?(spec, opts, opt),
               at <- opt_type_errors(opts[opt], types[opt]),
               reduce: acc do
             acc ->
@@ -721,8 +722,14 @@ defmodule Castmill.Widgets.TemplateLint do
 
   # The object entries of every array an `optItems` opt can resolve to, with their paths
   # and whether `binding` already walks them: the player resolves only their listed fields.
-  defp opt_item_entries(%{"opts" => opts}, opt, path)
+  defp opt_item_entries(%{"opts" => opts} = node, spec, opt, path)
        when is_map(opts) and is_map_key(opts, opt) do
+    if shadowed_opt?(spec, opts, opt), do: [], else: reached_entries(node, opt, path)
+  end
+
+  defp opt_item_entries(_node, _spec, _opt, _path), do: []
+
+  defp reached_entries(%{"opts" => opts}, opt, path) do
     at = join(path, ["opts", opt])
 
     reached =
@@ -739,7 +746,9 @@ defmodule Castmill.Widgets.TemplateLint do
     for {entry, at, walked} <- reached, is_map(entry), uniq: true, do: {entry, at, walked}
   end
 
-  defp opt_item_entries(_node, _opt, _path), do: []
+  # Whether the player never reads `opt` of `opts` (`optShadows`).
+  defp shadowed_opt?(spec, opts, opt),
+    do: Enum.any?((spec["optShadows"] || %{})[opt] || [], &(opts[&1] != nil))
 
   # `reachable_entries` without reading list elements, unbudgeted as that work is linear:
   # the entries listed whatever the outcome budget.
@@ -759,7 +768,7 @@ defmodule Castmill.Widgets.TemplateLint do
     opt_styles = spec["optStyles"] || %{}
 
     for opt <- sorted_keys(opt_styles),
-        entries = opt_item_entries(node, opt, path),
+        entries = opt_item_entries(node, spec, opt, path),
         unread = unread_paths(entries, node, opt, path),
         {entry, at, _walked} <- entries,
         {key, rendered} <- Enum.sort(opt_styles[opt]),
@@ -848,17 +857,22 @@ defmodule Castmill.Widgets.TemplateLint do
 
   # The CSS text patterns read: ASCII lowercased, with url(...) contents (closed or not)
   # and quoted strings blanked, so URLs, data URIs and font names never look like tokens.
+  # A backslash escapes the next character, inside strings (`"a\" b"`) and out (kept as is).
+  # A string still open at the end runs to the end, as in CSS.
   defp css_text(text) do
     text = String.downcase(text, :ascii)
 
     text =
       Regex.replace(
-        ~r/url\(([ \t\n\r\f]*"[^"]*"[ \t\n\r\f]*|[ \t\n\r\f]*'[^']*'[ \t\n\r\f]*|[^)]*)(\)|$)/,
+        ~r/url\(([ \t\n\r\f]*"(?:[^"\\]|\\[\s\S])*"[ \t\n\r\f]*|[ \t\n\r\f]*'(?:[^'\\]|\\[\s\S])*'[ \t\n\r\f]*|(?:[^)\\]|\\[\s\S]?)*)(\)|$)/,
         text,
         "url()"
       )
 
-    Regex.replace(~r/"[^"]*"|'[^']*'/, text, ~s(""))
+    Regex.replace(~r/\\[\s\S]|"(?:[^"\\]|\\[\s\S]?)*("|$)|'(?:[^'\\]|\\[\s\S]?)*('|$)/, text, fn
+      "\\" <> _ = escape -> escape
+      _string -> ~s("")
+    end)
   end
 
   defp generic_fallback?(value) do
@@ -1855,6 +1869,9 @@ defmodule Castmill.Widgets.TemplateLint do
             for {opt, option} <- sorted_entries(value), reduce: acc do
               acc ->
                 cond do
+                  shadowed_opt?(spec, value, opt) ->
+                    acc
+
                   is_map_key(opt_entries, opt) ->
                     binding_values(acc, option, join(at, opt), node, all, opt_entries[opt])
 
@@ -1863,7 +1880,7 @@ defmodule Castmill.Widgets.TemplateLint do
                   is_map_key(opt_items, opt) ->
                     acc = binding(acc, option, join(at, opt), node, true)
 
-                    for {entry, entry_at, false} <- opt_item_entries(node, opt, path),
+                    for {entry, entry_at, false} <- opt_item_entries(node, spec, opt, path),
                         field <- sorted_keys(Map.take(entry, opt_items[opt])),
                         reduce: acc do
                       acc ->
@@ -2119,11 +2136,12 @@ defmodule Castmill.Widgets.TemplateLint do
       nil ->
         acc
 
-      list when not is_list(list) ->
-        add(acc, finding("animation-shape", anim_path, node))
-
+      # The player never reads the animations of a component that ignores them.
       _list when not supported ->
         add(acc, finding("animations-ignored", anim_path, node, %{"type" => type}))
+
+      list when not is_list(list) ->
+        add(acc, finding("animation-shape", anim_path, node))
 
       [] ->
         acc

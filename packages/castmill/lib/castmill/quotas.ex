@@ -413,7 +413,7 @@ defmodule Castmill.Quotas do
   (clearing `reserved_until`) by storing the files and setting the media
   `:ready`, or by setting it `:failed`, under the storage lock
   (`Castmill.Resources.complete_media_transcode/3`,
-  `Castmill.Resources.fail_media_transcode/3`). Other media edits (a rename)
+  `Castmill.Resources.fail_media_transcode/4`). Other media edits (a rename)
   neither extend nor bring back a reservation.
   """
   def reserving_uploads(query), do: from(m in query, where: ^live_upload_reservation())

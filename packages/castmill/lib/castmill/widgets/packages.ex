@@ -123,6 +123,7 @@ defmodule Castmill.Widgets.Packages do
     with :ok <- valid_slug(slug),
          :ok <- Integrations.validate_integration_meta(integration) do
       widget_data = Map.put(widget_data, "integration", integration)
+      track_assets(slug, asset_keys_to_store(slug, assets))
 
       Repo.transaction(fn ->
         # The network's organizations and the network first, in the global lock
@@ -438,6 +439,12 @@ defmodule Castmill.Widgets.Packages do
 
   defp store_assets(_slug, _assets, _store), do: {:ok, %{}, []}
 
+  # The keys `store_assets/3` stores the package's assets under.
+  defp asset_keys_to_store(slug, %{files: files}),
+    do: for({path, info} <- files, do: asset_key(slug, path, File.read!(info.path)))
+
+  defp asset_keys_to_store(_slug, _assets), do: []
+
   @doc """
   Stores one asset of a widget (`path` as in its package, e.g.
   `assets/images/logo.png`) in public storage under a content-hash key: same
@@ -460,13 +467,56 @@ defmodule Castmill.Widgets.Packages do
   @doc """
   Deletes a deleted widget's local assets directory
   (`AssetStorage.delete_assets/1`) and the storage it counted in, when it is a
-  clone's copy (`AssetStorage.stored_key/1`).
+  clone's copy (`AssetStorage.stored_key/1`), unless a widget has the slug
+  (again). Checked holding the name lock (`Widget.lock_names/1`), which writers
+  of the directory (clones, ZIP uploads) take when inserting their widget and
+  hold until it commits, so a directory being written for a new widget of the
+  slug is never deleted. (Taking the slug's asset lock instead would make those
+  writers take an asset lock after the name lock, against the lock order.)
   """
   def delete_local_assets(slug) do
-    AssetStorage.delete_assets(slug)
-    key = AssetStorage.stored_key(slug)
-    Repo.delete_all(from(a in WidgetStoredAsset, where: a.key == ^key))
+    {:ok, :ok} =
+      Repo.transaction(fn ->
+        Widget.lock_names()
+
+        unless Repo.exists?(from(w in Widget, where: w.slug == ^slug)) do
+          AssetStorage.delete_assets(slug)
+          key = AssetStorage.stored_key(slug)
+          Repo.delete_all(from(a in WidgetStoredAsset, where: a.key == ^key))
+        end
+
+        :ok
+      end)
+
     :ok
+  end
+
+  @doc """
+  Deletes the local assets directories (`delete_local_assets/1`) that no
+  widget has and that were not modified for `max_age_hours`: left by a write
+  that failed or died before its widget committed. Run daily.
+  """
+  def release_orphaned_local_assets(max_age_hours \\ 24) do
+    base = AssetStorage.assets_base_dir()
+    cutoff = System.os_time(:second) - max_age_hours * 3600
+
+    slugs =
+      case File.ls(base) do
+        {:ok, names} -> Enum.filter(names, &AssetStorage.valid_slug?/1)
+        {:error, _reason} -> []
+      end
+
+    used = MapSet.new(Repo.all(from(w in Widget, where: w.slug in ^slugs, select: w.slug)))
+
+    slugs
+    |> Enum.reject(&MapSet.member?(used, &1))
+    |> Enum.filter(fn slug ->
+      case File.stat(Path.join(base, slug), time: :posix) do
+        {:ok, %File.Stat{type: :directory, mtime: mtime}} -> mtime < cutoff
+        _ -> false
+      end
+    end)
+    |> Enum.each(&delete_local_assets/1)
   end
 
   @doc """
@@ -608,6 +658,17 @@ defmodule Castmill.Widgets.Packages do
     |> List.flatten()
     |> Enum.uniq()
   end
+
+  @doc """
+  Tracks `keys` about to be stored for `slug` as deferred, so a write that
+  stores them and then fails or dies before committing its use can't leave
+  them behind: the next release of the slug, or the daily
+  `release_deferred_assets/0`, deletes them unless something uses them. Call
+  it before (outside) the transaction that stores the keys, so it commits
+  whatever that transaction does. That transaction holds the slug's asset
+  lock while storing and committing, so a release waits for it.
+  """
+  def track_assets(slug, keys), do: defer_assets(slug, keys)
 
   # Deferred keys are kept under the releasing slug and the slug owning them, so
   # either one's next release retries them.
