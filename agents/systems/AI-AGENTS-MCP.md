@@ -46,7 +46,8 @@ Agents have their own quota (`agents`, see `QUOTAS.md`), checked by
 | ---------------------------------------------- | -------------------------------------------------------------------------------------- |
 | `Castmill.Agents`                              | Create/update/delete agents, rotate/revoke/authenticate secrets, log and list actions |
 | `CastmillWeb.MCPController`                    | Auth via `Authorization` header (401 + `www-authenticate`), 403 for blocked user/org  |
-| `CastmillWeb.MCP.Server`                       | JSON-RPC 2.0: `initialize`, `ping`, `tools/*`, `resources/*` (agent guide, widget authoring), batches, notifications |
+| `CastmillWeb.MCP.Server`                       | JSON-RPC 2.0: `initialize`, `ping`, `tools/*`, `resources/*` (agent guide, widget authoring, draft template), `prompts/*`, batches, notifications |
+| `CastmillWeb.MCP.Prompts`                      | `design_widget` and `make_responsive` prompts, listed to agents that may use their tool |
 | `CastmillWeb.MCP.Tools`                        | Tool schemas, argument validation → `{method, path, opts}`, result shaping            |
 | `CastmillWeb.MCP.Dispatcher`                   | Builds the in-process conn with a signed dashboard token, calls the Endpoint          |
 | `CastmillWeb.AgentController`                  | Management API for the dashboard (admins manage; managers read)                       |
@@ -79,9 +80,27 @@ in the path.
 - Store only the SHA-256 hash of a secret; show the secret once on create or rotate.
 - Never log secrets, `Authorization` headers or response bodies in
   `agent_actions`. Values of argument keys that look like secrets (`credentials`,
-  `password`, `token`, `api_key`, ...) are stored as `[REDACTED]`. Logged
-  arguments are capped at 8 KB.
-- Tool results are capped at 100 KB and truncated on a UTF-8 boundary.
+  `password`, `token`, `api_key`, ...) are stored as `[REDACTED]`. Every
+  URL-like token in a logged copy (arguments, request path and error) is
+  replaced whole by `[URL]`, host included, so no part of its userinfo, query
+  or fragment can survive (logs lose the host; that is the accepted
+  trade-off). Detection is conservative, in one linear scan (`url_spans/2` in
+  `mcp/server.ex`), with control characters and their JSON escapes ignored: a
+  token starts at a special scheme (`http`, `https`, `ws`, `wss`, `ftp`,
+  `file`) with any number of slashes or backslashes, even none, or at `//`
+  (`\\`, with or without a scheme), and runs to the next space, or, if an `@`
+  comes before the next `//`, through the last such `@` and then to the next
+  space. Overlapping tokens are joined, and so is a token followed by a URL
+  start before the first `@` after its end (a password may hold a space and
+  then `//`). In clipped error texts a token before a clip mark runs to the end. A
+  string argument that is a whole URL is replaced whole. Literal secret values
+  (raw and JSON-escaped, including a clipped start) are redacted from errors
+  in the same pass; over-redaction is preferred to a leak. Logged arguments
+  are capped at 8 KB.
+- Tool results are capped at 100 KB and are always valid JSON: an oversized
+  structured result is fitted before it is encoded (`encode_text/1`: the
+  largest values first, lists keep the items that fit plus a note, strings a
+  prefix). Only non-JSON text is truncated, on a UTF-8 boundary.
 - Results are text content only (no `structuredContent`; tools declare no
   `outputSchema`). Result shaping keeps context small: lists drop unloaded
   associations (`items`, `entries`, org/network names), playlists get an
@@ -89,6 +108,9 @@ in the path.
   returns a summary and playlist items embed a compact `{id, slug, name}` widget.
 - `tools/list` and the generic resource tools are filtered by the agent's
   current role via `Castmill.Authorization.Permissions` (read per request).
+  Tools in `@tool_permissions` (the widget authoring tools) need one matrix
+  action, are left out of `tools/list` without it and are refused before
+  dispatch. Prompts and the draft resource template follow their tool.
   This only improves discoverability and error messages; the dashboard API
   remains the authority.
 - A 403 hint must not claim a role problem: missing and foreign ids also
@@ -110,6 +132,66 @@ truncated}`, at most 200 findings in the `TemplateLint` shape plus `message`,
 which keeps results far below the 100 KB cap. See
 [WIDGET-TEMPLATE-LINT.md](./WIDGET-TEMPLATE-LINT.md).
 
+## Widget authoring tools
+
+Map to the `WidgetAuthoringController` routes (see
+[WIDGET-AUTHORING.md](./WIDGET-AUTHORING.md#dashboard-api)), gated like the
+controller: widgets `:create` for `list_widget_starters`, `create_widget` and
+`clone_widget`; `:update` for the rest (admin, manager, editor, publisher).
+
+| Tool                   | Route                                    |
+| ---------------------- | ---------------------------------------- |
+| `list_widget_starters` | `GET /widgets/starters` (no translations) |
+| `create_widget`        | `POST /widgets` (JSON, no package file)  |
+| `clone_widget`         | `POST /widgets/:id/clone`                |
+| `get_widget_draft`     | `GET /widgets/:id/draft`                 |
+| `patch_widget_draft`   | `PATCH /widgets/:id/draft`               |
+| `set_widget_fixture`   | `PUT /widgets/:id/fixtures/:name`        |
+| `upload_widget_asset`  | `POST /widgets/:id/assets` (`content_base64` or `url`) |
+| `delete_widget_asset`  | `DELETE /widgets/:id/assets/:category/:name` |
+| `publish_widget`       | `POST /widgets/:id/publish`              |
+| `discard_widget_draft` | `POST /widgets/:id/discard`              |
+| `get_designer_state`   | `GET /widgets/:id/designer`              |
+| `validate_widget` with `draft: true` | `GET /widgets/:id/draft?sections=report` |
+
+Result shaping (`Tools.transform/4`):
+
+- Writes return `{revision, report, designer_url}` plus `assigned_ids`,
+  `reference`, `widget`, `version` or `outline` when the route returns them.
+  `report` is a summary: counts and the first 20 findings as `{severity,
+  rule, node_id, path, message}`, plus `more_findings`; `validate_widget`
+  with `draft: true` returns the full report. Publishing does not change the
+  draft, so its `revision` is the `base_revision`.
+- `designer_url` is the dashboard designer route
+  `/org/<org>/content/widgets/<id>/design` on the network's public domain
+  (the one emails link to), or the bare path without a network. Agent
+  writes broadcast on `widget_designer:<id>` like dashboard writes, but the
+  dashboard designer UI has not shipped: the link opens the widget in the
+  dashboard (its details drawer), and live draft viewing arrives with the
+  designer UI. Tool descriptions, prompts and the `castmill://docs/*`
+  resources must not promise live viewing
+  (`mcp_widget_authoring_test.exs` checks them).
+- `get_widget_draft`, `create_widget` and `clone_widget` fit the draft under
+  90 KB (`fit_draft/3`): other sections over their share return a page
+  (`entries` that fit, `large_entries` by JSON pointer, `next_child_offset`);
+  any value is read with `pointer` (e.g. `/options_schema/properties`) and
+  paged with `child_offset` (strings by UTF-8 bytes, cut at codepoint boundaries), the outline (and an oversized `node`) a depth-limited outline whose cut
+  nodes keep `id`, `type`, `name` and `child_count` (fetch them with
+  `node_id`). When not even a node's direct children fit, it lists the ones
+  that do, with `omitted_children` and `next_child_offset` (pass it as
+  `child_offset` with that `node_id` for the next page), and reports (also `validate_widget` with `draft: true`) keep
+  their counts and the findings that fit (long strings clipped), with
+  `omitted_findings`. The outline of a weather-size (240 KB) template stays
+  below the cap.
+- An asset `url` is fetched by the controller with `Castmill.SafeHttp`
+  (no private hosts, redirects re-checked) capped at the category's size
+  (`PackageProcessor.max_asset_size/1`), after `check_access/3`.
+
+Prompts `design_widget` (brief) and `make_responsive` (widget_id) render the
+workflow as one user message. The resource template
+`castmill://widgets/{id}/draft` is read through `get_widget_draft`, so it is
+authorized and logged as that tool.
+
 ## Automation tools
 
 `list_automations`, `get_automation`, `create_automation`, `update_automation`,
@@ -123,7 +205,9 @@ device manager).
 1. Add the definition and a `build_request/3` clause in `CastmillWeb.MCP.Tools`.
    The clause must map to an existing dashboard route.
 2. Document it in `priv/mcp/agent-guide.md`.
-3. Add a test in `test/castmill_web/controllers/mcp_controller_test.exs`.
+3. Add a test in `test/castmill_web/controllers/mcp_controller_test.exs`
+   (or `mcp_widget_authoring_test.exs` for authoring tools, not async because
+   of the storage fakes). JSON-RPC helpers are in `test/support/mcp_helpers.ex`.
 
 ## Dashboard
 
@@ -136,5 +220,9 @@ admins and managers. All strings are under `agents.*` in all nine locales.
 - `packages/castmill/test/castmill/agents_test.exs`
 - `packages/castmill/test/castmill_web/controllers/agent_controller_test.exs`
 - `packages/castmill/test/castmill_web/controllers/mcp_controller_test.exs`
+- `packages/castmill/test/castmill_web/controllers/mcp_widget_authoring_test.exs`:
+  one test per authoring tool, an end-to-end scenario (starter, bound text
+  node, base64 image, validate, publish, playlist item), the weather-size
+  cap, role filtering, prompts and the draft resource template
 - `packages/dashboard/src/pages/agents-page/*.test.tsx`
 - `packages/dashboard/src/services/agents.service.test.ts`
