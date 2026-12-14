@@ -436,11 +436,13 @@ defmodule CastmillWeb.MCP.Server do
     end
   end
 
-  defp redact_text(values, text) do
-    values
-    |> Enum.reduce(text, fn value, text -> String.replace(text, value, "[REDACTED]") end)
-    |> redact_url_parts()
-  end
+  # All values are replaced in a single scan of the text (one compiled
+  # multi-pattern; leftmost, then longest match wins), so many values do
+  # not each rescan a large error.
+  defp redact_text([], text), do: redact_url_parts(text)
+
+  defp redact_text(values, text),
+    do: text |> String.replace(Enum.uniq(values), "[REDACTED]") |> redact_url_parts()
 
   defp client_ip(%Plug.Conn{} = conn), do: Utils.RemoteIp.get(conn)
   defp client_ip(_), do: nil

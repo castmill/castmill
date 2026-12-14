@@ -144,6 +144,37 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
       refute Jason.encode!(action.arguments) =~ "pa55word"
     end
 
+    test "many signed URLs in the arguments are redacted from the logged error in one scan",
+         ctx do
+      %{"widget" => %{"id" => id}} = create(ctx.secret)
+      urls = for n <- 1..2_000, do: "https://files.example.com/#{n}.png?sig=s3cret#{n}"
+      path = "https://user:pa55word@files.example.com/" <> String.duplicate("a", 50_000)
+
+      :erlang.trace_pattern({String, :replace, 3}, true, [:call_count])
+
+      try do
+        ctx.secret
+        |> call_tool("patch_widget_draft", %{
+          "widget_id" => id,
+          "base_revision" => 0,
+          "ops" => [%{"op" => "replace", "path" => path, "value" => urls}]
+        })
+        |> error_text()
+      after
+        {:call_count, count} = :erlang.trace_info({String, :replace, 3}, :call_count)
+        :erlang.trace_pattern({String, :replace, 3}, false, [:call_count])
+        # One scan per signed URL would be thousands of calls.
+        assert count < 100
+      end
+
+      assert %{data: [action | _]} =
+               Agents.list_actions(ctx.organization.id, %{"agent_id" => ctx.agent.id})
+
+      assert action.error =~ "invalid path [REDACTED]"
+      refute action.error =~ "pa55word"
+      refute Jason.encode!(action.arguments) =~ "s3cret"
+    end
+
     test "URL secrets in arguments sent in the request path are not stored in its log", ctx do
       %{"widget" => %{"id" => id}} = create(ctx.secret)
 
