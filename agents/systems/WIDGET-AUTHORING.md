@@ -413,12 +413,17 @@ the network's organizations (id order) and the network before the widget lock. T
 overlap lookups on `widget_drafts.asset_keys` / `widget_packages.asset_keys`
 use GIN indexes, and a release with no keys skips them.
 
-New widgets (`create_widget/3`, `clone/4`) allocate their globally unique name
-and slug under one advisory lock (`"widget-names"`, taken after any asset
-locks and held until commit), so concurrent creates and clones never pick the
-same free value. Other writers (ZIP uploads) don't take it, so the insert runs
-in a savepoint and is retried with a fresh name and slug on a uniqueness
-conflict.
+Organization widget names are unique, ignoring case. Every writer that sets
+one (authoring create and clone, ZIP uploads, renames) checks it in the
+`Widget` changesets under one advisory lock (`"widget-names"`, held until
+commit). New widgets (`create_widget/3`, `clone/4`) number a taken name with
+one query over its copies (`widgets_lower_name_index`); other writers get a
+"has already been taken" error. System widgets (the loader) and network
+installs don't check, so an organization's widget can't block them. Lock
+order: shared asset locks of the owners a row newly references (the same ones
+the `widget_asset_dir_refs` trigger takes, taken early), then
+`"widget-names"`, then row locks. Slug clashes with writers that don't take
+the lock are retried in a savepoint with a fresh slug.
 `release_assets/3` returns `{:error, {:not_deleted, keys}}` when a delete
 fails, so the cleanup row stays and the daily `StorageCleanups.run/1` retries
 it.

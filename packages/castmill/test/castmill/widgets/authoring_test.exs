@@ -112,6 +112,41 @@ defmodule Castmill.Widgets.AuthoringTest do
       assert {second.name, second.slug} == {"Menu board (2)", "menu-board-2"}
     end
 
+    test "numbers a taken name with one lookup of its copies, however many there are", ctx do
+      widget_queries = fn name ->
+        test = self()
+        id = "widget-queries-#{System.unique_integer()}"
+
+        :telemetry.attach(
+          id,
+          [:castmill, :repo, :query],
+          fn _, _, %{query: query}, _ ->
+            if self() == test and query =~ ~r/FROM "widgets"/, do: send(test, :widget_query)
+          end,
+          nil
+        )
+
+        try do
+          create(ctx, %{"name" => name, "starter" => "blank"})
+        after
+          :telemetry.detach(id)
+        end
+
+        Stream.repeatedly(fn -> receive do: (:widget_query -> 1), after: (0 -> nil) end)
+        |> Enum.take_while(& &1)
+        |> length()
+      end
+
+      few = "Few #{System.unique_integer([:positive])}"
+      many = "Many #{System.unique_integer([:positive])}"
+      widget_fixture(%{name: few})
+      widget_fixture(%{name: many})
+      for n <- 2..40, do: widget_fixture(%{name: "#{many} (#{n})"})
+
+      assert widget_queries.(many) == widget_queries.(few)
+      assert Repo.get_by!(Widget, name: "#{many} (41)")
+    end
+
     test "saves a draft with validation errors, which the report locates", ctx do
       template = %{
         "type" => "group",
@@ -473,6 +508,43 @@ defmodule Castmill.Widgets.AuthoringTest do
   end
 
   describe "publish/4" do
+    test "a removed setting is cleared on publish, not kept from the published version", ctx do
+      %{widget: widget} = create(ctx, %{"description" => "Old", "aspect_ratio" => "1:1"})
+
+      {:ok, %{draft: draft}} =
+        ops(ctx, widget, 0, [
+          %{"op" => "add", "path" => "/settings/update_interval_seconds", "value" => 300}
+        ])
+
+      {:ok, %{widget: published}} =
+        Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+
+      assert {published.description, published.aspect_ratio, published.update_interval_seconds} ==
+               {"Old", "1:1", 300}
+
+      {:ok, %{draft: draft}} =
+        ops(
+          ctx,
+          widget,
+          draft.revision,
+          for(
+            key <- ~w(description aspect_ratio update_interval_seconds),
+            do: %{"op" => "remove", "path" => "/settings/#{key}"}
+          )
+        )
+
+      {:ok, %{widget: published, version: version}} =
+        Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+
+      assert {published.description, published.aspect_ratio, published.update_interval_seconds} ==
+               {nil, nil, 60}
+
+      package = Repo.get_by!(WidgetPackage, widget_id: widget.id, version: version)
+
+      assert Map.take(Jason.decode!(package.content), ~w(description aspect_ratio)) ==
+               %{"description" => nil, "aspect_ratio" => nil}
+    end
+
     test "publishes the compiled draft as a new version", ctx do
       %{widget: widget, draft: draft} = create(ctx, %{"starter" => "headline-image"})
       key = "widget-assets/#{widget.slug}/0123456789abcdef/images/logo.png"
@@ -882,6 +954,46 @@ defmodule Castmill.Widgets.AuthoringTest do
 
       assert {:ok, %{revision: 1, settings: %{"description" => "Draft edit"}}} =
                Authoring.get_draft(ctx.organization.id, widget.id)
+    end
+
+    test "a rename can't take another widget's name, whatever its case", ctx do
+      %{widget: widget} = create(ctx)
+      taken = widget_fixture(%{name: "Taken #{System.unique_integer([:positive])}"})
+
+      assert {:error, %Ecto.Changeset{errors: [name: {"has already been taken", _}]}} =
+               Authoring.update_details(ctx.organization.id, ctx.user.id, widget.id, %{
+                 "name" => String.upcase(taken.name)
+               })
+
+      # Its own name in another case is free.
+      assert {:ok, %{name: name}} =
+               Authoring.update_details(ctx.organization.id, ctx.user.id, widget.id, %{
+                 "name" => String.upcase(widget.name)
+               })
+
+      assert name == String.upcase(widget.name)
+    end
+
+    test "system and network widgets may share an organization widget's name", ctx do
+      %{widget: widget} = create(ctx)
+      template = %{"type" => "text", "opts" => %{"text" => "Hi"}}
+
+      for {slug, scope} <- [
+            {"system-copy", %{is_system: true}},
+            {"network-copy", %{is_system: false, network_id: ctx.network.id}}
+          ] do
+        assert {:ok, %{name: name}} =
+                 %Widget{}
+                 |> Widget.changeset(%{
+                   "name" => String.upcase(widget.name),
+                   "slug" => "#{slug}-#{System.unique_integer([:positive])}",
+                   "template" => template
+                 })
+                 |> Widget.scope_changeset(scope)
+                 |> Repo.insert()
+
+        assert name == String.upcase(widget.name)
+      end
     end
 
     test "only the owner organization can update its widgets", ctx do
