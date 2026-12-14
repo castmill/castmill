@@ -9,7 +9,7 @@ import {
   createSignal,
   Show,
 } from 'solid-js';
-import { TemplateConfig, resolveOption } from './binding';
+import { TemplateConfig, isString, resolveOption } from './binding';
 import {
   Observable,
   Subscription,
@@ -99,8 +99,10 @@ export class VideoComponent implements TemplateComponent {
     context: any,
     globals: PlayerGlobals
   ): VideoComponentOptions {
+    // Bindings can resolve to any value: only text is a video URL.
+    const url = resolveOption(opts.url, config, context, globals);
     return {
-      url: resolveOption(opts.url, config, context, globals),
+      url: isString(url) ? url : '',
       size: resolveOption(opts.size, config, context, globals),
       muted: resolveOption(opts.muted, config, context, globals),
       loop: resolveOption(opts.loop, config, context, globals),

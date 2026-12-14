@@ -48,8 +48,12 @@ interface ComponentSpec {
   animations?: boolean;
   video?: boolean;
   list?: boolean;
-  /** Opts whose array entries have a `style` (layout containers). */
-  optStyles?: string[];
+  /**
+   * Opts whose array entries hold style objects (layout containers' `style`
+   * and `rect`): each entry key maps to true (every property renders) or the
+   * properties the player renders (a rect's sides).
+   */
+  optStyles?: Record<string, Record<string, true | string[]>>;
   /**
    * Opts whose literal arrays the player passes to the children as data
    * without resolving them (list items), so they hold no bindings.
@@ -165,6 +169,16 @@ const has = (object: Record<string, Json>, key: string) =>
   Object.prototype.hasOwnProperty.call(object, key);
 
 const sortedKeys = (object: Record<string, Json>) => Object.keys(object).sort();
+
+/** The entries of `object` under `keys` that it has. */
+const pick = (object: Record<string, Json>, keys: string[]) => {
+  const picked: Record<string, Json> = {};
+  for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(object, key))
+      picked[key] = object[key];
+  }
+  return picked;
+};
 
 const join = (path: string, ...segments: (string | number)[]) =>
   segments.reduce<string>(
@@ -501,19 +515,27 @@ const styleMaps = (
   ),
 ];
 
-/** The `style` maps of the entries of `optStyles` opts (layout containers). */
+/** The style maps of the entries of `optStyles` opts (layout containers). */
 const optStyleMaps = (
   node: Record<string, Json>,
   spec: ComponentSpec,
   path: string
 ) => {
   const maps: [string, Json][] = [];
-  for (const opt of isObject(node.opts) ? spec.optStyles || [] : []) {
+  const optStyles = spec.optStyles || {};
+  for (const opt of isObject(node.opts) ? sortedKeys(optStyles) : []) {
     const entries = node.opts[opt];
     if (!Array.isArray(entries)) continue;
     entries.forEach((entry: Json, i: number) => {
-      if (isObject(entry) && isObject(entry.style))
-        maps.push([join(path, 'opts', opt, i, 'style'), entry.style]);
+      for (const key of sortedKeys(optStyles[opt])) {
+        const style = isObject(entry) ? entry[key] : undefined;
+        if (!isObject(style)) continue;
+        const rendered = optStyles[opt][key];
+        maps.push([
+          join(path, 'opts', opt, i, key),
+          rendered === true ? style : pick(style, rendered),
+        ]);
+      }
     });
   }
   return maps;

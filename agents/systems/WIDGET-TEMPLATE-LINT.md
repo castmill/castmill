@@ -76,7 +76,18 @@ Notes on the choices:
   `image-carousel` `images` is `array of strings`, since the player builds a
   CSS `url()` from each; the player skips entries of another type in a bound
   array (`resolveArrayOption`'s `isItem` filter: `isPlainObject`, `isString`)
-  and zones without an object `rect` (`renderableZones`).
+  and zones without an object `rect` (`isRenderableZone`). A `video` `url`
+  must be a string (the player loads it as a media URL and treats any other
+  bound value as no video). Bound `zones` render like literal ones (they
+  resolve through `resolveArrayOption`).
+- A component's `optStyles` maps an opt to the entry keys the player renders
+  as style objects: a `layout` container's `style` and `rect`. Both are
+  checked as CSS like a node's style, and the player resolves their
+  bindings with the shared `resolveStyle` (a non-object style or rect is
+  ignored). A rect sets `position: absolute` and only the sides
+  (`width`, `height`, `top`, `left`) it gives override the style; its other
+  keys are ignored, so `optStyles` lists the sides and only those are
+  checked (`style: true` checks every property).
 - `gap` is a warning: three shipped system widgets (location demo, RSS news,
   stock ticker) use it, and Chrome 38 only loses the spacing.
 - `malformed-binding` is an error: the player calls `resolveKey(key)`

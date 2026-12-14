@@ -6,6 +6,7 @@ import {
   LayoutComponent,
   PaginatedListComponent,
   ScrollerComponent,
+  VideoComponent,
   resolveArrayOption,
 } from '../dist/index.js';
 
@@ -113,6 +114,71 @@ describe('iterated options', () => {
       LayoutComponent.resolveOptions({ layoutRef }, config, {}, {} as any)
         .containers
     ).to.deep.equal([{ playlist: null, style }]);
+  });
+
+  it('renders bound layout zones like literal ones', () => {
+    const rect = { x: 0, y: 0, width: 50, height: 100 };
+    const zones = [null, { id: 'norect' }, { id: 'z1', rect }];
+    const local = { ...config, data: { ...config.data, zones } };
+    const resolve = (opts: any) =>
+      LayoutComponent.resolveOptions(opts, local, {}, {} as any).containers;
+    expect(resolve({ zones: { key: 'data.zones' } })).to.deep.equal(
+      resolve({ zones })
+    );
+    expect(resolve({ zones: { key: 'data.zones' } })).to.have.length(1);
+    expect(resolve({ zones: { key: 'data.object' } })).to.deep.equal([]);
+  });
+
+  it('applies only the sides a container rect sets over its style', () => {
+    const containers = [
+      {
+        style: { width: '50%', top: '0%', color: 'red' },
+        rect: { left: '50%' },
+      },
+      { style: { width: '50%' }, rect: 'x' },
+      { style: 'display: grid', rect: { height: { key: 'data.text' } } },
+    ];
+    expect(
+      LayoutComponent.resolveOptions({ containers }, config, {}, {} as any)
+        .containers
+    ).to.deep.equal([
+      {
+        playlist: undefined,
+        style: {
+          width: '50%',
+          top: '0%',
+          color: 'red',
+          position: 'absolute',
+          left: '50%',
+        },
+      },
+      { playlist: undefined, style: { width: '50%' } },
+      { playlist: undefined, style: { position: 'absolute', height: 'x' } },
+    ]);
+  });
+
+  it('resolves bindings in layout container styles', () => {
+    const containers = [{ style: { color: { key: 'data.text' } } }];
+    expect(
+      LayoutComponent.resolveOptions({ containers }, config, {}, {} as any)
+        .containers
+    ).to.deep.equal([{ playlist: undefined, style: { color: 'x' } }]);
+  });
+
+  it('treats a video URL that is not text as no video', () => {
+    for (const url of [42, { length: 1 }, bound('object'), bound('rows')]) {
+      expect(
+        VideoComponent.resolveOptions({ url }, config, {}, {} as any).url
+      ).to.equal('');
+    }
+    expect(
+      VideoComponent.resolveOptions(
+        { url: bound('text') },
+        config,
+        {},
+        {} as any
+      ).url
+    ).to.equal('x');
   });
 
   it('builds a layout whose literal containers are not an array', () => {

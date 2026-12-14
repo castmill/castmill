@@ -455,16 +455,23 @@ defmodule Castmill.Widgets.TemplateLint do
           do: {join(path, ["$styles", i, "style"]), entry["style"]}
   end
 
-  # The `style` maps of the entries of `optStyles` opts (layout containers).
+  # The style maps of the entries of `optStyles` opts (layout containers).
   defp opt_style_maps(%{"opts" => opts}, spec, path) when is_map(opts) do
-    for opt <- spec["optStyles"] || [],
+    opt_styles = spec["optStyles"] || %{}
+
+    for opt <- sorted_keys(opt_styles),
         is_list(opts[opt]),
         {entry, i} <- Enum.with_index(opts[opt]),
-        is_map(entry) and is_map(entry["style"]),
-        do: {join(path, ["opts", opt, i, "style"]), entry["style"]}
+        {key, rendered} <- Enum.sort(opt_styles[opt]),
+        is_map(entry) and is_map(entry[key]),
+        do: {join(path, ["opts", opt, i, key]), rendered_style(entry[key], rendered)}
   end
 
   defp opt_style_maps(_node, _spec, _path), do: []
+
+  # `true`: every property renders; a list: only those properties (a rect's sides).
+  defp rendered_style(style, true), do: style
+  defp rendered_style(style, properties), do: Map.take(style, properties)
 
   defp css(acc, node, spec, path, ctx) do
     for {style_path, style} <- style_maps(node, spec, path) ++ opt_style_maps(node, spec, path),

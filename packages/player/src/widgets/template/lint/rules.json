@@ -1,5 +1,5 @@
 {
-  "$comment": "Template lint rule table, shared by Castmill.Widgets.TemplateLint (Elixir) and lintTemplate (@castmill/player/lint). Edit it here; both read it. A css property ending in * matches every property with that prefix; a css value pattern with `properties` only applies to those properties. Values are matched as the CSS text a style value can render (ASCII lowercased, url(...) and quoted strings blanked), where a value only known on the player renders as `opaque` (U+FDD0): patterns spell out ASCII token boundaries (never \\b, \\w or \\d, which differ between PCRE and JavaScript) and count `opaque` as unknown text, never as a boundary. A css value pattern reads at most `limits.cssWindow` characters, counting the one after a match, except for a repeated character class that may be empty (the arguments of rgb()/hsl()), which shorter text matches too, and no match holds a `cssBreak` character after its first. A component's `optTypes` names the JSON type (string, number, boolean, object or array) the player requires of a literal opt; null and bindings always pass, and the player treats a bound value of another type as empty. `array of <type>s` also requires each entry of a literal array to be that type (entries are not bindings and may not be null), and the player skips entries of another type in a bound array. Cases: packages/player/tests/fixtures/template-lint-cases.json. Docs: agents/systems/WIDGET-TEMPLATE-LINT.md.",
+  "$comment": "Template lint rule table, shared by Castmill.Widgets.TemplateLint (Elixir) and lintTemplate (@castmill/player/lint). Edit it here; both read it. A css property ending in * matches every property with that prefix; a css value pattern with `properties` only applies to those properties. Values are matched as the CSS text a style value can render (ASCII lowercased, url(...) and quoted strings blanked), where a value only known on the player renders as `opaque` (U+FDD0): patterns spell out ASCII token boundaries (never \\b, \\w or \\d, which differ between PCRE and JavaScript) and count `opaque` as unknown text, never as a boundary. A css value pattern reads at most `limits.cssWindow` characters, counting the one after a match, except for a repeated character class that may be empty (the arguments of rgb()/hsl()), which shorter text matches too, and no match holds a `cssBreak` character after its first. A component's `optTypes` names the JSON type (string, number, boolean, object or array) the player requires of a literal opt; null and bindings always pass, and the player treats a bound value of another type as empty. `array of <type>s` also requires each entry of a literal array to be that type (entries are not bindings and may not be null), and the player skips entries of another type in a bound array. A component's `optStyles` maps an opt to the keys of its array entries that the player renders as style objects (layout container `style` and `rect`), each to true (every property renders) or the list of properties the player renders (a rect's sides); those properties are checked as CSS like a node's style. Cases: packages/player/tests/fixtures/template-lint-cases.json. Docs: agents/systems/WIDGET-TEMPLATE-LINT.md.",
   "version": 1,
   "nodeKeys": [
     "type",
@@ -45,6 +45,7 @@
     },
     "video": {
       "opts": ["url", "size", "muted", "loop"],
+      "optTypes": { "url": "string" },
       "requiresOpts": true,
       "video": true
     },
@@ -99,7 +100,12 @@
     },
     "layout": {
       "opts": ["layoutRef", "zones", "aspectRatio", "containers"],
-      "optStyles": ["containers"],
+      "optStyles": {
+        "containers": {
+          "style": true,
+          "rect": ["width", "height", "top", "left"]
+        }
+      },
       "optTypes": {
         "containers": "array of objects",
         "zones": "array of objects"
