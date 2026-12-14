@@ -27,6 +27,20 @@ defmodule Castmill.Widgets.Authoring.OpsTest do
 
   defp ids(template), do: for({_segs, node} <- Ops.nodes(template), do: node["$id"])
 
+  # What `fun` returns, as `{:done, result}`, run in a process that is killed
+  # once its heap passes `words`.
+  defp within_heap(words, fun) do
+    {pid, ref} =
+      spawn_monitor(fn ->
+        Process.flag(:max_heap_size, %{size: words, kill: true, error_logger: false})
+        exit({:done, fun.()})
+      end)
+
+    receive do
+      {:DOWN, ^ref, :process, ^pid, reason} -> reason
+    end
+  end
+
   describe "shared cases (same results as the designer's applyOps)" do
     for test_case <- @fixture["cases"] do
       @test_case test_case
@@ -403,6 +417,98 @@ defmodule Castmill.Widgets.Authoring.OpsTest do
         assert {:ok, %{document: ^document, touched: []}} =
                  Ops.apply_ops(document, [%{"op" => "move", "from" => from, "path" => path}])
       end
+    end
+
+    test "moves keep their $ids, so they cost no $id allowance", %{document: document} do
+      # Charging every moved node a $id rejected size-neutral reorders at the
+      # byte budget.
+      empty = put_in(document, ["translations"], %{"p" => ""})
+      pad = 7_999_995 - byte_size(Jason.encode!(empty))
+      document = put_in(document, ["translations"], %{"p" => String.duplicate("x", pad)})
+
+      assert byte_size(Jason.encode!(document)) == 7_999_995
+
+      for {from, path} <- [
+            {"/template/components/0", "/template/components/-"},
+            {"/template/components/1", "/template/components/0"}
+          ] do
+        assert {:ok, %{document: moved, assigned_ids: []}} =
+                 Ops.apply_ops(document, [%{"op" => "move", "from" => from, "path" => path}]),
+               from
+
+        assert byte_size(Jason.encode!(moved)) <= 8_000_000
+      end
+    end
+
+    test "copied nodes still count the $ids they get", %{document: document} do
+      # The copy's JSON (and a comma) fits exactly, but its new $id is longer
+      # than "a".
+      copied = byte_size(Jason.encode!(hd(document["template"]["components"]))) + 1
+      empty = put_in(document, ["translations"], %{"p" => ""})
+      pad = 8_000_000 - copied - byte_size(Jason.encode!(empty))
+      document = put_in(document, ["translations"], %{"p" => String.duplicate("x", pad)})
+
+      copy = %{
+        "op" => "copy",
+        "from" => "/template/components/0",
+        "path" => "/template/components/-"
+      }
+
+      assert {:error, {:invalid_op, 0, "the draft would exceed " <> _}} =
+               Ops.apply_ops(document, [copy])
+
+      assert {:ok, %{document: copied_doc}} = Ops.apply_ops(empty, [copy])
+      assert byte_size(Jason.encode!(copied_doc)) + pad > 8_000_000
+    end
+
+    test "template nodes nest at most templateDepth levels deep", %{document: document} do
+      chain = fn levels ->
+        Enum.reduce(2..levels//1, %{"type" => "group"}, fn _, node ->
+          %{"type" => "group", "component" => node}
+        end)
+      end
+
+      # `c` is three levels deep: the root, `b` and itself.
+      assert {:ok, %{document: deepest}} =
+               Ops.apply_ops(document, [
+                 %{"op" => "add", "path" => "node:c/component", "value" => chain.(61)}
+               ])
+
+      assert Ops.within_depth?(deepest["template"])
+      refute Ops.within_depth?(deepest["template"], 63)
+
+      for op <- [
+            %{"op" => "add", "path" => "node:c/component", "value" => chain.(62)},
+            %{
+              "op" => "replace",
+              "path" => "/template/components/1/components",
+              "value" => [chain.(63)]
+            },
+            %{"op" => "copy", "from" => "/template/components/1", "path" => "node:c/component"}
+          ] do
+        assert {:error, {:invalid_op, 0, "the template would nest nodes more than 64 " <> _}} =
+                 Ops.apply_ops(if(op["op"] == "copy", do: deepest, else: document), [op]),
+               inspect(op)
+      end
+    end
+
+    test "a too deep value is rejected before the paths of its nodes are built", %{
+      document: document
+    } do
+      # Each node's path copies its parent's, so building them for a chain of
+      # n nodes takes memory quadratic in n: about 200 million words for this
+      # one, which fits the byte and node budgets.
+      chain =
+        Enum.reduce(
+          1..20_000,
+          %{"type" => "text"},
+          &%{"type" => "group", "component" => &2, "n" => &1}
+        )
+
+      op = %{"op" => "add", "path" => "/template/components/-", "value" => chain}
+
+      assert {:done, {:error, {:invalid_op, 0, "the template would nest " <> _}}} =
+               within_heap(4_000_000, fn -> Ops.apply_ops(document, [op]) end)
     end
 
     test "only values written where nodes go count against the node budget", %{

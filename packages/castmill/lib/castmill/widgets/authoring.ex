@@ -50,6 +50,8 @@ defmodule Castmill.Widgets.Authoring do
   # Object keys anywhere in a draft: each must fit, with its JSON pointer, in
   # one page of a size-capped (MCP) read, so every entry stays addressable.
   @max_key_bytes 1_000
+  # Template node nesting (`Ops.within_depth?/1`).
+  @max_depth Castmill.Widgets.TemplateLint.table()["limits"]["templateDepth"]
   # The template of a widget until its first publish (players never get it).
   @unpublished_template %{"type" => "group", "components" => []}
 
@@ -1354,6 +1356,11 @@ defmodule Castmill.Widgets.Authoring do
     cond do
       not (is_map(document["template"]) and is_binary(document["template"]["type"])) ->
         {:error, {:invalid_document, "template must be a component with a type"}}
+
+      # Before anything builds the paths of its nodes (`Ops.nodes/1`).
+      not Ops.within_depth?(document["template"]) ->
+        {:error,
+         {:invalid_document, "template nodes must nest at most #{@max_depth} levels deep"}}
 
       (section =
          Enum.find(

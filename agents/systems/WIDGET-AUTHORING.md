@@ -88,8 +88,12 @@ Rules (`Ops`):
   (a value moved in from outside the template).
 - Ops can't grow the document past a budget: 8,000,000 bytes of JSON and a
   template of `limits.templateBytes / 18` nodes (as many as fit in the template
-  size limit). Each op is checked before it runs, from the sizes of what it adds
-  and removes (including what it overwrites). Only values written where nodes
+  size limit), nested at most `limits.templateDepth` levels deep (checked
+  before anything builds the paths of a value's nodes; drafts are created only
+  from templates within it). Each op is checked before it runs, from the sizes
+  of what it adds and removes (including what it overwrites). Nodes that will
+  get a new `$id` count 18 bytes more; moved nodes keep theirs and count none,
+  so reorders still apply at the byte budget. Only values written where nodes
   go (the template, a node's `component`, an element or array of its
   `components`) count as nodes, so edits of `style` or `opts` still apply to a
   template at the node limit. Adds and removals count a value's
