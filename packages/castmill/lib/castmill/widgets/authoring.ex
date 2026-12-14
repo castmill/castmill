@@ -762,7 +762,9 @@ defmodule Castmill.Widgets.Authoring do
       with :ok <- validate.("options_schema", "options"),
            :ok <- validate.("data_schema", "data") do
         # Defaults stay placeholders, following their asset when it is replaced.
-        fixture = Starters.with_defaults(fixture, draft.options_schema)
+        fixture =
+          Starters.with_defaults(fixture, draft.options_schema, &resolved_values(&1, document))
+
         # The fixture was validated against these schemas: the ops test them,
         # so a concurrent change of either is a conflict instead of a rebase.
         ops =
