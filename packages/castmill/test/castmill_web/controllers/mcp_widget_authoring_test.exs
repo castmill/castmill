@@ -295,7 +295,10 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
             {"https://u:s3https:\tcret@h/x", "https://h/x"},
             # Browsers accept quotes in userinfo, raw or JSON-escaped.
             {~S(https://u:s3"cret@h/x), "https://h/x"},
-            {~S(https://u:s3\"cret@h/x), "https://h/x"}
+            {~S(https://u:s3\"cret@h/x), "https://h/x"},
+            # Quotes do not end a query or fragment either.
+            {~S(https://h/x?sig=s3"cret), "https://h/x?[REDACTED]"},
+            {~S(https://h/cb#access_token="s3cret"), "https://h/cb#[REDACTED]"}
           ] do
         assert CastmillWeb.MCP.Server.redact_url_parts(url, false) == redacted
         refute CastmillWeb.MCP.Server.redact_text([], "bad " <> url) =~ "s3cret"
@@ -336,6 +339,63 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
 
         for part <- ["pa55", "55word", "word@"] do
           refute action.error =~ part, inspect(action.error)
+          refute Jason.encode!(action.arguments) =~ part
+        end
+      end
+    end
+
+    test "URL arguments with whitespace in their userinfo keep no password", ctx do
+      %{"widget" => %{"id" => id}} = create(ctx.secret)
+      url = "https://user:pa55 word@files.example.com/x.png?sig=s3 cret#t"
+
+      assert CastmillWeb.MCP.Server.loggable_arguments(%{"url" => url}) ==
+               %{"url" => "https://files.example.com/x.png?[REDACTED]#[REDACTED]"}
+
+      ctx.secret
+      |> call_tool("patch_widget_draft", %{
+        "widget_id" => id,
+        "base_revision" => 0,
+        "ops" => [%{"op" => "replace", "path" => url, "value" => 1}]
+      })
+      |> error_text()
+
+      assert %{data: [action | _]} =
+               Agents.list_actions(ctx.organization.id, %{"agent_id" => ctx.agent.id})
+
+      for part <- ["pa55", "word@", "s3"] do
+        refute action.error =~ part, inspect(action.error)
+        refute Jason.encode!(action.arguments) =~ part
+      end
+    end
+
+    test "URL arguments in any form browsers accept keep no userinfo", ctx do
+      %{"widget" => %{"id" => id}} = create(ctx.secret)
+
+      for url <- [
+            " https://user:pa55 word@h.com/x",
+            "\thttps://user:pa55 word@h.com/x",
+            "https:user:pa55 word@h.com/x",
+            "https:///user:pa55 word@h.com/x",
+            ~S(https:\\user:pa55 word@h.com\x),
+            "//user:pa55 word@h.com/x"
+          ] do
+        assert %{"url" => logged} = CastmillWeb.MCP.Server.loggable_arguments(%{"url" => url})
+        refute logged =~ "pa55", inspect(url)
+        refute logged =~ "word", inspect(url)
+
+        ctx.secret
+        |> call_tool("patch_widget_draft", %{
+          "widget_id" => id,
+          "base_revision" => 0,
+          "ops" => [%{"op" => "replace", "path" => url, "value" => 1}]
+        })
+        |> error_text()
+
+        assert %{data: [action | _]} =
+                 Agents.list_actions(ctx.organization.id, %{"agent_id" => ctx.agent.id})
+
+        for part <- ["pa55", "word"] do
+          refute action.error =~ part, inspect({url, action.error})
           refute Jason.encode!(action.arguments) =~ part
         end
       end

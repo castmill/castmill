@@ -335,7 +335,10 @@ defmodule CastmillWeb.MCP.Server do
   end
 
   defp redact(list) when is_list(list), do: Enum.map(list, &redact/1)
-  defp redact(value) when is_binary(value), do: redact_url_parts(value, false)
+
+  defp redact(value) when is_binary(value),
+    do: value |> url_value() |> elem(0) |> redact_url_parts(false)
+
   defp redact(value), do: value
 
   defp unique_key(map, key, n) do
@@ -380,8 +383,10 @@ defmodule CastmillWeb.MCP.Server do
 
   defp sensitive_values(list) when is_list(list), do: Enum.flat_map(list, &sensitive_values/1)
 
-  defp sensitive_values(value) when is_binary(value),
-    do: if(redact_url_parts(value, false) == value, do: [], else: [value])
+  defp sensitive_values(value) when is_binary(value) do
+    {_redacted, parts} = url_value(value)
+    if redact(value) == value, do: parts, else: [value | parts]
+  end
 
   defp sensitive_values(_), do: []
 
@@ -420,22 +425,49 @@ defmodule CastmillWeb.MCP.Server do
   #   * A `//` or another scheme in a URL's path (comma-separated URLs,
   #     adjacent Markdown links) starts a new URL, so each is redacted on its
   #     own; one in the query or fragment is dropped with it.
+  #   * The query and fragment run to whitespace: a quote does not end them,
+  #     so a quoted secret in them is dropped too.
   #
   # Matches never overlap; the possessive quantifiers and the bounded
   # lookahead keep each scan a single linear pass.
   @special_scheme "(?:https?|wss?|ftp|file):"
+  @url_start ~r/^(?:#{@special_scheme}|(?:[a-z][a-z0-9+.-]{0,31}:)?[\/\\]{2})/i
   @url_in_text ~r/
     (?:#{@special_scheme}[\/\\]*+|(?:[a-z][a-z0-9+.-]{0,31}:)?[\/\\]{2,}+)
     (?:\\"|[^\/\\?\#\s])*+
     (?:(?![\/\\]{2}|[a-z][a-z0-9+.-]{0,31}:[\/\\]{2}|#{@special_scheme})
       (?:\\.|[^\s"\\?\#]))*+
-    (?:\?(?:\\.|[^\s"\\\#])*+)?
-    (?:\#(?:\\.|[^\s"\\])*+)?
+    (?:\?(?:\\.|[^\s\\\#])*+)?
+    (?:\#(?:\\.|[^\s\\])*+)?
   /ix
 
   # Tabs and newlines, and their JSON escapes. Escaped backslashes are
   # matched too (and kept) so an escape is only read at an escape boundary.
   @url_noise ~r/[\t\n\r]|\\[\\tnr]/
+
+  # An argument that is a whole URL (after the whitespace browsers strip
+  # around and drop inside one) is split as a single URL, with the same rules
+  # as the text scan, so its userinfo, query and fragment are dropped
+  # whole even where that scan would stop early (e.g. at a space in a
+  # password). Returns the redacted value and the dropped parts, which error
+  # texts may echo.
+  defp url_value(value) do
+    url = ~r/[\t\n\r]/ |> Regex.replace(value, "") |> String.trim()
+
+    with true <- Regex.match?(@url_start, url),
+         {_prefix, authority, _path, query, fragment} = split_url(url),
+         [_host | userinfo] <- authority |> String.split("@") |> Enum.reverse(),
+         userinfo = userinfo |> Enum.reverse() |> Enum.join("@"),
+         parts when parts != [] <-
+           Enum.reject([userinfo, trim_lead(query), trim_lead(fragment)], &(&1 == "")) do
+      {redact_url(url, false), parts}
+    else
+      _ -> {value, []}
+    end
+  end
+
+  defp trim_lead(""), do: ""
+  defp trim_lead(<<_separator, rest::binary>>), do: rest
 
   @doc false
   def redact_url_parts(text, clipped? \\ true) do
@@ -497,19 +529,26 @@ defmodule CastmillWeb.MCP.Server do
   end
 
   defp redact_url(url, clipped?) do
-    [_, scheme, slashes, rest] = Regex.run(~r/^([a-z][a-z0-9+.-]*:)?([\/\\]*)(.*)$/is, url)
-    [_, authority, tail] = Regex.run(~r/^((?:\\"|[^\/\\?#])*+)(.*)$/s, rest)
+    {prefix, authority, path, query, fragment} = split_url(url)
 
     authority =
-      if clipped? and tail == "" and authority != "",
+      if clipped? and path <> query <> fragment == "" and authority != "",
         do: "[REDACTED]",
         else: authority |> String.split("@") |> List.last()
 
-    {path, tail} = split_at_any(tail, ["?", "#"])
-    {_query, fragment} = split_at_any(tail, ["#"])
-    query = if tail != fragment, do: "?[REDACTED]", else: ""
+    query = if query != "", do: "?[REDACTED]", else: ""
     fragment = if byte_size(fragment) > 1, do: "#[REDACTED]", else: fragment
-    scheme <> slashes <> authority <> path <> query <> fragment
+    prefix <> authority <> path <> query <> fragment
+  end
+
+  # `{scheme and slashes, authority, path, query, fragment}`; the query and
+  # fragment keep their leading `?` and `#`.
+  defp split_url(url) do
+    [_, prefix, rest] = Regex.run(~r/^((?:[a-z][a-z0-9+.-]*:)?[\/\\]*)(.*)$/is, url)
+    [_, authority, tail] = Regex.run(~r/^((?:\\"|[^\/\\?#])*+)(.*)$/s, rest)
+    {path, tail} = split_at_any(tail, ["?", "#"])
+    {query, fragment} = split_at_any(tail, ["#"])
+    {prefix, authority, path, query, fragment}
   end
 
   defp split_at_any(string, separators) do
