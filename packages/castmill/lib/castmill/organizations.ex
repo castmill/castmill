@@ -1569,6 +1569,9 @@ defmodule Castmill.Organizations do
   # adding the user to the organization.
   def accept_invitation(token, user_id) do
     Repo.transaction(fn ->
+      # Locked first, so the email cannot change until this commits.
+      email = Castmill.Accounts.lock_user_email(user_id)
+
       # The organization's members lock comes first (as for invites and
       # resends), then the invitation's row lock.
       {organization_id, network_role} =
@@ -1626,6 +1629,10 @@ defmodule Castmill.Organizations do
 
             invitation.status != "invited" ->
               Repo.rollback(:invalid_status)
+
+            # Only the account with the email it was sent to may accept it.
+            not Castmill.Accounts.invitation_email?(invitation.email, email) ->
+              Repo.rollback(:email_mismatch)
 
             # An invitation gives access to someone else: its sender may not
             # accept it, whatever their account's email is now.

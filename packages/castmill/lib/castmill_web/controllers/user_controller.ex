@@ -85,6 +85,13 @@ defmodule CastmillWeb.UserController do
   def update(conn, %{"id" => user_id, "user" => user_params}) do
     user = Accounts.get_user(user_id)
 
+    # Dashboard users change their email only by verifying the new address
+    # (`send_email_verification/2`, `verify_email/2`).
+    user_params =
+      if is_map(user_params) and not api_request?(conn),
+        do: Map.delete(user_params, "email"),
+        else: user_params
+
     with {:ok, updated_user} <- Accounts.update_user(user, user_params) do
       render(conn, :show, user: updated_user)
     end

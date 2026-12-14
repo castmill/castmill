@@ -950,6 +950,9 @@ defmodule Castmill.Teams do
   # then their team memberships, never leaves a membership behind.
   def accept_invitation(token, user_id) do
     Repo.transaction(fn ->
+      # Locked first, so the email cannot change until this commits.
+      email = Castmill.Accounts.lock_user_email(user_id)
+
       # For an invitation that excludes staff, whether the user is staff
       # without a permanent membership, read from rows locked before the
       # invitation row (the global lock order) so it holds until this commits.
@@ -987,6 +990,10 @@ defmodule Castmill.Teams do
             # Judged once every lock is held, so waiting for them counts.
             Repo.expired?(invitation.expires_at) ->
               Repo.rollback("Invalid token")
+
+            # Only the account with the email it was sent to may accept it.
+            not Castmill.Accounts.invitation_email?(invitation.email, email) ->
+              Repo.rollback(:email_mismatch)
 
             # An invitation gives access to someone else: its sender may not
             # accept it, whatever their account's email is now.

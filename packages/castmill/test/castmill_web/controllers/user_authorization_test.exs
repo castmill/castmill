@@ -189,6 +189,23 @@ defmodule CastmillWeb.UserAuthorizationTest do
     refute email == "attacker@example.com"
   end
 
+  test "a profile update cannot change the email, which needs verification", %{
+    conn: conn,
+    network: network,
+    actor: actor
+  } do
+    organization = organization_fixture(%{network_id: network.id})
+    {:ok, token} = Organizations.invite_user(organization.id, "pending@example.com", :member)
+
+    for email <- ["pending@example.com", actor.email] do
+      conn = put(conn, "/dashboard/users/#{actor.id}", %{"user" => %{"email" => email}})
+      assert json_response(conn, 200)
+    end
+
+    assert Accounts.get_user(actor.id).email == actor.email
+    assert Organizations.get_invitation_by_token(token)
+  end
+
   test "an encoded dashboard path gets the same checks", %{conn: conn, other: other} do
     conn = put(conn, "/%64ashboard/users/#{other.id}", %{"user" => %{"name" => "Renamed"}})
 

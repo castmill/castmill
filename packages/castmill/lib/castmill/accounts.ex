@@ -43,9 +43,66 @@ defmodule Castmill.Accounts do
   end
 
   def update_user(%User{} = user, attrs) do
-    user
-    |> User.changeset(attrs)
-    |> Repo.update()
+    Ecto.Multi.new()
+    |> update_user_multi(User.changeset(user, attrs))
+    |> Repo.transaction()
+    |> case do
+      {:ok, %{user: user}} -> {:ok, user}
+      {:error, :user, changeset, _changes} -> {:error, changeset}
+    end
+  end
+
+  # Updates the user. An invitation is accepted only by the account with the
+  # email it was sent to (`invitation_email?/2`), so a changed email takes the
+  # pending organization and team invitations sent to the old one with it:
+  # they cannot be accepted after the user's access was taken away by
+  # changing the email back.
+  defp update_user_multi(multi, changeset) do
+    old_email = changeset.data.email
+
+    multi
+    |> Ecto.Multi.update(:user, changeset)
+    |> Ecto.Multi.run(:invitations, fn repo, %{user: user} ->
+      if invitation_email?(old_email, user.email) do
+        {:ok, 0}
+      else
+        {org_count, _} =
+          repo.delete_all(
+            pending_invitations(Castmill.Organizations.OrganizationsInvitation, old_email)
+          )
+
+        {team_count, _} =
+          repo.delete_all(pending_invitations(Castmill.Teams.Invitation, old_email))
+
+        {:ok, org_count + team_count}
+      end
+    end)
+  end
+
+  defp pending_invitations(schema, email) do
+    from(i in schema,
+      where: i.status == "invited" and fragment("lower(?)", i.email) == ^String.downcase(email)
+    )
+  end
+
+  @doc """
+  Whether an invitation sent to `invitation_email` is for the account whose
+  email is `email` (case-insensitive).
+  """
+  def invitation_email?(invitation_email, email)
+      when is_binary(invitation_email) and is_binary(email),
+      do: String.downcase(invitation_email) == String.downcase(email)
+
+  def invitation_email?(_invitation_email, _email), do: false
+
+  @doc """
+  The user's email (nil: no such user), with their row locked `FOR SHARE`
+  until the transaction commits, so it cannot change meanwhile. Accepting an
+  invitation locks it before the invitation row, the order an email change
+  (`update_user/2`) takes them in.
+  """
+  def lock_user_email(user_id) do
+    Repo.one(from(u in User, where: u.id == ^user_id, select: u.email, lock: "FOR SHARE"))
   end
 
   @doc """
@@ -906,12 +963,12 @@ defmodule Castmill.Accounts do
          %User{} = user <- Repo.get(User, user_id) do
       # Update user email and delete the token
       Ecto.Multi.new()
-      |> Ecto.Multi.update(:user, User.changeset(user, %{email: new_email}))
+      |> update_user_multi(User.changeset(user, %{email: new_email}))
       |> Ecto.Multi.delete(:token, user_token)
       |> Repo.transaction()
       |> case do
         {:ok, %{user: user}} -> {:ok, user}
-        {:error, changeset} -> {:error, changeset}
+        {:error, _operation, changeset, _changes} -> {:error, changeset}
       end
     else
       _ -> {:error, :invalid_token}

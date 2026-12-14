@@ -570,25 +570,69 @@ defmodule Castmill.SupportAccessTest do
     end
 
     # Cleanup finds the invitations addressed to the user by the email they
-    # have when access ends; one they sent themselves is refused to them
-    # whatever their email is when they accept it.
-    test "sent by the user to themselves cannot be accepted after an email change", %{
+    # have when access ends. An email change takes the pending invitations
+    # sent to the old email with it, so changing it back after access ended
+    # brings none back, whoever sent them.
+    test "cannot be accepted after an email change and back", %{
       organization: org,
       manager: manager,
+      customer: customer,
       team: team
     } do
       grant = grant!(org, manager)
       original = manager.email
 
-      {:ok, token} =
-        Teams.add_invitation_to_team(org.id, team.id, original, :member, invited_by: manager.id)
+      other_team = team_fixture(%{organization_id: org.id, name: "Other"})
+
+      invitations =
+        for {inviter, team} <- [{manager, team}, {customer, other_team}] do
+          {:ok, token} =
+            Teams.add_invitation_to_team(org.id, team.id, String.upcase(original), :member,
+              invited_by: inviter.id
+            )
+
+          {team, token}
+        end
 
       {:ok, renamed} = Accounts.update_user(manager, %{email: "renamed-#{original}"})
       assert {:ok, _} = SupportAccess.end_grant(grant, :revoked, nil)
       {:ok, _} = Accounts.update_user(renamed, %{email: original})
 
-      assert {:error, :own_invitation} = Teams.accept_invitation(token, manager.id)
-      refute Teams.user_in_team?(team.id, original)
+      for {team, token} <- invitations do
+        assert {:error, "Invalid token"} = Teams.accept_invitation(token, manager.id)
+        refute Teams.user_in_team?(team.id, original)
+      end
+    end
+
+    test "can only be accepted by the account with the email they were sent to", %{
+      organization: org,
+      customer: customer,
+      team: team
+    } do
+      member = user_fixture(%{network_id: org.network_id})
+      other = user_fixture(%{network_id: org.network_id})
+
+      {:ok, token} =
+        Teams.add_invitation_to_team(org.id, team.id, member.email, :member,
+          invited_by: customer.id
+        )
+
+      {:ok, org_token} = Organizations.invite_user(org.id, member.email, :editor)
+
+      assert {:error, :email_mismatch} = Teams.accept_invitation(token, other.id)
+      assert {:error, :email_mismatch} = Organizations.accept_invitation(org_token, other.id)
+      refute Teams.user_in_team?(team.id, other.email)
+      refute Organizations.get_organizations_user(org.id, other.id)
+
+      # A change of case only keeps them; another change takes them away.
+      {:ok, member} = Accounts.update_user(member, %{email: String.upcase(member.email)})
+      assert {:ok, _} = Teams.accept_invitation(token, member.id)
+      assert {:ok, _} = Organizations.accept_invitation(org_token, member.id)
+
+      {:ok, other_token} = Organizations.invite_user(org.id, other.email, :editor)
+      {:ok, renamed} = Accounts.update_user(other, %{email: "renamed-#{other.email}"})
+      {:ok, _} = Accounts.update_user(renamed, %{email: other.email})
+      assert {:error, "Invalid token"} = Organizations.accept_invitation(other_token, other.id)
     end
 
     test "sent by someone else to the user can be accepted", %{

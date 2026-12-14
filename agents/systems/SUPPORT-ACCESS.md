@@ -59,6 +59,17 @@ before the members lock (the global lock order below), so a promotion
 waits for the acceptance or commits first and refuses it. Staff join with
 support access or, as network admins, permanently (`Organizations.join/3`);
 network admins' invitations do not exclude staff.
+Organization and team invitations are accepted only by the account whose
+current email is the one they were sent to (`Accounts.invitation_email?/2`,
+case-insensitive; `{:error, :email_mismatch}`), as network invitations are.
+Acceptance locks the user row `FOR SHARE` first (`Accounts.lock_user_email/1`),
+and an email change (`Accounts.update_user/2`, `verify_email_token/2`)
+deletes the pending organization and team invitations sent to the old email
+in the same transaction. Revoking access deletes the team invitations sent
+to the user's email at that time, so changing it before and back after the
+revocation brings none back. Dashboard users change their email only
+through verification of the new address (`PUT /dashboard/users/:id` ignores
+`email`), so they can only drop invitations sent to a mailbox they control.
 Team invitations follow the same rule: one sent by a support member (whose
 membership comes from a support grant) or by a manager of the
 organization's network is flagged `excludes_staff`
@@ -253,7 +264,9 @@ database clock after the lock, so a transaction holding the row (a team
 invitation from the member) cannot make them wait past the grant's end and
 then extend an expired grant or make an expired membership permanent.
 
-Global lock order: network row (`FOR NO KEY UPDATE`, role changes only) →
+Global lock order: user row (`FOR SHARE` for invitation acceptance; an
+email change updates it before deleting invitations) → network row
+(`FOR NO KEY UPDATE`, role changes only) →
 networks_users rows (several in row id order; a role change locks the
 actor's `FOR SHARE` and re-checks it is an admin, and the target's
 `FOR UPDATE`) → organization members advisory lock (also taken first by
