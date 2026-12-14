@@ -1,14 +1,15 @@
 defmodule Castmill.Widgets.PackagesLockingTest do
   @moduledoc """
-  Package installs racing each other. Runs outside the SQL sandbox so the
+  Package installs racing each other, clones and network deletion. Runs outside the SQL sandbox so the
   sessions see each other's data and locks; it deletes what it creates.
   """
   use ExUnit.Case, async: false
 
   import Ecto.Query
   import Castmill.NetworksFixtures
+  import Castmill.OrganizationsFixtures
 
-  alias Castmill.Repo
+  alias Castmill.{Networks, Organizations, Repo}
   alias Castmill.Networks.Network
   alias Castmill.Widgets.{Packages, Widget}
   alias Ecto.Adapters.SQL.Sandbox
@@ -22,7 +23,17 @@ defmodule Castmill.Widgets.PackagesLockingTest do
     on_exit(fn ->
       :ok = Sandbox.checkout(Repo, sandbox: false)
 
+      Repo.delete_all(
+        from(c in Castmill.StorageCleanups.StorageCleanup,
+          where: fragment("?->>'key' LIKE ?", c.data, ^"%#{network.id}%")
+        )
+      )
+
       Repo.delete_all(from(w in Widget, where: w.network_id == ^network.id))
+
+      Repo.delete_all(
+        from(o in Castmill.Organizations.Organization, where: o.network_id == ^network.id)
+      )
 
       # The network's default plan refers to it.
       Repo.update_all(from(n in Network, where: n.id == ^network.id),
@@ -81,6 +92,30 @@ defmodule Castmill.Widgets.PackagesLockingTest do
       end
     end)
   end
+
+  # Runs `fun` in its own session, returning what it raised instead of crashing.
+  defp session(fun) do
+    Task.async(fn ->
+      :ok = Sandbox.checkout(Repo, sandbox: false)
+
+      try do
+        fun.()
+      rescue
+        error -> {:raised, error}
+      end
+    end)
+  end
+
+  defp await_lock_waiters(count, attempts \\ 100) do
+    cond do
+      waiting_locks() >= count -> :ok
+      attempts == 0 -> flunk("Expected #{count} sessions waiting for a lock")
+      true -> Process.sleep(20) && await_lock_waiters(count, attempts - 1)
+    end
+  end
+
+  defp deadlock?({:raised, %Postgrex.Error{postgres: %{code: :deadlock_detected}}}), do: true
+  defp deadlock?(_result), do: false
 
   defp waiting_locks do
     %{rows: [[waiting]]} = Repo.query!("SELECT count(*) FROM pg_locks WHERE NOT granted")
@@ -142,5 +177,52 @@ defmodule Castmill.Widgets.PackagesLockingTest do
 
     assert {:ok, %{created: false}} = Task.await(a, 10_000)
     assert {:ok, %{created: false}} = Task.await(b, 10_000)
+  end
+
+  test "an install, a clone and a network deletion do not deadlock", %{network: network} do
+    png = <<137, 80, 78, 71, 13, 10, 26, 10>>
+    stored = fn key, _body, _type -> {:ok, "https://cdn.test/" <> key} end
+    slug = "locking-clone-#{network.id}"
+
+    [_a, b] =
+      for i <- 1..2 do
+        organization_fixture(%{network: network, name: "Locking #{i} #{network.id}"}).id
+      end
+      |> Enum.sort()
+
+    assert {:ok, %{created: true}} =
+             Packages.install(network.id, package(slug, png), store: stored)
+
+    # A clone of the widget from organization B: it locks its organization,
+    # then the widget's asset lock (`Authoring.clone/4`).
+    test_pid = self()
+
+    clone =
+      session(fn ->
+        Repo.transaction(fn ->
+          {:ok, _network_id} = Organizations.lock_organization(b)
+          send(test_pid, :organization_locked)
+          receive do: (:lock_assets -> Packages.lock_assets([slug]))
+        end)
+      end)
+
+    assert_receive :organization_locked, 5_000
+
+    # The deletion locks A, then waits for B.
+    deletion = session(fn -> Networks.delete_network(Repo.get!(Network, network.id)) end)
+    await_lock_waiters(1)
+
+    # A new version: it waits for A. Holding the widget's asset lock meanwhile
+    # would close a cycle once the clone waits for that lock.
+    upload = package(slug, png <> "v2")
+    install = session(fn -> Packages.install(network.id, upload, store: stored) end)
+    await_lock_waiters(2)
+
+    send(clone.pid, :lock_assets)
+
+    results = for task <- [clone, deletion, install], do: Task.await(task, 15_000)
+    refute Enum.any?(results, &deadlock?/1), inspect(results)
+    assert [{:ok, :ok}, {:ok, _deleted}, _install] = results
+    refute Repo.get(Network, network.id)
   end
 end

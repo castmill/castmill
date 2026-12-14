@@ -341,6 +341,53 @@ defmodule Castmill.Widgets.Authoring.OpsTest do
                Ops.apply_ops(document, moves ++ [grow])
     end
 
+    test "emptying containers doesn't lower the size estimate", %{document: document} do
+      # The only member of an object or array has no comma, so removing it
+      # frees none: crediting one per emptied container let every removal
+      # lower the estimate a byte below the real size.
+      singles = for i <- 0..99, into: %{}, do: {"s#{i}", %{"k" => [0]}}
+      document = Map.put(document, "settings", singles)
+      empty = put_in(document, ["translations"], %{"p" => ""})
+      pad = 8_000_000 - byte_size(Jason.encode!(empty))
+      document = put_in(document, ["translations"], %{"p" => String.duplicate("x", pad)})
+
+      # Each pair frees `0` and `"k":[]`: 700 bytes in all.
+      removals =
+        for i <- 0..99,
+            path <- ["/settings/s#{i}/k/0", "/settings/s#{i}/k"],
+            do: %{"op" => "remove", "path" => path}
+
+      regrow = fn extra ->
+        %{
+          "op" => "replace",
+          "path" => "/translations/p",
+          "value" => String.duplicate("x", pad + extra)
+        }
+      end
+
+      assert byte_size(Jason.encode!(document)) == 8_000_000
+
+      assert {:ok, %{document: regrown}} = Ops.apply_ops(document, removals ++ [regrow.(700)])
+      assert byte_size(Jason.encode!(regrown)) == 8_000_000
+
+      assert {:error, {:invalid_op, 200, "the draft would exceed " <> _}} =
+               Ops.apply_ops(document, removals ++ [regrow.(701)])
+    end
+
+    test "adding the only member of a container takes no separator", %{document: document} do
+      # `settings` and `fonts` are empty: `"a":""` and `"abcd"` take six bytes.
+      empty = put_in(document, ["translations"], %{"p" => ""})
+      pad = 7_999_994 - byte_size(Jason.encode!(empty))
+      document = put_in(document, ["translations"], %{"p" => String.duplicate("x", pad)})
+
+      for {path, value} <- [{"/settings/a", ""}, {"/fonts/-", "abcd"}] do
+        assert {:ok, %{document: grown}} =
+                 Ops.apply_ops(document, [%{"op" => "add", "path" => path, "value" => value}])
+
+        assert byte_size(Jason.encode!(grown)) == 8_000_000
+      end
+    end
+
     test "a move onto itself costs nothing", %{document: document} do
       # Counted as removing and reinserting the template, the move would add
       # the bytes of $ids its nodes already have.
