@@ -137,6 +137,46 @@ defmodule Castmill.SupportAccessTest do
              )
     end
 
+    test "keeps team memberships and access grants the user holds without a membership", %{
+      organization: org,
+      manager: manager
+    } do
+      team = team_fixture(%{organization_id: org.id})
+      {:ok, _} = Teams.add_user_to_team(team.id, manager.id, :member)
+      Organizations.give_access(org.id, manager.id, "medias", "read")
+
+      grant!(org, manager)
+
+      assert Repo.exists?(
+               from(tu in Teams.TeamsUsers,
+                 where: tu.team_id == ^team.id and tu.user_id == ^manager.id
+               )
+             )
+
+      assert Organizations.has_access(org.id, manager.id, "medias", "read")
+    end
+
+    test "replacing an expired grant removes what its membership gave", %{
+      organization: org,
+      manager: manager
+    } do
+      old = grant!(org, manager)
+      team = team_fixture(%{organization_id: org.id})
+      {:ok, _} = Teams.add_user_to_team(team.id, manager.id, :member)
+      Organizations.give_access(org.id, manager.id, "medias", "read")
+      expire!(old)
+
+      grant!(org, manager)
+
+      refute Repo.exists?(
+               from(tu in Teams.TeamsUsers,
+                 where: tu.team_id == ^team.id and tu.user_id == ^manager.id
+               )
+             )
+
+      refute Organizations.has_access(org.id, manager.id, "medias", "read")
+    end
+
     # The dashboard blocks on pending onboarding, which only admins may
     # complete: support staff would be locked out of the organization.
     test "pending onboarding is listed only to the organization's admins", %{

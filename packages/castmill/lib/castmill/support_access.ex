@@ -509,7 +509,8 @@ defmodule Castmill.SupportAccess do
 
     ended = Enum.map(expired, &close!(&1, :expired, nil))
 
-    # An expired membership left by an earlier invitation goes.
+    # An expired membership left by an earlier invitation goes (with what it
+    # gave); without one, the user's other access in the organization stays.
     Organizations.delete_membership(organization.id, user.id,
       revoke_team_invitations_sent: :membership
     )

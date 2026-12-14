@@ -2062,6 +2062,9 @@ defmodule Castmill.Organizations do
   Organization invitations are left alone (the user cannot be invited to an
   organization they are a member of).
 
+  Without a membership (expired or not) nothing is deleted: team
+  memberships and access grants the user holds independently stay.
+
   Returns the number of memberships deleted (0 or 1).
   """
   def delete_membership(organization_id, user_id, opts \\ []) do
@@ -2082,7 +2085,7 @@ defmodule Castmill.Organizations do
 
     {count, _} = Repo.delete_all(membership)
 
-    delete_member_grants(organization_id, user_id)
+    if count > 0, do: delete_member_grants(organization_id, user_id)
     count
   end
 
