@@ -463,19 +463,19 @@ describe('Layout widget duration before rendering', () => {
     };
     const show = Layer.prototype.show;
     const sample = Layer.prototype.samplePlayback;
-    const monitor = stub(Layer.prototype, 'samplePlayback').callsFake(
-      function (this: Layer) {
-        if (this.name === 'stalled')
-          return [
-            {
-              label: 'Image cache lookup 45000ms',
-              pending: 'Image cache lookup',
-            },
-            { label: 'Carousel photo 1/3 (2 prepared)' },
-          ];
-        return sample.call(this);
-      }
-    );
+    const monitor = stub(Layer.prototype, 'samplePlayback').callsFake(function (
+      this: Layer
+    ) {
+      if (this.name === 'stalled')
+        return [
+          {
+            label: 'Image cache lookup 45000ms',
+            pending: 'Image cache lookup',
+          },
+          { label: 'Carousel photo 1/3 (2 prepared)' },
+        ];
+      return sample.call(this);
+    });
     const siblings = new Map<string, HTMLElement>();
     let previous: HTMLElement | undefined;
     let replacement: HTMLElement | undefined;
