@@ -157,6 +157,12 @@ helper, so a demotion or the grant's end either refuses the invitation or
 waits for it. It also refuses a network role other than the one the
 controller checked (e.g. an admin demoted to manager while waiting for the
 lock), since the invitee and token rules followed from that role.
+Joining an organization and creating one from the network dashboard go
+through `SupportAccess.staff_join/5` the same way: it locks the caller's
+networks_users row `FOR SHARE` first, refuses (`:not_admin`) a role other
+than the one the controller checked, then creates the organization (with
+its admin-only attributes) and adds the permanent admin membership
+(admins only) or the support grant under that lock.
 The dashboard's extend, convert and end calls (`SupportAccessController`)
 pass `authorize: true` to `extend/4`, `convert/4` and `end_grant/4`: inside
 the write's transaction they lock the caller's networks_users row `FOR SHARE`

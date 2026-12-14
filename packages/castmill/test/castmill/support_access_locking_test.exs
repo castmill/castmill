@@ -430,6 +430,54 @@ defmodule Castmill.SupportAccessLockingTest do
            )
   end
 
+  # A network admin joining (or creating an organization and joining it)
+  # permanently is demoted to manager while the join waits for their network
+  # membership: the permanent membership (and the admin-only attributes)
+  # followed from the admin role, so it is refused.
+  defp staff_join_after_demotion(network, staff_admin, organization) do
+    parent = self()
+
+    demoting =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          {:ok, _} = Castmill.Networks.set_network_role(staff_admin.id, network.id, :manager)
+          send(parent, :demoted)
+          receive do: (:commit -> :ok)
+        end)
+      end)
+
+    assert_receive :demoted, 5_000
+
+    joining =
+      in_own_session(fn ->
+        SupportAccess.staff_join(organization, staff_admin, network.id, :admin, :permanent)
+      end)
+
+    await_lock_waiters(1)
+    send(demoting.pid, :commit)
+
+    assert {:ok, _} = Task.await(demoting, 5_000)
+    Task.await(joining, 5_000)
+  end
+
+  test "a permanent join by a network admin demoted meanwhile is refused",
+       %{organization: org, network: network, staff_admin: staff_admin} do
+    assert {:error, :not_admin} = staff_join_after_demotion(network, staff_admin, org)
+    assert Organizations.get_organizations_user(org.id, staff_admin.id) == nil
+  end
+
+  test "an organization created by a network admin demoted meanwhile is not created",
+       %{network: network, staff_admin: staff_admin} do
+    name = "Created while demoted #{System.unique_integer([:positive])}"
+
+    create = fn ->
+      Organizations.create_organization(%{name: name, network_id: network.id})
+    end
+
+    assert {:error, :not_admin} = staff_join_after_demotion(network, staff_admin, create)
+    refute Repo.exists?(from(o in Castmill.Organizations.Organization, where: o.name == ^name))
+  end
+
   # The dashboard checks the caller's right before a write and again under
   # the write's locks (`authorize: true`): a caller demoted while the write
   # waits for its locks is refused, and the grant is left as it was.

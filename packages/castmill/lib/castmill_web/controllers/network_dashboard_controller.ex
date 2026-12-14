@@ -464,7 +464,13 @@ defmodule CastmillWeb.NetworkDashboardController do
          join = creation_join(role, params),
          {:ok, attrs} <- organization_attrs(role, network_id, org_params),
          {:ok, organization, grant} <-
-           create_organization_for_network(attrs, user, join) do
+           SupportAccess.staff_join(
+             fn -> Castmill.Organizations.create_organization(attrs) end,
+             user,
+             network_id,
+             role,
+             join
+           ) do
       conn
       |> put_status(:created)
       |> json(Map.put(organization_to_json(organization), :support_access, grant_json(grant)))
@@ -1297,15 +1303,18 @@ defmodule CastmillWeb.NetworkDashboardController do
   # time-limited support access (always, for managers, with the network's
   # default duration when missing); admins may instead join permanently
   # (`join: true`) or not at all.
-  defp creation_join(:manager, params), do: {:support, params["support_days"]}
+  defp creation_join(:manager, params), do: creation_support(params)
 
   defp creation_join(:admin, params) do
     cond do
-      present?(params["support_days"]) -> {:support, params["support_days"]}
+      present?(params["support_days"]) -> creation_support(params)
       params["join"] in [true, "true"] -> :permanent
       true -> :none
     end
   end
+
+  defp creation_support(params),
+    do: {:support, origin: :onboarding, days: params["support_days"]}
 
   defp present?(value), do: value not in [nil, ""]
 
@@ -1333,50 +1342,6 @@ defmodule CastmillWeb.NetworkDashboardController do
   defp organization_attrs(_role, network_id, params),
     do: {:ok, %{"name" => params["name"], "network_id" => network_id}}
 
-  defp create_organization_for_network(attrs, user, join) do
-    alias Castmill.Organizations
-
-    # Staff only become organization members when asked to join; otherwise
-    # they invite the organization's users.
-    Repo.transaction(fn ->
-      with {:ok, organization} <- Organizations.create_organization(attrs) do
-        case join do
-          :none ->
-            {organization, nil}
-
-          :permanent ->
-            case Organizations.add_user(organization.id, user.id, :admin) do
-              {:ok, _} -> {organization, nil}
-              {:error, reason} -> Repo.rollback(reason)
-            end
-
-          {:support, days} ->
-            granted =
-              SupportAccess.grant_in_transaction(organization, user,
-                origin: :onboarding,
-                days: days,
-                actor_id: user.id
-              )
-
-            {organization, granted}
-        end
-      else
-        {:error, reason} -> Repo.rollback(reason)
-      end
-    end)
-    |> case do
-      {:ok, {organization, nil}} ->
-        {:ok, organization, nil}
-
-      {:ok, {organization, {grant, _ended} = granted}} ->
-        SupportAccess.after_granted(granted)
-        {:ok, organization, grant}
-
-      error ->
-        error
-    end
-  end
-
   defp grant_json(nil), do: nil
 
   defp grant_json(grant) do
@@ -1401,7 +1366,8 @@ defmodule CastmillWeb.NetworkDashboardController do
 
     with {:ok, network_id, role} <- get_staff_network_id(conn),
          {:ok, organization} <- fetch_network_organization(network_id, org_id),
-         {:ok, grant} <- join_as(role, organization, user, params["days"]) do
+         {:ok, _organization, grant} <-
+           SupportAccess.staff_join(organization, user, network_id, role, join_mode(role, params)) do
       json(conn, Map.put(organization_to_json(organization), :support_access, grant_json(grant)))
     else
       {:error, :not_admin} ->
@@ -1426,14 +1392,11 @@ defmodule CastmillWeb.NetworkDashboardController do
     end
   end
 
-  defp join_as(:admin, organization, user, days) when days in [nil, ""] do
-    with {:ok, _} <- Castmill.Organizations.join(organization.id, user.id, :admin),
-         do: {:ok, nil}
-  end
+  defp join_mode(:admin, %{"days" => days}) when days not in [nil, ""],
+    do: {:support, origin: :network_join, days: days}
 
-  defp join_as(_role, organization, user, days) do
-    SupportAccess.grant(organization, user, origin: :network_join, days: days, actor_id: user.id)
-  end
+  defp join_mode(:admin, _params), do: :permanent
+  defp join_mode(_role, params), do: {:support, origin: :network_join, days: params["days"]}
 
   defp fetch_network_organization(network_id, org_id) do
     with {:ok, org_id} <- Ecto.UUID.cast(org_id),

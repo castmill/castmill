@@ -400,6 +400,60 @@ defmodule Castmill.SupportAccess do
     end
   end
 
+  @doc """
+  Network staff `user`, authorized with network role `role`, join an
+  organization of the network `network_id` from the network dashboard:
+  `:permanent` makes them a permanent organization admin (network admins
+  only), `{:support, opts}` grants them support access (`grant/3` options)
+  and `:none` adds nothing. `organization` may be a function returning
+  `{:ok, organization}` that creates it in the same transaction.
+
+  The role is checked again first, under the user's networks_users row lock
+  (the lock order): what the caller allowed (a permanent join, the
+  admin-only attributes of a new organization) follows from it, so a
+  demotion either commits first and refuses it with `{:error, :not_admin}`,
+  or waits for it.
+
+  Returns `{:ok, organization, grant | nil}` or `{:error, reason}`.
+  """
+  def staff_join(organization, %User{} = user, network_id, role, join) do
+    Repo.transaction(fn ->
+      locked = Networks.lock_network_role(user.id, network_id)
+
+      if locked != role or (join == :permanent and locked != :admin),
+        do: Repo.rollback(:not_admin)
+
+      organization = if is_function(organization), do: organization.(), else: {:ok, organization}
+
+      with {:ok, organization} <- organization,
+           {:ok, granted} <- staff_join_as(join, organization, user) do
+        {organization, granted}
+      else
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+    |> case do
+      {:ok, {organization, nil}} ->
+        {:ok, organization, nil}
+
+      {:ok, {organization, {grant, _ended} = granted}} ->
+        after_granted(granted)
+        {:ok, organization, grant}
+
+      error ->
+        error
+    end
+  end
+
+  defp staff_join_as(:none, _organization, _user), do: {:ok, nil}
+
+  defp staff_join_as(:permanent, organization, user) do
+    with {:ok, _} <- Organizations.join(organization.id, user.id, :admin), do: {:ok, nil}
+  end
+
+  defp staff_join_as({:support, opts}, organization, user),
+    do: {:ok, grant_in_transaction(organization, user, Keyword.put(opts, :actor_id, user.id))}
+
   @doc false
   # The database part of `grant/3`, inside the caller's transaction (rolls
   # back on error). Returns `{grant, ended}`, `ended` being the user's
