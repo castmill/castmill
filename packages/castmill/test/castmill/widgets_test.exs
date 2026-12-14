@@ -232,6 +232,24 @@ defmodule Castmill.WidgetsTest do
       {:ok, %{"field_a" => "abc", "field_b" => 123}} = Schema.validate_data(schema, data)
     end
 
+    test "validate_data/2 returns errors for every type mismatch" do
+      for {type, value} <- [
+            {"boolean", "yes"},
+            {"color", 1},
+            {"url", true},
+            {"city", 1},
+            {%{"type" => "map", "schema" => %{"a" => "string"}}, "x"},
+            {%{"type" => "list", "items" => "boolean"}, ["yes"]},
+            {%{"type" => "unknown"}, 1}
+          ] do
+        assert {:error, message} = Schema.validate_data(%{"f" => type}, %{"f" => value})
+        assert is_binary(message)
+      end
+
+      assert {:error, _} = Schema.validate_data(%{"f" => "string"}, ["not", "a", "map"])
+      assert {:ok, %{}} = Schema.validate_data(nil, %{"f" => 1})
+    end
+
     test "validate_data/1 validates data and fills in defaults" do
       schema = %{
         "field_a" => %{"type" => "string", "required" => true},
@@ -783,7 +801,7 @@ defmodule Castmill.WidgetsTest do
           name: "Text Widget",
           slug: "text-widget",
           description: "A simple text widget",
-          template: %{},
+          template: %{"type" => "group"},
           options_schema: %{},
           data_schema: %{}
         })
@@ -793,7 +811,7 @@ defmodule Castmill.WidgetsTest do
           name: "Image Widget",
           slug: "image-widget",
           description: "An image display widget",
-          template: %{},
+          template: %{"type" => "group"},
           options_schema: %{},
           data_schema: %{}
         })
@@ -803,7 +821,7 @@ defmodule Castmill.WidgetsTest do
           name: "Video Widget",
           slug: "video-widget",
           description: "A video player widget",
-          template: %{},
+          template: %{"type" => "group"},
           options_schema: %{},
           data_schema: %{}
         })
@@ -905,7 +923,7 @@ defmodule Castmill.WidgetsTest do
         Widgets.create_widget(%{
           name: "Counter Widget 1",
           slug: "counter-widget-1",
-          template: %{},
+          template: %{"type" => "group"},
           options_schema: %{},
           data_schema: %{}
         })
@@ -914,7 +932,7 @@ defmodule Castmill.WidgetsTest do
         Widgets.create_widget(%{
           name: "Counter Widget 2",
           slug: "counter-widget-2",
-          template: %{},
+          template: %{"type" => "group"},
           options_schema: %{},
           data_schema: %{}
         })
@@ -952,7 +970,7 @@ defmodule Castmill.WidgetsTest do
         Widgets.create_organization_widget(organization.id, %{
           name: "Usage Test Widget",
           slug: "usage-test-widget",
-          template: %{},
+          template: %{"type" => "group"},
           options_schema: %{},
           data_schema: %{}
         })
@@ -1003,7 +1021,7 @@ defmodule Castmill.WidgetsTest do
         Widgets.create_organization_widget(organization.id, %{
           name: "Delete Test Widget",
           slug: "delete-test-widget",
-          template: %{},
+          template: %{"type" => "group"},
           options_schema: %{},
           data_schema: %{}
         })

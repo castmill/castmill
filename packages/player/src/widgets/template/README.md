@@ -6,6 +6,11 @@ view takes care of rendering the data.
 
 The widget supports several smart components that can be used to create resolution-independent widgets.
 
+Templates must also play on Chrome 38 / old WebOS players. `lintTemplate` (`@castmill/player/lint`, mirrored by
+`Castmill.Widgets.TemplateLint`) checks a template against the engine and those players; keep its rule table
+(`lint/rules.json`) in sync when a component gains options or starts honouring `$styles`/`animations`. See
+`agents/systems/WIDGET-TEMPLATE-LINT.md`.
+
 ## Data Model
 
 ### Formatting

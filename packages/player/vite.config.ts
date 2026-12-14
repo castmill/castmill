@@ -15,9 +15,14 @@ export default defineConfig({
     sourcemap: true,
 
     lib: {
-      entry: resolve(__dirname, 'src/index.ts'),
+      // `lint` is the `@castmill/player/lint` subpath: authoring tools only,
+      // kept out of the main entry so devices never bundle it.
+      entry: {
+        index: resolve(__dirname, 'src/index.ts'),
+        lint: resolve(__dirname, 'src/lint.ts'),
+      },
       name: 'castmill-player',
-      fileName: (format) => `index.js`,
+      fileName: (_format, entryName) => `${entryName}.js`,
       formats: ['es'],
     },
 
@@ -43,11 +48,7 @@ export default defineConfig({
         }),
         */
       ],
-      input: {
-        // demo: resolve(__dirname, "demos/index.html"),
-        // webos: resolve(__dirname, "demos/webos/index.html"),
-        lib: resolve(__dirname, 'src/index.ts'),
-      },
+
       // make sure to externalize deps that shouldn't be bundled
       // into your library
       // external: ["vue", "gsap", "lodash", "rxjs"],

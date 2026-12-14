@@ -15,6 +15,7 @@ defmodule CastmillWeb.MCP.Server do
   require Logger
 
   alias Castmill.Agents
+  alias Castmill.Widgets.TemplateLint
   alias CastmillWeb.MCP.Tools
 
   @supported_versions ["2025-06-18", "2025-03-26", "2024-11-05"]
@@ -24,6 +25,11 @@ defmodule CastmillWeb.MCP.Server do
   @external_resource @guide_path
   @guide File.read!(@guide_path)
   @guide_uri "castmill://docs/agent-guide"
+
+  @authoring_path Path.expand("../../../priv/mcp/widget-authoring.md", __DIR__)
+  @external_resource @authoring_path
+  @authoring_intro File.read!(@authoring_path)
+  @authoring_uri "castmill://docs/widget-authoring"
 
   @max_logged_arguments_bytes 8_000
 
@@ -38,6 +44,12 @@ defmodule CastmillWeb.MCP.Server do
 
   @doc "The agent guide served as an MCP resource."
   def guide, do: @guide
+
+  @doc """
+  The widget authoring guide served as an MCP resource: the engine summary plus the
+  lint rule table, generated from the rules shared with the player.
+  """
+  def widget_authoring, do: @authoring_intro <> "\n" <> TemplateLint.rules_markdown()
 
   @doc """
   Handles a decoded JSON-RPC message (or batch).
@@ -150,6 +162,15 @@ defmodule CastmillWeb.MCP.Server do
            "description" =>
              "How Castmill works, recommended workflows and the API endpoint catalog.",
            "mimeType" => "text/markdown"
+         },
+         %{
+           "uri" => @authoring_uri,
+           "name" => "widget-authoring",
+           "title" => "Castmill widget authoring",
+           "description" =>
+             "Template components, bindings, units, old-player constraints and the " <>
+               "rules validate_widget checks.",
+           "mimeType" => "text/markdown"
          }
        ]
      }}
@@ -160,6 +181,15 @@ defmodule CastmillWeb.MCP.Server do
      %{
        "contents" => [
          %{"uri" => @guide_uri, "mimeType" => "text/markdown", "text" => @guide}
+       ]
+     }}
+  end
+
+  defp dispatch(_id, "resources/read", %{"uri" => @authoring_uri}, _ctx) do
+    {:ok,
+     %{
+       "contents" => [
+         %{"uri" => @authoring_uri, "mimeType" => "text/markdown", "text" => widget_authoring()}
        ]
      }}
   end

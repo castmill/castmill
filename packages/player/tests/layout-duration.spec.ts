@@ -13,6 +13,7 @@ import {
   Renderer,
   setDebugOverlay,
   TemplateComponentType,
+  tickClock,
 } from '../dist/index.js';
 
 const fakePlaylist = (duration: () => number) => ({ duration }) as any;
@@ -247,6 +248,165 @@ describe('Layout widget duration before rendering', () => {
     });
   }
 
+  // Shows a legacy layout whose containers follow "@now" through `phases`
+  // (a container list per phase, switched at the given times by
+  // tickClock()). Each video "name" becomes ready after loadTimes[name] ms.
+  // Returns when the layout reported ready, or undefined if it never did.
+  const readyTimeWithPhases = async (
+    phases: { until?: number; containers: string[] }[],
+    loadTimes: Record<string, number>,
+    // Options of playlists without videos (e.g. an empty playlist).
+    extraOptions: Record<string, unknown> = {}
+  ) => {
+    clock = useFakeTimers({
+      now: 0,
+      shouldClearNativeTimers: true,
+      toFake: [
+        'setTimeout',
+        'clearTimeout',
+        'setInterval',
+        'clearInterval',
+        'Date',
+      ],
+    });
+    // The "@now" clock is shared across tests: restart it so each phase
+    // switch below changes it.
+    tickClock();
+    const container = (zone: string) => ({
+      playlist: { key: `options.${zone}` },
+      style: { width: '50%', height: '100%' },
+    });
+    const containers = phases.reduceRight<any>(
+      (rest, phase) =>
+        rest === undefined
+          ? phase.containers.map(container)
+          : {
+              cond: {
+                key: '@now',
+                lt: phase.until,
+                // oxlint-disable-next-line unicorn/no-thenable
+                then: phase.containers.map(container),
+                else: rest,
+              },
+            },
+      undefined
+    );
+    const options: Record<string, unknown> = { ...extraOptions };
+    Object.keys(loadTimes).forEach((name) => {
+      options[name] = { name, items: [videoItem(name, 0)] };
+    });
+    const item = {
+      name: 'layout',
+      duration: 0,
+      widget: {
+        name: 'layout',
+        template: { name: 'layout', type: 'layout', opts: { containers } },
+      },
+      config: { data: {}, options },
+    };
+    const layer = Layer.fromJSON(item as any, resources, {
+      target: 'poster',
+      createVideoPlaybackController: (video: HTMLVideoElement) => {
+        video.load = () => {
+          const name = /\/(\w+)\.mp4$/.exec(video.src)![1];
+          setTimeout(() => {
+            Object.defineProperty(video, 'duration', { value: 30 });
+            Object.defineProperty(video, 'readyState', { value: 4 });
+            const event = video.ownerDocument.createEvent('Event');
+            event.initEvent('canplaythrough', false, false);
+            video.dispatchEvent(event);
+          }, loadTimes[name]);
+        };
+        return {
+          play: () => {},
+          pause: () => {},
+          seek: () => {},
+          dispose: () => {},
+        };
+      },
+    });
+    const renderer = new Renderer(dom.window.document.getElementById('root'));
+    let readyAt: number | undefined;
+    const subscription = renderer.show(layer, 0).subscribe(() => {
+      readyAt ??= Date.now();
+    });
+    try {
+      for (const phase of phases) {
+        if (phase.until === undefined) break;
+        await clock.tickAsync(phase.until - Date.now());
+        tickClock();
+      }
+      await clock.tickAsync(10000);
+      return readyAt;
+    } finally {
+      subscription.unsubscribe();
+      renderer.clear();
+      layer.unload();
+    }
+  };
+
+  it("does not keep a zone's readiness after its playlist is replaced", async () => {
+    // Zone 0 ("a") is ready at 100ms and is replaced by "d" at 500ms while
+    // zone 1 ("c") still loads until 2000ms; "d" loads until 3500ms.
+    const readyAt = await readyTimeWithPhases(
+      [{ until: 500, containers: ['a', 'c'] }, { containers: ['d', 'c'] }],
+      { a: 100, c: 2000, d: 3000 }
+    );
+    expect(readyAt).to.equal(3500);
+  });
+
+  it('does not keep the readiness of a removed zone', async () => {
+    // Zone 1 ("b") is ready at 100ms, removed at 500ms and refilled with
+    // "c" at 1000ms, which loads until 6000ms; zone 0 ("a") is ready at
+    // 3000ms.
+    const readyAt = await readyTimeWithPhases(
+      [
+        { until: 500, containers: ['a', 'b'] },
+        { until: 1000, containers: ['a'] },
+        { containers: ['a', 'c'] },
+      ],
+      { a: 3000, b: 100, c: 5000 }
+    );
+    expect(readyAt).to.equal(6000);
+  });
+
+  it('reports ready when the only loading zone is removed', async () => {
+    // Zone 0 ("a") is ready at 100ms; zone 1 ("c") never loads and is
+    // removed at 500ms.
+    const readyAt = await readyTimeWithPhases(
+      [{ until: 500, containers: ['a', 'c'] }, { containers: ['a'] }],
+      { a: 100, c: 60000 }
+    );
+    expect(readyAt).to.equal(500);
+  });
+
+  it('reports ready when all of its loading zones are removed', async () => {
+    const readyAt = await readyTimeWithPhases(
+      [{ until: 500, containers: ['c'] }, { containers: [] }],
+      { c: 60000 }
+    );
+    expect(readyAt).to.equal(500);
+  });
+
+  it("reports ready when a loading zone's playlist is replaced with an empty one", async () => {
+    const readyAt = await readyTimeWithPhases(
+      [{ until: 500, containers: ['a', 'c'] }, { containers: ['a', 'empty'] }],
+      { a: 100, c: 60000 },
+      { empty: { name: 'empty', items: [] } }
+    );
+    expect(readyAt).to.equal(500);
+  });
+
+  it('reports ready when loading zones are reordered after loading', async () => {
+    // Swapping the zones replaces both slots' playlists; both are ready
+    // again once their new videos load.
+    const readyAt = await readyTimeWithPhases(
+      [{ until: 500, containers: ['a', 'c'] }, { containers: ['c', 'a'] }],
+      { a: 100, c: 1000 }
+    );
+    expect(readyAt).to.equal(1500);
+  });
+
   it('does not restart the layout videos after a 10s default duration', async () => {
     clock = useFakeTimers({
       now: 0,
@@ -307,6 +467,98 @@ describe('Layout widget duration before rendering', () => {
     // restarted it and "a" played again at 10s.
     expect(plays.filter((name) => name === 'a')).to.have.length(1);
     expect(plays.filter((name) => name === 'b')).to.have.length(0);
+  });
+
+  it('keeps container media playing when only the container style changes', async () => {
+    clock = useFakeTimers({
+      now: 0,
+      shouldClearNativeTimers: true,
+      toFake: [
+        'setTimeout',
+        'clearTimeout',
+        'setInterval',
+        'clearInterval',
+        'Date',
+      ],
+    });
+    const plays: string[] = [];
+    const loads: string[] = [];
+    const name = (video: HTMLVideoElement) =>
+      /\/(\w+)\.mp4$/.exec(video.src)![1];
+    const globalsWithVideo = {
+      target: 'poster' as const,
+      createVideoPlaybackController: (video: HTMLVideoElement) => {
+        video.load = () => {
+          loads.push(name(video));
+          setTimeout(() => {
+            Object.defineProperty(video, 'duration', { value: 60 });
+            Object.defineProperty(video, 'readyState', { value: 4 });
+            const event = video.ownerDocument.createEvent('Event');
+            event.initEvent('canplaythrough', false, false);
+            video.dispatchEvent(event);
+          }, 100);
+        };
+        return {
+          play: () => plays.push(name(video)),
+          pause: () => {},
+          seek: () => {},
+          dispose: () => {},
+        };
+      },
+    };
+    // The container's rect and style follow a reactive binding ("@now"), so
+    // they re-resolve while its playlist stays the same.
+    const item = {
+      name: 'layout',
+      duration: 0,
+      widget: {
+        name: 'layout',
+        template: {
+          name: 'layout',
+          type: 'layout',
+          opts: {
+            containers: [
+              {
+                playlist: { key: 'options.zone' },
+                style: { 'z-index': { key: '@now' } },
+                rect: { width: '50%', height: '100%', top: '0%', left: '0%' },
+              },
+            ],
+          },
+        },
+      },
+      config: {
+        data: {},
+        options: { zone: { name: 'zone', items: [videoItem('a', 60000)] } },
+      },
+    };
+    const queue = new Playlist('queue', resources);
+    queue.add(
+      Layer.fromPlaylist(
+        { name: 'channel', items: [item] } as any,
+        resources,
+        globalsWithVideo
+      )
+    );
+    const root = dom.window.document.getElementById('root')!;
+    const player = new Player(queue, new Renderer(root));
+    try {
+      player.play({ loop: true });
+      await clock.tickAsync(1000);
+      const video = root.querySelector('video');
+      expect(video).to.not.equal(null);
+      expect(plays).to.deep.equal(['a']);
+
+      tickClock();
+      await clock.tickAsync(1000);
+
+      expect(root.querySelector('video')).to.equal(video);
+      expect(video!.isConnected).to.equal(true);
+      expect(loads).to.deep.equal(['a']);
+      expect(plays).to.deep.equal(['a']);
+    } finally {
+      player.stop();
+    }
   });
 
   it('keeps the last visible layer through failed retries in a nested layout', async () => {

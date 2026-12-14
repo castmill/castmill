@@ -40,17 +40,20 @@ export interface RectStyle {
   left: string;
 }
 
+/** The rect keys a container renders, as CSS properties of the same name. */
+const RECT_KEYS = ['width', 'height', 'top', 'left'] as const;
+
 /**
- * Converts a rect object (with string percentages) to CSS style properties for absolute positioning.
+ * Converts a rect object (with string percentages) to CSS style properties for
+ * absolute positioning. Only the sides the rect sets override the container's
+ * style.
  */
-export function rectToStyle(rect: LayoutRect): RectStyle {
-  return {
-    position: 'absolute',
-    width: rect.width,
-    height: rect.height,
-    top: rect.top,
-    left: rect.left,
-  };
+export function rectToStyle(rect: Partial<LayoutRect>): Partial<RectStyle> {
+  const style: Partial<RectStyle> = { position: 'absolute' };
+  for (const key of RECT_KEYS) {
+    if (rect[key] != null) style[key] = rect[key];
+  }
+  return style;
 }
 
 /**

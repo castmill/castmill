@@ -123,7 +123,10 @@ defmodule Castmill.Widgets.SchemaChoicesTest do
     defp changeset(attrs) do
       Widget.changeset(
         %Widget{},
-        Map.merge(%{name: "Choices #{System.unique_integer()}", template: %{}}, attrs)
+        Map.merge(
+          %{name: "Choices #{System.unique_integer()}", template: %{"type" => "group"}},
+          attrs
+        )
       )
     end
 

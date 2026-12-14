@@ -3,8 +3,8 @@ defmodule Castmill.Widgets.WeatherWidgetTest do
   The system Weather widget ("Thermochrome"), as the RedesignWeatherWidget
   migration leaves it: optional template-only options, data defaults that keep
   older payloads rendering, the generated template (rendered with those
-  defaults by packages/player/tests/weather.spec.ts) and the lint rules that
-  keep that template playable on Chrome 38 players.
+  defaults by packages/player/tests/weather.spec.ts), which must pass
+  Castmill.Widgets.TemplateLint (Chrome 38 players) with no findings.
   """
   use Castmill.DataCase
 
@@ -16,7 +16,7 @@ defmodule Castmill.Widgets.WeatherWidgetTest do
   alias Castmill.Repo.Migrations.RedesignWeatherWidget
   alias Castmill.Widgets.Integrations
   alias Castmill.Widgets.Integrations.Fetchers.OpenMeteo
-  alias Castmill.Widgets.{Schema, TemplateBindings, Widget}
+  alias Castmill.Widgets.{Schema, TemplateBindings, TemplateLint, Widget}
 
   unless Code.ensure_loaded?(RedesignWeatherWidget) do
     Code.require_file(
@@ -163,9 +163,6 @@ defmodule Castmill.Widgets.WeatherWidgetTest do
       assert TemplateBindings.validate(widget.template) == :ok
       assert widget.template["fontScale"] == true
       assert widget.template["style"]["font-size"] == "1em"
-      # Above the spec's 120 KB estimate (three story layouts, two motion
-      # branches per glyph layer); this guard keeps it from growing further.
-      assert byte_size(Jason.encode!(widget.template)) < 240_000
     end
 
     test "binds only keys the fetcher emits", %{widget: widget} do
@@ -192,20 +189,15 @@ defmodule Castmill.Widgets.WeatherWidgetTest do
       assert File.exists?(Path.join([:code.priv_dir(:castmill), "static", url]))
     end
 
-    test "every switch has a default", %{widget: widget} do
-      assert switches_without_default(widget.template) == []
+    # Chrome 38 CSS, switch defaults, timeline-safe animations, autofit floors,
+    # the 240 KB size cap and the optional font (see WIDGET-TEMPLATE-LINT.md).
+    test "passes the template lint with no findings", %{widget: widget} do
+      findings = TemplateLint.check(widget, data: fetcher_output())
+      assert findings == [], Enum.map_join(findings, "\n", &TemplateLint.describe/1)
     end
 
-    test "uses only CSS a Chrome 38 player supports", %{widget: widget} do
-      assert css_findings(widget.template) == []
-    end
-
-    test "animates groups only, as the timeline rules require", %{widget: widget} do
-      assert animation_findings(widget.template) == []
-    end
-
-    test "never shrinks text below its floor", %{widget: widget} do
-      refute Jason.encode!(widget.template) =~ "minSize"
+    test "loops its chapters every 30 seconds", %{widget: widget} do
+      assert off_beat_loops(widget.template) == []
     end
   end
 
@@ -408,100 +400,19 @@ defmodule Castmill.Widgets.WeatherWidgetTest do
   defp collect(list, fun) when is_list(list), do: Enum.flat_map(list, &collect(&1, fun))
   defp collect(_other, _fun), do: []
 
-  defp switches_without_default(template) do
+  # Non-decorative endless loops page the story chapters, so they must share
+  # one 30 s period (delay + duration of every keyframe; `set` lasts 0).
+  defp off_beat_loops(template) do
     collect(template, fn
-      {"switch", %{"cases" => cases} = switch} when is_map(cases) ->
-        if Map.has_key?(cases, "default"), do: [], else: [switch["key"]]
-
-      {"switch", other} ->
-        [other]
+      {"animations", animations} when is_list(animations) ->
+        for %{"init" => %{"repeat" => -1}, "keyframes" => keyframes} = a <- animations,
+            !a["decorative"],
+            abs(loop_seconds(keyframes) - 30) > 1.0e-6,
+            do: loop_seconds(keyframes)
 
       _ ->
         []
     end)
-  end
-
-  defp nodes(%{} = node) do
-    children = Map.get(node, "components", []) ++ List.wrap(node["component"])
-    [node | Enum.flat_map(children, &nodes/1)]
-  end
-
-  @forbidden_props ~w(gap row-gap column-gap aspect-ratio inset backdrop-filter mix-blend-mode
-                      filter clip-path mask animation grid-template-columns grid-template-rows
-                      grid-area)
-  @forbidden_values [
-    {~r/\bgrid\b/, "grid"},
-    {~r/var\(/, "var()"},
-    {~r/\b(clamp|min|max)\(/, "clamp/min/max"},
-    {~r/conic-gradient/, "conic-gradient"},
-    {~r/#[0-9a-fA-F]{8}\b|#[0-9a-fA-F]{4}\b/, "#rrggbbaa"},
-    {~r/\bsticky\b/, "sticky"},
-    {~r/\d(px|rem|vw|vh|vmin|vmax)\b/, "px/rem/viewport unit"}
-  ]
-
-  defp strings(value) when is_binary(value), do: [value]
-  defp strings(value) when is_map(value), do: value |> Map.values() |> Enum.flat_map(&strings/1)
-  defp strings(value) when is_list(value), do: Enum.flat_map(value, &strings/1)
-  defp strings(_value), do: []
-
-  defp css_findings(template) do
-    for node <- nodes(template),
-        style <- [node["style"] | Enum.map(node["$styles"] || [], & &1["style"])],
-        {prop, value} <- style || %{},
-        finding <- css_finding(prop, value) do
-      "#{node["name"] || node["type"]}: #{finding}"
-    end
-  end
-
-  defp css_finding(prop, value) do
-    prop_findings = if prop in @forbidden_props, do: [prop], else: []
-
-    value_findings =
-      for s <- strings(value),
-          # Inline images are base64, not CSS.
-          s = Regex.replace(~r/url\([^)]*\)/, s, "url()"),
-          {regex, name} <- @forbidden_values,
-          Regex.match?(regex, s),
-          do: "#{prop}: #{name}"
-
-    prop_findings ++ value_findings
-  end
-
-  # Groups that may play a one-shot entrance (they are never mounted late).
-  @one_shot_groups ~w(slab pop hero-location hero-roll hero-unit hero-condition hero-sentence
-                      hero-hilo colophon)
-
-  defp animation_findings(template), do: animation_findings(template, false)
-
-  defp animation_findings(node, conditioned) do
-    name = node["name"] || node["type"]
-    conditioned = conditioned or Map.has_key?(node, "when") or Map.has_key?(node, "filter")
-    animations = node["animations"] || []
-
-    own =
-      Enum.flat_map(animations, fn a ->
-        repeat = get_in(a, ["init", "repeat"])
-
-        [
-          node["type"] == "text" && "#{name}: animated text",
-          Map.has_key?(a, "start") && "#{name}: start",
-          a["coast"] != true && "#{name}: no coast",
-          get_in(a, ["init", "repeatDelay"]) && "#{name}: repeatDelay",
-          (!repeat and name not in @one_shot_groups) && "#{name}: one-shot on #{name}",
-          (!repeat and conditioned) && "#{name}: one-shot under when/filter",
-          repeat && !a["decorative"] && abs(loop_seconds(a["keyframes"]) - 30) > 1.0e-6 &&
-            "#{name}: loop of #{loop_seconds(a["keyframes"])} s"
-        ]
-      end) ++
-        [
-          animations != [] && Jason.encode!(node["style"] || %{}) =~ "data:image" &&
-            "#{name}: data URI on an animated group",
-          animations != [] && Map.has_key?(node["style"] || %{}, "transform") &&
-            "#{name}: animated group with a transform style"
-        ]
-
-    children = Map.get(node, "components", []) ++ List.wrap(node["component"])
-    Enum.filter(own, & &1) ++ Enum.flat_map(children, &animation_findings(&1, conditioned))
   end
 
   defp loop_seconds(keyframes) do

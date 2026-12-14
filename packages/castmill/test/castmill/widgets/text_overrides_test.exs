@@ -28,18 +28,16 @@ defmodule Castmill.Widgets.TextOverridesTest do
       %{
         "type" => "paginated-list",
         "name" => "facts",
-        "opts" => %{
-          "items" => %{"key" => "data.facts"},
-          "component" => %{
-            "type" => "text",
-            "name" => "value",
-            "opts" => %{"text" => %{"key" => "$.value"}},
-            "editable" => %{
-              "key" => %{"fmt" => "fact.{$.id}"},
-              "label" => %{"key" => "$.label"},
-              "multiline" => true,
-              "max_length" => 40
-            }
+        "opts" => %{"items" => %{"key" => "data.facts"}},
+        "component" => %{
+          "type" => "text",
+          "name" => "value",
+          "opts" => %{"text" => %{"key" => "$.value"}},
+          "editable" => %{
+            "key" => %{"fmt" => "fact.{$.id}"},
+            "label" => %{"key" => "$.label"},
+            "multiline" => true,
+            "max_length" => 40
           }
         }
       }
@@ -169,7 +167,11 @@ defmodule Castmill.Widgets.TextOverridesTest do
                options_schema: %{"overrides" => "string"}
              })
 
-      refute TextOverrides.reserved?(%{template: %{"type" => "text"}, options_schema: %{}})
+      refute TextOverrides.reserved?(%{
+               template: %{"type" => "text", "opts" => %{"text" => ""}},
+               options_schema: %{}
+             })
+
       refute TextOverrides.reserved?(nil)
     end
   end
@@ -197,7 +199,7 @@ defmodule Castmill.Widgets.TextOverridesTest do
     end
 
     test "leaves overrides alone for other widgets" do
-      plain = widget_fixture(%{template: %{"type" => "text"}})
+      plain = widget_fixture(%{template: %{"type" => "text", "opts" => %{"text" => ""}}})
       assert changeset(plain, %{"overrides" => "anything"}).valid?
 
       declared =
