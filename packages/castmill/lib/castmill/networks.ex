@@ -356,11 +356,11 @@ defmodule Castmill.Networks do
   # `Organizations.remove_organization/1`: the organizations' feeds, then the
   # organizations (id order), then the network. Writers lock their feed or
   # organization before referencing the network (e.g. a designer upload's
-  # record; widget access changes, `Widgets.NetworkAccess`, key-share lock the
-  # organizations and then the network first), so locking the network first
-  # could deadlock with them. Rows
-  # referencing a locked organization or the network wait, so none is added
-  # after the stored objects are collected.
+  # record; widget access changes and package installs key-share lock the
+  # organizations and then the network first, `NetworkAccess.lock_network/1`),
+  # so locking the network first could deadlock with them. Rows referencing a
+  # locked organization or the network wait, so none is added after the stored
+  # objects are collected.
   defp remove_network(network) do
     organizations =
       from(o in Castmill.Organizations.Organization,

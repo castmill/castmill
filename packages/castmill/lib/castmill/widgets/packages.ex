@@ -126,6 +126,9 @@ defmodule Castmill.Widgets.Packages do
 
       Repo.transaction(fn ->
         lock_slug(slug)
+        # Before the widget row (locked or inserted, referencing the network) and
+        # the access policy written for a new widget.
+        :ok = NetworkAccess.lock_network(network_id)
 
         with {:ok, existing} <- replaceable(network_id, slug),
              {:ok, urls, keys} <- store_assets(slug, assets, store) do
