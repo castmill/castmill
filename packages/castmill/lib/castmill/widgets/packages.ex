@@ -450,6 +450,18 @@ defmodule Castmill.Widgets.Packages do
   end
 
   @doc """
+  Deletes a deleted widget's local assets directory
+  (`AssetStorage.delete_assets/1`) and the storage it counted in, when it is a
+  clone's copy (`AssetStorage.stored_key/1`).
+  """
+  def delete_local_assets(slug) do
+    AssetStorage.delete_assets(slug)
+    key = AssetStorage.stored_key(slug)
+    Repo.delete_all(from(a in WidgetStoredAsset, where: a.key == ^key))
+    :ok
+  end
+
+  @doc """
   Deletes the assets among `keys` that no kept version, widget draft or saved
   playlist item of any widget uses (clones share keys; call it after the
   transaction that stopped using them commits), holding the asset locks of the

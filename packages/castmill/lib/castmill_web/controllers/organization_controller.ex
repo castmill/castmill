@@ -696,7 +696,7 @@ defmodule CastmillWeb.OrganizationController do
          {:ok, asset_keys} <-
            Castmill.Widgets.Packages.delete_organization_widget(organization_id, widget) do
       # Also delete the widget's assets: package uploads and designer uploads
-      Castmill.Widgets.AssetStorage.delete_assets(widget.slug)
+      Castmill.Widgets.Packages.delete_local_assets(widget.slug)
       Castmill.Widgets.Packages.release_assets(widget.slug, asset_keys)
       send_resp(conn, :no_content, "")
     else

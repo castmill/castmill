@@ -63,14 +63,16 @@ defmodule Castmill.Widgets.Authoring do
   `active_fixture` and `settings`.
 
   The draft is saved even when it has validation errors (it can't be published
-  until they are fixed). Returns `{:ok, %{widget, draft, report}}` or
-  `{:error, reason}` (`:unknown_starter`, `{:invalid_document, message}`, a changeset).
+  until they are fixed), but must fit the budget of ops (`Ops.check_budget/1`).
+  Returns `{:ok, %{widget, draft, report}}` or `{:error, reason}`
+  (`:unknown_starter`, `{:invalid_document, message}`, a changeset).
   """
   def create_widget(organization_id, actor_id, attrs) do
     attrs = Map.new(attrs, fn {key, value} -> {to_string(key), value} end)
 
     with {:ok, document} <- initial_document(attrs),
-         :ok <- validate_document(document) do
+         :ok <- validate_document(document),
+         :ok <- within_budget(document) do
       Repo.transaction(fn ->
         lock_organization(organization_id)
 
@@ -485,10 +487,13 @@ defmodule Castmill.Widgets.Authoring do
   content-addressed and kept while any draft, version or saved item uses them;
   the source is read holding their asset locks). Assets of widgets uploaded as
   ZIPs (`/widget_assets/<slug>/`, deleted with the widget) are copied to the
-  clone's own directory. The clone does not take over the source's integration
-  (`meta`).
+  clone's own directory, counted in the organization's storage quota. The
+  clone does not take over the source's integration (`meta`). The document
+  must fit the budget of ops (`Ops.check_budget/1`).
 
-  Returns `{:ok, %{widget, draft, report}}`, `{:error, :not_found}` or a changeset.
+  Returns `{:ok, %{widget, draft, report}}` or `{:error, reason}`: `:not_found`,
+  `{:invalid_document, message}`, `:quota_exceeded`, `:network_storage_exceeded`
+  or a changeset.
   """
   def clone(organization_id, actor_id, widget_id, name \\ nil) do
     case Widgets.get_available_widget(organization_id, widget_id) do
@@ -517,18 +522,26 @@ defmodule Castmill.Widgets.Authoring do
           # The clone has its own name: the source's name translations would
           # show the source's name instead of it.
           document = without_name_translations(document)
+          with {:error, reason} <- within_budget(document), do: Repo.rollback(reason)
+
+          rows = %{
+            "document" => document,
+            "icon" => source.icon,
+            "small_icon" => source.small_icon
+          }
+
+          local_bytes = local_assets_bytes(rows, source.slug)
+
+          # The copy of the source's local assets counts in the storage quota:
+          # reserved under the storage quota lock (before the name lock) and
+          # recorded with the copy, both committed together.
+          with true <- is_integer(local_bytes),
+               {:error, reason} <- Castmill.Quotas.reserve_storage(organization_id, local_bytes),
+               do: Repo.rollback(reason)
 
           insert = fn name, slug ->
-            {%{"document" => document, "icon" => icon, "small_icon" => small_icon}, copy} =
-              own_local_assets(
-                %{
-                  "document" => document,
-                  "icon" => source.icon,
-                  "small_icon" => source.small_icon
-                },
-                source.slug,
-                slug
-              )
+            %{"document" => document, "icon" => icon, "small_icon" => small_icon} =
+              if local_bytes, do: own_local_assets(rows, source.slug, slug), else: rows
 
             widget_attrs = %{
               "name" => name,
@@ -540,13 +553,16 @@ defmodule Castmill.Widgets.Authoring do
               "template" => @unpublished_template
             }
 
-            {widget_attrs, {document, copy}}
+            {widget_attrs, document}
           end
 
-          with {:ok, widget, {document, copy}} <-
+          # The clone's local-asset URLs (its slug) may be longer than the
+          # source's, so the document it stores is checked again.
+          with {:ok, widget, document} <-
                  insert_named_widget(organization_id, name || source.name, insert),
+               :ok <- if(local_bytes, do: within_budget(document), else: :ok),
                {:ok, draft} <- insert_draft(widget, document, asset_keys, actor_id),
-               :ok <- copy.() do
+               :ok <- copy_local_assets(organization_id, source.slug, widget.slug, local_bytes) do
             {widget, draft}
           else
             {:error, reason} -> Repo.rollback(reason)
@@ -596,26 +612,41 @@ defmodule Castmill.Widgets.Authoring do
   defp without_name_translations(document), do: document
 
   # Widgets uploaded as ZIPs by organizations keep their assets under
-  # /widget_assets/<slug>/, which is deleted with the widget: `data` pointing
-  # there is rewritten to the clone's directory, and the returned function copies
-  # the files.
+  # /widget_assets/<slug>/, which is deleted with the widget. When `data` points
+  # there, a clone copies the directory: returns its bytes, else nil.
+  defp local_assets_bytes(data, slug) do
+    dir = AssetStorage.widget_assets_dir(slug)
+
+    if AssetStorage.valid_slug?(slug) and File.dir?(dir) and
+         Jason.encode!(data) =~ AssetStorage.widget_assets_url(slug) <> "/" do
+      Path.join(dir, "**")
+      |> Path.wildcard(match_dot: true)
+      |> Enum.filter(&File.regular?/1)
+      |> Enum.reduce(0, &(File.stat!(&1).size + &2))
+    end
+  end
+
+  # `data` with the URLs of `from_slug`'s local assets pointing to `to_slug`'s.
   defp own_local_assets(data, from_slug, to_slug) do
-    from_dir = AssetStorage.widget_assets_dir(from_slug)
-    from_url = AssetStorage.widget_assets_url(from_slug) <> "/"
-    json = Jason.encode!(data)
+    [from_url, to_url] =
+      Enum.map([from_slug, to_slug], &(AssetStorage.widget_assets_url(&1) <> "/"))
 
-    if AssetStorage.valid_slug?(from_slug) and File.dir?(from_dir) and json =~ from_url do
-      to_url = AssetStorage.widget_assets_url(to_slug) <> "/"
+    data |> Jason.encode!() |> String.replace(from_url, to_url) |> Jason.decode!()
+  end
 
-      {json |> String.replace(from_url, to_url) |> Jason.decode!(),
-       fn ->
-         case File.cp_r(from_dir, AssetStorage.widget_assets_dir(to_slug)) do
-           {:ok, _files} -> :ok
-           {:error, reason, _file} -> {:error, "Failed to copy assets: #{inspect(reason)}"}
-         end
-       end}
-    else
-      {data, fn -> :ok end}
+  # Copies the local assets (`bytes`, reserved) to the clone's directory and
+  # records them in the organization's storage (`AssetStorage.stored_key/1`).
+  defp copy_local_assets(_organization_id, _from_slug, _to_slug, nil), do: :ok
+
+  defp copy_local_assets(organization_id, from_slug, to_slug, bytes) do
+    record_storage(organization_id, AssetStorage.stored_key(to_slug), bytes)
+
+    case File.cp_r(
+           AssetStorage.widget_assets_dir(from_slug),
+           AssetStorage.widget_assets_dir(to_slug)
+         ) do
+      {:ok, _files} -> :ok
+      {:error, reason, _file} -> {:error, "Failed to copy assets: #{inspect(reason)}"}
     end
   end
 
@@ -655,8 +686,8 @@ defmodule Castmill.Widgets.Authoring do
 
     report =
       Validation.report(Map.put(widget, "meta", meta),
-        data: fixture && (fixture["data"] || %{}),
-        options: fixture && (fixture["options"] || %{})
+        data: fixture && resolved_values(fixture["data"] || %{}, document),
+        options: fixture && resolved_values(fixture["options"] || %{}, document)
       )
 
     nodes = Ops.nodes(draft.template)
@@ -676,17 +707,34 @@ defmodule Castmill.Widgets.Authoring do
   # The widget fields a draft publishes: no $ids, asset placeholders replaced
   # with the URLs of the manifest's entries (`{path, url}`), settings.
   defp compile(document) do
-    urls =
-      for {_category, %{} = entries} <- document["assets"],
-          {_name, %{"path" => path, "url" => url}} <- entries,
-          into: %{},
-          do: {path, url}
-
     document
     |> Map.take(~w(options_schema data_schema translations fonts assets))
     |> Map.merge(published_settings(document))
     |> Map.put("template", Ops.strip_ids(document["template"]))
-    |> PackageProcessor.resolve_asset_references(&Map.get(urls, &1))
+    |> resolve_assets(document["assets"])
+  end
+
+  # `data` (a map) with its asset placeholders replaced with the URLs of the
+  # manifest's entries (`{path, url}`).
+  defp resolve_assets(data, assets) do
+    urls =
+      for {_category, %{} = entries} <- assets,
+          {_name, %{"path" => path, "url" => url}} <- entries,
+          into: %{},
+          do: {path, url}
+
+    PackageProcessor.resolve_asset_references(Map.put(data, "assets", assets), &Map.get(urls, &1))
+  end
+
+  # A fixture's values as publishing would resolve them (fixtures may hold
+  # placeholders, e.g. defaults of URL options), so they validate against the
+  # compiled schemas. Kept as they are when some don't resolve (an `asset`
+  # error of the report).
+  defp resolved_values(values, document) do
+    case resolve_assets(%{"values" => values}, document["assets"]) do
+      {:ok, %{"values" => resolved}} -> resolved
+      {:error, _message} -> values
+    end
   end
 
   # Every setting the widget keeps, so publishing a draft without one (removed)
@@ -719,8 +767,12 @@ defmodule Castmill.Widgets.Authoring do
         "data" => Map.get(attrs, "data", current["data"]) || %{}
       }
 
-      with :ok <- validate_fixture(draft.options_schema, fixture["options"], "options"),
-           :ok <- validate_fixture(draft.data_schema, fixture["data"], "data") do
+      document = WidgetDraft.document(draft)
+      validate = &validate_fixture(document[&1], resolved_values(fixture[&2], document), &2)
+
+      with :ok <- validate.("options_schema", "options"),
+           :ok <- validate.("data_schema", "data") do
+        # Defaults stay placeholders, following their asset when it is replaced.
         fixture = Starters.with_defaults(fixture, draft.options_schema)
         # The fixture was validated against these schemas: the ops test them,
         # so a concurrent change of either is a conflict instead of a rebase.
@@ -916,23 +968,31 @@ defmodule Castmill.Widgets.Authoring do
     if Repo.exists?(from(a in WidgetStoredAsset, where: a.key == ^key)) do
       :ok
     else
-      with :ok <- Castmill.Quotas.check_storage(organization_id, size) do
-        Repo.insert_all(
-          WidgetStoredAsset,
-          from(o in Castmill.Organizations.Organization,
-            where: o.id == ^organization_id,
-            select: %{
-              key: type(^key, :string),
-              size: type(^size, :integer),
-              organization_id: o.id,
-              network_id: o.network_id
-            }
-          )
-        )
-
-        :ok
-      end
+      with :ok <- Castmill.Quotas.check_storage(organization_id, size),
+           do: record_storage(organization_id, key, size)
     end
+  end
+
+  # Counts `size` bytes stored under `key` in the organization's storage (and
+  # its network's), until the row is deleted with the stored files.
+  defp record_storage(organization_id, key, size) do
+    Repo.insert_all(
+      WidgetStoredAsset,
+      from(o in Castmill.Organizations.Organization,
+        where: o.id == ^organization_id,
+        select: %{
+          key: type(^key, :string),
+          size: type(^size, :integer),
+          organization_id: o.id,
+          network_id: o.network_id
+        }
+      ),
+      # A row left by a deleted widget of the same slug whose cleanup is pending.
+      on_conflict: {:replace, [:size, :organization_id, :network_id]},
+      conflict_target: :key
+    )
+
+    :ok
   end
 
   defp asset_entry(assets, category, name) do
@@ -1407,6 +1467,12 @@ defmodule Castmill.Widgets.Authoring do
     end
   end
 
+  # A new draft (created or cloned) fits the budget its ops keep.
+  defp within_budget(document) do
+    with {:error, message} <- Ops.check_budget(document),
+         do: {:error, {:invalid_document, message}}
+  end
+
   defp long_key?(%{} = map),
     do:
       Enum.any?(map, fn {key, value} ->
@@ -1490,7 +1556,7 @@ defmodule Castmill.Widgets.Authoring do
   # `base` the longest suffix leaves.
   defp numbered_names(base) do
     prefix = truncate_codepoints(base, @max_label_length - String.length(" (1000000)"))
-    pattern = String.replace(prefix, ~r/[\\%_]/, "\\\\\\0") <> "%"
+    pattern = like_prefix(prefix)
 
     # `lower(name) LIKE` a prefix uses the `widgets_lower_name_index`.
     from(w in Widget,
@@ -1543,10 +1609,22 @@ defmodule Castmill.Widgets.Authoring do
         slug -> String.slice(slug, 0, 60)
       end
 
-    taken? = &Repo.exists?(from(w in Widget, where: w.slug == ^&1))
+    # The slugs taken among `base` and its numbered forms, in one query.
+    taken =
+      from(w in Widget,
+        where:
+          w.slug == ^base or
+            (like(w.slug, ^like_prefix(base <> "-")) and
+               fragment("? ~ ?", w.slug, ^"^#{Regex.escape(base)}-\\d+$")),
+        select: w.slug
+      )
+      |> Repo.all()
+      |> MapSet.new()
 
-    if taken?.(base),
-      do: Enum.find(Stream.map(2..1_000_000, &"#{base}-#{&1}"), &(not taken?.(&1))),
-      else: base
+    Stream.concat([base], Stream.map(2..1_000_000, &"#{base}-#{&1}"))
+    |> Enum.find(&(not MapSet.member?(taken, &1)))
   end
+
+  # A LIKE pattern matching the strings starting with `prefix`.
+  defp like_prefix(prefix), do: String.replace(prefix, ~r/[\\%_]/, "\\\\\\0") <> "%"
 end

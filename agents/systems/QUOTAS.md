@@ -77,6 +77,7 @@ lock itself should be taken as late as possible.
 | Media uploads | `Castmill.Resources.create_media/2` with `reserve_storage: bytes` |
 | Feed media copies | `Castmill.Feeds.Media` finalize (the stored copy is deleted if it no longer fits) |
 | Widget designer assets | `Castmill.Widgets.Authoring.put_asset/7` via `Packages.lock_assets(slugs, quota: org_id)` |
+| Clones' copies of ZIP-uploaded widget assets | `Castmill.Widgets.Authoring.clone/4` with `reserve_storage/2` (a `WidgetStoredAsset` row per copied directory) |
 
 Uploaded media has no files until it is transcoded, so `create_media` records
 the upload size in the media's `meta["upload_size"]`
