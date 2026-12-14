@@ -205,8 +205,7 @@ defmodule CastmillWeb.AndromoteRelaySocket do
     # is: a membership that ends between the check and the deadline lookup
     # still counts, and gives a deadline already past (the relay closes at
     # once) instead of none.
-    %{rows: [[checked_at]]} = Castmill.Repo.query!("SELECT statement_timestamp()")
-    checked_at = DateTime.truncate(checked_at, :second)
+    checked_at = Castmill.Repo.db_now()
 
     authorized =
       case session.device_id do

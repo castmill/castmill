@@ -675,7 +675,9 @@ defmodule Castmill.Teams do
   locked and their admin or manager role checked again in the transaction
   (`Organizations.lock_role_in?/3`): no invitation is issued after their
   access ended or their role changed, so ending their membership revokes
-  every invitation they sent themselves. Returns `{:error, :unauthorized}`
+  every invitation they sent themselves. Once written, the invitation is
+  rolled back if their membership expired meanwhile, by the database clock
+  (`Organizations.lock_membership_active_at/3`). Returns `{:error, :unauthorized}`
   when they may not invite any more.
   """
   def add_invitation_to_team(_organization_id, team_id, email, role \\ :member, opts \\ []) do
@@ -737,6 +739,28 @@ defmodule Castmill.Teams do
         role: role
         # status defaults to "invited", unless you override it
       })
+      # On the database clock, as membership expiry and `ended_at` are, so
+      # cleanup's revoked window holds it whatever the app node's clock says
+      |> Ecto.Changeset.put_change(:inserted_at, Repo.db_now())
+    end)
+    # 3b) The inviter's membership did not expire before the invitation was
+    #     written (cleanup revokes only invitations sent while it lasted)
+    |> Ecto.Multi.run(:check_inviter_deadline, fn _repo, changes ->
+      case changes do
+        %{check_inviter: :authorized, invitation: invitation} ->
+          team = get_team(team_id)
+
+          if Castmill.Organizations.lock_membership_active_at(
+               team.organization_id,
+               opts[:invited_by],
+               invitation.inserted_at
+             ),
+             do: {:ok, :authorized},
+             else: {:error, :unauthorized}
+
+        _ ->
+          {:ok, :no_inviter_check}
+      end
     end)
     # 4) Execute the DB transaction
     |> Repo.transaction()
@@ -770,7 +794,8 @@ defmodule Castmill.Teams do
 
         {:ok, invitation.token}
 
-      {:error, :check_inviter, :unauthorized, _changes} ->
+      {:error, step, :unauthorized, _changes}
+      when step in [:check_inviter, :check_inviter_deadline] ->
         {:error, :unauthorized}
 
       # If membership check failed:

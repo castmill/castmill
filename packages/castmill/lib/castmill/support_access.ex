@@ -216,6 +216,45 @@ defmodule Castmill.SupportAccess do
   def onboardable?(%MapSet{} = ids, organization_id), do: MapSet.member?(ids, organization_id)
 
   @doc """
+  `Organizations.invite_user/5` options that check `can_onboard?/2` again
+  inside the invitation's transaction: the user's network membership is
+  locked before the organization members lock, as the global lock order
+  requires, and `lock_can_onboard?/3` runs once the invitation is written.
+  """
+  def onboard_invite_opts(user_id, %Organization{} = organization) do
+    [
+      before_lock: fn -> Networks.lock_network_role(user_id, organization.network_id) end,
+      authorize: fn _invitation -> lock_can_onboard?(user_id, organization, Repo.db_now()) end
+    ]
+  end
+
+  @doc """
+  `can_onboard?/2` again inside the caller's transaction, after what it
+  authorized was written at `at` (database clock). Locks the user's network
+  membership (`Networks.lock_network_role/2`; take it before the members
+  lock, see `onboard_invite_opts/2`) and, for a manager onboarding through a
+  grant, its support membership (`Organizations.lock_membership_active_at/3`),
+  so a demotion or the grant's end either commits first and refuses it, or
+  waits for it.
+  """
+  def lock_can_onboard?(user_id, %Organization{} = organization, %DateTime{} = at) do
+    case Networks.lock_network_role(user_id, organization.network_id) do
+      :admin ->
+        true
+
+      :manager ->
+        organization.id in onboarded_organization_ids(user_id, organization.network_id) or
+          match?(
+            %OrganizationsUsers{support_grant_id: grant_id} when not is_nil(grant_id),
+            Organizations.lock_membership_active_at(organization.id, user_id, at)
+          )
+
+      _ ->
+        false
+    end
+  end
+
+  @doc """
   Whether a network staff member may manage the users and invitations of an
   organization from the network dashboard: network admins always; network
   managers while they hold an active grant in it or for organizations they
@@ -350,7 +389,7 @@ defmodule Castmill.SupportAccess do
     )
 
     days = clamp_days(Keyword.get(opts, :days), organization.network_id)
-    now = db_now()
+    now = Repo.db_now()
     expires_at = DateTime.add(now, days * 86_400, :second)
     actor_id = Keyword.get(opts, :actor_id)
 
@@ -443,7 +482,7 @@ defmodule Castmill.SupportAccess do
           [] -> Repo.rollback(:not_active)
         end
 
-      now = db_now()
+      now = Repo.db_now()
       if DateTime.compare(grant.expires_at, now) != :gt, do: Repo.rollback(:not_active)
 
       days = clamp_days(days, grant.network_id)
@@ -700,7 +739,7 @@ defmodule Castmill.SupportAccess do
       grant
       |> Ecto.Changeset.change(
         status: "ended",
-        ended_at: db_now(),
+        ended_at: Repo.db_now(),
         end_reason: reason,
         ended_by_id: actor_id
       )
@@ -748,10 +787,4 @@ defmodule Castmill.SupportAccess do
 
   defp ok_or_rollback({:ok, value}), do: value
   defp ok_or_rollback({:error, reason}), do: Repo.rollback(reason)
-
-  # The database clock, to the second (memberships store seconds).
-  defp db_now do
-    %{rows: [[now]]} = Repo.query!("SELECT statement_timestamp()")
-    DateTime.truncate(now, :second)
-  end
 end

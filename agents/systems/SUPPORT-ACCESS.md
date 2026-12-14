@@ -112,7 +112,22 @@ with `invited_by:`) locks the inviter's membership row `FOR SHARE` and checks
 their admin/manager role again under it (`Organizations.lock_role_in?/3`), so
 no invitation is issued after their access ended or their role changed, and
 one issued while the grant ends commits before `ended_at` and is revoked with
-it. `extend/3` and `convert/3` call
+it. After writing the invitation it calls
+`Organizations.lock_membership_active_at/3` (membership still active by the
+database clock and lasting past the invitation's `inserted_at`) and rolls
+back otherwise, so time passing between the check and the insert cannot
+leave an invitation outside the revoked window. Team invitations are stamped
+with the database clock (`Repo.db_now/0`), as `ended_at`, membership expiry
+and the window cleanup revokes are, so a skewed app node clock cannot move
+one outside the other. Network staff inviting to an organization pass
+`SupportAccess.onboard_invite_opts/2` to `Organizations.invite_user/5`: its
+`:before_lock` locks the staff networks_users row `FOR SHARE` before the
+members lock (the global order below), and its `:authorize` runs
+`SupportAccess.lock_can_onboard?/3` once the invitation is written, locking
+the support membership of a manager onboarding through a grant via the same
+helper, so a demotion or the grant's end either refuses the invitation or
+waits for it.
+`extend/3` and `convert/3` call
 `Organizations.broadcast_membership_changed/2` after commit, as role updates
 do, so open Andromote relays check access and deadline again. `convert/3` requires the active membership's
 `support_grant_id` to be the grant's (`:not_active` otherwise), so an

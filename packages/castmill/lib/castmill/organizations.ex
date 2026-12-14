@@ -576,6 +576,25 @@ defmodule Castmill.Organizations do
     has_any_role?(organization_id, user_id, roles)
   end
 
+  @doc """
+  Locks the user's membership row of the organization (`FOR SHARE`) until
+  the caller's transaction commits and returns it when it gives access now,
+  by the database clock, and still gave it at `at` (when something it
+  authorized was written); nil otherwise. A check made earlier in the
+  transaction does not stop the membership from expiring before the write:
+  call it last, after the write, and roll back on nil. Lock order as in
+  `lock_role_in?/3`.
+  """
+  def lock_membership_active_at(organization_id, user_id, %DateTime{} = at) do
+    from(ou in OrganizationsUsers,
+      where: ou.organization_id == ^organization_id and ou.user_id == ^user_id,
+      where: OrganizationsUsers.active_membership?(ou),
+      where: is_nil(ou.expires_at) or ou.expires_at >= ^at,
+      lock: "FOR SHARE"
+    )
+    |> Repo.one()
+  end
+
   defp normalize_role_input(nil), do: nil
 
   # Core and addon role names; unknown names match no role.
@@ -935,17 +954,24 @@ defmodule Castmill.Organizations do
   # Under the same lock as resend_invitation/2, so a resend right after the
   # invite cannot replace its link before it is delivered. Returns
   # `{:error, :busy}` while another invite or resend to the email is delivered.
-  def invite_user(organization_id, email, role, membership_duration_seconds \\ nil)
+  #
+  # `authorize: fun` checks the inviter again inside the transaction, after
+  # the invitation is written (`fun.(invitation)`, locking what it reads):
+  # `false` rolls back with `{:error, :unauthorized}`. `before_lock: fun`
+  # runs first in the transaction, before the members lock, to take locks
+  # that come earlier in the lock order (e.g. the inviter's networks_users
+  # row) and that `authorize` then reads.
+  def invite_user(organization_id, email, role, membership_duration_seconds \\ nil, opts \\ [])
 
-  def invite_user(organization_id, email, role, membership_duration_seconds)
+  def invite_user(organization_id, email, role, membership_duration_seconds, opts)
       when is_binary(email) do
     with_invitation_lock(organization_id, email, fn ->
-      do_invite_user(organization_id, email, role, membership_duration_seconds)
+      do_invite_user(organization_id, email, role, membership_duration_seconds, opts)
     end)
   end
 
-  def invite_user(organization_id, email, role, membership_duration_seconds),
-    do: do_invite_user(organization_id, email, role, membership_duration_seconds)
+  def invite_user(organization_id, email, role, membership_duration_seconds, opts),
+    do: do_invite_user(organization_id, email, role, membership_duration_seconds, opts)
 
   @doc false
   # Whether one more person fits in the organization's `users` quota, with
@@ -996,13 +1022,14 @@ defmodule Castmill.Organizations do
     |> Repo.one()
   end
 
-  defp do_invite_user(organization_id, email, role, membership_duration_seconds) do
+  defp do_invite_user(organization_id, email, role, membership_duration_seconds, opts) do
     token = generate_invitation_token()
     normalized_role = normalize_role_value(role, :member)
 
     Ecto.Multi.new()
     # 0) The organization's `users` quota counts members and pending invitations
     |> Ecto.Multi.run(:check_quota, fn _repo, _changes ->
+      if before_lock = opts[:before_lock], do: before_lock.()
       lock_members(organization_id)
 
       if members_room?(organization_id, count_pending_invitations(organization_id) + 1),
@@ -1044,6 +1071,14 @@ defmodule Castmill.Organizations do
         # status defaults to "invited", unless you override it
       })
     end)
+    # 3b) The inviter may still invite, now that it is written
+    |> Ecto.Multi.run(:authorize, fn _repo, %{invitation: invitation} ->
+      authorize = Keyword.get(opts, :authorize)
+
+      if is_nil(authorize) or authorize.(invitation),
+        do: {:ok, :authorized},
+        else: {:error, :unauthorized}
+    end)
     # 4) Store the invitee's in-app notification with the invitation, so a
     #    resend that replaces this link also replaces the notification
     |> Ecto.Multi.run(:notification, fn _repo, %{invitation: invitation} ->
@@ -1078,6 +1113,9 @@ defmodule Castmill.Organizations do
       # If inserting the invitation failed (e.g. a constraint error):
       {:error, :invitation, changeset, _changes} ->
         {:error, changeset}
+
+      {:error, :authorize, :unauthorized, _changes} ->
+        {:error, :unauthorized}
 
       {:error, :notification, reason, _changes} ->
         {:error, reason}
@@ -2016,7 +2054,8 @@ defmodule Castmill.Organizations do
   defp membership_window(:membership, nil), do: nil
 
   defp membership_window(:membership, %OrganizationsUsers{} = membership) do
-    now = DateTime.truncate(DateTime.utc_now(), :second)
+    # The database clock, as team invitations are stamped with it
+    now = Repo.db_now()
     expires_at = membership.expires_at
 
     {membership.inserted_at,

@@ -247,6 +247,196 @@ defmodule Castmill.SupportAccessLockingTest do
     refute Repo.exists?(from(i in Teams.Invitation, where: i.token == ^token))
   end
 
+  defp db_now do
+    %{rows: [[now]]} = Repo.query!("SELECT statement_timestamp()")
+    now
+  end
+
+  defp await_db_time_past(%DateTime{} = deadline, attempts \\ 200) do
+    cond do
+      DateTime.compare(db_now(), deadline) == :gt -> :ok
+      attempts == 0 -> flunk("The database clock did not pass #{deadline}")
+      true -> Process.sleep(20) && await_db_time_past(deadline, attempts - 1)
+    end
+  end
+
+  # The inviter's membership is checked, then expires while the invitation
+  # is being written (here: the insert waits for another uncommitted
+  # invitation to the same address). Once written, it is refused.
+  test "a team invitation written after the inviter's membership expired is refused",
+       %{organization: org, manager: manager} do
+    {:ok, grant} = SupportAccess.grant(org, manager, actor_id: manager.id)
+    team = team_fixture(%{organization_id: org.id, name: "Ops"})
+    parent = self()
+
+    blocker =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          Repo.insert!(%Teams.Invitation{
+            team_id: team.id,
+            email: manager.email,
+            token: "blocker-#{System.unique_integer([:positive])}"
+          })
+
+          send(parent, :inserted)
+          receive do: (:rollback -> Repo.rollback(:done))
+        end)
+      end)
+
+    assert_receive :inserted, 5_000
+
+    expires_at = db_now() |> DateTime.add(2) |> DateTime.truncate(:second)
+
+    from(ou in OrganizationsUsers, where: ou.support_grant_id == ^grant.id)
+    |> Repo.update_all(set: [expires_at: expires_at])
+
+    inviting =
+      in_own_session(fn ->
+        Teams.add_invitation_to_team(org.id, team.id, manager.email, :member,
+          invited_by: manager.id
+        )
+      end)
+
+    await_lock_waiters(1)
+    await_db_time_past(expires_at)
+    send(blocker.pid, :rollback)
+
+    assert {:error, :done} = Task.await(blocker, 5_000)
+    assert {:error, :unauthorized} = Task.await(inviting, 5_000)
+    refute Repo.exists?(from(i in Teams.Invitation, where: i.team_id == ^team.id))
+  end
+
+  defp invite_as_staff(org, staff, email) do
+    Organizations.invite_user(
+      org.id,
+      email,
+      :admin,
+      nil,
+      SupportAccess.onboard_invite_opts(staff.id, org)
+    )
+  end
+
+  # A manager onboarding through a grant: the grant ends while the
+  # invitation is written. The final check waits for the end and refuses it.
+  test "an organization invitation from a manager whose grant ends meanwhile is refused",
+       %{organization: org, manager: manager} do
+    {:ok, grant} = SupportAccess.grant(org, manager, actor_id: nil)
+    assert SupportAccess.can_onboard?(manager.id, org)
+    parent = self()
+
+    ending =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          SupportAccess.end_grant_in_transaction(grant, :revoked, nil)
+          send(parent, :ended)
+          receive do: (:commit -> :ok)
+        end)
+      end)
+
+    assert_receive :ended, 5_000
+    inviting = in_own_session(fn -> invite_as_staff(org, manager, "new-admin@example.com") end)
+    await_lock_waiters(1)
+    send(ending.pid, :commit)
+
+    assert {:ok, _} = Task.await(ending, 5_000)
+    assert {:error, :unauthorized} = Task.await(inviting, 5_000)
+
+    refute Repo.exists?(
+             from(i in Castmill.Organizations.OrganizationsInvitation,
+               where: i.organization_id == ^org.id and i.email == "new-admin@example.com"
+             )
+           )
+  end
+
+  # A manager who created the organization as onboarding support is demoted
+  # while the invitation is written: the check waits for the demotion.
+  test "an organization invitation from a manager demoted meanwhile is refused",
+       %{organization: org, manager: manager, network: network} do
+    {:ok, _grant} = SupportAccess.grant(org, manager, actor_id: manager.id, origin: :onboarding)
+    parent = self()
+
+    demoting =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          {:ok, _} = Castmill.Networks.set_network_role(manager.id, network.id, :member)
+          send(parent, :demoted)
+          receive do: (:commit -> :ok)
+        end)
+      end)
+
+    assert_receive :demoted, 5_000
+    inviting = in_own_session(fn -> invite_as_staff(org, manager, "new-admin@example.com") end)
+    await_lock_waiters(1)
+    send(demoting.pid, :commit)
+
+    assert {:ok, _} = Task.await(demoting, 5_000)
+    assert {:error, :unauthorized} = Task.await(inviting, 5_000)
+
+    refute Repo.exists?(
+             from(i in Castmill.Organizations.OrganizationsInvitation,
+               where: i.organization_id == ^org.id and i.email == "new-admin@example.com"
+             )
+           )
+  end
+
+  # Account deletion locks the user's networks_users rows, then the members
+  # locks of their organizations. A staff invite racing it takes them in the
+  # same order, so both finish instead of one being killed as a deadlock.
+  test "a staff invitation racing the inviter's account deletion does not deadlock",
+       %{organization: org, manager: manager} do
+    {:ok, _grant} = SupportAccess.grant(org, manager, actor_id: nil)
+    parent = self()
+
+    holding =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          Organizations.lock_members(org.id)
+          send(parent, :holding)
+          receive do: (:release -> :ok)
+        end)
+      end)
+
+    assert_receive :holding, 5_000
+
+    inviting =
+      in_own_session(fn ->
+        try do
+          invite_as_staff(org, manager, "new-admin@example.com")
+        rescue
+          error in Postgrex.Error -> {:raised, error.postgres.code}
+        end
+      end)
+
+    await_lock_waiters(1)
+    deleting = in_own_session(fn -> Castmill.Accounts.delete_user(manager.id) end)
+    await_lock_waiters(2)
+    send(holding.pid, :release)
+
+    assert {:ok, _} = Task.await(holding, 5_000)
+    assert {:ok, _token} = Task.await(inviting, 5_000)
+    assert {:ok, _} = Task.await(deleting, 5_000)
+  end
+
+  # Cleanup bounds the revoked window with the database clock, so the
+  # invitation is stamped with it too, not with the app node's clock.
+  test "team invitations are stamped with the database clock",
+       %{organization: org, manager: manager} do
+    {:ok, _grant} = SupportAccess.grant(org, manager, actor_id: manager.id)
+    team = team_fixture(%{organization_id: org.id, name: "Clock"})
+    before = Repo.db_now()
+
+    assert {:ok, token} =
+             Teams.add_invitation_to_team(org.id, team.id, "clock@example.com", :member,
+               invited_by: manager.id
+             )
+
+    inserted_at =
+      Repo.one!(from(i in Teams.Invitation, where: i.token == ^token, select: i.inserted_at))
+
+    assert DateTime.compare(inserted_at, before) != :lt
+    assert DateTime.compare(inserted_at, Repo.db_now()) != :gt
+  end
+
   test "a team invitation issued while the grant ends after it is refused",
        %{organization: org, manager: manager} do
     {:ok, grant} = SupportAccess.grant(org, manager, actor_id: manager.id)

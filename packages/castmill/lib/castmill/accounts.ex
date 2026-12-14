@@ -291,8 +291,7 @@ defmodule Castmill.Accounts do
 
       # A temporary membership can expire at any moment, so every check
       # below judges all memberships at this one instant.
-      %{rows: [[now]]} = Repo.query!("SELECT statement_timestamp()")
-      now = DateTime.truncate(now, :second)
+      now = Repo.db_now()
 
       # membership-scope: all (active at `now`, the one DB instant above)
       user_orgs =

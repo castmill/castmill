@@ -739,7 +739,14 @@ defmodule CastmillWeb.NetworkDashboardController do
            SupportAccess.can_onboard?(conn.assigns.current_user.id, organization) ||
              {:error, :not_admin},
          :ok <- check_manager_invitee(staff_role, email, network_id),
-         {:ok, token} <- Organizations.invite_user(org_id, email, role) do
+         {:ok, token} <-
+           Organizations.invite_user(
+             org_id,
+             email,
+             role,
+             nil,
+             SupportAccess.onboard_invite_opts(conn.assigns.current_user.id, organization)
+           ) do
       # Only the invitee gets a manager's invitation link (by email): a
       # manager holding it could accept it with their own account.
       body = %{success: true, message: "Invitation sent successfully"}
@@ -759,7 +766,7 @@ defmodule CastmillWeb.NetworkDashboardController do
         |> put_status(:forbidden)
         |> json(%{error: "Organization does not belong to your network"})
 
-      {:error, :not_admin} ->
+      {:error, reason} when reason in [:not_admin, :unauthorized] ->
         conn
         |> put_status(:forbidden)
         |> json(%{error: "You must be a network admin to invite users"})
