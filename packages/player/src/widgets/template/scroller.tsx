@@ -378,6 +378,7 @@ export const Scroller: Component<ScrollerProps> = (props) => {
       props.opts.direction === 'left' || props.opts.direction === 'right';
     const isReverse =
       props.opts.direction === 'right' || props.opts.direction === 'down';
+    measureAxis();
     const oneSetSize = measureScrollDistance();
 
     const pixelsPerSecond = props.opts.speed || 100;
@@ -424,6 +425,7 @@ export const Scroller: Component<ScrollerProps> = (props) => {
   };
 
   const resizeScroll = () => {
+    measureAxis();
     if (!scrollAnimation || !timelineItem) return;
     const distance = measureScrollDistance();
     if (distance <= 0) return;
@@ -434,8 +436,9 @@ export const Scroller: Component<ScrollerProps> = (props) => {
   const onResize = () => resizeScroll();
   // The loop distance is the items' extent plus the gaps, so watch the items
   // themselves (the content box fills the container and does not grow with
-  // them) and the content box (a percentage gap follows its size while
-  // fixed-size items do not). Without ResizeObserver (legacy players) window
+  // them), the content box (a percentage gap follows its size while
+  // fixed-size items do not) and the container (a vertical percentage gap
+  // follows its height). Without ResizeObserver (legacy players) window
   // resizes and item layout updates still remeasure.
   const resizeObserver =
     typeof ResizeObserver !== 'undefined'
@@ -490,14 +493,32 @@ export const Scroller: Component<ScrollerProps> = (props) => {
     () => props.opts.direction === 'left' || props.opts.direction === 'right'
   );
 
+  // A percentage margin resolves against the containing block's width on
+  // both axes, so a vertical percentage gap is converted to px from the
+  // container's height (layout size, so device rotation does not change it).
+  const [axisHeight, setAxisHeight] = createSignal(0);
+  const measureAxis = () => {
+    if (!containerRef) return;
+    const height = containerRef.clientHeight;
+    setAxisHeight(height);
+    // An auto height grows with the gaps, so a percentage of it never
+    // settles: treat it as indefinite (zero), as CSS does for flex gaps.
+    if (containerRef.clientHeight !== height) setAxisHeight(0);
+  };
+  const gap = createMemo(() => {
+    const value = String(props.opts.gap || '2em');
+    return isHorizontal() || !/%\s*$/.test(value)
+      ? value
+      : `${(parseFloat(value) * axisHeight()) / 100 || 0}px`;
+  });
+
   // Flexbox `gap` is ignored by legacy players (Chrome 38), so the gap is a
   // margin after every item in the scroll axis. Physical sides keep it
   // uniform in RTL too: only the extra gap moves to the other end.
   const itemStyle = createMemo<JSX.CSSProperties>(() => ({
     'flex-shrink': 0,
     display: isHorizontal() ? 'inline-flex' : 'flex',
-    [isHorizontal() ? 'margin-right' : 'margin-bottom']:
-      props.opts.gap || '2em',
+    [isHorizontal() ? 'margin-right' : 'margin-bottom']: gap(),
   }));
 
   // Container style with overflow hidden
@@ -540,7 +561,10 @@ export const Scroller: Component<ScrollerProps> = (props) => {
 
   return (
     <div
-      ref={(el) => (containerRef = el)}
+      ref={(el) => {
+        containerRef = el;
+        observe(el);
+      }}
       data-component="scroller"
       data-name={props.name}
       style={containerStyle()}

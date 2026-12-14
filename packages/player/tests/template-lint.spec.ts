@@ -113,6 +113,51 @@ describe('template lint', () => {
     expect(big.reads).to.be.below(6 * small.reads);
   });
 
+  it('lists nested switches, conds and firsts with work linear in their depth', () => {
+    // Work is every read of the bindings: deterministic, unlike time.
+    let reads = 0;
+    const counted = (value: object) =>
+      new Proxy(value, {
+        get: (target, key, receiver) => {
+          reads++;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+    const wraps: Record<string, (inner: any, i: number) => object> = {
+      // A switch with only a default case.
+      switch: (inner, i) =>
+        counted({
+          switch: counted({
+            key: `options.k${i}`,
+            cases: counted({ default: inner }),
+          }),
+        }),
+      // A cond without an else, which may resolve to nothing.
+      cond: (inner, i) =>
+        // oxlint-disable-next-line unicorn/no-thenable -- `cond.then` binding
+        counted({ cond: counted({ key: `options.k${i}`, then: inner }) }),
+      first: (inner) => counted({ first: counted([inner]) }),
+    };
+    // A layout whose containers are `levels` nested bindings of one kind.
+    const lint = (wrap: (inner: any, i: number) => object, levels: number) => {
+      let containers: any = [{ playlist: 'p' }];
+      for (let i = 0; i < levels; i++) containers = wrap(containers, i);
+      reads = 0;
+      const findings = lintTemplate({
+        template: { type: 'layout', name: 'root', opts: { containers } },
+      });
+      return { findings, reads };
+    };
+    for (const kind of Object.keys(wraps)) {
+      const small = lint(wraps[kind], 10);
+      const big = lint(wraps[kind], 20);
+      expect(small.findings, kind).to.deep.equal([]);
+      expect(big.findings, kind).to.deep.equal([]);
+      // Twice the nesting costs about twice the work, not four times.
+      expect(big.reads, kind).to.be.below(3 * small.reads);
+    }
+  });
+
   it('resolves list item keys with index steps with work linear in the literal', () => {
     // Work is every read of the nested literal: deterministic, unlike time.
     let reads = 0;

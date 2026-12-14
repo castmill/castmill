@@ -728,6 +728,24 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     assert Packages.delete_local_assets(nil) == :ok
   end
 
+  test "uploads to a widget without a slug are refused (its keys are under the slug)", ctx do
+    widget =
+      widget_fixture(%{is_system: false, slug: nil, organization_id: ctx.organization.id})
+
+    assert {:error, {:invalid_asset, _}} =
+             Authoring.put_asset(
+               ctx.organization.id,
+               ctx.user.id,
+               widget.id,
+               "images",
+               "a",
+               "a.png",
+               image(10)
+             )
+
+    assert Authoring.storage_used(ctx.organization.id) == 0
+  end
+
   test "a clone's copy of local assets counts in the storage quota until it is deleted", ctx do
     Quotas.set_organization_quota(ctx.organization.id, :storage, 1)
     source = zip_widget(ctx, 600_000)

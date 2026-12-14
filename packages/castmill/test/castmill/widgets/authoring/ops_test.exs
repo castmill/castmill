@@ -774,4 +774,25 @@ defmodule Castmill.Widgets.Authoring.OpsTest do
     refute Ops.overlap?(["/settings/aspect_ratio"], ["/fixtures/0/data"])
     refute Ops.overlap?(["/a"], [])
   end
+
+  test "overlap?/2 takes linear time" do
+    # Comparing every key with every other one made checking a read of a large
+    # subtree against a removed sibling subtree quadratic: four times the nodes
+    # took about sixteen times the reductions.
+    nodes = fn prefix, n -> for i <- 1..n, do: "##{prefix}#{i}" end
+
+    # Work, not time: reductions are deterministic, so the check holds on
+    # slow or busy machines.
+    work = fn n ->
+      read = ["#root/components/0" | nodes.("read", n)]
+      removed = ["#root/components/1" | nodes.("gone", n)]
+      {:reductions, before} = Process.info(self(), :reductions)
+      refute Ops.overlap?(read, removed)
+      {:reductions, after_} = Process.info(self(), :reductions)
+      after_ - before
+    end
+
+    small = max(work.(500), 1)
+    assert work.(2_000) / small < 8
+  end
 end
