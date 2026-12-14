@@ -2039,18 +2039,21 @@ defmodule Castmill.Widgets.TemplateLint do
   defp data_key(acc, _key, _path), do: acc
 
   defp unbound_data_keys(keys, data_schema, data) do
+    # A set, so each binding is one lookup rather than a scan of every key.
     known =
-      Enum.flat_map([data_schema, data], fn
+      [data_schema, data]
+      |> Enum.flat_map(fn
         map when is_map(map) -> Map.keys(map)
         _ -> []
       end)
+      |> MapSet.new()
 
-    if known == [] do
+    if MapSet.size(known) == 0 do
       []
     else
       keys
       |> Enum.uniq_by(&elem(&1, 0))
-      |> Enum.reject(fn {key, _path} -> key in known end)
+      |> Enum.reject(fn {key, _path} -> MapSet.member?(known, key) end)
       |> Enum.map(fn {key, path} -> finding("unbound-data-key", path, nil, %{"key" => key}) end)
     end
   end
