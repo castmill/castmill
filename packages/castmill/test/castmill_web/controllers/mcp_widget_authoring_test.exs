@@ -711,6 +711,17 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
                "pointer" => "/options_schema/missing"
              })
            ) =~ "Nothing at pointer"
+
+    # A missing pointer is echoed back clipped, within the result size cap.
+    missing = "/options_schema/" <> String.duplicate("k", 150_000) <> "/tail"
+
+    text =
+      error_text(
+        call_tool(secret, "get_widget_draft", %{"widget_id" => id, "pointer" => missing})
+      )
+
+    assert text =~ "Nothing at pointer '…/tail'"
+    assert byte_size(text) < 2_000
   end
 
   test "child_offset into a value that fits still pages it from the offset", %{secret: secret} do

@@ -934,7 +934,7 @@ defmodule CastmillWeb.MCP.Tools do
         |> fit_draft(offset, pointer)
 
       :error ->
-        {:error, "Nothing at pointer '#{pointer}'."}
+        {:error, "Nothing at pointer '#{clip_path(pointer)}'."}
     end
   end
 

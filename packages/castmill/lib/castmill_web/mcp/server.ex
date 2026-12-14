@@ -298,7 +298,8 @@ defmodule CastmillWeb.MCP.Server do
     end
   end
 
-  defp loggable_arguments(args) do
+  @doc false
+  def loggable_arguments(args) do
     case args |> redact() |> Jason.encode() do
       {:ok, json} when byte_size(json) <= @max_logged_arguments_bytes ->
         redact(args)
@@ -317,23 +318,29 @@ defmodule CastmillWeb.MCP.Server do
   # Argument values whose keys may hold secrets (e.g. widget integration
   # credentials sent through `api_request`) are never stored in the log. URLs
   # in string keys are redacted like values; keys that collapse to the same
-  # text get a numeric suffix so no entry is lost.
+  # text get a numeric suffix so no entry is lost. The next free suffix is
+  # tracked per key, so many colliding keys take linear work.
   defp redact(map) when is_map(map) do
-    map
-    |> Enum.sort_by(&elem(&1, 0))
-    |> Enum.reduce(%{}, fn {key, value}, acc ->
-      value = if sensitive_key?(key), do: "[REDACTED]", else: redact(value)
-      Map.put(acc, unique_key(acc, redact(key)), value)
-    end)
+    {redacted, _next_suffix} =
+      map
+      |> Enum.sort_by(&elem(&1, 0))
+      |> Enum.reduce({%{}, %{}}, fn {key, value}, {acc, next_suffix} ->
+        value = if sensitive_key?(key), do: "[REDACTED]", else: redact(value)
+        key = redact(key)
+        {unique, n} = unique_key(acc, key, Map.get(next_suffix, key, 1))
+        {Map.put(acc, unique, value), Map.put(next_suffix, key, n + 1)}
+      end)
+
+    redacted
   end
 
   defp redact(list) when is_list(list), do: Enum.map(list, &redact/1)
   defp redact(value) when is_binary(value), do: redact_url_parts(value, false)
   defp redact(value), do: value
 
-  defp unique_key(map, key, n \\ 1) do
+  defp unique_key(map, key, n) do
     candidate = if n == 1, do: key, else: "#{key} (#{n})"
-    if Map.has_key?(map, candidate), do: unique_key(map, key, n + 1), else: candidate
+    if Map.has_key?(map, candidate), do: unique_key(map, key, n + 1), else: {candidate, n}
   end
 
   defp sensitive_key?(key) do

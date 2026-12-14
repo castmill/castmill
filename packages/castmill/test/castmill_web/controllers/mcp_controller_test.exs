@@ -779,6 +779,17 @@ defmodule CastmillWeb.MCPControllerTest do
       refute (action.error || "") =~ "pa55word"
     end
 
+    test "many URL keys collapsing to one are de-duplicated in linear time" do
+      # Keys differing only in their query redact to the same text; each gets
+      # the next free suffix without rescanning the ones already taken.
+      args =
+        Map.new(1..30_000, &{"https://files.example.com/a.png?sig=#{&1}", &1})
+        |> Map.put("https://files.example.com/a.png?[REDACTED] (3)", 0)
+
+      task = Task.async(fn -> CastmillWeb.MCP.Server.loggable_arguments(%{"labels" => args}) end)
+      assert %{"_truncated" => true} = Task.await(task, 15_000)
+    end
+
     test "adjacent URLs are each redacted in the activity log", %{
       secret: secret,
       agent: agent,
