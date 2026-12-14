@@ -141,10 +141,11 @@ final class SelfTest {
       h.put("bytes", hs.bytes);
       h.put("config", hs.config != null ? new JSONObject(hs.config) : JSONObject.NULL);
       h.put("error", hs.lastError != null ? hs.lastError : JSONObject.NULL);
+      h.put("mirror", s.mirrorMethod() != null ? s.mirrorMethod() : JSONObject.NULL);
       r.put("h264", h);
       String codecString = hs.config != null ? new JSONObject(hs.config).optString("codec_string") : "";
       System.out.println("h264: " + hs.frames + " frames (" + hs.keyFrames + " key), " + hs.bytes
-          + " bytes, codec_string " + codecString + ", config " + hs.config);
+          + " bytes, codec_string " + codecString + ", via " + s.mirrorMethod() + ", config " + hs.config);
       allOk &= hs.frames > 0 && hs.keyFrames > 0 && codecString.startsWith("avc1.")
           && hs.lastError == null;
 
@@ -158,8 +159,9 @@ final class SelfTest {
       jj.put("bytes", js.bytes);
       jj.put("config", js.config != null ? new JSONObject(js.config) : JSONObject.NULL);
       jj.put("error", js.lastError != null ? js.lastError : JSONObject.NULL);
+      jj.put("mirror", j.mirrorMethod() != null ? j.mirrorMethod() : JSONObject.NULL);
       r.put("jpeg", jj);
-      System.out.println("jpeg: " + js.bytes + " bytes, config " + js.config);
+      System.out.println("jpeg: " + js.bytes + " bytes, via " + j.mirrorMethod() + ", config " + js.config);
       allOk &= js.bytes > 0;
 
       // Input

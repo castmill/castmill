@@ -12,7 +12,7 @@ Andromote is a separate app that runs next to the [Android player](/docs/players
 
 | Property | Value |
 | --- | --- |
-| Android versions | 4.4 (API 19), 5.1 (API 22) and 11 (API 30) |
+| Android versions | 4.4 (API 19), 5.1 (API 22), 11 (API 30) and 14 (API 34) or later |
 | Requirements | Root access (`su`), or a loopback adb shell |
 | Network | Outbound HTTPS only. Devices behind NAT work without open ports. |
 | Who can use it | Admins, managers and device managers of the organization |

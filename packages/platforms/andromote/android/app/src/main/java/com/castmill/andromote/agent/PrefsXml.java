@@ -8,8 +8,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Minimal parsers for Android's text XML files (shared_prefs, settings_ssaid.xml). Binary XML
- * (ABX, Android 12+) is detected and rejected.
+ * Minimal parsers for Android's text XML files (shared_prefs, settings_ssaid.xml). Convert binary
+ * XML (ABX, Android 12+) with {@link AbxXml} first.
  */
 public final class PrefsXml {
   private PrefsXml() {}
@@ -20,10 +20,6 @@ public final class PrefsXml {
       Pattern.compile("<(int|long|boolean|float)\\s+name=\"([^\"]*)\"\\s+value=\"([^\"]*)\"\\s*/>");
   private static final Pattern SETTING = Pattern.compile("<setting\\s([^>]*?)/?>", Pattern.DOTALL);
   private static final Pattern ATTR = Pattern.compile("([A-Za-z_:][\\w:.-]*)\\s*=\\s*\"([^\"]*)\"");
-
-  public static boolean isBinaryXml(byte[] data) {
-    return data != null && data.length >= 3 && data[0] == 'A' && data[1] == 'B' && data[2] == 'X';
-  }
 
   /** Parses {@code <map>} shared preferences into name -> value (strings decoded). */
   public static Map<String, String> parseSharedPrefs(String xml) {

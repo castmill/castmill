@@ -12,7 +12,8 @@ last version that supports API 19.
 
 ## Android version compatibility
 
-One APK supports Android 4.4.4 (API 19), 5.1.1 (API 22) and 11 (API 30). Read
+One APK supports Android 4.4.4 (API 19), 5.1.1 (API 22) and 11 (API 30), and
+rooted Android 14 (API 34) and later (validated on an emulator). Read
 [`agents/packages/andromote/ANDROID-COMPATIBILITY.md`](../../../agents/packages/andromote/ANDROID-COMPATIBILITY.md)
 before changing dependencies, hidden-API calls, launch scripts or video
 encoding, and run its release checklist on a 5.1 and an Android 11 device.

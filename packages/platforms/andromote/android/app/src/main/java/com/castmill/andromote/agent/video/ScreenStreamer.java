@@ -10,19 +10,19 @@ import android.media.MediaCodecList;
 import android.media.MediaFormat;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.IBinder;
 import android.view.Surface;
 import com.castmill.andromote.agent.AgentLog;
 import com.castmill.andromote.agent.net.Frames;
 import com.castmill.andromote.agent.sys.DisplayInfo;
 import com.castmill.andromote.agent.sys.Displays;
-import com.castmill.andromote.agent.sys.SurfaceControlCompat;
+import com.castmill.andromote.agent.sys.ScreenMirror;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import org.json.JSONObject;
 
 /**
- * Captures display 0 through a hidden SurfaceControl virtual display and encodes it as H.264
+ * Captures display 0 through a hidden virtual display ({@link ScreenMirror}: SurfaceControl, or
+ * DisplayManager on Android 14+) and encodes it as H.264
  * (MediaCodec, surface input) or JPEG (ImageReader). Restarts on rotation/size changes, retries a
  * failing H.264 encoder and falls back to JPEG if it keeps failing (see {@link EncoderHealth}).
  */
@@ -55,7 +55,14 @@ public final class ScreenStreamer implements Runnable {
   /** Bitrate the current encoder was configured with or last set to. */
   private int codecBitrate;
   private volatile DisplayInfo current;
+  /** Capture API used by the last mirror ({@link ScreenMirror#method}), or null. */
+  private volatile String lastMirror;
   private Thread thread;
+
+  /** {@link ScreenMirror#SURFACE_CONTROL} or {@link ScreenMirror#DISPLAY_MANAGER}, or null. */
+  public String mirrorMethod() {
+    return lastMirror;
+  }
 
   public ScreenStreamer(FrameSink sink, VideoSettings settings) {
     this.sink = sink;
@@ -249,13 +256,14 @@ public final class ScreenStreamer implements Runnable {
       }
     }
     if (codec == null) throw lastError != null ? lastError : new IllegalStateException("no encoder");
-    IBinder display = null;
+    ScreenMirror display = null;
     try {
-      display = SurfaceControlCompat.mirror(surface, info, w, h);
-      AgentLog.i("H.264 capture " + w + "x" + h + " of " + info);
+      display = ScreenMirror.create(surface, info, w, h);
+      lastMirror = display.method;
+      AgentLog.i("H.264 capture " + w + "x" + h + " of " + info + " via " + display.method);
       drain(codec, info, w, h);
     } finally {
-      if (display != null) SurfaceControlCompat.destroyDisplay(display);
+      if (display != null) display.release();
       try {
         codec.stop();
       } catch (Throwable ignored) {
@@ -467,11 +475,12 @@ public final class ScreenStreamer implements Runnable {
     int w = size[0];
     int h = size[1];
     ImageReader reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2);
-    IBinder display = null;
+    ScreenMirror display = null;
     JpegEncoder encoder = new JpegEncoder();
     try {
-      display = SurfaceControlCompat.mirror(reader.getSurface(), info, w, h);
-      AgentLog.i("JPEG capture " + w + "x" + h + " of " + info);
+      display = ScreenMirror.create(reader.getSurface(), info, w, h);
+      lastMirror = display.method;
+      AgentLog.i("JPEG capture " + w + "x" + h + " of " + info + " via " + display.method);
       sink.videoConfig(configJson("jpeg", null, w, h, info, autoLevel()));
       byte[] last = null;
       long started = System.currentTimeMillis();
@@ -517,7 +526,7 @@ public final class ScreenStreamer implements Runnable {
         if (spent < interval) sleep(interval - spent);
       }
     } finally {
-      if (display != null) SurfaceControlCompat.destroyDisplay(display);
+      if (display != null) display.release();
       encoder.release();
       reader.close();
     }

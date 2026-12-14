@@ -205,11 +205,13 @@ public final class Main {
     String ssaid = null;
     if (Build.VERSION.SDK_INT >= 26) {
       byte[] raw = FileModes.readBytes(new File(Constants.SSAID_FILE), 4 * 1024 * 1024);
-      if (raw != null && !PrefsXml.isBinaryXml(raw)) {
+      if (raw != null) {
         try {
-          ssaid = PrefsXml.ssaidFor(new String(raw, "UTF-8"), Constants.PLAYER_PACKAGE);
-        } catch (Exception ignored) {
-          // fall through
+          // Android 12+ stores the file as binary XML (ABX).
+          String xml = AbxXml.isAbx(raw) ? AbxXml.toXml(raw) : new String(raw, "UTF-8");
+          ssaid = PrefsXml.ssaidFor(xml, Constants.PLAYER_PACKAGE);
+        } catch (Exception e) {
+          AgentLog.w("cannot read " + Constants.SSAID_FILE + ": " + e);
         }
       }
     }

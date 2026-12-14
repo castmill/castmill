@@ -5,7 +5,11 @@ import android.os.IBinder;
 import android.view.Surface;
 import java.lang.reflect.Method;
 
-/** Hidden {@code android.view.SurfaceControl} display APIs (API 18+), as used by scrcpy. */
+/**
+ * Hidden {@code android.view.SurfaceControl} display APIs (API 18 to 34; {@code createDisplay} was
+ * removed in Android 14 QPR/15), as used by scrcpy. Use {@link ScreenMirror}, which falls back to
+ * DisplayManager.
+ */
 public final class SurfaceControlCompat {
   private SurfaceControlCompat() {}
 
