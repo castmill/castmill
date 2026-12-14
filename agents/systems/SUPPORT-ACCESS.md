@@ -104,8 +104,14 @@ Other rules:
   members lock it locks the actor's membership row and requires them to
   still be an admin (`:forbidden`), and it only changes an active
   membership (`:not_found`), so a member removed or expired meanwhile is
-  not added back. Without `actor_id` (API, trusted callers) it still adds
-  the user. The members page disables a row's role dropdown while its
+  not added back. The target's membership row is locked `FOR UPDATE`
+  after the actor's and only then checked by the database clock
+  (`lock_membership_active_at/4` with `:update`): the expiry sweeper does
+  not take the members lock but skips locked rows, so it cannot delete the
+  membership between the check and the write (which would insert a new
+  one without `expires_at`). A role change only sets `role`, never
+  `expires_at` or `support_grant_id`. Without `actor_id` (API, trusted
+  callers) it still adds the user. The members page disables a row's role dropdown while its
   change is in flight.
 - Blocking: organization blocking ignores support memberships
   (`SessionUtils.check_user_blocked_status/1` looks only at memberships
@@ -230,7 +236,11 @@ write waits for its locks cannot still convert, extend or end the grant.
 support member.
 `extend/4` and `convert/4` call
 `Organizations.broadcast_membership_changed/2` after commit, as role updates
-do, so open Andromote relays check access and deadline again. `convert/4` requires the active membership's
+do, so open Andromote relays check access and deadline again. The relay
+(`CastmillWeb.AndromoteRelaySocket`) reads the deadline together with the
+database clock and keeps the remaining time as a deadline on the node's
+monotonic clock, which both its expiry timer and its per-frame check use,
+so node clock skew neither extends nor shortens remote access. `convert/4` requires the active membership's
 `support_grant_id` to be the grant's (`:not_active` otherwise), so an
 expired grant whose membership an invitation replaced converts nothing.
 `extend/4` and `convert/4` lock that membership row `FOR UPDATE` before
@@ -248,7 +258,11 @@ organization row (`FOR KEY SHARE`, `Organizations.lock_organization_key/1`,
 for grant creation, permanent joins and invitation acceptance and
 deletion; `FOR UPDATE` for deletion) →
 organizations_invitations and organizations_users rows (the actor's and the
-member's; checks of a row come after its lock). The organization-row step
+member's, the actor's first, as in `update_role/4`; checks of a row come
+after its lock; the sweeper takes no members lock: its expired-membership
+sweep takes these rows with `SKIP LOCKED` and never waits for them, while
+its grant sweep skips locked grant rows but then waits for each grant's
+organizations_users row in `close!/4`). The organization-row step
 binds writers that hold no grant row: one that holds a grant row
 (`close!/4`, used by the sweeper, `end_grant/3`, `close_user_grants/3` and
 deletion) may lock that grant's organizations_users row before its audit

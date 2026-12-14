@@ -1956,7 +1956,10 @@ defmodule Castmill.Organizations do
     changes an active membership (`{:error, :not_found}` otherwise, so a
     member removed or expired meanwhile is not added back) and, under the
     members lock and the actor's membership row lock, requires the actor to
-    still be an admin (`{:error, :forbidden}`).
+    still be an admin (`{:error, :forbidden}`). The target's membership row
+    is locked `FOR UPDATE` (after the actor's) before it is checked, so the
+    expiry sweeper cannot delete it meanwhile; a role change never clears
+    `expires_at` or `support_grant_id`.
   """
   def update_role(organization_id, user_id, role, opts \\ [])
 
@@ -1977,7 +1980,11 @@ defmodule Castmill.Organizations do
         unless is_admin?(organization_id, actor_id), do: Repo.rollback(:forbidden)
       end
 
-      existing = get_organizations_user(organization_id, user_id)
+      # The target's row is locked `FOR UPDATE` and checked by the database
+      # clock afterwards, so the expiry sweeper (which skips locked rows)
+      # cannot delete it before the write below, which would then insert a
+      # new membership without its expiry.
+      existing = lock_membership_active_at(organization_id, user_id, nil, :update)
       if actor_id && is_nil(existing), do: Repo.rollback(:not_found)
 
       # A support member keeps the role of their grant; making them a

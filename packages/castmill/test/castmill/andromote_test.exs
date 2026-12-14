@@ -472,16 +472,18 @@ defmodule Castmill.AndromoteTest do
       membership |> Ecto.Changeset.change(expires_at: expired) |> Repo.update!()
       assert :error = CastmillWeb.AndromoteRelaySocket.connect(params)
 
+      passed = System.monotonic_time(:millisecond)
+
       assert {:stop, :normal, _} =
                CastmillWeb.AndromoteRelaySocket.handle_in({<<1>>, [opcode: :binary]}, %{
                  state
-                 | membership_expires_at: expired
+                 | membership_deadline: passed
                })
 
       assert {:stop, :normal, _} =
                CastmillWeb.AndromoteRelaySocket.handle_info({:andromote_relay, :frame, <<1>>}, %{
                  state
-                 | membership_expires_at: expired
+                 | membership_deadline: passed
                })
 
       {:ok, invitation} =
@@ -508,6 +510,60 @@ defmodule Castmill.AndromoteTest do
                  params: %{"token" => device_token},
                  connect_info: %{}
                })
+    end
+
+    # The deadline is measured on the database clock, which judged the
+    # membership, and enforced on this node's monotonic clock, so a node whose
+    # wall clock is ahead of or behind the database neither ends access early
+    # nor extends it.
+    test "viewer relay expiry follows the database clock, not the node's wall clock", %{
+      device: device,
+      user: user,
+      organization: org
+    } do
+      {:ok, membership} = Castmill.Organizations.add_user(org.id, user.id, :admin)
+      expires_at = Repo.db_now() |> DateTime.add(60)
+      membership |> Ecto.Changeset.change(expires_at: expires_at) |> Repo.update!()
+      {:ok, session} = Andromote.create_session(device.id, user.id)
+      token = Andromote.sign_relay_token(session.id, "viewer", user.id)
+
+      before = System.monotonic_time(:millisecond)
+
+      assert {:ok, state} =
+               CastmillWeb.AndromoteRelaySocket.connect(%{
+                 params: %{"token" => token},
+                 connect_info: %{}
+               })
+
+      remaining = state.membership_deadline - before
+      assert remaining > 55_000 and remaining <= 60_000
+
+      # The deadline has passed by the database clock while, to a node clock
+      # 120 s behind it (shifting the expiry stands in for shifting that
+      # clock), the membership still has time.
+      slow_node_view = DateTime.add(expires_at, 120)
+      passed = System.monotonic_time(:millisecond)
+      expired = %{state | membership_expires_at: slow_node_view, membership_deadline: passed}
+
+      assert {:stop, :normal, _} =
+               CastmillWeb.AndromoteRelaySocket.handle_in({<<1>>, [opcode: :binary]}, expired)
+
+      assert {:stop, :normal, _} =
+               CastmillWeb.AndromoteRelaySocket.handle_info(
+                 {:andromote_relay, :frame, <<1>>},
+                 expired
+               )
+
+      # To a node clock 120 s ahead the membership has expired; by the
+      # database clock it has not.
+      fast_node_view = DateTime.add(expires_at, -120)
+      live = %{state | membership_expires_at: fast_node_view}
+
+      assert {:push, {:binary, <<1>>}, _} =
+               CastmillWeb.AndromoteRelaySocket.handle_info(
+                 {:andromote_relay, :frame, <<1>>},
+                 live
+               )
     end
 
     # Connects a viewer and runs the socket's init in the test process, which

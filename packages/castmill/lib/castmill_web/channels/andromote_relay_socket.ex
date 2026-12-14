@@ -22,7 +22,7 @@ defmodule CastmillWeb.AndromoteRelaySocket do
     case Andromote.verify_relay_token_with_root(params["token"]) do
       {:ok, session, role, user_id, is_root} ->
         case authorized_deadline(session, role, user_id, is_root) do
-          {:ok, expires_at} ->
+          {:ok, expires_at, deadline} ->
             {:ok,
              %{
                session: session,
@@ -30,6 +30,7 @@ defmodule CastmillWeb.AndromoteRelaySocket do
                user_id: user_id,
                is_root: is_root,
                membership_expires_at: expires_at,
+               membership_deadline: deadline,
                ip: peer_ip(connect_info),
                handle: nil,
                early: []
@@ -46,7 +47,7 @@ defmodule CastmillWeb.AndromoteRelaySocket do
 
   @impl true
   def init(state) do
-    schedule_expiry(state.membership_expires_at)
+    schedule_expiry(state.membership_expires_at, state.membership_deadline)
 
     # A viewer's access ends with a membership or support grant before its
     # expiry too (removal, revocation), or changes with its role or expiry:
@@ -169,10 +170,10 @@ defmodule CastmillWeb.AndromoteRelaySocket do
     {:push, {:binary, frame}, %{state | handle: nil}}
   end
 
-  defp schedule_expiry(nil), do: :ok
+  defp schedule_expiry(nil, _deadline), do: :ok
 
-  defp schedule_expiry(expires_at) do
-    delay = max(DateTime.diff(expires_at, DateTime.utc_now(), :millisecond), 0)
+  defp schedule_expiry(expires_at, deadline) do
+    delay = max(deadline - System.monotonic_time(:millisecond), 0)
     Process.send_after(self(), {:membership_expired, expires_at}, delay)
   end
 
@@ -182,20 +183,26 @@ defmodule CastmillWeb.AndromoteRelaySocket do
   # (see `organization_deadline/3`), so any ended membership is checked.
   defp reauthorize(state) do
     case authorized_deadline(state.session, state.role, state.user_id, state.is_root) do
-      {:ok, expires_at} ->
-        if expires_at != state.membership_expires_at, do: schedule_expiry(expires_at)
-        {:ok, %{state | membership_expires_at: expires_at}}
+      {:ok, expires_at, _deadline} when expires_at == state.membership_expires_at ->
+        {:ok, state}
+
+      {:ok, expires_at, deadline} ->
+        schedule_expiry(expires_at, deadline)
+        {:ok, %{state | membership_expires_at: expires_at, membership_deadline: deadline}}
 
       :expired ->
         close(Relay.system_frame(%{t: "ended", reason: "revoked"}), state)
     end
   end
 
-  defp authorized_deadline(_session, "device", _user_id, _is_root), do: {:ok, nil}
+  # `{:ok, expires_at, deadline}`: the database-clock expiry (nil: none) and
+  # the same instant on this node's monotonic clock (milliseconds), measured
+  # from the database clock, so the node's wall clock never decides expiry.
+  defp authorized_deadline(_session, "device", _user_id, _is_root), do: {:ok, nil, nil}
 
   defp authorized_deadline(%{user_id: user_id}, "viewer", user_id, true)
        when not is_nil(user_id),
-       do: {:ok, nil}
+       do: {:ok, nil, nil}
 
   defp authorized_deadline(
          %{user_id: user_id, organization_id: org_id} = session,
@@ -253,17 +260,24 @@ defmodule CastmillWeb.AndromoteRelaySocket do
     org_ids = organization_line(org_id, [])
 
     # membership-scope: all (judged at the access check's DB instant)
-    expires_at =
+    {expires_at, db_now} =
       from(ou in Castmill.Organizations.OrganizationsUsers,
         join: o in Castmill.Organizations.Organization,
         on: o.id == ou.organization_id,
         where: ou.user_id == ^user_id and ou.expires_at > ^checked_at,
         where: o.id in ^org_ids or o.organization_id in ^org_ids,
-        select: min(ou.expires_at)
+        select: {min(ou.expires_at), fragment("statement_timestamp()")}
       )
       |> Castmill.Repo.one()
 
-    {:ok, expires_at}
+    case expires_at do
+      nil ->
+        {:ok, nil, nil}
+
+      expires_at ->
+        remaining = DateTime.diff(expires_at, db_now, :millisecond)
+        {:ok, expires_at, System.monotonic_time(:millisecond) + remaining}
+    end
   end
 
   # The organization and those above it.
@@ -280,10 +294,10 @@ defmodule CastmillWeb.AndromoteRelaySocket do
     end
   end
 
-  defp expired?(%{membership_expires_at: nil}), do: false
+  defp expired?(%{membership_deadline: nil}), do: false
 
-  defp expired?(%{membership_expires_at: expires_at}),
-    do: DateTime.compare(expires_at, DateTime.utc_now()) != :gt
+  defp expired?(%{membership_deadline: deadline}),
+    do: System.monotonic_time(:millisecond) >= deadline
 
   defp peer_ip(connect_info) do
     case connect_info do

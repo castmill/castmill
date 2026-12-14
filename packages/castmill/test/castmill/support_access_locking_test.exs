@@ -1307,6 +1307,50 @@ defmodule Castmill.SupportAccessLockingTest do
     refute Organizations.get_user_role(org.id, member.id)
   end
 
+  # The expiry sweeper does not take the members lock: it skips locked rows.
+  test "a member role change racing the expiry sweep does not make the membership permanent",
+       %{organization: org, customer: actor, staff_admin: member} do
+    {:ok, _} = Organizations.add_user(org.id, member.id, :member)
+    expires_at = Repo.db_now() |> DateTime.add(2)
+
+    from(ou in OrganizationsUsers,
+      where: ou.organization_id == ^org.id and ou.user_id == ^member.id
+    )
+    |> Repo.update_all(set: [expires_at: expires_at])
+
+    parent = self()
+
+    # A writer holds the member's row while it expires, and the sweep then
+    # deletes it in the same transaction.
+    sweeping =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          :ok = Organizations.lock_membership(org.id, member.id, :update)
+          send(parent, :locked)
+          receive do: (:sweep -> :ok)
+          SupportAccess.expire_due()
+        end)
+      end)
+
+    assert_receive :locked, 5_000
+
+    updating =
+      in_own_session(fn ->
+        Organizations.update_role(org.id, member.id, :editor, actor_id: actor.id)
+      end)
+
+    await_lock_waiters(1)
+    await_db_time_past(expires_at)
+    send(sweeping.pid, :sweep)
+
+    assert {:ok, %{memberships: memberships}} = Task.await(sweeping, 5_000)
+    assert memberships >= 1
+    assert {:error, :not_found} = Task.await(updating, 5_000)
+
+    # membership-scope: all (no row, expired or not, may be left)
+    refute Repo.get_by(OrganizationsUsers, organization_id: org.id, user_id: member.id)
+  end
+
   defp assert_role_change_refused(org, member, actor, reason, change) do
     parent = self()
 
