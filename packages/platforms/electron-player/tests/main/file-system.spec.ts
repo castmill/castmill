@@ -1,7 +1,11 @@
-import { vi, describe, it, beforeEach, expect } from 'vitest';
+import { vi, describe, it, beforeEach, afterEach, expect } from 'vitest';
 import { StoreOptions } from '@castmill/cache';
+import { EventEmitter } from 'events';
+import { PassThrough, Writable } from 'stream';
 
 import {
+  DOWNLOAD_IDLE_TIMEOUT_MS,
+  initStorage,
   listFiles,
   storeFile,
   retrieveFile,
@@ -35,6 +39,52 @@ vi.mock('electron', () => ({
 import { writeFile, readdir, stat, unlink } from 'fs/promises';
 import { createWriteStream, Dirent, Stats, WriteStream } from 'fs';
 import { net, ClientRequest } from 'electron';
+
+type MockResponse = PassThrough & { statusCode: number };
+type MockRequest = EventEmitter & {
+  abort: ReturnType<typeof vi.fn>;
+  end: ReturnType<typeof vi.fn>;
+  response?: MockResponse;
+};
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+/* Mock net.request; `respond` emits a real Readable response. */
+function mockRequest(statusCode = 200, autoRespond = true) {
+  const request = new EventEmitter() as MockRequest;
+  request.abort = vi.fn();
+  const respond = () => {
+    const response = new PassThrough() as MockResponse;
+    response.statusCode = statusCode;
+    request.response = response;
+    request.emit('response', response);
+    return response;
+  };
+  request.end = vi.fn(() => {
+    if (autoRespond) queueMicrotask(respond);
+  });
+  vi.mocked(net.request).mockImplementation(
+    () => request as unknown as ClientRequest
+  );
+  return { request, respond };
+}
+
+function memoryWriteStream(
+  opts: { highWaterMark?: number; slow?: boolean } = {}
+) {
+  const chunks: string[] = [];
+  const pendingCallbacks: (() => void)[] = [];
+  const stream = new Writable({
+    highWaterMark: opts.highWaterMark,
+    write(chunk, _enc, cb) {
+      chunks.push(String(chunk));
+      if (opts.slow) pendingCallbacks.push(() => cb());
+      else cb();
+    },
+  }) as unknown as WriteStream;
+  vi.mocked(createWriteStream).mockImplementation(() => stream);
+  return { stream, chunks, pendingCallbacks };
+}
 
 describe('File System', () => {
   const testDir = 'test-dir';
@@ -89,55 +139,68 @@ describe('File System', () => {
     expect(unlink).toHaveBeenCalledTimes(2);
   });
 
+  describe('initStorage', () => {
+    it('removes stale temp files and ignores per-file errors', async () => {
+      vi.mocked(readdir).mockResolvedValueOnce([
+        'a.png',
+        'b.png-123.tmp',
+        'c.png-456.tmp',
+      ] as unknown as Dirent[]);
+      vi.mocked(unlink)
+        .mockRejectedValueOnce(
+          Object.assign(new Error('busy'), { code: 'EBUSY' })
+        )
+        .mockResolvedValueOnce();
+
+      await expect(initStorage(testDir)).resolves.toBeUndefined();
+
+      const unlinked = vi.mocked(unlink).mock.calls.map(([p]) => String(p));
+      expect(unlinked).toHaveLength(2);
+      expect(unlinked.every((p) => p.endsWith('.tmp'))).toBe(true);
+      expect(unlinked.some((p) => p.endsWith('a.png'))).toBe(false);
+    });
+
+    it('does not delete the temp file of an in-flight download', async () => {
+      const { request } = mockRequest();
+      vi.mocked(createWriteStream).mockImplementation(
+        () => new Writable({ write: (_c, _e, cb) => cb() }) as WriteStream
+      );
+      const pending = storeFile(testDir, 'http://example.com/a.png');
+      await flush();
+      const tempPath = String(vi.mocked(createWriteStream).mock.calls[0][0]);
+      const tempName = tempPath.split('/').pop()!;
+      vi.mocked(readdir).mockResolvedValueOnce([
+        tempName,
+      ] as unknown as Dirent[]);
+      vi.mocked(unlink).mockResolvedValue();
+
+      await initStorage(testDir);
+
+      expect(unlink).not.toHaveBeenCalled();
+      request.response!.end();
+      vi.mocked(stat).mockResolvedValueOnce({ size: 1 } as unknown as Stats);
+      await pending;
+    });
+  });
+
   describe('Downloading', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
     it('should download a file from a URL and write it to the file system', async () => {
       vi.mocked(stat).mockResolvedValueOnce({ size: 9 } as unknown as Stats);
-      const listeners: Record<string, ((...args: unknown[]) => void)[]> = {};
-      const writeStream = {
-        write: vi.fn(),
-        on: vi.fn((event: string, cb: (...args: unknown[]) => void) => {
-          listeners[event] = listeners[event] || [];
-          listeners[event].push(cb);
-        }),
-        end: vi.fn(() => {
-          (listeners['finish'] || []).forEach((cb) => cb());
-        }),
-      } as unknown as WriteStream;
-      vi.mocked(createWriteStream).mockImplementationOnce(() => writeStream);
-      vi.mocked(net.request).mockImplementationOnce(() => {
-        return {
-          on: (event: string, cb: (response) => void) => {
-            if (event === 'response') {
-              const responseListeners: Record<
-                string,
-                ((...args: unknown[]) => void)[]
-              > = {};
-              cb({
-                statusCode: 200,
-                on: (event: string, cb: (...args: unknown[]) => void) => {
-                  responseListeners[event] = responseListeners[event] || [];
-                  responseListeners[event].push(cb);
-                },
-              });
-              // Defer emitting data/end so that writeStream.on('finish') is registered first
-              queueMicrotask(() => {
-                (responseListeners['data'] || []).forEach((cb) =>
-                  cb('test data')
-                );
-                (responseListeners['end'] || []).forEach((cb) => cb());
-              });
-            }
-          },
-          end: () => {},
-        } as unknown as ClientRequest;
-      });
+      const { request } = mockRequest();
+      const { chunks } = memoryWriteStream();
 
-      const url = 'http://example.com/image.png';
-      const result = await storeFile(testDir, url);
+      const pending = storeFile(testDir, 'http://example.com/image.png');
+      await flush();
+      request.response!.end('test data');
+      const result = await pending;
 
       expect(result.result.code).to.equal('SUCCESS');
-      expect(writeStream.write).toHaveBeenCalledWith('test data');
-      expect(writeStream.end).toHaveBeenCalledOnce();
+      expect(chunks.join('')).to.equal('test data');
+      expect(request.abort).not.toHaveBeenCalled();
     });
 
     it('should return error if data cannot be stored', async () => {
@@ -157,100 +220,121 @@ describe('File System', () => {
       expect(unlink).toHaveBeenCalledOnce();
     });
 
-    it('should return error if download fails due to 404', async () => {
-      vi.mocked(createWriteStream).mockImplementationOnce(
-        () =>
-          ({
-            write: vi.fn(() => {}),
-            on: () => {},
-          }) as unknown as WriteStream
-      );
-      vi.mocked(net.request).mockImplementationOnce(() => {
-        return {
-          on: (event: string, cb: (response) => void) => {
-            if (event === 'response') {
-              cb({
-                statusCode: 404,
-                on: () => {},
-              });
-            }
-          },
-          end: () => {},
-        } as unknown as ClientRequest;
+    it('drains and aborts the response on a non-200 status', async () => {
+      const { request } = mockRequest(404, false);
+      memoryWriteStream();
+      vi.mocked(net.request).mockImplementation(() => {
+        queueMicrotask(() => {
+          const response = new PassThrough() as MockResponse;
+          response.statusCode = 404;
+          response.write('Not Found');
+          vi.spyOn(response, 'resume');
+          request.response = response;
+          request.emit('response', response);
+        });
+        return request as unknown as ClientRequest;
       });
 
-      const url = 'http://example.com/image.png';
-
-      const result = await storeFile(testDir, url);
+      const result = await storeFile(testDir, 'http://example.com/image.png');
 
       expect(result.result.code).to.equal('FAILURE');
+      expect(request.response!.resume).toHaveBeenCalled();
+      expect(request.response!.isPaused()).toBe(false);
+      expect(request.abort).toHaveBeenCalledOnce();
+      expect(createWriteStream).not.toHaveBeenCalled();
     });
 
-    it('should return error if response emits an eror', async () => {
-      const writeStream = {
-        write: vi.fn(),
-        on: vi.fn(() => {}),
-        end: vi.fn(),
-      } as unknown as WriteStream;
-      vi.mocked(createWriteStream).mockImplementationOnce(() => writeStream);
-      vi.mocked(net.request).mockImplementationOnce(() => {
-        return {
-          on: (event: string, cb: (response) => void) => {
-            if (event === 'response') {
-              cb({
-                statusCode: 200,
-                on: (event: string, cb: (response: string) => void) => {
-                  switch (event) {
-                    case 'error':
-                      cb('Failed to download file');
-                      break;
-                  }
-                },
-              });
-            }
-          },
-          end: vi.fn(),
-        } as unknown as ClientRequest;
-      });
+    it('should return error and destroy the file if the response errors', async () => {
+      const { request } = mockRequest();
+      const { stream } = memoryWriteStream();
 
-      const url = 'http://example.com/image.png';
-      const result = await storeFile(testDir, url);
+      const pending = storeFile(testDir, 'http://example.com/image.png');
+      await flush();
+      request.response!.destroy(new Error('Failed to download file'));
+      const result = await pending;
 
       expect(result.result.code).to.equal('FAILURE');
-      expect(writeStream.end).toHaveBeenCalled();
+      expect(stream.destroyed).toBe(true);
+      expect(request.abort).toHaveBeenCalledOnce();
     });
 
-    it('should return error if file cannot be written', async () => {
-      vi.mocked(createWriteStream).mockImplementationOnce(
-        () =>
-          ({
-            write: vi.fn(() => {}),
-            on: (event: string, cb: (response: string) => void) => {
-              if (event === 'error') {
-                cb('Failed to write file');
-              }
-            },
-          }) as unknown as WriteStream
-      );
-      vi.mocked(net.request).mockImplementationOnce(() => {
-        return {
-          on: (event: string, cb: (response) => void) => {
-            if (event === 'response') {
-              cb({
-                statusCode: 200,
-                on: () => {},
-              });
-            }
-          },
-          end: () => {},
-        } as unknown as ClientRequest;
-      });
+    it('destroys the response when the file cannot be written', async () => {
+      const { request } = mockRequest();
+      const { stream } = memoryWriteStream();
 
-      const url = 'http://example.com/image.png';
-
-      const result = await storeFile(testDir, url);
+      const pending = storeFile(testDir, 'http://example.com/image.png');
+      await flush();
+      stream.destroy(Object.assign(new Error('full'), { code: 'ENOSPC' }));
+      const result = await pending;
 
       expect(result.result.code).to.equal('FAILURE');
+      expect(request.response!.destroyed).toBe(true);
+      expect(request.abort).toHaveBeenCalledOnce();
+      expect(unlink).toHaveBeenCalledOnce();
+    });
+
+    it('applies backpressure when the disk is slower than the network', async () => {
+      const { request } = mockRequest();
+      const { pendingCallbacks } = memoryWriteStream({
+        highWaterMark: 4,
+        slow: true,
+      });
+
+      const pending = storeFile(testDir, 'http://example.com/video.mp4');
+      await flush();
+      const response = request.response!;
+      response.write('chunk-1');
+      response.write('chunk-2');
+      await flush();
+
+      expect(response.isPaused()).toBe(true);
+
+      vi.mocked(stat).mockResolvedValueOnce({ size: 14 } as unknown as Stats);
+      response.end();
+      for (let i = 0; i < 10; i++) {
+        pendingCallbacks.splice(0).forEach((cb) => cb());
+        await flush();
+      }
+      expect((await pending).result.code).toBe('SUCCESS');
+    });
+
+    it('aborts a download whose body stalls', async () => {
+      vi.useFakeTimers();
+      const { request } = mockRequest();
+      const { stream } = memoryWriteStream();
+
+      const pending = storeFile(testDir, 'http://example.com/image.png');
+      await vi.advanceTimersByTimeAsync(0);
+      request.response!.write('partial');
+      await vi.advanceTimersByTimeAsync(DOWNLOAD_IDLE_TIMEOUT_MS - 1);
+      // Data re-arms the idle timer
+      request.response!.write('more');
+      await vi.advanceTimersByTimeAsync(DOWNLOAD_IDLE_TIMEOUT_MS - 1);
+      expect(request.abort).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      const result = await pending;
+
+      expect(result.result.code).to.equal('FAILURE');
+      expect(result.result.errMsg).toMatch(/timed out/);
+      expect(request.abort).toHaveBeenCalledOnce();
+      expect(stream.destroyed).toBe(true);
+      expect(request.response!.destroyed).toBe(true);
+      expect(unlink).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('aborts a request that never receives a response', async () => {
+      vi.useFakeTimers();
+      const { request } = mockRequest(200, false);
+
+      const pending = storeFile(testDir, 'http://example.com/image.png');
+      await vi.advanceTimersByTimeAsync(DOWNLOAD_IDLE_TIMEOUT_MS);
+      const result = await pending;
+
+      expect(result.result.code).to.equal('FAILURE');
+      expect(request.abort).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
     });
   });
 });
