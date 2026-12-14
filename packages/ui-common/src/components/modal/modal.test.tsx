@@ -45,6 +45,42 @@ describe('Modal Component', () => {
     expect(mockOnClose).toHaveBeenCalled();
   });
 
+  it('does not call onClose after its parent removed it', () => {
+    const [open, setOpen] = createSignal<string | null>('first');
+    const onClose = vi.fn(() => setOpen(null));
+    render(() => (
+      <Show when={open()}>
+        {(name) => <Modal title={name()} description="" onClose={onClose} />}
+      </Show>
+    ));
+
+    // The parent closes the dialog itself (e.g. Cancel), then opens another
+    // one from the same state before the close animation would have ended.
+    setOpen(null);
+    setOpen('second');
+    vi.advanceTimersByTime(1000);
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(open()).toBe('second');
+    expect(screen.getByText('second')).toBeTruthy();
+  });
+
+  it('does not call onClose when unmounted during its close animation', () => {
+    const [open, setOpen] = createSignal(true);
+    const onClose = vi.fn();
+    render(() => (
+      <Show when={open()}>
+        <Modal title="Test Modal" description="" onClose={onClose} />
+      </Show>
+    ));
+
+    fireEvent.click(screen.getByTestId('modal-overlay'));
+    setOpen(false);
+    vi.advanceTimersByTime(1000);
+
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it('closes on ESC key press', () => {
     const mockOnClose = vi.fn();
     render(() => <Modal title="Test Modal" onClose={mockOnClose} />);

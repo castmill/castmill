@@ -325,6 +325,10 @@ describe('NetworkUsers', () => {
       fireEvent.change(within(dialog).getByRole('combobox'), {
         target: { value: 'manager' },
       });
+      // The pending request belongs to the closed dialog, not this one.
+      expect(
+        within(dialog).getByRole('button', { name: 'Save' })
+      ).not.toBeDisabled();
 
       respond({ success: true, user: { ...roleUsers[3], role: 'manager' } });
       await waitFor(() =>

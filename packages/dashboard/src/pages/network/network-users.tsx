@@ -141,6 +141,8 @@ const NetworkUsers: Component = () => {
   // User actions
   const openRoleChange = (user: NetworkUser) => {
     setNewRole(user.role ?? 'member');
+    // A request from a dialog closed since must not show as saving here.
+    setSavingRole(false);
     setUserForRole(user);
   };
 
@@ -168,7 +170,7 @@ const NetworkUsers: Component = () => {
         err instanceof Error ? err.message : t('network.users.changeRoleError')
       );
     } finally {
-      setSavingRole(false);
+      if (isCurrent()) setSavingRole(false);
     }
   };
 
