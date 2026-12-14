@@ -129,7 +129,8 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
         |> call_tool("patch_widget_draft", %{
           "widget_id" => id,
           "base_revision" => 0,
-          "ops" => [%{"op" => "replace", "path" => url, "value" => 1}]
+          # A secret value that is only a URL scheme must not break up the URL.
+          "ops" => [%{"op" => "replace", "path" => url, "value" => %{"token" => "https://"}}]
         })
         |> error_text()
 
@@ -139,7 +140,7 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
                Agents.list_actions(ctx.organization.id, %{"agent_id" => ctx.agent.id})
 
       assert action.tool == "patch_widget_draft"
-      assert action.error =~ "files.example.com"
+      assert action.error =~ "invalid path [REDACTED]"
       refute action.error =~ "pa55word"
       refute Jason.encode!(action.arguments) =~ "pa55word"
     end
@@ -204,6 +205,24 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
 
       assert CastmillWeb.MCP.Server.redact_url_parts("see https://u:p@h.example/x?sig=1#f") ==
                "see https://h.example/x?[REDACTED]#[REDACTED]"
+    end
+
+    test "secret values that overlap a URL leave no part of either behind" do
+      for {value, text} <- [
+            {"https://", "bad https://u:pa55@h.example/x"},
+            {"sk_live_ab#cd", "see https://h/p/sk_live_ab#cd"},
+            {"sk_live_ab?cd", "see https://h/p/sk_live_ab?cd"},
+            {"SECRETKEY https://u:pa55@h", "bad \"SECRETKEY https://u:pa55@h/x\""}
+          ] do
+        redacted = CastmillWeb.MCP.Server.redact_text([value], text)
+        assert redacted =~ "[REDACTED]"
+
+        for part <- ["pa55", "sk_live", "SECRETKEY", "@h"],
+            do: refute(redacted =~ part, "#{inspect(text)} -> #{inspect(redacted)}")
+      end
+
+      assert CastmillWeb.MCP.Server.redact_text(["tok"], "a tok https://u:p@h/x?s=1 b") ==
+               "a [REDACTED] https://h/x?[REDACTED] b"
     end
 
     test "URL fragments are redacted like query strings" do

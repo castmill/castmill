@@ -438,13 +438,37 @@ defmodule CastmillWeb.MCP.Server do
     end
   end
 
-  # All values are replaced in a single scan of the text (one compiled
-  # multi-pattern; leftmost, then longest match wins), so many values do
-  # not each rescan a large error.
-  defp redact_text([], text), do: redact_url_parts(text)
+  # Values and URLs are both found in the original text, in one scan each
+  # (one compiled multi-pattern for all values; leftmost, then longest match
+  # wins), so many values do not each rescan a large error. A value that
+  # overlaps a URL drops the whole overlapping run, so neither replacement
+  # can cut the other apart and leave part of a secret behind.
+  @doc false
+  def redact_text([], text), do: redact_url_parts(text)
 
-  defp redact_text(values, text),
-    do: text |> String.replace(Enum.uniq(values), "[REDACTED]") |> redact_url_parts()
+  def redact_text(values, text) do
+    urls = for [span] <- Regex.scan(@url_in_text, text, return: :index), do: {span, :url}
+    found = for span <- :binary.matches(text, Enum.uniq(values)), do: {span, :value}
+
+    {parts, last} =
+      (urls ++ found)
+      |> Enum.sort()
+      |> Enum.reduce([], fn
+        {{pos, len}, _kind}, [{from, to, _} | rest] when pos < to ->
+          [{from, max(to, pos + len), :value} | rest]
+
+        {{pos, len}, kind}, runs ->
+          [{pos, pos + len, kind} | runs]
+      end)
+      |> Enum.reverse()
+      |> Enum.map_reduce(0, fn {from, to, kind}, last ->
+        run = binary_part(text, from, to - from)
+        run = if kind == :url, do: redact_url_parts(run), else: "[REDACTED]"
+        {[binary_part(text, last, from - last), run], to}
+      end)
+
+    IO.iodata_to_binary([parts, binary_part(text, last, byte_size(text) - last)])
+  end
 
   defp client_ip(%Plug.Conn{} = conn), do: Utils.RemoteIp.get(conn)
   defp client_ip(_), do: nil
