@@ -89,7 +89,10 @@ Rules (`Ops`):
 - Ops can't grow the document past a budget: 8,000,000 bytes of JSON and a
   template of `limits.templateBytes / 18` nodes (as many as fit in the template
   size limit). Each op is checked before it runs, from the sizes of what it adds
-  and removes (including what it overwrites). Adds and removals count a value's
+  and removes (including what it overwrites). Only values written where nodes
+  go (the template, a node's `component`, an element or array of its
+  `components`) count as nodes, so edits of `style` or `opts` still apply to a
+  template at the node limit. Adds and removals count a value's
   key and separator the same way (an object member its key as encoded JSON,
   with its quotes and escapes, and colon; a comma only when its container
   holds other members, since the only member of a container has none), so the
