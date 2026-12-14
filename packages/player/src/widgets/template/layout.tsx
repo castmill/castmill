@@ -338,6 +338,14 @@ export const Layout: Component<LayoutProps> = (props) => {
           const playlist = createMemo(() => container().playlist);
           const view = createMemo(() => {
             const json = playlist();
+            // Readiness belongs to this slot's current playlist: forget it
+            // when the playlist is replaced or the slot is removed, and
+            // ignore late callbacks from a replaced container.
+            let current = true;
+            onCleanup(() => {
+              current = false;
+              readyContainers.delete(index);
+            });
             return (
               <LayoutContainer
                 playlist={json}
@@ -346,7 +354,7 @@ export const Layout: Component<LayoutProps> = (props) => {
                 resourceManager={props.resourceManager}
                 globals={props.globals}
                 component={props.component}
-                onReady={() => onContainerReady(index)}
+                onReady={() => current && onContainerReady(index)}
               />
             );
           });
