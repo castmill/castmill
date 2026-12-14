@@ -13,8 +13,8 @@
  * Ops can't grow a document past a budget: 8,000,000 bytes of JSON and a
  * template of as many nodes as fit in the template size limit (lint
  * `limits.templateBytes` over the bytes of a node with its `$id`). Each op is
- * checked against it from the sizes of what it adds and removes, before it
- * runs. Ops that shrink a document already over budget still apply.
+ * checked against it from the sizes of what it adds and removes (a move onto
+ * itself neither), before it runs. Ops that shrink a document already over budget still apply.
  *
  * Functions are pure: the input document is never mutated.
  *
@@ -122,11 +122,12 @@ export function applyOps(
     }
   }
   const touched = uniq(writes);
+  const written = new Set(touched);
   return {
     ok: true,
     document: doc,
     touched,
-    reads: uniq(reads).filter((key) => touched.indexOf(key) < 0),
+    reads: uniq(reads).filter((key) => !written.has(key)),
     assignedIds: ids,
   };
 }
@@ -308,8 +309,10 @@ function change(
     }
     if ((op.op === 'copy' || op.op === 'move') && has(op, 'from')) {
       // A move writes to the document without its source (RFC 6902), and
-      // both overwrite the value at their destination.
+      // both overwrite the value at their destination. A move onto itself
+      // changes nothing (`applyOp`).
       const fromSegs = locate(doc, op.from).segs;
+      if (op.op === 'move' && selfMove(doc, fromSegs, op.path)) return none;
       const value = unwrap(fetch(doc, fromSegs));
       const base = op.op === 'move' ? remove(doc, fromSegs) : doc;
       const moved = op.op === 'move' ? [removal(doc, fromSegs, value)] : [];
@@ -781,8 +784,18 @@ export function stripIds(node: Json): Json {
 
 // --- Helpers ------------------------------------------------------------------
 
-const uniq = (keys: string[]) =>
-  keys.filter((key, index) => keys.indexOf(key) === index);
+/** Whether `path` names `segs` in `doc` (an unresolvable path does not). */
+function selfMove(doc: Json, segs: Segs, path: unknown): boolean {
+  try {
+    return sameSegs(locate(doc, path).segs, segs);
+  } catch (error) {
+    if (error instanceof OpError) return false;
+    throw error;
+  }
+}
+
+/** `keys` without repeats, in first-seen order (a Set keeps insertion order). */
+const uniq = (keys: string[]) => Array.from(new Set(keys));
 
 const sameSegs = (a: Segs, b: Segs) =>
   a.length === b.length && a.every((seg, i) => b[i] === seg);

@@ -197,4 +197,37 @@ describe('widget draft ops', () => {
   it('is not part of the device bundle', () => {
     expect((player as any).applyOps).to.equal(undefined);
   });
+
+  it('gathers the keys of a batch in linear time', () => {
+    // Removing repeated keys by searching the keys before each one made a
+    // batch quadratic in its keys: eight times the ops scanned about sixty
+    // times the array elements. Work, not time: the count of elements that
+    // array searches scan is deterministic, so the check holds on slow or
+    // busy machines.
+    const indexOf = Array.prototype.indexOf;
+    let scanned = 0;
+    const work = (n: number) => {
+      const ops = Array.from({ length: n }, (_, i) => ({
+        op: 'add',
+        path: `/translations/k${i}`,
+        value: 'x',
+      }));
+      scanned = 0;
+      Array.prototype.indexOf = function (this: unknown[], ...args: any[]) {
+        const index = indexOf.apply(this, args as [unknown, number?]);
+        scanned += index < 0 ? this.length : index + 1;
+        return index;
+      };
+      try {
+        const result = applyOps(document, ops);
+        expect(result.ok && result.touched.length).to.equal(n);
+      } finally {
+        Array.prototype.indexOf = indexOf;
+      }
+      return Math.max(scanned, 1);
+    };
+
+    const small = work(250);
+    expect(work(2000) / small).to.be.below(10);
+  });
 });
