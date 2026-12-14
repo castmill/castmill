@@ -253,14 +253,15 @@ defmodule Castmill.Widgets.Authoring.Ops do
   defp extra_bytes(_segs, _value), do: 0
 
   # What the value at `segs` of `doc` takes besides its JSON: an array element
-  # its comma, an object member its key with quotes, colon and comma. Adds and
-  # removals count the same, so the estimate can't drift below the real size.
+  # its comma, an object member its key as JSON (quoted and escaped), colon and
+  # comma. Adds and removals count the same, so the estimate can't drift below
+  # the real size.
   defp key_bytes(doc, segs) do
     {parent_segs, [last]} = Enum.split(segs, -1)
 
     case fetch(doc, parent_segs) do
       {:ok, list} when is_list(list) -> 1
-      _ -> byte_size(last) + 4
+      _ -> json_bytes(last) + 2
     end
   end
 

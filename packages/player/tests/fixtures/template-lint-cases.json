@@ -9973,6 +9973,125 @@
         "/template/components/0/opts/zones/0: opts.zones of a layout must be a JSON array of objects or a binding.",
         "/template/components/0/opts/zones/2: opts.zones of a layout must be a JSON array of objects or a binding."
       ]
+    },
+    {
+      "name": "layout container rect sides are checked as CSS, since the player renders them as style, and its other keys are ignored",
+      "widget": {
+        "template": {
+          "type": "layout",
+          "name": "root",
+          "opts": {
+            "containers": [
+              {
+                "playlist": {
+                  "key": "options.p1"
+                },
+                "rect": {
+                  "top": "0%",
+                  "left": {
+                    "key": "options.left",
+                    "default": "var(--x)"
+                  },
+                  "width": "50dvh",
+                  "height": "100%",
+                  "display": "grid",
+                  "position": "sticky"
+                }
+              },
+              {
+                "playlist": {
+                  "key": "options.p2"
+                },
+                "style": {
+                  "width": "50%"
+                },
+                "rect": "top: 0"
+              }
+            ]
+          }
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/opts/containers/0/rect/left",
+          "node_name": "root",
+          "params": {
+            "property": "left",
+            "feature": "var()"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/opts/containers/0/rect/width",
+          "node_name": "root",
+          "params": {
+            "property": "width",
+            "feature": "dvh/svh/lvh/vi/vb/cq* unit"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a video url must be a string or a binding, since the player loads it as a media URL",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "video",
+              "name": "number",
+              "opts": {
+                "url": 42
+              }
+            },
+            {
+              "type": "video",
+              "name": "bound",
+              "opts": {
+                "url": {
+                  "key": "options.video.url"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "opt-type",
+          "path": "/template/components/0/opts/url",
+          "node_name": "number",
+          "params": {
+            "expected": "string",
+            "opt": "url",
+            "type": "video"
+          }
+        }
+      ],
+      "messages": [
+        "/template/components/0/opts/url: opts.url of a video must be a JSON string or a binding."
+      ]
+    },
+    {
+      "name": "bound layout zones pass; the player renders the zones of the bound array",
+      "widget": {
+        "template": {
+          "type": "layout",
+          "name": "root",
+          "opts": {
+            "zones": {
+              "key": "options.layout.zones"
+            },
+            "aspectRatio": "16:9"
+          }
+        }
+      },
+      "expected": []
     }
   ]
 }

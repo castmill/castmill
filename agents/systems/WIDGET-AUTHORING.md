@@ -90,8 +90,8 @@ Rules (`Ops`):
   template of `limits.templateBytes / 18` nodes (as many as fit in the template
   size limit). Each op is checked before it runs, from the sizes of what it adds
   and removes (including what it overwrites). Adds and removals count a value's
-  separators the same way (an object member its key, quotes, colon and comma;
-  an array element its comma), so replacing a value only adds the size
+  separators the same way (an object member its key as encoded JSON, with its
+  quotes and escapes, colon and comma; an array element its comma), so replacing a value only adds the size
   difference and no sequence of ops lowers the estimate below the real size;
   copies of a value into itself can't blow up a write. Ops that
   shrink a document already over budget still apply.
@@ -197,7 +197,9 @@ placeholder template that is never played.
   translations.
 - `clone(org, actor, widget_id, name \\ nil)` works on any widget available to
   the organization. It copies the organization's draft of its own widget, else
-  the published version, into a new unpublished widget.
+  the published version, into a new unpublished widget. The source's
+  widget-level name translations are dropped (the clone has its own name);
+  description and option translations are kept.
   - Assets are shared by storage key: content-hash keys are immutable, and the
     clone's draft `asset_keys` keep them alive. The source is read inside the
     clone's transaction (the widget row re-read) holding the source slug's
@@ -377,7 +379,9 @@ with `release_assets/3` after commit, so files no widget uses any more are
 deleted from public storage and those still used are kept. Deleting a network
 (`Networks.delete_network/1`) records the same cleanups for its
 `widget_stored_assets` rows and the widgets of its organizations and network
-scope (`Organizations.widget_stored_objects/2`) before the cascade. It locks in
+scope, together with its organizations' media files, feed media and staged
+uploads (`Organizations.stored_objects/3`, shared with organization deletion),
+before the cascade. It locks in
 the global order (its organizations' feeds, the organizations in id order, then
 the network) and starts again when an organization or feed appeared before the
 network was locked, so no widget or upload is added meanwhile and none

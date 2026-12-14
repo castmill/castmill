@@ -308,6 +308,22 @@ defmodule Castmill.Widgets.Authoring.OpsTest do
       end
     end
 
+    test "a key is counted as its escaped JSON", %{document: document} do
+      # Each quote takes two bytes of JSON.
+      key = String.duplicate("\"", 1000)
+      empty = put_in(document, ["translations"], %{"p" => ""})
+      pad = 7_998_500 - byte_size(Jason.encode!(empty))
+      document = put_in(document, ["translations"], %{"p" => String.duplicate("x", pad)})
+
+      assert byte_size(Jason.encode!(document)) == 7_998_500
+      assert byte_size(Jason.encode!(%{key => ""})) > 1500
+
+      assert {:error, {:invalid_op, 0, "the draft would exceed " <> _}} =
+               Ops.apply_ops(document, [
+                 %{"op" => "add", "path" => "/translations/" <> key, "value" => ""}
+               ])
+    end
+
     test "moving array elements doesn't lower the size estimate", %{document: document} do
       document = Map.put(document, "fixtures", Enum.map(0..10, &%{"name" => "f#{&1}"}))
       empty = put_in(document, ["translations"], %{"p" => ""})

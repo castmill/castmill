@@ -334,13 +334,17 @@ defmodule Castmill.Organizations do
 
     devices = Repo.all(from(d in Castmill.Devices.Device, where: d.organization_id == ^id))
     members = member_ids(id)
-    cleanups = stored_objects(id)
+
+    cleanups =
+      stored_objects(
+        [id],
+        from(w in Castmill.Widgets.Widget, where: w.organization_id == ^id),
+        from(a in Castmill.Widgets.WidgetStoredAsset, where: a.organization_id == ^id)
+      )
 
     Enum.each(devices, &Repo.delete!/1)
 
-    # Feed media records are kept (unlinked) when an organization goes;
-    # delete them, their stored objects are recorded above.
-    Repo.delete_all(from(m in Castmill.Feeds.FeedMedia, where: m.organization_id == ^id))
+    delete_feed_media([id])
 
     # Agent users belong to exactly one organization, remove them too
     from(u in Castmill.Accounts.User,
@@ -436,46 +440,53 @@ defmodule Castmill.Organizations do
     |> Repo.all()
   end
 
-  # The stored objects an organization owns: its media files, copied feed
-  # media, its own widgets' assets and its widget designer uploads.
-  defp stored_objects(organization_id) do
+  @doc false
+  # The stored objects to record (`Castmill.StorageCleanups`) before deleting
+  # the organizations `organization_ids` (alone or with their network): their
+  # media files, copied feed media, the staged inputs of their unfinished
+  # media uploads (ready and failed medias' are already deleted), and the
+  # widget assets of `widgets` and `stored_assets` (`widget_stored_objects/2`).
+  def stored_objects(organization_ids, widgets, stored_assets) do
     files =
       from(f in Castmill.Files.File,
-        where: f.organization_id == ^organization_id,
-        select: f.uri
+        where: f.organization_id in ^organization_ids,
+        select: {f.uri, f.organization_id}
       )
       |> Repo.all()
-      |> Enum.map(&{"file", %{"uri" => &1, "organization_id" => organization_id}})
+      |> Enum.map(fn {uri, org_id} ->
+        {"file", %{"uri" => uri, "organization_id" => org_id}}
+      end)
 
     feed_media =
       from(m in Castmill.Feeds.FeedMedia,
-        where: m.organization_id == ^organization_id and not is_nil(m.storage_key),
+        where: m.organization_id in ^organization_ids and not is_nil(m.storage_key),
         distinct: true,
         select: m.storage_key
       )
       |> Repo.all()
       |> Enum.map(&{"feed_media", %{"key" => &1}})
 
-    widget_objects =
-      widget_stored_objects(
-        from(w in Castmill.Widgets.Widget, where: w.organization_id == ^organization_id),
-        from(a in Castmill.Widgets.WidgetStoredAsset,
-          where: a.organization_id == ^organization_id
-        )
-      )
-
-    # Ready and failed medias' staged inputs are already deleted.
     staged_uploads =
       from(m in Castmill.Resources.Media,
         where:
-          m.organization_id == ^organization_id and m.status in [:uploading, :transcoding] and
+          m.organization_id in ^organization_ids and m.status in [:uploading, :transcoding] and
             not is_nil(m.upload_uri),
         select: m.upload_uri
       )
       |> Repo.all()
       |> Enum.map(&{"staged_upload", %{"uri" => &1}})
 
-    files ++ feed_media ++ widget_objects ++ staged_uploads
+    files ++ feed_media ++ widget_stored_objects(widgets, stored_assets) ++ staged_uploads
+  end
+
+  @doc false
+  # Feed media records are kept (unlinked) when their organization goes:
+  # deletes those of `organization_ids`, whose stored objects
+  # `stored_objects/3` recorded.
+  def delete_feed_media(organization_ids) do
+    Repo.delete_all(
+      from(m in Castmill.Feeds.FeedMedia, where: m.organization_id in ^organization_ids)
+    )
   end
 
   @doc false
