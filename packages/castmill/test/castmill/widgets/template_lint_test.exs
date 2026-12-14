@@ -136,6 +136,174 @@ defmodule Castmill.Widgets.TemplateLintTest do
     assert big_work < 6 * small_work
   end
 
+  # A group whose margin lists `count` literal elements through an item that switches on
+  # an element key over 2000 cases.
+  defp switch_item_group(count) do
+    cases = Map.new(0..1_999, &{"c#{&1}", "#{&1}px"}) |> Map.put("default", "0")
+    items = List.duplicate(%{"k" => "c1"}, count)
+    item = %{"switch" => %{"key" => "$.k", "cases" => cases}}
+
+    %{
+      "type" => "group",
+      "name" => "root",
+      "style" => %{"margin" => %{"list" => %{"items" => items, "item" => item, "join" => " "}}},
+      "components" => []
+    }
+  end
+
+  test "finds the switches of a list item once for all its literal elements" do
+    small = %{"template" => switch_item_group(50)}
+    big = %{"template" => switch_item_group(200)}
+
+    {small_work, small_findings} = work(fn -> TemplateLint.check(small) end)
+    {big_work, big_findings} = work(fn -> TemplateLint.check(big) end)
+
+    assert small_findings == []
+    assert big_findings == []
+    # Four times the elements read the cases about as often, not four times.
+    assert big_work < 2 * small_work
+  end
+
+  # Layout containers a list lists from `count` literal elements, through a data switch
+  # whose `count` cases each read a key the elements lack.
+  defp switch_cases_layout(count) do
+    cases =
+      Map.new(0..(count - 1), &{"c#{&1}", %{"key" => "$.missing"}}) |> Map.put("default", %{})
+
+    items = List.duplicate(%{"rect" => %{}}, count)
+    item = %{"switch" => %{"key" => "options.s", "cases" => cases}}
+    containers = %{"list" => %{"items" => items, "item" => item}}
+    %{"type" => "layout", "name" => "root", "opts" => %{"containers" => containers}}
+  end
+
+  test "bounds what switch cases read from many list elements by the render budget" do
+    small = %{"template" => switch_cases_layout(1_000)}
+    big = %{"template" => switch_cases_layout(2_000)}
+
+    {small_work, small_findings} = work(fn -> TemplateLint.check(small) end)
+    {big_work, big_findings} = work(fn -> TemplateLint.check(big) end)
+
+    for findings <- [small_findings, big_findings] do
+      assert [%{rule: "bindings-too-complex", path: "/template", severity: :warning}] =
+               Enum.reject(findings, &(&1.rule == "template-size"))
+    end
+
+    # Past the budget the cases stop reading the elements: twice the cases and elements
+    # cost about the same work, not four times it.
+    assert big_work < 1.5 * small_work
+  end
+
+  # Layout containers listed by a list of `count` literal items, then by a data switch of
+  # `count` cases.
+  defp many_entries_group(count) do
+    items = List.duplicate(%{}, count)
+    cases = Map.new(0..(count - 1), &{"c#{&1}", [%{}]}) |> Map.put("default", [])
+
+    %{
+      "type" => "group",
+      "name" => "root",
+      "components" => [
+        %{
+          "type" => "layout",
+          "name" => "a",
+          "opts" => %{"containers" => %{"list" => %{"items" => items}}}
+        },
+        %{
+          "type" => "layout",
+          "name" => "b",
+          "opts" => %{"containers" => %{"switch" => %{"key" => "options.s", "cases" => cases}}}
+        }
+      ]
+    }
+  end
+
+  test "lists many layout container entries with work linear in their count" do
+    {small_work, small_findings} =
+      work(fn -> TemplateLint.check(%{"template" => many_entries_group(2_000)}) end)
+
+    {big_work, big_findings} =
+      work(fn -> TemplateLint.check(%{"template" => many_entries_group(8_000)}) end)
+
+    assert small_findings == []
+    assert big_findings == []
+    # Four times the entries cost about four times the work, not sixteen.
+    assert big_work < 6 * small_work
+  end
+
+  # A margin joining `count` switches on one key, each with its own labels.
+  defp many_switches_group(count) do
+    concat =
+      for i <- 0..(count - 1),
+          do: %{
+            "switch" => %{
+              "key" => "options.s",
+              "cases" => %{"a#{i}" => "1px", "b#{i}" => "2px", "default" => "0"}
+            }
+          }
+
+    %{
+      "type" => "group",
+      "name" => "root",
+      "style" => %{"margin" => %{"concat" => concat}},
+      "components" => []
+    }
+  end
+
+  test "merges the case labels of many switches on one key with linear work" do
+    {small_work, small_findings} =
+      work(fn -> TemplateLint.check(%{"template" => many_switches_group(1_000)}) end)
+
+    {big_work, big_findings} =
+      work(fn -> TemplateLint.check(%{"template" => many_switches_group(4_000)}) end)
+
+    # Their combinations are too many to render, which the lint reports.
+    for findings <- [small_findings, big_findings] do
+      assert [%{rule: "bindings-too-complex", path: "/template", severity: :warning}] =
+               Enum.reject(findings, &(&1.rule == "template-size"))
+    end
+
+    # Four times the switches cost about four times the work, not sixteen.
+    assert big_work < 6 * small_work
+  end
+
+  test "still checks the bindings of layout entries past the outcome budget" do
+    # A layout whose 400 switch cases each read 400 list elements uses up the outcome
+    # budget before the next layout is checked.
+    cases = Map.new(0..399, &{"c#{&1}", %{"key" => "$.x"}}) |> Map.put("default", %{})
+    items = List.duplicate(%{"x" => %{"rect" => %{}}}, 400)
+    item = %{"switch" => %{"key" => "options.s", "cases" => cases}}
+
+    heavy = %{
+      "type" => "layout",
+      "name" => "heavy",
+      "opts" => %{"containers" => %{"list" => %{"items" => items, "item" => item}}}
+    }
+
+    bad = %{
+      "type" => "layout",
+      "name" => "bad",
+      "opts" => %{
+        "containers" => %{
+          "switch" => %{
+            "key" => "options.mode",
+            "cases" => %{"default" => [%{"playlist" => %{"cond" => %{"eq" => 1}}}]}
+          }
+        }
+      }
+    }
+
+    template = %{"type" => "group", "name" => "root", "components" => [heavy, bad]}
+
+    assert [
+             %{rule: "bindings-too-complex", severity: :warning},
+             %{
+               rule: "malformed-binding",
+               severity: :error,
+               path: "/template/components/1/opts/containers/switch/cases/default/0/playlist/cond"
+             }
+           ] = TemplateLint.check(%{"template" => template})
+  end
+
   # A layout whose list item reads `$.c[0]` `steps` times from a literal item of
   # `levels` nested `{c: [...]}` maps.
   defp indexed_key_layout(levels, steps) do
