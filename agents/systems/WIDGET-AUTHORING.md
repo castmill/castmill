@@ -90,9 +90,11 @@ Rules (`Ops`):
   template of `limits.templateBytes / 18` nodes (as many as fit in the template
   size limit). Each op is checked before it runs, from the sizes of what it adds
   and removes (including what it overwrites). Adds and removals count a value's
-  separators the same way (an object member its key as encoded JSON, with its
-  quotes and escapes, colon and comma; an array element its comma), so replacing a value only adds the size
-  difference and no sequence of ops lowers the estimate below the real size;
+  key and separator the same way (an object member its key as encoded JSON,
+  with its quotes and escapes, and colon; a comma only when its container
+  holds other members, since the only member of a container has none), so the
+  estimate is the exact size: replacing a value only adds the size difference
+  and no sequence of ops lowers the estimate below the real size;
   copies of a value into itself can't blow up a write. Ops that
   shrink a document already over budget still apply.
 - Every write runs `Validation.report/2` on the compiled draft, with the active
@@ -246,7 +248,11 @@ placeholder template that is never played.
     re-acquires locks already held (as do writers holding the slug's lock
     exclusively). Package installs likewise take their own slug exclusively
     and the owners of the directories the package references shared, all in
-    slug order before any row (`Packages.lock_assets/2`). Authoring writes
+    slug order before any row (`Packages.lock_assets/2`), after the network's
+    organizations and the network (`NetworkAccess.lock_network/1`): like
+    network deletion and authoring writes, they lock organizations before
+    asset locks, so an install, a clone and a network deletion never wait on
+    each other in a cycle. Authoring writes
     follow one lock order: organization,
     then the asset locks of every owner the current and the new content
     reference (sorted by slug, plus the widget's own slug), then the widget

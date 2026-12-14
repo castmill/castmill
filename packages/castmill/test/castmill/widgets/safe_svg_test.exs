@@ -32,7 +32,9 @@ defmodule Castmill.Widgets.SafeSvgTest do
             svg(~s|<style>text { font-family: "url(x)", 'a b'; fill: url("#g") }</style>|),
             ~s|<?xml version="1.0" encoding="UTF-8"?>| <>
               svg(
-                ~s|<metadata><rdf:RDF/></metadata><sodipodi:namedview/><g inkscape:label="a"/>|,
+                ~s|<metadata><rdf:RDF/></metadata><sodipodi:namedview/><g inkscape:label="a"/>| <>
+                  ~s|<g inkscape:label="Today's logo" sodipodi:docname='"logo".svg'/>| <>
+                  ~s|<g xml:id="Today's"/>|,
                 ~s| xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"| <>
                   ~s| xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"| <>
                   ~s| xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"|

@@ -196,13 +196,14 @@ defmodule Castmill.Widgets.Authoring.Ops do
     end
   end
 
-  # What `op` adds, as `{segments, value, key_bytes/2}`, and removes, as
+  # What `op` adds, as `{segments, value, key_bytes/3}`, and removes, as
   # `removal/3`s.
   defp change(doc, %{"op" => op, "path" => path} = op_map)
        when op in ~w(add replace) and is_map_key(op_map, "value") do
     case locate(doc, path) do
       {:ok, segs, _fixed} ->
-        {[{segs, op_map["value"], key_bytes(doc, segs)}], replaced(doc, segs, op == "add")}
+        {[{segs, op_map["value"], key_bytes(doc, segs, op == "add")}],
+         replaced(doc, segs, op == "add")}
 
       _ ->
         {[], []}
@@ -225,7 +226,7 @@ defmodule Castmill.Widgets.Authoring.Ops do
          {:ok, value} <- fetch(doc, from_segs),
          {:ok, base, moved} <- move_source(doc, op, from_segs, value),
          {:ok, segs, _} <- locate(base, path) do
-      {[{segs, value, key_bytes(base, segs)}], moved ++ replaced(base, segs, true)}
+      {[{segs, value, key_bytes(base, segs, true)}], moved ++ replaced(base, segs, true)}
     else
       _ -> {[], []}
     end
@@ -252,11 +253,11 @@ defmodule Castmill.Widgets.Authoring.Ops do
     end
   end
 
-  # The JSON bytes (with its key and separators, as `key_bytes/2` counts them
+  # The JSON bytes (with its key and separator, as `key_bytes/3` counts them
   # for what is added) and template nodes of `doc` that removing `value` at
   # `segs` takes away.
   defp removal(doc, segs, value) do
-    {json_bytes(value) + key_bytes(doc, segs),
+    {json_bytes(value) + key_bytes(doc, segs, false),
      Enum.count(nodes(doc["template"]), fn {node_segs, _} -> prefix?(segs, node_segs) end)}
   end
 
@@ -265,18 +266,29 @@ defmodule Castmill.Widgets.Authoring.Ops do
   defp extra_bytes(["template" | _], value), do: @node_bytes * node_count(value)
   defp extra_bytes(_segs, _value), do: 0
 
-  # What the value at `segs` of `doc` takes besides its JSON: an array element
-  # its comma, an object member its key as JSON (quoted and escaped), colon and
-  # comma. Adds and removals count the same, so the estimate can't drift below
-  # the real size.
-  defp key_bytes(doc, segs) do
+  # What the value at `segs` of `doc` takes besides its JSON: an object member
+  # its key as JSON (quoted and escaped) and colon, and either a comma when its
+  # container holds other members (written there, or removed from there, when
+  # an array element `inserts`). A container of n members has n - 1 commas, so
+  # the only member of one has none: adds, replacements and removals count the
+  # size exactly and the estimate can't drift from the real size.
+  defp key_bytes(doc, segs, inserts) do
     {parent_segs, [last]} = Enum.split(segs, -1)
 
     case fetch(doc, parent_segs) do
-      {:ok, list} when is_list(list) -> 1
-      _ -> json_bytes(last) + 2
+      {:ok, list} when is_list(list) ->
+        separator(length(list) - if(inserts, do: 0, else: 1))
+
+      {:ok, map} when is_map(map) ->
+        json_bytes(last) + 1 +
+          separator(map_size(map) - if(is_map_key(map, last), do: 1, else: 0))
+
+      _ ->
+        json_bytes(last) + 2
     end
   end
+
+  defp separator(others), do: if(others > 0, do: 1, else: 0)
 
   # The nodes in a value written to the template: a node or a list of them.
   defp node_count(list) when is_list(list), do: list |> Enum.map(&node_count/1) |> Enum.sum()

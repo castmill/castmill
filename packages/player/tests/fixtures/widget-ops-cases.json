@@ -1,5 +1,5 @@
 {
-  "$comment": "Widget draft op cases, shared by Castmill.Widgets.Authoring.Ops (packages/castmill/test/castmill/widgets/authoring/ops_test.exs) and the designer's TypeScript applyOps. Each case applies `ops` to `document`: either it fails at op index `error`, or the JSON pointers in `values` hold those values, those in `absent` do not exist, and the write touched (wrote) exactly the keys `touched` and read the other keys `reads`, in order (keys are JSON pointers anchored to the deepest node: `#<$id>/...`). Ops can't grow the document past a budget (8,000,000 bytes of JSON, and limits.templateBytes / 18 template nodes), checked before each op from what it adds and removes (a move onto itself neither; values and object keys counted as their encoded JSON, escapes included). Docs: agents/systems/WIDGET-AUTHORING.md.",
+  "$comment": "Widget draft op cases, shared by Castmill.Widgets.Authoring.Ops (packages/castmill/test/castmill/widgets/authoring/ops_test.exs) and the designer's TypeScript applyOps. Each case applies `ops` to `document`: either it fails at op index `error`, or the JSON pointers in `values` hold those values, those in `absent` do not exist, and the write touched (wrote) exactly the keys `touched` and read the other keys `reads`, in order (keys are JSON pointers anchored to the deepest node: `#<$id>/...`). Ops can't grow the document past a budget (8,000,000 bytes of JSON, and limits.templateBytes / 18 template nodes), checked before each op from what it adds and removes (a move onto itself neither; values and object keys counted as their encoded JSON, escapes included, and a comma only between members of a container). Docs: agents/systems/WIDGET-AUTHORING.md.",
   "document": {
     "template": {
       "$id": "root",
@@ -193,7 +193,10 @@
         {
           "op": "replace",
           "path": "node:b",
-          "value": { "type": "group", "components": [] }
+          "value": {
+            "type": "group",
+            "components": []
+          }
         }
       ],
       "values": {
@@ -761,6 +764,316 @@
         }
       ],
       "error": 17
+    },
+    {
+      "name": "adding the only member of a container takes no separator, even at the byte budget",
+      "ops": [
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/16",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/15",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/11",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/10",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/6",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/4",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/3",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/2",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/1",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "replace",
+          "path": "/fixtures/0/name",
+          "value": "Defaultxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        {
+          "op": "add",
+          "path": "/settings/a",
+          "value": ""
+        }
+      ],
+      "reads": [
+        "/fixtures/16",
+        "/fixtures/15",
+        "/fixtures/11",
+        "/fixtures/10",
+        "/fixtures/6",
+        "/fixtures/4",
+        "/fixtures/3",
+        "/fixtures/2",
+        "/fixtures/1"
+      ],
+      "touched": ["/fixtures", "/fixtures/0/name", "/settings/a"],
+      "values": {
+        "/settings/a": ""
+      }
+    },
+    {
+      "error": 28,
+      "name": "removing the only member of a container frees no separator",
+      "ops": [
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/16",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/15",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/11",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/10",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/6",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/4",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/3",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/2",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/1",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "replace",
+          "path": "/fixtures/0/name",
+          "value": "Defaultxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        {
+          "op": "remove",
+          "path": "/template/components/0/style/color"
+        },
+        {
+          "op": "replace",
+          "path": "/fixtures/0/name",
+          "value": "Defaultxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      ]
     },
     {
       "name": "copies stop at the template node budget",
