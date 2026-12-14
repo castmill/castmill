@@ -4,6 +4,7 @@ import { DeleteOrganization } from './delete-organization';
 import { OrganizationsService } from '../../services/organizations.service';
 import { store, setStore } from '../../store';
 import { dropOrganization } from '../../utils/organization-membership';
+import { startAuthSession } from '../../components/auth-session';
 
 const navigate = vi.fn();
 
@@ -197,6 +198,28 @@ describe('DeleteOrganization', () => {
     expect(mockToast.success).toHaveBeenCalledWith(
       'organization.delete.deleted:Org org-1'
     );
+  });
+
+  it('ignores a deletion that finishes after the user signed out', async () => {
+    const deletion = deferred<void>();
+    vi.mocked(OrganizationsService.deleteOrganization).mockReturnValue(
+      deletion.promise
+    );
+
+    const { input, confirm } = openDialog();
+    fireEvent.input(input, { target: { value: 'Corner Shop' } });
+    fireEvent.click(confirm());
+
+    // A new session (here: another sign-in) has loaded its organizations.
+    startAuthSession();
+    setStore('organizations', 'data', [org('org-1'), org('org-9')]);
+    deletion.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(OrganizationsService.getAll).not.toHaveBeenCalled();
+    expect(organizationIds()).toEqual(['org-1', 'org-9']);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(mockToast.success).not.toHaveBeenCalled();
   });
 
   it('cannot be dismissed while deleting', async () => {

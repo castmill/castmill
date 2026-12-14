@@ -56,10 +56,8 @@ import { SupportExtendForm } from '../../components/support-access/support-exten
 import supportStyles from '../../components/support-access/support-access.module.scss';
 import { supportAccessErrorMessage } from '../../utils/support-access';
 import { useDialogSession } from '../../hooks/useDialogSession';
-import {
-  dropOrganization,
-  reloadOrganizations,
-} from '../../utils/organization-membership';
+import { reloadAfterLeaving } from '../../utils/organization-membership';
+import { pinAuthSession } from '../../components/auth-session';
 import {
   type OrganizationConfirmationTarget,
   useOrganizationConfirmation,
@@ -588,11 +586,14 @@ export const OrganizationMembersView = (props: {
     organization,
     item: userId,
   }: OrganizationConfirmationTarget<string>) => {
+    const sessionCurrent = pinAuthSession();
     try {
       await OrganizationsService.removeMemberFromOrganization(
         organization.id,
         userId
       );
+      // Signed out (or in as someone else) meanwhile: nothing left to do.
+      if (!sessionCurrent()) return;
 
       toast.success(
         t('organization.messages.leftOrganization', {
@@ -608,11 +609,11 @@ export const OrganizationMembersView = (props: {
         return;
       }
 
-      // Drop it first so a list fetched before the leave cannot restore it.
-      dropOrganization(organization.id);
-      const updatedOrganizations =
-        (await reloadOrganizations().catch(() => undefined)) ??
-        store.organizations.data;
+      const updatedOrganizations = await reloadAfterLeaving(
+        organization.id,
+        sessionCurrent
+      );
+      if (!updatedOrganizations) return;
 
       // Navigate to another organization or login page
       if (updatedOrganizations.length > 0) {
@@ -628,6 +629,7 @@ export const OrganizationMembersView = (props: {
         navigate('/login', { replace: true });
       }
     } catch (error) {
+      if (!sessionCurrent()) return;
       const errorMessage = resolveRemoveMemberError(error);
       toast.error(errorMessage);
     }

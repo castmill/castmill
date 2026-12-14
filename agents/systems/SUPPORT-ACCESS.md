@@ -524,12 +524,19 @@ Code lives in `packages/dashboard/src`:
   the HTTP response.
 - **Organization list writes.** Every write of a fetched organization list
   goes through `reloadOrganizations()` (ProtectedRoute's initial load, which
-  passes a selection function; leave and delete, which call
-  `dropOrganization()` first). It applies only the newest reload, refetches
+  passes a selection function; leave, banner Leave and delete, through
+  `reloadAfterLeaving()`). It applies only the newest reload, refetches
   when an organization was dropped meanwhile, and ignores answers for a
   sign-in session that has ended (`getAuthSession()`); a superseded call
   resolves with the newer call's list. `resetSession()` clears
   `store.organizations`.
+- **After leaving or deleting.** Requests that end the user's own
+  membership pin the session (`pinAuthSession()`) before the request and
+  do nothing (no toast, drop or navigation) once it changed. They then call
+  `reloadAfterLeaving()`, which reloads instead of dropping so the server's
+  current memberships win (access granted again before the response stays
+  listed); it drops the organization only when the reload fails. Only the
+  role-checked `membership_ended` push drops without reloading.
 - **Members page loads.** The page stays mounted when the organization
   changes, so the members, users quota and support loaders each keep only
   their latest response for the current organization (`useDialogSession`

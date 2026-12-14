@@ -16,6 +16,7 @@ import { createSignal } from 'solid-js';
 import type { AddonRole } from '../../utils/addon-access';
 import { setStore } from '../../store/store';
 import { dropOrganization } from '../../utils/organization-membership';
+import { startAuthSession } from '../../components/auth-session';
 
 const deferred = <T,>() => {
   let resolve!: (value: T) => void;
@@ -348,6 +349,49 @@ describe('OrganizationMembersView - leave organization', () => {
     // The list fetched before the drop was refetched, not applied.
     expect(OrganizationsService.getAll).toHaveBeenCalledTimes(2);
     expect(applied.at(-1)).toEqual(['org-2']);
+  });
+
+  it('ignores a leave that finishes after the user signed out', async () => {
+    mockStore.organizations.data = [
+      { id: 'org-1', name: 'Test Organization' },
+      { id: 'org-2', name: 'Other Org' },
+    ] as any;
+    vi.mocked(OrganizationsService.fetchMembers).mockResolvedValue({
+      count: 2,
+      data: [
+        {
+          user: { id: 'user-1', name: 'Alice', email: 'member@example.com' },
+          user_id: 'user-1',
+          role: 'member',
+        },
+        {
+          user: { id: 'user-2', name: 'Bob', email: 'admin@example.com' },
+          user_id: 'user-2',
+          role: 'admin',
+        },
+      ],
+    });
+    const organizations = deferred<any[]>();
+    vi.mocked(OrganizationsService.getAll).mockReturnValueOnce(
+      organizations.promise
+    );
+
+    renderComponent();
+    fireEvent.click(
+      await screen.findByRole('button', { name: /leave organization/i })
+    );
+    await waitFor(() =>
+      expect(OrganizationsService.getAll).toHaveBeenCalledTimes(1)
+    );
+
+    // Signing out empties the store; the reload answers afterwards.
+    startAuthSession();
+    mockStore.organizations.data = [];
+    organizations.resolve([{ id: 'org-2', name: 'Other Org' }]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(toastSpies.info).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   it('allows an admin to leave when another admin exists', async () => {

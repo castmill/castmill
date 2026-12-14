@@ -9,14 +9,10 @@ import {
 } from '@castmill/ui-common';
 
 import { OrganizationsService } from '../../services/organizations.service';
-import { store } from '../../store';
-import {
-  dropOrganization,
-  reloadOrganizations,
-} from '../../utils/organization-membership';
+import { reloadAfterLeaving } from '../../utils/organization-membership';
+import { pinAuthSession } from '../../components/auth-session';
 import { useI18n } from '../../i18n';
 import { useOrganizationConfirmation } from '../../hooks/useOrganizationConfirmation';
-import { Organization } from '../../interfaces/organization';
 import styles from './delete-organization.module.scss';
 
 interface DeleteOrganizationProps {
@@ -69,19 +65,18 @@ export const DeleteOrganization: Component<DeleteOrganizationProps> = (
     }
   };
 
-  // After the organization is gone: drop it, reload the user's
-  // organizations and leave its pages. If reloading fails, the deleted
-  // organization stays dropped.
-  const leaveDeletedOrganization = async (organizationId: string) => {
-    dropOrganization(organizationId);
-    let organizations: Organization[] | undefined;
-    try {
-      organizations = await reloadOrganizations();
-    } catch {
-      organizations = undefined;
-    }
-
-    const next = (organizations ?? store.organizations.data)[0];
+  // After the organization is gone: reload the user's organizations and
+  // leave its pages. If reloading fails, the deleted organization is dropped.
+  const leaveDeletedOrganization = async (
+    organizationId: string,
+    sessionCurrent: () => boolean
+  ) => {
+    const organizations = await reloadAfterLeaving(
+      organizationId,
+      sessionCurrent
+    );
+    if (!organizations) return;
+    const next = organizations[0];
     navigate(next ? `/org/${next.id}` : '/', { replace: true });
   };
 
@@ -89,19 +84,22 @@ export const DeleteOrganization: Component<DeleteOrganizationProps> = (
     const target = organization();
     if (!target || !nameMatches() || deleting()) return;
     setDeleting(true);
+    const sessionCurrent = pinAuthSession();
 
     try {
       await OrganizationsService.deleteOrganization(target.id, typedName());
     } catch (error) {
       setDeleting(false);
+      if (!sessionCurrent()) return;
       toast.error(errorMessage(error));
       return;
     }
 
-    toast.success(t('organization.delete.deleted', { name: target.name }));
     setDeleting(false);
+    if (!sessionCurrent()) return;
+    toast.success(t('organization.delete.deleted', { name: target.name }));
     close();
-    await leaveDeletedOrganization(target.id);
+    await leaveDeletedOrganization(target.id, sessionCurrent);
   };
 
   return (

@@ -18,3 +18,13 @@ export function getAuthSession(): object {
 export function startAuthSession(): void {
   setAuthSession({});
 }
+
+/**
+ * Pins the current session: the returned check tells whether it is still
+ * current. Take it before a request so its outcome is ignored once the user
+ * signed out or another sign-in started.
+ */
+export function pinAuthSession(): () => boolean {
+  const session = authSession();
+  return () => authSession() === session;
+}

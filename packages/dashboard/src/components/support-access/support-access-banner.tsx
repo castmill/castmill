@@ -6,7 +6,8 @@ import { store } from '../../store/store';
 import { useI18n } from '../../i18n';
 import { SupportAccessService } from '../../services/support-access.service';
 import { useOrganizationConfirmation } from '../../hooks/useOrganizationConfirmation';
-import { dropOrganization } from '../../utils/organization-membership';
+import { reloadAfterLeaving } from '../../utils/organization-membership';
+import { pinAuthSession } from '../auth-session';
 import { supportAccessErrorMessage } from '../../utils/support-access';
 import styles from './support-access-banner.module.scss';
 
@@ -38,8 +39,10 @@ export const SupportAccessBanner: Component = () => {
     if (!target) return;
     const { organization, item: grantId } = target;
     setLeaving(true);
+    const sessionCurrent = pinAuthSession();
     try {
       await SupportAccessService.end(organization.id, grantId);
+      if (!sessionCurrent()) return;
       confirmLeave.close();
       toast.success(
         t('organization.messages.leftOrganization', {
@@ -47,9 +50,11 @@ export const SupportAccessBanner: Component = () => {
         })
       );
       // Leaving the current organization redirects to another one, or to
-      // the network's organizations when none is left.
-      dropOrganization(organization.id);
+      // the network's organizations when none is left. Reloaded, not
+      // dropped: the user may have been granted access again meanwhile.
+      await reloadAfterLeaving(organization.id, sessionCurrent);
     } catch (error) {
+      if (!sessionCurrent()) return;
       toast.error(supportAccessErrorMessage(t, error));
     } finally {
       setLeaving(false);

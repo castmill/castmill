@@ -5,7 +5,7 @@
  * organization URL that is no longer in the list.
  */
 import { getUser } from '../components/auth';
-import { getAuthSession } from '../components/auth-session';
+import { getAuthSession, pinAuthSession } from '../components/auth-session';
 import { OrganizationsService } from '../services/organizations.service';
 import { loadPermissions } from '../hooks/usePermissions';
 import { store, setStore } from '../store/store';
@@ -110,6 +110,32 @@ export const dropOrganization = (organizationId: string) => {
   applyOrganizations(
     store.organizations.data.filter((org) => org.id !== organizationId)
   );
+};
+
+/**
+ * Updates the organization list after a request of this dashboard ended the
+ * user's membership in `organizationId` (leaving it, deleting it).
+ * `sessionCurrent` is a `pinAuthSession()` check taken before the request.
+ *
+ * Reloads instead of dropping, so the server's current memberships win: a
+ * membership that started again before the response arrived (e.g. a new
+ * support access grant) stays listed. The organization is only dropped when
+ * reloading fails. Resolves with the user's organizations, or `undefined`
+ * when the session changed, in which case the caller must not act on the
+ * outcome (no toasts, no navigation).
+ */
+export const reloadAfterLeaving = async (
+  organizationId: string,
+  sessionCurrent: () => boolean = pinAuthSession()
+): Promise<Organization[] | undefined> => {
+  if (!sessionCurrent()) return undefined;
+  try {
+    return await reloadOrganizations();
+  } catch {
+    if (!sessionCurrent()) return undefined;
+    dropOrganization(organizationId);
+    return store.organizations.data;
+  }
 };
 
 /**

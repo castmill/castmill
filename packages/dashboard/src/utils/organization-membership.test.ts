@@ -2,10 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { store, setStore } from '../store/store';
 import { OrganizationsService } from '../services/organizations.service';
 import { loadPermissions } from '../hooks/usePermissions';
-import { startAuthSession } from '../components/auth-session';
+import { pinAuthSession, startAuthSession } from '../components/auth-session';
 import {
   dropOrganization,
   refreshOrganizationAccess,
+  reloadAfterLeaving,
   reloadOrganizations,
 } from './organization-membership';
 
@@ -216,5 +217,52 @@ describe('organization membership sync', () => {
     // Without an organization (after a reconnect), the selected one's.
     await refreshOrganizationAccess();
     expect(loadPermissions).toHaveBeenCalledWith('b', { keepCurrent: true });
+  });
+
+  describe('reloadAfterLeaving', () => {
+    const ids = () => store.organizations.data.map((o) => o.id);
+
+    it('applies the server list, keeping a membership that started again', async () => {
+      vi.mocked(OrganizationsService.getAll).mockResolvedValue([
+        org('a'),
+        org('b'),
+      ]);
+      await expect(reloadAfterLeaving('b')).resolves.toEqual([
+        org('a'),
+        org('b'),
+      ]);
+      expect(ids()).toEqual(['a', 'b']);
+      expect(store.organizations.selectedId).toBe('b');
+    });
+
+    it('drops the organization when reloading fails', async () => {
+      vi.mocked(OrganizationsService.getAll).mockRejectedValue(
+        new Error('offline')
+      );
+      await expect(reloadAfterLeaving('b')).resolves.toEqual([org('a')]);
+      expect(ids()).toEqual(['a']);
+    });
+
+    it('does nothing for a session that ended before the answer', async () => {
+      const sessionCurrent = pinAuthSession();
+      startAuthSession();
+      await expect(
+        reloadAfterLeaving('b', sessionCurrent)
+      ).resolves.toBeUndefined();
+      expect(OrganizationsService.getAll).not.toHaveBeenCalled();
+      expect(ids()).toEqual(['a', 'b']);
+    });
+
+    it('does not drop when the session ends while reloading', async () => {
+      let reject!: (error: Error) => void;
+      vi.mocked(OrganizationsService.getAll).mockReturnValue(
+        new Promise((_, rej) => (reject = rej))
+      );
+      const leaving = reloadAfterLeaving('b');
+      startAuthSession();
+      reject(new Error('unauthorized'));
+      await expect(leaving).resolves.toBeUndefined();
+      expect(ids()).toEqual(['a', 'b']);
+    });
   });
 });
