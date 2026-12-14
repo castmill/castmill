@@ -326,8 +326,10 @@ describe('template lint', () => {
       const keys = Array.from({ length: count }, (_, i) => `k${i}`);
       const filter: Record<string, string> = {};
       const schema: Record<string, string> = {};
-      for (const key of keys)
-        ((filter[`data.${key}`] = 'x'), (schema[key] = 'string'));
+      for (const key of keys) {
+        filter[`data.${key}`] = 'x';
+        schema[key] = 'string';
+      }
       const indexOf = Array.prototype.indexOf;
       let scanned = 0;
       Array.prototype.indexOf = function (this: any[], ...args: any[]) {
