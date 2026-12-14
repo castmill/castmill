@@ -459,7 +459,10 @@ defmodule Castmill.AndromoteTest do
       assert state.membership_expires_at == expires_at
 
       assert {:stop, :normal, _} =
-               CastmillWeb.AndromoteRelaySocket.handle_info(:membership_expired, state)
+               CastmillWeb.AndromoteRelaySocket.handle_info(
+                 {:membership_expired, expires_at},
+                 state
+               )
 
       session = session |> Ecto.Changeset.change(device_id: nil) |> Repo.update!()
       assert {:ok, _} = CastmillWeb.AndromoteRelaySocket.connect(params)
@@ -568,6 +571,29 @@ defmodule Castmill.AndromoteTest do
       Castmill.Organizations.delete_membership(child.id, user.id)
       Castmill.Organizations.broadcast_membership_ended(user.id, child.id)
       assert_receive {:membership_ended, _} = message
+      assert {:ok, ^state} = CastmillWeb.AndromoteRelaySocket.handle_info(message, state)
+    end
+
+    test "a stale expiry timer does not close a viewer whose deadline moved", %{
+      device: device,
+      user: user,
+      organization: org
+    } do
+      {:ok, membership} = Castmill.Organizations.add_user(org.id, user.id, :admin)
+      expires_at = DateTime.utc_now() |> DateTime.add(2) |> DateTime.truncate(:second)
+      membership = membership |> Ecto.Changeset.change(expires_at: expires_at) |> Repo.update!()
+      {:ok, session} = Andromote.create_session(device.id, user.id)
+      state = init_viewer!(session, user)
+      assert state.membership_expires_at == expires_at
+
+      # The membership is extended to no expiry; the timer for the old deadline
+      # still fires and must not close the relay.
+      membership |> Ecto.Changeset.change(expires_at: nil) |> Repo.update!()
+
+      assert {:ok, %{membership_expires_at: nil} = state} =
+               CastmillWeb.AndromoteRelaySocket.handle_info(:reauthorize, state)
+
+      assert_receive message, 3_000
       assert {:ok, ^state} = CastmillWeb.AndromoteRelaySocket.handle_info(message, state)
     end
 

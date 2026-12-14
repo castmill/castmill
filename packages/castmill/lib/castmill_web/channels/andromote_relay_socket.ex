@@ -106,7 +106,15 @@ defmodule CastmillWeb.AndromoteRelaySocket do
       else: {:push, {:binary, frame}, state}
   end
 
-  def handle_info(:membership_expired, state), do: {:stop, :normal, state}
+  # Reauthorization can move the deadline (later, or none), so a timer set
+  # for an earlier deadline is stale and is ignored.
+  def handle_info(
+        {:membership_expired, expires_at},
+        %{membership_expires_at: expires_at} = state
+      ),
+      do: {:stop, :normal, state}
+
+  def handle_info({:membership_expired, _stale}, state), do: {:ok, state}
 
   def handle_info({:membership_ended, _organization_id}, state), do: reauthorize(state)
   def handle_info(:reauthorize, state), do: reauthorize(state)
@@ -154,7 +162,7 @@ defmodule CastmillWeb.AndromoteRelaySocket do
 
   defp schedule_expiry(expires_at) do
     delay = max(DateTime.diff(expires_at, DateTime.utc_now(), :millisecond), 0)
-    Process.send_after(self(), :membership_expired, delay)
+    Process.send_after(self(), {:membership_expired, expires_at}, delay)
   end
 
   defp watch_memberships?(state), do: state.role == "viewer" and not state.is_root
