@@ -28,6 +28,7 @@ defmodule CastmillWeb.AndromoteRelaySocket do
                session: session,
                role: role,
                user_id: user_id,
+               is_root: is_root,
                membership_expires_at: expires_at,
                ip: peer_ip(connect_info),
                handle: nil,
@@ -45,9 +46,15 @@ defmodule CastmillWeb.AndromoteRelaySocket do
 
   @impl true
   def init(state) do
-    if state.membership_expires_at do
-      delay = max(DateTime.diff(state.membership_expires_at, DateTime.utc_now(), :millisecond), 0)
-      Process.send_after(self(), :membership_expired, delay)
+    schedule_expiry(state.membership_expires_at)
+
+    # A viewer's access ends with a membership or support grant before its
+    # expiry too (removal, revocation): `Organizations.broadcast_membership_ended/2`
+    # tells this process, which checks the access again. The check is repeated
+    # once here, so a membership that ended since `connect/1` is not missed.
+    if watch_memberships?(state) do
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "users:#{state.user_id}")
+      send(self(), :reauthorize)
     end
 
     send(self(), :attach)
@@ -101,6 +108,9 @@ defmodule CastmillWeb.AndromoteRelaySocket do
 
   def handle_info(:membership_expired, state), do: {:stop, :normal, state}
 
+  def handle_info({:membership_ended, _organization_id}, state), do: reauthorize(state)
+  def handle_info(:reauthorize, state), do: reauthorize(state)
+
   def handle_info({:andromote_relay, :close, frame}, state), do: close(frame, state)
 
   def handle_info({:DOWN, _, :process, pid, _}, %{handle: pid} = state) do
@@ -138,6 +148,28 @@ defmodule CastmillWeb.AndromoteRelaySocket do
   defp close(frame, state) do
     send(self(), :stop)
     {:push, {:binary, frame}, %{state | handle: nil}}
+  end
+
+  defp schedule_expiry(nil), do: :ok
+
+  defp schedule_expiry(expires_at) do
+    delay = max(DateTime.diff(expires_at, DateTime.utc_now(), :millisecond), 0)
+    Process.send_after(self(), :membership_expired, delay)
+  end
+
+  defp watch_memberships?(state), do: state.role == "viewer" and not state.is_root
+
+  # Access may come from a membership in another organization of the line
+  # (see `organization_deadline/3`), so any ended membership is checked.
+  defp reauthorize(state) do
+    case authorized_deadline(state.session, state.role, state.user_id, state.is_root) do
+      {:ok, expires_at} ->
+        if expires_at != state.membership_expires_at, do: schedule_expiry(expires_at)
+        {:ok, %{state | membership_expires_at: expires_at}}
+
+      :expired ->
+        close(Relay.system_frame(%{t: "ended", reason: "revoked"}), state)
+    end
   end
 
   defp authorized_deadline(_session, "device", _user_id, _is_root), do: {:ok, nil}

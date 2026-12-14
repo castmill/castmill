@@ -506,6 +506,93 @@ defmodule Castmill.AndromoteTest do
                  connect_info: %{}
                })
     end
+
+    # Connects a viewer and runs the socket's init in the test process, which
+    # then receives what the socket process would.
+    defp init_viewer!(session, user) do
+      token = Andromote.sign_relay_token(session.id, "viewer", user.id)
+
+      {:ok, state} =
+        CastmillWeb.AndromoteRelaySocket.connect(%{
+          params: %{"token" => token},
+          connect_info: %{}
+        })
+
+      {:ok, state} = CastmillWeb.AndromoteRelaySocket.init(state)
+      assert_receive :reauthorize
+      assert {:ok, state} = CastmillWeb.AndromoteRelaySocket.handle_info(:reauthorize, state)
+      assert_receive :attach
+      state
+    end
+
+    test "viewer relay closes when support access is revoked before it expires", %{
+      device: device,
+      organization: org
+    } do
+      manager = user_fixture(%{network_id: org.network_id, network_role: :manager})
+      {:ok, grant} = Castmill.SupportAccess.grant(org, manager, actor_id: manager.id)
+      {:ok, session} = Andromote.create_session(device.id, manager.id)
+      state = init_viewer!(session, manager)
+      assert state.membership_expires_at
+
+      {:ok, _} = Castmill.SupportAccess.end_grant(grant, :revoked, manager.id)
+
+      org_id = org.id
+      assert_receive {:membership_ended, ^org_id} = message
+
+      assert {:push, {:binary, frame}, _} =
+               CastmillWeb.AndromoteRelaySocket.handle_info(message, state)
+
+      assert IO.iodata_to_binary(frame) =~ ~s("reason":"revoked")
+      assert_receive :stop
+    end
+
+    test "viewer relay stays open when access remains after a membership ends", %{
+      device: device,
+      user: user,
+      organization: org
+    } do
+      {:ok, _} = Castmill.Organizations.add_user(org.id, user.id, :admin)
+
+      child =
+        Castmill.OrganizationsFixtures.organization_fixture(%{
+          network_id: org.network_id,
+          organization_id: org.id,
+          name: "Child"
+        })
+
+      {:ok, _} = Castmill.Organizations.add_user(child.id, user.id, :member)
+      {:ok, session} = Andromote.create_session(device.id, user.id)
+      state = init_viewer!(session, user)
+
+      Castmill.Organizations.delete_membership(child.id, user.id)
+      Castmill.Organizations.broadcast_membership_ended(user.id, child.id)
+      assert_receive {:membership_ended, _} = message
+      assert {:ok, ^state} = CastmillWeb.AndromoteRelaySocket.handle_info(message, state)
+    end
+
+    test "a membership that ends between connect and init closes the viewer relay", %{
+      device: device,
+      user: user,
+      organization: org
+    } do
+      {:ok, _} = Castmill.Organizations.add_user(org.id, user.id, :admin)
+      {:ok, session} = Andromote.create_session(device.id, user.id)
+      token = Andromote.sign_relay_token(session.id, "viewer", user.id)
+
+      {:ok, state} =
+        CastmillWeb.AndromoteRelaySocket.connect(%{
+          params: %{"token" => token},
+          connect_info: %{}
+        })
+
+      Castmill.Organizations.delete_membership(org.id, user.id)
+      {:ok, state} = CastmillWeb.AndromoteRelaySocket.init(state)
+      assert_receive :reauthorize
+
+      assert {:push, {:binary, _}, _} =
+               CastmillWeb.AndromoteRelaySocket.handle_info(:reauthorize, state)
+    end
   end
 
   describe "self-update" do

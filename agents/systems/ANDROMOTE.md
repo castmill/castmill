@@ -204,6 +204,13 @@ Relay tokens are `Phoenix.Token`s (salt `"andromote relay"`, `max_age` 120 s)
 containing `%{s: session_id, r: "device" | "viewer", u: user_id | nil}`. They
 are single purpose: the relay rejects tokens for ended sessions.
 
+A viewer connection is authorized when it connects and closes when the first
+temporary membership (or support grant) that may have authorized it expires.
+It also listens on `users:<user_id>`: when a membership of the user ends early
+(removal, revoked support access; `Organizations.broadcast_membership_ended/2`,
+sent after commit), it checks the access again and, if it is gone, closes with
+an `ended` frame (`reason: "revoked"`).
+
 ## Relay WebSocket
 
 URL: `<base>/andromote/relay/websocket?token=<relay token>` (`ws`/`wss` matching
