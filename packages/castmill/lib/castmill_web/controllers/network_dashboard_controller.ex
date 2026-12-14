@@ -745,7 +745,11 @@ defmodule CastmillWeb.NetworkDashboardController do
              email,
              role,
              nil,
-             SupportAccess.onboard_invite_opts(conn.assigns.current_user.id, organization)
+             SupportAccess.onboard_invite_opts(
+               conn.assigns.current_user.id,
+               organization,
+               staff_role
+             )
            ) do
       # Only the invitee gets a manager's invitation link (by email): a
       # manager holding it could accept it with their own account.

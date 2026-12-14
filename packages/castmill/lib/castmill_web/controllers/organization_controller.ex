@@ -725,11 +725,15 @@ defmodule CastmillWeb.OrganizationController do
           "role" => role
         } = params
       ) do
+    # The sender may not accept the invitation.
+    sender = conn.assigns[:current_user]
+
     case Organizations.invite_user(
            organization_id,
            email,
            role,
-           params["membership_duration_seconds"]
+           params["membership_duration_seconds"],
+           invited_by: sender && sender.id
          ) do
       {:ok, _} ->
         conn

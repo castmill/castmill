@@ -502,6 +502,52 @@ defmodule Castmill.SupportAccessTest do
       refute Teams.user_in_team?(team.id, member.email)
     end
 
+    # The window cleanup revokes starts at the membership's `inserted_at`,
+    # compared with team invitations stamped by the database clock.
+    test "are judged against memberships stamped with the database clock" do
+      assert {[:inserted_at, :updated_at], {Repo, :db_now, []}} in OrganizationsUsers.__schema__(
+               :autogenerate
+             )
+    end
+
+    # Cleanup finds the invitations addressed to the user by the email they
+    # have when access ends; one they sent themselves is refused to them
+    # whatever their email is when they accept it.
+    test "sent by the user to themselves cannot be accepted after an email change", %{
+      organization: org,
+      manager: manager,
+      team: team
+    } do
+      grant = grant!(org, manager)
+      original = manager.email
+
+      {:ok, token} =
+        Teams.add_invitation_to_team(org.id, team.id, original, :member, invited_by: manager.id)
+
+      {:ok, renamed} = Accounts.update_user(manager, %{email: "renamed-#{original}"})
+      assert {:ok, _} = SupportAccess.end_grant(grant, :revoked, nil)
+      {:ok, _} = Accounts.update_user(renamed, %{email: original})
+
+      assert {:error, :own_invitation} = Teams.accept_invitation(token, manager.id)
+      refute Teams.user_in_team?(team.id, original)
+    end
+
+    test "sent by someone else to the user can be accepted", %{
+      organization: org,
+      customer: customer,
+      team: team
+    } do
+      member = user_fixture(%{network_id: org.network_id})
+
+      {:ok, token} =
+        Teams.add_invitation_to_team(org.id, team.id, member.email, :member,
+          invited_by: customer.id
+        )
+
+      assert {:ok, _} = Teams.accept_invitation(token, member.id)
+      assert Teams.user_in_team?(team.id, member.email)
+    end
+
     test "of a removed member are revoked", %{organization: org, customer: customer, team: team} do
       member = user_fixture(%{network_id: org.network_id})
       other = organization_fixture(%{network_id: org.network_id})
@@ -512,6 +558,45 @@ defmodule Castmill.SupportAccessTest do
       assert {:ok, _} = Organizations.remove_user(org.id, member.id, actor_id: customer.id)
       assert {:error, "Invalid token"} = Teams.accept_invitation(token, member.id)
       refute Teams.user_in_team?(team.id, member.email)
+    end
+  end
+
+  describe "onboarding invitations" do
+    defp onboard_invite(org, staff, email, role) do
+      Organizations.invite_user(
+        org.id,
+        email,
+        :admin,
+        nil,
+        SupportAccess.onboard_invite_opts(staff.id, org, role)
+      )
+    end
+
+    # The caller was authorized with a network role that changed before the
+    # invitation's locks: what it allowed (who to invite, whether to return
+    # the link) followed from the old role.
+    test "are refused when the sender's network role is not the one checked", %{
+      organization: org,
+      manager: manager
+    } do
+      grant!(org, manager)
+      assert {:error, :unauthorized} = onboard_invite(org, manager, "new@example.com", :admin)
+      assert {:ok, _} = onboard_invite(org, manager, "new@example.com", :manager)
+    end
+
+    test "cannot be accepted by their sender", %{organization: org, manager: manager} do
+      grant = grant!(org, manager, origin: :onboarding)
+      mailbox = "unused-#{manager.email}"
+      {:ok, token} = onboard_invite(org, manager, mailbox, :manager)
+      {:ok, _} = SupportAccess.end_grant(grant, :left, manager.id)
+      {:ok, _} = Accounts.update_user(manager, %{email: mailbox})
+
+      assert {:error, :own_invitation} = Organizations.accept_invitation(token, manager.id)
+      assert Organizations.get_user_role(org.id, manager.id) == nil
+
+      invitee = user_fixture(%{network_id: org.network_id, email: "invitee-#{mailbox}"})
+      {:ok, token} = onboard_invite(org, manager, invitee.email, :manager)
+      assert {:ok, _} = Organizations.accept_invitation(token, invitee.id)
     end
   end
 

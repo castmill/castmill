@@ -13,6 +13,8 @@ defmodule Castmill.Teams.Invitation do
     field :role, Ecto.Enum, values: [:admin, :member, :installer], default: :member
 
     belongs_to :team, Castmill.Teams.Team
+    # Who sent it (nil for older invitations): they may not accept it.
+    field :invited_by_id, Ecto.UUID
 
     timestamps()
   end

@@ -323,7 +323,11 @@ defmodule Castmill.SupportAccessLockingTest do
       email,
       :admin,
       nil,
-      SupportAccess.onboard_invite_opts(staff.id, org)
+      SupportAccess.onboard_invite_opts(
+        staff.id,
+        org,
+        Castmill.Networks.network_role(staff.id, org.network_id)
+      )
     )
   end
 
@@ -377,6 +381,42 @@ defmodule Castmill.SupportAccessLockingTest do
 
     assert_receive :demoted, 5_000
     inviting = in_own_session(fn -> invite_as_staff(org, manager, "new-admin@example.com") end)
+    await_lock_waiters(1)
+    send(demoting.pid, :commit)
+
+    assert {:ok, _} = Task.await(demoting, 5_000)
+    assert {:error, :unauthorized} = Task.await(inviting, 5_000)
+
+    refute Repo.exists?(
+             from(i in Castmill.Organizations.OrganizationsInvitation,
+               where: i.organization_id == ^org.id and i.email == "new-admin@example.com"
+             )
+           )
+  end
+
+  # A network admin onboarding through a grant is demoted to manager while
+  # the invitation waits for their network membership: the network
+  # dashboard allowed it (invitee, returned link) for an admin, so it is
+  # refused although a manager with a grant may invite too.
+  test "an organization invitation from an admin demoted to manager meanwhile is refused",
+       %{organization: org, network: network, staff_admin: staff_admin} do
+    {:ok, _grant} = SupportAccess.grant(org, staff_admin, actor_id: staff_admin.id)
+    parent = self()
+
+    demoting =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          {:ok, _} = Castmill.Networks.set_network_role(staff_admin.id, network.id, :manager)
+          send(parent, :demoted)
+          receive do: (:commit -> :ok)
+        end)
+      end)
+
+    assert_receive :demoted, 5_000
+
+    inviting =
+      in_own_session(fn -> invite_as_staff(org, staff_admin, "new-admin@example.com") end)
+
     await_lock_waiters(1)
     send(demoting.pid, :commit)
 
@@ -601,6 +641,57 @@ defmodule Castmill.SupportAccessLockingTest do
 
     await_lock_waiters(1)
     deleting = in_own_session(fn -> Castmill.Accounts.delete_user(manager.id) end)
+    await_lock_waiters(2)
+    send(holding.pid, :release)
+
+    assert {:ok, _} = Task.await(holding, 5_000)
+    assert {:ok, _token} = Task.await(inviting, 5_000)
+    assert {:ok, _} = Task.await(deleting, 5_000)
+  end
+
+  # The team invitation holds the inviter's membership row while it writes
+  # the invitation; recording its sender must not also lock the inviter's
+  # users row, which the account deletion locks before the membership.
+  test "a team invitation racing the inviter's account deletion does not deadlock",
+       %{organization: org, co_admin: inviter} do
+    {:ok, _} = Organizations.add_user(org.id, inviter.id, :admin)
+    team = team_fixture(%{organization_id: org.id, name: "Deleting inviter"})
+    parent = self()
+
+    # Pins the inviter between its membership lock and the insert.
+    holding =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          Repo.one!(from(t in Teams.Team, where: t.id == ^team.id, lock: "FOR UPDATE"))
+          send(parent, :holding)
+          receive do: (:release -> :ok)
+        end)
+      end)
+
+    assert_receive :holding, 5_000
+
+    inviting =
+      in_own_session(fn ->
+        try do
+          Teams.add_invitation_to_team(org.id, team.id, "teammate@example.com", :member,
+            invited_by: inviter.id
+          )
+        rescue
+          error in Postgrex.Error -> {:raised, error.postgres.code}
+        end
+      end)
+
+    await_lock_waiters(1)
+
+    deleting =
+      in_own_session(fn ->
+        try do
+          Castmill.Accounts.delete_user(inviter.id)
+        rescue
+          error in Postgrex.Error -> {:raised, error.postgres.code}
+        end
+      end)
+
     await_lock_waiters(2)
     send(holding.pid, :release)
 

@@ -36,7 +36,14 @@ Because an accepted invitation is a permanent membership, a manager may not
 invite network staff (themselves included; `Networks.staff_email?/2`,
 case-insensitive, 403 `staff_invitee`), and a manager's invite response has
 no `token`: only the invitee gets the link, by email. Otherwise a manager
-could invite an address and accept the link with their own account.
+could invite an address and accept the link with their own account. Organization
+invitations (dashboard members page and network dashboard) and team
+invitations record their sender (`invited_by_id`, a nullable plain uuid with
+no foreign key, see the lock order below), and `Organizations.accept_invitation/2`
+and `Teams.accept_invitation/2` refuse it to its sender
+(`{:error, :own_invitation}`), whatever the sender's email is by then: an
+invitation gives access to someone else, so changing one's account email
+to the invited address does not turn it into one's own access.
 
 Other rules:
 
@@ -121,22 +128,29 @@ leave an invitation outside the revoked window. That helper is the shared
 and checks it in a later statement, so the database clock is read after any
 wait for the lock. Creating a team from the dashboard (`Teams.create_team/3`
 with `authorize: true`, every caller but root) re-runs the dashboard's
-`teams:create` check for the creator once the team and its creator
-membership are written (`Organizations.lock_access?/4`: the membership row
-is locked, last as in the lock order, then `has_access/4`, so parent-org
-admins and explicit grants still pass), so a creator whose access ended
-meanwhile creates nothing, and a removal that starts later waits and
-deletes the new team membership. Team invitations are stamped
-with the database clock (`Repo.db_now/0`), as `ended_at`, membership expiry
-and the window cleanup revokes are, so a skewed app node clock cannot move
-one outside the other. Network staff inviting to an organization pass
-`SupportAccess.onboard_invite_opts/2` to `Organizations.invite_user/5`: its
+`teams:create` check for the creator once the team is written
+(`Organizations.lock_access?/4`: the membership row is locked, last as in
+the lock order, then `has_access/4`, so parent-org members and explicit
+grants still pass), so a creator whose access ended meanwhile creates
+nothing, and a removal that starts later waits and deletes the new team
+membership. Only a creator with a membership of the team's organization
+joins the team as its admin: access through a parent organization or an
+explicit grant is not removed with the organization's memberships, so a
+team membership derived from it would outlive it. Team invitations and memberships
+(`OrganizationsUsers` timestamps autogenerate with `Repo.db_now/0`) are
+stamped with the database clock, as `ended_at`, membership expiry and the
+window cleanup revokes are, so a skewed app node clock cannot move one
+outside the other. Network staff inviting to an organization pass
+`SupportAccess.onboard_invite_opts/3` (with the network role the
+controller authorized them with) to `Organizations.invite_user/5`: its
 `:before_lock` locks the staff networks_users row `FOR SHARE` before the
 members lock (the global order below), and its `:authorize` runs
-`SupportAccess.lock_can_onboard?/3` once the invitation is written, locking
+`SupportAccess.lock_can_onboard?/4` once the invitation is written, locking
 the support membership of a manager onboarding through a grant via the same
 helper, so a demotion or the grant's end either refuses the invitation or
-waits for it.
+waits for it. It also refuses a network role other than the one the
+controller checked (e.g. an admin demoted to manager while waiting for the
+lock), since the invitee and token rules followed from that role.
 The dashboard's extend, convert and end calls (`SupportAccessController`)
 pass `authorize: true` to `extend/4`, `convert/4` and `end_grant/4`: inside
 the write's transaction they lock the caller's networks_users row `FOR SHARE`
@@ -171,7 +185,12 @@ re-promotion followed by a new grant cannot be ended by a stale cleanup.
 user's networks_users rows (`Networks.lock_user_networks/1`) first, then the
 members locks of their organizations, then ends their grants, so a demotion
 or removal racing the deletion waits on the networks_users row instead of
-deadlocking on a grant.
+deadlocking on a grant. The deletion's `DELETE FROM users` locks the users
+row before its cascade reaches the user's organizations_users rows, so
+nothing that holds one of those rows may then take a `KEY SHARE` lock on a
+users row (a foreign key to `users` written in that transaction): a team
+invitation holds its sender's membership row while writing the invitation,
+which is why `invited_by_id` is not a foreign key.
 
 Grant writers insert an audit event that references the organization (a
 foreign-key `KEY SHARE` lock on its row) while holding the grant, so

@@ -14,6 +14,8 @@ defmodule Castmill.Organizations.OrganizationsInvitation do
     field :status, :string, default: "invited"
     field :expires_at, :utc_datetime
     field :membership_duration_seconds, :integer
+    # Who sent it (nil for older invitations): they may not accept it.
+    field :invited_by_id, Ecto.UUID
 
     belongs_to :organization, Castmill.Organizations.Organization,
       type: Ecto.UUID,

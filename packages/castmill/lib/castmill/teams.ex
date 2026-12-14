@@ -128,7 +128,9 @@ defmodule Castmill.Teams do
   membership row lock (`Organizations.lock_access?/4`), as for team
   invitations: if their access ended meanwhile, nothing is created
   (`{:error, :forbidden}`); if it ends later, the removal waits and takes
-  the team membership with it.
+  the team membership with it. A creator who is not a member of the
+  organization (a parent organization's member or an explicit grant) does
+  not join the team.
 
   ## Examples
 
@@ -150,25 +152,26 @@ defmodule Castmill.Teams do
         |> Multi.insert(:team, Team.changeset(%Team{}, attrs))
 
       multi =
-        if creator_id do
-          Multi.insert(multi, :membership, fn %{team: team} ->
-            TeamsUsers.changeset(%TeamsUsers{}, %{
-              team_id: team.id,
-              user_id: creator_id,
-              role: :admin
-            })
-          end)
-        else
-          multi
-        end
+        cond do
+          # Checked after the team is written, so the membership row is
+          # locked last (the lock order) and its expiry read by the database
+          # clock. Only a member of the organization joins the team: access
+          # inherited from a parent organization (or an explicit grant) is
+          # not taken away with the organization's memberships, so a team
+          # membership from it would outlive it.
+          creator_id && opts[:authorize] ->
+            multi
+            |> Multi.run(:creator_access, check_creator_access(organization_id, creator_id))
+            |> Multi.run(:membership, fn repo, %{team: team, creator_access: member?} ->
+              if member?, do: repo.insert(creator_membership(team, creator_id)), else: {:ok, nil}
+            end)
 
-      # Checked after the writes, so the membership row is locked last
-      # (the lock order) and its expiry read by the database clock.
-      multi =
-        if creator_id && opts[:authorize],
-          do:
-            Multi.run(multi, :creator_access, check_creator_access(organization_id, creator_id)),
-          else: multi
+          creator_id ->
+            Multi.insert(multi, :membership, &creator_membership(&1.team, creator_id))
+
+          true ->
+            multi
+        end
 
       case Repo.transaction(multi) do
         {:ok, %{team: team}} -> {:ok, team}
@@ -181,12 +184,17 @@ defmodule Castmill.Teams do
     end
   end
 
+  # {:ok, member?}: whether the creator is a member of the organization.
   defp check_creator_access(organization_id, creator_id) do
     fn _repo, _changes ->
       if Castmill.Organizations.lock_access?(organization_id, creator_id, "teams", :create),
-        do: {:ok, :authorized},
+        do: {:ok, Castmill.Organizations.get_user_role(organization_id, creator_id) != nil},
         else: {:error, :forbidden}
     end
+  end
+
+  defp creator_membership(team, creator_id) do
+    TeamsUsers.changeset(%TeamsUsers{}, %{team_id: team.id, user_id: creator_id, role: :admin})
   end
 
   defp normalize_creator(nil), do: nil
@@ -765,6 +773,7 @@ defmodule Castmill.Teams do
       # On the database clock, as membership expiry and `ended_at` are, so
       # cleanup's revoked window holds it whatever the app node's clock says
       |> Ecto.Changeset.put_change(:inserted_at, Repo.db_now())
+      |> Ecto.Changeset.put_change(:invited_by_id, opts[:invited_by])
     end)
     # 3b) The inviter's membership did not expire before the invitation was
     #     written (cleanup revokes only invitations sent while it lasted)
@@ -916,6 +925,11 @@ defmodule Castmill.Teams do
              ),
              set: [status: "accepted"]
            ) do
+        # An invitation gives access to someone else: its sender may not
+        # accept it, whatever their account's email is now.
+        {1, [%Invitation{invited_by_id: ^user_id}]} ->
+          Repo.rollback(:own_invitation)
+
         {1, [invitation]} ->
           # Convert atom role to string for add_user_to_team
           role = Atom.to_string(invitation.role)

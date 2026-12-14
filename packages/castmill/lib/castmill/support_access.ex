@@ -222,33 +222,41 @@ defmodule Castmill.SupportAccess do
   def onboardable?(%MapSet{} = ids, organization_id), do: MapSet.member?(ids, organization_id)
 
   @doc """
-  `Organizations.invite_user/5` options that check `can_onboard?/2` again
-  inside the invitation's transaction: the user's network membership is
-  locked before the organization members lock, as the global lock order
-  requires, and `lock_can_onboard?/3` runs once the invitation is written.
+  `Organizations.invite_user/5` options for network staff with `role` (the
+  network role the caller was authorized with) that check `can_onboard?/2`
+  again inside the invitation's transaction: the user's network membership
+  is locked before the organization members lock, as the global lock order
+  requires, and `lock_can_onboard?/4` runs once the invitation is written.
+  The invitation records its sender (`invited_by`), who may not accept it.
   """
-  def onboard_invite_opts(user_id, %Organization{} = organization) do
+  def onboard_invite_opts(user_id, %Organization{} = organization, role) do
     [
+      invited_by: user_id,
       before_lock: fn -> Networks.lock_network_role(user_id, organization.network_id) end,
-      authorize: fn _invitation -> lock_can_onboard?(user_id, organization, Repo.db_now()) end
+      authorize: fn _invitation ->
+        lock_can_onboard?(user_id, organization, Repo.db_now(), role)
+      end
     ]
   end
 
   @doc """
   `can_onboard?/2` again inside the caller's transaction, after what it
-  authorized was written at `at` (database clock). Locks the user's network
-  membership (`Networks.lock_network_role/2`; take it before the members
-  lock, see `onboard_invite_opts/2`) and, for a manager onboarding through a
-  grant, its support membership (`Organizations.lock_membership_active_at/4`),
-  so a demotion or the grant's end either commits first and refuses it, or
+  authorized was written at `at` (database clock), for a user authorized
+  earlier with network role `role`: a role that changed since refuses it, as
+  what the caller allowed (e.g. a manager's invitee and response rules)
+  followed from that role. Locks the user's network membership
+  (`Networks.lock_network_role/2`; take it before the members lock, see
+  `onboard_invite_opts/3`) and, for a manager onboarding through a grant,
+  its support membership (`Organizations.lock_membership_active_at/4`), so
+  a demotion or the grant's end either commits first and refuses it, or
   waits for it.
   """
-  def lock_can_onboard?(user_id, %Organization{} = organization, %DateTime{} = at) do
-    case Networks.lock_network_role(user_id, organization.network_id) do
-      :admin ->
+  def lock_can_onboard?(user_id, %Organization{} = organization, %DateTime{} = at, role) do
+    case {Networks.lock_network_role(user_id, organization.network_id), role} do
+      {:admin, :admin} ->
         true
 
-      :manager ->
+      {:manager, :manager} ->
         organization.id in onboarded_organization_ids(user_id, organization.network_id) or
           match?(
             %OrganizationsUsers{support_grant_id: grant_id} when not is_nil(grant_id),

@@ -995,7 +995,8 @@ defmodule Castmill.Organizations do
   # `false` rolls back with `{:error, :unauthorized}`. `before_lock: fun`
   # runs first in the transaction, before the members lock, to take locks
   # that come earlier in the lock order (e.g. the inviter's networks_users
-  # row) and that `authorize` then reads.
+  # row) and that `authorize` then reads. `invited_by: user_id` records the
+  # sender, who may then not accept the invitation (`accept_invitation/2`).
   def invite_user(organization_id, email, role, membership_duration_seconds \\ nil, opts \\ [])
 
   def invite_user(organization_id, email, role, membership_duration_seconds, opts)
@@ -1105,6 +1106,7 @@ defmodule Castmill.Organizations do
         membership_duration_seconds: membership_duration_seconds
         # status defaults to "invited", unless you override it
       })
+      |> Ecto.Changeset.put_change(:invited_by_id, opts[:invited_by])
     end)
     # 3b) The inviter may still invite, now that it is written
     |> Ecto.Multi.run(:authorize, fn _repo, %{invitation: invitation} ->
@@ -1582,6 +1584,11 @@ defmodule Castmill.Organizations do
 
             invitation.status != "invited" ->
               Repo.rollback(:invalid_status)
+
+            # An invitation gives access to someone else: its sender may not
+            # accept it, whatever their account's email is now.
+            not is_nil(invitation.invited_by_id) and invitation.invited_by_id == user_id ->
+              Repo.rollback(:own_invitation)
 
             # The role's addon may have been removed since the invitation.
             Castmill.Organizations.Role.cast(invitation.role) == :error ->

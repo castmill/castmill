@@ -27,7 +27,10 @@ defmodule Castmill.Organizations.OrganizationsUsers do
 
     belongs_to :user, Castmill.Accounts.User, type: Ecto.UUID, primary_key: true
 
-    timestamps()
+    # On the database clock, as membership expiry, team invitations and
+    # `ended_at` are: the window cleanup revokes team invitations in starts
+    # at `inserted_at` (`Organizations.delete_membership/3`).
+    timestamps(autogenerate: {Castmill.Repo, :db_now, []})
   end
 
   @doc false
