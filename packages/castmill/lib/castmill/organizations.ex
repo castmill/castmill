@@ -2004,45 +2004,29 @@ defmodule Castmill.Organizations do
     `actor_id:` in `opts` is the user who removed them, shown in the notification.
   """
   def remove_user(organization_id, user_id, opts \\ []) do
-    case Castmill.SupportAccess.active_grant(organization_id, user_id) do
-      nil -> do_remove_member(organization_id, user_id, opts)
-      grant -> remove_support_member(grant, Keyword.fetch(opts, :actor_id))
-    end
-  end
-
-  # A support member is removed by ending their grant: no last-organization
-  # or last-admin rule applies, and the grant records why it ended. An actor
-  # needs `SupportAccess.authorize/3`'s `:end` right; trusted callers pass
-  # no `:actor_id`.
-  defp remove_support_member(grant, actor) do
-    with {:ok, actor_id, reason} <- support_removal(grant, actor),
-         {:ok, _grant} <- Castmill.SupportAccess.end_grant(grant, reason, actor_id) do
-      {:ok, "User successfully removed."}
-    else
-      {:error, :not_active} -> {:error, :not_found}
-      error -> error
-    end
-  end
-
-  defp support_removal(_grant, :error), do: {:ok, nil, :revoked}
-  defp support_removal(_grant, {:ok, nil}), do: {:error, :forbidden}
-
-  defp support_removal(grant, {:ok, actor_id}) do
-    with {:ok, reason} <- Castmill.SupportAccess.authorize(grant, actor_id, :end),
-         do: {:ok, actor_id, reason}
-  end
-
-  defp do_remove_member(organization_id, user_id, opts) do
+    # Under the members lock, so an invitation accepted or a grant given
+    # meanwhile cannot replace the membership between choosing how to remove
+    # it (from the current membership) and removing it.
     Repo.transaction(fn ->
       lock_members(organization_id)
 
-      case do_remove_user(organization_id, user_id) do
-        {:ok, result} -> result
+      {kind, removal} =
+        case Castmill.SupportAccess.membership_grant(organization_id, user_id) do
+          nil -> {:member, do_remove_user(organization_id, user_id)}
+          grant -> {:support, remove_support_member(grant, Keyword.fetch(opts, :actor_id))}
+        end
+
+      case removal do
+        {:ok, result} -> {kind, result}
         {:error, reason} -> Repo.rollback(reason)
       end
     end)
     |> case do
-      {:ok, result} ->
+      {:ok, {:support, grant}} ->
+        Castmill.SupportAccess.after_grants_ended([grant])
+        {:ok, "User successfully removed."}
+
+      {:ok, {:member, result}} ->
         broadcast_membership_ended(user_id, organization_id)
 
         # Notify members only once the removal is committed.
@@ -2056,9 +2040,31 @@ defmodule Castmill.Organizations do
 
         {:ok, result}
 
+      # Its grant ended meanwhile (the sweeper), with the membership.
+      {:error, :not_active} ->
+        {:error, :not_found}
+
       {:error, reason} ->
         {:error, reason}
     end
+  end
+
+  # A support member is removed by ending their grant: no last-organization
+  # or last-admin rule applies, and the grant records why it ended. An actor
+  # needs `SupportAccess.authorize/3`'s `:end` right; trusted callers pass
+  # no `:actor_id`. Runs in `remove_user/3`'s transaction.
+  defp remove_support_member(grant, actor) do
+    with {:ok, actor_id, reason} <- support_removal(grant, actor) do
+      {:ok, Castmill.SupportAccess.end_grant_in_transaction(grant, reason, actor_id)}
+    end
+  end
+
+  defp support_removal(_grant, :error), do: {:ok, nil, :revoked}
+  defp support_removal(_grant, {:ok, nil}), do: {:error, :forbidden}
+
+  defp support_removal(grant, {:ok, actor_id}) do
+    with {:ok, reason} <- Castmill.SupportAccess.authorize(grant, actor_id, :end),
+         do: {:ok, actor_id, reason}
   end
 
   defp do_remove_user(organization_id, user_id) do

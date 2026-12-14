@@ -12,6 +12,7 @@ import { getUser } from '../auth';
 import { store } from '../../store';
 import {
   dropOrganization,
+  refreshOrganizationAccess,
   reloadOrganizations,
 } from '../../utils/organization-membership';
 import './notification-bell.scss';
@@ -74,7 +75,19 @@ const NotificationBell: Component<NotificationBellProps> = () => {
     notifChannel.on('new_notification', (payload: any) => {
       console.log('New notification received:', payload);
       updateUnreadCount(payload.unread_count);
-      // You can also show a toast notification here
+      // Support access changes (granted, extended, converted to a regular
+      // role, ended) change the user's access without always starting or
+      // ending the membership: refresh the organization's access.
+      const notification = payload?.notification;
+      const organizationId = notification?.metadata?.organization_id;
+      if (
+        organizationId &&
+        String(notification?.type ?? '').startsWith('support_access_')
+      ) {
+        refreshOrganizationAccess(organizationId).catch((error) =>
+          console.error('Failed to refresh organization access:', error)
+        );
+      }
     });
 
     // Deleted notifications (for example invitations whose link was replaced)

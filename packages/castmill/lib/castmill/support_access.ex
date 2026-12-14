@@ -20,9 +20,11 @@ defmodule Castmill.SupportAccess do
   Grants never go through `Organizations.remove_user/3`: ending one is not
   subject to the last-organization or last-admin rules.
 
-  Locking: writes lock the grant row (`FOR UPDATE`). Only `convert/3` also
-  takes the organization's members lock, and it takes it first, so nothing
-  waits for the members lock while holding a grant.
+  Locking: writes lock the grant row (`FOR UPDATE`). `grant/3`, `convert/3`
+  and `Organizations.remove_user/3` also take the organization's members
+  lock, and they take it first, so nothing waits for the members lock while
+  holding a grant. Ending a grant locks its membership row before deleting
+  it.
   """
 
   import Ecto.Query, warn: false
@@ -33,7 +35,6 @@ defmodule Castmill.SupportAccess do
   alias Castmill.Organizations.{Organization, OrganizationsUsers, Role}
   alias Castmill.Repo
   alias Castmill.SupportAccess.{Notifier, SupportGrant, SupportGrantEvent}
-
 
   @default_days 14
   @max_days 30
@@ -78,15 +79,34 @@ defmodule Castmill.SupportAccess do
   # Reads
   # ---------------------------------------------------------------------------
 
-  @doc "The user's active grant in the organization, or nil."
+  @doc "The user's live (active and unexpired) grant in the organization, or nil."
   def active_grant(organization_id, user_id) do
     with {:ok, organization_id} <- Ecto.UUID.cast(organization_id),
          {:ok, user_id} <- Ecto.UUID.cast(user_id) do
       Repo.one(
+        from(g in SupportGrant.live(),
+          where: g.organization_id == ^organization_id and g.user_id == ^user_id
+        )
+      )
+    else
+      _ -> nil
+    end
+  end
+
+  @doc """
+  The grant that gave the user's current membership of the organization
+  (expired or not), or nil when the membership is not a support membership.
+  Call it under `Organizations.lock_members/1` to act on the answer.
+  """
+  def membership_grant(organization_id, user_id) do
+    with {:ok, organization_id} <- Ecto.UUID.cast(organization_id),
+         {:ok, user_id} <- Ecto.UUID.cast(user_id) do
+      # membership-scope: all (an expired support membership is still its grant's)
+      Repo.one(
         from(g in SupportGrant,
-          where:
-            g.organization_id == ^organization_id and g.user_id == ^user_id and
-              g.status == "active"
+          join: ou in OrganizationsUsers,
+          on: ou.support_grant_id == g.id,
+          where: ou.organization_id == ^organization_id and ou.user_id == ^user_id
         )
       )
     else
@@ -140,10 +160,10 @@ defmodule Castmill.SupportAccess do
     |> Repo.all()
   end
 
-  @doc "The user's active grants in a network's organizations, by organization ID."
+  @doc "The user's live grants in a network's organizations, by organization ID."
   def active_grants_by_organization(user_id, network_id) do
-    from(g in SupportGrant,
-      where: g.user_id == ^user_id and g.network_id == ^network_id and g.status == "active"
+    from(g in SupportGrant.live(),
+      where: g.user_id == ^user_id and g.network_id == ^network_id
     )
     |> Repo.all()
     |> Map.new(&{&1.organization_id, &1})
@@ -274,8 +294,8 @@ defmodule Castmill.SupportAccess do
   """
   def grant(%Organization{} = organization, %User{} = user, opts \\ []) do
     case Repo.transaction(fn -> grant_in_transaction(organization, user, opts) end) do
-      {:ok, grant} ->
-        after_granted(grant)
+      {:ok, {grant, _ended} = granted} ->
+        after_granted(granted)
         {:ok, grant}
 
       error ->
@@ -285,7 +305,9 @@ defmodule Castmill.SupportAccess do
 
   @doc false
   # The database part of `grant/3`, inside the caller's transaction (rolls
-  # back on error). Once committed, call `after_granted/1`.
+  # back on error). Returns `{grant, ended}`, `ended` being the user's
+  # expired grants in the organization it closed; once committed, pass it to
+  # `after_granted/1`.
   def grant_in_transaction(%Organization{} = organization, %User{} = user, opts) do
     role = Keyword.get(opts, :role, :manager)
 
@@ -307,7 +329,16 @@ defmodule Castmill.SupportAccess do
     if Organizations.get_organizations_user(organization.id, user.id),
       do: Repo.rollback(:already_member)
 
-    # An expired membership left by an earlier grant or invitation goes.
+    # An expired grant the sweeper has not ended yet is ended now (with its
+    # membership), so the new grant can replace it.
+    ended =
+      from(g in SupportGrant,
+        where: g.organization_id == ^organization.id and g.user_id == ^user.id
+      )
+      |> lock_active()
+      |> Enum.map(&close!(&1, :expired, nil))
+
+    # An expired membership left by an earlier invitation goes.
     Organizations.delete_membership(organization.id, user.id)
 
     days = clamp_days(Keyword.get(opts, :days), organization.network_id)
@@ -347,12 +378,13 @@ defmodule Castmill.SupportAccess do
     |> ok_or_rollback()
 
     record_event!(grant, "activated", actor_id, %{days: days, expires_at: expires_at})
-    grant
+    {grant, ended}
   end
 
   @doc false
   # What `grant/3` does once committed.
-  def after_granted(%SupportGrant{} = grant) do
+  def after_granted({%SupportGrant{} = grant, ended}) do
+    after_grants_ended(ended)
     Organizations.broadcast_membership_started(grant.user_id, grant.organization_id)
     Notifier.granted(grant)
     :ok
@@ -367,13 +399,8 @@ defmodule Castmill.SupportAccess do
   Idempotent: returns `{:error, :not_active}` when the grant had already
   ended.
   """
-  def end_grant(%SupportGrant{id: id}, reason, actor_id) do
-    Repo.transaction(fn ->
-      case lock_active(from(g in SupportGrant, where: g.id == ^id)) do
-        [grant] -> close!(grant, reason, actor_id)
-        [] -> Repo.rollback(:not_active)
-      end
-    end)
+  def end_grant(%SupportGrant{} = grant, reason, actor_id) do
+    Repo.transaction(fn -> end_grant_in_transaction(grant, reason, actor_id) end)
     |> case do
       {:ok, grant} ->
         after_grants_ended([grant])
@@ -381,6 +408,17 @@ defmodule Castmill.SupportAccess do
 
       error ->
         error
+    end
+  end
+
+  @doc false
+  # The database part of `end_grant/3`, inside the caller's transaction
+  # (rolls back with `:not_active`). Once committed, pass the ended grant to
+  # `after_grants_ended/1`.
+  def end_grant_in_transaction(%SupportGrant{id: id}, reason, actor_id) do
+    case lock_active(from(g in SupportGrant, where: g.id == ^id)) do
+      [grant] -> close!(grant, reason, actor_id)
+      [] -> Repo.rollback(:not_active)
     end
   end
 
@@ -631,11 +669,18 @@ defmodule Castmill.SupportAccess do
       |> Repo.update!()
 
     if grant.organization_id && reason != "converted" do
+      # Locked until commit: an invitation accepted meanwhile waits instead
+      # of replacing it between this check and the delete.
       # membership-scope: all (the grant's own membership, expired or not)
-      own_membership? =
-        Repo.exists?(from(ou in OrganizationsUsers, where: ou.support_grant_id == ^grant.id))
+      own_membership =
+        from(ou in OrganizationsUsers,
+          where: ou.support_grant_id == ^grant.id,
+          lock: "FOR UPDATE",
+          select: ou.user_id
+        )
+        |> Repo.all()
 
-      if own_membership?,
+      if own_membership != [],
         do: Organizations.delete_membership(grant.organization_id, grant.user_id)
     end
 

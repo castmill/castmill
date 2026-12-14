@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { store, setStore } from '../store/store';
 import { OrganizationsService } from '../services/organizations.service';
+import { loadPermissions } from '../hooks/usePermissions';
 import {
   dropOrganization,
+  refreshOrganizationAccess,
   reloadOrganizations,
 } from './organization-membership';
 
@@ -10,6 +12,15 @@ vi.mock('../components/auth', () => ({ getUser: () => ({ id: 'user-1' }) }));
 vi.mock('../services/organizations.service', () => ({
   OrganizationsService: { getAll: vi.fn() },
 }));
+vi.mock('../hooks/usePermissions', () => ({
+  loadPermissions: vi.fn(() => Promise.resolve()),
+}));
+
+const deferred = <T>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => (resolve = res));
+  return { promise, resolve };
+};
 
 const org = (id: string) => ({
   id,
@@ -20,6 +31,8 @@ const org = (id: string) => ({
 
 describe('organization membership sync', () => {
   beforeEach(() => {
+    vi.mocked(OrganizationsService.getAll).mockReset();
+    vi.mocked(loadPermissions).mockClear();
     setStore('organizations', {
       data: [org('a'), org('b')],
       loaded: true,
@@ -62,5 +75,77 @@ describe('organization membership sync', () => {
     // Without a preference the current selection stays.
     await reloadOrganizations();
     expect(store.organizations.selectedId).toBe('c');
+  });
+
+  it('ignores a reload superseded by a newer one', async () => {
+    const older = deferred<any>();
+    const newer = deferred<any>();
+    vi.mocked(OrganizationsService.getAll)
+      .mockReturnValueOnce(older.promise)
+      .mockReturnValueOnce(newer.promise);
+
+    const first = reloadOrganizations();
+    const second = reloadOrganizations();
+    newer.resolve([org('a')]);
+    await second;
+    older.resolve([org('a'), org('b'), org('c')]);
+    await first;
+
+    expect(store.organizations.data.map((o) => o.id)).toEqual(['a']);
+  });
+
+  it('keeps the selection a superseded reload asked for', async () => {
+    const older = deferred<any>();
+    const newer = deferred<any>();
+    vi.mocked(OrganizationsService.getAll)
+      .mockReturnValueOnce(older.promise)
+      .mockReturnValueOnce(newer.promise);
+
+    const first = reloadOrganizations('c');
+    const second = reloadOrganizations();
+    newer.resolve([org('a'), org('b'), org('c')]);
+    await second;
+    older.resolve([org('a'), org('b'), org('c')]);
+    await first;
+    expect(store.organizations.selectedId).toBe('c');
+
+    // Once applied, the requested selection is not reapplied later.
+    setStore('organizations', 'selectedId', 'a');
+    vi.mocked(OrganizationsService.getAll).mockResolvedValue([
+      org('a'),
+      org('c'),
+    ]);
+    await reloadOrganizations();
+    expect(store.organizations.selectedId).toBe('a');
+  });
+
+  it('refetches a reload answered before an organization was dropped', async () => {
+    const stale = deferred<any>();
+    vi.mocked(OrganizationsService.getAll)
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce([org('a')]);
+
+    const reloading = reloadOrganizations('b');
+    dropOrganization('b');
+    stale.resolve([org('a'), org('b')]);
+    await reloading;
+
+    expect(OrganizationsService.getAll).toHaveBeenCalledTimes(2);
+    expect(store.organizations.data.map((o) => o.id)).toEqual(['a']);
+    expect(store.organizations.selectedId).toBe('a');
+  });
+
+  it('refreshes the permissions of the selected organization', async () => {
+    vi.mocked(OrganizationsService.getAll).mockResolvedValue([
+      org('a'),
+      org('b'),
+    ]);
+    await refreshOrganizationAccess('b');
+    expect(loadPermissions).toHaveBeenCalledWith('b', { keepCurrent: true });
+
+    // Another organization's change leaves the selected one's permissions.
+    vi.mocked(loadPermissions).mockClear();
+    await refreshOrganizationAccess('a');
+    expect(loadPermissions).not.toHaveBeenCalled();
   });
 });

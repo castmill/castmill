@@ -464,8 +464,6 @@ defmodule CastmillWeb.NetworkDashboardController do
          {:ok, attrs} <- organization_attrs(role, network_id, org_params),
          {:ok, organization, grant} <-
            create_organization_for_network(attrs, user, join) do
-      if grant, do: SupportAccess.after_granted(grant)
-
       conn
       |> put_status(:created)
       |> json(Map.put(organization_to_json(organization), :support_access, grant_json(grant)))
@@ -1319,22 +1317,29 @@ defmodule CastmillWeb.NetworkDashboardController do
             end
 
           {:support, days} ->
-            grant =
+            granted =
               SupportAccess.grant_in_transaction(organization, user,
                 origin: :onboarding,
                 days: days,
                 actor_id: user.id
               )
 
-            {organization, grant}
+            {organization, granted}
         end
       else
         {:error, reason} -> Repo.rollback(reason)
       end
     end)
     |> case do
-      {:ok, {organization, grant}} -> {:ok, organization, grant}
-      error -> error
+      {:ok, {organization, nil}} ->
+        {:ok, organization, nil}
+
+      {:ok, {organization, {grant, _ended} = granted}} ->
+        SupportAccess.after_granted(granted)
+        {:ok, organization, grant}
+
+      error ->
+        error
     end
   end
 

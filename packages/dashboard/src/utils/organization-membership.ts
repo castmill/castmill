@@ -6,6 +6,7 @@
  */
 import { getUser } from '../components/auth';
 import { OrganizationsService } from '../services/organizations.service';
+import { loadPermissions } from '../hooks/usePermissions';
 import { store, setStore } from '../store/store';
 import type { Organization } from '../interfaces/organization';
 
@@ -27,6 +28,16 @@ const applyOrganizations = (
   });
 };
 
+// The latest reload wins: an older response must not restore an
+// organization that a newer change removed.
+let reloadRequest = 0;
+// Bumped whenever an organization is dropped locally, so a response that was
+// requested before the drop is refetched instead of applied.
+let membershipRevision = 0;
+// The selection a reload asked for, kept until a reload applies it so a
+// newer reload that supersedes it still selects that organization.
+let pendingSelectId: string | null | undefined;
+
 /**
  * Reloads the user's organizations, selecting `selectId` when given (and
  * still listed), else keeping the current selection when possible.
@@ -34,15 +45,40 @@ const applyOrganizations = (
 export const reloadOrganizations = async (selectId?: string | null) => {
   const user = getUser();
   if (!user?.id) return;
-  applyOrganizations(await OrganizationsService.getAll(user.id), selectId);
+  if (selectId) pendingSelectId = selectId;
+  const request = ++reloadRequest;
+  for (;;) {
+    const revision = membershipRevision;
+    const organizations = await OrganizationsService.getAll(user.id);
+    if (request !== reloadRequest) return;
+    if (revision === membershipRevision) {
+      applyOrganizations(organizations, pendingSelectId);
+      pendingSelectId = undefined;
+      return;
+    }
+  }
 };
 
 /** Removes an organization the user no longer belongs to. */
 export const dropOrganization = (organizationId: string) => {
+  membershipRevision++;
   if (!store.organizations.data.some((org) => org.id === organizationId)) {
     return;
   }
   applyOrganizations(
     store.organizations.data.filter((org) => org.id !== organizationId)
   );
+};
+
+/**
+ * Refreshes the user's access after their membership in `organizationId`
+ * changed without starting or ending (support access extended or converted
+ * to a regular role): reloads the organizations and, while it stays
+ * selected, its permissions.
+ */
+export const refreshOrganizationAccess = async (organizationId: string) => {
+  await reloadOrganizations();
+  if (store.organizations.selectedId === organizationId) {
+    await loadPermissions(organizationId, { keepCurrent: true });
+  }
 };

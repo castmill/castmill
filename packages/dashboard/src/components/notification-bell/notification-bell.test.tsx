@@ -28,6 +28,7 @@ vi.mock('../../store', () => ({ store: mockStore }));
 
 const membership = vi.hoisted(() => ({
   dropOrganization: vi.fn(),
+  refreshOrganizationAccess: vi.fn(() => Promise.resolve()),
   reloadOrganizations: vi.fn(() => Promise.resolve()),
 }));
 vi.mock('../../utils/organization-membership', () => membership);
@@ -160,5 +161,42 @@ describe('NotificationBell Component', () => {
 
     handlers.membership_started({ organization_id: 'org-2' });
     expect(membership.reloadOrganizations).toHaveBeenCalled();
+  });
+
+  it('refreshes the organization access on support access notifications', async () => {
+    const handlers: Record<string, (payload: any) => void> = {};
+    const push = { receive: () => push };
+    mockStore.socket = {
+      channel: () => ({
+        join: () => push,
+        on: (event: string, handler: (payload: any) => void) => {
+          handlers[event] = handler;
+        },
+        leave: vi.fn(),
+      }),
+    };
+
+    renderWithI18n(() => <NotificationBell />);
+    await waitFor(() => expect(handlers.new_notification).toBeDefined());
+
+    for (const type of ['support_access_extended', 'support_access_ended']) {
+      handlers.new_notification({
+        notification: { id: 1, type, metadata: { organization_id: 'org-1' } },
+        unread_count: 1,
+      });
+    }
+    expect(membership.refreshOrganizationAccess).toHaveBeenCalledTimes(2);
+    expect(membership.refreshOrganizationAccess).toHaveBeenCalledWith('org-1');
+
+    // Other notifications leave the organization's access alone.
+    handlers.new_notification({
+      notification: {
+        id: 2,
+        type: 'device_offline',
+        metadata: { organization_id: 'org-1' },
+      },
+      unread_count: 2,
+    });
+    expect(membership.refreshOrganizationAccess).toHaveBeenCalledTimes(2);
   });
 });

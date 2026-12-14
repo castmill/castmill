@@ -16,6 +16,7 @@ defmodule Castmill.SupportAccess.SupportGrant do
   """
   use Ecto.Schema
   import Ecto.Changeset
+  import Ecto.Query, only: [from: 2]
 
   alias Castmill.Organizations.Role
 
@@ -71,6 +72,20 @@ defmodule Castmill.SupportAccess.SupportGrant do
     belongs_to :ended_by, Castmill.Accounts.User, type: Ecto.UUID
 
     timestamps()
+  end
+
+  @doc """
+  Restricts a grant query to live grants: active and not yet expired by the
+  database clock. Every authorization read uses it; an expired grant stays
+  `"active"` until the sweeper ends it, so only cleanup may judge by
+  `status` alone.
+  """
+  def live(query \\ __MODULE__) do
+    from(g in query,
+      where:
+        g.status == "active" and
+          g.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')")
+    )
   end
 
   @doc "Whether a role may be given by a support grant (never admin)."

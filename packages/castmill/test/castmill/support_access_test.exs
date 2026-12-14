@@ -49,6 +49,9 @@ defmodule Castmill.SupportAccessTest do
     Repo.get!(SupportGrant, grant.id)
   end
 
+  defp onboardable(user, org),
+    do: SupportAccess.onboardable_organization_ids(user.id, org.network_id)
+
   defp events(grant), do: grant.id |> SupportAccess.list_events() |> Enum.map(& &1.event)
 
   describe "grant/3" do
@@ -114,6 +117,24 @@ defmodule Castmill.SupportAccessTest do
     test "a second grant while one is active is refused", %{organization: org, manager: manager} do
       grant!(org, manager)
       assert {:error, :already_member} = SupportAccess.grant(org, manager)
+    end
+
+    test "rejoining before the sweeper runs ends the expired grant first", %{
+      organization: org,
+      manager: manager
+    } do
+      old = org |> grant!(manager) |> expire!()
+
+      assert {:ok, new} = SupportAccess.grant(org, manager, actor_id: manager.id)
+      assert %{status: "ended", end_reason: "expired"} = Repo.get!(SupportGrant, old.id)
+      assert events(old) == ["activated", "expired"]
+      assert Organizations.get_organizations_user(org.id, manager.id).support_grant_id == new.id
+
+      assert Repo.exists?(
+               from(n in Notification,
+                 where: n.user_id == ^manager.id and n.type == "support_access_ended"
+               )
+             )
     end
   end
 
@@ -281,6 +302,47 @@ defmodule Castmill.SupportAccessTest do
       assert %{end_reason: "expired"} = Repo.get!(SupportGrant, grant.id)
       assert Organizations.get_user_role(org.id, manager.id) == :editor
       refute_receive {:membership_ended, _}
+    end
+
+    test "remove_user/3 ends the grant of an expired, unswept support member", %{
+      organization: org,
+      manager: manager,
+      customer: customer
+    } do
+      grant = org |> grant!(manager) |> expire!()
+
+      assert {:ok, _} = Organizations.remove_user(org.id, manager.id, actor_id: customer.id)
+      assert %{status: "ended", end_reason: "revoked"} = Repo.get!(SupportGrant, grant.id)
+      refute Repo.get_by(OrganizationsUsers, organization_id: org.id, user_id: manager.id)
+    end
+
+    test "remove_user/3 removes a member whose expired support membership was replaced", %{
+      organization: org,
+      manager: manager,
+      customer: customer
+    } do
+      other = organization_fixture(%{network_id: org.network_id})
+      {:ok, _} = Organizations.add_user(other.id, manager.id, :member)
+      grant = org |> grant!(manager) |> expire!()
+      {:ok, token} = Organizations.invite_user(org.id, manager.email, :editor)
+      assert {:ok, _} = Organizations.accept_invitation(token, manager.id)
+
+      assert {:ok, _} = Organizations.remove_user(org.id, manager.id, actor_id: customer.id)
+      refute Repo.get_by(OrganizationsUsers, organization_id: org.id, user_id: manager.id)
+      # The stale grant is left to the sweeper, which keeps nothing alive.
+      assert Repo.get!(SupportGrant, grant.id).status == "active"
+    end
+
+    test "ending a stale grant keeps the membership that replaced it", %{
+      organization: org,
+      manager: manager
+    } do
+      grant = org |> grant!(manager) |> expire!()
+      {:ok, token} = Organizations.invite_user(org.id, manager.email, :editor)
+      assert {:ok, _} = Organizations.accept_invitation(token, manager.id)
+
+      assert {:ok, _} = SupportAccess.end_grant(grant, :revoked, nil)
+      assert Organizations.get_user_role(org.id, manager.id) == :editor
     end
 
     test "update_role/3 keeps a support member's role", %{organization: org, manager: manager} do
@@ -486,6 +548,22 @@ defmodule Castmill.SupportAccessTest do
       assert SupportAccess.can_onboard?(manager.id, created)
       assert SupportAccess.onboardable_organization_ids(admin.id, org.network_id) == :all
       refute SupportAccess.can_onboard?(user_fixture().id, org)
+    end
+
+    test "an expired grant no longer lets a manager onboard, before the sweeper runs", %{
+      organization: org,
+      manager: manager,
+      network_admin: admin
+    } do
+      grant = grant!(org, manager, actor_id: admin.id)
+      assert SupportAccess.can_onboard?(manager.id, org)
+      assert SupportAccess.onboardable?(onboardable(manager, org), org.id)
+
+      expire!(grant)
+      refute SupportAccess.can_onboard?(manager.id, org)
+      refute SupportAccess.onboardable?(onboardable(manager, org), org.id)
+      refute SupportAccess.active_grant(org.id, manager.id)
+      assert SupportAccess.active_grants_by_organization(manager.id, org.network_id) == %{}
     end
   end
 

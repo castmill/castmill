@@ -86,17 +86,29 @@ Other rules:
    grant broadcasts only when the user has no active membership left (they
    may have accepted an invitation after the grant expired and before the
    sweep, which replaced the support row).
+5. **Live grants**: an expired grant stays `active` until the sweeper ends
+   it, so every authorization read of grants (`active_grant/2`,
+   `active_grants_by_organization/2` and so `can_onboard?/2` and
+   `onboardable_organization_ids/2`) uses `SupportGrant.live/1` (active and
+   `expires_at` after the database clock). Only cleanup judges by `status`
+   alone. Granting again before the sweep ends the expired grant (`expired`
+   event, notifications after commit) before inserting the new one.
 
-Locking: writes lock the grant row (`FOR UPDATE`). Only `convert/3` also
-takes the organization's members advisory lock, and takes it first, so no
-transaction waits for the members lock while holding a grant.
+Locking: writes lock the grant row (`FOR UPDATE`). `grant/3`, `convert/3`
+and `Organizations.remove_user/3` also take the organization's members
+advisory lock, and take it first, so no transaction waits for the members
+lock while holding a grant. Ending a grant locks its membership row before
+deleting it, so an invitation accepted meanwhile waits and its replacement
+membership is never deleted.
 
 ## Ending a grant
 
 `SupportAccess.end_grant(grant, reason, actor_id)` never goes through
 `Organizations.remove_user/3`, so the last-organization and last-admin rules
 don't apply. `remove_user/3` (and so the existing "Leave" and "Remove member"
-routes) routes support members to it (`left` for the user themself,
+routes) routes support members (chosen from the current membership's
+`support_grant_id`, under the members lock, so an expired one is included
+and a stale grant whose membership was replaced is not) to it (`left` for the user themself,
 `revoked` otherwise) and applies `SupportAccess.authorize(grant, actor,
 :end)` first, so the members routes follow the same rules as
 `DELETE /support-access/grants/:id` (403 `forbidden`; a time-limited admin
