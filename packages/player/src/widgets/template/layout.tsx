@@ -1,11 +1,13 @@
 import {
   Component,
+  createEffect,
   createMemo,
   Index,
   JSX,
   mergeProps,
   onCleanup,
   onMount,
+  untrack,
 } from 'solid-js';
 import {
   TemplateConfig,
@@ -276,13 +278,29 @@ interface LayoutProps extends BaseComponentProps {
 export const Layout: Component<LayoutProps> = (props) => {
   const timeline = new Timeline('layout', { loop: true });
   const containers = createMemo(() => props.opts.containers);
+  // Slots whose current playlist is ready. The layout reports ready each
+  // time all of its current slots become ready (an empty layout at once).
   const readyContainers = new Set<number>();
-  const onContainerReady = (index: number) => {
-    readyContainers.add(index);
-    if (containers().every((_, i) => readyContainers.has(i))) {
-      props.onReady();
+  let reportedReady = false;
+  const checkReady = () => {
+    const ready = containers().every((_, i) => readyContainers.has(i));
+    if (ready && !reportedReady) props.onReady();
+    reportedReady = ready;
+  };
+  const setContainerReady = (index: number, ready: boolean) => {
+    if (ready) {
+      readyContainers.add(index);
+      checkReady();
+    } else {
+      readyContainers.delete(index);
+      reportedReady = false;
     }
   };
+  // Removing or emptying slots can make the remaining ones all ready.
+  createEffect(() => {
+    containers();
+    untrack(checkReady);
+  });
 
   // Override play to safeguard against NaN offset (can happen if parent timeline had duration 0)
   const originalPlay = timeline.play.bind(timeline);
@@ -322,9 +340,6 @@ export const Layout: Component<LayoutProps> = (props) => {
         timeline.play(props.timeline.time - timelineItem.start);
       }, 0);
     }
-    if (containers().length === 0) {
-      props.onReady();
-    }
   });
 
   return (
@@ -344,7 +359,7 @@ export const Layout: Component<LayoutProps> = (props) => {
             let current = true;
             onCleanup(() => {
               current = false;
-              readyContainers.delete(index);
+              setContainerReady(index, false);
             });
             return (
               <LayoutContainer
@@ -354,7 +369,7 @@ export const Layout: Component<LayoutProps> = (props) => {
                 resourceManager={props.resourceManager}
                 globals={props.globals}
                 component={props.component}
-                onReady={() => current && onContainerReady(index)}
+                onReady={() => current && setContainerReady(index, true)}
               />
             );
           });
