@@ -67,20 +67,18 @@ const NotificationBell: Component<NotificationBellProps> = () => {
       {}
     );
 
-    // Phoenix rejoins after a reconnect and calls this again. Membership
-    // events sent while disconnected are lost, so a rejoin reloads the
-    // organizations, permissions and network role.
-    let joined = false;
+    // Membership and network role events are only received once the
+    // channel has joined: those sent before the first join (while the
+    // dashboard loads its access over HTTP) or while disconnected (Phoenix
+    // rejoins after a reconnect and calls this again) are lost. Every join
+    // reloads the organizations, permissions and network role.
     notifChannel
       .join()
       .receive('ok', (resp: any) => {
         console.log('Joined notifications channel', resp);
         updateUnreadCount(resp.unread_count);
-        if (joined) {
-          refreshAccess();
-          loadNetworkStatus({ refresh: true });
-        }
-        joined = true;
+        refreshAccess();
+        loadNetworkStatus({ refresh: true });
       })
       .receive('error', (resp: any) => {
         console.error('Failed to join notifications channel', resp);

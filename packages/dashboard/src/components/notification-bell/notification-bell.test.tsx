@@ -225,8 +225,9 @@ describe('NotificationBell Component', () => {
     expect(membership.refreshOrganizationAccess).toHaveBeenCalledWith('org-1');
   });
 
-  it('reloads organizations and permissions when the channel rejoins', async () => {
-    // Phoenix calls the join hooks again on every rejoin after a reconnect.
+  it('reloads organizations and permissions on every channel join', async () => {
+    // Events sent before the first join are lost, and Phoenix calls the join
+    // hooks again on every rejoin after a reconnect.
     let onJoined: (resp: any) => void = () => {};
     const push = {
       receive: (status: string, callback: (resp: any) => void) => {
@@ -241,19 +242,24 @@ describe('NotificationBell Component', () => {
     renderWithI18n(() => <NotificationBell />);
     await waitFor(() => expect(mockStore.socket).toBeDefined());
 
-    onJoined({ unread_count: 0 });
     expect(membership.refreshOrganizationAccess).not.toHaveBeenCalled();
     expect(networkStaff.loadNetworkStatus).not.toHaveBeenCalled();
 
+    // First join: access may have changed while the dashboard loaded it.
     onJoined({ unread_count: 0 });
     expect(membership.refreshOrganizationAccess).toHaveBeenCalledTimes(1);
     expect(membership.refreshOrganizationAccess).toHaveBeenCalledWith(
       undefined
     );
-    // Network role changes sent while disconnected are lost too.
+    expect(networkStaff.loadNetworkStatus).toHaveBeenCalledTimes(1);
     expect(networkStaff.loadNetworkStatus).toHaveBeenCalledWith({
       refresh: true,
     });
+
+    // Rejoin after a reconnect: changes sent while disconnected are lost.
+    onJoined({ unread_count: 0 });
+    expect(membership.refreshOrganizationAccess).toHaveBeenCalledTimes(2);
+    expect(networkStaff.loadNetworkStatus).toHaveBeenCalledTimes(2);
   });
 
   it('reloads the network role when it changes', async () => {
