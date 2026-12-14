@@ -716,7 +716,7 @@ defmodule CastmillWeb.MCPControllerTest do
 
       assert %{data: [action]} = Agents.list_actions(organization.id, %{"agent_id" => agent.id})
       logged = Jason.encode!(action.arguments)
-      assert logged =~ "files.example.com/a.png"
+      assert action.arguments["query"]["source"] == "[URL]"
       refute logged =~ "pa55word"
       refute logged =~ "s1gn"
       refute (action.error || "") =~ "pa55word"
@@ -739,10 +739,8 @@ defmodule CastmillWeb.MCPControllerTest do
 
       assert %{data: [action]} = Agents.list_actions(organization.id, %{"agent_id" => agent.id})
 
-      assert action.arguments["query"]["note"] ==
-               "Logo: https://files.example.com/a.png?[REDACTED] and https://example.com"
-
-      assert action.arguments["query"]["host"] == "https://files.example.com"
+      assert action.arguments["query"]["note"] == "Logo: [URL] and [URL]"
+      assert action.arguments["query"]["host"] == "[URL]"
       refute Jason.encode!(action.arguments) =~ "pa55word"
       refute Jason.encode!(action.arguments) =~ "s1gn"
     end
@@ -770,9 +768,8 @@ defmodule CastmillWeb.MCPControllerTest do
                "Plain"
              ]
 
-      assert action.arguments["query"]["labels"]
-             |> Map.keys()
-             |> Enum.all?(&String.starts_with?(&1, "https://files.example.com/logo.png?"))
+      assert action.arguments["query"]["labels"] |> Map.keys() |> Enum.sort() ==
+               ["[URL]", "[URL] (2)"]
 
       refute Jason.encode!(action.arguments) =~ "pa55word"
       refute Jason.encode!(action.arguments) =~ "s1gn"
@@ -784,7 +781,7 @@ defmodule CastmillWeb.MCPControllerTest do
       # the next free suffix without rescanning the ones already taken.
       args =
         Map.new(1..30_000, &{"https://files.example.com/a.png?sig=#{&1}", &1})
-        |> Map.put("https://files.example.com/a.png?[REDACTED] (3)", 0)
+        |> Map.put("[URL] (3)", 0)
 
       task = Task.async(fn -> CastmillWeb.MCP.Server.loggable_arguments(%{"labels" => args}) end)
       assert %{"_truncated" => true} = Task.await(task, 15_000)
@@ -808,10 +805,10 @@ defmodule CastmillWeb.MCPControllerTest do
 
       assert %{data: [action]} = Agents.list_actions(organization.id, %{"agent_id" => agent.id})
       query = action.arguments["query"]
-      assert query["list"] == "https://a.example/x,https://b.example/y"
-      assert query["host"] == "https://a.example,https://b.example/"
-      assert query["md"] == "[a](https://a.example/x)[b](https://b.example/y)"
-      assert query["fragment"] == "https://a.example/x#[REDACTED]"
+      assert query["list"] == "[URL]"
+      assert query["host"] == "[URL]"
+      assert query["md"] == "[a]([URL]"
+      assert query["fragment"] == "[URL]"
       refute Jason.encode!(action.arguments) =~ ~r/first|second/
     end
 

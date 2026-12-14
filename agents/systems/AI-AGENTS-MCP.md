@@ -80,13 +80,23 @@ in the path.
 - Store only the SHA-256 hash of a secret; show the secret once on create or rotate.
 - Never log secrets, `Authorization` headers or response bodies in
   `agent_actions`. Values of argument keys that look like secrets (`credentials`,
-  `password`, `token`, `api_key`, ...) are stored as `[REDACTED]`. URLs in
-  logged arguments and errors lose their userinfo, and their query string and
-  fragment become `[REDACTED]`. In free text a URL's userinfo is taken
-  conservatively, in one linear scan (`url_spans/2` in `mcp/server.ex`):
-  everything up to the last `@` before the next `//` (line breaks included), with
-  control characters (and their JSON escapes) ignored; over-redaction is
-  preferred to a leak. Logged arguments are capped at 8 KB.
+  `password`, `token`, `api_key`, ...) are stored as `[REDACTED]`. Every
+  URL-like token in a logged copy (arguments, request path and error) is
+  replaced whole by `[URL]`, host included, so no part of its userinfo, query
+  or fragment can survive (logs lose the host; that is the accepted
+  trade-off). Detection is conservative, in one linear scan (`url_spans/2` in
+  `mcp/server.ex`), with control characters and their JSON escapes ignored: a
+  token starts at a special scheme (`http`, `https`, `ws`, `wss`, `ftp`,
+  `file`) with any number of slashes or backslashes, even none, or at `//`
+  (`\\`, with or without a scheme), and runs to the next space, or, if an `@`
+  comes before the next `//`, through the last such `@` and then to the next
+  space. Overlapping tokens are joined, and so is a token followed by a URL
+  start before the first `@` after its end (a password may hold a space and
+  then `//`). In clipped error texts a token before a clip mark runs to the end. A
+  string argument that is a whole URL is replaced whole. Literal secret values
+  (raw and JSON-escaped, including a clipped start) are redacted from errors
+  in the same pass; over-redaction is preferred to a leak. Logged arguments
+  are capped at 8 KB.
 - Tool results are capped at 100 KB and are always valid JSON: an oversized
   structured result is fitted before it is encoded (`encode_text/1`: the
   largest values first, lists keep the items that fit plus a note, strings a

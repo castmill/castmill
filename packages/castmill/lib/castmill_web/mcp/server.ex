@@ -337,7 +337,7 @@ defmodule CastmillWeb.MCP.Server do
   defp redact(list) when is_list(list), do: Enum.map(list, &redact/1)
 
   defp redact(value) when is_binary(value),
-    do: value |> url_value() |> elem(0) |> redact_url_parts(false)
+    do: value |> url_value() |> elem(0) |> redact_urls(false)
 
   defp redact(value), do: value
 
@@ -399,91 +399,82 @@ defmodule CastmillWeb.MCP.Server do
   defp value_strings(value) when is_list(value), do: Enum.flat_map(value, &value_strings/1)
   defp value_strings(_), do: []
 
-  # URLs anywhere in a string (an asset to download, a URL embedded in text)
-  # can carry secrets in their userinfo, query string or fragment, such as
-  # passwords, presigned signatures or OAuth implicit-flow tokens: all three
-  # are dropped from every URL found. Error texts may hold URLs clipped by
-  # result fitting (`clipped?`), whose userinfo may have been cut before its
-  # `@`, so there an authority not followed by a path is dropped, with
-  # everything up to the next pair of slashes. A query or fragment there may
-  # have been cut too, before its true end (a space need not end it), so if
-  # a clip mark (`…` or `[truncated`) follows it, it runs to the end of the
-  # text.
+  # Every URL-like token in a logged copy (arguments, path and error) is
+  # replaced whole by `[URL]`, host included: its userinfo, query or fragment
+  # may hold passwords, presigned signatures or OAuth tokens, and replacing
+  # the whole token is a guarantee that is easy to check. Detection errs on
+  # over-redacting, in one linear pass (no regex backtracking over unbounded
+  # input):
   #
-  # Detection errs on over-redacting, with one rule that a single linear
-  # pass applies (no regex backtracking over unbounded input):
-  #
-  #   * URLs are found in a copy of the text without C0 control characters
+  #   * Tokens are found in a copy of the text without C0 control characters
   #     (browsers drop tabs and newlines anywhere in a URL, even inside the
-  #     scheme), nor their JSON escapes (`\t`, `\f`, `\u0000`, ...), as error
-  #     texts may hold JSON. Matches are mapped back to the original text, and
-  #     a URL with something to redact is replaced by its redacted,
-  #     normalised form.
-  #   * A URL starts at a special scheme (http, https, ws, wss, ftp, file)
-  #     with any number of slashes, even none, as browsers read an authority
-  #     after any of them, or at any run of two or more slashes, with or
-  #     without a scheme (`//host/x`). Browsers read a backslash as a slash.
-  #   * Its userinfo is everything up to the LAST `@` before the next pair
-  #     of slashes (a URL start followed by `//`). Every other character
-  #     (spaces, quotes, controls, line breaks, slashes, schemes without
-  #     `//`) may be part of a password, so it does not end the reach:
-  #     browsers drop line breaks anywhere in a URL and percent-encode
-  #     spaces in its userinfo. A `?` or `#` there may instead start a query
-  #     or fragment, so then the whole URL, to the next space, is dropped.
-  #   * The host then runs to the next slash, backslash, `?`, `#` or space;
-  #     a `//` or another scheme in the path (comma-separated URLs, adjacent
-  #     Markdown links) starts a new URL, redacted on its own; the query and
-  #     fragment run to a space (quotes do not end them), so a `//` in them
-  #     is dropped with them. No URL starts inside a previous one.
+  #     scheme) nor their JSON escapes (`\t`, `\u0000`, ...), as error texts
+  #     may hold JSON, and mapped back to the original text.
+  #   * A token starts at a special scheme (http, https, ws, wss, ftp, file)
+  #     followed by any number of slashes or backslashes, even none, or at a
+  #     run of two or more of them, with or without a scheme (`//host`).
+  #   * It runs to the next space. A password may hold spaces, so if an `@`
+  #     comes before the next `//` (backslashes, raw or JSON-escaped, do not
+  #     count), the token runs through the LAST such `@` and then to the
+  #     next space. A start with nothing after it (`a // b`) is no token.
+  #   * In clipped error texts (`clipped?`) the end of a token before a clip
+  #     mark (`…` or `[truncated`) may have been cut, so it runs to the end
+  #     of the text.
+  #   * A string argument that is a whole URL (ignoring control characters
+  #     and surrounding whitespace) is replaced whole, spaces included.
   #
-  # Each URL takes work proportional to the text it covers, plus the `@`s
-  # it looks past without taking (which then all belong to it), so the scan
-  # is linear in the text.
+  # Each URL start gets its own token, and overlapping tokens are joined, so
+  # a token that swallows the next start cannot cut that one's userinfo
+  # apart. A token is also joined to a later URL start that comes before
+  # the first `@` after the token's end, as that `@` may end a password
+  # holding a space and then a `//`. Starts, `@`s, `//`s and spaces are each walked once in order, so
+  # the scan is linear.
   @special_scheme "(?:https?|wss?|ftp|file):"
   @url_start ~r/^(?:#{@special_scheme}|(?:[a-z][a-z0-9+.-]{0,31}:)?[\/\\]{2})/i
-  @next_url "[\\/\\\\]{2}|[a-z][a-z0-9+.-]{0,31}:[\\/\\\\]{2}|#{@special_scheme}"
   @url_prefix ~r/(?:#{@special_scheme}[\/\\]*+|(?:[a-z][a-z0-9+.-]{0,31}:)?[\/\\]{2,}+)/i
-  @url_host "(?:\\\\\"|[^\\/\\\\?\\#\\s])*+"
-  @url_tail ~r/
-    \G(#{@url_host})
-    (?:(?!#{@next_url})(?:\\.|[^\s"\\?\#]))*+
-    ((?:\?(?:\\.|[^\s\\\#])*+)?
-    (?:\#(?:\\.|[^\s\\])*+)?)
-  /ix
+  @url_placeholder "[URL]"
 
   # C0 controls, and their JSON escapes. Escaped backslashes are matched too
   # (and kept) so an escape is only read at an escape boundary.
   @url_noise ~r/[\x00-\x1f]|\\(?:[\\bfnrt]|u00[01][0-9a-fA-F])/
 
-  # An argument that is a whole URL (after the whitespace browsers strip
-  # around and drop inside one) is split as a single URL, so its userinfo,
-  # query and fragment are dropped whole. Returns the redacted value and the
-  # dropped parts, which error texts may echo.
+  # The logged form of a string argument, and for a whole URL the parts that
+  # error texts may echo on their own (userinfo, query and fragment).
   defp url_value(value) do
     url = ~r/[\x00-\x1f]/ |> Regex.replace(value, "") |> String.trim()
 
-    with true <- Regex.match?(@url_start, url),
-         {_prefix, authority, _path, query, fragment} = split_url(url),
-         [_host | userinfo] <- authority |> String.split("@") |> Enum.reverse(),
-         userinfo = userinfo |> Enum.reverse() |> Enum.join("@"),
-         parts when parts != [] <-
-           Enum.reject([userinfo, trim_lead(query), trim_lead(fragment)], &(&1 == "")) do
-      {redact_url(url), parts}
-    else
-      _ -> {value, []}
-    end
+    if Regex.match?(@url_start, url),
+      do: {@url_placeholder, url_parts(url)},
+      else: {value, []}
   end
 
-  defp trim_lead(""), do: ""
-  defp trim_lead(<<_separator, rest::binary>>), do: rest
+  defp url_parts(url) do
+    [{_, prefix_len}] = Regex.run(@url_prefix, url, return: :index)
+    rest = binary_part(url, prefix_len, byte_size(url) - prefix_len)
+
+    {userinfo, location} =
+      case rest |> :binary.matches("@") |> List.last() do
+        nil -> {"", rest}
+        {at, _} -> {binary_part(rest, 0, at), binary_part(rest, at + 1, byte_size(rest) - at - 1)}
+      end
+
+    tail =
+      case :binary.match(location, ["?", "#"]) do
+        :nomatch ->
+          []
+
+        {pos, _} ->
+          location |> binary_part(pos + 1, byte_size(location) - pos - 1) |> String.split("#")
+      end
+
+    Enum.reject([userinfo | tail], &(&1 == ""))
+  end
 
   @doc false
-  def redact_url_parts(text, clipped? \\ true), do: text |> url_spans(clipped?) |> splice(text)
+  def redact_urls(text, clipped? \\ true), do: text |> url_spans(clipped?) |> splice(text)
 
-  # `{{from, len}, kind}` for each URL in `text`, found in its normalised
-  # copy: `from` and `len` locate it in `text`, and `kind` is `{:url, url}`
-  # (its normalised form, with its userinfo cut down to the final `@`, which
-  # `redact_url/1` then drops) or `{:text, replacement}`.
+  # `{{from, len}, "[URL]"}` for each URL token in `text`, found in its
+  # normalised copy and mapped back to `text`.
   defp url_spans(text, clipped?) do
     {kept, shifts, last, _removed} =
       for [{pos, len}] <- Regex.scan(@url_noise, text, return: :index),
@@ -496,73 +487,83 @@ defmodule CastmillWeb.MCP.Server do
       end
 
     normalised = IO.iodata_to_binary([kept, binary_part(text, last, byte_size(text) - last)])
+    size = byte_size(normalised)
     positions = &for({pos, _} <- :binary.matches(normalised, &1), do: pos)
     clip = if clipped?, do: positions.(["…", "[truncated"]) |> List.last(), else: nil
-    marks = {positions.("@"), positions.(["//", "\\\\", "/\\", "\\/"])}
+
+    starts =
+      for [{pos, len}] <- Regex.scan(@url_prefix, normalised, return: :index),
+          do: {pos, pos + len}
+
+    ats = positions.("@")
+    marks = {ats, positions.("//"), positions.(" "), nil, ats}
+
+    {tokens, _marks} = Enum.flat_map_reduce(starts, marks, &url_token(&1, &2, size))
 
     {spans, _} =
-      normalised
-      |> scan_urls(0, marks, {clipped?, clip}, [])
-      |> Enum.map_reduce({Enum.reverse(shifts), 0}, fn {{pos, len}, kind}, {shifts, removed} ->
+      tokens
+      |> merge_tokens(clip, size, [])
+      |> Enum.map_reduce({Enum.reverse(shifts), 0}, fn {pos, stop}, {shifts, removed} ->
         {shifts, from} = removed_before(shifts, pos, removed)
-        {shifts, to} = removed_before(shifts, pos + len - 1, from)
-        {{{pos + from, len + to - from}, kind}, {shifts, to}}
+        {shifts, to} = removed_before(shifts, stop - 1, from)
+        {{{pos + from, stop - pos + to - from}, @url_placeholder}, {shifts, to}}
       end)
 
     spans
   end
 
-  # `marks` holds the sorted positions of `@`s and slash pairs at or after
-  # `from`; each list only moves forward.
-  defp scan_urls(text, from, {ats, pairs}, {clipped?, clip} = clipping, spans) do
-    case Regex.run(@url_prefix, text, offset: from, return: :index) do
-      nil ->
-        Enum.reverse(spans)
+  # `{start, stop, next_at}` of the token at a URL start, independent of the
+  # others (`merge_tokens/4` joins them). `marks` holds the sorted positions
+  # of `@`s, `//`s and spaces, which only move forward as starts do, the last
+  # `@` before the current reach, and the `@`s from the furthest stop yet:
+  # `next_at` is the first of them, the end of the token's userinfo if its
+  # password holds a space and then a `//`.
+  defp url_token({start, authority}, {ats, pairs, spaces, last_at, later_ats}, size) do
+    pairs = Enum.drop_while(pairs, &(&1 < authority))
+    reach = List.first(pairs, size)
 
-      [{start, prefix_len}] ->
-        authority = start + prefix_len
-        ats = Enum.drop_while(ats, &(&1 < authority))
-        pairs = Enum.drop_while(pairs, &(&1 < authority))
-        reach = min(byte_size(text), List.first(pairs, :end))
-        at = ats |> Enum.take_while(&(&1 < reach)) |> List.last()
-        host = if at, do: at + 1, else: authority
+    {ats, last_at} =
+      case last_at do
+        {^reach, _} ->
+          {ats, last_at}
 
-        [{_, len}, {_, host_len}, {_, query_len}] =
-          Regex.run(@url_tail, text, offset: host, return: :index)
+        _ ->
+          {before, ats} =
+            ats |> Enum.drop_while(&(&1 < authority)) |> Enum.split_while(&(&1 < reach))
 
-        prefix = binary_part(text, start, prefix_len)
+          {ats, {reach, List.last(before)}}
+      end
 
-        {span_end, kind} =
-          cond do
-            # A `?` or `#` in the userinfo may start a query or fragment that
-            # runs past the `@` to the next space: drop it all.
-            at && :binary.match(text, ["?", "#"], scope: {authority, at - authority}) != :nomatch ->
-              [{_, rest}] = Regex.run(~r/\G\S*+/, text, offset: host + len, return: :index)
-              {host + len + rest, {:text, prefix <> "[REDACTED]"}}
+    from =
+      case last_at do
+        {_, at} when is_integer(at) and at >= authority -> at + 1
+        _ -> authority
+      end
 
-            clipped? and host_len > 0 and len == host_len ->
-              {max(reach, host + len), {:text, prefix <> "[REDACTED]"}}
-
-            at ->
-              {host + len, {:url, prefix <> binary_part(text, at, host + len - at)}}
-
-            true ->
-              {host + len, {:url, binary_part(text, start, host + len - start)}}
-          end
-
-        # A query or fragment (or one read as userinfo) before a clip mark
-        # may have been cut, so its true end is unknown: it runs to the end.
-        {span_end, kind} =
-          if clip && clip > start && (query_len > 0 or match?({:text, _}, kind)) do
-            {byte_size(text), {:text, redacted(kind)}}
-          else
-            {span_end, kind}
-          end
-
-        span = {{start, span_end - start}, kind}
-        scan_urls(text, span_end, {ats, pairs}, clipping, [span | spans])
-    end
+    spaces = Enum.drop_while(spaces, &(&1 < from))
+    stop = List.first(spaces, size)
+    # Only the prefix, with no `@` after it: no token.
+    later_ats = Enum.drop_while(later_ats, &(&1 < stop))
+    tokens = if stop == authority, do: [], else: [{start, stop, List.first(later_ats)}]
+    {tokens, {ats, pairs, spaces, last_at, later_ats}}
   end
+
+  # Joins overlapping or adjacent tokens (sorted by start), and a token with
+  # a later URL start before its `next_at`, as that start's `@` may end its
+  # userinfo; a token before the clip mark runs to the end of the text.
+  defp merge_tokens([], _clip, _size, merged),
+    do: merged |> Enum.reverse() |> Enum.map(fn {from, to, _} -> {from, to} end)
+
+  defp merge_tokens([{start, _, _} | _], clip, size, merged)
+       when is_integer(clip) and start < clip,
+       do: merge_tokens([], clip, size, [{start, size, nil} | merged])
+
+  defp merge_tokens([{start, stop, next_at} | tokens], clip, size, [{from, to, at} | merged])
+       when start <= to or (is_integer(at) and start < at),
+       do: merge_tokens(tokens, clip, size, [{from, max(to, stop), next_at} | merged])
+
+  defp merge_tokens([token | tokens], clip, size, merged),
+    do: merge_tokens(tokens, clip, size, [token | merged])
 
   # Bytes removed from the text before normalised position `pos`; `shifts`
   # lists `{normalised position, bytes removed up to there}` in order.
@@ -571,53 +572,14 @@ defmodule CastmillWeb.MCP.Server do
 
   defp removed_before(shifts, _pos, removed), do: {shifts, removed}
 
-  # Replaces sorted, non-overlapping runs in `text`: a URL by its redacted
-  # form (the original text if there is nothing to redact), anything else by
-  # its replacement.
+  # Replaces sorted, non-overlapping runs `{{from, len}, replacement}`.
   defp splice(runs, text) do
     {parts, last} =
-      Enum.map_reduce(runs, 0, fn {{from, len}, kind}, last ->
-        original = binary_part(text, from, len)
-
-        run =
-          case kind do
-            {:url, url} -> if (r = redact_url(url)) == url, do: original, else: r
-            {:text, replacement} -> replacement
-          end
-
-        {[binary_part(text, last, from - last), run], from + len}
+      Enum.map_reduce(runs, 0, fn {{from, len}, replacement}, last ->
+        {[binary_part(text, last, from - last), replacement], from + len}
       end)
 
     IO.iodata_to_binary([parts, binary_part(text, last, byte_size(text) - last)])
-  end
-
-  defp redacted({:url, url}), do: redact_url(url)
-  defp redacted({:text, replacement}), do: replacement
-
-  defp redact_url(url) do
-    {prefix, authority, path, query, fragment} = split_url(url)
-    authority = authority |> String.split("@") |> List.last()
-
-    query = if query != "", do: "?[REDACTED]", else: ""
-    fragment = if byte_size(fragment) > 1, do: "#[REDACTED]", else: fragment
-    prefix <> authority <> path <> query <> fragment
-  end
-
-  # `{scheme and slashes, authority, path, query, fragment}`; the query and
-  # fragment keep their leading `?` and `#`.
-  defp split_url(url) do
-    [_, prefix, rest] = Regex.run(~r/^((?:[a-z][a-z0-9+.-]*:)?[\/\\]*)(.*)$/is, url)
-    [_, authority, tail] = Regex.run(~r/^((?:\\"|[^\/\\?#])*+)(.*)$/s, rest)
-    {path, tail} = split_at_any(tail, ["?", "#"])
-    {query, fragment} = split_at_any(tail, ["#"])
-    {prefix, authority, path, query, fragment}
-  end
-
-  defp split_at_any(string, separators) do
-    case :binary.match(string, separators) do
-      {pos, _} -> {binary_part(string, 0, pos), binary_part(string, pos, byte_size(string) - pos)}
-      :nomatch -> {string, ""}
-    end
   end
 
   # Values and URLs are both found in the original text, in one scan each
@@ -629,13 +591,13 @@ defmodule CastmillWeb.MCP.Server do
   @doc false
   def redact_text(values, text) do
     urls = url_spans(text, true)
-    found = for span <- value_spans(values, text), do: {span, {:text, "[REDACTED]"}}
+    found = for span <- value_spans(values, text), do: {span, "[REDACTED]"}
 
     (urls ++ found)
     |> Enum.sort()
     |> Enum.reduce([], fn
-      {{pos, len}, _kind}, [{{from, run_len}, _} | rest] when pos < from + run_len ->
-        [{{from, max(from + run_len, pos + len) - from}, {:text, "[REDACTED]"}} | rest]
+      {{pos, len}, _}, [{{from, run_len}, _} | rest] when pos < from + run_len ->
+        [{{from, max(from + run_len, pos + len) - from}, "[REDACTED]"} | rest]
 
       run, runs ->
         [run | runs]

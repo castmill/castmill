@@ -189,8 +189,7 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
                Agents.list_actions(ctx.organization.id, %{"agent_id" => ctx.agent.id})
 
       assert action.tool == "set_widget_fixture"
-      assert action.path =~ "/fixtures/https"
-      assert URI.decode(action.path) =~ "h.example/x?[REDACTED]"
+      assert URI.decode(action.path) =~ "/fixtures/[URL]"
 
       for secret <- ["pa55word", "s3cret"] do
         refute URI.decode(action.path) =~ secret
@@ -212,7 +211,7 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
                Agents.list_actions(ctx.organization.id, %{"agent_id" => ctx.agent.id})
 
       assert action.tool == "set_widget_fixture"
-      assert URI.decode(action.path) =~ "/fixtures/https://h.example/x"
+      assert URI.decode(action.path) =~ "/fixtures/[URL]"
 
       for part <- ["pa55", "word@", "user:"] do
         refute URI.decode(action.path) =~ part, inspect(action.path)
@@ -240,7 +239,7 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
                Agents.list_actions(ctx.organization.id, %{"agent_id" => ctx.agent.id})
 
       assert action.tool == "patch_widget_draft"
-      assert Jason.encode!(action.arguments) =~ "//files.example.com/logo.png?[REDACTED]"
+      assert Jason.encode!(action.arguments) =~ "x[URL]"
       refute Jason.encode!(action.arguments) =~ "s3cret"
       refute action.error =~ "s3cret"
     end
@@ -265,78 +264,101 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
         assert %{data: [action | _]} =
                  Agents.list_actions(ctx.organization.id, %{"agent_id" => ctx.agent.id})
 
-        assert Jason.encode!(action.arguments) =~ "files.example.com/logo.png"
+        assert Jason.encode!(action.arguments) =~ "[URL]"
         refute Jason.encode!(action.arguments) =~ "pa55word"
         refute action.error =~ "pa55word"
       end
     end
 
     test "scheme-relative URLs are redacted like URLs with a scheme" do
-      assert CastmillWeb.MCP.Server.redact_url_parts(
+      assert CastmillWeb.MCP.Server.redact_urls(
                "see //u:p@h.example/x?sig=1#f //h2/y?s=2",
                false
-             ) == "see //h.example/x?[REDACTED]#[REDACTED] //h2/y?[REDACTED]"
+             ) == "see [URL] [URL]"
 
-      # A scheme-relative URL glued to another URL is redacted on its own.
-      assert CastmillWeb.MCP.Server.redact_url_parts("https://a/x,//bob:s3cr@b/", false) ==
-               "https://a/x,//b/"
+      # A scheme-relative URL glued to another URL is part of its token.
+      assert CastmillWeb.MCP.Server.redact_urls("https://a/x,//bob:s3cr@b/", false) == "[URL]"
 
       # Values overlapping a scheme-relative URL still drop the whole run.
       redacted = CastmillWeb.MCP.Server.redact_text(["tok"], "bad //u:pa55@h/tok?s=1")
       refute redacted =~ "pa55"
       refute redacted =~ "tok"
 
+      # A token that runs into the next URL start does not cut that URL's
+      # userinfo apart.
+      assert CastmillWeb.MCP.Server.redact_urls("a:// u:p@b,a:// u:p@b c", false) == "[URL] c"
+
+      # A password holding a space and then a `//` is not cut apart by the
+      # token that starts at that `//`.
+      assert CastmillWeb.MCP.Server.redact_urls("see http://u:SE CRET//x@h ok", false) ==
+               "see [URL] ok"
+
+      assert CastmillWeb.MCP.Server.redact_urls("http://u:S E C//R//x@h ok", false) ==
+               "[URL] ok"
+
+      assert CastmillWeb.MCP.Server.loggable_arguments(%{"t" => "x http://u:SE CRET//x@h"}) ==
+               %{"t" => "x [URL]"}
+
+      refute CastmillWeb.MCP.Server.redact_text(
+               ["fetch http://u:SE CRET//x@h now"],
+               "Invalid name: http://u:SE CRET//x@h"
+             ) =~ "CRET"
+
       # Plain `//` text without an authority is left alone.
-      assert CastmillWeb.MCP.Server.redact_url_parts("a // b") == "a // b"
+      assert CastmillWeb.MCP.Server.redact_urls("a // b") == "a // b"
 
       # Browsers read backslashes as slashes in these URLs.
-      for {url, redacted} <- [
-            {~S"\\u:pw@h/x?sig=s3cret", ~S"\\h/x?[REDACTED]"},
-            {~S"/\h/x?sig=s3cret#t", ~S"/\h/x?[REDACTED]#[REDACTED]"},
-            {~S"https:\\u:pw@h\x?sig=s3cret", ~S"https:\\h\x?[REDACTED]"},
+      for url <- [
+            ~S"\\u:pw@h/x?sig=s3cret",
+            ~S"/\h/x?sig=s3cret#t",
+            ~S"https:\\u:pw@h\x?sig=s3cret",
             # Browsers skip extra leading slashes too.
-            {"https:///u:s3cret@h/x", "https:///h/x"},
-            {"///u:s3cret@h/x", "///h/x"},
-            {~S"https:/\\/u:s3cret@h/x", ~S"https:/\\/h/x"},
+            "https:///u:s3cret@h/x",
+            "///u:s3cret@h/x",
+            ~S"https:/\\/u:s3cret@h/x",
             # After a special scheme they read an authority after any number
             # of slashes, even none.
-            {"https:/u:s3cret@h/x?sig=s3cret", "https:/h/x?[REDACTED]"},
-            {"https:u:s3cret@h/x", "https:h/x"},
-            {"ws:\\u:s3cret@h", "ws:\\h"},
+            "https:/u:s3cret@h/x?sig=s3cret",
+            "https:u:s3cret@h/x",
+            "ws:\\u:s3cret@h",
             # They also drop tabs and newlines anywhere in a URL.
-            {"https://u:s3\tcret@h/x", "https://h/x"},
-            {"https://u:s3cret\n@h/x", "https://h/x"},
-            {"https:/\t/u:s3cret@h/x", "https://h/x"},
+            "https://u:s3\tcret@h/x",
+            "https://u:s3cret\n@h/x",
+            "https:/\t/u:s3cret@h/x",
             # Even inside the scheme, and as JSON escapes in error texts.
-            {"ht\ttps:u:s3cret@h/x", "https:h/x"},
-            {"ht\ntps://u:s3cret@h/x", "https://h/x"},
-            {~S"https://u:s3\tcret@h/x", "https://h/x"},
-            {~S"https://u:s3cret\n@h/x", "https://h/x"},
-            {~S"h\rttps:u:s3cret@h/x", "https:h/x"},
+            "ht\ttps:u:s3cret@h/x",
+            "ht\ntps://u:s3cret@h/x",
+            ~S"https://u:s3\tcret@h/x",
+            ~S"https://u:s3cret\n@h/x",
+            ~S"h\rttps:u:s3cret@h/x",
             # A scheme inside the userinfo does not start another URL.
-            {"https://u:s3https:cret@h/x", "https://h/x"},
-            {"https://u:s3https:\tcret@h/x", "https://h/x"},
+            "https://u:s3https:cret@h/x",
+            "https://u:s3https:\tcret@h/x",
             # Browsers accept quotes in userinfo, raw or JSON-escaped.
-            {~S(https://u:s3"cret@h/x), "https://h/x"},
-            {~S(https://u:s3\"cret@h/x), "https://h/x"},
+            ~S(https://u:s3"cret@h/x),
+            ~S(https://u:s3\"cret@h/x),
             # Quotes do not end a query or fragment either.
-            {~S(https://h/x?sig=s3"cret), "https://h/x?[REDACTED]"},
-            {~S(https://h/cb#access_token="s3cret"), "https://h/cb#[REDACTED]"}
+            ~S(https://h/x?sig=s3"cret),
+            ~S(https://h/cb#access_token="s3cret")
           ] do
-        assert CastmillWeb.MCP.Server.redact_url_parts(url, false) == redacted
+        assert CastmillWeb.MCP.Server.redact_urls(url, false) == "[URL]", inspect(url)
         refute CastmillWeb.MCP.Server.redact_text([], "bad " <> url) =~ "s3cret"
         refute Jason.encode!(CastmillWeb.MCP.Server.loggable_arguments(%{"v" => url})) =~ "s3cret"
       end
     end
 
-    test "URLs without secrets keep tabs, newlines and escaped backslashes" do
-      for text <- ["a\tb https://h/x\n", ~S"see https:\\nas\share", "https://h/\tx"] do
-        assert CastmillWeb.MCP.Server.redact_url_parts(text, false) == text
-        assert CastmillWeb.MCP.Server.redact_text(["zz"], text) == text
+    test "URLs without secrets are replaced whole, keeping the text around them" do
+      for {text, redacted} <- [
+            {"a\tb https://h/x\n", "a\tb [URL]\n"},
+            {~S"see https:\\nas\share", "see [URL]"},
+            {"https://h/\tx", "[URL]"},
+            {"a\t https://u:p@h/x?s=1\t b", "a\t [URL]\t b"},
+            # A URL start with nothing after it is no URL.
+            {"a // b https: c", "a // b https: c"}
+          ] do
+        assert CastmillWeb.MCP.Server.redact_urls(text, false) == redacted
+        assert CastmillWeb.MCP.Server.redact_text(["zz"], text) == redacted
       end
-
-      assert CastmillWeb.MCP.Server.redact_url_parts("a\t https://u:p@h/x?s=1\t b", false) ==
-               "a\t https://h/x?[REDACTED]\t b"
     end
 
     test "rejected paths with newlines or JSON-escaped tabs in userinfo keep no password",
@@ -371,8 +393,7 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
       %{"widget" => %{"id" => id}} = create(ctx.secret)
       url = "https://user:pa55 word@files.example.com/x.png?sig=s3 cret#t"
 
-      assert CastmillWeb.MCP.Server.loggable_arguments(%{"url" => url}) ==
-               %{"url" => "https://files.example.com/x.png?[REDACTED]#[REDACTED]"}
+      assert CastmillWeb.MCP.Server.loggable_arguments(%{"url" => url}) == %{"url" => "[URL]"}
 
       ctx.secret
       |> call_tool("patch_widget_draft", %{
@@ -401,9 +422,15 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
             "Logo: https://user:pa55 profile: word@files.example.com/logo.png",
             "Logo: https://user:pa55 ws:word@files.example.com/logo.png"
           ] do
-        assert CastmillWeb.MCP.Server.redact_text([], text) =~ "files.example.com/logo.png"
+        assert CastmillWeb.MCP.Server.redact_text([], text) in [
+                 "Logo: [URL]",
+                 "Logo: [URL] and more",
+                 # The first URL's password may run to the second one's `@`.
+                 "see [URL]"
+               ]
+
         assert %{"v" => logged} = CastmillWeb.MCP.Server.loggable_arguments(%{"v" => text})
-        assert logged =~ "files.example.com/logo.png"
+        assert logged == CastmillWeb.MCP.Server.redact_text([], text)
 
         call_tool(ctx.secret, "set_widget_fixture", %{
           "widget_id" => id,
@@ -651,7 +678,7 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
         texts = [
           URI.decode(action.path),
           Jason.encode!(action.arguments),
-          CastmillWeb.MCP.Server.redact_url_parts(text, false),
+          CastmillWeb.MCP.Server.redact_urls(text, false),
           CastmillWeb.MCP.Server.redact_text([], text),
           Jason.encode!(CastmillWeb.MCP.Server.loggable_arguments(%{"v" => text}))
           | log_rejected_path(ctx, id, url)
@@ -669,9 +696,9 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
 
         for redacted <- [
               CastmillWeb.MCP.Server.redact_text([], text),
-              CastmillWeb.MCP.Server.redact_url_parts(text)
+              CastmillWeb.MCP.Server.redact_urls(text)
             ] do
-          assert redacted == "Logo: https://[REDACTED] end", inspect({text, redacted})
+          assert redacted == "Logo: [URL] end", inspect({text, redacted})
         end
       end
     end
@@ -692,11 +719,11 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
 
     test "URLs clipped inside their userinfo keep no part of it" do
       for clipped <- ["https://user:pa5", "x https://user:pa5\n[truncated]"] do
-        refute CastmillWeb.MCP.Server.redact_url_parts(clipped) =~ "pa5"
+        refute CastmillWeb.MCP.Server.redact_urls(clipped) =~ "pa5"
       end
 
-      assert CastmillWeb.MCP.Server.redact_url_parts("see https://u:p@h.example/x?sig=1#f") ==
-               "see https://h.example/x?[REDACTED]#[REDACTED]"
+      assert CastmillWeb.MCP.Server.redact_urls("see https://u:p@h.example/x?sig=1#f") ==
+               "see [URL]"
     end
 
     test "secret values that overlap a URL leave no part of either behind" do
@@ -714,7 +741,7 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
       end
 
       assert CastmillWeb.MCP.Server.redact_text(["tok"], "a tok https://u:p@h/x?s=1 b") ==
-               "a [REDACTED] https://h/x?[REDACTED] b"
+               "a [REDACTED] [URL] b"
     end
 
     test "overlapping secret values leave no part of either behind" do
@@ -737,8 +764,7 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
     end
 
     test "a URL query before a clip mark runs to the end of the text" do
-      assert CastmillWeb.MCP.Server.redact_text([], "see https://h/x?sig=a b c…") ==
-               "see https://h/x?[REDACTED]"
+      assert CastmillWeb.MCP.Server.redact_text([], "see https://h/x?sig=a b c…") == "see [URL]"
     end
 
     test "values longer than the text add no work to its redaction" do
@@ -758,38 +784,40 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
 
     test "URL fragments are redacted like query strings" do
       redacted =
-        CastmillWeb.MCP.Server.redact_url_parts(
+        CastmillWeb.MCP.Server.redact_urls(
           "https://example.com/callback#access_token=s3cret",
           false
         )
 
-      assert redacted == "https://example.com/callback#[REDACTED]"
+      assert redacted == "[URL]"
 
       # Text glued to a following URL stays inside the redacted fragment.
-      assert CastmillWeb.MCP.Server.redact_url_parts(
+      assert CastmillWeb.MCP.Server.redact_urls(
                "https://ex.com/cb#tok=abc.defhttps://y",
                false
-             ) ==
-               "https://ex.com/cb#[REDACTED]"
+             ) == "[URL]"
     end
 
     test "a URL glued to a long run of text is still redacted on its own" do
       glued = "https://a.example/" <> String.duplicate("a", 40) <> "https://bob:s3cr@b.example/"
-      redacted = CastmillWeb.MCP.Server.redact_url_parts(glued, false)
-      refute redacted =~ "s3cr"
-      assert String.ends_with?(redacted, "https://b.example/")
+      redacted = CastmillWeb.MCP.Server.redact_urls(glued, false)
+      assert redacted == "[URL]"
     end
 
-    test "redacting many adjacent URLs takes linear time" do
-      for prefix <- ["a://", "//", ~S"\\"], joiner <- [",", "#"] do
-        text = String.duplicate(prefix <> "u:p@b" <> joiner, 50_000)
+    test "redacting many adjacent URLs takes linear work" do
+      for prefix <- ["a://", "//", ~S"\\", "a:// "], joiner <- [",", "#", " "] do
+        cost = fn count ->
+          text = String.duplicate(prefix <> "u:p@b" <> joiner, count)
+          {:reductions, before} = Process.info(self(), :reductions)
+          redacted = CastmillWeb.MCP.Server.redact_urls(text, false)
+          {:reductions, after_redact} = Process.info(self(), :reductions)
+          refute redacted =~ "u:p@"
+          after_redact - before
+        end
 
-        {micros, redacted} =
-          :timer.tc(fn -> CastmillWeb.MCP.Server.redact_url_parts(text, false) end)
-
-        refute redacted =~ "u:p@"
-        # A rescan of the rest per URL takes minutes on this input.
-        assert micros < 5_000_000
+        # A rescan of the rest per URL would cost a hundred times more for
+        # ten times the input.
+        assert cost.(50_000) < 30 * cost.(5_000), inspect({prefix, joiner})
       end
     end
 
