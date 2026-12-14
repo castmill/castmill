@@ -1827,11 +1827,19 @@ defmodule Castmill.Resources do
   holding the lock: the transitions ending the reservation take it too and
   broadcast after committing, so a renewal can never be announced after the
   media's final status.
+
+  Ending the reservation records the deletion of the media's staged input
+  (`Castmill.StorageCleanups`) in the same transaction; it runs with the
+  daily cleanups (`complete_media_transcode/3` and `fail_media_transcode/3`
+  run it right after committing).
   Returns `:ok` or `{:error, :not_transcoding}`.
   """
   def update_media_transcode(media_id, fields) do
     if fields[:status] in [:ready, :failed] do
-      set_media_transcode(media_id, fields, nil)
+      Repo.transaction(fn ->
+        with {:ok, _cleanups} <- end_media_transcode(media_id, fields), do: :ok
+      end)
+      |> elem(1)
     else
       Repo.transaction(fn ->
         organization_id =
@@ -1839,7 +1847,7 @@ defmodule Castmill.Resources do
 
         if organization_id, do: Castmill.Quotas.lock_storage(organization_id)
 
-        with :ok <-
+        with {:ok, _upload_uri} <-
                set_media_transcode(media_id, fields, Castmill.Quotas.upload_reservation_expiry()) do
           Phoenix.PubSub.broadcast(Castmill.PubSub, "resource:media:#{media_id}", Map.new(fields))
         end
@@ -1854,13 +1862,23 @@ defmodule Castmill.Resources do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     from(m in Castmill.Quotas.reserving_uploads(Media), where: m.id == ^media_id)
+    |> select([m], m.upload_uri)
     |> Repo.update_all(
       set: Keyword.merge(fields, updated_at: now, reserved_until: reserved_until)
     )
     |> case do
-      {1, _} -> :ok
+      {1, [upload_uri]} -> {:ok, upload_uri}
       {0, _} -> {:error, :not_transcoding}
     end
+  end
+
+  # Sets a media `:ready` or `:failed` (`update_media_transcode/2`), which is
+  # never transcoded again, and records the deletion of its staged input in
+  # the same transaction, so a deletion of its organization committed right
+  # after can't miss it. Returns `{:ok, cleanup_ids}` to run once committed.
+  defp end_media_transcode(media_id, fields) do
+    with {:ok, upload_uri} <- set_media_transcode(media_id, fields, nil),
+         do: {:ok, record_staged_uploads([upload_uri])}
   end
 
   @doc """
@@ -1886,15 +1904,16 @@ defmodule Castmill.Resources do
     Repo.transaction(fn ->
       Castmill.Quotas.lock_storage(organization_id)
 
-      with {:error, reason} <-
-             update_media_transcode(media_id, status: :ready, status_message: "100") do
-        Repo.rollback(reason)
-      end
+      cleanups =
+        case end_media_transcode(media_id, status: :ready, status_message: "100") do
+          {:ok, cleanups} -> cleanups
+          {:error, reason} -> Repo.rollback(reason)
+        end
 
       total = files |> Map.values() |> Enum.map(&elem(&1, 1)) |> Enum.sum()
 
       case Castmill.Quotas.check_storage(organization_id, total) do
-        :ok -> store_transcoded_files(media_id, organization_id, files)
+        :ok -> {store_transcoded_files(media_id, organization_id, files), cleanups}
         error -> Repo.rollback({:exceeded, error})
       end
     end)
@@ -1915,9 +1934,9 @@ defmodule Castmill.Resources do
         delete_transcoded_files(organization_id, files)
         error
 
-      {:ok, _files} = result ->
-        delete_staged_input(media_id)
-        result
+      {:ok, {files, cleanups}} ->
+        Castmill.StorageCleanups.run_soon(cleanups)
+        {:ok, files}
 
       result ->
         result
@@ -1968,13 +1987,13 @@ defmodule Castmill.Resources do
     Repo.transaction(fn ->
       Castmill.Quotas.lock_storage(organization_id)
 
-      with {:error, reason} <-
-             update_media_transcode(media_id, status: :failed, status_message: message) do
-        Repo.rollback(reason)
+      case end_media_transcode(media_id, status: :failed, status_message: message) do
+        {:ok, cleanups} -> cleanups
+        {:error, reason} -> Repo.rollback(reason)
       end
     end)
     |> case do
-      {:ok, :ok} ->
+      {:ok, cleanups} ->
         Phoenix.PubSub.broadcast(Castmill.PubSub, "resource:media:#{media_id}", %{
           status: :failed,
           status_message: message,
@@ -1982,20 +2001,12 @@ defmodule Castmill.Resources do
           size: nil
         })
 
-        delete_staged_input(media_id)
+        Castmill.StorageCleanups.run_soon(cleanups)
         :ok
 
       error ->
         error
     end
-  end
-
-  # A media that is `:ready` or `:failed` is never transcoded again (jobs and
-  # job recovery skip it), so the input its upload staged is deleted.
-  defp delete_staged_input(media_id) do
-    from(m in Media, where: m.id == ^media_id, select: m.upload_uri)
-    |> Repo.all()
-    |> release_staged_uploads()
   end
 
   @doc """
@@ -2006,11 +2017,19 @@ defmodule Castmill.Resources do
   later instead of failing the caller or leaving the input behind.
   """
   def release_staged_uploads(uris) do
-    uris
-    |> Enum.reject(&is_nil/1)
-    |> Enum.map(&{"staged_upload", %{"uri" => &1}})
-    |> Castmill.StorageCleanups.record()
-    |> Castmill.StorageCleanups.run_soon()
+    uris |> record_staged_uploads() |> Castmill.StorageCleanups.run_soon()
+  end
+
+  @doc """
+  Records the deletion of uploads' staged inputs (`release_staged_uploads/1`)
+  without running it, so it can be recorded in the transaction that sets
+  their media `:failed` or `:ready`. Returns the cleanup ids, to pass to
+  `Castmill.StorageCleanups.run_soon/1` once committed.
+  """
+  def record_staged_uploads(uris) do
+    Castmill.StorageCleanups.record(
+      for uri <- uris, not is_nil(uri), do: {"staged_upload", %{"uri" => uri}}
+    )
   end
 
   @doc """

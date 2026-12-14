@@ -444,8 +444,9 @@ defmodule Castmill.Organizations do
   # The stored objects to record (`Castmill.StorageCleanups`) before deleting
   # the organizations `organization_ids` (alone or with their network): their
   # media files, copied feed media, the staged inputs of their unfinished
-  # media uploads (ready and failed medias' are already deleted), and the
-  # widget assets of `widgets` and `stored_assets` (`widget_stored_objects/2`).
+  # media uploads (ready and failed medias' were recorded when they ended),
+  # and the widget assets of `widgets` and `stored_assets`
+  # (`widget_stored_objects/2`).
   def stored_objects(organization_ids, widgets, stored_assets) do
     files =
       from(f in Castmill.Files.File,

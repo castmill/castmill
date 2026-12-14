@@ -18,9 +18,10 @@ defmodule Castmill.Widgets.Authoring.Ops do
   Ops can't grow a document past a budget: 8,000,000 bytes of JSON and a
   template of as many nodes as fit in the template size limit (lint
   `limits.templateBytes` over the bytes of a node with its `$id`). Each op is
-  checked against it from the sizes of what it adds and removes, before it runs,
-  so a few ops can't build a huge document (copies of a value into itself double
-  it). Ops that shrink a document already over budget still apply.
+  checked against it from the sizes of what it adds and removes (a move onto
+  itself neither), before it runs, so a few ops can't build a huge document
+  (copies of a value into itself double it). Ops that shrink a document
+  already over budget still apply.
 
   Besides the new document, applying ops returns the keys they wrote and read,
   which `Castmill.Widgets.Authoring` compares to rebase writes based on an older
@@ -64,19 +65,29 @@ defmodule Castmill.Widgets.Authoring.Ops do
                                                                                {:ok, doc, bytes,
                                                                                 writes, reads,
                                                                                 ids} ->
+      # The keys are gathered in reverse, as appending to them would copy
+      # them on every op.
       with {:ok, bytes} <- budget(doc, bytes, op),
            {:ok, doc, op_writes, op_reads, op_ids} <- apply_op(doc, op) do
-        {:cont, {:ok, doc, bytes, writes ++ op_writes, reads ++ op_reads, ids ++ op_ids}}
+        {:cont,
+         {:ok, doc, bytes, Enum.reverse(op_writes, writes), Enum.reverse(op_reads, reads),
+          Enum.reverse(op_ids, ids)}}
       else
         {:error, message} -> {:halt, {:error, {:invalid_op, index, message}}}
       end
     end)
     |> case do
       {:ok, doc, _bytes, writes, reads, ids} ->
-        writes = Enum.uniq(writes)
+        writes = writes |> Enum.reverse() |> Enum.uniq()
+        reads = reads |> Enum.reverse() |> Enum.uniq()
 
         {:ok,
-         %{document: doc, touched: writes, reads: Enum.uniq(reads) -- writes, assigned_ids: ids}}
+         %{
+           document: doc,
+           touched: writes,
+           reads: reads -- writes,
+           assigned_ids: Enum.reverse(ids)
+         }}
 
       error ->
         error
@@ -207,8 +218,10 @@ defmodule Castmill.Widgets.Authoring.Ops do
 
   defp change(doc, %{"op" => op, "from" => from, "path" => path}) when op in ~w(copy move) do
     # A move writes to the document without its source (RFC 6902), and both
-    # overwrite the value at their destination.
+    # overwrite the value at their destination. A move onto itself changes
+    # nothing (`apply_op/2`).
     with {:ok, from_segs, _} <- locate(doc, from),
+         false <- op == "move" and match?({:ok, ^from_segs, _}, locate(doc, path)),
          {:ok, value} <- fetch(doc, from_segs),
          {:ok, base, moved} <- move_source(doc, op, from_segs, value),
          {:ok, segs, _} <- locate(base, path) do
