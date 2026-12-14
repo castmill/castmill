@@ -943,8 +943,9 @@ defmodule Castmill.Teams do
   # Accepts an invitation by updating the status of the invitation to accepted and
   # adding the user to the team.
   #
-  # Only a pending, unexpired invitation is accepted. It is marked accepted
-  # (locking its row) before the team membership is added, so ending the
+  # Only a pending, unexpired invitation is accepted. The team row is locked
+  # (`FOR KEY SHARE`) first, then the invitation is marked accepted (locking
+  # its row) before the team membership is added, so ending the
   # user's organization access, which deletes their pending invitations and
   # then their team memberships, never leaves a membership behind.
   def accept_invitation(token, user_id) do
@@ -959,8 +960,19 @@ defmodule Castmill.Teams do
                  select: {i.excludes_staff, i.team_id}
                )
              ) do
-          {true, team_id} -> staff_without_permanent_membership?(team_id, user_id)
-          _ -> false
+          {excludes_staff, team_id} ->
+            staff_invitee? =
+              excludes_staff and staff_without_permanent_membership?(team_id, user_id)
+
+            # The team row before the invitation row (the lock order): the
+            # team membership's foreign key takes this `KEY SHARE` lock, and
+            # team deletion locks the team before its cascade reaches the
+            # invitation, so taking it after the invitation could deadlock.
+            lock_team_key(team_id)
+            staff_invitee?
+
+          nil ->
+            false
         end
 
       case Repo.update_all(
@@ -1020,6 +1032,12 @@ defmodule Castmill.Teams do
 
         {:ok, invitation}
     end
+  end
+
+  # Locks the team row `FOR KEY SHARE` (what a foreign key to it takes)
+  # until the transaction commits, so a deletion of the team waits for it.
+  defp lock_team_key(team_id) do
+    Repo.one(from(t in Team, where: t.id == ^team_id, select: t.id, lock: "FOR KEY SHARE"))
   end
 
   # The team's organization and its network.

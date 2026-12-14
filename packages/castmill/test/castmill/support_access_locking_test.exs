@@ -360,6 +360,34 @@ defmodule Castmill.SupportAccessLockingTest do
            )
   end
 
+  test "a team invitation accepted while its team is deleted does not deadlock",
+       %{organization: org, co_admin: co_admin} do
+    team = team_fixture(%{organization_id: org.id, name: "Doomed"})
+    {:ok, token} = Teams.add_invitation_to_team(org.id, team.id, co_admin.email)
+    parent = self()
+
+    deleting =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          # What Teams.delete_team/1 locks first, before its cascade reaches
+          # the team's invitations.
+          Repo.one!(from(t in Teams.Team, where: t.id == ^team.id, lock: "FOR UPDATE"))
+          send(parent, :locked)
+          receive do: (:continue -> :ok)
+          {:ok, _} = Teams.delete_team(team)
+        end)
+      end)
+
+    assert_receive :locked, 5_000
+    accepting = in_own_session(fn -> Teams.accept_invitation(token, co_admin.id) end)
+    await_lock_waiters(1)
+    send(deleting.pid, :continue)
+
+    assert {:ok, _} = Task.await(deleting, 5_000)
+    assert {:error, "Invalid token"} = Task.await(accepting, 5_000)
+    refute Repo.exists?(from(tu in Castmill.Teams.TeamsUsers, where: tu.team_id == ^team.id))
+  end
+
   test "an organization invitation that expires while its acceptance waits for a lock is refused",
        %{organization: org, co_admin: co_admin} do
     {:ok, token} = Organizations.invite_user(org.id, co_admin.email, :member)

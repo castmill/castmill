@@ -262,7 +262,12 @@ member's, the actor's first, as in `update_role/4`; checks of a row come
 after its lock; the sweeper takes no members lock: its expired-membership
 sweep takes these rows with `SKIP LOCKED` and never waits for them, while
 its grant sweep skips locked grant rows but then waits for each grant's
-organizations_users row in `close!/4`). The organization-row step
+organizations_users row in `close!/4`) → team row (`FOR KEY SHARE`, also
+taken by a foreign key from a team invitation or membership written for
+it; `Teams.delete_team/1` deletes it, locking it before its cascade) →
+team invitation and team membership rows (`Teams.accept_invitation/2`
+locks the team before marking its invitation accepted, so it never holds
+the invitation while waiting for a team being deleted). The organization-row step
 binds writers that hold no grant row: one that holds a grant row
 (`close!/4`, used by the sweeper, `end_grant/3`, `close_user_grants/3` and
 deletion) may lock that grant's organizations_users row before its audit
