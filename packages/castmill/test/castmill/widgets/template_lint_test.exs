@@ -326,6 +326,34 @@ defmodule Castmill.Widgets.TemplateLintTest do
     assert big_work < 4 * small_work
   end
 
+  # A group filtering on `count` distinct data keys, all in the data schema.
+  defp many_data_keys_widget(count) do
+    keys = Enum.map(1..count, &"k#{&1}")
+
+    %{
+      "template" => %{
+        "type" => "group",
+        "name" => "root",
+        "filter" => Map.new(keys, &{"data." <> &1, "x"}),
+        "components" => []
+      },
+      "data_schema" => Map.new(keys, &{&1, "string"})
+    }
+  end
+
+  test "looks up many data keys in the data schema with linear work" do
+    {small_work, small_findings} =
+      work(fn -> TemplateLint.check(many_data_keys_widget(1_000)) end)
+
+    {big_work, big_findings} =
+      work(fn -> TemplateLint.check(many_data_keys_widget(8_000)) end)
+
+    assert small_findings == []
+    assert big_findings == []
+    # Eight times the keys cost about eight times the work, not sixty-four.
+    assert big_work < 10 * small_work
+  end
+
   test "keys with an index step only read what the steps after it reach" do
     item = %{"style" => %{"display" => "grid"}, "c" => [%{"inner" => %{}}]}
 
