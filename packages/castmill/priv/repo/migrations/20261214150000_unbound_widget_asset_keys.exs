@@ -10,6 +10,9 @@ defmodule Castmill.Repo.Migrations.UnboundWidgetAssetKeys do
   # `asset_keys` arrays are rebuilt while the ACCESS EXCLUSIVE lock is held.
   # A column a trigger's `UPDATE OF` names can't change type, so those
   # triggers are recreated from their own definitions around the change.
+  # The tables are locked first, all at once (`Castmill.Repo.lock_tables_sql/3`),
+  # so this never holds one while waiting for another that a publish, install
+  # or asset release holds while waiting for the first.
 
   @columns [
     {:widget_stored_assets, :key, :varchar, :string},
@@ -35,6 +38,8 @@ defmodule Castmill.Repo.Migrations.UnboundWidgetAssetKeys do
         """,
         [tables]
       )
+
+    execute(Castmill.Repo.lock_tables_sql(tables))
 
     for [name, table, _def] <- triggers, do: execute(~s|DROP TRIGGER "#{name}" ON "#{table}"|)
 

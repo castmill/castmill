@@ -214,6 +214,14 @@ keeps the `{{asset:...}}` placeholders, when it compiles to the widget's
 template (else the widget's fields), with new node `$id`s. A never-published
 widget has nothing to reset to (`:not_published`).
 
+Transactions touch the widget tables in different orders (a publish locks
+the widget, then its draft and packages; an install and an asset release read
+`widget_deferred_assets` first), so no single lock order fits them all. A
+migration that locks several of them (DDL, creating or dropping triggers)
+first runs `Castmill.Repo.lock_tables_sql(tables, mode)`, which takes them
+all at once with `NOWAIT`, retrying until none is taken, so it never holds
+one while waiting for another (a deadlock).
+
 ## Unpublished widgets
 
 `create_widget/3` and `clone/4` create widgets with `published = false` and a
