@@ -2078,15 +2078,15 @@ const unboundDataKeys = (
   dataSchema: unknown,
   data: unknown
 ) => {
-  const known = [dataSchema, data].reduce<string[]>(
-    (all, map) => (isObject(map) ? all.concat(Object.keys(map)) : all),
-    []
-  );
-  if (known.length === 0) return [];
+  // A set, so each binding is one lookup rather than a scan of every key.
+  const known = new Set<string>();
+  for (const map of [dataSchema, data])
+    if (isObject(map)) Object.keys(map).forEach((key) => known.add(key));
+  if (known.size === 0) return [];
   const seen = new Set<string>();
   return keys
     .filter(([key]) => (seen.has(key) ? false : !!seen.add(key)))
-    .filter(([key]) => known.indexOf(key) < 0)
+    .filter(([key]) => !known.has(key))
     .map(([key, path]) => finding('unbound-data-key', path, null, { key }));
 };
 

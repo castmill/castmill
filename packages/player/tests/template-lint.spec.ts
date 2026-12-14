@@ -320,6 +320,38 @@ describe('template lint', () => {
     expect(big.work).to.be.below(6 * small.work);
   });
 
+  it('looks up many data keys in the data schema with linear work', () => {
+    // Work is the budget the lint charges plus every element `indexOf` scans.
+    const lint = (count: number) => {
+      const keys = Array.from({ length: count }, (_, i) => `k${i}`);
+      const filter: Record<string, string> = {};
+      const schema: Record<string, string> = {};
+      for (const key of keys)
+        ((filter[`data.${key}`] = 'x'), (schema[key] = 'string'));
+      const indexOf = Array.prototype.indexOf;
+      let scanned = 0;
+      Array.prototype.indexOf = function (this: any[], ...args: any[]) {
+        scanned += this.length;
+        return indexOf.apply(this, args as [any, number?]);
+      };
+      try {
+        const findings = lintTemplate({
+          template: { type: 'group', name: 'root', filter, components: [] },
+          data_schema: schema,
+        });
+        return { findings: project(findings), work: lastLintWork() + scanned };
+      } finally {
+        Array.prototype.indexOf = indexOf;
+      }
+    };
+    const small = lint(1000);
+    const big = lint(8000);
+    expect(small.findings).to.deep.equal([]);
+    expect(big.findings).to.deep.equal([]);
+    // Eight times the keys cost about eight times the work, not sixty-four.
+    expect(big.work).to.be.below(10 * small.work);
+  });
+
   it('still checks the bindings of layout entries past the outcome budget', () => {
     // A layout whose 400 switch cases each read 400 list elements uses up the
     // outcome budget before the next layout is checked.
