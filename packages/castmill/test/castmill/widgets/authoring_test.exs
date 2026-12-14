@@ -147,6 +147,71 @@ defmodule Castmill.Widgets.AuthoringTest do
       assert Repo.get_by!(Widget, name: "#{many} (41)")
     end
 
+    test "allocates a free slug with one lookup of its numbered forms, however many", ctx do
+      widget_queries = fn name ->
+        test = self()
+        id = "widget-queries-#{System.unique_integer()}"
+
+        :telemetry.attach(
+          id,
+          [:castmill, :repo, :query],
+          fn _, _, %{query: query}, _ ->
+            if self() == test and query =~ ~r/FROM "widgets"/, do: send(test, :widget_query)
+          end,
+          nil
+        )
+
+        try do
+          create(ctx, %{"name" => name, "starter" => "blank"})
+        after
+          :telemetry.detach(id)
+        end
+
+        Stream.repeatedly(fn -> receive do: (:widget_query -> 1), after: (0 -> nil) end)
+        |> Enum.take_while(& &1)
+        |> length()
+      end
+
+      # Names that are free, whose slugs are taken.
+      few = "Few slugs #{System.unique_integer([:positive])}"
+      many = "Many slugs #{System.unique_integer([:positive])}"
+      few_slug = Packages.slugify(few)
+      many_slug = Packages.slugify(many)
+      widget_fixture(%{slug: few_slug})
+      widget_fixture(%{slug: many_slug})
+      for n <- 2..40, do: widget_fixture(%{slug: "#{many_slug}-#{n}"})
+
+      assert widget_queries.(many) == widget_queries.(few)
+      assert Repo.get_by!(Widget, name: many).slug == "#{many_slug}-41"
+      assert Repo.get_by!(Widget, name: few).slug == "#{few_slug}-2"
+    end
+
+    test "refuses a template over the node budget of ops", ctx do
+      name = "Big #{System.unique_integer([:positive])}"
+      template = %{"type" => "group", "components" => List.duplicate(%{"type" => "text"}, 14_000)}
+
+      assert {:error, {:invalid_document, "the template would exceed " <> _}} =
+               Authoring.create_widget(ctx.organization.id, ctx.user.id, %{
+                 "name" => name,
+                 "template" => template
+               })
+
+      refute Repo.get_by(Widget, name: name)
+    end
+
+    test "counts the $ids its nodes get against the byte budget of ops", ctx do
+      nodes = List.duplicate(%{"type" => "text"}, 13_000)
+      # Just under the budget without the $ids, over it with them.
+      text = String.duplicate("x", 8_000_000 - 13_000 * 16 - 1_000)
+
+      assert {:error, {:invalid_document, "the draft would exceed " <> _}} =
+               Authoring.create_widget(ctx.organization.id, ctx.user.id, %{
+                 "name" => "Big #{System.unique_integer([:positive])}",
+                 "template" => %{"type" => "group", "components" => nodes},
+                 "fixtures" => [%{"name" => "Default", "data" => %{"text" => text}}]
+               })
+    end
+
     test "saves a draft with validation errors, which the report locates", ctx do
       template = %{
         "type" => "group",
@@ -695,6 +760,51 @@ defmodule Castmill.Widgets.AuthoringTest do
                Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
     end
 
+    test "a fixture's asset placeholder defaults are checked as published", ctx do
+      %{widget: widget, draft: draft} = create(ctx, %{"starter" => "headline-image"})
+      key = "widget-assets/#{widget.slug}/0123456789abcdef/images/logo.png"
+
+      draft
+      |> Ecto.Changeset.change(
+        assets: %{
+          "images" => %{
+            "logo" => %{
+              "path" => "images/logo.png",
+              "url" => "https://cdn.test/" <> key,
+              "key" => key
+            }
+          }
+        },
+        asset_keys: [key]
+      )
+      |> Repo.update!()
+
+      {:ok, _} =
+        ops(ctx, widget, 0, [
+          %{
+            "op" => "add",
+            "path" => "/options_schema/image/default",
+            "value" => "{{asset:images.logo}}"
+          }
+        ])
+
+      put = fn attrs ->
+        Authoring.put_fixture(ctx.organization.id, ctx.user.id, widget.id, "Logo", attrs)
+      end
+
+      assert {:ok, %{draft: draft, report: %{valid: true}}} = put.(%{"active" => true})
+
+      # The default stays a placeholder, following the asset.
+      assert Enum.find(draft.fixtures, &(&1["name"] == "Logo"))["options"]["image"] ==
+               "{{asset:images.logo}}"
+
+      # Writing the fixture again keeps (and checks) its options.
+      assert {:ok, %{draft: draft, report: %{valid: true}}} = put.(%{"data" => %{}})
+
+      assert {:ok, _} =
+               Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+    end
+
     test "a fixture without options is checked as empty options", ctx do
       %{widget: widget} = create(ctx)
 
@@ -1121,6 +1231,22 @@ defmodule Castmill.Widgets.AuthoringTest do
   end
 
   describe "clone/4" do
+    test "refuses a source over the node budget of ops", ctx do
+      source = widget_fixture()
+      nodes = List.duplicate(%{"type" => "group", "components" => []}, 14_000)
+      # Older than the template size limit widget rows now keep.
+      Repo.update_all(Ecto.Query.where(Widget, id: ^source.id),
+        set: [template: %{"type" => "group", "components" => nodes}]
+      )
+
+      name = "Big clone #{System.unique_integer([:positive])}"
+
+      assert {:error, {:invalid_document, "the template would exceed " <> _}} =
+               Authoring.clone(ctx.organization.id, ctx.user.id, source.id, name)
+
+      refute Repo.get_by(Widget, name: name)
+    end
+
     test "clones an available system widget into an unpublished organization widget", ctx do
       source =
         widget_fixture(%{

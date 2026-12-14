@@ -206,6 +206,11 @@ placeholder template that is never played.
   and `aspect_ratio`, plus either `starter` or the draft sections (`template`,
   `options_schema`, `data_schema`, `fonts`, `translations`, `fixtures`,
   `active_fixture`, `settings`).
+- `create_widget/3` and `clone/4` refuse a document over the budget ops keep
+  (`Ops.check_budget/1`: nesting depth, node count and bytes, counting the
+  `$id` each node will get) with `{:invalid_document, message}`, before the
+  name lock is taken. A clone that rewrites local-asset URLs to its own
+  (possibly longer) slug checks the rewritten document again before storing it.
 - Names and slugs are made unique globally (`Name (2)`, `name-2`), so a name
   taken by another organization neither fails nor leaks. Names are compared
   ignoring case, and a taken name that is a numbered copy (its base without
@@ -286,7 +291,13 @@ placeholder template that is never played.
     deleted file, like any stale URL.
   - Assets of organization widgets uploaded as ZIPs (`/widget_assets/<slug>/`,
     deleted with the widget) are copied to the clone's directory and its URLs
-    rewritten.
+    rewritten. The copy counts in the organization's storage quota: its bytes
+    are reserved with `Quotas.reserve_storage/2` (after the source's row lock,
+    before the name lock; `:quota_exceeded` / `:network_storage_exceeded`)
+    and recorded as a `WidgetStoredAsset` under `AssetStorage.stored_key/1`
+    in the same transaction. `Packages.delete_local_assets/1` deletes the
+    directory and that row with the widget (and the `"widget_assets"`
+    storage cleanup).
   - The clone does not take over the source's `meta` (its integration). Only
     static, option and feed data carry over.
 
@@ -347,7 +358,10 @@ a concurrent schema change is a conflict), so they log, rebase and broadcast
 like any write. `put_fixture/5` stores the options schema defaults (nested
 ones too) of the options a fixture does not set, keeping its own values
 (`Starters.with_defaults/2`, as starters do),
-since previews read options from the fixture.
+since previews read options from the fixture. Defaults that are asset
+placeholders stay placeholders (they follow a replaced asset); fixture values
+are validated, by `put_fixture/5` and the report, with their placeholders
+resolved through the manifest as publishing resolves them.
 
 ## Assets
 
@@ -421,7 +435,8 @@ Organization widget names are unique, ignoring case. Every writer that sets
 one (authoring create and clone, ZIP uploads, renames) checks it in the
 `Widget` changesets under one advisory lock (`"widget-names"`, held until
 commit). New widgets (`create_widget/3`, `clone/4`) number a taken name with
-one query over its copies (`widgets_lower_name_index`); other writers get a
+one query over its copies (`widgets_lower_name_index`) and a taken slug with
+one query over its numbered forms; other writers get a
 "has already been taken" error. System widgets (the loader) and network
 installs don't check, so an organization's widget can't block them. Lock
 order: shared asset locks of the owners a row newly references (the same ones

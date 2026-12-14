@@ -42,6 +42,14 @@ defmodule Castmill.Widgets.AssetStorage do
   end
 
   @doc """
+  The key under which a widget's assets directory counts in its organization's
+  storage (a `Castmill.Widgets.WidgetStoredAsset`) when it is recorded there
+  (clones' copies), deleted with it
+  (`Castmill.Widgets.Packages.delete_local_assets/1`).
+  """
+  def stored_key(widget_slug), do: "widget_assets/#{widget_slug}"
+
+  @doc """
   Stores assets from a temporary extraction directory to permanent storage.
 
   Returns {:ok, stored_assets} with updated paths, or {:error, reason}

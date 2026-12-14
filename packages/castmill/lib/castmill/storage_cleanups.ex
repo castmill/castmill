@@ -107,7 +107,7 @@ defmodule Castmill.StorageCleanups do
   defp perform(%StorageCleanup{kind: "widget_assets", data: %{"slug" => slug}}) do
     if Repo.exists?(from(w in Castmill.Widgets.Widget, where: w.slug == ^slug)),
       do: :ok,
-      else: safely(fn -> Castmill.Widgets.AssetStorage.delete_assets(slug) end)
+      else: safely(fn -> Castmill.Widgets.Packages.delete_local_assets(slug) end)
   end
 
   defp perform(%StorageCleanup{
