@@ -271,7 +271,9 @@ placeholder template that is never played.
     exclusively). Package installs likewise take their own slug exclusively
     and the owners of the directories the package references shared, all in
     slug order before any row (`Packages.lock_assets/2`), after the network's
-    organizations and the network (`NetworkAccess.lock_network/1`): like
+    organization-set lock (shared; network deletion takes it exclusively,
+    `Networks.lock_organization_set/2`), its organizations and the network
+    (`NetworkAccess.lock_network/1`): like
     network deletion and authoring writes, they lock organizations before
     asset locks, so an install, a clone and a network deletion never wait on
     each other in a cycle. Authoring writes

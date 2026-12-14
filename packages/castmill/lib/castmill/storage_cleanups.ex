@@ -94,18 +94,29 @@ defmodule Castmill.StorageCleanups do
     end)
   end
 
-  # Checked in this order: a transcode ends by storing its file records and
-  # leaving the transcoding statuses in one transaction.
-  defp perform(%StorageCleanup{
-         kind: "file",
-         data: %{"uri" => uri, "organization_id" => org_id} = data
-       }) do
-    cond do
-      transcoding?(data["media_id"]) -> :keep
-      Repo.exists?(from(f in Castmill.Files.File, where: f.uri == ^uri)) -> :ok
-      true -> delete_stored_file(%Castmill.Files.File{uri: uri, organization_id: org_id})
-    end
+  # A transcoder's output: transcoders renew and end their media's
+  # reservation under the storage quota lock
+  # (`Castmill.Resources.update_media_transcode/2`), so hold it from the
+  # checks to the deletion. A renewal then either commits first, and the
+  # output is kept, or runs afterwards and finds the reservation expired.
+  defp perform(
+         %StorageCleanup{
+           kind: "file",
+           data: %{"uri" => _, "media_id" => media_id, "organization_id" => org_id}
+         } = cleanup
+       )
+       when not is_nil(media_id) do
+    {:ok, result} =
+      Repo.transaction(fn ->
+        Castmill.Quotas.lock_storage(org_id)
+        delete_unused_file(cleanup.data)
+      end)
+
+    result
   end
+
+  defp perform(%StorageCleanup{kind: "file", data: %{"uri" => _, "organization_id" => _} = data}),
+    do: delete_unused_file(data)
 
   defp perform(%StorageCleanup{kind: "feed_media", data: %{"key" => key}}) do
     in_use =
@@ -134,6 +145,16 @@ defmodule Castmill.StorageCleanups do
   end
 
   defp perform(%StorageCleanup{} = cleanup), do: {:error, {:unknown_cleanup, cleanup.kind}}
+
+  # Checked in this order: a transcode ends by storing its file records and
+  # leaving the transcoding statuses in one transaction.
+  defp delete_unused_file(%{"uri" => uri, "organization_id" => org_id} = data) do
+    cond do
+      transcoding?(data["media_id"]) -> :keep
+      Repo.exists?(from(f in Castmill.Files.File, where: f.uri == ^uri)) -> :ok
+      true -> delete_stored_file(%Castmill.Files.File{uri: uri, organization_id: org_id})
+    end
+  end
 
   defp transcoding?(nil), do: false
 

@@ -352,7 +352,36 @@ defmodule Castmill.Networks do
     end
   end
 
-  # Takes the locks in the global order (agents/systems/QUOTAS.md), like
+  @doc """
+  Locks the set of organizations of the given networks (id order) until the
+  current transaction ends: `:exclusive` while deleting a network, `:shared`
+  by writers that lock a network's organizations to reference them
+  (`Castmill.Widgets.NetworkAccess.lock_owners/2`). Take it before any row
+  lock.
+
+  Organizations can be created in a network while a writer holds their locks,
+  and the writer may then reference one it did not lock. A deletion would
+  lock that organization before reaching those the writer holds, and the two
+  would wait on each other; this lock makes the deletion wait for the writer
+  (or the writer for the deletion) before either takes a row lock.
+  """
+  def lock_organization_set(network_ids, mode) when mode in [:shared, :exclusive] do
+    function =
+      if mode == :shared, do: "pg_advisory_xact_lock_shared", else: "pg_advisory_xact_lock"
+
+    network_ids
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.each(
+      &Repo.query!("SELECT #{function}(hashtext($1))", ["network-organizations:#{&1}"])
+    )
+
+    :ok
+  end
+
+  # Takes the locks in the global order (agents/systems/QUOTAS.md): the
+  # network's organization set (`lock_organization_set/2`) first, then, like
   # `Organizations.remove_organization/1`: the organizations' feeds, then the
   # organizations (id order), then the network. Writers lock their feed or
   # organization before referencing the network (e.g. a designer upload's
@@ -362,6 +391,8 @@ defmodule Castmill.Networks do
   # locked organization or the network wait, so none is added after the stored
   # objects are collected.
   defp remove_network(network) do
+    lock_organization_set([network.id], :exclusive)
+
     organizations =
       from(o in Castmill.Organizations.Organization,
         where: o.network_id == ^network.id,
