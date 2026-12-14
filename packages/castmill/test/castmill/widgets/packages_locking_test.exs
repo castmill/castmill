@@ -8,6 +8,7 @@ defmodule Castmill.Widgets.PackagesLockingTest do
   import Ecto.Query
   import Castmill.NetworksFixtures
   import Castmill.OrganizationsFixtures
+  import Castmill.LockingHelpers
 
   alias Castmill.{Networks, Organizations, Repo}
   alias Castmill.Networks.Network
@@ -82,9 +83,7 @@ defmodule Castmill.Widgets.PackagesLockingTest do
   end
 
   defp install_async(network_id, upload, store) do
-    Task.async(fn ->
-      :ok = Sandbox.checkout(Repo, sandbox: false)
-
+    session(fn ->
       try do
         Packages.install(network_id, upload, store: store, delete: fn _key -> :ok end)
       rescue
@@ -95,9 +94,7 @@ defmodule Castmill.Widgets.PackagesLockingTest do
 
   # Runs `fun` in its own session, returning what it raised instead of crashing.
   defp session(fun) do
-    Task.async(fn ->
-      :ok = Sandbox.checkout(Repo, sandbox: false)
-
+    session_async(fn ->
       try do
         fun.()
       rescue
@@ -106,33 +103,20 @@ defmodule Castmill.Widgets.PackagesLockingTest do
     end)
   end
 
-  defp await_lock_waiters(count, attempts \\ 100) do
-    cond do
-      waiting_locks() >= count -> :ok
-      attempts == 0 -> flunk("Expected #{count} sessions waiting for a lock")
-      true -> Process.sleep(20) && await_lock_waiters(count, attempts - 1)
-    end
-  end
-
   defp deadlock?({:raised, %Postgrex.Error{postgres: %{code: :deadlock_detected}}}), do: true
   defp deadlock?(_result), do: false
 
-  defp waiting_locks do
-    %{rows: [[waiting]]} = Repo.query!("SELECT count(*) FROM pg_locks WHERE NOT granted")
-    waiting
-  end
-
-  # Waits until the installer stores an asset (returning its pid) or waits for a
-  # lock (returning nil).
-  defp storing_or_waiting(attempts \\ 100) do
+  # Waits until the installer `task` stores an asset (returning its pid) or
+  # waits for a lock (returning nil).
+  defp storing_or_waiting(task, attempts \\ 250) do
     receive do
       {:storing, installer} -> installer
     after
       20 ->
         cond do
-          waiting_locks() >= 1 -> nil
+          waiting?(task) -> nil
           attempts == 0 -> flunk("Timed out waiting")
-          true -> storing_or_waiting(attempts - 1)
+          true -> storing_or_waiting(task, attempts - 1)
         end
     end
   end
@@ -166,9 +150,17 @@ defmodule Castmill.Widgets.PackagesLockingTest do
       {:ok, "https://cdn.test/" <> key}
     end
 
+    # The install commits trackers of the slug. Registered after the setup's
+    # cleanup, so it runs first.
+    on_exit(fn ->
+      :ok = Sandbox.checkout(Repo, sandbox: false)
+      Repo.delete_all(from(a in WidgetDeferredAsset, where: a.slug == ^slug))
+      Sandbox.checkin(Repo)
+    end)
+
     install = install_async(network.id, package(slug, body), store)
 
-    await_lock_waiters(1)
+    await_waiting(install)
     assert tracked?.()
 
     # A release of the slug finds the key unused (nothing stored or uses it yet).
@@ -177,9 +169,7 @@ defmodule Castmill.Widgets.PackagesLockingTest do
 
     Postgrex.query!(holder, "COMMIT", [])
 
-    result = Task.await(install, 10_000)
-    Repo.delete_all(from(a in WidgetDeferredAsset, where: a.slug == ^slug))
-    assert {:ok, _} = result
+    assert {:ok, _} = Task.await(install, 10_000)
     assert_received {:tracked_when_stored, true}
   end
 
@@ -205,7 +195,7 @@ defmodule Castmill.Widgets.PackagesLockingTest do
     assert_receive {:storing, installer_a}, 5_000
 
     b = install_async(network.id, package(slug_b, png <> "b", url.(slug_a)), store(test_pid))
-    storing_b = storing_or_waiting()
+    storing_b = storing_or_waiting(b)
 
     # Unless it deadlocks, B either waits for A's slug lock (slug order,
     # before its own) until A commits, or stores its asset concurrently.
@@ -256,13 +246,13 @@ defmodule Castmill.Widgets.PackagesLockingTest do
 
     # The deletion locks A, then waits for B.
     deletion = session(fn -> Networks.delete_network(Repo.get!(Network, network.id)) end)
-    await_lock_waiters(1)
+    await_waiting(deletion)
 
     # A new version: it waits for A. Holding the widget's asset lock meanwhile
     # would close a cycle once the clone waits for that lock.
     upload = package(slug, png <> "v2")
     install = session(fn -> Packages.install(network.id, upload, store: stored) end)
-    await_lock_waiters(2)
+    await_waiting([deletion, install])
 
     send(clone.pid, :lock_assets)
 

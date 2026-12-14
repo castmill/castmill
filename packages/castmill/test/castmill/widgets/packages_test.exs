@@ -3,6 +3,7 @@ defmodule Castmill.Widgets.PackagesTest do
   # upload tests inspect.
   use Castmill.DataCase, async: false
 
+  import Ecto.Query, only: [from: 2]
   import Castmill.NetworksFixtures
   import Castmill.OrganizationsFixtures
   import Castmill.PlaylistsFixtures
@@ -340,7 +341,9 @@ defmodule Castmill.Widgets.PackagesTest do
       assert length(stored) == 2
       # The logo's key was tracked before storing, so its deletion is tried too.
       assert Enum.sort(stored) == Enum.sort(deleted_keys()) -- [logo_key(ctx)]
-      refute Repo.exists?(WidgetDeferredAsset)
+      # Scoped to the slug: unsandboxed tests (and runs) sharing the database
+      # commit trackers of their own.
+      refute Repo.exists?(from(a in WidgetDeferredAsset, where: a.slug == ^ctx.slug))
     end
 
     test "refuses slugs used by other scopes and widgets the platform manages", ctx do
