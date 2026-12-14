@@ -459,7 +459,9 @@ one query over its copies (`widgets_lower_name_index`) and a taken slug with
 one query over its numbered forms; other writers get a
 "has already been taken" error. System widgets (the loader) and network
 installs don't check, so an organization's widget can't block them. Lock
-order: shared asset locks of the owners a row newly references (the same ones
+order: the organization's row (`Organizations.lock_organization/1`, which the
+changesets take before the name check, so ZIP uploads and renames follow it
+too), shared asset locks of the owners a row newly references (the same ones
 the `widget_asset_dir_refs` trigger takes, taken early), then
 `"widget-names"`, then row locks. Slug clashes with writers that don't take
 the lock are retried in a savepoint with a fresh slug.

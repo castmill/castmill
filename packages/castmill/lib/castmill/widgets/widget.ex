@@ -155,7 +155,8 @@ defmodule Castmill.Widgets.Widget do
   organization widget's name checks it is free holding it (`changeset/2`,
   `organization_update_changeset/2`), as does the allocation of a free name
   (`Castmill.Widgets.Authoring`). It comes after every other lock the writer
-  takes, asset locks included: a writer first takes, shared, the asset locks
+  takes, the organization's (`Castmill.Organizations.lock_organization/1`)
+  and asset locks included: a writer first takes, shared, the asset locks
   of the owners whose directories the row will newly reference
   (`Castmill.Widgets.Packages.lock_assets/2`), which the
   `widget_asset_dir_refs` trigger takes again at no cost.
@@ -193,8 +194,17 @@ defmodule Castmill.Widgets.Widget do
   end
 
   defp check_name(changeset, name) do
-    # The asset locks the row's insert or update takes (its newly referenced
-    # directories' owners) come before the name lock, in the global order.
+    # The global lock order: the organization's row lock (its deletion locks it
+    # and then its rows), then the asset locks the row's insert or update takes
+    # (its newly referenced directories' owners), then the name lock. Writers
+    # holding them already (`Castmill.Widgets.Authoring`) take them again at no cost.
+    case Castmill.Organizations.lock_organization(get_field(changeset, :organization_id)) do
+      {:ok, _network_id} -> lock_and_check_name(changeset, name)
+      {:error, :not_found} -> add_error(changeset, :organization_id, "does not exist")
+    end
+  end
+
+  defp lock_and_check_name(changeset, name) do
     %__MODULE__{}
     |> struct(changeset.changes)
     |> Castmill.Widgets.Packages.referenced_dirs()
