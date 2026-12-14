@@ -1,0 +1,24 @@
+.open-playlist {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 0.4em;
+  min-height: 2.75em;
+  padding: 0 0.25em;
+  border-radius: 0.25em;
+  color: var(--cm-link);
+  text-decoration: none;
+
+  &:hover {
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    outline: 0.15em solid var(--cm-focus-ring);
+    outline-offset: 0.1em;
+  }
+
+  > svg {
+    flex-shrink: 0;
+  }
+}
