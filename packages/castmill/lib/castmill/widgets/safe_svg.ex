@@ -35,6 +35,13 @@ defmodule Castmill.Widgets.SafeSvg do
     feMorphology feOffset fePointLight feSpecularLighting feSpotLight feTile
     feTurbulence)
 
+  # Attributes holding plain text (names, labels, descriptions) that are never
+  # parsed as CSS or URLs, so free text such as "Today's logo" is allowed.
+  # Every other attribute (style, fill, clip-path, marker-end, ...) may carry
+  # CSS such as url() and goes through the CSS check.
+  @text_attributes ~w(id class role lang title alt)
+  @text_attribute_prefixes ["aria-", "data-"]
+
   @safe_ref ~r/^(#|data:image\/(png|jpeg|gif|webp)[;,])/
   # CSS strings and url() tokens, scanned left to right like a CSS tokenizer:
   # a string outside url() is consumed whole, so text inside it is never read
@@ -109,6 +116,7 @@ defmodule Castmill.Widgets.SafeSvg do
     cond do
       uri == "" and String.starts_with?(String.downcase(name), "on") -> false
       name == "href" -> safe_ref?(value)
+      text_attribute?(name) -> true
       true -> css_safe?(value)
     end
   end
@@ -122,6 +130,9 @@ defmodule Castmill.Widgets.SafeSvg do
   # styled or run, so any value is allowed; parsing free text such as
   # "Today's logo" as CSS would refuse ordinary editor exports.
   defp attribute_allowed?(uri, _prefix, _name, _value), do: uri in @metadata_ns
+
+  defp text_attribute?(name),
+    do: name in @text_attributes or String.starts_with?(name, @text_attribute_prefixes)
 
   defp safe_ref?(value) do
     value

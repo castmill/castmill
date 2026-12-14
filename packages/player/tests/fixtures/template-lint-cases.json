@@ -11640,6 +11640,128 @@
       ]
     },
     {
+      "name": "a url( in a comment or string, or a comment in url(), never hides a bound css value",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "display": {
+              "concat": [
+                "/* url( */ grid",
+                {
+                  "key": "options.a"
+                }
+              ]
+            },
+            "color": {
+              "concat": [
+                "/* url( */ red, #ff000080",
+                {
+                  "key": "options.b"
+                }
+              ]
+            },
+            "position": {
+              "concat": [
+                "url(/*) sticky /*)",
+                {
+                  "key": "options.c"
+                }
+              ]
+            },
+            "justify-content": {
+              "concat": [
+                "url( /* ) */ space-evenly",
+                {
+                  "key": "options.d"
+                }
+              ]
+            },
+            "overflow": {
+              "concat": [
+                "'url(' clip",
+                {
+                  "key": "options.e"
+                }
+              ]
+            },
+            "background-image": {
+              "concat": [
+                "url(/*), var(--bg), /*)",
+                {
+                  "key": "options.f"
+                }
+              ]
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/background-image",
+          "node_name": "root",
+          "params": {
+            "property": "background-image",
+            "feature": "var()"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/color",
+          "node_name": "root",
+          "params": {
+            "property": "color",
+            "feature": "#rrggbbaa"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/display",
+          "node_name": "root",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/justify-content",
+          "node_name": "root",
+          "params": {
+            "property": "justify-content",
+            "feature": "space-evenly"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/overflow",
+          "node_name": "root",
+          "params": {
+            "property": "overflow",
+            "feature": "overflow: clip"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "css-degraded",
+          "path": "/template/style/position",
+          "node_name": "root",
+          "params": {
+            "property": "position",
+            "feature": "sticky"
+          }
+        }
+      ]
+    },
+    {
       "name": "animations of a component that ignores them are never read",
       "widget": {
         "template": {

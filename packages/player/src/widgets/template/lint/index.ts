@@ -119,6 +119,14 @@ interface RuleTable {
     videoDecoders: number;
     /** Whole numbers below this print alike in both implementations. */
     exactNumbers: number;
+    /** Ops a widget draft write applies at most in one batch. */
+    opsPerBatch: number;
+    /**
+     * Template nodes a batch scans at most: the template's node count each
+     * time an op that adds, moves or removes nodes makes the implementation
+     * rescan it.
+     */
+    nodeScansPerBatch: number;
   };
   opaque: string;
   /** The date formatter's field tokens, longest first (`formatDate`). */
@@ -1116,7 +1124,7 @@ const printed = (texts: string[]) =>
  * follows, so it stays one character.
  */
 const settle = (text: string, settled: Set<string>) => {
-  const open = lowerAscii(text).lastIndexOf('url(');
+  const open = openUrl(text);
   const content = text.slice(open + 4);
   if (open >= 0 && !/["')]/.test(content) && /[^ \t\n\r\f]/.test(content))
     text = text.slice(0, open + 4) + 'x';
@@ -1131,6 +1139,23 @@ const settle = (text: string, settled: Set<string>) => {
     return text;
   settled.add(text.slice(0, cut + 1));
   return text.slice(cut);
+};
+
+/**
+ * Where a url( that `cssTokens` reads as still open at the end of a text
+ * starts, or -1: a url( in a comment or a string, or one closed before the
+ * end, is not one.
+ */
+const openUrl = (text: string) => {
+  let open = -1;
+  lowerAscii(text).replace(CSS_TOKENS, (token, _content, close, at) => {
+    open =
+      token.charAt(0) === 'u' && !close && at + token.length === text.length
+        ? at
+        : -1;
+    return token;
+  });
+  return open;
 };
 
 const lowerAscii = (text: string) =>

@@ -308,8 +308,9 @@ defmodule Castmill.Widgets.Packages do
   playlist items, holding its asset lock so no upload commits a key after its
   keys are collected. The widget is locked and its owner checked again first:
   a concurrent scope change may have moved it to another owner. Returns
-  `{:ok, asset_keys}` (release them with `release_assets/3` after commit),
-  `{:error, :not_found}` or `{:error, reason}`.
+  `{:ok, asset_keys}` (release them with `release_assets/3` after commit; they
+  are deferred with the deletion, so the daily sweep releases them if that
+  doesn't happen), `{:error, :not_found}` or `{:error, reason}`.
   """
   def delete_organization_widget(organization_id, %Widget{} = widget) do
     Repo.transaction(fn ->
@@ -319,6 +320,7 @@ defmodule Castmill.Widgets.Packages do
              Widgets.get_organization_widget(organization_id, widget.id, lock: :update),
            asset_keys = asset_keys(widget.id),
            dirs = widget_rows_dirs(widget),
+           :ok <- defer_assets(widget.slug, asset_keys),
            {:ok, _} <- Widgets.delete_widget_with_cascade(widget) do
         {asset_keys, dirs}
       else

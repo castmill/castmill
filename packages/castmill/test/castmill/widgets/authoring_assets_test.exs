@@ -40,6 +40,16 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     end
   end
 
+  # A process dying between a write's commit and the storage deletes it runs
+  # afterwards: deleting a file raises.
+  defmodule CrashOnDelete do
+    @behaviour Castmill.PublicStorage
+
+    def put(key, body, content_type), do: Castmill.PublicStorage.Fake.put(key, body, content_type)
+    def delete(_key), do: raise("crashed before the release")
+    def url(key), do: Castmill.PublicStorage.Fake.url(key)
+  end
+
   setup do
     Castmill.PublicStorage.Fake.install()
     network = network_fixture()
@@ -1355,5 +1365,70 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     assert %{done: 1} = Castmill.StorageCleanups.run()
     refute Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
     assert Repo.all(Castmill.StorageCleanups.StorageCleanup) == []
+  end
+
+  # Runs `fun` (a draft write) crashing once it committed, before its dropped
+  # keys are released.
+  defp crash_before_release(fun) do
+    Application.put_env(:castmill, :public_storage, CrashOnDelete)
+
+    try do
+      assert_raise RuntimeError, "crashed before the release", fun
+    after
+      Application.put_env(:castmill, :public_storage, Castmill.PublicStorage.Fake)
+    end
+  end
+
+  # The dropped `key` outlived the crash; the daily sweep releases it.
+  defp assert_released_by_sweep(ctx, key, kept_bytes) do
+    assert Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+    assert Repo.exists?(from(a in Castmill.Widgets.WidgetDeferredAsset, where: a.key == ^key))
+
+    Packages.release_deferred_assets()
+
+    refute Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+    assert Authoring.storage_used(ctx.organization.id) == kept_bytes
+  end
+
+  test "an asset deleted from a draft is released by the sweep after a crash", ctx do
+    widget = create(ctx)
+    {:ok, %{draft: draft}} = put(ctx, widget, "logo", image(10))
+    key = draft.assets["images"]["logo"]["key"]
+
+    crash_before_release(fn ->
+      Authoring.delete_asset(ctx.organization.id, ctx.user.id, widget.id, "images", "logo")
+    end)
+
+    assert {:ok, %{assets: %{"images" => images}}} =
+             Authoring.get_draft(ctx.organization.id, widget.id)
+
+    refute Map.has_key?(images, "logo")
+    assert_released_by_sweep(ctx, key, 0)
+  end
+
+  test "a replaced asset is released by the sweep after a crash", ctx do
+    widget = create(ctx)
+    {:ok, %{draft: draft}} = put(ctx, widget, "logo", image(10))
+    key = draft.assets["images"]["logo"]["key"]
+
+    crash_before_release(fn -> put(ctx, widget, "logo", image(20)) end)
+
+    assert_released_by_sweep(ctx, key, byte_size(image(20)))
+  end
+
+  test "an asset a discarded draft dropped is released by the sweep after a crash", ctx do
+    widget = create(ctx)
+    {:ok, %{draft: draft}} = put(ctx, widget, "logo", image(10))
+    {:ok, _} = Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+    {:ok, %{draft: draft}} = put(ctx, widget, "extra", image(20))
+    key = draft.assets["images"]["extra"]["key"]
+
+    crash_before_release(fn ->
+      Authoring.discard_draft(ctx.organization.id, ctx.user.id, widget.id)
+    end)
+
+    assert {:ok, %{asset_keys: asset_keys}} = Authoring.get_draft(ctx.organization.id, widget.id)
+    refute key in asset_keys
+    assert_released_by_sweep(ctx, key, byte_size(image(10)))
   end
 end

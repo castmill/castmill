@@ -50,11 +50,12 @@ defmodule Castmill.Workers.Helpers do
   end
 
   @doc """
-  Tracks output files a transcoding job of `media_id` just stored
+  Tracks output files a transcoding job of `media_id` stores
   (`Castmill.StorageCleanups`, kind `"file"`): kept while the media is
   transcoding, then deleted unless its completion stored a file record for
   them. So outputs of an attempt that fails for good, crashes, or whose media
-  (or organization) is deleted meanwhile are not left behind.
+  (or organization) is deleted meanwhile are not left behind. Transcoders
+  store outputs with `store_output/4`, which tracks them around the write.
   """
   def track_outputs(media_id, organization_id, uris) do
     Castmill.StorageCleanups.record(
@@ -203,6 +204,39 @@ defmodule Castmill.Workers.Helpers do
 
       %HTTPoison.AsyncEnd{id: ^request_id} ->
         :ok
+    end
+  end
+
+  @doc """
+  The URI a transcoder's output `filename` of `media_id` is stored at, in the
+  configured file storage.
+  """
+  def output_uri(organization_id, media_id, filename) do
+    dst_path = Path.join(["#{organization_id}", "#{media_id}", filename])
+
+    case Application.get_env(:castmill, :file_storage) do
+      :local -> "#{get_endpoint_url()}/#{Path.join("medias", dst_path)}"
+      :s3 -> get_s3_uri(System.get_env("AWS_S3_BUCKET"), dst_path)
+    end
+  end
+
+  @doc """
+  Stores a transcoder's output `filename` of `media_id`: `write` writes it and
+  returns its size. Returns `{uri, size}`.
+
+  The output is tracked (`track_outputs/3`) before the write, so one stored by
+  a write that then fails (for example the request reading back its size) is
+  deleted too, and again once the write ends, in case a cleanup ran meanwhile,
+  found nothing to delete yet and dropped the first row.
+  """
+  def store_output(media_id, organization_id, filename, write) do
+    uri = output_uri(organization_id, media_id, filename)
+    track_outputs(media_id, organization_id, [uri])
+
+    try do
+      {uri, write.()}
+    after
+      track_outputs(media_id, organization_id, [uri])
     end
   end
 

@@ -9,6 +9,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
   import Castmill.NetworksFixtures
   import Castmill.OrganizationsFixtures
   import Castmill.PlaylistsFixtures
+  import Castmill.LockingHelpers
 
   alias Castmill.Repo
   alias Castmill.Widgets
@@ -81,37 +82,12 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     holder
   end
 
-  defp await_lock_waiters(count, attempts \\ 100) do
-    %{rows: [[waiting]]} = Repo.query!("SELECT count(*) FROM pg_locks WHERE NOT granted")
-
-    cond do
-      waiting >= count -> :ok
-      attempts == 0 -> flunk("Expected #{count} sessions waiting for a lock, got #{waiting}")
-      true -> Process.sleep(20) && await_lock_waiters(count, attempts - 1)
-    end
-  end
-
-  # Waits for each of `sessions` (backend pids, see `session/0`) to wait for a
-  # lock. Unlike `await_lock_waiters/1`, sessions of other tests waiting for
-  # their own locks don't count.
-  defp await_waiting(sessions, attempts \\ 100) do
-    %{rows: [[waiting]]} =
-      Repo.query!(
-        "SELECT count(DISTINCT pid) FROM pg_locks WHERE NOT granted AND pid = ANY($1)",
-        [sessions]
-      )
-
-    cond do
-      waiting == length(sessions) -> :ok
-      attempts == 0 -> flunk("Expected #{length(sessions)} sessions waiting, got #{waiting}")
-      true -> Process.sleep(20) && await_waiting(sessions, attempts - 1)
-    end
-  end
-
-  # The backend pid of the calling process's database session.
-  defp session do
-    %{rows: [[pid]]} = Repo.query!("SELECT pg_backend_pid()")
-    pid
+  # Deletes the rows of `query` committed outside the sandbox, from `on_exit`
+  # (registered after the setup's cleanup, so it runs first).
+  defp delete_unsandboxed(query) do
+    :ok = Sandbox.checkout(Repo, sandbox: false)
+    Repo.delete_all(query)
+    Sandbox.checkin(Repo)
   end
 
   test "a discard waiting for a publish resets to the version it records", %{
@@ -138,9 +114,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
 
     # A publish held open after recording its version.
     publish =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           {:ok, %{version: version}} = Authoring.publish(org_id, nil, widget.id, draft.revision)
           send(test_pid, :published)
@@ -152,13 +126,12 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert_receive :published, 5_000
 
     discard =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Authoring.discard_draft(org_id, nil, widget.id)
       end)
 
     # The discard waits for the publish to commit.
-    await_lock_waiters(1)
+    await_waiting(discard)
     send(publish.pid, :finish)
     assert {:ok, version} = Task.await(publish)
 
@@ -190,9 +163,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
 
     # The source's asset is removed and released (deleted), uncommitted.
     release =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           {:ok, _} = Authoring.delete_asset(org_id, nil, source.id, "images", "logo")
           send(test_pid, :released)
@@ -205,13 +176,12 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     op = %{"op" => "add", "path" => "/template/style/background-image", "value" => "url(#{url})"}
 
     write =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Authoring.apply_ops(org_id, nil, widget.id, 0, [op])
       end)
 
     # The op waits for the release to commit, then sees the asset is gone.
-    await_lock_waiters(1)
+    await_waiting(write)
     send(release.pid, :finish)
     assert {:ok, _} = Task.await(release)
     assert {:error, {:invalid_document, _}} = Task.await(write, 10_000)
@@ -227,11 +197,12 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     item_widget = widget_fixture(%{is_system: false, organization_id: organization.id})
     playlist = playlist_fixture(%{organization_id: organization.id, name: "Lobby"})
 
+    # The release keeps the key's tracker (the setup's cleanup deletes the playlist).
+    on_exit(fn -> delete_unsandboxed(from(a in WidgetDeferredAsset, where: a.slug == ^slug)) end)
+
     # A playlist item save referencing the asset, held open before commit.
     save =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           {:ok, _} =
             Castmill.Resources.insert_item_into_playlist(
@@ -251,9 +222,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert_receive :saved, 5_000
 
     release =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Packages.release_assets(slug, [key],
           delete: fn key ->
             send(test_pid, {:deleted, key})
@@ -263,15 +232,12 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
       end)
 
     # The release waits for the save to commit, then sees its reference.
-    await_lock_waiters(1)
+    await_waiting(release)
     send(save.pid, :finish)
     assert {:ok, _} = Task.await(save)
     assert :ok = Task.await(release, 10_000)
     refute_received {:deleted, ^key}
     assert Repo.exists?(from(a in WidgetDeferredAsset, where: a.key == ^key))
-
-    Repo.delete!(playlist)
-    Repo.delete_all(from(a in WidgetDeferredAsset, where: a.slug == ^slug))
   end
 
   test "a playlist item save referencing its widget's assets and a publish don't deadlock", %{
@@ -283,9 +249,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     url = "https://cdn.test/widget-assets/#{widget.slug}/0123456789abcdef/images/logo.png"
 
     in_session = fn fun ->
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         try do
           Repo.transaction(fun)
         rescue
@@ -317,7 +281,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
         Widgets.lock_widget!(widget.id)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(publish)
     send(save.pid, :go)
 
     assert {:ok, _} = Task.await(save, 10_000)
@@ -334,9 +298,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     test_pid = self()
 
     in_session = fn fun ->
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         try do
           Repo.transaction(fun)
         rescue
@@ -356,7 +318,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert_receive :slug_locked, 5_000
     task = in_session.(fn -> operation.() end)
 
-    await_lock_waiters(1)
+    await_waiting(task)
     send(publish.pid, :go)
 
     assert {:ok, _} = Task.await(publish, 10_000)
@@ -431,9 +393,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     test_pid = self()
 
     holder =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           Packages.lock_slug(owner)
           send(test_pid, :owner_locked)
@@ -444,12 +404,11 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert_receive :owner_locked, 5_000
 
     task =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         operation.()
       end)
 
-    await_lock_waiters(1)
+    await_waiting(task)
 
     for widget <- widgets do
       assert {:error, :row_free} =
@@ -508,9 +467,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
 
     # Both slugs are held so the publishes start together once they're freed.
     holder =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           Packages.lock_assets([slug_a, slug_b])
           send(test_pid, :locked)
@@ -522,9 +479,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
 
     publishes =
       for {widget, draft} <- Enum.zip(widgets, drafts) do
-        Task.async(fn ->
-          :ok = Sandbox.checkout(Repo, sandbox: false)
-
+        session_async(fn ->
           try do
             Authoring.publish(organization.id, nil, widget.id, draft.revision)
           rescue
@@ -533,7 +488,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
         end)
       end
 
-    await_lock_waiters(2)
+    await_waiting(publishes)
     send(holder.pid, :go)
     assert {:ok, :ok} = Task.await(holder, 10_000)
 
@@ -560,9 +515,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     test_pid = self()
 
     in_session = fn fun ->
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         try do
           Repo.transaction(fun)
         rescue
@@ -587,7 +540,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
         Authoring.put_asset(organization.id, nil, widget.id, "images", "x", "x.png", @png)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(upload)
     send(writer.pid, :go)
 
     assert {:ok, :ok} = Task.await(writer, 10_000)
@@ -605,9 +558,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
 
     # A package upload inserts the widget, then stores its assets.
     upload =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           {:ok, widget} =
             Widgets.create_organization_widget(organization.id, %{
@@ -633,12 +584,11 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     Repo.delete_all(from(p in Castmill.Quotas.Plan, where: p.network_id == ^network.id))
 
     deletion =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Castmill.Networks.delete_network(network)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(deletion)
     send(upload.pid, :go)
 
     assert {:ok, _} = Task.await(upload, 10_000)
@@ -659,9 +609,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
 
     # The widget moves to another organization while its asset lock is held.
     move =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           Castmill.Widgets.Packages.lock_slug(widget.slug)
           {:ok, _} = Castmill.Widgets.set_widget_scope(widget, %{organization_id: other.id})
@@ -673,12 +621,11 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert_receive :moved, 5_000
 
     clone =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Authoring.clone(org_id, nil, widget.id)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(clone)
     send(move.pid, :finish)
     assert {:ok, _} = Task.await(move)
 
@@ -698,9 +645,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
 
     # A create holding its transaction open after inserting the widget.
     first =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           {:ok, %{widget: widget}} =
             Authoring.create_widget(org_id, nil, %{"name" => name, "starter" => "announcement"})
@@ -714,17 +659,15 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert_receive :created, 5_000
 
     others = [
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Authoring.create_widget(org_id, nil, %{"name" => name, "starter" => "announcement"})
       end),
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Authoring.clone(org_id, nil, source.id, name)
       end)
     ]
 
-    await_lock_waiters(2)
+    await_waiting(others)
     send(first.pid, :finish)
     assert {:ok, first} = Task.await(first)
 
@@ -748,9 +691,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     # Another writer (e.g. a ZIP upload storing its assets) holding its widget
     # uncommitted, without the authoring allocation lock.
     upload =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           {:ok, widget} =
             Widgets.create_organization_widget(org_id, %{
@@ -768,12 +709,11 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert_receive :inserted, 5_000
 
     create =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Authoring.create_widget(org_id, nil, %{"name" => name, "starter" => "announcement"})
       end)
 
-    await_lock_waiters(1)
+    await_waiting(create)
     send(upload.pid, :finish)
     assert {:ok, uploaded} = Task.await(upload)
 
@@ -793,9 +733,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
       Authoring.create_widget(org_id, nil, %{"name" => "Before", "starter" => "announcement"})
 
     rename =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           {:ok, renamed} = Authoring.update_details(org_id, nil, widget.id, %{"name" => name})
           send(test_pid, :renamed)
@@ -807,12 +745,11 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert_receive :renamed, 5_000
 
     create =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Authoring.create_widget(org_id, nil, %{"name" => name, "starter" => "announcement"})
       end)
 
-    await_lock_waiters(1)
+    await_waiting(create)
     send(rename.pid, :finish)
     assert {:ok, %{name: ^name}} = Task.await(rename)
     assert {:ok, %{widget: created}} = Task.await(create, 10_000)
@@ -837,9 +774,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
 
     # An upload holding its widget uncommitted (e.g. while storing its assets).
     first =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           {:ok, widget} = upload.("zip-a-#{System.unique_integer([:positive])}")
           send(test_pid, :inserted)
@@ -851,17 +786,15 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert_receive :inserted, 5_000
 
     others = [
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         upload.("zip-b-#{System.unique_integer([:positive])}")
       end),
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Authoring.update_details(org_id, nil, other.id, %{"name" => String.upcase(name)})
       end)
     ]
 
-    await_lock_waiters(2)
+    await_waiting(others)
     send(first.pid, :finish)
     assert {:ok, %{name: ^name}} = Task.await(first)
 
@@ -892,9 +825,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     ])
 
     upload =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Widgets.create_organization_widget(org_id, %{
           "name" => "Zip #{System.unique_integer([:positive])}",
           "slug" => "zip-#{System.unique_integer([:positive])}",
@@ -905,10 +836,11 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
         })
       end)
 
-    await_lock_waiters(1)
+    await_waiting(upload)
 
-    # The upload waits for the owner's lock without holding the name lock.
-    Postgrex.query!(holder, "SET LOCAL lock_timeout = '2s'", [])
+    # The upload waits for the owner's lock without holding the name lock (a
+    # global lock other sessions may hold meanwhile), so the writer can take it.
+    refute holds_advisory_lock?(upload, "widget-names")
     Postgrex.query!(holder, "SELECT pg_advisory_xact_lock(hashtext($1))", ["widget-names"])
     Postgrex.query!(holder, "COMMIT", [])
 
@@ -932,20 +864,18 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     Postgrex.query!(holder, "SELECT id FROM widget_drafts WHERE id = $1 FOR UPDATE", [draft.id])
 
     upload =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Authoring.put_asset(org_id, nil, widget.id, "images", "logo", "logo.png", @png)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(upload)
 
     deletion =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Castmill.Organizations.delete_organization(organization)
       end)
 
-    await_lock_waiters(2)
+    await_waiting([upload, deletion])
     Postgrex.query!(holder, "COMMIT", [])
 
     assert {:ok, _} = Task.await(upload, 10_000)
@@ -974,9 +904,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     ])
 
     upload =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         # Whether the stored file has a tracker a later sweep could reclaim it by,
         # were the upload to die before committing.
         Castmill.PublicStorage.Fake.on_put(fn ->
@@ -984,12 +912,10 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
           send(test_pid, {:tracked_when_stored, tracked})
         end)
 
-        send(test_pid, {:session, session()})
         Authoring.put_asset(org_id, nil, widget.id, "images", "logo", "logo.png", @png)
       end)
 
-    assert_receive {:session, upload_session}, 5_000
-    await_waiting([upload_session])
+    await_waiting(upload)
     assert Repo.exists?(from(a in WidgetDeferredAsset, where: a.key == ^key))
 
     # A release of the slug finds the key unused (nothing stored or uses it yet).
@@ -1017,20 +943,18 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     Postgrex.query!(holder, "SELECT pg_advisory_xact_lock(hashtext($1))", ["widget-names"])
 
     clone =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Authoring.clone(org_id, nil, source.id)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(clone)
 
     deletion =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Castmill.Organizations.delete_organization(organization)
       end)
 
-    await_lock_waiters(2)
+    await_waiting([clone, deletion])
     Postgrex.query!(holder, "COMMIT", [])
 
     assert {:ok, %{widget: cloned}} = Task.await(clone, 10_000)
@@ -1055,25 +979,19 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     Postgrex.query!(holder, "BEGIN", [])
     Postgrex.query!(holder, "SELECT pg_advisory_xact_lock(hashtext($1))", ["widget-names"])
 
-    test_pid = self()
-
     cleanup =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-        send(test_pid, {:session, session()})
+      session_async(fn ->
         Packages.delete_local_assets(slug)
       end)
 
-    assert_receive {:session, cleanup_session}, 5_000
-    await_waiting([cleanup_session])
+    await_waiting(cleanup)
 
     # Inserted without an organization, which takes no name lock.
     widget = widget_fixture(%{is_system: false, slug: slug})
+    on_exit(fn -> delete_unsandboxed(from(w in Widget, where: w.id == ^widget.id)) end)
     Postgrex.query!(holder, "COMMIT", [])
 
-    result = Task.await(cleanup, 10_000)
-    Repo.delete!(widget)
-    assert :ok = result
+    assert :ok = Task.await(cleanup, 10_000)
     assert File.exists?(file)
   end
 
@@ -1113,8 +1031,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     ])
 
     clone =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Authoring.clone(organization.id, nil, source.id, name)
       end)
 
@@ -1159,24 +1076,14 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
       "storage-quota:#{organization.network_id}"
     ])
 
-    test_pid = self()
-
     clones =
       for _ <- 1..2 do
-        Task.async(fn ->
-          :ok = Sandbox.checkout(Repo, sandbox: false)
-          send(test_pid, {:session, session()})
+        session_async(fn ->
           Authoring.clone(organization.id, nil, source.id)
         end)
       end
 
-    sessions =
-      for _ <- clones do
-        assert_receive {:session, session}, 5_000
-        session
-      end
-
-    await_waiting(sessions)
+    await_waiting(clones)
     Postgrex.query!(holder, "COMMIT", [])
 
     results = Enum.map(clones, &Task.await(&1, 10_000))
@@ -1207,13 +1114,6 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     Postgrex.query!(holder, "BEGIN", [])
     Postgrex.query!(holder, "SELECT id FROM widget_drafts WHERE id = $1 FOR UPDATE", [draft.id])
 
-    upload =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-        Authoring.put_asset(org_id, nil, widget.id, "images", "logo", "logo.png", @png)
-      end)
-
-    await_lock_waiters(1)
     target = network_fixture()
 
     # Registered after the setup's cleanup, so it runs first.
@@ -1231,14 +1131,20 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
       Sandbox.checkin(Repo)
     end)
 
+    upload =
+      session_async(fn ->
+        Authoring.put_asset(org_id, nil, widget.id, "images", "logo", "logo.png", @png)
+      end)
+
+    await_waiting(upload)
+
     # The move waits for the upload, which has locked the organization.
     move =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Castmill.Organizations.update_organization(organization, %{network_id: target.id})
       end)
 
-    await_lock_waiters(2)
+    await_waiting([upload, move])
     Postgrex.query!(holder, "COMMIT", [])
 
     assert {:ok, %{draft: %{asset_keys: [key]}}} = Task.await(upload, 10_000)
@@ -1248,8 +1154,9 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
 
   # Locks the organization in another session, as its deletion does first,
   # runs `fun` until it waits for that lock, checks it holds none of the locks
-  # the deletion takes next (`free_sql` runs without waiting), and lets it go on.
-  defp waits_for_organization(organization, free_sql, fun) do
+  # the deletion takes next (`free?.(holder, task)`, without waiting), and lets
+  # it go on.
+  defp waits_for_organization(organization, free?, fun) do
     holder = start_holder()
     Postgrex.query!(holder, "BEGIN", [])
 
@@ -1258,14 +1165,12 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     ])
 
     task =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         fun.()
       end)
 
-    await_lock_waiters(1)
-    {sql, params} = free_sql
-    assert %{rows: [[true]]} = Postgrex.query!(holder, sql, params)
+    await_waiting(task)
+    assert free?.(holder, task)
     Postgrex.query!(holder, "ROLLBACK", [])
     Task.await(task, 10_000)
   end
@@ -1276,10 +1181,13 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     {:ok, %{widget: widget, draft: draft}} =
       Authoring.create_widget(org_id, nil, %{"name" => "Edited", "starter" => "announcement"})
 
-    free = {"SELECT true FROM widget_drafts WHERE id = $1 FOR UPDATE NOWAIT", [draft.id]}
+    free? = fn holder, _task ->
+      sql = "SELECT true FROM widget_drafts WHERE id = $1 FOR UPDATE NOWAIT"
+      Postgrex.query!(holder, sql, [draft.id]).rows == [[true]]
+    end
 
     assert {:ok, _} =
-             waits_for_organization(organization, free, fn ->
+             waits_for_organization(organization, free?, fn ->
                Authoring.apply_ops(org_id, nil, widget.id, draft.revision, [
                  %{"op" => "replace", "path" => "/settings/aspect_ratio", "value" => "1:1"}
                ])
@@ -1289,10 +1197,12 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
   test "a create waits for the organization before taking other locks", %{
     organization: organization
   } do
-    free = {"SELECT pg_try_advisory_xact_lock(hashtext($1))", ["widget-names"]}
+    # The name lock is global: other sessions (such as sandboxed tests of other
+    # runs sharing the database) may hold it, so check the create's own locks.
+    free? = fn _holder, task -> not holds_advisory_lock?(task, "widget-names") end
 
     assert {:ok, _} =
-             waits_for_organization(organization, free, fn ->
+             waits_for_organization(organization, free?, fn ->
                Authoring.create_widget(organization.id, nil, %{
                  "name" => "Created",
                  "starter" => "announcement"
@@ -1311,9 +1221,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
 
     # A schema change held open, so the fixture write reads the draft before it.
     schema_change =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           {:ok, _} =
             Authoring.apply_ops(org_id, nil, widget.id, draft.revision, [
@@ -1328,17 +1236,13 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert_receive :schema_changed, 5_000
 
     fixture =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-        send(test_pid, {:session, session()})
-
+      session_async(fn ->
         Authoring.put_fixture(org_id, nil, widget.id, "Flags", %{
           "data" => %{"flag" => "yes"}
         })
       end)
 
-    assert_receive {:session, fixture_session}, 5_000
-    await_waiting([fixture_session])
+    await_waiting(fixture)
     send(schema_change.pid, :finish)
     assert {:ok, :ok} = Task.await(schema_change)
 
@@ -1360,9 +1264,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
 
     # The asset's removal held open, so the fixture write reads the draft before it.
     removal =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           {:ok, _} = Authoring.delete_asset(org_id, nil, widget.id, "images", "logo")
           send(test_pid, :removed)
@@ -1373,17 +1275,13 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert_receive :removed, 5_000
 
     fixture =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-        send(test_pid, {:session, session()})
-
+      session_async(fn ->
         Authoring.put_fixture(org_id, nil, widget.id, "Pictured", %{
           "options" => %{"title" => "{{asset:images.logo}}"}
         })
       end)
 
-    assert_receive {:session, fixture_session}, 5_000
-    await_waiting([fixture_session])
+    await_waiting(fixture)
     send(removal.pid, :finish)
     assert {:ok, :ok} = Task.await(removal)
 
@@ -1494,9 +1392,7 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     test_pid = self()
 
     move =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           {:ok, _} = Widgets.set_widget_scope(widget, %{organization_id: other.id})
           send(test_pid, :moved)
@@ -1507,12 +1403,11 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert_receive :moved, 5_000
 
     task =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         operation.(organization.id)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(task)
     send(move.pid, :finish)
     assert {:ok, _} = Task.await(move)
     Task.await(task, 10_000)

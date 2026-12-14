@@ -69,8 +69,6 @@ defmodule Castmill.Workers.ImageTranscoder do
           |> Image.thumbnail!(size)
           |> upload_image(organization_id, media_id, "#{context}#{extension}")
 
-        Helpers.track_outputs(media_id, organization_id, [uri])
-
         new_progress = Float.floor(acc_progress + 100 / length(@file_sizes_and_contexts))
 
         # Update media progress (it stays :transcoding until its files are
@@ -173,10 +171,17 @@ defmodule Castmill.Workers.ImageTranscoder do
 
   defp media_to_map(media) when is_map(media), do: media
 
-  # Upload to local directory or S3 depending on the configuration
+  # Upload to local directory or S3 depending on the configuration.
   defp upload_image(image, organization_id, media_id, filename) do
     dst_path = "#{organization_id}/#{media_id}"
 
+    Helpers.store_output(media_id, organization_id, filename, fn ->
+      write_image(image, dst_path, filename)
+    end)
+  end
+
+  # Writes `image` and returns its stored size.
+  defp write_image(image, dst_path, filename) do
     case Application.get_env(:castmill, :file_storage) do
       :local ->
         dest_dir = Path.join([Helpers.static_dir(), "medias", dst_path])
@@ -188,8 +193,7 @@ defmodule Castmill.Workers.ImageTranscoder do
         |> Image.write!(dst_file)
 
         %{size: size} = File.stat!(dst_file)
-
-        {"#{Helpers.get_endpoint_url()}/#{Path.join(["medias", dst_path, filename])}", size}
+        size
 
       :s3 ->
         bucket = System.get_env("AWS_S3_BUCKET")
@@ -208,18 +212,13 @@ defmodule Castmill.Workers.ImageTranscoder do
           |> ExAws.request()
 
         # headers is a list of tuples, we need to convert it to a map
-        size =
-          response
-          |> Map.get(:headers)
-          |> Enum.find(fn {key, _value} -> key == "Content-Length" end)
-          |> case do
-            nil -> {:error, "Content-Length header not found"}
-            {"Content-Length", value} -> String.to_integer(value)
-          end
-
-        uri = Helpers.get_s3_uri(bucket, filepath)
-
-        {uri, size}
+        response
+        |> Map.get(:headers)
+        |> Enum.find(fn {key, _value} -> key == "Content-Length" end)
+        |> case do
+          nil -> {:error, "Content-Length header not found"}
+          {"Content-Length", value} -> String.to_integer(value)
+        end
     end
   end
 end

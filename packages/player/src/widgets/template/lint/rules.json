@@ -306,7 +306,9 @@
     "renderingCost": 16,
     "cssWindow": 27,
     "videoDecoders": 2,
-    "exactNumbers": 1000000000000000
+    "exactNumbers": 1000000000000000,
+    "opsPerBatch": 500,
+    "nodeScansPerBatch": 500000
   },
   "opaque": "\ufdd0",
   "dateTokens": [
