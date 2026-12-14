@@ -113,6 +113,58 @@ describe('template lint', () => {
     expect(big.reads).to.be.below(6 * small.reads);
   });
 
+  it('resolves list item keys with index steps with work linear in the literal', () => {
+    // Work is every read of the nested literal: deterministic, unlike time.
+    let reads = 0;
+    const counted = (value: object) =>
+      new Proxy(value, {
+        get: (target, key, receiver) => {
+          reads++;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+    // A layout whose list item reads `$.c[0]` `steps` times from a literal
+    // item of 12 nested `{c: [...]}` objects.
+    const lint = (steps: number) => {
+      let item: any = counted({});
+      for (let i = 0; i < 12; i++) item = counted({ c: counted([item]) });
+      const key = '$' + '.c[0]'.repeat(steps);
+      const containers = { list: { items: [item], item: { key } } };
+      reads = 0;
+      const findings = lintTemplate({
+        template: { type: 'layout', name: 'root', opts: { containers } },
+      });
+      return { findings, reads };
+    };
+    const small = lint(2);
+    const big = lint(8);
+    expect(big.findings).to.deep.equal(small.findings);
+    // Each step lists every nested literal once: four times the steps cost at
+    // most about four times the work, not a power of the literal's size.
+    expect(big.reads).to.be.below(4 * small.reads);
+  });
+
+  it('keys with an index step only read what the steps after it reach', () => {
+    const item = { style: { display: 'grid' }, c: [{ inner: {} }] };
+    const layout = (key: string) => ({
+      template: {
+        type: 'layout',
+        name: 'root',
+        opts: { containers: { list: { items: [item], item: { key } } } },
+      },
+    });
+    // `.inner` never reads the element's style, so it is not linted as one.
+    expect(lintTemplate(layout('$.c[0].inner'))).to.deep.equal([]);
+    expect(
+      lintTemplate(layout('$.c[0]')).map(({ rule, path }) => [rule, path])
+    ).to.deep.equal([
+      [
+        'css-unsupported',
+        '/template/opts/containers/list/items/0/style/display',
+      ],
+    ]);
+  });
+
   describe('nesting depth (same report as Castmill.Widgets.TemplateLint)', () => {
     const limit = TEMPLATE_LINT_RULES.limits.templateDepth;
     const nest = (levels: number, wrap: (v: any) => any, inner: any) => {
