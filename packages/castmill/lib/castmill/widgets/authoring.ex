@@ -457,7 +457,7 @@ defmodule Castmill.Widgets.Authoring do
     content =
       document
       |> Map.take(~w(options_schema data_schema translations fonts assets))
-      |> Map.merge(Map.take(document["settings"], @settings))
+      |> Map.merge(published_settings(document))
       |> Map.merge(%{
         "name" => widget.name,
         "slug" => widget.slug,
@@ -682,9 +682,19 @@ defmodule Castmill.Widgets.Authoring do
 
     document
     |> Map.take(~w(options_schema data_schema translations fonts assets))
-    |> Map.merge(Map.take(document["settings"], @settings))
+    |> Map.merge(published_settings(document))
     |> Map.put("template", Ops.strip_ids(document["template"]))
     |> PackageProcessor.resolve_asset_references(&Map.get(urls, &1))
+  end
+
+  # Every setting the widget keeps, so publishing a draft without one (removed)
+  # resets it to the widget's default instead of keeping the published value.
+  defp published_settings(%{"settings" => settings}) do
+    defaults = %Widget{}
+
+    Map.new(@settings, fn key ->
+      {key, Map.get(settings, key) || Map.get(defaults, String.to_existing_atom(key))}
+    end)
   end
 
   # --- Fixtures ----------------------------------------------------------------
@@ -1411,12 +1421,14 @@ defmodule Castmill.Widgets.Authoring do
   # Inserts an unpublished organization widget under a free name and slug, from
   # the attributes `build.(name, slug)` returns as `{attrs, extra}`; returns
   # `{:ok, widget, extra}` or `{:error, changeset}`. Called in a transaction,
-  # after any asset locks. The allocation lock, held until commit, serializes
-  # concurrent creates and clones. Other writers (e.g. ZIP uploads) may still
-  # insert the same name or slug before committing, so the insert runs in a
-  # savepoint and is retried with a fresh allocation on a uniqueness conflict.
+  # after any asset locks. The name lock (`Widget.lock_names/1`), held until
+  # commit, serializes the allocation with every other writer of a name
+  # (creates, clones, ZIP uploads, renames, which check theirs holding it).
+  # Writers that don't take it may still insert the same slug before
+  # committing, so the insert runs in a savepoint and is retried with a fresh
+  # allocation on a uniqueness conflict.
   defp insert_named_widget(organization_id, name, build, attempts \\ 3) do
-    Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", ["widget-names"])
+    Widget.lock_names()
     free_name = unique_name(name)
     {attrs, extra} = build.(free_name, unique_slug(free_name))
 
@@ -1446,27 +1458,43 @@ defmodule Castmill.Widgets.Authoring do
   defp unique_name(name) when is_binary(name) do
     name = String.trim(name)
 
-    taken? =
-      &Repo.exists?(
-        from(w in Widget, where: fragment("lower(?)", w.name) == ^String.downcase(&1))
-      )
-
-    if name == "" or not taken?.(name) do
+    if name == "" or not Widget.name_taken?(name) do
       name
     else
       base = copy_base(name) || name
+      taken = numbered_names(base)
 
-      # The suffix must fit the column, so the base name is shortened for it.
       2..1_000_000
-      |> Stream.map(fn n ->
-        suffix = " (#{n})"
-        truncate_codepoints(base, @max_label_length - String.length(suffix)) <> suffix
-      end)
-      |> Enum.find(&(not taken?.(&1)))
+      |> Stream.map(&numbered(base, &1))
+      |> Enum.find(&(not MapSet.member?(taken, String.downcase(&1))))
     end
   end
 
   defp unique_name(_name), do: nil
+
+  # The suffix must fit the column, so the base name is shortened for it.
+  defp numbered(base, n) do
+    suffix = " (#{n})"
+    truncate_codepoints(base, @max_label_length - String.length(suffix)) <> suffix
+  end
+
+  # The names (downcased) of the widgets that may be numbered copies of `base`,
+  # in one query: those ending in a " (n)" suffix that start with the part of
+  # `base` the longest suffix leaves.
+  defp numbered_names(base) do
+    prefix = truncate_codepoints(base, @max_label_length - String.length(" (1000000)"))
+    pattern = String.replace(prefix, ~r/[\\%_]/, "\\\\\\0") <> "%"
+
+    # `lower(name) LIKE` a prefix uses the `widgets_lower_name_index`.
+    from(w in Widget,
+      where:
+        fragment("lower(?) LIKE lower(?)", w.name, ^pattern) and
+          fragment("? ~ ?", w.name, ^" \\(\\d+\\)$"),
+      select: w.name
+    )
+    |> Repo.all()
+    |> MapSet.new(&String.downcase/1)
+  end
 
   # The name `name` numbers, when it is a numbered copy: it ends in a " (n)"
   # suffix and a widget exists whose name, given that suffix, gives `name`

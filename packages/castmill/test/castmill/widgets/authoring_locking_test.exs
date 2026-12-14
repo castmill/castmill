@@ -759,6 +759,136 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert widget.slug != uploaded.slug
   end
 
+  test "a create waits for an uncommitted rename to its name and numbers its own", %{
+    organization: organization
+  } do
+    org_id = organization.id
+    test_pid = self()
+    name = "Renamed #{System.unique_integer([:positive])}"
+
+    {:ok, %{widget: widget}} =
+      Authoring.create_widget(org_id, nil, %{"name" => "Before", "starter" => "announcement"})
+
+    rename =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Repo.transaction(fn ->
+          {:ok, renamed} = Authoring.update_details(org_id, nil, widget.id, %{"name" => name})
+          send(test_pid, :renamed)
+          receive do: (:finish -> :ok)
+          renamed
+        end)
+      end)
+
+    assert_receive :renamed, 5_000
+
+    create =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        Authoring.create_widget(org_id, nil, %{"name" => name, "starter" => "announcement"})
+      end)
+
+    await_lock_waiters(1)
+    send(rename.pid, :finish)
+    assert {:ok, %{name: ^name}} = Task.await(rename)
+    assert {:ok, %{widget: created}} = Task.await(create, 10_000)
+    assert created.name == "#{name} (2)"
+  end
+
+  test "concurrent uploads and renames can't commit the same name", %{organization: organization} do
+    org_id = organization.id
+    test_pid = self()
+    name = "Zip #{System.unique_integer([:positive])}"
+
+    upload = fn slug ->
+      Widgets.create_organization_widget(org_id, %{
+        "name" => name,
+        "slug" => slug,
+        "template" => %{"type" => "text", "opts" => %{"text" => "Hi"}}
+      })
+    end
+
+    {:ok, %{widget: other}} =
+      Authoring.create_widget(org_id, nil, %{"name" => "Other", "starter" => "announcement"})
+
+    # An upload holding its widget uncommitted (e.g. while storing its assets).
+    first =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Repo.transaction(fn ->
+          {:ok, widget} = upload.("zip-a-#{System.unique_integer([:positive])}")
+          send(test_pid, :inserted)
+          receive do: (:finish -> :ok)
+          widget
+        end)
+      end)
+
+    assert_receive :inserted, 5_000
+
+    others = [
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        upload.("zip-b-#{System.unique_integer([:positive])}")
+      end),
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        Authoring.update_details(org_id, nil, other.id, %{"name" => String.upcase(name)})
+      end)
+    ]
+
+    await_lock_waiters(2)
+    send(first.pid, :finish)
+    assert {:ok, %{name: ^name}} = Task.await(first)
+
+    for task <- others do
+      assert {:error, %Ecto.Changeset{errors: [name: {"has already been taken", _}]}} =
+               Task.await(task, 10_000)
+    end
+
+    assert Repo.aggregate(
+             from(w in Widget, where: fragment("lower(?)", w.name) == ^String.downcase(name)),
+             :count
+           ) == 1
+  end
+
+  test "an upload referencing another widget's assets takes their lock before the name lock", %{
+    organization: organization
+  } do
+    org_id = organization.id
+    owner = "owner-#{System.unique_integer([:positive])}"
+
+    # A writer (e.g. a clone of a widget using the owner's assets) holding the
+    # owner's asset lock, which then takes the name lock.
+    holder = start_holder()
+    Postgrex.query!(holder, "BEGIN", [])
+    Postgrex.query!(holder, "SELECT pg_advisory_xact_lock(hashtext($1))", ["widget-package:#{owner}"])
+
+    upload =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Widgets.create_organization_widget(org_id, %{
+          "name" => "Zip #{System.unique_integer([:positive])}",
+          "slug" => "zip-#{System.unique_integer([:positive])}",
+          "template" => %{
+            "type" => "text",
+            "opts" => %{"text" => "widget-assets/#{owner}/0123456789abcdef/logo.png"}
+          }
+        })
+      end)
+
+    await_lock_waiters(1)
+
+    # The upload waits for the owner's lock without holding the name lock.
+    Postgrex.query!(holder, "SET LOCAL lock_timeout = '2s'", [])
+    Postgrex.query!(holder, "SELECT pg_advisory_xact_lock(hashtext($1))", ["widget-names"])
+    Postgrex.query!(holder, "COMMIT", [])
+
+    assert {:ok, %Widget{}} = Task.await(upload, 10_000)
+  end
+
   test "an asset upload and the organization's deletion are serialized, without deadlock", %{
     organization: organization
   } do
