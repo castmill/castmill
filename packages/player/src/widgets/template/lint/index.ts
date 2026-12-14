@@ -547,6 +547,16 @@ type Reached = [Json, string, boolean][];
 const UNKNOWN: Json = {};
 
 /**
+ * An outcome only known on the player that is never empty: what a switch
+ * with a `default` picks by a label every object inherits (`in` reads
+ * `Object.prototype`).
+ */
+const INHERITED: Json = {};
+
+/** Whether an outcome is only known on the player. */
+const isUnknown = (v: Json) => v === UNKNOWN || v === INHERITED;
+
+/**
  * The literals a value can resolve to (`resolveOption`), with their paths;
  * see `outcomes`.
  */
@@ -556,7 +566,7 @@ const reachableLiterals = (
   walked: boolean,
   elements?: Reached
 ): Reached =>
-  outcomes(value, path, walked, elements).filter(([v]) => v !== UNKNOWN);
+  outcomes(value, path, walked, elements).filter(([v]) => !isUnknown(v));
 
 /**
  * What a value can resolve to (`resolveOption`), with their paths: the value
@@ -580,22 +590,39 @@ const outcomes = (
   if (kind === 'key') return reach(elementReads(value, path, elements));
   if (kind === 'list') return reach([[UNKNOWN, path, walked]]);
   const children = resolvedChildren(value, path, walked, elements);
-  const found: Reached = beyondChildren(kind, children)
-    ? [[UNKNOWN, path, walked]]
-    : [];
+  const beyond = beyondChildren(value, kind, children);
+  const found: Reached = beyond ? [[beyond, path, walked]] : [];
   for (const [, , child] of children) append(found, child);
   return reach(found);
 };
 
 /**
- * Whether a binding may resolve to something besides what its children
- * resolve to: a `first` only when its last reached entry may be empty (it
- * returns `undefined` when every entry is), any other kind always.
+ * What a binding may resolve to besides what its children resolve to, if
+ * anything: `undefined` (UNKNOWN) from a `first` only when its last reached
+ * entry may be empty, from a switch without a `default` case and from a cond
+ * without both `then` and `else`; else (INHERITED) a value a switch with a
+ * `default` reads by an inherited label; anything (UNKNOWN) from other kinds.
  */
-const beyondChildren = (kind: string, children: [string, Json, Reached][]) =>
-  kind !== 'first' ||
-  children.length === 0 ||
-  mayBeEmpty(children[children.length - 1][2]);
+const beyondChildren = (
+  value: Record<string, Json>,
+  kind: string,
+  children: [string, Json, Reached][]
+): Json | undefined => {
+  const spec = value[kind];
+  if (kind === 'first')
+    return children.length === 0 || mayBeEmpty(children[children.length - 1][2])
+      ? UNKNOWN
+      : undefined;
+  if (kind === 'switch')
+    return isObject(spec) && isObject(spec.cases) && has(spec.cases, 'default')
+      ? INHERITED
+      : UNKNOWN;
+  if (kind === 'cond')
+    return isObject(spec) && has(spec, 'then') && has(spec, 'else')
+      ? undefined
+      : UNKNOWN;
+  return UNKNOWN;
+};
 
 // Listing outcomes costs one unit of a budget of `limits.renderedBytes` per
 // lint for each outcome a value lists and each value a key step reads, so
@@ -678,7 +705,7 @@ const elementReads = (
     const seen: Record<string, boolean> = {};
     for (const [value, at, walked] of found) {
       const known =
-        value !== UNKNOWN &&
+        !isUnknown(value) &&
         isObject(value) &&
         step.indexOf('[') < 0 &&
         step !== PROTO &&
@@ -689,7 +716,7 @@ const elementReads = (
         if (i < steps.length - 1) next.push([UNKNOWN, at, walked]);
       } else {
         fails = true;
-        if (!known && value !== UNKNOWN)
+        if (!known && !isUnknown(value))
           nestedLiterals(value, at, walked, next, seen);
         if (!known) next.push([UNKNOWN, at, walked]);
       }
@@ -759,7 +786,7 @@ const reachableEntries = (
       );
     else if (typeof list.key === 'string') elements = undefined;
     if (!has(list, 'item'))
-      return (elements || []).filter(([v]) => v !== UNKNOWN);
+      return (elements || []).filter(([v]) => !isUnknown(v));
     return reachableLiterals(
       list.item,
       join(path, 'list', 'item'),
