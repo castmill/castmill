@@ -1019,7 +1019,11 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
   # A single chain of `depth` nested groups with long names.
   defp deep_template(depth) do
     Enum.reduce(depth..1//-1, nil, fn level, child ->
-      %{"type" => "group", "name" => "Level #{level} " <> String.duplicate("x", 200)}
+      %{
+        "type" => "group",
+        "$id" => "level#{level}",
+        "name" => "Level #{level} " <> String.duplicate("x", 200)
+      }
       |> Map.merge(if child, do: %{"components" => [child]}, else: %{})
     end)
   end
@@ -1028,21 +1032,24 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
     secret: secret
   } do
     # Reductions spent reading the draft of a chain of `depth` groups, which is
-    # over the cap: its outline is cut at the deepest level that fits.
+    # over the cap: its outline is cut at the deepest level that fits. The
+    # chain is deeper than authoring allows, so it is stored directly, like a
+    # draft rebuilt from an older published widget.
     read_cost = fn depth ->
-      %{"widget" => %{"id" => id}, "outline" => outline} =
-        secret
-        |> call_tool("create_widget", %{
-          "name" => "Deep #{depth}",
-          "template" => deep_template(depth)
-        })
-        |> decoded_text!()
+      %{"widget" => %{"id" => id}} = create(secret)
 
-      assert outline["note"] =~ "node_id"
+      Castmill.Widgets.WidgetDraft
+      |> Castmill.Repo.get_by!(widget_id: id)
+      |> Ecto.Changeset.change(template: deep_template(depth))
+      |> Castmill.Repo.update!()
 
       {:reductions, before} = Process.info(self(), :reductions)
-      secret |> call_tool("get_widget_draft", %{"widget_id" => id}) |> decoded_text!()
+
+      %{"outline" => outline} =
+        secret |> call_tool("get_widget_draft", %{"widget_id" => id}) |> decoded_text!()
+
       {:reductions, after_read} = Process.info(self(), :reductions)
+      assert outline["note"] =~ "node_id"
       after_read - before
     end
 
