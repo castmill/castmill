@@ -514,6 +514,53 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
       end
     end
 
+    test "a query or fragment taken as userinfo keeps nothing after its @", ctx do
+      %{"widget" => %{"id" => id}} = create(ctx.secret)
+
+      for url <- [
+            "https://files.example.com/logo.png?sig=first@TOPSECRET/rest",
+            "https://files.example.com/cb#access_token=first@TOPSECRET/rest",
+            "//files.example.com/logo.png?sig=first@TOPSECRET/rest//MORESECRET"
+          ] do
+        text = "Logo: " <> url
+
+        call_tool(ctx.secret, "set_widget_fixture", %{
+          "widget_id" => id,
+          "name" => text,
+          "options" => %{}
+        })
+
+        assert %{data: [action | _]} =
+                 Agents.list_actions(ctx.organization.id, %{"agent_id" => ctx.agent.id})
+
+        texts = [
+          URI.decode(action.path),
+          Jason.encode!(action.arguments),
+          CastmillWeb.MCP.Server.redact_url_parts(text, false),
+          CastmillWeb.MCP.Server.redact_text([], text),
+          Jason.encode!(CastmillWeb.MCP.Server.loggable_arguments(%{"v" => text}))
+          | log_rejected_path(ctx, id, url)
+        ]
+
+        for logged <- texts,
+            part <- ["first", "SECRET", "rest"],
+            do: refute(logged =~ part, inspect({url, logged}))
+      end
+    end
+
+    test "stored error texts drop a query taken as userinfo up to the next space" do
+      for tail <- ["//MORE/x", "//MORE?y=1"] do
+        text = "Logo: https://x.example/l.png?sig=a@SECRET" <> tail <> " end"
+
+        for redacted <- [
+              CastmillWeb.MCP.Server.redact_text([], text),
+              CastmillWeb.MCP.Server.redact_url_parts(text)
+            ] do
+          assert redacted == "Logo: https://[REDACTED] end", inspect({text, redacted})
+        end
+      end
+    end
+
     test "redacting a long adversarial line takes linear work" do
       cost = fn size ->
         line = String.duplicate("https://u:p " <> String.duplicate("a", 20), div(size, 32))

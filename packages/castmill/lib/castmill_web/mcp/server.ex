@@ -425,7 +425,8 @@ defmodule CastmillWeb.MCP.Server do
   #     (spaces, quotes, controls, line breaks, slashes, schemes without
   #     `//`) may be part of a password, so it does not end the reach:
   #     browsers drop line breaks anywhere in a URL and percent-encode
-  #     spaces in its userinfo.
+  #     spaces in its userinfo. A `?` or `#` there may instead start a query
+  #     or fragment, so then the whole URL, to the next space, is dropped.
   #   * The host then runs to the next slash, backslash, `?`, `#` or space;
   #     a `//` or another scheme in the path (comma-separated URLs, adjacent
   #     Markdown links) starts a new URL, redacted on its own; the query and
@@ -526,6 +527,12 @@ defmodule CastmillWeb.MCP.Server do
 
         {span_end, kind} =
           cond do
+            # A `?` or `#` in the userinfo may start a query or fragment that
+            # runs past the `@` to the next space: drop it all.
+            at && :binary.match(text, ["?", "#"], scope: {authority, at - authority}) != :nomatch ->
+              [{_, rest}] = Regex.run(~r/\G\S*+/, text, offset: host + len, return: :index)
+              {host + len + rest, {:text, prefix <> "[REDACTED]"}}
+
             clipped? and host_len > 0 and len == host_len ->
               {max(reach, host + len), {:text, prefix <> "[REDACTED]"}}
 
