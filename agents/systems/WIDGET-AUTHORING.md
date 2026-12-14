@@ -102,7 +102,10 @@ Rules (`Ops`):
   estimate is the exact size: replacing a value only adds the size difference
   and no sequence of ops lowers the estimate below the real size;
   copies of a value into itself can't blow up a write. Ops that
-  shrink a document already over budget still apply.
+  shrink a document already over budget still apply. The writes the server
+  makes for an op of its own (asset manifest entries, the description that
+  `update_details/4` syncs) keep the same rule (`Ops.check_budget/2`) and
+  fail with `{:invalid_document, message}`.
 - Every write runs `Validation.report/2` on the compiled draft, with the active
   fixture's data and options as sample values (`data` and `options` errors,
   validated like `put_fixture/5`, missing ones as empty), and returns it. Template findings get a

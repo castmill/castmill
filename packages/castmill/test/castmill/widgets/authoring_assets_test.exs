@@ -141,6 +141,77 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     end
   end
 
+  # Pads the widget's draft with a fixture to `bytes` of JSON (as ops count
+  # them) through ops, or straight in its row when that is over the budget (a
+  # draft from before writes outside ops kept it). Returns the draft.
+  defp fill_draft(ctx, widget, bytes) do
+    {:ok, draft} = Authoring.get_draft(ctx.organization.id, widget.id)
+    fixture = %{"name" => "Pad", "data" => %{"pad" => ""}}
+    size = draft |> WidgetDraft.document() |> Jason.encode!() |> byte_size()
+    # The comma before the fixture and the fixture itself.
+    pad = bytes - size - 1 - byte_size(Jason.encode!(fixture))
+    fixture = put_in(fixture, ["data", "pad"], String.duplicate("x", pad))
+
+    if bytes <= 8_000_000 do
+      op = %{"op" => "add", "path" => "/fixtures/-", "value" => fixture}
+
+      {:ok, %{draft: draft}} =
+        Authoring.apply_ops(ctx.organization.id, ctx.user.id, widget.id, draft.revision, [op])
+
+      draft
+    else
+      draft |> Ecto.Changeset.change(fixtures: draft.fixtures ++ [fixture]) |> Repo.update!()
+    end
+  end
+
+  defp draft_bytes(draft), do: draft |> WidgetDraft.document() |> Jason.encode!() |> byte_size()
+
+  test "an upload that would take the draft over the byte budget is refused", ctx do
+    widget = create(ctx)
+    draft = fill_draft(ctx, widget, 8_000_000 - 100)
+
+    assert {:error, {:invalid_document, "the draft would exceed " <> _}} =
+             put(ctx, widget, "logo", image(10))
+
+    {:ok, after_upload} = Authoring.get_draft(ctx.organization.id, widget.id)
+    assert after_upload.revision == draft.revision
+    assert after_upload.assets == draft.assets
+    assert after_upload.asset_keys == draft.asset_keys
+    assert Authoring.storage_used(ctx.organization.id) == 0
+  end
+
+  test "a description that would take the draft over the byte budget is refused", ctx do
+    widget = create(ctx)
+    draft = fill_draft(ctx, widget, 8_000_000 - 20)
+    description = String.duplicate("d", 200)
+
+    assert {:error, {:invalid_document, "the draft would exceed " <> _}} =
+             Authoring.update_details(ctx.organization.id, ctx.user.id, widget.id, %{
+               "description" => description
+             })
+
+    # The widget row rolls back with the draft.
+    refute Repo.get!(Castmill.Widgets.Widget, widget.id).description == description
+    {:ok, after_update} = Authoring.get_draft(ctx.organization.id, widget.id)
+    assert after_update.revision == draft.revision
+    assert draft_bytes(after_update) <= 8_000_000
+  end
+
+  test "a draft over the byte budget still takes writes that don't grow it", ctx do
+    widget = create(ctx)
+    {:ok, _} = put(ctx, widget, "logo", image(10))
+    draft = fill_draft(ctx, widget, 8_000_100)
+
+    # The same size of other content: the entry keeps its size, as ops allow.
+    assert {:ok, %{draft: replaced}} = put(ctx, widget, "logo", @png <> :binary.copy("b", 10))
+    assert replaced.revision > draft.revision
+    assert draft_bytes(replaced) == draft_bytes(draft)
+
+    # Growing it is refused.
+    assert {:error, {:invalid_document, "the draft would exceed " <> _}} =
+             put(ctx, widget, "banner", image(10))
+  end
+
   test "storing a key that is already stored needs no more quota", ctx do
     Quotas.set_organization_quota(ctx.organization.id, :storage, 1)
     widget = create(ctx)
