@@ -269,6 +269,7 @@ defmodule Castmill.Widgets.NetworkAccess do
   defp transaction(network_id, widget_id, change) do
     Repo.transaction(fn ->
       with {:ok, id} <- cast_widget_id(widget_id),
+           :ok <- lock_network(network_id),
            _ <- lock(id),
            %Widget{} = widget <- get_managed_widget(network_id, id),
            :ok <- change.(widget),
@@ -280,6 +281,27 @@ defmodule Castmill.Widgets.NetworkAccess do
         _ -> Repo.rollback(:not_found)
       end
     end)
+  end
+
+  # The policy rows reference the network and its organizations, and deleting the
+  # network (`Networks.delete_network/1`) cascades to its widgets. Take the shared
+  # key locks in the global order (organizations in id order, then the network)
+  # before the widget's, so a concurrent deletion waits instead of deadlocking.
+  defp lock_network(network_id) do
+    network_id
+    |> network_organization_ids()
+    |> order_by([o], o.id)
+    |> lock("FOR KEY SHARE")
+    |> Repo.all()
+
+    from(n in Castmill.Networks.Network,
+      where: n.id == ^network_id,
+      lock: "FOR KEY SHARE",
+      select: n.id
+    )
+    |> Repo.all()
+
+    :ok
   end
 
   defp lock(id) do

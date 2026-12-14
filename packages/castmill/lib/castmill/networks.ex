@@ -321,7 +321,9 @@ defmodule Castmill.Networks do
   Deletes a network with everything in it (database cascade). The widget
   assets its widgets and designer uploads stored are recorded for cleanup
   (`Castmill.StorageCleanups`) in the same transaction and released by
-  reference once it commits: assets still used elsewhere are kept.
+  reference once it commits: assets still used elsewhere are kept. Returns
+  `{:error, :organizations_changed}` if organizations or feeds keep being
+  added to the network while it is locked.
 
   ## Examples
 
@@ -332,43 +334,62 @@ defmodule Castmill.Networks do
       {:error, %Ecto.Changeset{}}
 
   """
-  def delete_network(%Network{} = network) do
-    Repo.transaction(fn ->
-      # Rows referencing the network or one of its organizations (e.g. a
-      # widget or a designer upload's record) wait for these locks (taken in
-      # id order, like `Organizations.remove_organization/1`'s), so none is
-      # added after the stored objects are collected.
-      Repo.one(from(n in Network, where: n.id == ^network.id, lock: "FOR UPDATE", select: n.id))
+  def delete_network(%Network{} = network), do: delete_network(network, 3)
 
-      organizations =
-        from(o in Castmill.Organizations.Organization,
-          where: o.network_id == ^network.id,
-          order_by: o.id,
-          lock: "FOR UPDATE",
-          select: o.id
-        )
-        |> Repo.all()
-
-      cleanups =
-        Castmill.Organizations.widget_stored_objects(
-          from(w in Castmill.Widgets.Widget,
-            where: w.network_id == ^network.id or w.organization_id in ^organizations
-          ),
-          from(a in Castmill.Widgets.WidgetStoredAsset, where: a.network_id == ^network.id)
-        )
-
-      case Repo.delete(network) do
-        {:ok, deleted} -> {deleted, Castmill.StorageCleanups.record(cleanups)}
-        {:error, changeset} -> Repo.rollback(changeset)
-      end
-    end)
-    |> case do
+  defp delete_network(network, attempts) do
+    case Repo.transaction(fn -> remove_network(network) end) do
       {:ok, {deleted, cleanup_ids}} ->
         Castmill.StorageCleanups.run_soon(cleanup_ids)
         {:ok, deleted}
 
+      {:error, :organizations_changed} when attempts > 1 ->
+        delete_network(network, attempts - 1)
+
       error ->
         error
+    end
+  end
+
+  # Takes the locks in the global order (agents/systems/QUOTAS.md), like
+  # `Organizations.remove_organization/1`: the organizations' feeds, then the
+  # organizations (id order), then the network. Writers lock their feed or
+  # organization before referencing the network (e.g. a designer upload's
+  # record; widget access changes, `Widgets.NetworkAccess`, key-share lock the
+  # organizations and then the network first), so locking the network first
+  # could deadlock with them. Rows
+  # referencing a locked organization or the network wait, so none is added
+  # after the stored objects are collected.
+  defp remove_network(network) do
+    organizations =
+      from(o in Castmill.Organizations.Organization,
+        where: o.network_id == ^network.id,
+        select: o.id
+      )
+
+    feed_ids = Castmill.Organizations.lock_feeds(organizations)
+
+    organization_ids =
+      organizations |> order_by([o], o.id) |> lock("FOR UPDATE") |> Repo.all()
+
+    Repo.one(from(n in Network, where: n.id == ^network.id, lock: "FOR UPDATE", select: n.id))
+
+    # An organization that moved into the network, or a feed created, before
+    # the network was locked is not locked yet: start again, locking it first.
+    if Repo.all(order_by(organizations, [o], o.id)) != organization_ids or
+         Castmill.Organizations.feeds_changed?(organizations, feed_ids),
+       do: Repo.rollback(:organizations_changed)
+
+    cleanups =
+      Castmill.Organizations.widget_stored_objects(
+        from(w in Castmill.Widgets.Widget,
+          where: w.network_id == ^network.id or w.organization_id in ^organization_ids
+        ),
+        from(a in Castmill.Widgets.WidgetStoredAsset, where: a.network_id == ^network.id)
+      )
+
+    case Repo.delete(network) do
+      {:ok, deleted} -> {deleted, Castmill.StorageCleanups.record(cleanups)}
+      {:error, changeset} -> Repo.rollback(changeset)
     end
   end
 

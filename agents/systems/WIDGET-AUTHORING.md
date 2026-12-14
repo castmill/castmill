@@ -375,9 +375,14 @@ own widgets' version/draft keys (`Packages.asset_keys/1`) before they cascade
 with `release_assets/3` after commit, so files no widget uses any more are
 deleted from public storage and those still used are kept. Deleting a network
 (`Networks.delete_network/1`) records the same cleanups for its
-`widget_stored_assets` rows and the widgets of its organizations (locked first,
-so no widget is added meanwhile) and network
-scope (`Organizations.widget_stored_objects/2`) before the cascade. The
+`widget_stored_assets` rows and the widgets of its organizations and network
+scope (`Organizations.widget_stored_objects/2`) before the cascade. It locks in
+the global order (its organizations' feeds, the organizations in id order, then
+the network) and starts again when an organization or feed appeared before the
+network was locked, so no widget or upload is added meanwhile and none
+deadlocks with it. Writers referencing the network follow the same order:
+network widget access changes (`Widgets.NetworkAccess`) take `FOR KEY SHARE` on
+the network's organizations (id order) and the network before the widget lock. The
 overlap lookups on `widget_drafts.asset_keys` / `widget_packages.asset_keys`
 use GIN indexes, and a release with no keys skips them.
 

@@ -319,23 +319,15 @@ defmodule Castmill.Organizations do
     # feed's lock (`Feeds.Media`): lock the feeds so no download records a
     # key after the stored objects are collected. A download finishing
     # afterwards finds its media gone and deletes its own object.
-    feed_ids = lock_feeds(id)
+    organizations = from(o in Organization, where: o.id == ^id, select: o.id)
+    feed_ids = lock_feeds(organizations)
 
     # Lock the organization so no child organization, file, device or feed
     # can be added while it is checked and its contents are collected.
     Repo.one(from(o in Organization, where: o.id == ^id, lock: "FOR UPDATE")) ||
       Repo.rollback(:not_found)
 
-    # A feed created before the organization was locked is not locked yet.
-    # Feed writers lock the feed and then reference the organization, so
-    # waiting for it now could deadlock: start again instead, locking it
-    # first.
-    if Repo.exists?(
-         from(f in Castmill.Feeds.Feed,
-           where: f.organization_id == ^id and f.id not in ^feed_ids
-         )
-       ),
-       do: Repo.rollback(:feeds_changed)
+    if feeds_changed?(organizations, feed_ids), do: Repo.rollback(:feeds_changed)
 
     if Repo.exists?(from(o in Organization, where: o.organization_id == ^id)),
       do: Repo.rollback(:has_child_organizations)
@@ -403,14 +395,34 @@ defmodule Castmill.Organizations do
     removed.deleted
   end
 
-  defp lock_feeds(organization_id) do
+  @doc false
+  # Deleting organizations (`remove_organization/1`, `Networks.delete_network/1`)
+  # locks their feeds first, in id order, then the organizations: feed media
+  # downloads (`Feeds.Media`) hold the feed's lock before they lock the
+  # organization (storage reservation), so the reverse order could deadlock.
+  # `organizations` is a query selecting organization ids. Returns the ids of
+  # the locked feeds.
+  def lock_feeds(organizations) do
     from(f in Castmill.Feeds.Feed,
-      where: f.organization_id == ^organization_id,
+      where: f.organization_id in subquery(organizations),
       order_by: f.id,
       lock: "FOR UPDATE",
       select: f.id
     )
     |> Repo.all()
+  end
+
+  @doc false
+  # Whether, once the organizations are locked, they have a feed that
+  # `lock_feeds/1` did not lock (created in between). Feed writers lock the
+  # feed and then reference the organization, so waiting for it now could
+  # deadlock: the caller starts again instead, locking it first.
+  def feeds_changed?(organizations, feed_ids) do
+    Repo.exists?(
+      from(f in Castmill.Feeds.Feed,
+        where: f.organization_id in subquery(organizations) and f.id not in ^feed_ids
+      )
+    )
   end
 
   # Members to notify (agents' users are deleted with the organization).
