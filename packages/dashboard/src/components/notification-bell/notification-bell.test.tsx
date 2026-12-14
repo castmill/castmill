@@ -33,6 +33,11 @@ const membership = vi.hoisted(() => ({
 }));
 vi.mock('../../utils/organization-membership', () => membership);
 
+const networkStaff = vi.hoisted(() => ({
+  loadNetworkStatus: vi.fn(() => Promise.resolve()),
+}));
+vi.mock('../../utils/network-staff', () => networkStaff);
+
 describe('NotificationBell Component', () => {
   const renderWithI18n = (component: () => any) => {
     return render(() => <I18nProvider>{component()}</I18nProvider>);
@@ -238,11 +243,38 @@ describe('NotificationBell Component', () => {
 
     onJoined({ unread_count: 0 });
     expect(membership.refreshOrganizationAccess).not.toHaveBeenCalled();
+    expect(networkStaff.loadNetworkStatus).not.toHaveBeenCalled();
 
     onJoined({ unread_count: 0 });
     expect(membership.refreshOrganizationAccess).toHaveBeenCalledTimes(1);
     expect(membership.refreshOrganizationAccess).toHaveBeenCalledWith(
       undefined
     );
+    // Network role changes sent while disconnected are lost too.
+    expect(networkStaff.loadNetworkStatus).toHaveBeenCalledWith({
+      refresh: true,
+    });
+  });
+
+  it('reloads the network role when it changes', async () => {
+    const handlers: Record<string, (payload: any) => void> = {};
+    const push = { receive: () => push };
+    mockStore.socket = {
+      channel: () => ({
+        join: () => push,
+        on: (event: string, handler: (payload: any) => void) => {
+          handlers[event] = handler;
+        },
+        leave: vi.fn(),
+      }),
+    };
+
+    renderWithI18n(() => <NotificationBell />);
+    await waitFor(() => expect(handlers.network_role_changed).toBeDefined());
+
+    handlers.network_role_changed({ network_id: 'net-1' });
+    expect(networkStaff.loadNetworkStatus).toHaveBeenCalledWith({
+      refresh: true,
+    });
   });
 });

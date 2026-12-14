@@ -178,13 +178,21 @@ export function resetSession() {
     startAuthSession();
     setIsAuthenticated(false);
     setUser({});
-    // The next session loads its own organizations.
+    // The next session loads its own organizations and network role.
     setStore('organizations', {
       data: [],
       loaded: false,
       loading: false,
       selectedId: null,
       selectedName: '',
+    });
+    setStore('network', {
+      loaded: false,
+      loading: false,
+      isAdmin: false,
+      networkId: null,
+      access: undefined,
+      role: undefined,
     });
   });
   authToken = null;

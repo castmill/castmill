@@ -62,4 +62,29 @@ describe('auth', () => {
     expect(store.organizations.loaded).toBe(false);
     expect(store.organizations.selectedId).toBeNull();
   });
+
+  it('clears the network role on sign-out', async () => {
+    vi.resetModules();
+    const { resetSession } = await import('./auth');
+    const { store, setStore } = await import('../store');
+    setStore('network', {
+      loaded: true,
+      loading: false,
+      isAdmin: true,
+      networkId: 'net-1',
+      access: 'full',
+      role: 'admin',
+    });
+
+    resetSession();
+
+    // The next user's role is loaded again, not inherited.
+    expect(store.network).toMatchObject({
+      loaded: false,
+      isAdmin: false,
+      networkId: null,
+    });
+    expect(store.network.role).toBeUndefined();
+    expect(store.network.access).toBeUndefined();
+  });
 });

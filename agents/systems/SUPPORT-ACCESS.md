@@ -509,6 +509,19 @@ Code lives in `packages/dashboard/src`:
   organization: it reloads the organizations and the selected
   organization's permissions. The server side needs no resync: a rejoin is
   a new channel process that subscribes to the user's active organizations.
+- **Network role.** `utils/network-staff.ts` `loadNetworkStatus()` loads the
+  user's network role into `store.network` once per sign-in
+  (`resetSession()` clears it with the organizations). `Networks`
+  broadcasts `{:network_role_changed, network_id}` to `users:<id>` after
+  `set_network_role` and `remove_user_from_network` commit;
+  `NotificationsChannel` pushes `network_role_changed` and the bell calls
+  `loadNetworkStatus({ refresh: true })`, as every channel rejoin does. The
+  server checks the role on every request, so this only updates the UI.
+- **Organization dialogs.** Dialogs that act on an organization (remove a
+  member, leave, delete) pin it with `useOrganizationConfirmation` when they
+  open: deleting an organization ends the deleter's membership, and its
+  `membership_ended` push (which moves the selection) usually arrives before
+  the HTTP response.
 - **Organization list writes.** Every write of a fetched organization list
   goes through `reloadOrganizations()` (ProtectedRoute's initial load, which
   passes a selection function; leave and delete, which call

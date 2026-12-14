@@ -15,6 +15,7 @@ import {
   refreshOrganizationAccess,
   reloadOrganizations,
 } from '../../utils/organization-membership';
+import { loadNetworkStatus } from '../../utils/network-staff';
 import './notification-bell.scss';
 
 interface NotificationBellProps {}
@@ -68,14 +69,17 @@ const NotificationBell: Component<NotificationBellProps> = () => {
 
     // Phoenix rejoins after a reconnect and calls this again. Membership
     // events sent while disconnected are lost, so a rejoin reloads the
-    // organizations and permissions.
+    // organizations, permissions and network role.
     let joined = false;
     notifChannel
       .join()
       .receive('ok', (resp: any) => {
         console.log('Joined notifications channel', resp);
         updateUnreadCount(resp.unread_count);
-        if (joined) refreshAccess();
+        if (joined) {
+          refreshAccess();
+          loadNetworkStatus({ refresh: true });
+        }
         joined = true;
       })
       .receive('error', (resp: any) => {
@@ -119,6 +123,11 @@ const NotificationBell: Component<NotificationBellProps> = () => {
     // A role or expiry changed (e.g. a member's role was updated).
     notifChannel.on('membership_changed', (payload: any) => {
       if (payload?.organization_id) refreshAccess(payload.organization_id);
+    });
+    // The user's network role changed (promoted, demoted or removed from
+    // the network): show or hide the network dashboard.
+    notifChannel.on('network_role_changed', () => {
+      loadNetworkStatus({ refresh: true });
     });
 
     setChannel(notifChannel);

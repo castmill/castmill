@@ -703,13 +703,29 @@ defmodule Castmill.Networks do
     )
   end
 
-  # Notifies about the grants `close_staff_grants/3` ended, once committed.
+  # Notifies about the grants `close_staff_grants/3` ended, and tells the
+  # user's open dashboards that their network role may have changed, once
+  # committed.
   defp after_staff_change({:ok, {membership, ended_grants}}) do
     Castmill.SupportAccess.after_grants_ended(ended_grants)
+    broadcast_network_role_changed(membership.user_id, membership.network_id)
     {:ok, membership}
   end
 
   defp after_staff_change(error), do: error
+
+  @doc """
+  Tells the user's open dashboards that their role in the network changed
+  (or that they left it): they load it again (see
+  `CastmillWeb.NotificationsChannel`).
+  """
+  def broadcast_network_role_changed(user_id, network_id) do
+    Phoenix.PubSub.broadcast(
+      Castmill.PubSub,
+      "users:#{user_id}",
+      {:network_role_changed, network_id}
+    )
+  end
 
   defp count_network_admins(network_id) do
     Repo.aggregate(

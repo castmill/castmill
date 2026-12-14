@@ -516,6 +516,25 @@ defmodule CastmillWeb.NotificationsChannelTest do
       org_id = org.id
       assert_push "membership_changed", %{organization_id: ^org_id}
     end
+
+    test "tells the dashboard when the user's network role changes", %{
+      user: user,
+      network: network
+    } do
+      {:ok, _, _socket} =
+        CastmillWeb.UserSocket
+        |> socket(user.id, %{user: user})
+        |> subscribe_and_join(CastmillWeb.NotificationsChannel, "notifications:#{user.id}")
+
+      admin = user_fixture(%{network_id: network.id, network_role: :admin})
+
+      network_id = network.id
+      {:ok, _} = Castmill.Networks.set_network_role(user.id, network.id, :manager, admin.id)
+      assert_push "network_role_changed", %{network_id: ^network_id}
+
+      {:ok, _} = Castmill.Networks.remove_user_from_network(user.id, network.id)
+      assert_push "network_role_changed", %{network_id: ^network_id}
+    end
   end
 
   describe "blocked users" do

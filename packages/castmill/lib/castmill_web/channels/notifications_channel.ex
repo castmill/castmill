@@ -91,6 +91,14 @@ defmodule CastmillWeb.NotificationsChannel do
     {:noreply, socket}
   end
 
+  # The user's network role changed or they left the network: the dashboard
+  # loads it again, showing or hiding the network pages.
+  @impl true
+  def handle_info({:network_role_changed, network_id}, socket) do
+    push(socket, "network_role_changed", %{network_id: network_id})
+    {:noreply, socket}
+  end
+
   # The account was blocked: `SessionUtils.disconnect_user/1` closes this
   # socket as well.
   @impl true

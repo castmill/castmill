@@ -13,6 +13,7 @@ import { AddOn } from '../interfaces/addon.interface';
 import { AddonsService } from '../services/addons';
 import { store, setStore } from '../store/store';
 import { reloadOrganizations } from '../utils/organization-membership';
+import { loadNetworkStatus } from '../utils/network-staff';
 import type { Organization } from '../interfaces/organization';
 import { NetworkService } from '../services/network.service';
 import { usePermissions } from '../hooks/usePermissions';
@@ -165,7 +166,7 @@ const ProtectedRoute: Component<ProtectedRouteProps> = (
         }
 
         // Load network admin status
-        loadNetworkAdminStatus();
+        loadNetworkStatus();
 
         // Load public network settings for footer branding
         loadPublicNetworkSettings();
@@ -244,42 +245,6 @@ const ProtectedRoute: Component<ProtectedRouteProps> = (
         socialLinks: {},
         privacyPolicyUrl: '',
         termsUrl: '',
-      });
-    }
-  };
-
-  /**
-   * Load network admin status for the current user
-   */
-  const loadNetworkAdminStatus = async () => {
-    if (store.network.loaded || store.network.loading) {
-      return;
-    }
-
-    setStore('network', {
-      ...store.network,
-      loading: true,
-    });
-
-    try {
-      const status = await NetworkService.checkAdminStatus();
-      const role = status.role ?? (status.is_admin ? 'admin' : undefined);
-      setStore('network', {
-        loaded: true,
-        loading: false,
-        isAdmin: role === 'admin',
-        networkId: status.network_id,
-        access: status.access,
-        role,
-      });
-    } catch (error) {
-      console.warn('Failed to load network admin status:', error);
-      setStore('network', {
-        loaded: true,
-        loading: false,
-        isAdmin: false,
-        networkId: null,
-        role: undefined,
       });
     }
   };
