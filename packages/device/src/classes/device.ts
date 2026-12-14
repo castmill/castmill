@@ -794,7 +794,7 @@ export class Device extends EventEmitter {
       jsonPlaylist,
       this.resourceManager,
       this.automationPlayback
-        ? this.automationPlayback.programmingGlobals(jsonPlaylist)
+        ? this.automationPlayback.programmingGlobals(jsonPlaylist, channel)
         : this.getPlayerGlobals()
     );
 
@@ -903,7 +903,8 @@ export class Device extends EventEmitter {
       },
       playerGlobals: () => this.getPlayerGlobals(),
       clearPlayback: () => this.clearPlayback(),
-      enqueueProgramming: (json) => this.enqueueProgramming(json),
+      enqueueProgramming: (json, channel) =>
+        this.enqueueProgramming(json, this.channelGeneration, channel),
       onContentQueued: () => this.updateIdleEffect(),
       rewindProgramming: (pendingPlaylists) => {
         if (!this.channels.length) return;

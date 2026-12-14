@@ -3,6 +3,7 @@ import { ResourceManager, type StorageIntegration } from '@castmill/cache';
 import { Layer, Player } from '@castmill/player';
 import type { Machine } from '../interfaces/machine';
 import { Device } from './device';
+import { AbortFlag } from '../automations/types';
 
 type Internals = {
   resourceManager?: unknown;
@@ -190,6 +191,70 @@ describe('Device programming queue', () => {
       });
     }
     expect(internals.playlistChannels).toBeUndefined();
+  });
+
+  it('keeps the channel label when programming resumes after an automation', async () => {
+    const device = new Device({} as Machine, {} as StorageIntegration);
+    const internals = device as any;
+    const layers: unknown[] = [];
+    const listeners: Record<string, () => void> = {};
+    internals.resourceManager = {};
+    internals.player = {
+      play: vi.fn(),
+      clear: vi.fn(),
+      on: (event: string, listener: () => void) => {
+        listeners[event] = listener;
+      },
+      off: vi.fn(),
+    };
+    internals.contentQueue = {
+      layers,
+      get length() {
+        return layers.length;
+      },
+      add: (layer: unknown) => layers.push(layer),
+      remove: (layer: unknown) => layers.splice(layers.indexOf(layer), 1),
+      time: 0,
+    };
+    vi.spyOn(internals, 'refreshAutomations').mockResolvedValue(undefined);
+    const fromPlaylist = vi
+      .spyOn(Layer, 'fromPlaylist')
+      .mockImplementation(
+        async () => ({ on: vi.fn(), off: vi.fn(), unload: vi.fn() }) as never
+      );
+    internals.startAutomations('dev-1', document.createElement('div'));
+    try {
+      const host = internals.automationPlayback;
+      const playlist = {
+        id: 12,
+        name: 'Menu',
+        items: [{ id: 1 }, { id: 2 }],
+      };
+      await internals.enqueueProgramming(playlist, undefined, 'Lobby');
+      fromPlaylist.mock.calls[0][2]!.onItemStart!({
+        playlistId: 12,
+        index: 0,
+        count: 2,
+      });
+
+      const done = host.playInterruption(
+        { id: 5, name: 'Alert', items: [{ id: 9 }] },
+        1,
+        new AbortFlag()
+      );
+      await vi.waitFor(() => expect(listeners.completed).toBeDefined());
+      listeners.completed();
+      await done;
+      host.resumeProgramming();
+
+      await vi.waitFor(() => expect(layers).toHaveLength(1));
+      expect(device.getPlaybackInfo()).toEqual({
+        playlist: 'Menu',
+        channel: 'Lobby',
+      });
+    } finally {
+      internals.stopAutomations(true);
+    }
   });
 
   it('waits a bounded time for widget template media before queueing', async () => {

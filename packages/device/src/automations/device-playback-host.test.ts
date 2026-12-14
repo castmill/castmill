@@ -43,7 +43,9 @@ const setup = () => {
     }),
     playerGlobals: () => ({ target: 'poster' as const }),
     clearPlayback: vi.fn(),
-    enqueueProgramming: vi.fn(async (_json: JsonPlaylist) => undefined),
+    enqueueProgramming: vi.fn(
+      async (_json: JsonPlaylist, _channel?: string) => undefined
+    ),
     onContentQueued: vi.fn(),
     wake: vi.fn(),
   };
@@ -78,7 +80,7 @@ describe('DevicePlaybackHost', () => {
   it('plays an interruption `plays` times and resumes after the interrupted item', async () => {
     const { host, deps, player, queue, layers } = setup();
     const channel = playlist(10, 3);
-    const globals = host.programmingGlobals(channel);
+    const globals = host.programmingGlobals(channel, 'Lobby');
     globals.onItemStart!({ playlistId: 10, index: 1, count: 3 });
     // Items of nested playlists are ignored.
     globals.onItemStart!({ playlistId: 99, index: 0, count: 1 });
@@ -103,6 +105,8 @@ describe('DevicePlaybackHost', () => {
     expect(itemIds(deps.enqueueProgramming.mock.calls[0][0])).toEqual([
       3, 1, 2,
     ]);
+    // Resumed programming keeps the channel that scheduled it.
+    expect(deps.enqueueProgramming.mock.calls[0][1]).toBe('Lobby');
     // Resuming twice is a no-op.
     host.resumeProgramming();
     expect(deps.enqueueProgramming).toHaveBeenCalledTimes(1);
