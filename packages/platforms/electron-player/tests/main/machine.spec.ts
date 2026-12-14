@@ -22,22 +22,6 @@ const siMock = {
 
 const mockOne = vi.fn();
 
-const updateHandlers: Record<string, () => void> = {};
-
-const mockAutoUpdater = {
-  autoDownload: false,
-  autoInstallOnAppQuit: false,
-  on: vi.fn((event: string, handler: () => void) => {
-    updateHandlers[event] = handler;
-  }),
-  checkForUpdates: vi.fn(),
-  quitAndInstall: vi.fn(),
-};
-
-vi.mock('electron-updater', () => ({
-  autoUpdater: mockAutoUpdater,
-}));
-
 vi.mock('@electron-toolkit/utils', () => ({
   is: {
     dev: false,
@@ -90,12 +74,6 @@ beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
 
-  for (const key of Object.keys(updateHandlers)) {
-    delete updateHandlers[key];
-  }
-
-  mockAutoUpdater.autoDownload = false;
-  mockAutoUpdater.autoInstallOnAppQuit = false;
   is.dev = false;
 
   vi.mocked(exec).mockReset();
@@ -118,78 +96,6 @@ beforeEach(() => {
 
 afterEach(() => {
   setPlatform(originalPlatform);
-});
-
-describe('main/api/machine update', () => {
-  it('should be a no-op in development mode', async () => {
-    is.dev = true;
-    const { update } = await loadMachineApi();
-
-    await update();
-
-    expect(mockAutoUpdater.checkForUpdates).not.toHaveBeenCalled();
-    expect(mockAutoUpdater.on).not.toHaveBeenCalled();
-  });
-
-  it('should configure silent updater and check for updates in production', async () => {
-    const { update } = await loadMachineApi();
-
-    await update();
-
-    expect(mockAutoUpdater.checkForUpdates).toHaveBeenCalledOnce();
-
-    expect(mockAutoUpdater.autoDownload).toBe(true);
-    expect(mockAutoUpdater.autoInstallOnAppQuit).toBe(true);
-    expect(mockAutoUpdater.on).toHaveBeenCalledTimes(2);
-    expect(mockAutoUpdater.on).toHaveBeenCalledWith(
-      'update-downloaded',
-      expect.any(Function)
-    );
-    expect(mockAutoUpdater.on).toHaveBeenCalledWith(
-      'error',
-      expect.any(Function)
-    );
-    expect(exec).not.toHaveBeenCalled();
-  });
-
-  it('should propagate checkForUpdates failures to caller', async () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    mockAutoUpdater.checkForUpdates.mockImplementationOnce(async () => {
-      throw new Error('update check failed');
-    });
-    const { update } = await loadMachineApi();
-
-    await expect(update()).rejects.toThrow('update check failed');
-    expect(errorSpy).toHaveBeenCalledWith(
-      'Failed to check for updates:',
-      expect.any(Error)
-    );
-
-    errorSpy.mockRestore();
-  });
-
-  it('should trigger quitAndInstall once when update is downloaded', async () => {
-    const { update } = await loadMachineApi();
-
-    await update();
-
-    updateHandlers['update-downloaded']?.();
-    updateHandlers['update-downloaded']?.();
-
-    expect(mockAutoUpdater.quitAndInstall).toHaveBeenCalledTimes(1);
-    expect(mockAutoUpdater.quitAndInstall).toHaveBeenCalledWith(true, true);
-  });
-
-  it('should not register duplicate updater handlers across multiple updates', async () => {
-    const { update } = await loadMachineApi();
-
-    await update();
-    await update();
-
-    expect(mockAutoUpdater.checkForUpdates).toHaveBeenCalledTimes(2);
-
-    expect(mockAutoUpdater.on).toHaveBeenCalledTimes(2);
-  });
 });
 
 describe('main/api/machine lifecycle commands', () => {

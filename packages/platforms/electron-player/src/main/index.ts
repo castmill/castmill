@@ -173,8 +173,14 @@ file: app.whenReady().then(() => {
     api.reboot();
   });
 
-  ipcMain.handle(Action.UPDATE, () => {
-    return api.update();
+  ipcMain.handle(
+    Action.UPDATE,
+    (_event: IpcMainInvokeEvent, manifestUrl: string) => api.update(manifestUrl)
+  );
+
+  // Read synchronously by the preload script.
+  ipcMain.on(Action.GET_APP_INFO, (event) => {
+    event.returnValue = api.getAppInfo();
   });
 
   ipcMain.handle(Action.GET_MACHINE_GUID, () => {

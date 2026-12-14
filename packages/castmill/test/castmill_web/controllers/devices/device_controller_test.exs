@@ -84,6 +84,7 @@ defmodule CastmillWeb.DeviceControllerTest do
         "appType" => "Electron",
         "appVersion" => "1.2.3",
         "appCommit" => "abcd1234",
+        "appPlatform" => "linux-x64",
         "os" => "Linux",
         "hardware" => "x86_64",
         "userAgent" => "Castmill Player"

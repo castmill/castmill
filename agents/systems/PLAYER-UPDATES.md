@@ -1,6 +1,6 @@
-# Player updates (Android and webOS)
+# Player updates (Android, webOS and Electron)
 
-Android and webOS players update their app, and webOS displays their firmware,
+Android, webOS and Electron players update their app, and webOS displays their firmware,
 from the installation's **update host**: an S3-compatible bucket (for example
 Cloudflare R2) served over HTTPS. Nothing updates by itself. The dashboard
 shows when a newer version exists, and the **Update App** and **Update
@@ -19,6 +19,9 @@ android/andromote/{version}/manifest.json   # uploaded last
 webos/app/{version}/castmill-player-{version}.ipk
 webos/app/{version}/manifest.json           # uploaded last
 webos/firmware/{series}/{firmware version}.epk
+electron/app/{platform}/{version}/castmill-player-{version}-{arch}.{AppImage|exe}
+electron/app/{platform}/{version}/latest-linux.yml | latest-linux-arm64.yml | latest.yml
+electron/app/{platform}/{version}/manifest.json   # uploaded last
 ```
 
 - A player version counts once its `manifest.json` exists. Builds upload it
@@ -27,6 +30,13 @@ webos/firmware/{series}/{firmware version}.epk
   updater reads (`versionCode`, a `url` relative to the manifest and
   `sha256`). The webOS target is the first `.ipk` directly in the version
   folder.
+- Electron builds are per platform: `{platform}` is `linux-x64`,
+  `linux-arm64` or `windows-x64` (`{os}-{arch}`, matching
+  `^(linux|windows|mac)-(x64|arm64)$`). The target is the version's
+  `manifest.json` (`version`, `platform`, `file`, a `url` relative to the
+  manifest, `sha256`, `size` and `files`, every file in the folder). The
+  folder also holds electron-updater's metadata (`latest*.yml`), which the
+  player's updater reads.
 - Firmware is uploaded by hand: unzip LG's download and store the `.epk` as
   `webos/firmware/{series}/{firmware version}.epk`. LG firmware is per model
   series: `{series}` is the display's `hardware` in its device info (SCAP
@@ -41,7 +51,8 @@ webos/firmware/{series}/{firmware version}.epk
 - To withdraw a version, delete its folder (or `.epk`); the previous version
   becomes the newest again. webOS installs a lower app version, so **Update
   App** then rolls a display back (the dashboard shows it as up to date, since
-  it only flags newer versions). Android only installs a higher
+  it only flags newer versions). Electron players also install a lower
+  version. Android only installs a higher
   `versionCode`, so roll Android back by releasing a new version.
 
 ## Server
@@ -67,8 +78,10 @@ config :castmill, Castmill.PlayerUpdates,
 `PLAYER_UPDATES_SECRET_ACCESS_KEY`. A read-only token is enough. Without
 `PLAYER_UPDATES_URL` and a bucket, no updates are known.
 
-- The kind of app comes from the device info `appType`: `android` or
-  `LG WebOS`. Other players (for example legacy adapters) get no updates.
+- The kind of app comes from the device info `appType`: `android`,
+  `LG WebOS` or `Electron`. Electron players also report `appPlatform`
+  (for example `linux-x64`); without a valid one they get no updates. Other
+  players (for example legacy adapters) get no updates.
 - `GET /dashboard/devices/:device_id/updates` (devices `:show` permission)
   returns `configured` and, for `app` and `firmware`,
   `%{current, latest, available}` or `nil`. An unknown current version counts
@@ -97,6 +110,11 @@ custom server, or to a server without an update host, cannot update.
   manifest URL.
 - webOS points the display's update server (SCAP FQDN mode) at the IPK URL,
   upgrades and reboots; firmware downloads the EPK URL and installs it.
+- Electron reads the manifest, checks its version and platform, points
+  electron-updater at the version folder (which verifies the download's
+  sha512 from `latest*.yml`), installs and restarts. Only packaged builds that
+  can replace themselves (the Windows NSIS install, or an AppImage) offer
+  **Update App**.
 
 The dashboard's maintenance tab shows "Update available: {version}" or
 "Up to date ({version})" under each supported update action.

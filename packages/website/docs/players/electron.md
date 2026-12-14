@@ -1,17 +1,17 @@
 ---
 sidebar_position: 5
 title: Electron player
-description: Build and run the Castmill desktop player on macOS and Linux computers that drive a screen.
+description: Build and run the Castmill desktop player on Linux and Windows computers that drive a screen.
 ---
 
 # Electron player
 
-The Electron player runs Castmill as a desktop application on a computer connected to a screen, such as a small form factor PC or a Mac mini. It can run in kiosk mode, update itself from an update feed, and restart, reboot, or shut down the computer.
+The Electron player runs Castmill as a desktop application on a computer connected to a screen, such as a small form factor PC. It can run in kiosk mode, be updated from the dashboard, and restart, reboot, or shut down the computer.
 
 | Property | Value |
 | --- | --- |
-| Supported systems | macOS and Linux |
-| Package formats | DMG (macOS); AppImage, snap, and deb (Linux) |
+| Supported systems | Linux (x64 and arm64) and Windows (x64) |
+| Package formats | AppImage (Linux); NSIS installer (Windows) |
 | Device ID | SHA-256 hash of the computer's MAC address |
 
 ## Features
@@ -44,24 +44,6 @@ The Electron app reads `.env.development` for `yarn dev` and `.env.production` f
 
 The production file sets `VITE_KIOSK=true` and `VITE_FULLSCREEN=true`. Without `VITE_GOOGLE_API_KEY` the player works normally but cannot report its location.
 
-### Update feed
-
-`CASTMILL_UPDATE_URL` sets the update feed that installed players check for new versions. It is compiled in at build time and is required. The provided build scripts set it for you:
-
-| Script | Update feed |
-| --- | --- |
-| `build:staging:mac`, `build:staging:linux` | `https://updates.castmill.dev/electron` |
-| `build:prod:mac`, `build:prod:linux` | `https://updates.castmill.io/electron` |
-| `build:mac`, `build:linux` | Same as the staging scripts |
-
-To use your own feed, set the variable when you call a build script:
-
-```bash
-CASTMILL_UPDATE_URL=https://updates.example.com/electron yarn build:prod:linux
-```
-
-The build scripts use POSIX shell syntax and do not run in Windows shells.
-
 ## Build from source
 
 Run these commands from `packages/platforms/electron-player` after installing dependencies at the repository root with `yarn install`.
@@ -72,27 +54,32 @@ Run the player in development mode:
 yarn dev
 ```
 
-Build a package for distribution:
+Build a package for testing:
 
 ```bash
-# macOS
-yarn build:prod:mac
-
-# Linux
-yarn build:prod:linux
+yarn build:linux   # AppImage
+yarn build:win     # NSIS installer
 ```
 
-electron-builder writes the packages to `dist/`.
+Release builds are built from a Castmill release with your servers' build-time variables (see [Server address](#server-address)), one per platform, after setting `version` in `package.json` to the release version:
+
+```bash
+yarn package:release --linux AppImage --x64     # linux-x64
+yarn package:release --linux AppImage --arm64   # linux-arm64
+yarn package:release --win nsis --x64           # windows-x64
+```
+
+`package:release` fails when the servers are not configured. electron-builder writes the installer and its update metadata (`latest-linux.yml`, `latest-linux-arm64.yml`, or `latest.yml`) to `dist/`. Builds are not code signed, so Windows SmartScreen warns when you install one by hand.
 
 ## Install
 
-Install the package as usual for your system: open the DMG on macOS, or install the deb, snap, or AppImage on Linux. Start the player. It opens the **Register Your Device** screen with a pincode. Register it as described in [Players overview](overview.md#how-registration-works).
+On Windows, run the installer. It installs the player for the current user without prompts. On Linux, copy the AppImage to a folder the player's user can write under a name without a version, such as `~/Applications/castmill-player.AppImage`, make it executable, and run it. Updates replace that file. If its name contains a version, the update is saved under the new version's name and the old file is deleted, which breaks autostart entries and shortcuts that point to it. AppImages need FUSE (`libfuse2`). The player must be able to replace the AppImage to update itself. Start the player. It opens the **Register Your Device** screen with a pincode. Register it as described in [Players overview](overview.md#how-registration-works).
 
 ## Update the player
 
-Run **Update App** on the device's **Maintenance** tab in the dashboard, or **Update App** from the on-screen menu. The player checks its update feed, downloads a newer version if there is one, and then quits, installs it, and starts again. Playback stops while the update is installed.
+When the server the player is connected to has an update host, the device's **Maintenance** tab in the dashboard shows when a newer player is available. **Update App** installs the newest player published on the update host for the computer's platform (`{update host}/electron/app/{platform}/{version}/`, where `platform` is `linux-x64`, `linux-arm64`, or `windows-x64`). The player downloads and verifies the new version, then quits, installs it, and starts again. Playback stops while the update is installed. **Update App** in the [on-screen menu](on-screen-menu-and-debugging.md) does the same. If the newest version on the update host is older than the installed one, for example after a release was withdrawn, **Update App** installs it.
 
-The update feed is a static HTTPS location in the electron-updater generic format. For Linux, it must contain `latest-linux.yml` and the package that file references, typically an AppImage, plus an optional `.zsync` file for differential updates.
+Only the Windows installer and AppImages can update this way. Players connected to a server without an update host, or to a custom server, cannot be updated from the dashboard. Install a new version by hand instead.
 
 ## Platform notes
 

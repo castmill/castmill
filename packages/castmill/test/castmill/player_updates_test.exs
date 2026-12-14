@@ -24,7 +24,16 @@ defmodule Castmill.PlayerUpdatesTest do
     "webos/firmware/SM3C/04.74.90.epk",
     "webos/firmware/SM3C/04.8.0.epk",
     "webos/firmware/SM3C/notes.txt",
-    "webos/firmware/uh5j/04.01.00.epk"
+    "webos/firmware/uh5j/04.01.00.epk",
+    "electron/app/linux-x64/1.2.0/castmill-player-1.2.0-linux-x64.AppImage",
+    "electron/app/linux-x64/1.2.0/manifest.json",
+    "electron/app/linux-x64/1.3.0/manifest.json",
+    "electron/app/windows-x64/1.2.0/manifest.json",
+    "electron/app/linux-x64/1.4.0-rc.1/manifest.json",
+    "electron/app/linux-x64/2.0/manifest.json",
+    "electron/app/linux-x64/1.5.0.1/manifest.json",
+    # Not a platform.
+    "electron/app/beos-ppc/9.0.0/manifest.json"
   ]
 
   setup do
@@ -69,6 +78,14 @@ defmodule Castmill.PlayerUpdatesTest do
              {"webos-firmware", "UH5J"} => %{
                version: "04.01.00",
                url: "#{@url}/webos/firmware/uh5j/04.01.00.epk"
+             },
+             {"electron-app", "linux-x64"} => %{
+               version: "1.3.0",
+               url: "#{@url}/electron/app/linux-x64/1.3.0/manifest.json"
+             },
+             {"electron-app", "windows-x64"} => %{
+               version: "1.2.0",
+               url: "#{@url}/electron/app/windows-x64/1.2.0/manifest.json"
              }
            }
   end
@@ -155,9 +172,42 @@ defmodule Castmill.PlayerUpdatesTest do
     assert PlayerUpdates.target_for(other_model, "update_firmware") == nil
   end
 
+  test "an Electron player updates to the newest build for its platform" do
+    linux =
+      device(%{"appType" => "Electron", "appVersion" => "1.2.0", "appPlatform" => "linux-x64"})
+
+    assert PlayerUpdates.updates_for(linux) == %{
+             configured: true,
+             app: %{current: "1.2.0", latest: "1.3.0", available: true},
+             firmware: nil
+           }
+
+    assert PlayerUpdates.target_for(linux, "update_app") == %{
+             version: "1.3.0",
+             url: "#{@url}/electron/app/linux-x64/1.3.0/manifest.json"
+           }
+
+    windows =
+      device(%{"appType" => "Electron", "appVersion" => "1.2.0", "appPlatform" => "windows-x64"})
+
+    assert %{app: %{latest: "1.2.0", available: false}} = PlayerUpdates.updates_for(windows)
+
+    arm =
+      device(%{"appType" => "Electron", "appVersion" => "1.2.0", "appPlatform" => "linux-arm64"})
+
+    assert %{app: %{latest: nil, available: false}} = PlayerUpdates.updates_for(arm)
+    assert PlayerUpdates.target_for(arm, "update_app") == nil
+  end
+
   test "other players and an unconfigured host have no updates" do
+    # Electron players that don't report their platform.
     assert %{app: nil, firmware: nil} =
              PlayerUpdates.updates_for(device(%{"appType" => "Electron"}))
+
+    assert %{app: nil} =
+             PlayerUpdates.updates_for(
+               device(%{"appType" => "Electron", "appPlatform" => "../x"})
+             )
 
     assert %{app: nil, firmware: nil} = PlayerUpdates.updates_for(device(nil))
 

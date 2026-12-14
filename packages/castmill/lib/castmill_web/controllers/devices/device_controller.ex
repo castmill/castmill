@@ -16,6 +16,7 @@ defmodule CastmillWeb.DeviceController do
     appType
     appVersion
     appCommit
+    appPlatform
     os
     hardware
     environmentVersion

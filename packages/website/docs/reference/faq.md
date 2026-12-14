@@ -10,7 +10,7 @@ description: Answers to common questions about content, screens, offline playbac
 
 ### What hardware can I use?
 
-Any device with a modern web browser, Android 5.1 or later, LG webOS signage displays, and macOS or Linux computers through the Electron player. See [Players](../players/overview.md) for a comparison.
+Any device with a modern web browser, Android 5.1 or later, LG webOS signage displays, and Linux or Windows computers through the Electron player. See [Players](../players/overview.md) for a comparison.
 
 ### Is Castmill free?
 

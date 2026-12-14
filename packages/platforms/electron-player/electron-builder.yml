@@ -1,5 +1,8 @@
-appId: com.electron.app
-productName: electron-player
+# Release builds: `yarn package:release --linux AppImage --x64` (or --arm64,
+# or `--win nsis --x64`). Installations build them from a Castmill release
+# with their servers and update hosts (see README "Release builds").
+appId: com.castmill.player
+productName: Castmill Player
 electronVersion: 32.2.0
 directories:
   buildResources: build
@@ -7,15 +10,21 @@ files:
   - '!**/.vscode/*'
   - '!src/*'
   - '!electron.vite.config.{js,ts,mjs,cjs}'
-  - '!{.eslintignore,.eslintrc.cjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
+  - '!{.eslintignore,.eslintrc.cjs,.prettierignore,.prettierrc.yaml,CHANGELOG.md,README.md}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
 asarUnpack:
   - resources/**
+# Builds are named by their platform on the update host
+# (electron/app/<platform>/<version>/).
 win:
-  executableName: electron-player
+  executableName: castmill-player
+  target: nsis
 nsis:
-  artifactName: ${name}-${version}-setup.${ext}
+  artifactName: castmill-player-${version}-windows-${arch}.${ext}
+  # Per-user install without prompts, so updates install silently.
+  oneClick: true
+  perMachine: false
   shortcutName: ${productName}
   uninstallDisplayName: ${productName}
   createDesktopShortcut: always
@@ -28,17 +37,19 @@ mac:
     - NSDownloadsFolderUsageDescription: Application requests access to the user's Downloads folder.
   notarize: false
 dmg:
-  artifactName: ${name}-${version}.${ext}
+  artifactName: castmill-player-${version}-mac-${arch}.${ext}
 linux:
-  target:
-    - AppImage
-    - snap
-    - deb
-  maintainer: electronjs.org
+  executableName: castmill-player
+  # Only AppImages can update themselves.
+  target: AppImage
+  maintainer: Castmill AB
   category: Utility
 appImage:
-  artifactName: ${name}-${version}.${ext}
+  artifactName: castmill-player-${version}-linux-${arch}.${ext}
 npmRebuild: false
+# Only here so that electron-builder writes the update metadata
+# (latest*.yml). The player is pointed at the version chosen by the Castmill
+# server when it updates (src/main/api/updater.ts), never at this URL.
 publish:
   provider: generic
-  url: ${env.CASTMILL_UPDATE_URL}
+  url: https://update.invalid/

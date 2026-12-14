@@ -1,6 +1,6 @@
 defmodule Castmill.PlayerUpdates do
   @moduledoc """
-  Player app and firmware updates for the Android and webOS players, from the
+  Player app and firmware updates for the Android, webOS and Electron players, from the
   installation's update host (an S3-compatible bucket, e.g. Cloudflare R2,
   served at `update_url`). There is no index file: the newest version is
   found by listing the bucket, so the names are the contract:
@@ -9,13 +9,17 @@ defmodule Castmill.PlayerUpdates do
       android/andromote/{version}/manifest.json  Andromote (with its APK)
       webos/app/{version}/manifest.json       webOS player (with its .ipk)
       webos/firmware/{series}/{version}.epk   webOS firmware, uploaded by hand
+      electron/app/{platform}/{version}/manifest.json  Electron player per
+                                              platform (`linux-x64`, ...)
 
   A player version counts once its `manifest.json` is there (the build
   uploads it last). LG firmware is per model series: `{series}` is the
   display's model (`hardware` in its device info) without the leading size
   and the design suffix after the dash (`43SM3C-BF` is `SM3C`, see
   `firmware_series/1`). The firmware `{version}` is what the display reports
-  as `environmentVersion` (`04.74.90`).
+  as `environmentVersion` (`04.74.90`). Electron builds are per platform:
+  `{platform}` is the device info `appPlatform` (`linux-x64`, `linux-arm64`,
+  `windows-x64`, ...).
   Pre-releases (`1.2.0-rc.1`) are never the newest version.
 
   Nothing updates by itself: the dashboard shows the newest versions and the
@@ -39,11 +43,21 @@ defmodule Castmill.PlayerUpdates do
     "android-app" => "android/app/",
     "android-andromote" => "android/andromote/",
     "webos-app" => "webos/app/",
-    "webos-firmware" => "webos/firmware/"
+    "webos-firmware" => "webos/firmware/",
+    "electron-app" => "electron/app/"
   }
 
   # The player app (device info `appType`) of each kind of app update.
-  @app_kinds %{"android" => "android-app", "LG WebOS" => "webos-app"}
+  @app_kinds %{
+    "android" => "android-app",
+    "LG WebOS" => "webos-app",
+    "Electron" => "electron-app"
+  }
+
+  # Electron builds are per platform (device info `appPlatform`).
+  @electron_platform ~r/^(linux|windows|mac)-(x64|arm64)$/
+  # electron-updater only installs x.y.z versions
+  @electron_version ~r/^\d{1,9}\.\d{1,9}\.\d{1,9}$/
 
   @version ~r/^\d{1,9}(\.\d{1,9}){0,5}(-[0-9A-Za-z.-]{1,40})?$/
 
@@ -115,6 +129,12 @@ defmodule Castmill.PlayerUpdates do
           do: [{{"android-andromote", nil}, version, key}],
           else: []
 
+      ["electron", "app", platform, version, "manifest.json"] ->
+        if Regex.match?(@electron_platform, platform) and
+             Regex.match?(@electron_version, version),
+           do: [{{"electron-app", platform}, version, key}],
+           else: []
+
       ["webos", "firmware", series, file] when series != "" ->
         version = String.replace_suffix(file, ".epk", "")
 
@@ -156,7 +176,7 @@ defmodule Castmill.PlayerUpdates do
 
   @doc """
   The installed and newest versions for a device's dashboard: `app` for the
-  Android and webOS players, `firmware` for webOS displays. Nil for what the
+  Android, webOS and Electron players, `firmware` for webOS displays. Nil for what the
   device can't update from here.
   """
   def updates_for(%Device{} = device) do
@@ -164,7 +184,7 @@ defmodule Castmill.PlayerUpdates do
 
     %{
       configured: configured?(),
-      app: status(app_kind(device), nil, info(device, "appVersion"), index),
+      app: app_status(device, index),
       firmware:
         status(
           firmware_kind(device),
@@ -192,6 +212,11 @@ defmodule Castmill.PlayerUpdates do
     version?(latest) and (not version?(current) or compare_versions(latest, current) == :gt)
   end
 
+  defp app_status(device, index) do
+    {kind, platform} = app_kind(device)
+    status(kind, platform, info(device, "appVersion"), index)
+  end
+
   defp status(nil, _model, _current, _index), do: nil
 
   defp status(kind, model, current, index) do
@@ -210,7 +235,10 @@ defmodule Castmill.PlayerUpdates do
   nil when there is none (or the command doesn't install anything).
   """
   @spec target_for(Device.t(), String.t()) :: target | nil
-  def target_for(%Device{} = device, "update_app"), do: target(app_kind(device), nil)
+  def target_for(%Device{} = device, "update_app") do
+    {kind, platform} = app_kind(device)
+    target(kind, platform)
+  end
 
   def target_for(%Device{} = device, "update_firmware"),
     do: target(firmware_kind(device), firmware_series(info(device, "hardware")))
@@ -226,7 +254,21 @@ defmodule Castmill.PlayerUpdates do
     end
   end
 
-  defp app_kind(device), do: Map.get(@app_kinds, info(device, "appType"))
+  # The kind of app update and, for Electron, the platform the build is for.
+  # Electron players that don't report a known platform get no updates.
+  defp app_kind(device) do
+    case Map.get(@app_kinds, info(device, "appType")) do
+      "electron-app" ->
+        platform = info(device, "appPlatform")
+
+        if platform && Regex.match?(@electron_platform, platform),
+          do: {"electron-app", platform},
+          else: {nil, nil}
+
+      kind ->
+        {kind, nil}
+    end
+  end
 
   defp firmware_kind(device) do
     if info(device, "appType") == "LG WebOS" and firmware_series(info(device, "hardware")),
