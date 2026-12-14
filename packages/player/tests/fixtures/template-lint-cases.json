@@ -10475,6 +10475,491 @@
           }
         }
       ]
+    },
+    {
+      "name": "layout containers a list item reads from its literal elements are checked at the elements' paths",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "layout",
+              "name": "whole",
+              "opts": {
+                "containers": {
+                  "list": {
+                    "items": [
+                      {
+                        "style": {
+                          "display": "grid"
+                        }
+                      }
+                    ],
+                    "item": {
+                      "key": "$"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "layout",
+              "name": "field",
+              "opts": {
+                "containers": {
+                  "list": {
+                    "items": [
+                      {
+                        "c": {
+                          "style": {
+                            "display": "grid"
+                          }
+                        }
+                      },
+                      {
+                        "d": 1
+                      }
+                    ],
+                    "item": {
+                      "key": "$.c",
+                      "default": {
+                        "style": {
+                          "display": "grid"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "layout",
+              "name": "found",
+              "opts": {
+                "containers": {
+                  "list": {
+                    "items": [
+                      {
+                        "c": {
+                          "style": {
+                            "gap": "1em"
+                          }
+                        }
+                      }
+                    ],
+                    "item": {
+                      "key": "$.c",
+                      "default": {
+                        "style": {
+                          "display": "grid"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "layout",
+              "name": "indexed",
+              "opts": {
+                "containers": {
+                  "list": {
+                    "items": [
+                      {
+                        "c": [
+                          {
+                            "style": {
+                              "display": "grid"
+                            }
+                          }
+                        ]
+                      }
+                    ],
+                    "item": {
+                      "key": "$.c[0]"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "layout",
+              "name": "empty",
+              "opts": {
+                "containers": {
+                  "list": {
+                    "items": [],
+                    "item": {
+                      "key": "$",
+                      "default": {
+                        "style": {
+                          "display": "grid"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/0/opts/containers/list/items/0/style/display",
+          "node_name": "whole",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/1/opts/containers/list/items/0/c/style/display",
+          "node_name": "field",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/1/opts/containers/list/item/default/style/display",
+          "node_name": "field",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "css-degraded",
+          "path": "/template/components/2/opts/containers/list/items/0/c/style/gap",
+          "node_name": "found",
+          "params": {
+            "property": "gap",
+            "feature": "gap"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/3/opts/containers/list/items/0/c/0/style/display",
+          "node_name": "indexed",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        }
+      ]
+    },
+    {
+      "name": "layout containers a first binding returns stop at the first entry that cannot be empty",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "layout",
+              "name": "literal",
+              "opts": {
+                "containers": {
+                  "first": [
+                    [
+                      {
+                        "style": {
+                          "display": "flex"
+                        }
+                      }
+                    ],
+                    [
+                      {
+                        "style": {
+                          "display": "grid"
+                        }
+                      }
+                    ]
+                  ]
+                }
+              }
+            },
+            {
+              "type": "layout",
+              "name": "skipped",
+              "opts": {
+                "containers": {
+                  "first": [
+                    [],
+                    null,
+                    {
+                      "key": "options.a"
+                    },
+                    [
+                      {
+                        "style": {
+                          "gap": "1em"
+                        }
+                      }
+                    ],
+                    [
+                      {
+                        "style": {
+                          "display": "grid"
+                        }
+                      }
+                    ]
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "warning",
+          "rule": "css-degraded",
+          "path": "/template/components/1/opts/containers/first/3/0/style/gap",
+          "node_name": "skipped",
+          "params": {
+            "property": "gap",
+            "feature": "gap"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list item defaults count when a binding element may not resolve, and only reachable reads are checked",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "layout",
+              "name": "bound",
+              "opts": {
+                "containers": {
+                  "list": {
+                    "items": [
+                      {
+                        "key": "options.x"
+                      }
+                    ],
+                    "item": {
+                      "key": "$",
+                      "default": {
+                        "style": {
+                          "display": "grid"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "layout",
+              "name": "switched",
+              "opts": {
+                "containers": {
+                  "list": {
+                    "items": [
+                      {
+                        "switch": {
+                          "key": "options.s",
+                          "cases": {
+                            "a": {
+                              "c": {
+                                "style": {}
+                              }
+                            }
+                          }
+                        }
+                      }
+                    ],
+                    "item": {
+                      "key": "$.c",
+                      "default": {
+                        "style": {
+                          "display": "grid"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "layout",
+              "name": "nested",
+              "opts": {
+                "containers": {
+                  "list": {
+                    "items": [
+                      {
+                        "c": {
+                          "key": "options.y"
+                        }
+                      }
+                    ],
+                    "item": {
+                      "key": "$.c.d",
+                      "default": {
+                        "style": {
+                          "display": "grid"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "layout",
+              "name": "inherited",
+              "opts": {
+                "containers": {
+                  "list": {
+                    "items": [
+                      {
+                        "a": 1
+                      }
+                    ],
+                    "item": {
+                      "key": "$.constructor",
+                      "default": {
+                        "style": {
+                          "display": "grid"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "layout",
+              "name": "first",
+              "opts": {
+                "containers": {
+                  "list": {
+                    "items": [
+                      {
+                        "c": {
+                          "style": {}
+                        }
+                      }
+                    ],
+                    "item": {
+                      "first": [
+                        {
+                          "key": "$.c"
+                        },
+                        {
+                          "style": {
+                            "display": "grid"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "layout",
+              "name": "firstMissing",
+              "opts": {
+                "containers": {
+                  "list": {
+                    "items": [
+                      {
+                        "c": {
+                          "style": {}
+                        }
+                      },
+                      {
+                        "d": 1
+                      }
+                    ],
+                    "item": {
+                      "first": [
+                        {
+                          "key": "$.c"
+                        },
+                        {
+                          "style": {
+                            "display": "grid"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/0/opts/containers/list/item/default/style/display",
+          "node_name": "bound",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/1/opts/containers/list/item/default/style/display",
+          "node_name": "switched",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "switch-default",
+          "path": "/template/components/1/opts/containers/list/items/0/switch",
+          "node_name": "switched",
+          "params": {
+            "key": "options.s"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/2/opts/containers/list/item/default/style/display",
+          "node_name": "nested",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/5/opts/containers/list/item/first/1/style/display",
+          "node_name": "firstMissing",
+          "params": {
+            "property": "display",
+            "feature": "grid"
+          }
+        }
+      ]
     }
   ]
 }

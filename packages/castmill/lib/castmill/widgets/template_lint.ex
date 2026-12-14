@@ -455,38 +455,156 @@ defmodule Castmill.Widgets.TemplateLint do
           do: {join(path, ["$styles", i, "style"]), entry["style"]}
   end
 
-  # The literals a value can resolve to (`resolveOption`), with their paths: the value
-  # itself unless it is a binding, else what its switch cases, cond branches and first
-  # entries can resolve to, and a key binding's `default` (`resolveBinding` returns it as
-  # is). A list, concat or fmt builds an array or a string, so it reaches no literal map.
-  # `walked`: `binding` checks the bindings in the value as non-data; a key's `default`
-  # it never walks.
-  defp reachable_literals(value, path, walked) do
+  # The literals a value can resolve to (`resolveOption`), with their paths; see
+  # `outcomes`.
+  defp reachable_literals(value, path, walked, elements \\ nil),
+    do:
+      for(
+        {v, _at, _w} = found <- outcomes(value, path, walked, elements),
+        v != :unknown,
+        do: found
+      )
+
+  # What a value can resolve to (`resolveOption`), with their paths: the value itself
+  # unless it is a binding, else what its switch cases, cond branches and reachable first
+  # entries (`resolved_children`) can resolve to, and what a key binding reads
+  # (`element_reads`), plus :unknown for anything else: data, or what a binding resolves
+  # to besides its literals (such as `undefined`), which may be empty and which a `$` key
+  # may fail to read (a list, concat or fmt builds an array or a string, so it reaches no
+  # literal map). `walked`: `binding` checks the bindings in the value as non-data; a
+  # key's `default` it never walks. `elements`: what a list `item` resolves against, nil
+  # when the list elements are data (or outside an item).
+  defp outcomes(value, path, walked, elements \\ nil) do
     case if(is_map(value), do: binding_kind(value)) do
       nil ->
         [{value, path, walked}]
 
       "key" ->
-        if Map.has_key?(value, "default"),
-          do: [{value["default"], join(path, "default"), false}],
-          else: []
+        element_reads(value, path, elements)
 
       "list" ->
-        []
+        [{:unknown, path, walked}]
 
       _kind ->
-        for {segments, child, true} <- child_bindings(value),
-            found <- reachable_literals(child, join(path, segments), walked),
-            do: found
+        [
+          {:unknown, path, walked}
+          | for(
+              {segments, child, true} <- resolved_children(value, elements),
+              found <- outcomes(child, join(path, segments), walked, elements),
+              do: found
+            )
+        ]
     end
   end
 
+  # The children a binding resolves to as they are (`child_bindings`); of a `first`, only
+  # the entries up to one that cannot be empty, as `resolveFirstBinding` never reads past
+  # it.
+  defp resolved_children(value, elements \\ nil) do
+    children = for {_segments, _child, true} = found <- child_bindings(value), do: found
+
+    if binding_kind(value) == "first" do
+      {head, tail} =
+        Enum.split_while(children, fn {_s, child, _r} -> may_be_empty?(child, elements) end)
+
+      head ++ Enum.take(tail, 1)
+    else
+      children
+    end
+  end
+
+  # Whether a value can resolve to an empty one (`isEmptyValue`).
+  defp may_be_empty?(value, elements) do
+    Enum.any?(outcomes(value, "", false, elements), fn {v, _at, _w} ->
+      v in [:unknown, nil, "", []]
+    end)
+  end
+
+  # What a key binding resolves to (`resolveBinding`): when its key reads data, :unknown
+  # and its `default`; else (a `$` key in a list item) what it reads from each list
+  # element (`resolveKey`, `Model.get`), and its `default` (or :unknown without one) when
+  # a read can fail: a missing key, or a step into an :unknown element. An inherited key
+  # reads a function, so it never fails at the last step. A step only known on the
+  # player (an array index or slice, a `__proto__` key) may read anything nested in the
+  # value.
+  defp element_reads(binding, path, elements) do
+    unknown = [{:unknown, path, false}]
+
+    fallback =
+      if Map.has_key?(binding, "default"),
+        do: [{binding["default"], join(path, "default"), false}],
+        else: unknown
+
+    key = binding["key"]
+
+    if elements == nil or not element_key?(key) do
+      fallback ++ unknown
+    else
+      steps =
+        if key == "$", do: [], else: String.split(binary_part(key, 2, byte_size(key) - 2), ".")
+
+      last = length(steps) - 1
+
+      {found, fails} =
+        steps
+        |> Enum.with_index()
+        |> Enum.reduce({elements, false}, fn {step, i}, {found, fails} ->
+          Enum.reduce(found, {[], fails}, fn {value, at, walked}, {next, fails} ->
+            known =
+              value != :unknown and is_map(value) and not String.contains?(step, "[") and
+                step != "__proto__" and not Map.has_key?(value, "__proto__")
+
+            cond do
+              known and Map.has_key?(value, step) ->
+                {next ++ outcomes(value[step], join(at, step), walked), fails}
+
+              known and step in @inherited_keys ->
+                {if(i < last, do: next ++ [{:unknown, at, walked}], else: next), fails}
+
+              known ->
+                {next, true}
+
+              value == :unknown ->
+                {next ++ [{:unknown, at, walked}], true}
+
+              true ->
+                {next ++ nested_literals(value, at, walked) ++ [{:unknown, at, walked}], true}
+            end
+          end)
+        end)
+
+      fails = fails or Enum.any?(found, &match?({:unknown, _, _}, &1))
+      if fails, do: found ++ fallback, else: found
+    end
+  end
+
+  # The literals a value and everything nested in it can resolve to.
+  defp nested_literals(value, path, walked) do
+    for {literal, at, w} <- reachable_literals(value, path, walked),
+        found <- [
+          {literal, at, w}
+          | for(
+              {child, segment} <- nested_children(literal),
+              found <- nested_literals(child, join(at, segment), w),
+              do: found
+            )
+        ],
+        do: found
+  end
+
+  defp nested_children(value) when is_list(value), do: Enum.with_index(value)
+
+  defp nested_children(value) when is_map(value),
+    do: for({key, child} <- sorted_entries(value), do: {child, key})
+
+  defp nested_children(_value), do: []
+
   # The entries of every array a value can resolve to, with their paths and whether
   # `binding` already walks them (see `reachable_literals`): a literal list's, those of the
-  # arrays its switch cases, cond branches, first entries and key `default` can resolve
-  # to, and a list binding's (without a string `join`): each literal its `item` can
-  # resolve to, else each literal its `items` can (`resolveDeep`; `binding` walks list
-  # items as non-data).
+  # arrays its switch cases, cond branches, reachable first entries and key `default` can
+  # resolve to, and a list binding's (without a string `join`): each literal its `item`
+  # can resolve to against the list's elements, else each literal its `items` can
+  # (`resolveDeep`; `binding` walks list items as non-data).
   defp reachable_entries(value, path) do
     case if(is_map(value), do: binding_kind(value)) do
       nil ->
@@ -503,7 +621,7 @@ defmodule Castmill.Widgets.TemplateLint do
         list_entries(value["list"], join(path, "list"))
 
       _kind ->
-        for {segments, child, true} <- child_bindings(value),
+        for {segments, child, true} <- resolved_children(value),
             found <- reachable_entries(child, join(path, segments)),
             do: found
     end
@@ -511,16 +629,24 @@ defmodule Castmill.Widgets.TemplateLint do
 
   defp list_entries(%{"join" => separator}, _path) when is_binary(separator), do: []
 
-  defp list_entries(%{"item" => item}, path),
-    do: reachable_literals(item, join(path, "item"), false)
+  defp list_entries(list, path) do
+    elements = list_elements(list, path)
 
-  defp list_entries(%{"items" => items}, path) when is_list(items) do
+    if Map.has_key?(list, "item"),
+      do: reachable_literals(list["item"], join(path, "item"), false, elements),
+      else: for({v, _at, _w} = found <- elements || [], v != :unknown, do: found)
+  end
+
+  # The literal elements a list binding reads (`resolveListBinding`): its literal items,
+  # else nil for the data its key reads.
+  defp list_elements(%{"items" => items}, path) when is_list(items) do
     for {entry, i} <- Enum.with_index(items),
-        found <- reachable_literals(entry, join(path, ["items", i]), true),
+        found <- outcomes(entry, join(path, ["items", i]), true),
         do: found
   end
 
-  defp list_entries(_list, _path), do: []
+  defp list_elements(%{"key" => key}, _path) when is_binary(key), do: nil
+  defp list_elements(_list, _path), do: []
 
   # The object entries of every array an `optItems` opt can resolve to, with their paths
   # and whether `binding` already walks them: the player resolves only their listed fields.
@@ -528,6 +654,7 @@ defmodule Castmill.Widgets.TemplateLint do
        when is_map(opts) and is_map_key(opts, opt) do
     for {entry, at, walked} <- reachable_entries(opts[opt], join(path, ["opts", opt])),
         is_map(entry),
+        uniq: true,
         do: {entry, at, walked}
   end
 

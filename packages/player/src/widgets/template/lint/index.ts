@@ -521,47 +521,154 @@ const styleMaps = (
   ),
 ];
 
+type Reached = [Json, string, boolean][];
+
 /**
- * The literals a value can resolve to (`resolveOption`), with their paths:
- * the value itself unless it is a binding, else what its switch cases, cond
- * branches and first entries can resolve to, and a key binding's `default`
- * (`resolveBinding` returns it as is). A list, concat or fmt builds an array
- * or a string, so it reaches no literal object. `walked`: `binding` checks
- * the bindings in the value as non-data; a key's `default` it never walks.
+ * An outcome only known on the player: data, or what a binding resolves to
+ * besides its literals (such as `undefined`), which may be empty and which a
+ * `$` key may fail to read.
+ */
+const UNKNOWN: Json = {};
+
+/**
+ * The literals a value can resolve to (`resolveOption`), with their paths;
+ * see `outcomes`.
  */
 const reachableLiterals = (
   value: Json,
   path: string,
-  walked: boolean
-): [Json, string, boolean][] => {
+  walked: boolean,
+  elements?: Reached
+): Reached =>
+  outcomes(value, path, walked, elements).filter(([v]) => v !== UNKNOWN);
+
+/**
+ * What a value can resolve to (`resolveOption`), with their paths: the value
+ * itself unless it is a binding, else what its switch cases, cond branches
+ * and reachable first entries (`resolvedChildren`) can resolve to, and what a
+ * key binding reads (`elementReads`), plus UNKNOWN for anything else (a list,
+ * concat or fmt builds an array or a string, so it reaches no literal
+ * object). `walked`: `binding` checks the bindings in the value as non-data;
+ * a key's `default` it never walks. `elements`: what a list `item` resolves
+ * against, undefined when the list elements are data (or outside an item).
+ */
+const outcomes = (
+  value: Json,
+  path: string,
+  walked: boolean,
+  elements?: Reached
+): Reached => {
   const kind = isObject(value) ? bindingKind(value) : undefined;
   if (kind === undefined) return [[value, path, walked]];
-  if (kind === 'key')
-    return has(value, 'default')
-      ? [[value.default, join(path, 'default'), false]]
-      : [];
-  if (kind === 'list') return [];
-  return childBindings(value)
-    .filter(([, , resolved]) => resolved)
-    .reduce<[Json, string, boolean][]>(
-      (found, [segments, child]) =>
-        found.concat(reachableLiterals(child, join(path, ...segments), walked)),
-      []
-    );
+  if (kind === 'key') return elementReads(value, path, elements);
+  const unknown: Reached = [[UNKNOWN, path, walked]];
+  if (kind === 'list') return unknown;
+  return resolvedChildren(value, elements).reduce<Reached>(
+    (found, [segments, child]) =>
+      found.concat(outcomes(child, join(path, ...segments), walked, elements)),
+    unknown
+  );
 };
+
+/**
+ * The children a binding resolves to as they are (`childBindings`); of a
+ * `first`, only the entries up to one that cannot be empty, as
+ * `resolveFirstBinding` never reads past it.
+ */
+const resolvedChildren = (value: Record<string, Json>, elements?: Reached) => {
+  const children = childBindings(value).filter(([, , resolved]) => resolved);
+  if (bindingKind(value) !== 'first') return children;
+  for (let i = 0; i < children.length; i++)
+    if (!mayBeEmpty(children[i][1], elements)) return children.slice(0, i + 1);
+  return children;
+};
+
+/** Whether a value can resolve to an empty one (`isEmptyValue`). */
+const mayBeEmpty = (value: Json, elements?: Reached) =>
+  outcomes(value, '', false, elements).some(
+    ([v]) =>
+      v === UNKNOWN ||
+      v === null ||
+      v === '' ||
+      (Array.isArray(v) && v.length === 0)
+  );
+
+/**
+ * What a key binding resolves to (`resolveBinding`): when its key reads data,
+ * UNKNOWN and its `default`; else (a `$` key in a list item) what it reads
+ * from each list element (`resolveKey`, `Model.get`), and its `default` (or
+ * UNKNOWN without one) when a read can fail: a missing key, or a step into
+ * an UNKNOWN element. An inherited key reads a function, so it never fails
+ * at the last step. A step only known on the player (an array index or
+ * slice, a `__proto__` key) may read anything nested in the value.
+ */
+const elementReads = (
+  binding: Record<string, Json>,
+  path: string,
+  elements: Reached | undefined
+): Reached => {
+  const unknown: Reached = [[UNKNOWN, path, false]];
+  const fallback: Reached = has(binding, 'default')
+    ? [[binding.default, join(path, 'default'), false]]
+    : unknown;
+  const key = binding.key;
+  if (!elements || !isElementKey(key)) return fallback.concat(unknown);
+  const steps = key === '$' ? [] : key.slice(2).split('.');
+  let found = elements;
+  let fails = false;
+  steps.forEach((step, i) => {
+    const next: Reached = [];
+    for (const [value, at, walked] of found) {
+      const known =
+        value !== UNKNOWN &&
+        isObject(value) &&
+        step.indexOf('[') < 0 &&
+        step !== PROTO &&
+        !has(value, PROTO);
+      if (known && has(value, step))
+        next.push(...outcomes(value[step], join(at, step), walked));
+      else if (known && RULES.inheritedKeys.indexOf(step) >= 0) {
+        if (i < steps.length - 1) next.push([UNKNOWN, at, walked]);
+      } else {
+        fails = true;
+        if (!known && value !== UNKNOWN)
+          next.push(...nestedLiterals(value, at, walked));
+        if (!known) next.push([UNKNOWN, at, walked]);
+      }
+    }
+    found = next;
+  });
+  if (found.some(([v]) => v === UNKNOWN)) fails = true;
+  return fails ? found.concat(fallback) : found;
+};
+
+/** The literals a value and everything nested in it can resolve to. */
+const nestedLiterals = (value: Json, path: string, walked: boolean): Reached =>
+  reachableLiterals(value, path, walked).reduce<Reached>(
+    (found, [literal, at, w]) =>
+      (Array.isArray(literal)
+        ? literal.map((v: Json, i: number) => [v, i] as [Json, string | number])
+        : isObject(literal)
+          ? sortedKeys(literal).map((k) => [literal[k], k] as [Json, string])
+          : []
+      ).reduce<Reached>(
+        (inner, [child, segment]) =>
+          inner.concat(nestedLiterals(child, join(at, segment), w)),
+        found.concat([[literal, at, w]])
+      ),
+    []
+  );
 
 /**
  * The entries of every array a value can resolve to, with their paths and
  * whether `binding` already walks them (see `reachableLiterals`): a literal
- * array's, those of the arrays its switch cases, cond branches, first entries
- * and key `default` can resolve to, and a list's (without a string `join`):
- * each literal its `item` can resolve to, else each literal its `items` can
- * (`resolveDeep`; `binding` walks list items as non-data).
+ * array's, those of the arrays its switch cases, cond branches, reachable
+ * first entries and key `default` can resolve to, and a list's (without a
+ * string `join`): each literal its `item` can resolve to against the list's
+ * elements, else each literal its `items` can (`resolveDeep`; `binding` walks
+ * list items as non-data).
  */
-const reachableEntries = (
-  value: Json,
-  path: string
-): [Json, string, boolean][] => {
+const reachableEntries = (value: Json, path: string): Reached => {
   const kind = isObject(value) ? bindingKind(value) : undefined;
   if (kind === undefined)
     return Array.isArray(value)
@@ -574,25 +681,30 @@ const reachableEntries = (
   if (kind === 'list') {
     const list = value.list;
     if (typeof list.join === 'string') return [];
-    if (has(list, 'item'))
-      return reachableLiterals(list.item, join(path, 'list', 'item'), false);
-    return Array.isArray(list.items)
+    // `resolveListBinding`: literal items, else the data its key reads.
+    const elements: Reached | undefined = Array.isArray(list.items)
       ? list.items.reduce(
-          (found: [Json, string, boolean][], entry: Json, i: number) =>
-            found.concat(
-              reachableLiterals(entry, join(path, 'list', 'items', i), true)
-            ),
+          (found: Reached, entry: Json, i: number) =>
+            found.concat(outcomes(entry, join(path, 'list', 'items', i), true)),
           []
         )
-      : [];
-  }
-  return childBindings(value)
-    .filter(([, , resolved]) => resolved)
-    .reduce<[Json, string, boolean][]>(
-      (found, [segments, child]) =>
-        found.concat(reachableEntries(child, join(path, ...segments))),
-      []
+      : typeof list.key === 'string'
+        ? undefined
+        : [];
+    if (!has(list, 'item'))
+      return (elements || []).filter(([v]) => v !== UNKNOWN);
+    return reachableLiterals(
+      list.item,
+      join(path, 'list', 'item'),
+      false,
+      elements
     );
+  }
+  return resolvedChildren(value).reduce<Reached>(
+    (found, [segments, child]) =>
+      found.concat(reachableEntries(child, join(path, ...segments))),
+    []
+  );
 };
 
 /**
@@ -608,8 +720,12 @@ const optItemEntries = (
   const entries: [Record<string, Json>, string, boolean][] = [];
   if (!isObject(node.opts) || !has(node.opts, opt)) return entries;
   const optPath = join(path, 'opts', opt);
+  const seen: Record<string, boolean> = {};
   for (const [entry, at, walked] of reachableEntries(node.opts[opt], optPath))
-    if (isObject(entry)) entries.push([entry, at, walked]);
+    if (isObject(entry) && !has(seen, at)) {
+      seen[at] = true;
+      entries.push([entry, at, walked]);
+    }
   return entries;
 };
 
