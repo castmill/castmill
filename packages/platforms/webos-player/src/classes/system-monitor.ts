@@ -27,9 +27,11 @@ export interface SystemMonitorData {
 export class SystemMonitor {
   private isRunning = false;
   /**
-   * Registration still waiting for SCAP. Callers share it so a firmware that
-   * never answers registerSystemMonitor does not get a new registration (and
-   * a retained event handler) on every telemetry request.
+   * Registration still waiting for SCAP. While it is pending, later calls
+   * return at once (reading the current snapshot) instead of registering
+   * again or waiting on it, so a firmware that never answers
+   * registerSystemMonitor retains neither a handler nor a waiter per
+   * telemetry request.
    */
   private starting?: Promise<void>;
   private latestData: SystemMonitorData = {
@@ -45,7 +47,7 @@ export class SystemMonitor {
       return;
     }
     if (this.starting) {
-      return this.starting;
+      return;
     }
 
     const eventHandler = (event: SystemMonitorEvent) => {

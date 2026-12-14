@@ -18,28 +18,35 @@ describe('SystemMonitor', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
 
-  it('does not register again while a registration is still pending', () => {
+  it('neither registers again nor waits while a registration is pending', async () => {
     // Firmware that never answers registerSystemMonitor.
-    register.mockReturnValue(new Promise<void>(() => {}));
+    const pending = new Promise<void>(() => {});
+    const then = vi.spyOn(pending, 'then');
+    register.mockReturnValue(pending);
     const monitor = new SystemMonitor();
 
+    void monitor.start();
+    // Each telemetry poll returns at once (with the current snapshot) instead
+    // of attaching a waiter to the registration that never settles.
     for (let i = 0; i < 5; i++) {
-      void monitor.start();
+      await expect(monitor.start()).resolves.toBeUndefined();
     }
 
     expect(register).toHaveBeenCalledTimes(1);
+    expect(then).toHaveBeenCalledTimes(1);
     expect(monitor.isMonitoring()).toBe(false);
   });
 
-  it('shares the pending registration and becomes running once it resolves', async () => {
+  it('becomes running once the pending registration resolves', async () => {
     let resolve!: () => void;
     register.mockReturnValue(new Promise<void>((r) => (resolve = r)));
     const monitor = new SystemMonitor();
 
     const first = monitor.start();
-    const second = monitor.start();
+    await monitor.start();
+    expect(monitor.isMonitoring()).toBe(false);
     resolve();
-    await Promise.all([first, second]);
+    await first;
 
     expect(register).toHaveBeenCalledTimes(1);
     expect(monitor.isMonitoring()).toBe(true);
