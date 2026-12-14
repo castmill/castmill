@@ -106,6 +106,17 @@ defmodule Castmill.Accounts do
   end
 
   @doc """
+  The user (nil: no such user), with their row locked `FOR NO KEY UPDATE`
+  until the transaction commits. Blocking and deleting a user take it
+  before their networks_users rows, the order invitation acceptance
+  (`lock_user_email/1`, then `Networks.lock_network_role/2`) takes them in.
+  Foreign keys to the user (`KEY SHARE`) do not wait for it.
+  """
+  def lock_user(user_id) do
+    Repo.one(from(u in User, where: u.id == ^user_id, lock: "FOR NO KEY UPDATE"))
+  end
+
+  @doc """
   Returns an `%Ecto.Changeset{}` for tracking user changes.
 
   ## Examples
@@ -322,10 +333,12 @@ defmodule Castmill.Accounts do
       if Repo.exists?(from(t in AccessToken, where: t.user_id == ^user_id and t.is_root)),
         do: Repo.rollback(:root_admin)
 
-      # Lock order (see agents/systems/SUPPORT-ACCESS.md): the user's
-      # network memberships, then the organizations' members locks, then
-      # the grants. A concurrent demotion or removal from a network holds
-      # the membership row while it ends the user's grants.
+      # Lock order (see agents/systems/SUPPORT-ACCESS.md): the user row
+      # (as invitation acceptance takes it), the user's network memberships,
+      # then the organizations' members locks, then the grants. A
+      # concurrent demotion or removal from a network holds the membership
+      # row while it ends the user's grants.
+      lock_user(user_id)
       Castmill.Networks.lock_user_networks(user_id)
 
       if network_name = last_admin_network(user_id),

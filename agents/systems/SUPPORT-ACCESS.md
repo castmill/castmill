@@ -265,7 +265,11 @@ invitation from the member) cannot make them wait past the grant's end and
 then extend an expired grant or make an expired membership permanent.
 
 Global lock order: user row (`FOR SHARE` for invitation acceptance; an
-email change updates it before deleting invitations) → network row
+email change updates it before deleting invitations; blocking
+(`Networks.block_user/4`) and deleting (`Accounts.delete_user/1`) the user
+lock it `FOR NO KEY UPDATE` first, `Accounts.lock_user/1`, so they and an
+acceptance that excludes staff never wait for each other's networks_users
+and user rows in opposite orders) → network row
 (`FOR NO KEY UPDATE`, role changes only) →
 networks_users rows (several in row id order; a role change locks the
 actor's `FOR SHARE` and re-checks it is an admin, and the target's
@@ -296,8 +300,9 @@ waiting for that grant. A role change to `:member` and
 transaction, while holding the networks_users row `FOR UPDATE`, and notify
 after commit; so a demoted user never keeps organization access, and a
 re-promotion followed by a new grant cannot be ended by a stale cleanup.
-`Accounts.delete_user/1` follows the same order: it locks all of the
-user's networks_users rows (`Networks.lock_user_networks/1`) first, then the
+`Accounts.delete_user/1` follows the same order: it locks the user row
+(`FOR NO KEY UPDATE`), then all of the
+user's networks_users rows (`Networks.lock_user_networks/1`), then the
 members locks of their organizations, then ends their grants, so a demotion
 or removal racing the deletion waits on the networks_users row instead of
 deadlocking on a grant. The deletion's `DELETE FROM users` locks the users
@@ -314,11 +319,12 @@ support member's grants locks their support membership rows before that
 organization's members advisory lock first (before its writes, as other
 membership writers do) and waits for a deletion holding it instead of
 holding the users row while it waits for that membership. The deletion
-locks the users row only at its `DELETE`, after the organization rows of
-the organizations it removes with the user: organization-scoped writes
-(a resource with `created_by_id`, a team and its membership) take the
-organization `KEY SHARE` before the users `KEY SHARE` without the members
-lock, so the users row must not be locked earlier in the deletion.
+locks the users row in a mode that conflicts with `KEY SHARE` only at its
+`DELETE`, after the organization rows of the organizations it removes with
+the user: organization-scoped writes (a resource with `created_by_id`, a
+team and its membership) take the organization `KEY SHARE` before the users
+`KEY SHARE` without the members lock, so the deletion's first lock on the
+users row is `FOR NO KEY UPDATE`, which foreign keys do not wait for.
 
 Grant writers insert an audit event that references the organization (a
 foreign-key `KEY SHARE` lock on its row) while holding the grant, so

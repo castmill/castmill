@@ -630,20 +630,24 @@ defmodule Castmill.Networks do
   access. The user's networks_users row is locked (`FOR UPDATE`, as role
   changes lock it) and the actor's role checked under that lock, so a
   concurrent promotion either waits and is refused (`:blocked`) or commits
-  first and the block is refused (`:staff`).
+  first and the block is refused (`:staff`). The user row is locked before
+  it (`Accounts.lock_user/1`), as invitation acceptance locks them.
 
   Returns `{:ok, %User{}}` or `{:error, reason}`: `:actor_not_admin`,
   `:user_not_in_network`, `:staff` or a changeset.
   """
   def block_user(user_id, network_id, actor_id, reason) do
     Repo.transaction(fn ->
+      # The user row before the networks_users rows (the global lock order),
+      # as invitation acceptance takes them.
+      user = Castmill.Accounts.lock_user(user_id)
+
       membership =
         lock_role_change(user_id, network_id, actor_id) || Repo.rollback(:user_not_in_network)
 
       if membership.role != :member, do: Repo.rollback(:staff)
 
-      User
-      |> Repo.get!(user_id)
+      user
       |> User.block_changeset(%{blocked_at: DateTime.utc_now(), blocked_reason: reason})
       |> Repo.update()
       |> case do
