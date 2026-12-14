@@ -34,7 +34,6 @@ defmodule Castmill.SupportAccess do
   alias Castmill.Repo
   alias Castmill.SupportAccess.{Notifier, SupportGrant, SupportGrantEvent}
 
-  require OrganizationsUsers
 
   @default_days 14
   @max_days 30
