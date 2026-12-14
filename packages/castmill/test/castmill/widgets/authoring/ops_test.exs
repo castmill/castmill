@@ -25,6 +25,11 @@ defmodule Castmill.Widgets.Authoring.OpsTest do
     end
   end
 
+  defp at!(document, pointer) do
+    {:ok, value} = at(document, pointer)
+    value
+  end
+
   defp ids(template), do: for({_segs, node} <- Ops.nodes(template), do: node["$id"])
 
   # What `fun` returns, as `{:done, result}`, run in a process that is killed
@@ -459,6 +464,61 @@ defmodule Castmill.Widgets.Authoring.OpsTest do
 
       assert {:ok, %{document: copied_doc}} = Ops.apply_ops(empty, [copy])
       assert byte_size(Jason.encode!(copied_doc)) + pad > 8_000_000
+    end
+
+    test "copied nodes count only the bytes their new $ids add", %{document: document} do
+      # A copy's JSON already holds its `$id`: the new one replaces it, so an
+      # eight-character one adds nothing and "c" seven bytes, and a node without
+      # one gets the whole member. Charging 18 bytes per new $id rejected copies
+      # that fit exactly.
+      document =
+        document
+        |> put_in(["template", "components", Access.at(0), "$id"], "abcdefgh")
+        |> update_in(["template", "components"], &(&1 ++ [%{"type" => "text"}]))
+
+      for {from, grows} <- [
+            {"/template/components/0", 0},
+            {"/template/components/1/components/0", 7},
+            {"/template/components/2", 17}
+          ] do
+        copied = byte_size(Jason.encode!(at!(document, from))) + 1 + grows
+        empty = put_in(document, ["translations"], %{"p" => ""})
+        pad = 8_000_000 - copied - byte_size(Jason.encode!(empty))
+        copy = %{"op" => "copy", "from" => from, "path" => "/template/components/-"}
+
+        fits = put_in(document, ["translations"], %{"p" => String.duplicate("x", pad)})
+
+        assert {:ok, %{document: copied_doc, assigned_ids: [_]}} =
+                 Ops.apply_ops(fits, [copy]),
+               from
+
+        assert byte_size(Jason.encode!(copied_doc)) == 8_000_000
+
+        over = put_in(document, ["translations"], %{"p" => String.duplicate("x", pad + 1)})
+
+        assert {:error, {:invalid_op, 0, "the draft would exceed " <> _}} =
+                 Ops.apply_ops(over, [copy]),
+               from
+      end
+    end
+
+    test "a new draft counts only the bytes the $ids it gets add", %{document: document} do
+      # Two nodes need a new $id: one without, which gets the member, and one
+      # with a taken (duplicate) id, whose value grows from "a" to 8 characters.
+      document =
+        update_in(document, ["template", "components"], &(&1 ++ [%{"type" => "text"}, hd(&1)]))
+
+      empty = put_in(document, ["translations"], %{"p" => ""})
+      pad = 8_000_000 - 17 - 7 - byte_size(Jason.encode!(empty))
+
+      fits = put_in(document, ["translations"], %{"p" => String.duplicate("x", pad)})
+      assert Ops.check_budget(fits) == :ok
+
+      {template, [_, _]} = Ops.assign_ids(fits["template"])
+      assert byte_size(Jason.encode!(%{fits | "template" => template})) == 8_000_000
+
+      over = put_in(document, ["translations"], %{"p" => String.duplicate("x", pad + 1)})
+      assert {:error, "the draft would exceed " <> _} = Ops.check_budget(over)
     end
 
     test "template nodes nest at most templateDepth levels deep", %{document: document} do

@@ -79,6 +79,27 @@ defmodule Castmill.Workers.JobRecoveryTest do
     refute File.exists?(path)
   end
 
+  test "broadcasts the failure of an upload it fails for an expired reservation", %{
+    organization: organization
+  } do
+    media = uploading_media(organization, upload_uri: "file:///staged.png")
+    past = DateTime.utc_now() |> DateTime.add(-60, :second) |> DateTime.truncate(:second)
+    Repo.update_all(from(m in Media, where: m.id == ^media.id), set: [reserved_until: past])
+    Phoenix.PubSub.subscribe(Castmill.PubSub, "resource:media:#{media.id}")
+
+    capture_log(fn -> assert %{expired: 1} = JobRecovery.recover_stuck_media() end)
+
+    # Only the status fields: never the staged input.
+    assert_received payload
+
+    assert payload == %{
+             status: :failed,
+             status_message: Repo.get!(Media, media.id).status_message,
+             files: nil,
+             size: nil
+           }
+  end
+
   test "the daily maintenance job fails uploads whose reservation lapsed", %{
     organization: organization
   } do

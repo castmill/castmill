@@ -56,6 +56,8 @@ defmodule Castmill.Widgets.Authoring.Ops do
   # node takes at least `{"$id":"<8 characters>"}`.
   @max_bytes 8_000_000
   @node_bytes 18
+  # The JSON of a `$id` value `new_id/1` makes: eight characters, quoted.
+  @id_bytes 10
   @max_nodes div(TemplateLint.table()["limits"]["templateBytes"], @node_bytes)
   # Template nodes nest at most as deep as lint allows a template's JSON, so
   # paths to them (`nodes/1`) stay short.
@@ -149,7 +151,8 @@ defmodule Castmill.Widgets.Authoring.Ops do
       length(nodes) > @max_nodes ->
         {:error, "the template would exceed #{@max_nodes} nodes"}
 
-      json_bytes(document) + @node_bytes * new_ids(nodes) > @max_bytes ->
+      json_bytes(document) + id_bytes(for({_segs, node} <- nodes, do: node), MapSet.new()) >
+          @max_bytes ->
         {:error, "the draft would exceed #{@max_bytes} bytes"}
 
       true ->
@@ -167,17 +170,23 @@ defmodule Castmill.Widgets.Authoring.Ops do
     with {:ok, _bytes} <- budget(document, json_bytes(document), op), do: :ok
   end
 
-  # How many of `nodes` `assign_ids/1` gives a new `$id`.
-  defp new_ids(nodes) do
-    {count, _taken} =
-      Enum.reduce(nodes, {0, MapSet.new()}, fn {_segs, node}, {count, taken} ->
+  # The JSON bytes the `$id`s `ensure_ids/4` gives `nodes` (none for those that
+  # keep a valid `$id` not in `taken`, nor already kept by an earlier one) add.
+  defp id_bytes(nodes, taken) do
+    {bytes, _taken} =
+      Enum.reduce(nodes, {0, taken}, fn node, {bytes, taken} ->
         if free_id?(node["$id"], taken),
-          do: {count, MapSet.put(taken, node["$id"])},
-          else: {count + 1, taken}
+          do: {bytes, MapSet.put(taken, node["$id"])},
+          else: {bytes + new_id_bytes(node), taken}
       end)
 
-    count
+    bytes
   end
+
+  # A new `$id` (`new_id/1`, always eight characters) replaces the value of the
+  # node's `$id` or is added as a member, with a comma when it has others.
+  defp new_id_bytes(%{"$id" => old}), do: @id_bytes - json_bytes(old)
+  defp new_id_bytes(node), do: json_bytes("$id") + 1 + @id_bytes + separator(map_size(node))
 
   defp apply_op(doc, %{"op" => "add", "path" => path} = op) when is_map_key(op, "value") do
     with {:ok, segs, fixed} <- target(doc, path),
@@ -262,8 +271,8 @@ defmodule Castmill.Widgets.Authoring.Ops do
       bytes +
         Enum.sum(
           # Nodes written to the template may get a new `$id`.
-          for {value, key, _nodes, new_ids} <- added,
-              do: json_bytes(value) + key + @node_bytes * new_ids
+          for {value, key, _nodes, id_bytes} <- added,
+              do: json_bytes(value) + key + id_bytes
         ) -
         Enum.sum(for {removed_bytes, _nodes} <- removed, do: removed_bytes)
 
@@ -382,12 +391,12 @@ defmodule Castmill.Widgets.Authoring.Ops do
   defp separator(others), do: if(others > 0, do: 1, else: 0)
 
   # What writing `value` at `segs` of `doc` (where it `inserts`, as for
-  # `key_bytes/3`) adds: `{value, key_bytes/3, nodes, new_ids}`, with the
+  # `key_bytes/3`) adds: `{value, key_bytes/3, nodes, id_bytes/2}`, with the
   # template nodes it brings (those of a node where `nodes/1` finds one, or of
   # each node in a `components` array of a node; values elsewhere, such as a
-  # node's `style` or `opts`, bring none) and how many of them `ensure_ids/4`
-  # gives a new `$id`: all but one per valid `$id` the template doesn't keep
-  # elsewhere, so moved nodes cost none. `:too_deep` when the nodes would nest
+  # node's `style` or `opts`, bring none) and the bytes of the new `$id`s
+  # `ensure_ids/4` gives them: all but one per valid `$id` the template doesn't
+  # keep elsewhere get one, so moved nodes cost none. `:too_deep` when the nodes would nest
   # deeper than the depth limit, checked before any path to them is built.
   defp addition(doc, segs, value, inserts) do
     {parent, last} = Enum.split(segs, -1)
@@ -413,9 +422,8 @@ defmodule Castmill.Widgets.Authoring.Ops do
         overwrites = replaced(doc, segs, inserts) != []
 
         taken = taken_ids(doc, segs, overwrites)
-        ids = for root <- roots, {_segs, node} <- walk(root, [], []), do: node["$id"]
-        kept = ids |> Enum.filter(&free_id?(&1, taken)) |> Enum.uniq()
-        {value, key_bytes(doc, segs, inserts), length(ids), length(ids) - length(kept)}
+        nodes = for root <- roots, {_segs, node} <- walk(root, [], []), do: node
+        {value, key_bytes(doc, segs, inserts), length(nodes), id_bytes(nodes, taken)}
     end
   end
 

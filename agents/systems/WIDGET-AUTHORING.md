@@ -100,7 +100,9 @@ Rules (`Ops`):
   before anything builds the paths of a value's nodes; drafts are created only
   from templates within it). Each op is checked before it runs, from the sizes
   of what it adds and removes (including what it overwrites). Nodes that will
-  get a new `$id` count 18 bytes more; moved nodes keep theirs and count none,
+  get a new `$id` count the bytes it adds (its eight characters over the
+  replaced `$id`'s value, or the whole member when they have none); moved
+  nodes keep theirs and count none,
   so reorders still apply at the byte budget. Only values written where nodes
   go (the template, a node's `component`, an element or array of its
   `components`) count as nodes, so edits of `style` or `opts` still apply to a
