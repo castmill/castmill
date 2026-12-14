@@ -1081,6 +1081,84 @@ describe('TemplateWidget.show', () => {
     }
   });
 
+  it('resolves a vertical percentage gap against the container height', async () => {
+    const observed: Array<{
+      target: Element;
+      callback: ResizeObserverCallback;
+    }> = [];
+    globals.ResizeObserver = class {
+      constructor(private callback: ResizeObserverCallback) {}
+
+      observe(target: Element) {
+        observed.push({ target, callback: this.callback });
+      }
+
+      unobserve() {}
+
+      disconnect() {}
+    };
+
+    const widget = new TemplateWidget(
+      { getMedia: async (url: string) => url } as any,
+      {
+        widget: {
+          name: 'ticker',
+          template: {
+            type: 'scroller',
+            name: 'ticker',
+            opts: {
+              items: [{ label: 'first' }],
+              direction: 'up',
+              gap: '10%',
+              speed: 100,
+            },
+            component: {
+              type: 'text',
+              name: 'ticker-item',
+              opts: { text: { key: '$.label' } },
+            },
+          },
+        } as any,
+        config: { options: {}, data: {} } as any,
+        globals: { target: 'poster' },
+      }
+    );
+    const el = dom.window.document.getElementById('root');
+
+    try {
+      await firstValueFrom(widget.show(el, 0));
+
+      const content = await stubScrollerLayout(el, () => 100);
+      const container = content.parentElement as HTMLElement;
+      let height = 400;
+      Object.defineProperty(container, 'clientHeight', {
+        configurable: true,
+        get: () => height,
+      });
+      const item = content.firstElementChild as HTMLElement;
+      const observer = observed.find(({ target }) => target === container);
+      expect(observer).to.not.equal(undefined);
+
+      // CSS would resolve a percentage margin-bottom against the width.
+      observer?.callback([], {} as ResizeObserver);
+      expect(item.style.marginBottom).to.equal('40px');
+
+      height = 200;
+      observer?.callback([], {} as ResizeObserver);
+      expect(item.style.marginBottom).to.equal('20px');
+
+      // An auto height grows with the gaps and never settles: no gap.
+      Object.defineProperty(container, 'clientHeight', {
+        configurable: true,
+        get: () => 100 + 2 * (parseFloat(item.style.marginBottom) || 0),
+      });
+      observer?.callback([], {} as ResizeObserver);
+      expect(item.style.marginBottom).to.equal('0px');
+    } finally {
+      await widget.unload();
+    }
+  });
+
   it('remeasures scroller duration when the legacy font baseline changes', async () => {
     let templateWidth = 960;
     let templateHeight = 540;
