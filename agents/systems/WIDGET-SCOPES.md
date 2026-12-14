@@ -57,6 +57,9 @@ Use `Castmill.Widgets.set_widget_scope/2`, `enable_widget_for_organization/2` an
 They refuse (`{:error, {:in_use, organization_ids}}`) any change that would leave an
 organization with playlist items using a widget it can no longer use, so playlists
 never reference unavailable widgets. Enable the organizations first, then restrict.
+`set_widget_scope/2` key-share locks the widget's current and new owners
+(`NetworkAccess.lock_owners/2`: organizations, then networks) before the widget
+row, the order organization and network deletion use, so they never deadlock.
 
 ## Network curation (network admins)
 

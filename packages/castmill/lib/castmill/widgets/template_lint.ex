@@ -124,7 +124,8 @@ defmodule Castmill.Widgets.TemplateLint do
       videos: video_counts(template),
       font_scale: font_scale,
       root: true,
-      css: css_rules()
+      css: css_rules(),
+      css_tokens: Regex.compile!(@table["cssTokens"], [:unicode])
     }
 
     Process.put(@render_budget, @rendered_bytes)
@@ -819,7 +820,7 @@ defmodule Castmill.Widgets.TemplateLint do
         # read from list elements is only reached within it.
         bound = not binding_free?(value)
         texts = if(bound, do: texts(value), else: own_budget_texts(value))
-        texts = Enum.map(texts, &css_text/1)
+        texts = Enum.map(texts, &css_text(&1, ctx.css_tokens))
 
         acc =
           for {rule, properties, values, font_scale_only} <- ctx.css,
@@ -873,23 +874,18 @@ defmodule Castmill.Widgets.TemplateLint do
     end
   end
 
-  # The CSS text patterns read: ASCII lowercased, with url(...) contents (closed or not)
-  # and quoted strings blanked, so URLs, data URIs and font names never look like tokens.
+  # The CSS text patterns read: ASCII lowercased, with quoted strings, comments and
+  # url(...) contents (closed or not) blanked by `cssTokens`, which reads them in the order
+  # they start, so URLs, data URIs, font names and comments never look like tokens.
   # A backslash escapes the next character, inside strings (`"a\" b"`) and out (kept as is).
   # A string still open at the end runs to the end, as in CSS.
-  defp css_text(text) do
-    text = String.downcase(text, :ascii)
-
-    text =
-      Regex.replace(
-        ~r/url\(([ \t\n\r\f]*"(?:[^"\\]|\\[\s\S])*"[ \t\n\r\f]*|[ \t\n\r\f]*'(?:[^'\\]|\\[\s\S])*'[ \t\n\r\f]*|(?:[^)\\]|\\[\s\S]?)*)(\)|$)/,
-        text,
-        "url()"
-      )
-
-    Regex.replace(~r/\\[\s\S]|"(?:[^"\\]|\\[\s\S]?)*("|$)|'(?:[^'\\]|\\[\s\S]?)*('|$)/, text, fn
+  defp css_text(text, tokens) do
+    Regex.replace(tokens, String.downcase(text, :ascii), fn
       "\\" <> _ = escape -> escape
-      _string -> ~s("")
+      "\"" <> _ -> ~s("")
+      "'" <> _ -> ~s("")
+      "/" <> _ -> " "
+      _url -> "url()"
     end)
   end
 
@@ -1556,7 +1552,7 @@ defmodule Castmill.Widgets.TemplateLint do
 
   # What a css pattern can still read of a text that is the start of the whole style
   # value: the text up to its last `cssBreak` is final (no match holds one after its first
-  # character) unless a quote or an open url() spans it, so it is kept (in `settled`) and
+  # character) unless a quote, a comment or an open url() spans it, so it is kept (in `settled`) and
   # the text goes on from the cssBreak; and the content of an open url( with no quote or
   # ")" is blanked whatever follows, so it stays one character.
   defp settle(text, settled) do
@@ -1578,7 +1574,7 @@ defmodule Castmill.Widgets.TemplateLint do
     head = String.downcase(binary_part(text, 0, cut || 0), :ascii)
     url = last_match(head, "url(")
 
-    if cut in [nil, 0] or String.contains?(head, ["\"", "'"]) or
+    if cut in [nil, 0] or String.contains?(head, ["\"", "'", "/*"]) or
          (url != nil and not String.contains?(binary_part(head, url, cut - url), ")")),
        do: {text, settled},
        else:
@@ -1627,7 +1623,7 @@ defmodule Castmill.Widgets.TemplateLint do
   # How many of a run of parts that render `texts` cover what a css pattern can read:
   # the parts `cssWindow` characters can touch, and one more. No match reads past a
   # `cssBreak` character, so a separator with one keeps each match to one part and its
-  # neighbours, unless quotes or url() (blanked before matching) hide it.
+  # neighbours, unless quotes, comments or url() (blanked before matching) hide it.
   defp run_parts(texts, separator) do
     pieces =
       for text <- texts,
@@ -1641,7 +1637,7 @@ defmodule Castmill.Widgets.TemplateLint do
         0
 
       String.contains?(separator, @css_break) and
-          not Enum.any?(pieces, &Regex.match?(~r/["']|url\(/i, &1)) ->
+          not Enum.any?(pieces, &Regex.match?(~r/["']|url\(|\/\*/i, &1 <> separator)) ->
         3
 
       true ->
@@ -2309,23 +2305,43 @@ defmodule Castmill.Widgets.TemplateLint do
     end
   end
 
-  defp video_counts(_node), do: {0, {}}
+  defp video_counts(_node), do: {0, {}, %{}}
 
-  defp video_counts(_node, %{"video" => true}), do: {1, {}}
+  defp video_counts(node, %{"video" => true}), do: {1, {}, required_values(node)}
 
   defp video_counts(node, spec) do
-    kids = child_nodes(node, spec)
-    counts = Enum.map(kids, &video_counts/1)
-    videos = mounted_videos(kids, counts, spec, node["opts"])
+    counts = node |> child_nodes(spec) |> Enum.map(&video_counts/1)
+    videos = mounted_videos(counts, spec, node["opts"])
 
-    {min(@many_videos, videos * mounted_copies(spec, node["opts"])), List.to_tuple(counts)}
+    {min(@many_videos, videos * mounted_copies(spec, node["opts"])), List.to_tuple(counts),
+     video_requirements(node, counts)}
+  end
+
+  # The values keys must equal for any video of a node to mount: its own, and those every
+  # child with videos requires of the template config or globals (not of the context,
+  # `$`, which can differ between a node and its children).
+  defp video_requirements(node, counts) do
+    inherited =
+      case for {count, _, requires} <- counts, count > 0, do: requires do
+        [] ->
+          %{}
+
+        [first | rest] ->
+          for {key, value} <- first,
+              not String.starts_with?(key, "$"),
+              Enum.all?(rest, &(Map.fetch(&1, key) == {:ok, value})),
+              into: %{},
+              do: {key, value}
+      end
+
+    Map.merge(inherited, required_values(node))
   end
 
   # The videos of the children that can mount at once. A `limit` opt mounts at most that
-  # many (`group.tsx`), and siblings that need the same key to equal different values
-  # never show together (`isVisible`), so only the worst value of each such key counts,
-  # and the key that shows fewest wins.
-  defp mounted_videos(kids, counts, spec, opts) do
+  # many (`group.tsx`), and siblings whose videos need the same key to equal different
+  # values never show them together (`isVisible`), so only the worst value of each such
+  # key counts, and the key that shows fewest wins.
+  defp mounted_videos(counts, spec, opts) do
     limit =
       case opts do
         %{"limit" => limit} when is_number(limit) and limit >= 0 ->
@@ -2339,9 +2355,9 @@ defmodule Castmill.Widgets.TemplateLint do
     all = counts |> Enum.map(&elem(&1, 0)) |> Enum.frequencies()
 
     by_key =
-      for {kid, {count, _}} <- Enum.zip(kids, counts),
+      for {count, _, requires} <- counts,
           count > 0,
-          {key, value} <- required_values(kid),
+          {key, value} <- requires,
           reduce: %{} do
         by_key ->
           update_in(by_key, [Access.key(key, %{}), Access.key(value, %{})], fn histogram ->
@@ -2428,7 +2444,7 @@ defmodule Castmill.Widgets.TemplateLint do
   defp blank?(text), do: Regex.match?(~r/\A#{@space}*\z/u, text)
 
   defp children(acc, node, type, spec, path, ctx) do
-    {count, counts} = ctx.videos
+    {count, counts, _} = ctx.videos
     overflows = count > @video_decoders
 
     child_ctx = %{

@@ -277,6 +277,59 @@ defmodule Castmill.NetworkDeletionLockingTest do
     refute Repo.get(Widget, widget.id)
   end
 
+  test "a widget scope transfer during the deletion does not deadlock", %{
+    network: network,
+    organization: organization
+  } do
+    test_pid = self()
+    widget = widget_fixture(%{is_system: false, organization_id: organization.id})
+
+    # Another session locks the network, so the deletion stops there, holding
+    # the organizations' locks, and is first in line for the network.
+    holder =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Repo.transaction(fn ->
+          Repo.all(from(n in Network, where: n.id == ^network.id, lock: "FOR UPDATE"))
+          send(test_pid, :network_locked)
+          receive do: (:finish -> :ok)
+        end)
+      end)
+
+    assert_receive :network_locked, 5_000
+
+    deletion =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        Networks.delete_network(network)
+      end)
+
+    await_lock_waiters(1)
+
+    # Moving the organization's widget to the network references the network
+    # (after the deletion): it must wait for the deletion before locking the
+    # widget, which the deletion locks once it has the network.
+    transfer =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Castmill.Widgets.set_widget_scope(widget, %{
+          organization_id: nil,
+          network_id: network.id
+        })
+      end)
+
+    await_lock_waiters(2)
+    send(holder.pid, :finish)
+    assert {:ok, :ok} = Task.await(holder, 10_000)
+
+    assert {:ok, _} = Task.await(deletion, 10_000)
+    assert {:error, :not_found} = Task.await(transfer, 10_000)
+    refute Repo.get(Network, network.id)
+    refute Repo.get(Widget, widget.id)
+  end
+
   test "a package installed during the deletion has its assets cleaned up", %{
     network: network
   } do
