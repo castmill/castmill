@@ -79,8 +79,6 @@ const [data, setData] = createSignal<MemberRow[]>([], {
   equals: false,
 });
 
-const [showAddMemberDialog, setShowAddMemberDialog] = createSignal(false);
-
 const [selectedMembers, setSelectedMembers] = createSignal(new Set<string>());
 const [selectedMembersMap, setSelectedMembersMap] = createSignal(
   new Map<string, { user: User; user_id: string }>()
@@ -153,18 +151,15 @@ export const OrganizationMembersView = (props: {
     return message;
   };
 
-  const addMember = () => {
-    setShowAddMemberDialog(true);
-  };
-
   const currentUser = getUser();
 
-  // Confirmations pin the organization they were opened for: the selected
-  // organization (and so these props) can change while they are open.
+  // Every dialog pins the organization it was opened for: the selected
+  // organization (and so these props) can change while it is open.
   const organization = () => ({
     id: props.organizationId,
     name: props.organizationName,
   });
+  const invitation = useOrganizationConfirmation(organization);
   const memberRemoval = useOrganizationConfirmation<User>(organization);
   const membersRemoval =
     useOrganizationConfirmation<{ id: string; name: string }[]>(organization);
@@ -177,18 +172,20 @@ export const OrganizationMembersView = (props: {
   const [support, setSupport] = createSignal<SupportAccessOverview | null>(
     null
   );
-  const [grantToExtend, setGrantToExtend] = createSignal<SupportGrant | null>(
-    null
-  );
-  const [grantToConvert, setGrantToConvert] = createSignal<SupportGrant | null>(
-    null
-  );
+  // The limits are those of the grant's organization, which the overview
+  // stops holding once another organization is selected.
+  const grantExtension = useOrganizationConfirmation<{
+    grant: SupportGrant;
+    limits: SupportAccessOverview['limits'];
+  }>(organization);
+  const grantConversion =
+    useOrganizationConfirmation<SupportGrant>(organization);
   const [convertRole, setConvertRole] = createSignal('member');
   const [savingGrant, setSavingGrant] = createSignal(false);
   // A grant dialog's session ends when it closes or shows another grant.
   const grantDialog = useDialogSession(() => [
-    grantToExtend(),
-    grantToConvert(),
+    grantExtension.target(),
+    grantConversion.target(),
     grantEnd.target(),
   ]);
 
@@ -240,8 +237,8 @@ export const OrganizationMembersView = (props: {
       toast.success(t(successKey, { name: grant.user_name ?? '' }));
       // Leave a dialog opened since then (and its input) alone.
       if (isCurrent()) {
-        setGrantToExtend(null);
-        setGrantToConvert(null);
+        grantExtension.close();
+        grantConversion.close();
         grantEnd.close();
       }
       refreshData();
@@ -415,9 +412,11 @@ export const OrganizationMembersView = (props: {
       icon: BsClockHistory,
       label: t('organization.supportAccess.extend'),
       hidden: (item: any) => !supportAllows(item, 'extend'),
-      handler: (item: any) => {
-        setGrantToExtend(grantFor(item)!);
-      },
+      handler: (item: any) =>
+        grantExtension.open({
+          grant: grantFor(item)!,
+          limits: support()!.limits,
+        }),
     },
     {
       icon: BsPersonCheck,
@@ -425,7 +424,7 @@ export const OrganizationMembersView = (props: {
       hidden: (item: any) => !supportAllows(item, 'convert'),
       handler: (item: any) => {
         setConvertRole('member');
-        setGrantToConvert(grantFor(item)!);
+        grantConversion.open(grantFor(item)!);
       },
     },
     {
@@ -636,48 +635,50 @@ export const OrganizationMembersView = (props: {
 
   return (
     <>
-      <Show when={showAddMemberDialog()}>
-        <Modal
-          title={t('organization.inviteMember')}
-          description={`Add a new member to the organization ${props.organizationName}`}
-          onClose={() => setShowAddMemberDialog(false)}
-        >
-          <OrganizationInviteForm
-            organizationId={props.organizationId}
-            onSubmit={async (email, role, membershipDurationSeconds) => {
-              try {
-                await OrganizationsService.inviteUser(
-                  store.organizations.selectedId!,
-                  email,
-                  role,
-                  membershipDurationSeconds
-                );
+      <Show when={invitation.target()}>
+        {(target) => (
+          <Modal
+            title={t('organization.inviteMember')}
+            description={`Add a new member to the organization ${target().organization.name}`}
+            onClose={invitation.close}
+          >
+            <OrganizationInviteForm
+              organizationId={target().organization.id}
+              onSubmit={async (email, role, membershipDurationSeconds) => {
+                try {
+                  await OrganizationsService.inviteUser(
+                    target().organization.id,
+                    email,
+                    role,
+                    membershipDurationSeconds
+                  );
 
-                refreshData();
-                toast.success(
-                  t('organization.messages.invitationSent', { email })
-                );
-                setShowAddMemberDialog(false);
-              } catch (error) {
-                if (error instanceof HttpError) {
-                  const normalizedMessage =
-                    error.message === 'role: is invalid'
-                      ? t('organization.errors.invalidRole')
-                      : error.message === 'invitation_busy'
-                        ? t('organization.errors.invitationBusy', { email })
-                        : error.message === 'quota_exceeded'
-                          ? t('organization.errors.membersQuotaExceeded')
-                          : error.message;
+                  refreshData();
+                  toast.success(
+                    t('organization.messages.invitationSent', { email })
+                  );
+                  invitation.close();
+                } catch (error) {
+                  if (error instanceof HttpError) {
+                    const normalizedMessage =
+                      error.message === 'role: is invalid'
+                        ? t('organization.errors.invalidRole')
+                        : error.message === 'invitation_busy'
+                          ? t('organization.errors.invitationBusy', { email })
+                          : error.message === 'quota_exceeded'
+                            ? t('organization.errors.membersQuotaExceeded')
+                            : error.message;
 
-                  toast.error(normalizedMessage);
-                  return;
+                    toast.error(normalizedMessage);
+                    return;
+                  }
+
+                  toast.error((error as Error).message);
                 }
-
-                toast.error((error as Error).message);
-              }
-            }}
-          />
-        </Modal>
+              }}
+            />
+          </Modal>
+        )}
       </Show>
 
       <ConfirmDialog
@@ -729,7 +730,7 @@ export const OrganizationMembersView = (props: {
                 resource="organizations"
                 action="create"
                 label={() => t('organization.inviteMember')}
-                onClick={addMember}
+                onClick={() => invitation.open(true)}
                 icon={BsCheckLg}
                 color="primary"
                 forceDisabled={membersFull()}
@@ -798,33 +799,33 @@ export const OrganizationMembersView = (props: {
         </div>
       </Show>
 
-      <Show when={grantToExtend()}>
-        {(grant) => (
+      <Show when={grantExtension.target()}>
+        {(target) => (
           <Modal
             title={t('organization.supportAccess.extendTitle')}
             description={t('organization.supportAccess.extendDescription', {
-              name: grant().user_name ?? '',
+              name: target().item.grant.user_name ?? '',
               max: tp(
                 'organization.supportAccess.days',
-                support()?.limits.max_days ?? 0
+                target().item.limits.max_days
               ),
             })}
-            onClose={() => setGrantToExtend(null)}
+            onClose={grantExtension.close}
           >
             <SupportExtendForm
-              limits={support()!.limits}
+              limits={target().item.limits}
               saving={savingGrant()}
-              onCancel={() => setGrantToExtend(null)}
+              onCancel={grantExtension.close}
               onExtend={(days) =>
                 updateGrant(
                   () =>
                     SupportAccessService.extend(
-                      props.organizationId,
-                      grant().id,
+                      target().organization.id,
+                      target().item.grant.id,
                       days
                     ),
                   'organization.supportAccess.extendSuccess',
-                  grant()
+                  target().item.grant
                 )
               }
             />
@@ -832,15 +833,15 @@ export const OrganizationMembersView = (props: {
         )}
       </Show>
 
-      <Show when={grantToConvert()}>
-        {(grant) => (
+      <Show when={grantConversion.target()}>
+        {(target) => (
           <Modal
             title={t('organization.supportAccess.makePermanentTitle')}
             description={t(
               'organization.supportAccess.makePermanentDescription',
-              { name: grant().user_name ?? '' }
+              { name: target().item.user_name ?? '' }
             )}
-            onClose={() => setGrantToConvert(null)}
+            onClose={grantConversion.close}
           >
             <div class={supportStyles.form}>
               <Dropdown
@@ -862,19 +863,19 @@ export const OrganizationMembersView = (props: {
                     updateGrant(
                       () =>
                         SupportAccessService.convert(
-                          props.organizationId,
-                          grant().id,
+                          target().organization.id,
+                          target().item.id,
                           convertRole()
                         ),
                       'organization.supportAccess.makePermanentSuccess',
-                      grant()
+                      target().item
                     )
                   }
                 />
                 <Button
                   label={t('common.cancel')}
                   color="secondary"
-                  onClick={() => setGrantToConvert(null)}
+                  onClick={grantConversion.close}
                 />
               </div>
             </div>

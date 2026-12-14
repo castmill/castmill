@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@solidjs/testing-library';
+import { createSignal } from 'solid-js';
 import { HttpError } from '@castmill/ui-common';
 import { I18nProvider } from '../../i18n';
 import { OrganizationInvitationsView } from './organization-invitations-view';
@@ -322,5 +323,85 @@ describe('OrganizationInvitationsView', () => {
       )
     );
     expect(document.querySelector('.selection-action-btn.danger')).toBeNull();
+  });
+  describe('when the selected organization changes while a dialog is open', () => {
+    // Renders the view for org-1 and returns a function that switches it
+    // to org-2, as the organization page does on a selection change.
+    const renderSwitchable = () => {
+      const [organizationId, setOrganizationId] = createSignal('org-1');
+      render(() => (
+        <I18nProvider>
+          <OrganizationInvitationsView
+            organizationId={organizationId()}
+            onRemove={vi.fn()}
+          />
+        </I18nProvider>
+      ));
+      return () => setOrganizationId('org-2');
+    };
+
+    it('resends the invitation in the organization it was opened for', async () => {
+      const switchOrganization = renderSwitchable();
+      const [resendButton] = await screen.findAllByRole('button', {
+        name: 'Resend invitation',
+      });
+      fireEvent.click(resendButton);
+      await findDialogText(
+        'Send the invitation to "pending@example.com" again? It will be valid for 7 more days, and the link in earlier invitation emails will stop working.'
+      );
+      switchOrganization();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Resend' }));
+
+      await waitFor(() =>
+        expect(OrganizationsService.resendInvitation).toHaveBeenCalledWith(
+          'org-1',
+          1
+        )
+      );
+    });
+
+    it('removes the invitation from the organization it was opened for', async () => {
+      const switchOrganization = renderSwitchable();
+      await screen.findByText('pending@example.com');
+      fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0]);
+      await findDialogText(
+        'Are you sure you want to remove the invitation for "pending@example.com"?'
+      );
+      switchOrganization();
+
+      const removeButtons = screen.getAllByRole('button', { name: 'Remove' });
+      fireEvent.click(removeButtons[removeButtons.length - 1]);
+
+      await waitFor(() =>
+        expect(
+          OrganizationsService.removeInvitationFromOrganization
+        ).toHaveBeenCalledWith('org-1', 1)
+      );
+    });
+
+    it('removes the selected invitations from the organization they were selected in', async () => {
+      const switchOrganization = renderSwitchable();
+      fireEvent.click(await screen.findByLabelText('Select row 1'));
+      fireEvent.click(
+        document.querySelector('.selection-action-btn.danger') as HTMLElement
+      );
+      await findDialogText(
+        'Are you sure you want to remove the following invitations?'
+      );
+      switchOrganization();
+
+      const removeButtons = screen.getAllByRole('button', { name: 'Remove' });
+      fireEvent.click(removeButtons[removeButtons.length - 1]);
+
+      await waitFor(() =>
+        expect(
+          OrganizationsService.removeInvitationFromOrganization
+        ).toHaveBeenCalledWith('org-1', 1)
+      );
+      expect(
+        OrganizationsService.removeInvitationFromOrganization
+      ).toHaveBeenCalledTimes(1);
+    });
   });
 });

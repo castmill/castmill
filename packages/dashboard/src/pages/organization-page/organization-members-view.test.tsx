@@ -936,6 +936,86 @@ describe('OrganizationMembersView - support access', () => {
       );
     });
 
+    it('extends the grant in the organization it was opened for', async () => {
+      supportService.extend.mockResolvedValue(grant);
+      const switchOrganization = renderSwitchable();
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Extend' }));
+      const modal = await findModal();
+      // The new organization's grants are not loaded yet.
+      supportService.get.mockReturnValue(new Promise(() => {}));
+      switchOrganization();
+      // Still the limits of the organization it was opened for.
+      const days = within(modal).getByLabelText(
+        'Extend by'
+      ) as HTMLSelectElement;
+      expect(days.value).toBe('14');
+      fireEvent.click(within(modal).getByRole('button', { name: 'Extend' }));
+
+      await waitFor(() =>
+        expect(supportService.extend).toHaveBeenCalledWith(
+          'org-1',
+          'grant-1',
+          14
+        )
+      );
+      expect(supportService.extend).toHaveBeenCalledTimes(1);
+    });
+
+    it('makes the member permanent in the organization it was opened for', async () => {
+      supportService.convert.mockResolvedValue(grant);
+      const switchOrganization = renderSwitchable();
+
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Make permanent' })
+      );
+      const modal = await findModal();
+      switchOrganization();
+      fireEvent.click(
+        within(modal).getByRole('button', { name: 'Make permanent' })
+      );
+
+      await waitFor(() =>
+        expect(supportService.convert).toHaveBeenCalledWith(
+          'org-1',
+          'grant-1',
+          'member'
+        )
+      );
+      expect(supportService.convert).toHaveBeenCalledTimes(1);
+    });
+
+    it('invites to the organization the dialog was opened for', async () => {
+      vi.mocked(OrganizationsService.inviteUser).mockResolvedValue({ id: 1 });
+      const switchOrganization = renderSwitchable();
+
+      fireEvent.click(
+        (await screen.findAllByRole('button', { name: /invite member/i })).at(
+          -1
+        )!
+      );
+      await findModal();
+      switchOrganization();
+      mockStore.organizations.selectedId = 'org-2';
+      try {
+        fireEvent.input(screen.getByLabelText('Email'), {
+          target: { value: 'new@example.com' },
+        });
+        fireEvent.click(screen.getByText('Add'));
+
+        await waitFor(() =>
+          expect(OrganizationsService.inviteUser).toHaveBeenCalledWith(
+            'org-1',
+            'new@example.com',
+            'member',
+            null
+          )
+        );
+      } finally {
+        mockStore.organizations.selectedId = 'org-1';
+      }
+    });
+
     it('leaves the organization the warning was opened for', async () => {
       mockStore.organizations.data = [
         { id: 'org-1', name: 'Test Organization' },
