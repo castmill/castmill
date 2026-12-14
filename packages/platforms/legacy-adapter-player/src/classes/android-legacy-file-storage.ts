@@ -394,18 +394,26 @@ export class AndroidLegacyFileStorage implements StorageIntegration {
       // Keep the original URL as the key because that is the key used by Cache.
       // Older versions keyed mapped localhost URLs, so remove that stale entry
       // when it differs.
-      if (mappedUrl !== url) {
-        const staleMappedFile = this.fileMap.get(mappedUrl);
-        if (staleMappedFile && isNativeCacheUrl(staleMappedFile.url)) {
-          await deleteFile(staleMappedFile.url);
-        }
-      }
-      await this.updateFileMap((files) => {
+      try {
         if (mappedUrl !== url) {
-          files.delete(mappedUrl);
+          const staleMappedFile = this.fileMap.get(mappedUrl);
+          if (staleMappedFile && isNativeCacheUrl(staleMappedFile.url)) {
+            await deleteFile(staleMappedFile.url);
+          }
         }
-        files.set(url, { url: localUrl, size });
-      });
+        await this.updateFileMap((files) => {
+          if (mappedUrl !== url) {
+            files.delete(mappedUrl);
+          }
+          files.set(url, { url: localUrl, size });
+        });
+      } catch (error) {
+        // An unmapped download is invisible to listFiles/syncCache; remove it.
+        if (isNativeCacheUrl(localUrl)) {
+          await deleteFile(localUrl).catch(() => undefined);
+        }
+        throw error;
+      }
 
       return {
         result: { code: 'SUCCESS' },
