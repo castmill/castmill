@@ -771,6 +771,37 @@ defmodule Castmill.Widgets.AuthoringTest do
                Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
     end
 
+    test "fixture values with unresolvable asset placeholders are an asset error", ctx do
+      %{widget: widget} = create(ctx)
+      missing = "{{asset:images.missing}}"
+
+      {:ok, %{draft: draft}} =
+        ops(ctx, widget, 0, [
+          %{"op" => "add", "path" => "/data_schema/label", "value" => "string"},
+          %{"op" => "replace", "path" => "/fixtures/0/data", "value" => %{"label" => missing}}
+        ])
+
+      message = "Unknown asset reference #{missing}"
+
+      assert %{valid: false, findings: findings} = Authoring.report(draft)
+
+      assert [%{severity: :error, path: "/data", params: %{"message" => ^message}}] =
+               Enum.filter(findings, &(&1.rule == "asset"))
+
+      assert {:error, {:invalid_fixture, "data: " <> ^message}} =
+               Authoring.put_fixture(ctx.organization.id, ctx.user.id, widget.id, "Missing", %{
+                 "data" => %{"label" => missing}
+               })
+
+      assert {:error, {:invalid_fixture, "options: " <> ^message}} =
+               Authoring.put_fixture(ctx.organization.id, ctx.user.id, widget.id, "Missing", %{
+                 "options" => %{"title" => missing}
+               })
+
+      assert {:error, {:invalid, _report}} =
+               Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+    end
+
     test "fixture options that don't match the options schema are a finding", ctx do
       %{widget: widget} = create(ctx)
 

@@ -663,7 +663,8 @@ defmodule Castmill.Widgets.Authoring do
   The validation report of a draft (`Castmill.Widgets.Validation.report/2` of its
   compiled widget, with the active fixture's data and options as sample values). Findings in
   the template also have the `node_id` (`$id`) of the node they are in.
-  Unresolvable asset placeholders are an `asset` error.
+  Unresolvable asset placeholders, also in the fixture's values, are an `asset`
+  error.
   """
   def report(%WidgetDraft{} = draft) do
     document = WidgetDraft.document(draft)
@@ -685,10 +686,16 @@ defmodule Castmill.Widgets.Authoring do
 
     nodes = draft.template |> Ops.nodes() |> Ops.node_index()
 
+    fixture_findings =
+      for section <- ~w(options data),
+          fixture,
+          {:error, message} <- [resolve_values(fixture[section] || %{}, document)],
+          do: Validation.finding(:error, "asset", "/" <> section, %{"message" => message})
+
     Validation.report(Map.put(widget, "meta", meta),
       data: fixture && resolved_values(fixture["data"] || %{}, document),
       options: fixture && resolved_values(fixture["options"] || %{}, document),
-      findings: asset_findings,
+      findings: asset_findings ++ fixture_findings,
       annotate: &Map.put(&1, :node_id, Ops.node_id_at(nodes, &1.path))
     )
   end
@@ -720,10 +727,16 @@ defmodule Castmill.Widgets.Authoring do
   # compiled schemas. Kept as they are when some don't resolve (an `asset`
   # error of the report).
   defp resolved_values(values, document) do
-    case resolve_assets(%{"values" => values}, document["assets"]) do
-      {:ok, %{"values" => resolved}} -> resolved
+    case resolve_values(values, document) do
+      {:ok, resolved} -> resolved
       {:error, _message} -> values
     end
+  end
+
+  defp resolve_values(values, document) do
+    with {:ok, %{"values" => resolved}} <-
+           resolve_assets(%{"values" => values}, document["assets"]),
+         do: {:ok, resolved}
   end
 
   # Every setting the widget keeps, so publishing a draft without one (removed)
@@ -757,7 +770,14 @@ defmodule Castmill.Widgets.Authoring do
       }
 
       document = WidgetDraft.document(draft)
-      validate = &validate_fixture(document[&1], resolved_values(fixture[&2], document), &2)
+
+      # Unresolvable placeholders would otherwise stay as literal text.
+      validate = fn schema, section ->
+        case resolve_values(fixture[section], document) do
+          {:ok, values} -> validate_fixture(document[schema], values, section)
+          {:error, message} -> {:error, {:invalid_fixture, "#{section}: #{message}"}}
+        end
+      end
 
       with :ok <- validate.("options_schema", "options"),
            :ok <- validate.("data_schema", "data") do
