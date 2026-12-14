@@ -36,7 +36,8 @@ export interface PaginatedListComponentOptions {
 
   /**
    * Maximum number of items to display per page.
-   * If not specified, items will be auto-fitted based on container height.
+   * If not specified, items will be auto-fitted based on container height,
+   * or one per page with `activeOnly` (`ACTIVE_PAGE_SIZE`).
    */
   pageSize?: number;
 

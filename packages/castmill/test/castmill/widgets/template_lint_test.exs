@@ -113,6 +113,31 @@ defmodule Castmill.Widgets.TemplateLintTest do
     assert big_work < 20 * small_work
   end
 
+  # A group animating `count` properties the player does not animate, in two keyframes.
+  defp unknown_animated_group(count) do
+    from = Map.new(0..(count - 1), &{"p#{&1}", 0})
+
+    %{
+      "type" => "group",
+      "name" => "root",
+      "components" => [],
+      "animations" => [%{"keyframes" => [%{"from" => from}, %{"to" => from}]}]
+    }
+  end
+
+  test "lists unknown animated properties with work linear in their number" do
+    {small_work, small_findings} =
+      work(fn -> TemplateLint.check(%{"template" => unknown_animated_group(500)}) end)
+
+    {big_work, big_findings} =
+      work(fn -> TemplateLint.check(%{"template" => unknown_animated_group(1000)}) end)
+
+    assert length(small_findings) == 500
+    assert length(big_findings) == 1000
+    # Twice the properties cost about twice the work, not four times.
+    assert big_work < 3 * small_work
+  end
+
   # A layout whose containers are `levels` nested single-entry `first` bindings.
   defp nested_first_layout(levels) do
     containers =
