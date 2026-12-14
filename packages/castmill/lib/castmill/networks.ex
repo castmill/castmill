@@ -553,7 +553,10 @@ defmodule Castmill.Networks do
   def set_network_role(user_id, network_id, role, actor_id, opts)
       when role in [:admin, :manager, :member] do
     Repo.transaction(fn ->
-      Repo.one(from(n in Network, where: n.id == ^network_id, lock: "FOR UPDATE")) ||
+      # Serializes role changes. NO KEY UPDATE, so rows referencing the
+      # network (a grant inserted while its creator holds this membership
+      # FOR SHARE) do not wait for it: that would deadlock.
+      Repo.one(from(n in Network, where: n.id == ^network_id, lock: "FOR NO KEY UPDATE")) ||
         Repo.rollback(:network_not_found)
 
       if actor_id && !is_network_admin?(actor_id, network_id), do: Repo.rollback(:actor_not_admin)

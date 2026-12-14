@@ -39,6 +39,10 @@ defmodule Castmill.SupportAccessLockingTest do
         from(o in Castmill.Organizations.Organization, where: o.network_id == ^network.id)
       )
 
+      # Before the users: a grant left active by a failed test cannot lose
+      # its user.
+      Repo.delete_all(from(g in SupportGrant, where: g.network_id == ^network.id))
+
       Repo.delete_all(
         from(u in Castmill.Accounts.User, where: u.id in ^[customer.id, manager.id])
       )
@@ -59,7 +63,7 @@ defmodule Castmill.SupportAccessLockingTest do
       Repo.delete_all(from(n in Castmill.Networks.Network, where: n.id == ^network.id))
     end)
 
-    %{organization: organization, manager: manager}
+    %{organization: organization, manager: manager, network: network}
   end
 
   defp in_own_session(fun) do
@@ -120,5 +124,40 @@ defmodule Castmill.SupportAccessLockingTest do
                where: tu.team_id == ^team.id and tu.user_id == ^manager.id
              )
            )
+  end
+
+  test "a role change waiting for a grant's staff check does not deadlock with the grant",
+       %{organization: org, manager: manager, network: network} do
+    parent = self()
+
+    # The grant holds the manager's network membership (FOR SHARE) and
+    # waits before inserting the grant, which references the network.
+    granting =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          Castmill.Networks.lock_network_role(manager.id, network.id)
+          send(parent, :checked)
+          receive do: (:continue -> :ok)
+          SupportAccess.grant_in_transaction(org, manager, actor_id: manager.id)
+        end)
+      end)
+
+    assert_receive :checked, 5_000
+
+    # The demotion locks the network, then waits for the membership.
+    demotion =
+      in_own_session(fn ->
+        Castmill.Networks.set_network_role(manager.id, network.id, :member)
+      end)
+
+    await_lock_waiters(1)
+    send(granting.pid, :continue)
+
+    assert {:ok, {grant, []}} = Task.await(granting, 5_000)
+    assert {:ok, %{role: :member}} = Task.await(demotion, 5_000)
+
+    # The demotion committed after the grant and ended it.
+    assert %{status: "ended", end_reason: "staff_removed"} = Repo.get!(SupportGrant, grant.id)
+    assert Organizations.get_organizations_user(org.id, manager.id) == nil
   end
 end
