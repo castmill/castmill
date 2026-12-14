@@ -31,13 +31,43 @@ Every email uses `Castmill.EmailLayout.render(brand, subject:, blocks:, preheade
 which returns `{html_body, text_body}` from the same content:
 
 - the brand's logo (or its name), a card with the content, and a footer with
-  the support contact, the optional `reason` and the copyright;
+  the support contact, the optional `reason`, the optional `footer_links` and
+  the copyright;
 - light and dark mode (`prefers-color-scheme`, with the light design where a
-  client doesn't support it);
+  client doesn't support it), a fixed 560px width in classic Outlook and a
+  phone layout below 620px;
 - blocks: `{:heading, text}`, `{:text, inline}`, `{:button, label, url}`,
   `{:link, url}` (fallback for the button), `{:code, text}`,
   `{:steps, [{title, inline}]}` and `{:note, inline}`. `inline` is a string or
   a list of strings, `{:strong, text}` and `{:link, label, url}`.
+- blocks for newsletters and other rich emails:
+  - `{:image, url, alt}` / `{:image, url, alt, width: px, url: link}`: an
+    image as wide as the card (or `width` pixels), with a `width` attribute
+    for Outlook. An empty `alt` marks it decorative and leaves it out of the
+    text version.
+  - `{:list, [inline]}`: a bulleted list (a real `<ul>`, indented with a
+    margin because Outlook ignores list padding).
+  - `{:divider}`: a rule between sections.
+  - `{:feature, %{title:, text: inline, image:, image_alt:, url:, label:}}`:
+    a tinted card presenting one feature, with an optional image on top, the
+    title linked to `url` and an optional "`label` →" link.
+
+Options:
+
+- `footer_links: [{label, url}]`: links in the footer, such as unsubscribe
+  links (newsletters also send `List-Unsubscribe` headers).
+- `support:`: replaces the English "Questions? …" footer line with `inline`
+  content in the email's language, or hides it with `false`.
+- `lang:` (default `"en"`) and `dir:`: the content language. Arabic, Hebrew,
+  Persian and Urdu default to `dir: "rtl"`, which is set on `<html>`, `<body>`
+  and the content table (Gmail drops the `<html>` attributes) and moves list
+  indents and step gaps to the right. The layout's own fixed texts are
+  English; localized emails pass translated content and `support:`, and
+  don't use `{:link, url}`.
+
+Only http(s), mailto and relative URLs are rendered. A link, image or footer
+link with another scheme (`javascript:`, `data:`) is dropped and a link's
+label kept as text, so URLs from content files can't inject scripts.
 
 The layout escapes everything, so pass plain values. Don't write HTML
 templates for emails.
@@ -62,6 +92,15 @@ Links in emails (notifications, invitations, onboarding) use the brand's
 `:additional_domains_for_network` hook (custom domains, oldest first). Passkey
 setup links keep `Networks.dashboard_url/1`, the primary domain that passkeys
 belong to (see `Castmill.Networks.PasskeyDomains`).
+
+## The recipient's language
+
+The dashboard saves the user's language in their preferences
+(`users.meta["preferences"]["locale"]`, one of
+`Castmill.Accounts.supported_locales/0`: `en es sv de fr zh ar ko ja`) when
+they change it and, for users without one, when they sign in. Emails that are
+localized pick the user's `"locale"` preference, then the network's
+`default_locale`, then English. Core emails are English today.
 
 ## Rules for new emails
 

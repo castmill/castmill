@@ -49,6 +49,11 @@ export class TimelineWidget extends Widget {
     this.timeline.pause();
   }
 
+  unload() {
+    super.unload();
+    this.timeline.reset();
+  }
+
   seek(offset: number): Observable<[number, number]> {
     this.offset = offset;
     this.timeline.seek(offset);

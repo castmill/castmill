@@ -1,28 +1,10 @@
 /* @refresh reload */
 import './index.scss';
-import { baseUrl } from './env';
 
 import { render } from 'solid-js/web';
-import {
-  Router,
-  Route,
-  RouteSectionProps,
-  useSearchParams,
-  useNavigate,
-  useParams,
-  useLocation,
-} from '@solidjs/router';
+import { Router, Route, RouteSectionProps, useParams } from '@solidjs/router';
 
-import {
-  Component,
-  For,
-  Suspense,
-  lazy,
-  ErrorBoundary,
-  onMount,
-  createEffect,
-  Show,
-} from 'solid-js';
+import { Component, For, Suspense, lazy, onMount, Show } from 'solid-js';
 import ProtectedRoute from './components/protected-route';
 import { organizationRoute } from './components/organization-route';
 import HomePage from './pages/home-page/home-page';
@@ -31,9 +13,10 @@ import Topbar from './components/topbar/topbar';
 import SettingsPage from './pages/settings-page/settings-page';
 import Footer from './components/footer/footer';
 import SearchPage from './pages/search-page/search-page';
-import { SelectSheetHost, ToastProvider, useToast } from '@castmill/ui-common';
+import { SelectSheetHost, ToastProvider } from '@castmill/ui-common';
 
 import { AddOnTree } from './classes/addon-tree';
+import { wrapLazyComponent } from './components/addon-component/addon-component';
 import { addonAllowedForRole } from './utils/addon-access';
 
 import { store, setStore } from './store/store';
@@ -56,7 +39,7 @@ import {
   NetworkUsers,
   NetworkWidgets,
 } from './pages/network';
-import { I18nProvider, useI18n } from './i18n';
+import { I18nProvider, LocalePreferencesApi, useI18n } from './i18n';
 import { KeyboardShortcutsProvider, useKeyboardShortcuts } from './hooks';
 import { ThemeProvider, ThemePreferencesApi } from './theme';
 import { getUser } from './components/auth';
@@ -89,7 +72,10 @@ const themePreferences: ThemePreferencesApi = {
   save: (userId, theme) => UserService.updatePreferences(userId, { theme }),
 };
 
-const addOnBasePath = `${baseUrl}/assets/addons`;
+const localePreferences: LocalePreferencesApi = {
+  load: (userId) => UserService.getPreferences(userId),
+  save: (userId, locale) => UserService.updatePreferences(userId, { locale }),
+};
 
 if (import.meta.env.DEV && !(root instanceof HTMLElement)) {
   throw new Error(
@@ -129,117 +115,6 @@ const App: Component<RouteSectionProps<unknown>> = (props) => {
   );
 };
 
-const wrapLazyComponent = (addon: { path: string; name: string }) => {
-  return (props: any) => {
-    const [searchParams, setSearchParams] = useSearchParams();
-    const routeParams = props.routeParams;
-    const i18n = useI18n();
-    const navigate = useNavigate();
-    const location = useLocation();
-
-    // Initial synchronous update of store with i18n functions
-    setStore('i18n', {
-      t: i18n.t,
-      tp: i18n.tp,
-      formatDate: i18n.formatDate,
-      formatNumber: i18n.formatNumber,
-      formatCurrency: i18n.formatCurrency,
-      locale: i18n.locale,
-      setLocale: i18n.setLocale,
-    });
-
-    // Also track locale changes to update store reactively when language changes
-    createEffect(() => {
-      // Access locale() to create reactive dependency
-      const currentLocale = i18n.locale();
-      // Update the store when locale changes
-      setStore('i18n', {
-        t: i18n.t,
-        tp: i18n.tp,
-        formatDate: i18n.formatDate,
-        formatNumber: i18n.formatNumber,
-        formatCurrency: i18n.formatCurrency,
-        locale: i18n.locale,
-        setLocale: i18n.setLocale,
-      });
-    });
-
-    // Update store with router utilities
-    setStore('router', {
-      navigate,
-    });
-
-    const toast = useToast();
-
-    const LazyComponent = lazy(async () => {
-      try {
-        return await import(`${addOnBasePath}${addon.path}`);
-      } catch (error) {
-        console.error(`Failed to load addon module: ${addon.name}`, error);
-        toast.error(
-          `Failed to load addon "${addon.name}". The module may not be available.`
-        );
-        // Return a fallback component
-        return {
-          default: () => (
-            <div class="addon-error">
-              <h2>{i18n.t('common.addonLoadingError')}</h2>
-              <p>
-                Failed to load the "{addon.name}" addon. Please contact your
-                administrator.
-              </p>
-            </div>
-          ),
-        };
-      }
-    });
-
-    // Create a wrapper component that tracks selectedOrgId and locale reactively
-    const ReactiveWrapper: Component = () => {
-      // Access selectedOrgId and locale in this component's render to create reactive dependencies
-      const orgId = () => store.organizations.selectedId;
-      const locale = () => i18n.locale();
-
-      // Create a combined key that changes when org or locale changes
-      const componentKey = () => `${orgId()}-${locale()}`;
-
-      // Use key to force remount when org or locale changes
-      return (
-        <ErrorBoundary
-          fallback={(err, reset) => {
-            console.error('Addon component error:', err);
-            toast.error(`Error in addon "${addon.name}": ${err.message}`);
-            return (
-              <div class="addon-error">
-                <h2>{i18n.t('common.addonError')}</h2>
-                <p>
-                  An error occurred while rendering the "{addon.name}" addon.
-                </p>
-                <button onClick={reset}>Retry</button>
-              </div>
-            );
-          }}
-        >
-          {/* Use For with a single-item array keyed by locale+orgId to force full remount on change */}
-          <For each={[componentKey()]}>
-            {(key) => (
-              <LazyComponent
-                {...props}
-                store={store}
-                selectedOrgId={orgId()}
-                params={[searchParams, setSearchParams]}
-                routeParams={routeParams}
-              />
-            )}
-          </For>
-        </ErrorBoundary>
-      );
-    };
-
-    return <ReactiveWrapper />;
-  };
-};
-
 // Mobile browsers can draw native select popups away from their control, so
 // every select in the dashboard and its addons opens a bottom sheet there.
 const LocalizedSelectSheetHost = () => {
@@ -256,7 +131,7 @@ render(() => {
   const Dashboard = lazy(() => import('./components/dashboard/dashboard'));
 
   return (
-    <I18nProvider>
+    <I18nProvider userId={() => getUser().id} preferences={localePreferences}>
       <ThemeProvider
         userId={() => getUser().id}
         preferences={themePreferences}
