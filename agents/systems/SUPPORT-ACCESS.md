@@ -459,10 +459,20 @@ A *permanent admin* is an admin membership with no `expires_at` and no
 
 Time-limited access (a support grant or a time-limited invitation) may not
 create credentials that authenticate without the user and would outlive
-their access: `Organizations.temporary_access?/2` (the membership the access
-comes from, in the organization or the closest organization above it, has
-an expiry) refuses them with 403 in the controller's access check. This
-covers feed tokens (`FeedController.create_token`) and agent credentials
+their access. `Organizations.access_duration/3` locks the user's
+membership rows of the organization and the organizations above it
+(`FOR SHARE`, expired or not), then runs the access check it is given and
+reads the membership the access comes from (the organization's or the
+closest one above it) by the database clock: `:temporary` with an expiry,
+`:none` when unauthorized or when that membership has expired or is gone
+(never taken for permanent), `:permanent` without an expiry or without any
+membership in the hierarchy (explicit grants, which do not expire). Only
+`:permanent` may create them: the controller's access check refuses others
+with 403, and `Organizations.create_credential/4` writes the credential and
+runs the same check again in that transaction, after the write (the
+organizations_users rows last, as in the lock order), rolling back with
+`{:error, :forbidden}` (403), so access ending between the two checks
+creates nothing. This covers feed tokens (`FeedController.create_token`) and agent credentials
 (`AgentController.create` and `rotate_credentials`; agents are admin-only,
 so this applies to time-limited admins). Support staff keep managing
 feeds, listing and revoking tokens, and agents they may see; a permanent

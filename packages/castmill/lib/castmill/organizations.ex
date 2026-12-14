@@ -753,26 +753,113 @@ defmodule Castmill.Organizations do
   end
 
   @doc """
-  Whether the user's access to the organization is time-limited: the
-  membership it comes from (in the organization or, without one there, in
-  the closest organization above it) has an expiry (support access or a
-  time-limited invitation). Such access may not create credentials that
-  outlive it and authenticate without the user (feed tokens, agent
-  credentials): see agents/systems/SUPPORT-ACCESS.md.
-  """
-  def temporary_access?(organization_id, user_id) do
-    case get_organizations_user(organization_id, user_id) do
-      %OrganizationsUsers{} = membership ->
-        not OrganizationsUsers.permanent?(membership)
+  How long the user's access to the organization lasts, judged together
+  with `authorized?` (the access check, e.g. `&has_access/4` or
+  `&is_admin?/2` wrapped in a function) against the same membership rows.
+  For writes of credentials that authenticate without the user and would
+  outlive time-limited access (feed tokens, agent credentials): see
+  agents/systems/SUPPORT-ACCESS.md.
 
-      nil ->
-        case Repo.one(
-               from(o in Organization, where: o.id == ^organization_id, select: o.organization_id)
-             ) do
-          nil -> false
-          parent_id -> temporary_access?(parent_id, user_id)
+  It locks the user's membership rows of the organization and of the
+  organizations above it (`FOR SHARE`, expired or not, so neither a removal
+  nor the expiry sweeper takes them away meanwhile), then runs
+  `authorized?` and reads the membership the access comes from: the
+  organization's or, without one, the closest one above it. Returns
+
+    * `:none` when `authorized?` is false or that membership has expired by
+      the database clock (a missing or expired membership never counts as
+      permanent),
+    * `:temporary` when it has an expiry (support access or a time-limited
+      invitation),
+    * `:permanent` when it has none, or when the user has no membership in
+      the hierarchy (access from explicit grants, which do not expire).
+
+  Inside a transaction its locks last until it commits: call it after the
+  write it authorizes (`create_credential/4`), as the lock order requires.
+  """
+  def access_duration(organization_id, user_id, authorized?) do
+    {:ok, duration} =
+      Repo.transaction(fn ->
+        chain = organization_chain(organization_id)
+
+        # membership-scope: all (expired rows are locked too and fail closed)
+        query =
+          from(ou in OrganizationsUsers,
+            where: ou.user_id == ^user_id and ou.organization_id in ^chain
+          )
+
+        locked = query |> lock("FOR SHARE") |> select([ou], ou.organization_id) |> Repo.all()
+
+        with true <- authorized?.(),
+             source when not is_nil(source) <- Enum.find(chain, &(&1 in locked)) do
+          # Read after the check, by the database clock: an expired or
+          # missing membership the access came from is not permanent.
+          query
+          |> where([ou], ou.organization_id == ^source)
+          |> Repo.one()
+          |> membership_duration()
+        else
+          false -> :none
+          # No membership in the hierarchy: the access comes from explicit
+          # grants, which do not expire.
+          nil -> :permanent
         end
+      end)
+
+    duration
+  end
+
+  @doc """
+  Runs `create` (returning `{:ok, ...}` or an error) for `actor` (the
+  dashboard's current actor) in a transaction and keeps what it wrote only
+  when `access_duration/3` is `:permanent` once it is written, rolling back
+  with `{:error, :forbidden}` otherwise, so access that ends between the
+  controller's check and the write creates no credential. Root actors,
+  whom the dashboard does not authorize (`Castmill.Plug.AuthorizeDash`),
+  are not checked.
+  """
+  def create_credential(organization_id, actor, authorized?, create)
+
+  def create_credential(_organization_id, %{is_root: true}, _authorized?, create), do: create.()
+
+  def create_credential(organization_id, %{id: user_id}, authorized?, create) do
+    Repo.transaction(fn ->
+      case create.() do
+        result when is_tuple(result) and elem(result, 0) == :ok ->
+          if access_duration(organization_id, user_id, authorized?) == :permanent,
+            do: result,
+            else: Repo.rollback({:error, :forbidden})
+
+        error ->
+          Repo.rollback(error)
+      end
+    end)
+    |> case do
+      {:ok, result} -> result
+      {:error, error} -> error
     end
+  end
+
+  defp membership_duration(nil), do: :none
+
+  defp membership_duration(%OrganizationsUsers{expires_at: expires_at} = membership) do
+    cond do
+      Repo.expired?(expires_at) -> :none
+      OrganizationsUsers.permanent?(membership) -> :permanent
+      true -> :temporary
+    end
+  end
+
+  # The organization and the organizations above it, closest first.
+  defp organization_chain(organization_id, seen \\ []) do
+    parent_id =
+      Repo.one(
+        from(o in Organization, where: o.id == ^organization_id, select: o.organization_id)
+      )
+
+    if is_nil(parent_id) or parent_id in seen,
+      do: Enum.reverse([organization_id | seen]),
+      else: organization_chain(parent_id, [organization_id | seen])
   end
 
   @doc "Whether the organization has a permanent (human) admin."
