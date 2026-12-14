@@ -266,9 +266,10 @@ function budget(doc: Json, bytes: number, op: Json): number {
   let newBytes = bytes;
   const nodes = templateNodes(doc.template).length;
   let newNodes = nodes;
-  for (const [segs, value, key] of added) {
-    newBytes += jsonBytes(value) + key + extraBytes(segs, value);
-    if (segs[0] === 'template') newNodes += nodeCount(value);
+  for (const [value, key, addedNodes] of added) {
+    // Nodes written to the template may get a `$id`.
+    newBytes += jsonBytes(value) + key + NODE_BYTES * addedNodes;
+    newNodes += addedNodes;
   }
   for (const [removedBytes, removedNodes] of removed) {
     newBytes -= removedBytes;
@@ -286,20 +287,26 @@ function budget(doc: Json, bytes: number, op: Json): number {
 type Removal = [bytes: number, nodes: number];
 
 /**
- * What `op` adds, as `[segments, value, keyBytes]`, and removes, as
+ * What `op` adds, as `[value, keyBytes, nodeCount]`, and removes, as
  * `removal`s.
  */
 function change(
   doc: Json,
   op: Json
-): { added: [Segs, Json, number][]; removed: Removal[] } {
+): { added: [Json, number, number][]; removed: Removal[] } {
   const none = { added: [], removed: [] };
   if (!isMap(op)) return none;
   try {
     if ((op.op === 'add' || op.op === 'replace') && has(op, 'value')) {
       const { segs } = locate(doc, op.path);
       return {
-        added: [[segs, op.value, keyBytes(doc, segs, op.op === 'add')]],
+        added: [
+          [
+            op.value,
+            keyBytes(doc, segs, op.op === 'add'),
+            nodeCount(doc, segs, op.value),
+          ],
+        ],
         removed: replaced(doc, segs, op.op === 'add'),
       };
     }
@@ -318,7 +325,9 @@ function change(
       const moved = op.op === 'move' ? [removal(doc, fromSegs, value)] : [];
       const { segs } = locate(base, op.path);
       return {
-        added: [[segs, value, keyBytes(base, segs, true)]],
+        added: [
+          [value, keyBytes(base, segs, true), nodeCount(base, segs, value)],
+        ],
         removed: [...moved, ...replaced(base, segs, true)],
       };
     }
@@ -354,14 +363,6 @@ function removal(doc: Json, segs: Segs, value: Json): Removal {
 }
 
 /**
- * What a value written at `segs` takes besides its JSON and key: the `$id`s
- * its nodes may get in the template.
- */
-function extraBytes(segs: Segs, value: Json): number {
-  return segs[0] === 'template' ? NODE_BYTES * nodeCount(value) : 0;
-}
-
-/**
  * What the value at `segs` of `doc` takes besides its JSON: an object member
  * its key as JSON (quoted and escaped) and colon, and either a comma when its
  * container holds other members (written there, or removed from there, when
@@ -385,12 +386,47 @@ function keyBytes(doc: Json, segs: Segs, inserts: boolean): number {
 
 const separator = (others: number): number => (others > 0 ? 1 : 0);
 
-/** The nodes in a value written to the template: a node or a list of them. */
-function nodeCount(value: Json): number {
-  if (Array.isArray(value)) {
-    return value.reduce((sum: number, item) => sum + nodeCount(item), 0);
+/**
+ * The template nodes `value` brings when written at `segs` of `doc`: those of
+ * a node where `templateNodes` finds one, or of each node in a `components`
+ * array of a node. Values elsewhere, such as a node's `style` or `opts`, bring
+ * none.
+ */
+function nodeCount(doc: Json, segs: Segs, value: Json): number {
+  if (nodeSlot(doc, segs)) return templateNodes(value).length;
+  if (
+    segs[segs.length - 1] === 'components' &&
+    Array.isArray(value) &&
+    nodeAt(doc, segs.slice(0, -1))
+  ) {
+    return value.reduce(
+      (sum: number, item) => sum + templateNodes(item).length,
+      0
+    );
   }
-  return templateNodes(value).length;
+  return 0;
+}
+
+/**
+ * Whether a value written at `segs` of `doc` is where `templateNodes` finds a
+ * node: the template, a node's `component`, or an element of its `components`
+ * array.
+ */
+function nodeSlot(doc: Json, segs: Segs): boolean {
+  if (segs.length === 1) return segs[0] === 'template';
+  if (segs[segs.length - 2] === 'components') {
+    const node = segs.slice(0, -2);
+    const list = fetch(doc, node.concat('components'));
+    return nodeAt(doc, node) && list.ok && Array.isArray(list.value);
+  }
+  return (
+    segs[segs.length - 1] === 'component' && nodeAt(doc, segs.slice(0, -1))
+  );
+}
+
+function nodeAt(doc: Json, segs: Segs): boolean {
+  const found = fetch(doc, segs);
+  return nodeSlot(doc, segs) && found.ok && isMap(found.value);
 }
 
 /** The UTF-8 size of a value's JSON (as the server's `Jason.encode`). */
