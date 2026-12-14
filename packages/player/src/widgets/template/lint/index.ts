@@ -221,7 +221,7 @@ export const lintTemplate = (
 ): LintFinding[] => {
   const template = widget.template;
   const acc: Acc = { findings: [], keys: [] };
-  renderBudget = RULES.limits.renderedBytes;
+  renderBudget = outcomeBudget = RULES.limits.renderedBytes;
   tooComplex = false;
   charged = 0;
   const { bytes, depth } = jsonStats(template === undefined ? null : template);
@@ -559,14 +559,31 @@ const outcomes = (
   elements?: Reached
 ): Reached => {
   const kind = isObject(value) ? bindingKind(value) : undefined;
-  if (kind === undefined) return [[value, path, walked]];
-  if (kind === 'key') return elementReads(value, path, elements);
-  const unknown: Reached = [[UNKNOWN, path, walked]];
-  if (kind === 'list') return unknown;
-  return resolvedChildren(value, path, walked, elements).reduce<Reached>(
-    (all, [, , found]) => all.concat(found),
-    unknown
-  );
+  const found: Reached =
+    kind === undefined
+      ? [[value, path, walked]]
+      : kind === 'key'
+        ? elementReads(value, path, elements)
+        : [[UNKNOWN, path, walked]];
+  if (kind !== undefined && kind !== 'key' && kind !== 'list')
+    for (const [, , child] of resolvedChildren(value, path, walked, elements))
+      append(found, child);
+  return reach(found);
+};
+
+// Listing outcomes costs one unit of a budget of `limits.renderedBytes` per
+// lint for each outcome a value lists and each value a key step reads, so
+// their work is bounded however often switch cases, cond branches or first
+// entries read the same list elements. Past it no opt item entry is listed
+// (`optItemEntries`) reads list elements and the template is
+// `bindings-too-complex`.
+let outcomeBudget = 0;
+
+const reach = <T>(found: T[]) => {
+  charged += found.length;
+  outcomeBudget -= found.length;
+  if (outcomeBudget < 0) throw TOO_COMPLEX;
+  return found;
 };
 
 /**
@@ -628,6 +645,7 @@ const elementReads = (
   let found = elements;
   let fails = false;
   steps.forEach((step, i) => {
+    reach(found);
     const next: Reached = [];
     // The paths this step already listed, so each nested literal is
     // enumerated once per step however many of `found` it is nested in.
@@ -640,7 +658,7 @@ const elementReads = (
         step !== PROTO &&
         !has(value, PROTO);
       if (known && has(value, step))
-        next.push(...outcomes(value[step], join(at, step), walked));
+        append(next, outcomes(value[step], join(at, step), walked));
       else if (known && RULES.inheritedKeys.indexOf(step) >= 0) {
         if (i < steps.length - 1) next.push([UNKNOWN, at, walked]);
       } else {
@@ -689,9 +707,15 @@ const nestedLiterals = (
  * first entries and key `default` can resolve to, and a list's (without a
  * string `join`): each literal its `item` can resolve to against the list's
  * elements, else each literal its `items` can (`resolveDeep`; `binding` walks
- * list items as non-data).
+ * list items as non-data). Without `readElements`, an `item` resolves as if
+ * the elements were data: work linear in the value, and still every entry
+ * `binding` does not walk (those read from elements it walks as list items).
  */
-const reachableEntries = (value: Json, path: string): Reached => {
+const reachableEntries = (
+  value: Json,
+  path: string,
+  readElements = true
+): Reached => {
   const kind = isObject(value) ? bindingKind(value) : undefined;
   if (kind === undefined)
     return Array.isArray(value)
@@ -699,34 +723,31 @@ const reachableEntries = (value: Json, path: string): Reached => {
       : [];
   if (kind === 'key')
     return has(value, 'default')
-      ? reachableEntries(value.default, join(path, 'default'))
+      ? reachableEntries(value.default, join(path, 'default'), readElements)
       : [];
   if (kind === 'list') {
     const list = value.list;
     if (typeof list.join === 'string') return [];
     // `resolveListBinding`: literal items, else the data its key reads.
-    const elements: Reached | undefined = Array.isArray(list.items)
-      ? list.items.reduce(
-          (found: Reached, entry: Json, i: number) =>
-            found.concat(outcomes(entry, join(path, 'list', 'items', i), true)),
-          []
-        )
-      : typeof list.key === 'string'
-        ? undefined
-        : [];
+    let elements: Reached | undefined = [];
+    if (Array.isArray(list.items))
+      list.items.forEach((entry: Json, i: number) =>
+        append(elements!, outcomes(entry, join(path, 'list', 'items', i), true))
+      );
+    else if (typeof list.key === 'string') elements = undefined;
     if (!has(list, 'item'))
       return (elements || []).filter(([v]) => v !== UNKNOWN);
     return reachableLiterals(
       list.item,
       join(path, 'list', 'item'),
       false,
-      elements
+      readElements ? elements : undefined
     );
   }
-  return resolvedChildren(value, path, false).reduce<Reached>(
-    (found, [at, child]) => found.concat(reachableEntries(child, at)),
-    []
-  );
+  const found: Reached = [];
+  for (const [at, child] of resolvedChildren(value, path, false))
+    append(found, reachableEntries(child, at, readElements));
+  return found;
 };
 
 /**
@@ -743,7 +764,24 @@ const optItemEntries = (
   if (!isObject(node.opts) || !has(node.opts, opt)) return entries;
   const optPath = join(path, 'opts', opt);
   const seen: Record<string, boolean> = {};
-  for (const [entry, at, walked] of reachableEntries(node.opts[opt], optPath))
+  let reached: Reached;
+  try {
+    reached = reachableEntries(node.opts[opt], optPath);
+  } catch (error) {
+    if (error !== TOO_COMPLEX) throw error;
+    // Past the outcome budget the entries are listed without reading list
+    // elements, unbudgeted as that work is linear, so the walk still checks
+    // every entry's fields.
+    tooComplex = true;
+    const left = outcomeBudget;
+    outcomeBudget = Infinity;
+    try {
+      reached = reachableEntries(node.opts[opt], optPath, false);
+    } finally {
+      outcomeBudget = left;
+    }
+  }
+  for (const [entry, at, walked] of reached)
     if (isObject(entry) && !has(seen, at)) {
       seen[at] = true;
       entries.push([entry, at, walked]);
@@ -777,6 +815,16 @@ const optStyleMaps = (
 const OPAQUE = RULES.opaque;
 
 const unique = <T>(items: T[]) => Array.from(new Set(items));
+
+/**
+ * Adds `items` to the end of `to` in place: work linear in `items`, unlike
+ * `concat` (which copies `to`) or spreading into `push` (which overflows the
+ * stack for large arrays).
+ */
+const append = <T>(to: T[], items: T[]) => {
+  for (const item of items) to.push(item);
+  return to;
+};
 
 /** A non-binding object prints as this (`String({})`). */
 const OBJECT = '[object Object]';
@@ -980,7 +1028,8 @@ const chars = (text: string) =>
 
 /**
  * Every switch in a value (its key and case labels), and every key a key
- * binding or fmt placeholder reads.
+ * binding or fmt placeholder reads. Each value it reads costs a byte of the
+ * render budget.
  */
 const reads = (
   value: Json,
@@ -989,6 +1038,7 @@ const reads = (
     keys: [],
   }
 ) => {
+  spend('', 1);
   if (Array.isArray(value)) value.forEach((v) => reads(v, found));
   if (!isObject(value)) return found;
   const sw = value.switch;
@@ -1004,6 +1054,23 @@ const reads = (
   return found;
 };
 
+/**
+ * Whether a text or key in a value holds `text` (as its JSON would). Each
+ * value it reads costs a byte of the render budget.
+ */
+const mentions = (value: Json, text: string): boolean => {
+  spend('', 1);
+  if (typeof value === 'string') return value.indexOf(text) >= 0;
+  if (Array.isArray(value))
+    return value.reduce((found, v) => mentions(v, text) || found, false);
+  if (!isObject(value)) return false;
+  return Object.keys(value).reduce(
+    (found, key) =>
+      mentions(value[key], text) || key.indexOf(text) >= 0 || found,
+    false
+  );
+};
+
 const counts = (keys: string[]) => {
   const found = new Map<string, number>();
   keys.forEach((key) => found.set(key, (found.get(key) || 0) + 1));
@@ -1011,26 +1078,51 @@ const counts = (keys: string[]) => {
 };
 
 /**
+ * The keys several switches in a value read, with the labels of their cases
+ * (and null: `default`), and the keys several key bindings or fmt
+ * placeholders read, each sorted (`reads`). A list finds them once for all
+ * its elements.
+ */
+interface SharedReads {
+  cases: [string, (string | null)[]][];
+  keys: string[];
+}
+const sharedReads = (value: Json): SharedReads => {
+  const found = reads(value);
+  const labels = new Map<string, Set<string | null>>();
+  for (const [key, cases] of found.cases) {
+    const all = labels.get(key) || new Set([null]);
+    labels.set(key, all);
+    for (const label of cases) if (label !== 'default') all.add(label);
+  }
+  const shared = (keys: string[]) => {
+    const read = counts(keys);
+    return Array.from(read.keys())
+      .sort()
+      .filter((key) => read.get(key)! > 1);
+  };
+  return {
+    cases: shared(found.cases.map(([key]) => key)).map((key) => [
+      key,
+      Array.from(labels.get(key)!),
+    ]),
+    keys: shared(found.keys),
+  };
+};
+
+/**
  * Every combination of the cases of the keys several switches read (a label,
  * or none: `default`), then of the states of the keys several key bindings or
- * fmt placeholders read. Keys that would make more than
+ * fmt placeholders read (`sharedReads`). Keys that would make more than
  * `limits.cssCandidates` combinations stay independent (more texts, never
- * fewer).
+ * fewer). Each key it considers costs a byte of the render budget.
  */
 const assignments = (
-  value: Json,
+  shared: SharedReads,
   base: Assignment,
   keep: (key: string, kind: 'case' | 'key') => boolean
 ) => {
-  const found = reads(value);
-  const labels = new Map<string, (string | null)[]>();
-  for (const [key, cases] of found.cases)
-    labels.set(
-      key,
-      unique((labels.get(key) || [null]).concat(cases)).filter(
-        (label) => label !== 'default'
-      )
-    );
+  spend('', shared.cases.length + shared.keys.length);
   let all: Assignment[] = [base];
   const expand = <T>(
     options: T[],
@@ -1042,16 +1134,14 @@ const assignments = (
         []
       );
   };
-  const switchReads = counts(found.cases.map(([key]) => key));
-  for (const key of Array.from(switchReads.keys()).sort())
-    if (switchReads.get(key)! > 1 && keep(key, 'case'))
-      expand(labels.get(key)!, (at, label) => ({
+  for (const [key, labels] of shared.cases)
+    if (keep(key, 'case'))
+      expand(labels, (at, label) => ({
         ...at,
         cases: new Map(at.cases).set(key, label),
       }));
-  const keyReads = counts(found.keys);
-  for (const key of Array.from(keyReads.keys()).sort())
-    if (keyReads.get(key)! > 1 && keep(key, 'key'))
+  for (const key of shared.keys)
+    if (keep(key, 'key'))
       expand(KEY_STATES, (at, state) => ({
         ...at,
         keys: new Map(at.keys).set(key, state),
@@ -1079,10 +1169,10 @@ const isOwnKey = (key: string) => key.charAt(0) === '$';
  * picks their label (`literalLabel`, `switchRenderings`). Element keys read twice stay
  * independent: each may read any text of a literal element.
  */
-const itemRenderings = (item: Json, at: Assignment) =>
+const itemRenderings = (item: Json, shared: SharedReads, at: Assignment) =>
   flatUnique(
     assignments(
-      item,
+      shared,
       at,
       (key, kind) =>
         kind === 'case' &&
@@ -1179,7 +1269,7 @@ const texts = (value: Json) => {
     return printed(
       flatUnique(
         assignments(
-          value,
+          sharedReads(value),
           { cases: new Map(), keys: new Map(), top: true },
           (key, kind) => kind === 'case' || !isOwnKey(key)
         ).map((at) => renderings(value, at))
@@ -1301,9 +1391,10 @@ const thenApplies = (cond: Record<string, Json>) =>
  */
 const listRenderings = (list: Record<string, Json>, at: Assignment) => {
   const source = listSource(list, at);
+  const shared = has(list, 'item') ? sharedReads(list.item) : undefined;
   const render = (element: Element) =>
-    has(list, 'item')
-      ? itemRenderings(list.item, inList(at, element))
+    shared
+      ? itemRenderings(list.item, shared, inList(at, element))
       : 'value' in element
         ? renderings(element.value, element.outer)
         : unique([OPAQUE].concat(element.texts));
@@ -1321,7 +1412,7 @@ const listRenderings = (list: Record<string, Json>, at: Assignment) => {
     return output(anyList(unique(results), separator, limit));
   }
   // Elements render once in all when no `$` reads them.
-  const same = has(list, 'item') && JSON.stringify(list.item).indexOf('$') < 0;
+  const same = !!shared && !mentions(list.item, '$');
   let once: string[] | undefined;
   let parts = source.values.map((value) =>
     same

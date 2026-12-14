@@ -204,7 +204,15 @@ Notes on the choices:
   texts per key instead of every combination. Rendering stops when it would
   build more than `limits.renderedBytes` (1 MB) of text for one template
   (each rendering also costs `limits.renderingCost`, 16 bytes, plus one per
-  text it returns, so re-walking large literals is bounded too). It then
+  text it returns, so re-walking large literals is bounded too; finding the
+  switches and keys a value reads costs a byte per value read, and a list
+  finds them once for all its elements). Listing what layout containers and
+  other opt items can resolve to has its own budget of the same size per
+  template (one unit per outcome listed and per element a key step reads),
+  so switch cases reading many list elements stay bounded; running out of it
+  reports `bindings-too-complex` and lists the entries again without reading
+  list elements (linear work), so the walk still checks their bindings and
+  their errors still block saving. It then
   reports the warning `bindings-too-complex` instead of the walk's CSS
   findings: the CSS of those bindings was not fully checked for Chrome 38,
   so that part does not block saving (it is not an error), and the author is
