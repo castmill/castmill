@@ -96,7 +96,8 @@ defmodule Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs do
 
   @doc """
   The directories referenced by the ZIP entry `name` of `zip`, scanned in
-  chunks while inflating it, with JSON's escaped slashes (`\\/`) unescaped.
+  chunks while inflating it, with JSON string escapes (`\\/`, `\\u002f`, ...)
+  decoded (`unescape/1`).
   An entry that can't be read is logged and has none.
   """
   def stream_dirs(zip, name) do
@@ -142,14 +143,48 @@ defmodule Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs do
   defp inflate_chunks(_z, {:finished, out}, dirs, tail),
     do: scan(IO.iodata_to_binary(out), dirs, tail)
 
-  # Scans a chunk after the end of the previous one (`tail`), so paths (and
-  # escapes) split between chunks are found.
+  # Scans a chunk after the end of the previous one (`tail`, kept raw), so
+  # paths and escapes split between chunks are found.
   defp scan(chunk, dirs, tail) do
     text = tail <> chunk
-    found = Regex.scan(@asset_dir, String.replace(text, "\\/", "/")) |> List.flatten()
+    found = Regex.scan(@asset_dir, unescape(text)) |> List.flatten()
     keep = min(byte_size(text), @overlap)
     {Enum.into(found, dirs), binary_part(text, byte_size(text) - keep, keep)}
   end
+
+  @escape ~r/\\(?:u([dD][89abAB][0-9a-fA-F]{2})\\u([dD][c-fC-F][0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|(.))/s
+  @escapes %{
+    "\"" => "\"",
+    "\\" => "\\",
+    "/" => "/",
+    "b" => "\b",
+    "f" => "\f",
+    "n" => "\n",
+    "r" => "\r",
+    "t" => "\t"
+  }
+
+  # Decodes JSON string escapes (`\/`, `\uXXXX` and surrogate pairs, `\n`,
+  # ...) left to right. An escape cut off at the end of the text is left as is
+  # (the next chunk scans it again, from the raw tail).
+  @doc false
+  def unescape(text) do
+    Regex.replace(@escape, text, fn
+      _, high, low, "", "" when high != "" ->
+        <<0x10000 + (hex(high) - 0xD800) * 0x400 + hex(low) - 0xDC00::utf8>>
+
+      escape, "", "", code, "" when code != "" ->
+        case hex(code) do
+          surrogate when surrogate in 0xD800..0xDFFF -> escape
+          code -> <<code::utf8>>
+        end
+
+      escape, "", "", "", char ->
+        Map.get(@escapes, char, escape)
+    end)
+  end
+
+  defp hex(digits), do: String.to_integer(digits, 16)
 
   def down do
     execute("DROP TRIGGER widget_asset_dir_refs_sync ON widget_packages")
