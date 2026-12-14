@@ -57,6 +57,36 @@ export class AndroidStorage implements StorageIntegration {
       });
     }
     await this.migrateLegacyCache();
+    await this.removeTempFiles();
+  }
+
+  /**
+   * Removes partial downloads and copies left by a process that died (reboot,
+   * watchdog restart, power loss) before it could clean them up. Nothing
+   * downloads yet while the storage starts, so every temporary file is stale.
+   */
+  private async removeTempFiles(): Promise<void> {
+    let names: string[];
+    try {
+      const { files } = await Filesystem.readdir({
+        path: this.storagePath,
+        directory: DIR,
+      });
+      names = files
+        .filter(
+          ({ type, name }) => type !== 'directory' && name.endsWith('.tmp')
+        )
+        .map(({ name }) => name);
+    } catch (error) {
+      console.error('Failed to list temporary cache files:', error);
+      return;
+    }
+    for (const name of names) {
+      // Logged by deleteFileIfExists; retried on the next start.
+      await this.deleteFileIfExists(join(this.storagePath, name)).catch(
+        () => undefined
+      );
+    }
   }
 
   /** Files of the old public cache cannot be checked while it is unreadable. */
