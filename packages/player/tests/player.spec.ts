@@ -135,6 +135,7 @@ describe('Layer aspect ratio sizing', () => {
     const originalWindow = globalThis.window;
     const originalResizeObserver = globalThis.ResizeObserver;
     const listeners: Array<() => void> = [];
+    const removed: Array<() => void> = [];
 
     const layerElement = {
       style: {},
@@ -153,15 +154,22 @@ describe('Layer aspect ratio sizing', () => {
         addEventListener: (_event: string, listener: () => void) => {
           listeners.push(listener);
         },
-        removeEventListener: () => {},
+        removeEventListener: (_event: string, listener: () => void) => {
+          removed.push(listener);
+        },
       };
       (globalThis as any).ResizeObserver = undefined;
 
       const layer = new Layer('layout', { widgetAspectRatio: '1:1' });
-      layer.unload();
       layer.show(0);
-
       expect(listeners).to.have.length(1);
+
+      layer.unload();
+      expect(removed).to.deep.equal([listeners[0]]);
+
+      layer.show(0);
+      expect(listeners).to.have.length(2);
+      expect(listeners[1]).to.not.equal(listeners[0]);
     } finally {
       (globalThis as any).document = originalDocument;
       (globalThis as any).window = originalWindow;
