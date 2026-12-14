@@ -681,14 +681,13 @@ defmodule CastmillWeb.NetworkDashboardController do
 
     user_id = conn.assigns[:current_user] && conn.assigns.current_user.id
 
-    with {:ok, network_id, _role} <- get_staff_network_id(conn),
+    with {:ok, network_id, role} <- get_staff_network_id(conn),
          {:ok, _invitation} <-
-           Organizations.delete_invitation_for_network(id, network_id, fn organization_id ->
-             SupportAccess.onboardable?(
-               SupportAccess.onboardable_organization_ids(user_id, network_id),
-               organization_id
-             )
-           end) do
+           Organizations.delete_invitation_for_network(
+             id,
+             network_id,
+             SupportAccess.onboard_opts(user_id, network_id, role)
+           ) do
       conn
       |> put_status(:ok)
       |> json(%{success: true, message: "Invitation deleted successfully"})

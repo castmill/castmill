@@ -430,6 +430,100 @@ defmodule Castmill.SupportAccessLockingTest do
            )
   end
 
+  # A manager onboarding through a grant deletes an invitation from the
+  # network dashboard while the grant is revoked: the deletion checks the
+  # grant again under the invitation's lock, waits for the revocation and is
+  # refused.
+  test "an invitation deleted by a manager whose grant is revoked meanwhile is kept",
+       %{organization: org, manager: manager, network: network} do
+    {:ok, _} = Organizations.invite_user(org.id, "pending@example.com", :member)
+
+    invitation =
+      Repo.get_by!(Castmill.Organizations.OrganizationsInvitation,
+        organization_id: org.id,
+        email: "pending@example.com"
+      )
+
+    {:ok, grant} = SupportAccess.grant(org, manager, actor_id: nil)
+    parent = self()
+
+    revoking =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          SupportAccess.end_grant_in_transaction(grant, :revoked, nil)
+          send(parent, :revoked)
+          receive do: (:commit -> :ok)
+        end)
+      end)
+
+    assert_receive :revoked, 5_000
+
+    deleting =
+      in_own_session(fn ->
+        Organizations.delete_invitation_for_network(
+          invitation.id,
+          network.id,
+          SupportAccess.onboard_opts(manager.id, network.id, :manager)
+        )
+      end)
+
+    await_lock_waiters(1)
+    send(revoking.pid, :commit)
+
+    assert {:ok, _} = Task.await(revoking, 5_000)
+    assert {:error, :forbidden} = Task.await(deleting, 5_000)
+    assert Repo.get_by(Castmill.Organizations.OrganizationsInvitation, id: invitation.id)
+  end
+
+  # A network admin rejoining permanently over their expired, unswept
+  # support membership while the organization is deleted: the join locks
+  # the organization before the membership it replaces, as the deletion
+  # locks the organization before ending the grant's membership, so one
+  # waits for the other instead of deadlocking.
+  test "a permanent rejoin over an expired support membership while the organization is deleted does not deadlock",
+       %{organization: org, network: network, staff_admin: staff_admin} do
+    {:ok, grant} = SupportAccess.grant(org, staff_admin, actor_id: staff_admin.id)
+    past = DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second)
+    from(g in SupportGrant, where: g.id == ^grant.id) |> Repo.update_all(set: [expires_at: past])
+
+    from(ou in OrganizationsUsers, where: ou.support_grant_id == ^grant.id)
+    |> Repo.update_all(set: [expires_at: past])
+
+    parent = self()
+
+    # The deletion holds the organization row while the join starts.
+    deleting =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          Repo.one!(
+            from(o in Castmill.Organizations.Organization,
+              where: o.id == ^org.id,
+              lock: "FOR UPDATE"
+            )
+          )
+
+          send(parent, :held)
+          receive do: (:continue -> :ok)
+          Organizations.remove_organization(org)
+        end)
+      end)
+
+    assert_receive :held, 5_000
+
+    joining =
+      in_own_session(fn ->
+        SupportAccess.staff_join(org, staff_admin, network.id, :admin, :permanent)
+      end)
+
+    await_lock_waiters(1)
+    send(deleting.pid, :continue)
+
+    assert {:ok, %{deleted: _}} = Task.await(deleting, 5_000)
+    assert {:error, :not_found} = Task.await(joining, 5_000)
+
+    assert %{status: "ended", end_reason: "cancelled"} = Repo.get!(SupportGrant, grant.id)
+  end
+
   # A network admin joining (or creating an organization and joining it)
   # permanently is demoted to manager while the join waits for their network
   # membership: the permanent membership (and the admin-only attributes)

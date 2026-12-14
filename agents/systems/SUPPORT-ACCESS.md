@@ -157,6 +157,13 @@ helper, so a demotion or the grant's end either refuses the invitation or
 waits for it. It also refuses a network role other than the one the
 controller checked (e.g. an admin demoted to manager while waiting for the
 lock), since the invitee and token rules followed from that role.
+Deleting an invitation from the network dashboard
+(`Organizations.delete_invitation_for_network/3`) takes the same options
+(`SupportAccess.onboard_opts/3`, which `onboard_invite_opts/3` builds on):
+networks_users row, members lock, organization row (`FOR KEY SHARE`), then
+the invitation row (`FOR UPDATE`), and `lock_can_onboard?/4` once it is
+deleted, so a grant revoked or a role removed meanwhile refuses the deletion
+(`:forbidden`) or waits for it.
 Joining an organization and creating one from the network dashboard go
 through `SupportAccess.staff_join/5` the same way: it locks the caller's
 networks_users row `FOR SHARE` first, refuses (`:not_admin`) a role other
@@ -190,7 +197,8 @@ networks_users rows (several in row id order; a role change locks the
 actor's `FOR SHARE` and re-checks it is an admin, and the target's
 `FOR UPDATE`) → organization members advisory lock → grant rows →
 organization row (`FOR KEY SHARE`, `Organizations.lock_organization_key/1`,
-for grant creation and invitation acceptance; `FOR UPDATE` for deletion) →
+for grant creation, permanent joins and invitation acceptance and
+deletion; `FOR UPDATE` for deletion) →
 organizations_invitations and organizations_users rows (the actor's and the
 member's; checks of a row come after its lock). The organization-row step
 binds writers that hold no grant row: one that holds a grant row
@@ -228,7 +236,9 @@ the organization, then the organization row (`FOR KEY SHARE`), and only then
 deletes an expired membership and inserts the grant, so it never holds a
 membership row while waiting for an organization being deleted.
 `Organizations.accept_invitation/2` likewise locks the organization row
-after the members lock and before the invitation row, as deletion's
+after the members lock and before the invitation row, and
+`Organizations.join/3` (a permanent join, which may replace an expired,
+unswept support membership) before that membership, as deletion's
 cascade reaches the invitation and membership rows only after it locks the
 organization.
 A grant or feed created meanwhile makes the deletion start again

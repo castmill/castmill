@@ -1252,31 +1252,38 @@ defmodule Castmill.Organizations do
 
   @doc """
   Deletes an organization invitation by ID, verifying it belongs to the given network.
-  Used by the network admin dashboard. `allowed?` is given the invitation's
-  organization ID; `{:error, :forbidden}` when it returns false.
+  Used by the network admin dashboard. Takes the `before_lock:` and
+  `authorize:` options of `invite_user/5` (`authorize` is given the deleted
+  invitation, under its row lock; `{:error, :forbidden}` when it returns
+  false), so the deleter's right is checked again inside the transaction.
   """
-  def delete_invitation_for_network(invitation_id, network_id, allowed? \\ fn _ -> true end) do
-    case parse_invitation_id(invitation_id) do
-      {:error, :not_found} ->
-        {:error, :not_found}
+  def delete_invitation_for_network(invitation_id, network_id, opts \\ []) do
+    with {:ok, id} <- parse_invitation_id(invitation_id),
+         %OrganizationsInvitation{organization_id: organization_id} <-
+           Repo.one(
+             from(i in OrganizationsInvitation,
+               join: o in Organization,
+               on: o.id == i.organization_id,
+               where: i.id == ^id and o.network_id == ^network_id
+             )
+           ) || {:error, :not_found} do
+      Repo.transaction(fn ->
+        # The lock order of invitation writes (`do_invite_user/5`).
+        if before_lock = opts[:before_lock], do: before_lock.()
+        lock_members(organization_id)
+        lock_organization_key(organization_id) || Repo.rollback(:not_found)
 
-      {:ok, id} ->
-        query =
-          from(i in OrganizationsInvitation,
-            join: o in Organization,
-            on: o.id == i.organization_id,
-            where: i.id == ^id and o.network_id == ^network_id
-          )
+        invitation =
+          Repo.one(from(i in OrganizationsInvitation, where: i.id == ^id, lock: "FOR UPDATE")) ||
+            Repo.rollback(:not_found)
 
-        case Repo.one(query) do
-          nil ->
-            {:error, :not_found}
+        {:ok, deleted} = Repo.delete(invitation)
+        authorize = opts[:authorize]
 
-          invitation ->
-            if allowed?.(invitation.organization_id),
-              do: Repo.delete(invitation),
-              else: {:error, :forbidden}
-        end
+        if is_nil(authorize) or authorize.(deleted),
+          do: deleted,
+          else: Repo.rollback(:forbidden)
+      end)
     end
   end
 
@@ -1984,12 +1991,15 @@ defmodule Castmill.Organizations do
   Makes a user a permanent member of an organization with `role`. A
   membership that expired is replaced, without the grants it had.
 
-  Returns `{:ok, membership}`, `{:error, :already_member}` or
+  Returns `{:ok, membership}`, `{:error, :already_member}`,
+  `{:error, :not_found}` (the organization was deleted meanwhile) or
   `{:error, %Ecto.Changeset{}}`.
   """
   def join(organization_id, user_id, role) do
     Repo.transaction(fn ->
       lock_members(organization_id)
+      # Before the expired membership it may replace (`lock_organization_key/1`).
+      lock_organization_key(organization_id) || Repo.rollback(:not_found)
 
       case accept_membership(
              %{organization_id: organization_id, role: role, membership_duration_seconds: nil},

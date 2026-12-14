@@ -229,11 +229,21 @@ defmodule Castmill.SupportAccess do
   requires, and `lock_can_onboard?/4` runs once the invitation is written.
   The invitation records its sender (`invited_by`), who may not accept it.
   """
-  def onboard_invite_opts(user_id, %Organization{} = organization, role) do
+  def onboard_invite_opts(user_id, %Organization{} = organization, role),
+    do: [invited_by: user_id] ++ onboard_opts(user_id, organization.network_id, role)
+
+  @doc """
+  The `before_lock:` and `authorize:` options of `onboard_invite_opts/3`, for
+  any invitation write in the network `network_id` made by network staff
+  with `role` (`Organizations.invite_user/5`,
+  `Organizations.delete_invitation_for_network/3`): `authorize` checks
+  `lock_can_onboard?/4` for the invitation's organization.
+  """
+  def onboard_opts(user_id, network_id, role) do
     [
-      invited_by: user_id,
-      before_lock: fn -> Networks.lock_network_role(user_id, organization.network_id) end,
-      authorize: fn _invitation ->
+      before_lock: fn -> Networks.lock_network_role(user_id, network_id) end,
+      authorize: fn invitation ->
+        organization = %Organization{id: invitation.organization_id, network_id: network_id}
         lock_can_onboard?(user_id, organization, Repo.db_now(), role)
       end
     ]
