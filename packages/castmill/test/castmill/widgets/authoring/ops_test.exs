@@ -404,6 +404,50 @@ defmodule Castmill.Widgets.Authoring.OpsTest do
                  Ops.apply_ops(document, [%{"op" => "move", "from" => from, "path" => path}])
       end
     end
+
+    test "only values written where nodes go count against the node budget", %{
+      document: document
+    } do
+      # A template at the node budget: the root and its children.
+      max = div(Castmill.Widgets.TemplateLint.table()["limits"]["templateBytes"], 18)
+      children = List.duplicate(%{"type" => "text", "opts" => %{"text" => "x"}}, max - 1)
+      document = put_in(document, ["template", "components"], children)
+      node = %{"type" => "group", "components" => [%{"type" => "text"}]}
+
+      for op <- [
+            %{"op" => "add", "path" => "/template/style", "value" => %{"color" => "blue"}},
+            %{"op" => "add", "path" => "/template/components/0/opts/saved", "value" => node},
+            %{
+              "op" => "add",
+              "path" => "/template/components/0/opts/components",
+              "value" => [node]
+            },
+            %{
+              "op" => "copy",
+              "from" => "/template",
+              "path" => "/template/components/0/opts/copy"
+            },
+            %{
+              "op" => "replace",
+              "path" => "/template/components/0",
+              "value" => %{"type" => "text"}
+            }
+          ] do
+        assert {:ok, _} = Ops.apply_ops(document, [op]), inspect(op)
+      end
+
+      for op <- [
+            %{"op" => "add", "path" => "/template/components/-", "value" => %{"type" => "text"}},
+            %{"op" => "add", "path" => "/template/components/0/component", "value" => node},
+            %{"op" => "add", "path" => "/template/components/0/components", "value" => [node]},
+            %{"op" => "replace", "path" => "/template/components/0", "value" => node},
+            %{"op" => "copy", "from" => "/template/components/0", "path" => "/template/component"}
+          ] do
+        assert {:error, {:invalid_op, 0, "the template would exceed " <> _}} =
+                 Ops.apply_ops(document, [op]),
+               inspect(op)
+      end
+    end
   end
 
   test "gathers the keys of a batch in linear time" do

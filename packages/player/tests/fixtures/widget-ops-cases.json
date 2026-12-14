@@ -1,5 +1,5 @@
 {
-  "$comment": "Widget draft op cases, shared by Castmill.Widgets.Authoring.Ops (packages/castmill/test/castmill/widgets/authoring/ops_test.exs) and the designer's TypeScript applyOps. Each case applies `ops` to `document`: either it fails at op index `error`, or the JSON pointers in `values` hold those values, those in `absent` do not exist, and the write touched (wrote) exactly the keys `touched` and read the other keys `reads`, in order (keys are JSON pointers anchored to the deepest node: `#<$id>/...`). Ops can't grow the document past a budget (8,000,000 bytes of JSON, and limits.templateBytes / 18 template nodes), checked before each op from what it adds and removes (a move onto itself neither; values and object keys counted as their encoded JSON, escapes included, and a comma only between members of a container). Docs: agents/systems/WIDGET-AUTHORING.md.",
+  "$comment": "Widget draft op cases, shared by Castmill.Widgets.Authoring.Ops (packages/castmill/test/castmill/widgets/authoring/ops_test.exs) and the designer's TypeScript applyOps. Each case applies `ops` to `document`: either it fails at op index `error`, or the JSON pointers in `values` hold those values, those in `absent` do not exist, and the write touched (wrote) exactly the keys `touched` and read the other keys `reads`, in order (keys are JSON pointers anchored to the deepest node: `#<$id>/...`). Ops can't grow the document past a budget (8,000,000 bytes of JSON, and limits.templateBytes / 18 template nodes, counting only the nodes a value brings where nodes go: the template, a node's `component` and the elements of its `components`), checked before each op from what it adds and removes (a move onto itself neither; values and object keys counted as their encoded JSON, escapes included, and a comma only between members of a container). Docs: agents/systems/WIDGET-AUTHORING.md.",
   "document": {
     "template": {
       "$id": "root",
@@ -1140,6 +1140,184 @@
         }
       ],
       "error": 11
+    },
+    {
+      "name": "at the node budget, edits that add no nodes still apply",
+      "ops": [
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template/components/12",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template/components/10",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template/components/4",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template/components/2",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template/components/0",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "replace",
+          "path": "/template/components/0/style",
+          "value": {
+            "color": "blue"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/template/components/0/opts/saved",
+          "value": {
+            "type": "text"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/template/components/-",
+          "value": {
+            "type": "text"
+          }
+        }
+      ],
+      "error": 18
+    },
+    {
+      "name": "copied nodes count against the node budget only where nodes go",
+      "ops": [
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template/components",
+          "path": "/template/components/0/opts/components"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/0/component"
+        }
+      ],
+      "error": 12
     }
   ]
 }
