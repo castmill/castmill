@@ -81,6 +81,15 @@ Rules (`Ops`):
   `{:invalid_document, message}`.
 - Ops can't write `$id` keys or `/assets` (the asset API manages it), and can't
   replace the whole draft.
+- A batch has at most `limits.opsPerBatch` ops (500; `{:invalid_op, nil, _}`
+  otherwise). While a batch applies, the template's node skeleton (paths and
+  `$id`s) is computed once and kept across ops that don't write where nodes
+  are (a node, its `component` or `components`), so tests and edits of
+  `style`/`opts`/settings don't rescan the template under the draft lock.
+  Each op that adds, moves or removes nodes scans the template again, and a
+  batch scans at most `limits.nodeScansPerBatch` nodes (500,000, about half a
+  second; `{:invalid_op, index, _}` at the op that goes over), so large
+  templates take fewer such ops per batch.
 - `add`, `copy` and `replace` give a new `$id` to nodes that have none or a
   taken one, so a copy never steals the original's. Results report these as
   `assigned_ids`. `move` keeps ids, except ids the template already has

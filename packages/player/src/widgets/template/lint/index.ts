@@ -119,6 +119,14 @@ interface RuleTable {
     videoDecoders: number;
     /** Whole numbers below this print alike in both implementations. */
     exactNumbers: number;
+    /** Ops a widget draft write applies at most in one batch. */
+    opsPerBatch: number;
+    /**
+     * Template nodes a batch scans at most: the template's node count each
+     * time an op that adds, moves or removes nodes makes the implementation
+     * rescan it.
+     */
+    nodeScansPerBatch: number;
   };
   opaque: string;
   /** The date formatter's field tokens, longest first (`formatDate`). */
