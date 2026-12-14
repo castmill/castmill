@@ -755,6 +755,8 @@ defmodule Castmill.Widgets.PackagesTest do
       assert Enum.sort(PackageProcessor.asset_references(data)) ==
                [{"fonts", "main.woff"}, {"images", "logo"}]
 
+      data = Map.update!(data, "icon", &String.replace(&1, " {{asset:bad category.x}}", ""))
+
       declared = %{
         "images" => %{"logo" => %{"path" => "l.png"}},
         "fonts" => %{"main.woff" => %{"path" => "m.woff"}}
@@ -767,6 +769,42 @@ defmodule Castmill.Widgets.PackagesTest do
                )
 
       assert PackageProcessor.asset_references(Map.delete(resolved, "assets")) == []
+    end
+  end
+
+  describe "asset_reference_errors/2" do
+    test "lists every unknown or malformed placeholder by path, refusing to publish them" do
+      data = %{
+        "assets" => %{"images" => %{"logo" => %{"path" => "l.png"}}},
+        "template" => %{
+          "a" => ["{{asset:images.logo}} {{asset:images.x}}", %{"b" => "{{asset:logo}}"}],
+          "c" => "url({{ asset:images.my logo }}) {{ asset :images.logo}}"
+        },
+        "icon" => "{{asset:fonts.y}}"
+      }
+
+      url_for = &("/u/" <> &1)
+
+      assert PackageProcessor.asset_reference_errors(data, url_for) == [
+               {["icon"], "Unknown asset reference {{asset:fonts.y}}"},
+               {["template", "a", 0], "Unknown asset reference {{asset:images.x}}"},
+               {["template", "a", 1, "b"],
+                "Malformed asset reference {{asset:logo}} (use {{asset:category.name}})"},
+               {["template", "c"],
+                "Malformed asset reference {{ asset:images.my logo }} (use {{asset:category.name}})"},
+               {["template", "c"],
+                "Malformed asset reference {{ asset :images.logo}} (use {{asset:category.name}})"}
+             ]
+
+      assert {:error, "Unknown asset reference {{asset:fonts.y}}"} =
+               PackageProcessor.resolve_asset_references(data, url_for)
+
+      assert {:error, "Malformed asset reference {{asset:logo}}" <> _} =
+               PackageProcessor.resolve_asset_references(%{"t" => "{{asset:logo}}"}, url_for)
+
+      # Only the resolvable ones are replaced.
+      assert %{"template" => %{"a" => ["/u/l.png {{asset:images.x}}", _]}} =
+               PackageProcessor.replace_asset_references(data, url_for)
     end
   end
 

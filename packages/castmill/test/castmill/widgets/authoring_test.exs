@@ -263,6 +263,69 @@ defmodule Castmill.Widgets.AuthoringTest do
       assert byte_size(Jason.encode!(report)) < 100_000
     end
 
+    test "reports every unresolvable asset placeholder where it is, malformed ones included",
+         ctx do
+      image = fn name, url -> %{"type" => "image", "name" => name, "opts" => %{"url" => url}} end
+
+      template = %{
+        "type" => "group",
+        "components" => [
+          image.("one", "{{asset:images.one}}"),
+          image.("two", "{{asset:images.two}}"),
+          image.("no-category", "{{asset:logo}}"),
+          image.("space", "{{ asset:images.my logo }}")
+        ]
+      }
+
+      %{widget: widget, draft: draft, report: report} =
+        create(ctx, %{
+          "template" => template,
+          "options_schema" => %{
+            "logo" => %{"type" => "url", "default" => "{{asset:images.def}}"}
+          }
+        })
+
+      [_root | node_ids] = ids(draft.template)
+
+      assert [
+               %{path: "/options_schema/logo/default", node_id: nil} = default,
+               %{path: "/template/components/0/opts/url"} = one,
+               %{path: "/template/components/1/opts/url"} = two,
+               %{path: "/template/components/2/opts/url"} = no_category,
+               %{path: "/template/components/3/opts/url"} = space
+             ] = Enum.filter(report.findings, &(&1.rule == "asset"))
+
+      assert Enum.map([one, two, no_category, space], & &1.node_id) == node_ids
+      assert default.message == "Unknown asset reference {{asset:images.def}}"
+      assert two.message == "Unknown asset reference {{asset:images.two}}"
+      assert no_category.message =~ "Malformed asset reference {{asset:logo}}"
+      assert space.message =~ "Malformed asset reference {{ asset:images.my logo }}"
+
+      # The placeholder default isn't also reported as a value of the wrong type.
+      refute Enum.any?(report.findings, &(&1.rule == "options-schema"))
+
+      assert {:error, "Unknown asset reference {{asset:images.def}}"} =
+               Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+    end
+
+    test "a malformed asset placeholder is an error, not a literal URL", ctx do
+      template = %{
+        "type" => "group",
+        "components" => [
+          %{"type" => "image", "name" => "logo", "opts" => %{"url" => "{{asset:logo}}"}}
+        ]
+      }
+
+      %{widget: widget, draft: draft, report: report} = create(ctx, %{"template" => template})
+
+      assert %{valid: false, findings: [%{rule: "asset", severity: :error}]} = report
+
+      assert {:error, "Malformed asset reference {{asset:logo}}" <> _} =
+               Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+
+      refute Repo.get!(Widget, widget.id).published
+    end
+
     test "labels and widget settings are limited to 255 characters, counted like the database",
          ctx do
       org = ctx.organization.id
