@@ -454,16 +454,17 @@ defmodule CastmillWeb.MCP.Server do
   end
 
   # Values and URLs are both found in the original text, in one scan each
-  # (one compiled multi-pattern for all values; leftmost, then longest match
-  # wins), so many values do not each rescan a large error. A value that
-  # overlaps a URL drops the whole overlapping run, so neither replacement
-  # can cut the other apart and leave part of a secret behind.
+  # (an Aho-Corasick automaton for all values, see `value_spans/2`), so many
+  # values do not each rescan a large error. Overlapping matches (of two
+  # values, a value with itself, or a value and a URL) drop the whole
+  # overlapping run, so no replacement can cut another apart and leave part
+  # of a secret behind.
   @doc false
   def redact_text([], text), do: redact_url_parts(text)
 
   def redact_text(values, text) do
     urls = for [span] <- Regex.scan(@url_in_text, text, return: :index), do: {span, :url}
-    found = for span <- :binary.matches(text, Enum.uniq(values)), do: {span, :value}
+    found = for span <- value_spans(values, text), do: {span, :value}
 
     {parts, last} =
       (urls ++ found)
@@ -483,6 +484,74 @@ defmodule CastmillWeb.MCP.Server do
       end)
 
     IO.iodata_to_binary([parts, binary_part(text, last, byte_size(text) - last)])
+  end
+
+  # `:binary.matches/2` returns only non-overlapping matches, which would
+  # leave the visible part of a value overlapping another. Instead an
+  # Aho-Corasick automaton over the values' bytes finds, in one pass, the
+  # longest value ending at each text position; their union is the union of
+  # all matches.
+  defp value_spans(values, text) do
+    {goto, ends, _next} =
+      values
+      |> Enum.uniq()
+      |> Enum.reduce({%{}, %{}, 1}, fn value, {goto, ends, next} ->
+        {state, goto, next} =
+          for <<byte <- value>>, reduce: {0, goto, next} do
+            {state, goto, next} ->
+              case goto do
+                %{{^state, ^byte} => child} -> {child, goto, next}
+                _ -> {next, Map.put(goto, {state, byte}, next), next + 1}
+              end
+          end
+
+        {goto, Map.put(ends, state, byte_size(value)), next}
+      end)
+
+    children = Enum.group_by(goto, fn {{state, _}, _} -> state end, fn {{_, b}, c} -> {b, c} end)
+    roots = for {_byte, child} <- Map.get(children, 0, []), do: {child, 0}
+    automaton = links(roots, {goto, %{0 => 0}, %{0 => 0}}, children, ends)
+
+    {spans, _state, _pos} =
+      for <<byte <- text>>, reduce: {[], 0, 0} do
+        {spans, state, pos} ->
+          state = step(automaton, state, byte)
+
+          case automaton do
+            {_, _, %{^state => 0}} -> {spans, state, pos + 1}
+            {_, _, %{^state => len}} -> {[{pos + 1 - len, len} | spans], state, pos + 1}
+          end
+      end
+
+    spans
+  end
+
+  # Breadth-first, so each state's failure link (its longest proper suffix
+  # that is a trie state) is set before its children's.
+  defp links([], automaton, _children, _ends), do: automaton
+
+  defp links(level, {goto, fail, longest}, children, ends) do
+    {fail, longest} =
+      Enum.reduce(level, {fail, longest}, fn {state, to}, {fail, longest} ->
+        {Map.put(fail, state, to), Map.put(longest, state, ends[state] || longest[to])}
+      end)
+
+    automaton = {goto, fail, longest}
+
+    next =
+      for {state, _} <- level,
+          {byte, child} <- Map.get(children, state, []),
+          do: {child, step(automaton, fail[state], byte)}
+
+    links(next, automaton, children, ends)
+  end
+
+  defp step({goto, fail, _} = automaton, state, byte) do
+    case goto do
+      %{{^state, ^byte} => next} -> next
+      _ when state == 0 -> 0
+      _ -> step(automaton, fail[state], byte)
+    end
   end
 
   defp client_ip(%Plug.Conn{} = conn), do: Utils.RemoteIp.get(conn)

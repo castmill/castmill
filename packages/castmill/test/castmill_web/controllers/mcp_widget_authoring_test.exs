@@ -318,6 +318,25 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
                "a [REDACTED] https://h/x?[REDACTED] b"
     end
 
+    test "overlapping secret values leave no part of either behind" do
+      for {values, text} <- [
+            {["abcSECRET", "SECRETxyz"], "bad abcSECRETxyz!"},
+            {["bcSECRET_REMAINDER", "abc"], "invalid path abcSECRET_REMAINDER"},
+            # A value overlapping itself, and one inside another.
+            {["aXaXa"], "bad aXaXaXa!"},
+            {["SECRET_REMAINDER", "CRET"], "bad SECRET_REMAINDER!"}
+          ] do
+        redacted = CastmillWeb.MCP.Server.redact_text(values, text)
+        assert redacted =~ "[REDACTED]"
+
+        for part <- ["SECRET", "CRET", "xyz", "abc", "REMAINDER", "Xa"],
+            do: refute(redacted =~ part, "#{inspect(text)} -> #{inspect(redacted)}")
+      end
+
+      assert CastmillWeb.MCP.Server.redact_text(["abcSECRET", "SECRETxyz"], "a abcSECRETxyz b") ==
+               "a [REDACTED] b"
+    end
+
     test "URL fragments are redacted like query strings" do
       redacted =
         CastmillWeb.MCP.Server.redact_url_parts(
