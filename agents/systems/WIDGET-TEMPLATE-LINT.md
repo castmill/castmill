@@ -303,7 +303,10 @@ Notes on the choices:
   and scroller copies each have their own item, so copies are still
   multiplied.
   Scrollers and lists mount many copies, except a single-page list
-  (`activeOnly: true`, `pageSize: 1`), which mounts one page, or two while a
+  (`activeOnly: true` and one item per page: a literal `pageSize` the player
+  rounds down to 1, or none, which pages `activePageSize` items as the
+  player's `ACTIVE_PAGE_SIZE` does; a bound `pageSize` counts as many), which
+  mounts one page, or two while a
   `slide-left` transition slides the next page in (any transition text that
   can become `slide-left` once its unknown parts are filled, such as
   `slide-{options.dir}`, matched as a glob, not a regex). Every

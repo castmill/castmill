@@ -63,6 +63,7 @@ defmodule Castmill.Widgets.TemplateLint do
   @exact_numbers @table["limits"]["exactNumbers"]
   # Video counts stop here: more than the decoders.
   @many_videos @video_decoders + 1
+  @active_page_size @table["activePageSize"]
   # A value only known on the player: css patterns never read it as a token.
   @unknown @table["opaque"]
   # The date formatter's field tokens, longest first (`formatDate`).
@@ -2406,15 +2407,23 @@ defmodule Castmill.Widgets.TemplateLint do
   # one item, plus the next page while it slides in (`active-pages.tsx`).
   defp mounted_copies(%{"scroller" => true}, _opts), do: @many_videos
 
-  defp mounted_copies(%{"list" => true}, %{"activeOnly" => true, "pageSize" => size} = opts)
-       when size == 1 do
-    if opts["transition"] |> own_budget_texts() |> Enum.any?(&renders?(&1, "slide-left")),
-      do: 2,
-      else: 1
+  defp mounted_copies(%{"list" => true}, %{"activeOnly" => true} = opts) do
+    cond do
+      active_page_size(opts["pageSize"]) != 1 -> @many_videos
+      opts["transition"] |> own_budget_texts() |> Enum.any?(&renders?(&1, "slide-left")) -> 2
+      true -> 1
+    end
   end
 
   defp mounted_copies(%{"list" => true}, _opts), do: @many_videos
   defp mounted_copies(_spec, _opts), do: 1
+
+  # The items per page of an activeOnly list with a literal `pageSize`, as the player
+  # pages them (`active-pages.tsx`): unset (JavaScript falsy) uses the default; nil for a
+  # bound one.
+  defp active_page_size(size) when size in [nil, false, 0, ""], do: @active_page_size
+  defp active_page_size(size) when is_number(size), do: max(1, floor(size))
+  defp active_page_size(_size), do: nil
 
   # Whether a rendered text, whose @unknown parts can be anything, can be `target`.
   defp renders?(text, target) do

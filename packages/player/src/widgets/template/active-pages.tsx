@@ -45,6 +45,11 @@ interface Slide {
   started?: number;
 }
 
+/**
+ * Items per page when `pageSize` is unset. The template linter reads the same
+ * value from its rule table (`activePageSize`).
+ */
+export const ACTIVE_PAGE_SIZE = 1;
 const FALLBACK_PAGE_MS = 10000;
 const DEFAULT_TRANSITION_SECONDS = 1;
 // A sliding page is mounted this long before it enters, so it is ready.
@@ -91,7 +96,10 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
   // items (e.g. a clock-dependent filter) doesn't remount them.
   const pages = createMemo<unknown[][]>((previous) => {
     const items = props.opts.items || [];
-    const size = Math.max(1, Math.floor(props.opts.pageSize || 1));
+    const size = Math.max(
+      1,
+      Math.floor(props.opts.pageSize || ACTIVE_PAGE_SIZE)
+    );
     const result: unknown[][] = [];
     for (let i = 0; i < items.length; i += size) {
       result.push(items.slice(i, i + size));
