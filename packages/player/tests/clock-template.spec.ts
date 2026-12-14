@@ -583,6 +583,58 @@ describe('time-dependent template updates', () => {
     );
   });
 
+  it('settles a vertical percentage gap remeasured inside a Solid batch', async () => {
+    // Without ResizeObserver (legacy players), a text change remeasures from
+    // the text's effect, where signal writes reach the DOM only afterwards.
+    let content!: HTMLElement;
+    const gap = () =>
+      parseFloat(
+        (content.firstElementChild as HTMLElement).style.marginBottom
+      ) || 0;
+    await withWidget(
+      {
+        type: 'scroller',
+        name: 'clock-gap-scroller',
+        opts: { items: [{ name: 'one' }], direction: 'up', gap: '10%' },
+        component: {
+          type: 'text',
+          name: 'item',
+          opts: { text: { fmt: "{@now | date:'HH'}" } },
+        },
+      },
+      {},
+      async (root, widget, _media, advanceClock) => {
+        const scroller = root.querySelector(
+          '[data-component="scroller"]'
+        ) as HTMLElement;
+        const scrollItem = ((widget as any).timeline.items as any[]).find(
+          (item) => typeof item.child.duration === 'function'
+        );
+        let height = () => 200;
+        Object.defineProperty(scroller, 'clientHeight', {
+          configurable: true,
+          get: () => height(),
+        });
+        root.ownerDocument.defaultView!.dispatchEvent(
+          new (root.ownerDocument.defaultView as any).Event('resize')
+        );
+        expect(gap()).to.equal(20);
+        expect(scrollItem.child.duration()).to.equal(1200);
+
+        // An auto height: it grows with the gaps, so the gap is zero.
+        height = () => 100 + 2 * gap();
+        advanceClock();
+        await flush();
+
+        expect(gap()).to.equal(0);
+        expect(scrollItem.child.duration()).to.equal(1000);
+      },
+      async (root) => {
+        content = await stubScrollerLayout(root, () => 100 + gap());
+      }
+    );
+  });
+
   it('marks only the visible paginated page as interactive', async () => {
     await withWidget(
       {

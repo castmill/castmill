@@ -7,6 +7,7 @@ import {
   JSX,
   onCleanup,
   onMount,
+  untrack,
 } from 'solid-js';
 import { Item } from './item';
 import { resolveArrayOption, resolveOption, TemplateConfig } from './binding';
@@ -47,7 +48,9 @@ export interface ScrollerComponentOptions {
   speed?: number;
 
   /**
-   * Gap between items in em units.
+   * Gap between items, any CSS length. A percentage is relative to the
+   * container's content size in the scroll axis (width for left/right, height
+   * for up/down, zero for an auto height), as with CSS column-gap/row-gap.
    * Default: '2em'
    */
   gap?: string;
@@ -495,22 +498,40 @@ export const Scroller: Component<ScrollerProps> = (props) => {
 
   // A percentage margin resolves against the containing block's width on
   // both axes, so a vertical percentage gap is converted to px from the
-  // container's height (layout size, so device rotation does not change it).
-  const [axisHeight, setAxisHeight] = createSignal(0);
+  // container's content height, as CSS resolves row-gap (layout size, so
+  // device rotation does not change it).
+  const gapOption = () => String(props.opts.gap || '2em');
+  const percentGap = () => !isHorizontal() && /%\s*$/.test(gapOption());
+  const [verticalGap, setVerticalGap] = createSignal(0);
   const measureAxis = () => {
-    if (!containerRef) return;
-    const height = containerRef.clientHeight;
-    setAxisHeight(height);
+    const container = containerRef;
+    const content = contentRef;
+    if (!container || !content || !untrack(percentGap)) return;
+    const style = window.getComputedStyle(container);
+    const height = () =>
+      container.clientHeight -
+      (parseFloat(style.paddingTop) || 0) -
+      (parseFloat(style.paddingBottom) || 0);
+    const applyGap = (px: number) => {
+      setVerticalGap(px);
+      // Also written directly: inside a Solid batch (e.g. an effect calling
+      // onLayoutUpdate) the signal reaches the DOM only after the batch, but
+      // the height check below and the loop distance need it now.
+      Array.from(content.children).forEach((item) => {
+        (item as HTMLElement).style.marginBottom = `${px}px`;
+      });
+    };
+    const before = height();
+    applyGap((parseFloat(untrack(gapOption)) * before) / 100 || 0);
     // An auto height grows with the gaps, so a percentage of it never
-    // settles: treat it as indefinite (zero), as CSS does for flex gaps.
-    if (containerRef.clientHeight !== height) setAxisHeight(0);
+    // settles: treat it as indefinite (zero), as CSS does for flex gaps. A
+    // height capped by max-height settles, so it keeps its gap (CSS would
+    // still call it indefinite).
+    if (height() !== before) applyGap(0);
   };
-  const gap = createMemo(() => {
-    const value = String(props.opts.gap || '2em');
-    return isHorizontal() || !/%\s*$/.test(value)
-      ? value
-      : `${(parseFloat(value) * axisHeight()) / 100 || 0}px`;
-  });
+  const gap = createMemo(() =>
+    percentGap() ? `${verticalGap()}px` : gapOption()
+  );
 
   // Flexbox `gap` is ignored by legacy players (Chrome 38), so the gap is a
   // margin after every item in the scroll axis. Physical sides keep it
