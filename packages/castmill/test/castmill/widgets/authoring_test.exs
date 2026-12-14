@@ -213,6 +213,26 @@ defmodule Castmill.Widgets.AuthoringTest do
                })
     end
 
+    test "templates whose nodes nest too deep are refused before their $ids", ctx do
+      chain = fn levels ->
+        Enum.reduce(2..levels//1, %{"type" => "group"}, fn _, node ->
+          %{"type" => "group", "components" => [node]}
+        end)
+      end
+
+      assert {:error, {:invalid_document, "template nodes must nest at most 64 levels deep"}} =
+               Authoring.create_widget(ctx.organization.id, ctx.user.id, %{
+                 "name" => "x",
+                 "template" => chain.(65)
+               })
+
+      assert {:ok, _} =
+               Authoring.create_widget(ctx.organization.id, ctx.user.id, %{
+                 "name" => "x",
+                 "template" => chain.(64)
+               })
+    end
+
     test "rejects unknown starters and malformed documents", ctx do
       org = ctx.organization.id
 
