@@ -401,6 +401,42 @@ describe('template lint', () => {
     );
   });
 
+  it('reports the css of layout entries alike wherever the outcome budget ran out', () => {
+    // As above, `heavy` uses up the outcome budget. `read` lists its container
+    // from a list element, which only a walk within the budget reads; `plain`
+    // lists a literal one.
+    const cases: Record<string, object> = { default: {} };
+    for (let i = 0; i < 400; i++) cases[`c${i}`] = { key: '$.x' };
+    const items = Array.from({ length: 400 }, () => ({ x: { rect: {} } }));
+    const layout = (name: string, containers: object) => ({
+      type: 'layout',
+      name,
+      opts: { containers },
+    });
+    const heavy = layout('heavy', {
+      list: { items, item: { switch: { key: 'options.s', cases } } },
+    });
+    const grid = { style: { display: 'grid' } };
+    const read = layout('read', {
+      list: { items: [grid], item: { key: '$' } },
+    });
+    const plain = layout('plain', [grid]);
+    for (const components of [
+      [heavy, read, plain],
+      [read, plain, heavy],
+    ])
+      expect(
+        lintTemplate({
+          template: { type: 'group', name: 'root', components },
+        }).map(
+          ({ severity, rule, node_name }) => `${severity} ${rule} ${node_name}`
+        )
+      ).to.deep.equal([
+        'warning bindings-too-complex null',
+        'error css-unsupported plain',
+      ]);
+  });
+
   it('keys with an index step only read what the steps after it reach', () => {
     const item = { style: { display: 'grid' }, c: [{ inner: {} }] };
     const layout = (key: string) => ({
