@@ -8,18 +8,25 @@ defmodule Castmill.Workers.Helpers do
   broadcasts it, see `Castmill.Resources.update_media_transcode/2`). Returns
   `:skip` when the media no longer reserves storage (it is `:ready` or
   `:failed`, or its reservation lapsed), as its job must not bring it back
-  (see `Castmill.Resources.update_media_transcode/2`).
+  (see `Castmill.Resources.update_media_transcode/2`), after deleting the
+  job's staged `input_uri`.
   """
-  def start_transcode(media_id) do
+  def start_transcode(media_id, input_uri \\ nil) do
     case Castmill.Resources.update_media_transcode(media_id,
            status: :transcoding,
            status_message: "0"
          ) do
       :ok ->
-        :ok
+        # Uploads queued before media recorded their staged input don't have
+        # it: record the job's, so it is deleted once the media is final.
+        Castmill.Resources.put_missing_upload_uri(media_id, input_uri)
 
       {:error, :not_transcoding} ->
         Logger.warning("Skipping transcoding job for media #{media_id}: no longer transcoding")
+        # Nothing will transcode the job's input any more. Its media already
+        # released the input it recorded, but an upload queued before media
+        # recorded it (or whose media was deleted) only has it in the job.
+        Castmill.Resources.release_staged_uploads([input_uri])
         :skip
     end
   end

@@ -25,7 +25,7 @@ defmodule Castmill.Workers.VideoTranscoder do
     media_id = media["id"]
 
     # Start by setting media status to :transcoding with progress 0%
-    case Helpers.start_transcode(media_id) do
+    case Helpers.start_transcode(media_id, args["filepath"]) do
       :ok -> transcode(job, args, media_id, organization_id)
       :skip -> {:ok, %{"skipped" => media_id}}
     end

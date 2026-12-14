@@ -172,6 +172,30 @@ defmodule Castmill.Workers.ImageTranscoderTest do
       refute File.exists?(path)
     end
 
+    test "is deleted once ready when the upload did not record it", %{media: media, path: path} do
+      media = media |> Ecto.Changeset.change(upload_uri: nil) |> Repo.update!()
+
+      assert {:ok, %{"status" => "ready"}} =
+               ImageTranscoder.process(job(media, "file://" <> path))
+
+      refute File.exists?(path)
+    end
+
+    test "is deleted when the job is skipped and the upload did not record it", %{
+      media: media,
+      path: path
+    } do
+      # Its reservation lapsed before the job ran, failing the media.
+      media =
+        media |> Ecto.Changeset.change(upload_uri: nil, status: :failed) |> Repo.update!()
+
+      capture_log(fn ->
+        assert {:ok, %{"skipped" => _}} = ImageTranscoder.process(job(media, "file://" <> path))
+      end)
+
+      refute File.exists?(path)
+    end
+
     test "is deleted with its media", %{media: media, path: path} do
       assert {:ok, _} = Resources.delete_media(media)
       refute File.exists?(path)

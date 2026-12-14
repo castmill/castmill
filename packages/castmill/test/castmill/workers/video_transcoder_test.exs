@@ -416,6 +416,45 @@ defmodule Castmill.Workers.VideoTranscoderTest do
       assert Repo.get!(Media, media.id).status == :failed
     end
 
+    test "deletes the staged input of an upload queued without a recorded one",
+         %{media: media} do
+      stub(SystemCmdMock, :cmd, fn "ffprobe", _args, _opts -> {"invalid data", 1} end)
+
+      # Queued before media recorded their staged input (`upload_uri`).
+      assert Repo.get!(Media, media.id).upload_uri == nil
+      path = Path.join(System.tmp_dir!(), "legacy_staged_#{media.id}.mp4")
+      File.write!(path, "video")
+      on_exit(fn -> File.rm(path) end)
+
+      job =
+        BullMQ.Job.new("video_transcoder", "video_transcode", %{
+          "media" => %{"id" => media.id, "organization_id" => media.organization_id},
+          "filepath" => "file://" <> path
+        })
+
+      assert {:error, _} = VideoTranscoder.process(job)
+      assert Repo.get!(Media, media.id).status == :failed
+      refute File.exists?(path)
+    end
+
+    test "deletes the unrecorded staged input of a job whose media was deleted",
+         %{media: media} do
+      # Queued before media recorded their staged input (`upload_uri`).
+      path = Path.join(System.tmp_dir!(), "deleted_staged_#{media.id}.mp4")
+      File.write!(path, "video")
+      on_exit(fn -> File.rm(path) end)
+      assert {:ok, _} = Castmill.Resources.delete_media(media)
+
+      job =
+        BullMQ.Job.new("video_transcoder", "video_transcode", %{
+          "media" => %{"id" => media.id, "organization_id" => media.organization_id},
+          "filepath" => "file://" <> path
+        })
+
+      capture_log(fn -> assert {:ok, %{"skipped" => _}} = VideoTranscoder.process(job) end)
+      refute File.exists?(path)
+    end
+
     test "marks media as failed when ffprobe command crashes", %{media: media} do
       expect(SystemCmdMock, :cmd, fn "ffprobe", _args, _opts ->
         raise RuntimeError, "ffprobe executable is not available"
