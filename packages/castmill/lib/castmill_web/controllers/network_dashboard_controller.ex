@@ -10,7 +10,8 @@ defmodule CastmillWeb.NetworkDashboardController do
 
   All endpoints require the user to be authenticated and be a network admin,
   except those network managers may use too (see `get_staff_network_id/1`):
-  listing, creating and joining organizations (always with time-limited
+  listing the organization roles, listing, creating and joining
+  organizations (always with time-limited
   support access, `Castmill.SupportAccess`) and, for organizations where
   they hold an active support grant or that they created, inviting users
   and managing those invitations.
@@ -695,6 +696,28 @@ defmodule CastmillWeb.NetworkDashboardController do
         conn
         |> put_status(:forbidden)
         |> json(%{error: "You must be a network admin to delete invitations"})
+    end
+  end
+
+  @doc """
+  GET /dashboard/network/roles
+
+  The organization roles network staff can invite with, Castmill's and the
+  addons', without needing a membership in any organization:
+  `{"core_roles": ["admin", ...], "addon_roles": [{"id", "name", "name_key"}]}`.
+  """
+  def list_roles(conn, _params) do
+    with {:ok, _network_id, _role} <- get_staff_network_id(conn) do
+      %{core: core, addon_roles: addon_roles} = Castmill.Organizations.Role.catalog()
+
+      conn
+      |> put_status(:ok)
+      |> json(%{core_roles: core, addon_roles: addon_roles})
+    else
+      {:error, :not_admin} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{error: "You must be network staff to access this resource"})
     end
   end
 

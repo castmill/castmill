@@ -350,6 +350,26 @@ describe('NetworkService', () => {
     });
   });
 
+  describe('listRoles', () => {
+    it('returns the organization roles network staff can invite with', async () => {
+      const catalog = {
+        core_roles: ['admin', 'guest'],
+        addon_roles: [{ id: 'reviewer', name: 'Reviewer', name_key: null }],
+      };
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve(catalog),
+      });
+
+      await expect(NetworkService.listRoles()).resolves.toEqual(catalog);
+      expect(mockFetch).toHaveBeenCalledWith(
+        expect.stringContaining('/dashboard/network/roles'),
+        expect.objectContaining({ method: 'GET' })
+      );
+    });
+  });
+
   describe('listOrganizations', () => {
     it('returns list of organizations', async () => {
       const mockOrganizations = {

@@ -31,6 +31,17 @@ defmodule Castmill.Organizations.Role do
   end
 
   @doc """
+  The role catalog the role pickers offer: Castmill's roles (`core`) and the
+  roles addons add (`addon_roles`, with `:id`, `:name` and `:name_key`).
+  """
+  def catalog do
+    %{
+      core: @core,
+      addon_roles: Enum.map(addon_roles(), &Map.take(&1, [:id, :name, :name_key]))
+    }
+  end
+
+  @doc """
   The core role whose permissions `role` has: the role itself for core
   roles, the role named by its addon for addon roles, nil otherwise.
   """

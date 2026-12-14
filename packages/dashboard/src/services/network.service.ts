@@ -3,6 +3,14 @@ import { HttpError } from '@castmill/ui-common';
 import { handleResponse } from './util';
 
 import { authFetch } from '../components/auth';
+import type { AddonRole } from '../utils/addon-access';
+
+/** The organization roles network staff can invite with. */
+export interface NetworkRoleCatalog {
+  core_roles: string[];
+  addon_roles: AddonRole[];
+}
+
 export interface SocialLinks {
   github?: string;
   twitter?: string;
@@ -677,6 +685,18 @@ export const NetworkService = {
     );
 
     return handleResponse(response, { parse: true });
+  },
+
+  /**
+   * The organization roles network staff can invite with (Castmill's and
+   * the addons'), without needing an organization membership.
+   */
+  async listRoles(): Promise<NetworkRoleCatalog> {
+    const response = await authFetch(`${baseUrl}/dashboard/network/roles`, {
+      method: 'GET',
+    });
+
+    return handleResponse<NetworkRoleCatalog>(response, { parse: true });
   },
 
   /**

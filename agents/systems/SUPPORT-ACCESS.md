@@ -47,6 +47,11 @@ Other rules:
   reads the role with `Networks.lock_network_role/2` (`FOR SHARE` on the
   networks_users row), so a demotion or removal from the network waits for
   a grant being created (and then ends it) instead of racing it.
+  `set_network_role/5` serializes on the network row with
+  `FOR NO KEY UPDATE`, not `FOR UPDATE`: inserting the grant takes a
+  foreign-key `KEY SHARE` lock on the network, which `FOR UPDATE` would
+  block while the role change waits for the membership the grant holds
+  (a deadlock).
 - The network dashboard's create endpoint takes only `name` from managers.
   Admins may also pass `default_role`, `visibility_mode` and a parent
   (`organization_id`), which must be an organization of their network:
@@ -154,7 +159,9 @@ network keeps one admin; admins can't change their own role).
 Network managers may use, in `NetworkDashboardController`
 (`get_staff_network_id/1`): `GET /network/admin-status`,
 `GET /network/organizations`, `POST /network/organizations` (always timed),
-`POST /network/organizations/:id/join` (always timed) and, for organizations
+`POST /network/organizations/:id/join` (always timed),
+`GET /network/roles` (the role catalog, `Role.catalog/0`: core and addon
+roles, also served as `addon_roles` by the permissions endpoint) and, for organizations
 they may onboard, `POST /network/organizations/:id/invitations`,
 `GET /network/invitations` (filtered) and `DELETE /network/invitations/:id`.
 Everything else is admin-only.
@@ -236,7 +243,9 @@ Code lives in `packages/dashboard/src`:
   member/manager/admin (blocked users: member only) and calls
   `PUT /network/users/:id/role`. The invite modal
   (`pages/network/network-invite-modal.tsx`, shared with Organizations)
-  offers every core and addon role (`utils/organization-roles.ts`).
+  offers every core and addon role (`utils/organization-roles.ts`), the
+  addon roles loaded from `GET /network/roles` so staff without any
+  organization membership can invite with them.
 - **Organization → Members.** Support rows show their fixed role with a
   `SupportBadge`; the role is not editable and "Remove" is replaced by
   "Extend", "Make permanent" and "End access", shown per

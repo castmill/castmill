@@ -36,6 +36,9 @@ vi.mock('../../services/network.service', () => ({
     blockOrganization: vi.fn(),
     unblockOrganization: vi.fn(),
     inviteUserToOrganization: vi.fn(),
+    listRoles: vi.fn(() =>
+      Promise.resolve({ core_roles: [], addon_roles: [] })
+    ),
     listIntegrationSettings: vi.fn(() => Promise.resolve([])),
   },
 }));

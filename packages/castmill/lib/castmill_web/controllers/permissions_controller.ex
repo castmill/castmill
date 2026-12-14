@@ -58,11 +58,7 @@ defmodule CastmillWeb.PermissionsController do
           role: role,
           permissions: permissions_map,
           resources: accessible_resources,
-          addon_roles:
-            Enum.map(
-              Castmill.Organizations.Role.addon_roles(),
-              &Map.take(&1, [:id, :name, :name_key])
-            ),
+          addon_roles: Castmill.Organizations.Role.catalog().addon_roles,
           support_access: support_access(organization_id, current_user.id)
         })
       end

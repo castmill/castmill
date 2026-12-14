@@ -24,6 +24,7 @@ vi.mock('@castmill/ui-common', async () => ({
 vi.mock('../../services/network.service', () => ({
   NetworkService: {
     listOrganizations: vi.fn(),
+    listRoles: vi.fn(),
     inviteUserToOrganization: vi.fn(),
   },
 }));
@@ -61,6 +62,54 @@ describe('NetworkInviteModal', () => {
       data: [organization],
       pagination: { page: 1, page_size: 10, total_count: 1, total_pages: 1 },
     });
+    vi.mocked(NetworkService.listRoles).mockResolvedValue({
+      core_roles: ['admin'],
+      addon_roles: [],
+    });
+  });
+
+  it('offers addon roles from the network without organization permissions', async () => {
+    vi.mocked(NetworkService.listRoles).mockResolvedValue({
+      core_roles: ['admin'],
+      addon_roles: [{ id: 'reviewer', name: 'Reviewer', name_key: null }],
+    });
+    vi.mocked(NetworkService.inviteUserToOrganization).mockResolvedValue({
+      success: true,
+      message: 'ok',
+    });
+    const { onInvited } = renderModal({ organization });
+    const view = await modal();
+    await waitFor(() => expect(NetworkService.listRoles).toHaveBeenCalled());
+
+    fireEvent.input(view.getByLabelText('Email Address'), {
+      target: { value: 'owner@customer.com' },
+    });
+    await view.findByRole('option', { name: 'Reviewer' });
+    fireEvent.change(view.getByLabelText('Role'), {
+      target: { value: 'reviewer' },
+    });
+    fireEvent.click(view.getByRole('button', { name: 'Send Invitation' }));
+
+    await waitFor(() => expect(onInvited).toHaveBeenCalled());
+    expect(NetworkService.inviteUserToOrganization).toHaveBeenCalledWith(
+      'org-1',
+      'owner@customer.com',
+      'reviewer'
+    );
+  });
+
+  it('still offers the core roles when the roles cannot be loaded', async () => {
+    vi.mocked(NetworkService.listRoles).mockRejectedValue(new Error('down'));
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    renderModal({ organization });
+    const view = await modal();
+    await waitFor(() => expect(NetworkService.listRoles).toHaveBeenCalled());
+
+    expect(view.getByRole('option', { name: 'Manager' })).toBeInTheDocument();
+    expect(view.queryByRole('option', { name: 'Reviewer' })).toBeNull();
+    consoleError.mockRestore();
   });
 
   it('lets network admins pick the organization', async () => {

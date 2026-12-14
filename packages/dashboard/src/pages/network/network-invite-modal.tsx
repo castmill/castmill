@@ -3,7 +3,7 @@
  * role (core or addon). Network admins pick the organization; network
  * managers invite from an organization they onboard.
  */
-import { Component, Show, createSignal } from 'solid-js';
+import { Component, Show, createResource, createSignal } from 'solid-js';
 import {
   Button,
   ComboBox,
@@ -35,6 +35,16 @@ export const NetworkInviteModal: Component<{
   const [role, setRole] = createSignal('admin');
   const [inviting, setInviting] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
+  // Network staff may belong to no organization, so the addon roles come
+  // from the network, not from the selected organization's permissions.
+  const [roleCatalog] = createResource(async () => {
+    try {
+      return await NetworkService.listRoles();
+    } catch (err) {
+      console.error('Failed to fetch the organization roles:', err);
+      return undefined;
+    }
+  });
 
   const fetchOrganizations = async (
     page: number,
@@ -129,7 +139,10 @@ export const NetworkInviteModal: Component<{
           id="invite-role"
           name="role"
           label={t('network.users.roleLabel')}
-          items={organizationRoleItems(t, store.permissions?.addonRoles)}
+          items={organizationRoleItems(
+            t,
+            roleCatalog()?.addon_roles ?? store.permissions?.addonRoles
+          )}
           defaultValue={role()}
           onSelectChange={(value: string | null) => {
             if (value) setRole(value);

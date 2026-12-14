@@ -451,6 +451,7 @@ defmodule CastmillWeb.Router do
     )
 
     get("/network/users", NetworkDashboardController, :list_users)
+    get("/network/roles", NetworkDashboardController, :list_roles)
     get("/network/invitations", NetworkDashboardController, :list_invitations)
     delete("/network/invitations/:id", NetworkDashboardController, :delete_invitation)
 
