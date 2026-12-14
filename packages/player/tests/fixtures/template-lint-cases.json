@@ -11196,6 +11196,126 @@
       "expected": []
     },
     {
+      "name": "a switch with a default and a cond with both branches are never empty, so a first stops at them",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "layout",
+              "name": "switch",
+              "opts": {
+                "containers": {
+                  "first": [
+                    {
+                      "switch": {
+                        "key": "options.s",
+                        "cases": {
+                          "a": [{ "style": { "display": "flex" } }],
+                          "default": [{ "style": { "display": "block" } }]
+                        }
+                      }
+                    },
+                    [{ "style": { "display": "grid" } }]
+                  ]
+                }
+              }
+            },
+            {
+              "type": "layout",
+              "name": "cond",
+              "opts": {
+                "containers": {
+                  "first": [
+                    {
+                      "cond": {
+                        "key": "options.n",
+                        "gt": 1,
+                        "then": [{ "style": { "display": "flex" } }],
+                        "else": [{ "style": { "display": "block" } }]
+                      }
+                    },
+                    [{ "style": { "display": "grid" } }]
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "a switch without a default and a cond without else may be empty, so a first reads on",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "layout",
+              "name": "switch",
+              "opts": {
+                "containers": {
+                  "first": [
+                    {
+                      "switch": {
+                        "key": "options.s",
+                        "cases": { "a": [{ "style": { "display": "flex" } }] }
+                      }
+                    },
+                    [{ "style": { "display": "grid" } }]
+                  ]
+                }
+              }
+            },
+            {
+              "type": "layout",
+              "name": "cond",
+              "opts": {
+                "containers": {
+                  "first": [
+                    {
+                      "cond": {
+                        "key": "options.n",
+                        "gt": 1,
+                        "then": [{ "style": { "display": "flex" } }]
+                      }
+                    },
+                    [{ "style": { "display": "grid" } }]
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/0/opts/containers/first/1/0/style/display",
+          "node_name": "switch",
+          "params": { "property": "display", "feature": "grid" }
+        },
+        {
+          "severity": "error",
+          "rule": "switch-default",
+          "path": "/template/components/0/opts/containers/first/0/switch",
+          "node_name": "switch",
+          "params": { "key": "options.s" }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/1/opts/containers/first/1/0/style/display",
+          "node_name": "cond",
+          "params": { "property": "display", "feature": "grid" }
+        }
+      ]
+    },
+    {
       "name": "a key default is literal data, never a binding",
       "widget": {
         "template": {

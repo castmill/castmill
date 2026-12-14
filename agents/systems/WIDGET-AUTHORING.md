@@ -451,9 +451,21 @@ fails, so the cleanup row stays and the daily `StorageCleanups.run/1` retries
 it.
 
 Writes that store keys (`put_asset/7`, `Packages.install/3`) first track them
-as deferred (`Packages.track_assets/2`, committed before their transaction),
-so a write that stores a file and then fails or dies before committing leaves
-it to the next release of the slug. Local asset directories
+as deferred (`Packages.with_tracked_assets/4`, committed before their
+transaction), so a write that stores a file and then fails or dies before
+committing leaves it to the next release of the slug. A release running
+between tracking and the writer's slug lock finds the keys unused and forgets
+them, so once the writer holds the slug's asset lock it checks its trackers
+are still there (`Packages.assert_tracked/2`, rolling back and tracking again
+when not) before storing: the lock order is unchanged. An upload's category
+and extension are allow-listed (`PackageProcessor.validate_asset_type/2`)
+before a key is built or tracked, and package installs skip zip entries whose
+path is not a valid storage key (including unnormalized `a//b` or `a/./b`).
+`Packages.asset_key/3` raises for a path that would leave the slug's
+directory. `Castmill.PublicStorage` refuses to store a key with empty, `.` or
+`..` segments (`valid_key?/1`) and never deletes one that could leave the
+storage (`..`, leading `/`, backslash, NUL); unnormalized keys stored by older
+versions are still deleted. Local asset directories
 (`/widget_assets/<slug>/`, ZIP uploads and clones' copies) are written
 after inserting the widget, holding the name lock (`Widget.lock_names/1`)
 until it commits; `Packages.delete_local_assets/1` takes the name lock and
