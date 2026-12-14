@@ -490,6 +490,121 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
           do: refute(text =~ part, String.slice(text, 0, 300))
     end
 
+    test "a clipped query or fragment keeps nothing after a space", ctx do
+      %{"widget" => %{"id" => id}} = create(ctx.secret)
+
+      for separator <- ["?sig=", "#access_token="] do
+        url =
+          "https://files.example.com/x" <>
+            separator <> "first TOPSECRET" <> String.duplicate("a", 150_000)
+
+        text =
+          ctx.secret
+          |> call_tool("patch_widget_draft", %{
+            "widget_id" => id,
+            "base_revision" => 0,
+            "ops" => [%{"op" => "replace", "path" => url, "value" => %{"u" => url}}]
+          })
+          |> error_text()
+
+        assert text =~ "TOPSECRET"
+
+        assert %{data: [action | _]} =
+                 Agents.list_actions(ctx.organization.id, %{"agent_id" => ctx.agent.id})
+
+        assert action.error =~ "invalid path [REDACTED]"
+
+        for logged <- [action.error, Jason.encode!(action.arguments)],
+            part <- ["first", "TOPSECRET"],
+            do: refute(logged =~ part, inspect({separator, String.slice(logged, 0, 300)}))
+      end
+    end
+
+    test "a clipped whole-URL argument keeps no query after a space in its path", ctx do
+      %{"widget" => %{"id" => id}} = create(ctx.secret)
+
+      for separator <- ["?sig=", "#access_token="] do
+        url =
+          "https://files.example.com/x y" <>
+            separator <> "TOPSECRET " <> String.duplicate("a", 150_000)
+
+        text =
+          ctx.secret
+          |> call_tool("patch_widget_draft", %{
+            "widget_id" => id,
+            "base_revision" => 0,
+            "ops" => [%{"op" => "replace", "path" => url, "value" => %{"u" => url}}]
+          })
+          |> error_text()
+
+        assert text =~ "TOPSECRET"
+
+        assert %{data: [action | _]} =
+                 Agents.list_actions(ctx.organization.id, %{"agent_id" => ctx.agent.id})
+
+        assert action.error =~ "invalid path [REDACTED]"
+
+        for logged <- [action.error, Jason.encode!(action.arguments)],
+            do: refute(logged =~ "TOPSECRET", inspect({separator, String.slice(logged, 0, 300)}))
+      end
+    end
+
+    test "a clipped secret value keeps no visible start", ctx do
+      %{"widget" => %{"id" => id}} = create(ctx.secret)
+
+      for token <- [~S(s3c"TOPSECRET), "s3cTOPSECRET"] do
+        token = token <> String.duplicate("a", 150_000)
+
+        text =
+          ctx.secret
+          |> call_tool("patch_widget_draft", %{
+            "widget_id" => id,
+            "base_revision" => 0,
+            "ops" => [
+              %{"op" => "replace", "path" => "bad " <> token, "value" => %{"token" => token}}
+            ]
+          })
+          |> error_text()
+
+        assert text =~ "TOPSECRET"
+
+        assert %{data: [action | _]} =
+                 Agents.list_actions(ctx.organization.id, %{"agent_id" => ctx.agent.id})
+
+        assert action.error =~ "invalid path bad [REDACTED]"
+
+        for part <- ["s3c", "TOPSECRET"],
+            do: refute(action.error =~ part, inspect({part, String.slice(action.error, 0, 300)}))
+      end
+    end
+
+    test "secret values escaped in the error text are redacted", ctx do
+      %{"widget" => %{"id" => id}} = create(ctx.secret)
+
+      for token <- [~S(s3c"TOPSECRET), ~S(s3c\TOPSECRET), "s3c\nTOPSECRET"] do
+        text =
+          ctx.secret
+          |> call_tool("patch_widget_draft", %{
+            "widget_id" => id,
+            "base_revision" => 0,
+            "ops" => [
+              %{"op" => "replace", "path" => "bad " <> token, "value" => %{"token" => token}}
+            ]
+          })
+          |> error_text()
+
+        assert text =~ "TOPSECRET"
+
+        assert %{data: [action | _]} =
+                 Agents.list_actions(ctx.organization.id, %{"agent_id" => ctx.agent.id})
+
+        assert action.error =~ "invalid path bad [REDACTED]"
+
+        for part <- ["s3c", "TOPSECRET"],
+            do: refute(action.error =~ part, inspect({token, action.error}))
+      end
+    end
+
     test "userinfo with control characters keeps no password", ctx do
       %{"widget" => %{"id" => id}} = create(ctx.secret)
 
@@ -619,6 +734,11 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
 
       assert CastmillWeb.MCP.Server.redact_text(["abcSECRET", "SECRETxyz"], "a abcSECRETxyz b") ==
                "a [REDACTED] b"
+    end
+
+    test "a URL query before a clip mark runs to the end of the text" do
+      assert CastmillWeb.MCP.Server.redact_text([], "see https://h/x?sig=a b c…") ==
+               "see https://h/x?[REDACTED]"
     end
 
     test "values longer than the text add no work to its redaction" do

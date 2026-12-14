@@ -405,7 +405,10 @@ defmodule CastmillWeb.MCP.Server do
   # are dropped from every URL found. Error texts may hold URLs clipped by
   # result fitting (`clipped?`), whose userinfo may have been cut before its
   # `@`, so there an authority not followed by a path is dropped, with
-  # everything up to the next pair of slashes.
+  # everything up to the next pair of slashes. A query or fragment there may
+  # have been cut too, before its true end (a space need not end it), so if
+  # a clip mark (`…` or `[truncated`) follows it, it runs to the end of the
+  # text.
   #
   # Detection errs on over-redacting, with one rule that a single linear
   # pass applies (no regex backtracking over unbounded input):
@@ -444,8 +447,8 @@ defmodule CastmillWeb.MCP.Server do
   @url_tail ~r/
     \G(#{@url_host})
     (?:(?!#{@next_url})(?:\\.|[^\s"\\?\#]))*+
-    (?:\?(?:\\.|[^\s\\\#])*+)?
-    (?:\#(?:\\.|[^\s\\])*+)?
+    ((?:\?(?:\\.|[^\s\\\#])*+)?
+    (?:\#(?:\\.|[^\s\\])*+)?)
   /ix
 
   # C0 controls, and their JSON escapes. Escaped backslashes are matched too
@@ -494,11 +497,12 @@ defmodule CastmillWeb.MCP.Server do
 
     normalised = IO.iodata_to_binary([kept, binary_part(text, last, byte_size(text) - last)])
     positions = &for({pos, _} <- :binary.matches(normalised, &1), do: pos)
+    clip = if clipped?, do: positions.(["…", "[truncated"]) |> List.last(), else: nil
     marks = {positions.("@"), positions.(["//", "\\\\", "/\\", "\\/"])}
 
     {spans, _} =
       normalised
-      |> scan_urls(0, marks, clipped?, [])
+      |> scan_urls(0, marks, {clipped?, clip}, [])
       |> Enum.map_reduce({Enum.reverse(shifts), 0}, fn {{pos, len}, kind}, {shifts, removed} ->
         {shifts, from} = removed_before(shifts, pos, removed)
         {shifts, to} = removed_before(shifts, pos + len - 1, from)
@@ -510,7 +514,7 @@ defmodule CastmillWeb.MCP.Server do
 
   # `marks` holds the sorted positions of `@`s and slash pairs at or after
   # `from`; each list only moves forward.
-  defp scan_urls(text, from, {ats, pairs}, clipped?, spans) do
+  defp scan_urls(text, from, {ats, pairs}, {clipped?, clip} = clipping, spans) do
     case Regex.run(@url_prefix, text, offset: from, return: :index) do
       nil ->
         Enum.reverse(spans)
@@ -522,7 +526,10 @@ defmodule CastmillWeb.MCP.Server do
         reach = min(byte_size(text), List.first(pairs, :end))
         at = ats |> Enum.take_while(&(&1 < reach)) |> List.last()
         host = if at, do: at + 1, else: authority
-        [{_, len}, {_, host_len}] = Regex.run(@url_tail, text, offset: host, return: :index)
+
+        [{_, len}, {_, host_len}, {_, query_len}] =
+          Regex.run(@url_tail, text, offset: host, return: :index)
+
         prefix = binary_part(text, start, prefix_len)
 
         {span_end, kind} =
@@ -543,8 +550,17 @@ defmodule CastmillWeb.MCP.Server do
               {host + len, {:url, binary_part(text, start, host + len - start)}}
           end
 
+        # A query or fragment (or one read as userinfo) before a clip mark
+        # may have been cut, so its true end is unknown: it runs to the end.
+        {span_end, kind} =
+          if clip && clip > start && (query_len > 0 or match?({:text, _}, kind)) do
+            {byte_size(text), {:text, redacted(kind)}}
+          else
+            {span_end, kind}
+          end
+
         span = {{start, span_end - start}, kind}
-        scan_urls(text, span_end, {ats, pairs}, clipped?, [span | spans])
+        scan_urls(text, span_end, {ats, pairs}, clipping, [span | spans])
     end
   end
 
@@ -574,6 +590,9 @@ defmodule CastmillWeb.MCP.Server do
 
     IO.iodata_to_binary([parts, binary_part(text, last, byte_size(text) - last)])
   end
+
+  defp redacted({:url, url}), do: redact_url(url)
+  defp redacted({:text, replacement}), do: replacement
 
   defp redact_url(url) do
     {prefix, authority, path, query, fragment} = split_url(url)
@@ -629,43 +648,98 @@ defmodule CastmillWeb.MCP.Server do
   # leave the visible part of a value overlapping another. Instead an
   # Aho-Corasick automaton over the values' bytes finds, in one pass, the
   # longest value ending at each text position; their union is the union of
-  # all matches. Values longer than the text cannot occur in it and are left
-  # out, so a huge argument does not build a huge automaton for a short text.
+  # all matches. Error texts may echo a value escaped (JSON-encoded, or
+  # inspected when not encodable), so its escaped forms are matched too, in
+  # the same pass.
+  #
+  # Result fitting may clip a value, leaving only its start before a clip
+  # mark (`…` or `[truncated`). The automaton's state before each mark is the
+  # longest text ending there that starts some value, so that text is
+  # dropped too. Only the first `byte_size(text)` bytes of a value (or of
+  # an escaped form) can occur in the text, so only they are escaped and
+  # added: a huge argument adds no work for a short text.
   defp value_spans(values, text) do
-    {goto, ends, _next} =
+    size = byte_size(text)
+
+    {goto, ends, depths, _next} =
       values
-      |> Enum.filter(&(byte_size(&1) <= byte_size(text)))
+      |> Enum.flat_map(&[&1 | &1 |> utf8_head(size + 3) |> escaped_forms()])
+      |> Enum.map(&binary_part(&1, 0, min(byte_size(&1), size)))
       |> Enum.uniq()
-      |> Enum.reduce({%{}, %{}, 1}, fn value, {goto, ends, next} ->
-        {state, goto, next} =
-          for <<byte <- value>>, reduce: {0, goto, next} do
-            {state, goto, next} ->
+      |> Enum.reduce({%{}, %{}, %{0 => 0}, 1}, fn value, {goto, ends, depths, next} ->
+        {state, goto, depths, next} =
+          for <<byte <- value>>, reduce: {0, goto, depths, next} do
+            {state, goto, depths, next} ->
               case goto do
-                %{{^state, ^byte} => child} -> {child, goto, next}
-                _ -> {next, Map.put(goto, {state, byte}, next), next + 1}
+                %{{^state, ^byte} => child} ->
+                  {child, goto, depths, next}
+
+                _ ->
+                  depths = Map.put(depths, next, depths[state] + 1)
+                  {next, Map.put(goto, {state, byte}, next), depths, next + 1}
               end
           end
 
-        {goto, Map.put(ends, state, byte_size(value)), next}
+        {goto, Map.put(ends, state, byte_size(value)), depths, next}
       end)
 
     children = Enum.group_by(goto, fn {{state, _}, _} -> state end, fn {{_, b}, c} -> {b, c} end)
     roots = for {_byte, child} <- Map.get(children, 0, []), do: {child, 0}
     automaton = links(roots, {goto, %{0 => 0}, %{0 => 0}}, children, ends)
 
-    {spans, _state, _pos} =
-      for <<byte <- text>>, reduce: {[], 0, 0} do
-        {spans, state, pos} ->
+    clips = for {pos, _} <- :binary.matches(text, ["…", "\n[truncated"]), do: pos
+
+    {spans, _state, _pos, _clips} =
+      for <<byte <- text>>, reduce: {[], 0, 0, clips} do
+        {spans, state, pos, clips} ->
+          {spans, clips} = clipped_prefix(spans, clips, pos, depths[state])
           state = step(automaton, state, byte)
 
           case automaton do
-            {_, _, %{^state => 0}} -> {spans, state, pos + 1}
-            {_, _, %{^state => len}} -> {[{pos + 1 - len, len} | spans], state, pos + 1}
+            {_, _, %{^state => 0}} -> {spans, state, pos + 1, clips}
+            {_, _, %{^state => len}} -> {[{pos + 1 - len, len} | spans], state, pos + 1, clips}
           end
       end
 
     spans
   end
+
+  # The start of a value just before a clip mark at `pos` (`depth` bytes).
+  defp clipped_prefix(spans, [pos | clips], pos, depth) when depth > 0,
+    do: {[{pos - depth, depth} | spans], clips}
+
+  defp clipped_prefix(spans, [pos | clips], pos, _depth), do: {spans, clips}
+  defp clipped_prefix(spans, clips, _pos, _depth), do: {spans, clips}
+
+  # The first `bytes` bytes of a value, without a character they cut (an
+  # escaped form of it is then the start of the escaped value's).
+  defp utf8_head(value, bytes) when byte_size(value) <= bytes, do: value
+
+  defp utf8_head(value, bytes) do
+    head = binary_part(value, 0, bytes)
+
+    Enum.find_value(0..3, head, fn cut ->
+      prefix = binary_part(head, 0, bytes - cut)
+      if String.valid?(prefix), do: prefix
+    end)
+  end
+
+  # A value as it appears inside a JSON string or an inspected one (without
+  # the surrounding quotes).
+  defp escaped_forms(value) do
+    json =
+      case Jason.encode(value) do
+        {:ok, json} -> [unquote_string(json)]
+        {:error, _} -> []
+      end
+
+    [unquote_string(inspect(value, limit: :infinity, printable_limit: :infinity)) | json]
+  end
+
+  defp unquote_string(<<?", rest::binary>>) when byte_size(rest) > 0,
+    do: binary_part(rest, 0, byte_size(rest) - 1)
+
+  defp unquote_string(other), do: other
 
   # Breadth-first, so each state's failure link (its longest proper suffix
   # that is a trie state) is set before its children's.
