@@ -243,7 +243,10 @@ placeholder template that is never played.
     config updates), which first share-locks the widget's slug and the owners
     of the directories the options/data reference, so the trigger only
     re-acquires locks already held (as do writers holding the slug's lock
-    exclusively). Authoring writes follow one lock order: organization,
+    exclusively). Package installs likewise take their own slug exclusively
+    and the owners of the directories the package references shared, all in
+    slug order before any row (`Packages.lock_assets/2`). Authoring writes
+    follow one lock order: organization,
     then the asset locks of every owner the current and the new content
     reference (sorted by slug, plus the widget's own slug), then the widget
     row, then the storage quota lock (uploads; taken once the snapshot has
