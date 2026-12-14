@@ -11215,6 +11215,112 @@
         }
       },
       "expected": []
+    },
+    {
+      "name": "css escapes keep quoted font names and url() contents opaque",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "font-family": "\"Foo\\\" min(\", 'Bar\\' var(x)', \\31 23, sans-serif",
+            "background-image": "url(a\\)var(b.png)"
+          },
+          "components": []
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "a quoted string still open at the end runs to the end of the value",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "font-family": "\"Foo min(",
+            "background-image": "url(a.png), 'b\\"
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "warning",
+          "rule": "font-stack",
+          "path": "/template/style/font-family",
+          "node_name": "root",
+          "params": { "value": "\"Foo min(" }
+        }
+      ]
+    },
+    {
+      "name": "layout containers are never read once zones are set",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "layout",
+              "name": "zoned",
+              "opts": {
+                "zones": { "key": "options.zones" },
+                "containers": [
+                  {
+                    "style": { "display": "grid" },
+                    "rect": { "width": { "key": 5 } }
+                  },
+                  "x"
+                ]
+              }
+            },
+            {
+              "type": "layout",
+              "name": "unzoned",
+              "opts": {
+                "zones": null,
+                "containers": [{ "style": { "display": "grid" } }]
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/1/opts/containers/0/style/display",
+          "node_name": "unzoned",
+          "params": { "feature": "grid", "property": "display" }
+        }
+      ]
+    },
+    {
+      "name": "animations of a component that ignores them are never read",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "video",
+              "name": "vid",
+              "opts": { "url": "https://example.com/a.mp4" },
+              "animations": "fade"
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "warning",
+          "rule": "animations-ignored",
+          "path": "/template/components/0/animations",
+          "node_name": "vid",
+          "params": { "type": "video" }
+        }
+      ]
     }
   ]
 }
