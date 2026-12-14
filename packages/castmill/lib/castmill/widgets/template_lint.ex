@@ -51,6 +51,7 @@ defmodule Castmill.Widgets.TemplateLint do
   @css_window @table["limits"]["cssWindow"]
   @css_break @table["cssBreak"]
   @render_budget {__MODULE__, :render_budget}
+  @outcome_budget {__MODULE__, :outcome_budget}
   @too_complex {__MODULE__, :too_complex}
   @video_decoders @table["limits"]["videoDecoders"]
   # Whole numbers below this print alike in both implementations.
@@ -123,6 +124,7 @@ defmodule Castmill.Widgets.TemplateLint do
     }
 
     Process.put(@render_budget, @rendered_bytes)
+    Process.put(@outcome_budget, @rendered_bytes)
 
     try do
       {findings, data_keys} = walk(template, "/template", ctx, {[], []})
@@ -144,6 +146,7 @@ defmodule Castmill.Widgets.TemplateLint do
       end
     after
       Process.delete(@render_budget)
+      Process.delete(@outcome_budget)
       Process.delete(@too_complex)
     end
   end
@@ -481,25 +484,47 @@ defmodule Castmill.Widgets.TemplateLint do
   # key's `default` it never walks. `elements`: what a list `item` resolves against, nil
   # when the list elements are data (or outside an item).
   defp outcomes(value, path, walked, elements \\ nil) do
-    case if(is_map(value), do: binding_kind(value)) do
-      nil ->
-        [{value, path, walked}]
+    reach(
+      case if(is_map(value), do: binding_kind(value)) do
+        nil ->
+          [{value, path, walked}]
 
-      "key" ->
-        element_reads(value, path, elements)
+        "key" ->
+          element_reads(value, path, elements)
 
-      "list" ->
-        [{:unknown, path, walked}]
+        "list" ->
+          [{:unknown, path, walked}]
 
-      _kind ->
-        [
-          {:unknown, path, walked}
-          | for(
-              {_at, _child, found} <- resolved_children(value, path, walked, elements),
-              outcome <- found,
-              do: outcome
-            )
-        ]
+        _kind ->
+          [
+            {:unknown, path, walked}
+            | for(
+                {_at, _child, found} <- resolved_children(value, path, walked, elements),
+                outcome <- found,
+                do: outcome
+              )
+          ]
+      end
+    )
+  end
+
+  # Listing outcomes costs one unit of a budget of `renderedBytes` per check for each
+  # outcome a value lists and each value a key step reads, so their work is bounded
+  # however often switch cases, cond branches or first entries read the same list
+  # elements. Past it no opt item entry reads list elements (`opt_item_entries`) and the
+  # template is `bindings-too-complex`.
+  defp reach(found) do
+    case Process.get(@outcome_budget) do
+      :unbounded ->
+        found
+
+      budget ->
+        # Spent even past the budget, as in the player, so once it runs out every later
+        # listing stops at its first outcome.
+        left = budget - length(found)
+        Process.put(@outcome_budget, left)
+        if left < 0, do: throw(@too_complex)
+        found
     end
   end
 
@@ -559,6 +584,8 @@ defmodule Castmill.Widgets.TemplateLint do
         steps
         |> Enum.with_index()
         |> Enum.reduce({elements, false}, fn {step, i}, {found, fails} ->
+          reach(found)
+
           # `seen`: the paths this step already listed, so each nested literal is
           # enumerated once per step however many of `found` it is nested in.
           {next, _seen, fails} =
@@ -623,8 +650,10 @@ defmodule Castmill.Widgets.TemplateLint do
   # arrays its switch cases, cond branches, reachable first entries and key `default` can
   # resolve to, and a list binding's (without a string `join`): each literal its `item`
   # can resolve to against the list's elements, else each literal its `items` can
-  # (`resolveDeep`; `binding` walks list items as non-data).
-  defp reachable_entries(value, path) do
+  # (`resolveDeep`; `binding` walks list items as non-data). Without `read_elements`, an
+  # `item` resolves as if the elements were data: work linear in the value, and still every
+  # entry `binding` does not walk (those read from elements it walks as list items).
+  defp reachable_entries(value, path, read_elements \\ true) do
     case if(is_map(value), do: binding_kind(value)) do
       nil ->
         if is_list(value),
@@ -633,26 +662,33 @@ defmodule Castmill.Widgets.TemplateLint do
 
       "key" ->
         if Map.has_key?(value, "default"),
-          do: reachable_entries(value["default"], join(path, "default")),
+          do: reachable_entries(value["default"], join(path, "default"), read_elements),
           else: []
 
       "list" ->
-        list_entries(value["list"], join(path, "list"))
+        list_entries(value["list"], join(path, "list"), read_elements)
 
       _kind ->
         for {at, child, _found} <- resolved_children(value, path, false),
-            found <- reachable_entries(child, at),
+            found <- reachable_entries(child, at, read_elements),
             do: found
     end
   end
 
-  defp list_entries(%{"join" => separator}, _path) when is_binary(separator), do: []
+  defp list_entries(%{"join" => separator}, _path, _read_elements) when is_binary(separator),
+    do: []
 
-  defp list_entries(list, path) do
+  defp list_entries(list, path, read_elements) do
     elements = list_elements(list, path)
 
     if Map.has_key?(list, "item"),
-      do: reachable_literals(list["item"], join(path, "item"), false, elements),
+      do:
+        reachable_literals(
+          list["item"],
+          join(path, "item"),
+          false,
+          if(read_elements, do: elements)
+        ),
       else: for({v, _at, _w} = found <- elements || [], v != :unknown, do: found)
   end
 
@@ -671,10 +707,26 @@ defmodule Castmill.Widgets.TemplateLint do
   # and whether `binding` already walks them: the player resolves only their listed fields.
   defp opt_item_entries(%{"opts" => opts}, opt, path)
        when is_map(opts) and is_map_key(opts, opt) do
-    for {entry, at, walked} <- reachable_entries(opts[opt], join(path, ["opts", opt])),
-        is_map(entry),
-        uniq: true,
-        do: {entry, at, walked}
+    at = join(path, ["opts", opt])
+
+    reached =
+      try do
+        reachable_entries(opts[opt], at)
+      catch
+        @too_complex ->
+          # Past the outcome budget the entries are listed without reading list elements,
+          # unbudgeted as that work is linear, so the walk still checks every entry's fields.
+          Process.put(@too_complex, true)
+          left = Process.put(@outcome_budget, :unbounded)
+
+          try do
+            reachable_entries(opts[opt], at, false)
+          after
+            Process.put(@outcome_budget, left)
+          end
+      end
+
+    for {entry, at, walked} <- reached, is_map(entry), uniq: true, do: {entry, at, walked}
   end
 
   defp opt_item_entries(_node, _opt, _path), do: []
@@ -794,6 +846,7 @@ defmodule Castmill.Widgets.TemplateLint do
       [@unknown]
     else
       value
+      |> shared_reads()
       |> assignments(
         %{cases: %{}, keys: %{}, element: nil, top: true},
         &(&2 == :case or not own_key?(&1))
@@ -836,26 +889,60 @@ defmodule Castmill.Widgets.TemplateLint do
   # Every combination of the cases of the keys several switches read, then of the states
   # of the keys several key bindings or fmt placeholders read. Keys that would make more
   # than `cssCandidates` combinations stay independent (more texts, never fewer).
-  defp assignments(value, base, keep) do
+  #
+  # Each key it considers costs a byte of the render budget.
+  defp assignments({cases, keys}, base, keep) do
+    spend("", length(cases) + length(keys))
+
+    all =
+      for {key, labels} <- cases, keep.(key, :case), reduce: [base] do
+        all -> expand(all, labels, &put_in(&1, [:cases, key], &2))
+      end
+
+    for key <- keys, keep.(key, :key), reduce: all do
+      all -> expand(all, @key_states, &put_in(&1, [:keys, key], &2))
+    end
+  end
+
+  # The keys several switches in a value read, with the labels of their cases (and nil:
+  # `default`), and the keys several key bindings or fmt placeholders read, each sorted
+  # (`reads`). A list finds them once for all its elements.
+  defp shared_reads(value) do
     found = reads(value)
     cases = for {:case, key, labels} <- found, do: {key, labels}
     switch_reads = Enum.frequencies_by(cases, &elem(&1, 0))
     key_reads = Enum.frequencies(for {:key, key} <- found, do: key)
 
     labels =
-      Enum.reduce(cases, %{}, fn {key, names}, acc ->
-        Map.put(acc, key, Enum.uniq(Map.get(acc, key, [nil]) ++ names) -- ["default"])
+      cases
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Map.new(fn {key, names} ->
+        {key, Enum.uniq([nil | Enum.concat(names)]) -- ["default"]}
       end)
 
-    all =
-      for key <- sorted_keys(switch_reads),
-          switch_reads[key] > 1 and keep.(key, :case),
-          reduce: [base] do
-        all -> expand(all, labels[key], &put_in(&1, [:cases, key], &2))
-      end
+    {for(key <- sorted_keys(switch_reads), switch_reads[key] > 1, do: {key, labels[key]}),
+     for(key <- sorted_keys(key_reads), key_reads[key] > 1, do: key)}
+  end
 
-    for key <- sorted_keys(key_reads), key_reads[key] > 1 and keep.(key, :key), reduce: all do
-      all -> expand(all, @key_states, &put_in(&1, [:keys, key], &2))
+  # Whether a text or key in a value holds `text` (as its JSON would). Each value it
+  # reads costs a byte of the render budget.
+  defp mentions?(value, text) do
+    spend("", 1)
+
+    cond do
+      is_binary(value) ->
+        String.contains?(value, text)
+
+      is_list(value) ->
+        Enum.reduce(value, false, &(mentions?(&1, text) or &2))
+
+      is_map(value) ->
+        Enum.reduce(value, false, fn {key, v}, found ->
+          mentions?(v, text) or String.contains?(key, text) or found
+        end)
+
+      true ->
+        false
     end
   end
 
@@ -866,10 +953,15 @@ defmodule Castmill.Widgets.TemplateLint do
   end
 
   # Every switch in a value (its key and case labels), and every key a key binding or
-  # fmt placeholder reads.
-  defp reads(value) when is_list(value), do: Enum.flat_map(value, &reads/1)
+  # fmt placeholder reads. Each value it reads costs a byte of the render budget.
+  defp reads(value) do
+    spend("", 1)
+    value_reads(value)
+  end
 
-  defp reads(value) when is_map(value) do
+  defp value_reads(value) when is_list(value), do: Enum.flat_map(value, &reads/1)
+
+  defp value_reads(value) when is_map(value) do
     switch =
       case value do
         %{"switch" => %{"key" => key, "cases" => cases}} when is_binary(key) and is_map(cases) ->
@@ -889,7 +981,7 @@ defmodule Castmill.Widgets.TemplateLint do
     switch ++ keys ++ Enum.flat_map(child_bindings(value), &reads(elem(&1, 1)))
   end
 
-  defp reads(_value), do: []
+  defp value_reads(_value), do: []
 
   defp renderings(value, at) do
     texts = rendered(value, at)
@@ -1029,8 +1121,8 @@ defmodule Castmill.Widgets.TemplateLint do
   # element key pick the same case, unless the element's literal already picks their
   # label (`literal_label`, the switch `rendered`). Element keys read twice stay independent: each may read
   # any text of a literal element.
-  defp item_renderings(item, at) do
-    item
+  defp item_renderings(item, shared, at) do
+    shared
     |> assignments(at, fn key, kind ->
       kind == :case and own_key?(key) and literal_label(key, %{}, at) == :unknown
     end)
@@ -1130,8 +1222,10 @@ defmodule Castmill.Widgets.TemplateLint do
   # or else any element anywhere. A list of
   # elements only known on the player can have any length.
   defp list_renderings(list, at) do
+    shared = if Map.has_key?(list, "item"), do: shared_reads(list["item"])
+
     render = fn
-      element when is_map_key(list, "item") -> item_renderings(list["item"], in_list(at, element))
+      element when shared != nil -> item_renderings(list["item"], shared, in_list(at, element))
       {:literal, value, outer} -> renderings(value, outer)
       {:unknown, texts} -> Enum.uniq([@unknown | texts])
     end
@@ -1158,8 +1252,7 @@ defmodule Castmill.Widgets.TemplateLint do
 
       {:values, values, outer} ->
         # Elements render once in all when no `$` reads them.
-        same =
-          Map.has_key?(list, "item") and not String.contains?(Jason.encode!(list["item"]), "$")
+        same = shared != nil and not mentions?(list["item"], "$")
 
         {parts, _once} =
           Enum.map_reduce(values, nil, fn value, once ->
