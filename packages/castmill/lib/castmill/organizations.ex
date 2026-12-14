@@ -1122,6 +1122,7 @@ defmodule Castmill.Organizations do
         # status defaults to "invited", unless you override it
       })
       |> Ecto.Changeset.put_change(:invited_by_id, opts[:invited_by])
+      |> Ecto.Changeset.put_change(:excludes_staff, Keyword.get(opts, :excludes_staff, false))
     end)
     # 3b) The inviter may still invite, now that it is written
     |> Ecto.Multi.run(:authorize, fn _repo, %{invitation: invitation} ->
@@ -1570,13 +1571,25 @@ defmodule Castmill.Organizations do
     Repo.transaction(fn ->
       # The organization's members lock comes first (as for invites and
       # resends), then the invitation's row lock.
-      organization_id =
-        Repo.one(
-          from(i in OrganizationsInvitation,
-            where: i.token == ^token,
-            select: i.organization_id
-          )
-        )
+      {organization_id, network_role} =
+        case Repo.one(
+               from(i in OrganizationsInvitation,
+                 join: o in assoc(i, :organization),
+                 where: i.token == ^token,
+                 select: {i.organization_id, i.excludes_staff, o.network_id}
+               )
+             ) do
+          nil ->
+            {nil, nil}
+
+          # The user's network role, locked before the members lock (the
+          # global lock order) so it cannot change until this commits.
+          {organization_id, true, network_id} ->
+            {organization_id, Castmill.Networks.lock_network_role(user_id, network_id)}
+
+          {organization_id, false, _network_id} ->
+            {organization_id, nil}
+        end
 
       if organization_id, do: lock_members(organization_id)
 
@@ -1616,6 +1629,11 @@ defmodule Castmill.Organizations do
             # accept it, whatever their account's email is now.
             not is_nil(invitation.invited_by_id) and invitation.invited_by_id == user_id ->
               Repo.rollback(:own_invitation)
+
+            # Staff join with support access, never through an invitation
+            # that excludes them, whatever their account's email is now.
+            invitation.excludes_staff and network_role in [:admin, :manager] ->
+              Repo.rollback(:staff_invitee)
 
             # The role's addon may have been removed since the invitation.
             Castmill.Organizations.Role.cast(invitation.role) == :error ->

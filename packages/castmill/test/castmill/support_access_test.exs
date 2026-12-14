@@ -657,6 +657,40 @@ defmodule Castmill.SupportAccessTest do
       {:ok, token} = onboard_invite(org, manager, invitee.email, :manager)
       assert {:ok, _} = Organizations.accept_invitation(token, invitee.id)
     end
+
+    # A manager's invitation goes to a non-staff address, but staff could
+    # change their account email to it: it still gives them no membership.
+    test "of a manager cannot be accepted by network staff", %{
+      organization: org,
+      manager: manager,
+      network_admin: network_admin
+    } do
+      grant!(org, manager, origin: :onboarding)
+      other_manager = user_fixture(%{network_id: org.network_id, network_role: :manager})
+
+      for staff <- [other_manager, network_admin] do
+        mailbox = "mailbox-#{staff.email}"
+        {:ok, token} = onboard_invite(org, manager, mailbox, :manager)
+        {:ok, _} = Accounts.update_user(staff, %{email: mailbox})
+
+        assert {:error, :staff_invitee} = Organizations.accept_invitation(token, staff.id)
+        assert Organizations.get_user_role(org.id, staff.id) == nil
+      end
+
+      invitee = user_fixture(%{network_id: org.network_id})
+      {:ok, token} = onboard_invite(org, manager, invitee.email, :manager)
+      assert {:ok, _} = Organizations.accept_invitation(token, invitee.id)
+      assert Organizations.get_user_role(org.id, invitee.id) == :admin
+    end
+
+    test "of a network admin can be accepted by network staff", %{
+      organization: org,
+      manager: manager,
+      network_admin: network_admin
+    } do
+      {:ok, token} = onboard_invite(org, network_admin, manager.email, :admin)
+      assert {:ok, _} = Organizations.accept_invitation(token, manager.id)
+    end
   end
 
   describe "extend/3" do

@@ -884,6 +884,11 @@ defmodule CastmillWeb.OrganizationController do
         |> put_status(:forbidden)
         |> json(%{error: "quota_exceeded"})
 
+      {:error, :staff_invitee} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{error: "staff_invitee"})
+
       {:error, _} ->
         conn
         |> put_status(:bad_request)

@@ -227,10 +227,14 @@ defmodule Castmill.SupportAccess do
   again inside the invitation's transaction: the user's network membership
   is locked before the organization members lock, as the global lock order
   requires, and `lock_can_onboard?/4` runs once the invitation is written.
-  The invitation records its sender (`invited_by`), who may not accept it.
+  The invitation records its sender (`invited_by`), who may not accept it,
+  and a manager's invitation excludes network staff (`excludes_staff`), who
+  may not accept it either: managers give staff support access only.
   """
-  def onboard_invite_opts(user_id, %Organization{} = organization, role),
-    do: [invited_by: user_id] ++ onboard_opts(user_id, organization.network_id, role)
+  def onboard_invite_opts(user_id, %Organization{} = organization, role) do
+    [invited_by: user_id, excludes_staff: role == :manager] ++
+      onboard_opts(user_id, organization.network_id, role)
+  end
 
   @doc """
   The `before_lock:` and `authorize:` options of `onboard_invite_opts/3`, for

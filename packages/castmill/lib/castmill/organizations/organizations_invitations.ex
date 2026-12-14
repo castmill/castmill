@@ -16,6 +16,10 @@ defmodule Castmill.Organizations.OrganizationsInvitation do
     field :membership_duration_seconds, :integer
     # Who sent it (nil for older invitations): they may not accept it.
     field :invited_by_id, Ecto.UUID
+    # Network staff of the organization's network may not accept it (set on
+    # network managers' onboarding invitations, see
+    # `SupportAccess.onboard_invite_opts/3`).
+    field :excludes_staff, :boolean, default: false
 
     belongs_to :organization, Castmill.Organizations.Organization,
       type: Ecto.UUID,

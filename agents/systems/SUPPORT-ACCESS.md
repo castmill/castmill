@@ -49,6 +49,16 @@ and `Teams.accept_invitation/2` refuse it to its sender
 (`{:error, :own_invitation}`), whatever the sender's email is by then: an
 invitation gives access to someone else, so changing one's account email
 to the invited address does not turn it into one's own access.
+For the same reason a manager's invitation excludes network staff
+(`excludes_staff`, set by `SupportAccess.onboard_invite_opts/3` for the
+`:manager` role): `Organizations.accept_invitation/2` refuses it to anyone
+who is an admin or manager of the organization's network
+(`{:error, :staff_invitee}`, 403), whatever their account's email is now.
+It reads the accepting user's role with `Networks.lock_network_role/2`
+before the members lock (the global lock order below), so a promotion
+waits for the acceptance or commits first and refuses it. Staff join with
+support access or, as network admins, permanently (`Organizations.join/3`);
+network admins' invitations do not exclude staff.
 
 Other rules:
 
@@ -235,8 +245,9 @@ Grant creation (`grant_in_transaction/3`) locks the user's active grants in
 the organization, then the organization row (`FOR KEY SHARE`), and only then
 deletes an expired membership and inserts the grant, so it never holds a
 membership row while waiting for an organization being deleted.
-`Organizations.accept_invitation/2` likewise locks the organization row
-after the members lock and before the invitation row, and
+`Organizations.accept_invitation/2` (after the accepting user's
+networks_users row, for an invitation that excludes staff) likewise locks
+the organization row after the members lock and before the invitation row, and
 `Organizations.join/3` (a permanent join, which may replace an expired,
 unswept support membership) before that membership, as deletion's
 cascade reaches the invitation and membership rows only after it locks the
