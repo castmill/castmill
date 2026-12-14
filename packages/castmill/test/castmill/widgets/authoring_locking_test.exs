@@ -91,6 +91,29 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     end
   end
 
+  # Waits for each of `sessions` (backend pids, see `session/0`) to wait for a
+  # lock. Unlike `await_lock_waiters/1`, sessions of other tests waiting for
+  # their own locks don't count.
+  defp await_waiting(sessions, attempts \\ 100) do
+    %{rows: [[waiting]]} =
+      Repo.query!(
+        "SELECT count(DISTINCT pid) FROM pg_locks WHERE NOT granted AND pid = ANY($1)",
+        [sessions]
+      )
+
+    cond do
+      waiting == length(sessions) -> :ok
+      attempts == 0 -> flunk("Expected #{length(sessions)} sessions waiting, got #{waiting}")
+      true -> Process.sleep(20) && await_waiting(sessions, attempts - 1)
+    end
+  end
+
+  # The backend pid of the calling process's database session.
+  defp session do
+    %{rows: [[pid]]} = Repo.query!("SELECT pg_backend_pid()")
+    pid
+  end
+
   test "a discard waiting for a publish resets to the version it records", %{
     organization: organization
   } do
@@ -863,7 +886,10 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     # owner's asset lock, which then takes the name lock.
     holder = start_holder()
     Postgrex.query!(holder, "BEGIN", [])
-    Postgrex.query!(holder, "SELECT pg_advisory_xact_lock(hashtext($1))", ["widget-package:#{owner}"])
+
+    Postgrex.query!(holder, "SELECT pg_advisory_xact_lock(hashtext($1))", [
+      "widget-package:#{owner}"
+    ])
 
     upload =
       Task.async(fn ->
@@ -962,6 +988,74 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert {:ok, _} = Task.await(deletion, 10_000)
     refute Repo.get(Widget, source.id)
     refute Repo.get(Widget, cloned.id)
+  end
+
+  test "concurrent clones can't copy local assets past the storage quota together", %{
+    organization: organization
+  } do
+    alias Castmill.Widgets.AssetStorage
+
+    # A ZIP-uploaded widget whose local assets fit the quota once, not twice.
+    Castmill.Quotas.set_organization_quota(organization.id, :storage, 1)
+    slug = "zip-#{System.unique_integer([:positive])}"
+    url = "#{AssetStorage.widget_assets_url(slug)}/images/a.png"
+    file = Path.join(AssetStorage.widget_assets_dir(slug), "images/a.png")
+    File.mkdir_p!(Path.dirname(file))
+    File.write!(file, :binary.copy("a", 600_000))
+    # Files only: the network's deletion deletes the rows counting them.
+    on_exit(fn -> File.rm_rf!(AssetStorage.widget_assets_dir(slug)) end)
+
+    source =
+      widget_fixture(%{
+        is_system: false,
+        slug: slug,
+        organization_id: organization.id,
+        template: %{"type" => "image", "name" => "i", "opts" => %{"url" => url}}
+      })
+
+    # The clones wait for the storage quota lock another session holds (or
+    # for the first one), then check the quota one after the other.
+    holder = start_holder()
+    Postgrex.query!(holder, "BEGIN", [])
+
+    Postgrex.query!(holder, "SELECT pg_advisory_xact_lock(hashtext($1))", [
+      "storage-quota:#{organization.network_id}"
+    ])
+
+    test_pid = self()
+
+    clones =
+      for _ <- 1..2 do
+        Task.async(fn ->
+          :ok = Sandbox.checkout(Repo, sandbox: false)
+          send(test_pid, {:session, session()})
+          Authoring.clone(organization.id, nil, source.id)
+        end)
+      end
+
+    sessions =
+      for _ <- clones do
+        assert_receive {:session, session}, 5_000
+        session
+      end
+
+    await_waiting(sessions)
+    Postgrex.query!(holder, "COMMIT", [])
+
+    results = Enum.map(clones, &Task.await(&1, 10_000))
+
+    for {:ok, %{widget: clone}} <- results,
+        do: on_exit(fn -> File.rm_rf!(AssetStorage.widget_assets_dir(clone.slug)) end)
+
+    outcomes =
+      Enum.map(results, fn
+        {:ok, _} -> :ok
+        {:error, reason} -> reason
+      end)
+
+    assert Enum.sort(outcomes) == [:ok, :quota_exceeded]
+
+    assert Authoring.storage_used(organization.id) == 600_000
   end
 
   test "an upload records the network its organization is moving to", %{
@@ -1099,13 +1193,15 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     fixture =
       Task.async(fn ->
         :ok = Sandbox.checkout(Repo, sandbox: false)
+        send(test_pid, {:session, session()})
 
         Authoring.put_fixture(org_id, nil, widget.id, "Flags", %{
           "data" => %{"flag" => "yes"}
         })
       end)
 
-    await_lock_waiters(1)
+    assert_receive {:session, fixture_session}, 5_000
+    await_waiting([fixture_session])
     send(schema_change.pid, :finish)
     assert {:ok, :ok} = Task.await(schema_change)
 

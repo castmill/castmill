@@ -575,22 +575,28 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     end)
   end
 
-  test "clones of ZIP-uploaded widgets get their own copy of its local assets", ctx do
+  # An organization widget uploaded as a ZIP, its image asset (`bytes` long)
+  # kept in its local assets directory.
+  defp zip_widget(ctx, bytes \\ 10) do
     slug = "zip-#{System.unique_integer([:positive])}"
     url = "#{AssetStorage.widget_assets_url(slug)}/images/a.png"
     file = Path.join(AssetStorage.widget_assets_dir(slug), "images/a.png")
     File.mkdir_p!(Path.dirname(file))
-    File.write!(file, image(10))
+    File.write!(file, image(bytes))
     on_exit(fn -> AssetStorage.delete_assets(slug) end)
 
-    source =
-      widget_fixture(%{
-        is_system: false,
-        slug: slug,
-        organization_id: ctx.organization.id,
-        icon: url,
-        template: %{"type" => "image", "name" => "i", "opts" => %{"url" => url}}
-      })
+    widget_fixture(%{
+      is_system: false,
+      slug: slug,
+      organization_id: ctx.organization.id,
+      icon: url,
+      template: %{"type" => "image", "name" => "i", "opts" => %{"url" => url}}
+    })
+  end
+
+  test "clones of ZIP-uploaded widgets get their own copy of its local assets", ctx do
+    source = zip_widget(ctx)
+    slug = source.slug
 
     {:ok, %{widget: clone, draft: draft}} =
       Authoring.clone(ctx.organization.id, ctx.user.id, source.id)
@@ -602,6 +608,61 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
 
     AssetStorage.delete_assets(slug)
     assert File.exists?(Path.join(AssetStorage.widget_assets_dir(clone.slug), "images/a.png"))
+  end
+
+  test "a clone's copy of local assets counts in the storage quota until it is deleted", ctx do
+    Quotas.set_organization_quota(ctx.organization.id, :storage, 1)
+    source = zip_widget(ctx, 600_000)
+    size = byte_size(image(600_000))
+
+    {:ok, %{widget: clone}} = Authoring.clone(ctx.organization.id, ctx.user.id, source.id)
+    on_exit(fn -> AssetStorage.delete_assets(clone.slug) end)
+
+    assert Authoring.storage_used(ctx.organization.id) == size
+    assert Authoring.network_storage_used(ctx.network.id) == size
+
+    # A second copy no longer fits.
+    assert {:error, :quota_exceeded} =
+             Authoring.clone(ctx.organization.id, ctx.user.id, source.id)
+
+    Packages.delete_local_assets(clone.slug)
+    assert Authoring.storage_used(ctx.organization.id) == 0
+  end
+
+  test "a clone reserves its copy of local assets under the storage quota lock", ctx do
+    source = zip_widget(ctx)
+
+    queries =
+      record_queries(fn ->
+        {:ok, %{widget: clone}} = Authoring.clone(ctx.organization.id, ctx.user.id, source.id)
+        on_exit(fn -> AssetStorage.delete_assets(clone.slug) end)
+      end)
+
+    quota = Enum.find_index(queries, &(&1 == {:lock, "storage-quota:#{ctx.network.id}"}))
+    names = Enum.find_index(queries, &(&1 == {:lock, "widget-names"}))
+    assert quota && names && quota < names
+  end
+
+  test "a clone whose local-asset URLs get longer is checked against the byte budget", ctx do
+    source = zip_widget(ctx)
+    prefix = AssetStorage.widget_assets_url(source.slug) <> "/"
+    # Just under the budget with the source's URLs; the clone's slug, from a
+    # long name, makes every one of them longer.
+    refs = String.duplicate(prefix, div(7_900_000, byte_size(prefix)))
+    name = "A long widget name that makes a longer slug #{System.unique_integer([:positive])}"
+
+    Repo.update_all(from(w in Castmill.Widgets.Widget, where: w.id == ^source.id),
+      set: [
+        name: name,
+        template: %{"type" => "image", "name" => refs, "opts" => %{"url" => prefix <> "a.png"}}
+      ]
+    )
+
+    assert {:error, {:invalid_document, "the draft would exceed " <> _}} =
+             Authoring.clone(ctx.organization.id, ctx.user.id, source.id)
+
+    refute Repo.get_by(Castmill.Widgets.Widget, name: name <> " (2)")
+    assert Authoring.storage_used(ctx.organization.id) == 0
   end
 
   test "designer uploads are stored with the MIME type of their file name", ctx do

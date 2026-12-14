@@ -100,6 +100,42 @@ defmodule Castmill.Widgets.Authoring.Ops do
 
   def apply_ops(_document, _ops), do: {:error, {:invalid_op, nil, "ops must be a list"}}
 
+  @doc """
+  Checks a whole document, as a new draft gets it, against the budget ops keep
+  (see the moduledoc), counting the `$id` that `assign_ids/1` will give each
+  node without a valid, unique one. Returns `:ok` or `{:error, message}`.
+  """
+  def check_budget(document) do
+    template = document["template"]
+    nodes = within_depth?(template) && nodes(template)
+
+    cond do
+      nodes == false ->
+        {:error, "the template would nest nodes more than #{@max_depth} levels deep"}
+
+      length(nodes) > @max_nodes ->
+        {:error, "the template would exceed #{@max_nodes} nodes"}
+
+      json_bytes(document) + @node_bytes * new_ids(nodes) > @max_bytes ->
+        {:error, "the draft would exceed #{@max_bytes} bytes"}
+
+      true ->
+        :ok
+    end
+  end
+
+  # How many of `nodes` `assign_ids/1` gives a new `$id`.
+  defp new_ids(nodes) do
+    {count, _taken} =
+      Enum.reduce(nodes, {0, MapSet.new()}, fn {_segs, node}, {count, taken} ->
+        if free_id?(node["$id"], taken),
+          do: {count, MapSet.put(taken, node["$id"])},
+          else: {count + 1, taken}
+      end)
+
+    count
+  end
+
   defp apply_op(doc, %{"op" => "add", "path" => path} = op) when is_map_key(op, "value") do
     with {:ok, segs, fixed} <- target(doc, path),
          {:ok, new_doc, landed, written} <- add(doc, segs, op["value"]) do
