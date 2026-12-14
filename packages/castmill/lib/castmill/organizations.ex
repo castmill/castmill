@@ -1613,7 +1613,9 @@ defmodule Castmill.Organizations do
 
         invitation ->
           cond do
-            OrganizationsInvitation.expired?(invitation) ->
+            # By the database clock, now that the invitation is locked, so
+            # waiting for the locks counts.
+            Repo.expired?(invitation.expires_at) ->
               Repo.rollback(:expired)
 
             invitation.status == "accepted" ->

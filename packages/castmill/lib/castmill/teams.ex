@@ -935,8 +935,6 @@ defmodule Castmill.Teams do
   # then their team memberships, never leaves a membership behind.
   def accept_invitation(token, user_id) do
     Repo.transaction(fn ->
-      now = DateTime.utc_now()
-
       # For an invitation that excludes staff, whether the user is staff
       # without a permanent membership, read from rows locked before the
       # invitation row (the global lock order) so it holds until this commits.
@@ -953,30 +951,35 @@ defmodule Castmill.Teams do
 
       case Repo.update_all(
              from(i in Invitation,
-               where:
-                 i.token == ^token and i.status == "invited" and
-                   (is_nil(i.expires_at) or i.expires_at > ^now),
+               where: i.token == ^token and i.status == "invited",
                select: i
              ),
              set: [status: "accepted"]
            ) do
-        # An invitation gives access to someone else: its sender may not
-        # accept it, whatever their account's email is now.
-        {1, [%Invitation{invited_by_id: ^user_id}]} ->
-          Repo.rollback(:own_invitation)
-
-        # Staff join with support access, never through an invitation that
-        # excludes them, whatever their account's email is now.
-        {1, [%Invitation{excludes_staff: true}]} when staff_invitee? ->
-          Repo.rollback(:staff_invitee)
-
         {1, [invitation]} ->
-          # Convert atom role to string for add_user_to_team
-          role = Atom.to_string(invitation.role)
+          cond do
+            # Judged once every lock is held, so waiting for them counts.
+            Repo.expired?(invitation.expires_at) ->
+              Repo.rollback("Invalid token")
 
-          case add_user_to_team(invitation.team_id, user_id, role) do
-            {:ok, _} -> invitation
-            {:error, changeset} -> Repo.rollback(changeset)
+            # An invitation gives access to someone else: its sender may not
+            # accept it, whatever their account's email is now.
+            invitation.invited_by_id == user_id ->
+              Repo.rollback(:own_invitation)
+
+            # Staff join with support access, never through an invitation
+            # that excludes them, whatever their account's email is now.
+            invitation.excludes_staff and staff_invitee? ->
+              Repo.rollback(:staff_invitee)
+
+            true ->
+              # Convert atom role to string for add_user_to_team
+              role = Atom.to_string(invitation.role)
+
+              case add_user_to_team(invitation.team_id, user_id, role) do
+                {:ok, _} -> invitation
+                {:error, changeset} -> Repo.rollback(changeset)
+              end
           end
 
         _ ->

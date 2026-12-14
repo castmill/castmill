@@ -317,6 +317,62 @@ defmodule Castmill.SupportAccessLockingTest do
     refute Repo.exists?(from(i in Teams.Invitation, where: i.team_id == ^team.id))
   end
 
+  # Holds `schema`'s row for `token` locked in another session while
+  # `accept` waits for it past the invitation's expiry: it is then refused.
+  defp assert_accepting_expires_while_waiting(schema, token, accept) do
+    parent = self()
+    expires_at = db_now() |> DateTime.add(2) |> DateTime.truncate(:second)
+    from(i in schema, where: i.token == ^token) |> Repo.update_all(set: [expires_at: expires_at])
+
+    blocker =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          Repo.one!(from(i in schema, where: i.token == ^token, lock: "FOR UPDATE"))
+          send(parent, :locked)
+          receive do: (:release -> :ok)
+        end)
+      end)
+
+    assert_receive :locked, 5_000
+    accepting = in_own_session(accept)
+    await_lock_waiters(1)
+    await_db_time_past(expires_at)
+    send(blocker.pid, :release)
+
+    assert {:ok, _} = Task.await(blocker, 5_000)
+    assert {:error, _} = Task.await(accepting, 5_000)
+    assert %{status: "invited"} = Repo.one!(from(i in schema, where: i.token == ^token))
+  end
+
+  test "a team invitation that expires while its acceptance waits for a lock is refused",
+       %{organization: org, co_admin: co_admin} do
+    team = team_fixture(%{organization_id: org.id, name: "Ops"})
+    {:ok, token} = Teams.add_invitation_to_team(org.id, team.id, co_admin.email)
+
+    assert_accepting_expires_while_waiting(Teams.Invitation, token, fn ->
+      Teams.accept_invitation(token, co_admin.id)
+    end)
+
+    refute Repo.exists?(
+             from(tu in Castmill.Teams.TeamsUsers,
+               where: tu.team_id == ^team.id and tu.user_id == ^co_admin.id
+             )
+           )
+  end
+
+  test "an organization invitation that expires while its acceptance waits for a lock is refused",
+       %{organization: org, co_admin: co_admin} do
+    {:ok, token} = Organizations.invite_user(org.id, co_admin.email, :member)
+
+    assert_accepting_expires_while_waiting(
+      Castmill.Organizations.OrganizationsInvitation,
+      token,
+      fn -> Organizations.accept_invitation(token, co_admin.id) end
+    )
+
+    refute Organizations.get_organizations_user(org.id, co_admin.id)
+  end
+
   defp invite_as_staff(org, staff, email) do
     Organizations.invite_user(
       org.id,

@@ -13,4 +13,12 @@ defmodule Castmill.Repo do
     %{rows: [[now]]} = query!("SELECT statement_timestamp()")
     DateTime.truncate(now, :second)
   end
+
+  @doc """
+  Whether `expires_at` (`nil`: never) has passed by the database clock, read
+  by this call. Call it after taking the locks a decision waits for, so the
+  time spent waiting for them counts.
+  """
+  def expired?(nil), do: false
+  def expired?(%DateTime{} = expires_at), do: DateTime.compare(db_now(), expires_at) != :lt
 end
