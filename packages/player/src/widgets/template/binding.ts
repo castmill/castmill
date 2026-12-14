@@ -1,6 +1,7 @@
 import { Model } from './data/model';
 import { now } from './format/clock';
 import { parseDate } from './format/date';
+import { hasTimedData, timedConfig } from './data/timed';
 import { evaluateFmt } from './format/fmt';
 
 export interface Binding<T extends any> {
@@ -242,7 +243,8 @@ export const isAnyBinding = (value: any): boolean =>
  * list item; "@name" reads a player global ("@now" is the current time in
  * milliseconds, re-evaluated every minute; "@shape" and "@size" follow the
  * size of a `fontScale` template); anything else reads the template
- * config (`options.…`, `data.…`).
+ * config (`options.…`, `data.…`), with the time-phased `data.$at` entry in
+ * force applied (see `data/timed.ts`; re-evaluated every minute).
  */
 export const resolveKey = (
   key: string,
@@ -284,7 +286,8 @@ export const resolveKey = (
       value === undefined ? new Error(`Unknown global ${key}`) : undefined,
     ];
   }
-  return Model.get(config, key, globals) as [any, Error | undefined];
+  const source = hasTimedData(config) ? timedConfig(config, now()) : config;
+  return Model.get(source, key, globals) as [any, Error | undefined];
 };
 
 export const resolveBinding = (

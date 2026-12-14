@@ -15,8 +15,10 @@ node packages/castmill/scripts/build-weather-template.cjs --check
 
 It writes two identical, minified JSON files:
 
-- `priv/repo/migrations/data/20261210120000_weather_template.json`: the frozen
-  template that the weather migration installs.
+- `priv/repo/migrations/data/20261214090000_weather_template.json`: the frozen
+  template that the latest weather migration installs (earlier migrations keep
+  their own frozen copies; a template change adds a new migration and points
+  the script at its file).
 - `packages/player/tests/fixtures/weather-template.json`: the same template,
   rendered by the player specs and compared with the database row by the
   server tests.
@@ -26,7 +28,8 @@ a fresh build, so CI or a reviewer can verify that the files match the script.
 
 The script reads the hero art from `priv/static/widgets/weather/art/hero/*.svg`
 and inlines it as base64 `data:` URIs. For the deep colour variant used on light
-grounds, it replaces the ink colour `#FFFFFF` with `#0B1B3A`. The mini glyphs in
+grounds, it replaces the ink colour `#FFFFFF` with `#0B1B3A`; art without that
+ink (`sun-core`, `sun-horizon`) has a single variant. The mini glyphs in
 `art/mini/` are not inlined: the Open-Meteo fetcher sends them in the data.
 
 The template is generated rather than written by hand because it repeats
