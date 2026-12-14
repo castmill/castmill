@@ -14,6 +14,7 @@ export * from './text';
 export * from './video';
 export * from './web';
 export * from './format';
+export { ACTIVE_PAGE_SIZE } from './active-pages';
 
 // Backward compatibility: re-export list from paginated-list
 // This allows existing code using 'list' to continue working

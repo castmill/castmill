@@ -178,14 +178,31 @@ defmodule CastmillWeb.MCPControllerTest do
       end
     end
 
-    test "resources expose the agent guide", %{secret: secret} do
-      %{"result" => %{"resources" => [resource]}} =
+    test "resources expose the agent guide and the widget authoring guide", %{secret: secret} do
+      %{"result" => %{"resources" => resources}} =
         secret |> rpc("resources/list") |> json_response(200)
 
-      %{"result" => %{"contents" => [content]}} =
-        secret |> rpc("resources/read", %{"uri" => resource["uri"]}) |> json_response(200)
+      assert Enum.map(resources, & &1["uri"]) ==
+               ["castmill://docs/agent-guide", "castmill://docs/widget-authoring"]
 
-      assert content["text"] =~ "Castmill agent guide"
+      read = fn uri ->
+        %{"result" => %{"contents" => [content]}} =
+          secret |> rpc("resources/read", %{"uri" => uri}) |> json_response(200)
+
+        content["text"]
+      end
+
+      assert read.("castmill://docs/agent-guide") =~ "Castmill agent guide"
+
+      # The rule catalogue is generated from the rule table shared with the player.
+      authoring = read.("castmill://docs/widget-authoring")
+      assert authoring =~ "# Castmill widget authoring"
+
+      for rule <- Map.keys(Castmill.Widgets.TemplateLint.table()["rules"]) do
+        assert authoring =~ "| `#{rule}` |"
+      end
+
+      assert authoring =~ "| `web` | `url`, `duration` |"
 
       assert %{"error" => _} =
                secret
@@ -893,6 +910,75 @@ defmodule CastmillWeb.MCPControllerTest do
       full = decode(call_tool(secret, "get_widget", %{"widget_id" => widget.id}))
       assert full["data"]["options_schema"] == %{"title" => "string"}
       assert Map.has_key?(full["data"], "template")
+    end
+
+    test "validate_widget reports errors and warnings of an inline widget", %{secret: secret} do
+      widget = %{
+        "template" => %{
+          "type" => "group",
+          "name" => "root",
+          "style" => %{"display" => "grid", "gap" => "1em"},
+          "components" => [
+            %{
+              "type" => "text",
+              "name" => "price",
+              "opts" => %{"text" => %{"key" => "data.price"}}
+            }
+          ]
+        },
+        "data_schema" => %{"price" => %{"type" => "number"}}
+      }
+
+      result =
+        call_tool(secret, "validate_widget", %{"widget" => widget, "data" => %{"price" => "free"}})
+
+      refute result["isError"]
+
+      assert %{
+               "valid" => false,
+               "errors" => 2,
+               "warnings" => 1,
+               "truncated" => false,
+               "findings" => findings
+             } =
+               decode(result)
+
+      assert [
+               %{"rule" => "data", "path" => "/data", "severity" => "error"},
+               %{
+                 "rule" => "css-unsupported",
+                 "path" => "/template/style/display",
+                 "node_name" => "root",
+                 "message_key" => "templateLint.css-unsupported",
+                 "params" => %{"property" => "display", "feature" => "grid"},
+                 "message" => "display: grid is not supported by Chrome 38 players."
+               },
+               %{"rule" => "css-degraded", "severity" => "warning"}
+             ] = findings
+    end
+
+    test "validate_widget validates an available widget by id", %{secret: secret} do
+      widget = widget_fixture(%{name: "Valid widget"})
+
+      assert %{"valid" => true, "errors" => 0, "findings" => []} =
+               decode(call_tool(secret, "validate_widget", %{"widget_id" => widget.id}))
+
+      missing = call_tool(secret, "validate_widget", %{"widget_id" => 0})
+      assert missing["isError"]
+      assert hd(missing["content"])["text"] =~ "404"
+
+      invalid = call_tool(secret, "validate_widget", %{})
+      assert invalid["isError"]
+      assert hd(invalid["content"])["text"] =~ "widget_id"
+    end
+
+    test "validate_widget does not reach widgets of other organizations", %{secret: secret} do
+      other = organization_fixture()
+      widget = widget_fixture(%{is_system: false, organization_id: other.id})
+
+      result = call_tool(secret, "validate_widget", %{"widget_id" => widget.id})
+      assert result["isError"]
+      assert hd(result["content"])["text"] =~ "404"
     end
 
     test "editing and moving playlist items keeps the playlist consistent", %{

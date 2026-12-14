@@ -155,8 +155,11 @@ defmodule Castmill.Widgets.PackagesTest do
       user = user_fixture()
       upload = zip(widget_json(ctx))
 
-      assert {:ok, %{widget: widget, created: true, version: 1, warnings: []}} =
+      # Template lint warnings come back with the binding warnings.
+      assert {:ok, %{widget: widget, created: true, version: 1, warnings: [font_warning]}} =
                install(ctx, upload, uploaded_by: user.id)
+
+      assert font_warning =~ "/fonts/0: Font Body blocks the item"
 
       assert widget.network_id == ctx.network.id
       refute widget.is_system

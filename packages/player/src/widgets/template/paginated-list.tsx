@@ -13,7 +13,7 @@ import {
   untrack,
 } from 'solid-js';
 import { Item } from './item';
-import { resolveOption, TemplateConfig } from './binding';
+import { resolveArrayOption, resolveOption, TemplateConfig } from './binding';
 import {
   TemplateComponent,
   TemplateComponentType,
@@ -36,7 +36,8 @@ export interface PaginatedListComponentOptions {
 
   /**
    * Maximum number of items to display per page.
-   * If not specified, items will be auto-fitted based on container height.
+   * If not specified, items will be auto-fitted based on container height,
+   * or one per page with `activeOnly` (`ACTIVE_PAGE_SIZE`).
    */
   pageSize?: number;
 
@@ -143,8 +144,12 @@ export class PaginatedListComponent implements TemplateComponent {
     context: any,
     globals: PlayerGlobals
   ): PaginatedListComponentOptions {
-    const resolvedItems =
-      resolveOption(opts.items, config, context, globals) || [];
+    const resolvedItems = resolveArrayOption(
+      opts.items,
+      config,
+      context,
+      globals
+    );
 
     return {
       pageDuration: resolveOption(opts.pageDuration, config, context, globals),

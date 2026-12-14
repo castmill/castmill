@@ -46,6 +46,7 @@ a permission error; ask the human to change your role if the action is required.
 | `update_resource`             | Update a media, playlist, channel, device or layout.                                          |
 | `delete_resource`             | Delete a media, playlist, channel, device, team or layout.                                    |
 | `list_widgets` / `get_widget` | Discover widgets (`list_widgets` is a summary) and their `options_schema` / `data_schema`.     |
+| `validate_widget`             | Check a widget (by `widget_id` or inline JSON) without saving: errors, warnings and paths.    |
 | `add_playlist_item`           | Append or insert a widget item in a playlist.                                                 |
 | `update_playlist_item`        | Change item attributes such as `duration` or `name`.                                          |
 | `update_playlist_item_config` | Replace the widget `options` and/or `data` of an item (an omitted field is left unchanged).   |
@@ -140,6 +141,15 @@ widgets are not limited (their `total` is always `0` and `used` counts widget
 instances in playlists), and `layouts.used` only counts the organization's own
 layouts, not the built-in ones (`is_system: true`) that `list_resources` also
 returns.
+
+## Widget templates
+
+Read the `castmill://docs/widget-authoring` resource before writing a widget
+template: it summarizes the components, bindings and units, and lists the
+rules `validate_widget` checks. Templates must also play on old players
+(Chrome 38), so validate every definition; findings with `severity: "error"`
+block saving, warnings degrade rendering on some screens. Each finding has a
+JSON-pointer `path` into the widget and an English `message`.
 
 ## Limitations
 

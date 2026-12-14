@@ -1,16 +1,24 @@
 import {
   Component,
+  createEffect,
   createMemo,
-  For,
+  Index,
   JSX,
   mergeProps,
   onCleanup,
   onMount,
+  untrack,
 } from 'solid-js';
-import { TemplateConfig, resolveOption } from './binding';
+import {
+  TemplateConfig,
+  isPlainObject,
+  resolveArrayOption,
+  resolveOption,
+  resolveStyle,
+} from './binding';
 import { Subscription, share, switchMap, take } from 'rxjs';
 import { TemplateComponent, TemplateComponentType } from './template';
-import { JsonPlaylist, LayoutOptionValue } from '../../interfaces';
+import { JsonPlaylist, LayoutZone } from '../../interfaces';
 import { Playlist } from '../../playlist';
 import { ResourceManager } from '@castmill/cache';
 import { Renderer } from '../../renderer';
@@ -36,8 +44,13 @@ export interface LayoutComponentOptions {
   containers: LayoutContainer[];
 }
 
+/** A zone a layout can render: an object with an object `rect`. */
+const isRenderableZone = (zone: unknown): zone is LayoutZone =>
+  isPlainObject(zone) && isPlainObject(zone.rect);
+
 /**
- * Converts LayoutOptionValue (zone-based format) to LayoutContainer array.
+ * Converts the zones of a LayoutOptionValue (zone-based format) to a
+ * LayoutContainer array.
  * This bridges the zone-based format with the existing container-based rendering.
  *
  * Note: Zones can specify either:
@@ -45,12 +58,12 @@ export interface LayoutComponentOptions {
  * - A `playlistId` for direct reference (requires config to contain playlist mapping)
  */
 function zonesToContainers(
-  layoutValue: LayoutOptionValue,
+  zones: LayoutZone[],
   config: TemplateConfig,
   context: any,
   globals: PlayerGlobals
 ): LayoutContainer[] {
-  return layoutValue.zones.map((zone) => {
+  return zones.map((zone) => {
     // If the zone has a playlist binding, resolve it
     // This matches the existing container format for playlist resolution
     let resolvedPlaylist: JsonPlaylist | null = null;
@@ -168,7 +181,7 @@ export class LayoutComponent implements TemplateComponent {
         console.warn('[Layout] Failed to resolve containers', error);
       }
     }
-    return opts?.containers || [];
+    return Array.isArray(opts?.containers) ? opts.containers : [];
   }
 
   static resolveOptions(
@@ -187,9 +200,12 @@ export class LayoutComponent implements TemplateComponent {
         const containers: LayoutContainer[] = [];
 
         // Get zones from the layout (they should be stored with the layoutRef)
-        const zones = layoutRef.zones?.zones || [];
+        const zones: unknown = layoutRef.zones?.zones;
+        const renderable = Array.isArray(zones)
+          ? zones.filter(isRenderableZone)
+          : [];
 
-        for (const zone of zones) {
+        for (const zone of renderable) {
           const zoneAssignment = layoutRef.zonePlaylistMap[zone.id];
           containers.push({
             playlist: zoneAssignment?.playlist || null,
@@ -201,35 +217,33 @@ export class LayoutComponent implements TemplateComponent {
       }
     }
 
-    // Check if this is the zone-based format
-    // This format has 'zones' array and 'aspectRatio' property
-    if (opts.zones && Array.isArray(opts.zones)) {
-      const layoutValue = resolveOption(
-        opts,
+    // Zone-based format: a 'zones' array (literal or bound) and an
+    // 'aspectRatio' property
+    if (opts.zones != null) {
+      const zones = resolveArrayOption(
+        opts.zones,
         config,
         context,
-        globals
-      ) as LayoutOptionValue;
-      const containers = zonesToContainers(
-        layoutValue,
-        config,
-        context,
-        globals
+        globals,
+        isRenderableZone
       );
-      return { containers };
+      return {
+        containers: zonesToContainers(zones, config, context, globals),
+      };
     }
 
     // Legacy format: template-based containers
-    const resolvedContainers = resolveOption(
+    const resolvedContainers = resolveArrayOption(
       opts.containers,
       config,
       context,
-      globals
+      globals,
+      isPlainObject
     );
 
     // Convert rect to style for each container if rect is provided
     // Also resolve the playlist binding for each container
-    const containers = (resolvedContainers || []).map((container: any) => {
+    const containers = resolvedContainers.map((container: any) => {
       // Resolve the playlist binding - it might be {key: "options.playlist_1"} or already resolved
       const resolvedPlaylist = resolveOption(
         container.playlist,
@@ -238,20 +252,17 @@ export class LayoutComponent implements TemplateComponent {
         globals
       );
 
-      const result: LayoutContainer = {
-        playlist: resolvedPlaylist,
-        style: container.style || {},
-      };
-
-      // If rect is provided, convert to CSS style properties
-      if (container.rect) {
-        result.style = {
-          ...result.style,
-          ...rectToStyle(container.rect),
-        };
+      // Style and rect values may be bindings; a rect sets absolute
+      // positioning over the style.
+      const style = resolveStyle(container.style, config, context, globals);
+      if (isPlainObject(container.rect)) {
+        Object.assign(
+          style,
+          rectToStyle(resolveStyle(container.rect, config, context, globals))
+        );
       }
 
-      return result;
+      return { playlist: resolvedPlaylist, style } as LayoutContainer;
     });
 
     return { containers };
@@ -267,13 +278,29 @@ interface LayoutProps extends BaseComponentProps {
 export const Layout: Component<LayoutProps> = (props) => {
   const timeline = new Timeline('layout', { loop: true });
   const containers = createMemo(() => props.opts.containers);
-  const readyContainers = new Set<LayoutContainer>();
-  const onContainerReady = (container: LayoutContainer) => {
-    readyContainers.add(container);
-    if (containers().every((item) => readyContainers.has(item))) {
-      props.onReady();
+  // Slots whose current playlist is ready. The layout reports ready each
+  // time all of its current slots become ready (an empty layout at once).
+  const readyContainers = new Set<number>();
+  let reportedReady = false;
+  const checkReady = () => {
+    const ready = containers().every((_, i) => readyContainers.has(i));
+    if (ready && !reportedReady) props.onReady();
+    reportedReady = ready;
+  };
+  const setContainerReady = (index: number, ready: boolean) => {
+    if (ready) {
+      readyContainers.add(index);
+      checkReady();
+    } else {
+      readyContainers.delete(index);
+      reportedReady = false;
     }
   };
+  // Removing or emptying slots can make the remaining ones all ready.
+  createEffect(() => {
+    containers();
+    untrack(checkReady);
+  });
 
   // Override play to safeguard against NaN offset (can happen if parent timeline had duration 0)
   const originalPlay = timeline.play.bind(timeline);
@@ -313,26 +340,42 @@ export const Layout: Component<LayoutProps> = (props) => {
         timeline.play(props.timeline.time - timelineItem.start);
       }, 0);
     }
-    if (containers().length === 0) {
-      props.onReady();
-    }
   });
 
   return (
     <div style={merged()}>
-      <For each={containers()}>
-        {(container) => (
-          <LayoutContainer
-            container={container}
-            style={container.style}
-            timeline={timeline}
-            resourceManager={props.resourceManager}
-            globals={props.globals}
-            component={props.component}
-            onReady={() => onContainerReady(container)}
-          />
-        )}
-      </For>
+      {/* Options re-resolve when a reactive binding changes (e.g. "@shape" or
+          "@now" in a style or rect), giving new container objects. Containers
+          are kept by position and only remount when their playlist changes,
+          so restyling or resizing a zone never restarts its media. */}
+      <Index each={containers()}>
+        {(container, index) => {
+          const playlist = createMemo(() => container().playlist);
+          const view = createMemo(() => {
+            const json = playlist();
+            // Readiness belongs to this slot's current playlist: forget it
+            // when the playlist is replaced or the slot is removed, and
+            // ignore late callbacks from a replaced container.
+            let current = true;
+            onCleanup(() => {
+              current = false;
+              setContainerReady(index, false);
+            });
+            return (
+              <LayoutContainer
+                playlist={json}
+                style={container().style}
+                timeline={timeline}
+                resourceManager={props.resourceManager}
+                globals={props.globals}
+                component={props.component}
+                onReady={() => current && setContainerReady(index, true)}
+              />
+            );
+          });
+          return <>{view()}</>;
+        }}
+      </Index>
     </div>
   );
 };
@@ -375,7 +418,7 @@ const LayoutContainerPlaceholder: Component<{
 };
 
 const LayoutContainer: Component<{
-  container: LayoutContainer;
+  playlist: JsonPlaylist;
   resourceManager: ResourceManager;
   globals: PlayerGlobals;
   style: JSX.CSSProperties;
@@ -384,11 +427,8 @@ const LayoutContainer: Component<{
   onReady: () => void;
 }> = (props) => {
   // If no playlist is selected or playlist has no items, render a placeholder
-  if (
-    !props.container.playlist ||
-    !props.container.playlist.items ||
-    props.container.playlist.items.length === 0
-  ) {
+  const json = props.playlist;
+  if (!json || !json.items || json.items.length === 0) {
     onMount(() => props.onReady());
     return (
       <LayoutContainerPlaceholder
@@ -410,7 +450,7 @@ const LayoutContainer: Component<{
   let unsubscribePlaying: (() => void) | undefined;
 
   const playlist = Playlist.fromJSON(
-    props.container.playlist,
+    json,
     props.resourceManager,
     props.globals
   );

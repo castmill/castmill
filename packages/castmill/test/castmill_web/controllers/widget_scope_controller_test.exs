@@ -168,7 +168,7 @@ defmodule CastmillWeb.WidgetScopeControllerTest do
         upload(ctx.conn, ctx.org_a, %{
           "name" => "FB landscape",
           "slug" => "fb-landscape-#{System.unique_integer([:positive])}",
-          "template" => %{"type" => "text"},
+          "template" => %{"type" => "text", "opts" => %{"text" => ""}},
           "is_system" => true
         })
 
@@ -185,7 +185,7 @@ defmodule CastmillWeb.WidgetScopeControllerTest do
         upload(ctx.conn, ctx.org_a, %{
           "name" => "Impostor",
           "slug" => ctx.system.slug,
-          "template" => %{}
+          "template" => %{"type" => "group"}
         })
 
       assert %{"errors" => %{"slug" => ["has already been taken"]}} = json_response(conn, 422)
@@ -226,7 +226,7 @@ defmodule CastmillWeb.WidgetScopeControllerTest do
           %{
             "name" => "FB assets",
             "slug" => slug,
-            "template" => %{},
+            "template" => %{"type" => "group"},
             "icon" => "assets/icon.svg"
           },
           [{"assets/icon.svg", "<svg>original</svg>"}]
@@ -240,7 +240,7 @@ defmodule CastmillWeb.WidgetScopeControllerTest do
         upload_zip(
           ctx.conn,
           ctx.org_a,
-          %{"name" => "Impostor", "slug" => slug, "template" => %{}},
+          %{"name" => "Impostor", "slug" => slug, "template" => %{"type" => "group"}},
           [{"assets/icon.svg", "<svg>impostor</svg>"}]
         )
 
@@ -256,7 +256,7 @@ defmodule CastmillWeb.WidgetScopeControllerTest do
         upload(ctx.conn, ctx.org_a, %{
           "name" => "Traversal",
           "slug" => "../../x",
-          "template" => %{}
+          "template" => %{"type" => "group"}
         })
 
       assert %{"errors" => %{"slug" => ["has invalid format"]}} = json_response(conn, 422)
@@ -331,7 +331,7 @@ defmodule CastmillWeb.WidgetScopeControllerTest do
           upload_zip(
             ctx.conn,
             ctx.org_a,
-            %{"name" => "Rejected", "slug" => slug, "template" => %{}},
+            %{"name" => "Rejected", "slug" => slug, "template" => %{"type" => "group"}},
             [{"assets/icon.svg", "<svg>rejected</svg>"}]
           )
 

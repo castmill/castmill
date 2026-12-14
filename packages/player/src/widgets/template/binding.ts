@@ -438,6 +438,50 @@ export const resolveOption = (
   return option;
 };
 
+/** A JSON object: not null and not an array. */
+export const isPlainObject = (value: unknown): value is Record<string, any> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * Resolves the bindings of a style object's values (a node's style, a layout
+ * container's `style` or `rect`); anything but an object is no style.
+ */
+export const resolveStyle = (
+  style: unknown,
+  config: TemplateConfig,
+  context: any,
+  globals: { [index: string]: any }
+): Record<string, any> => {
+  const resolved: Record<string, any> = {};
+  if (!isPlainObject(style)) return resolved;
+  const keys = Object.keys(style);
+  for (let i = 0; i < keys.length; i++) {
+    resolved[keys[i]] = resolveOption(style[keys[i]], config, context, globals);
+  }
+  return resolved;
+};
+
+/** A JSON string. */
+export const isString = (value: unknown): value is string =>
+  typeof value === 'string';
+
+/**
+ * Resolves an option the player iterates (list items, layout containers):
+ * anything but an array, such as a binding to an object, renders as empty,
+ * and entries failing `isItem` (when given) are skipped.
+ */
+export const resolveArrayOption = (
+  option: any,
+  config: TemplateConfig,
+  context: any,
+  globals: { [index: string]: any },
+  isItem?: (item: unknown) => boolean
+): any[] => {
+  const value = resolveOption(option, config, context, globals);
+  if (!Array.isArray(value)) return [];
+  return isItem ? value.filter(isItem) : value;
+};
+
 const isEmptyValue = (value: unknown) =>
   value === undefined ||
   value === null ||
