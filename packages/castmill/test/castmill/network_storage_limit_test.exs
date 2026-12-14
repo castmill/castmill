@@ -320,6 +320,66 @@ defmodule Castmill.NetworkStorageLimitTest do
     assert Repo.all(StorageCleanups.StorageCleanup) == []
   end
 
+  # A deletion of the media's organization committed between the terminal
+  # transition and a later lookup of its staged input would leave it behind.
+  # Every path that ends a transcode, job recovery included, must record it.
+  test "ending a transcode records its staged input's deletion before committing", %{
+    org_a: org_a
+  } do
+    alias Castmill.Resources
+
+    me = self()
+    handler = "staged-cleanup-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach(
+      handler,
+      [:castmill, :repo, :query],
+      fn _, _, %{query: query}, _ -> if self() == me, do: send(me, {:query, query}) end,
+      nil
+    )
+
+    try do
+      for {prepare, finish} <- [
+            {& &1, &Resources.complete_media_transcode(&1, org_a.id, %{})},
+            {& &1, &Resources.fail_media_transcode(&1, org_a.id, "boom")},
+            {& &1, &Resources.update_media_transcode(&1, status: :failed, status_message: "x")},
+            {&expire_reservation/1,
+             fn _ -> Castmill.Workers.JobRecovery.recover_stuck_media() end}
+          ] do
+        {:ok, media} =
+          Resources.create_media(
+            %{
+              name: "Upload",
+              organization_id: org_a.id,
+              mimetype: "image/png",
+              status: :uploading
+            },
+            upload_uri: "file:///nonexistent/#{System.unique_integer([:positive])}",
+            reserve_storage: 1
+          )
+
+        prepare.(media)
+        flush_queries()
+        finish.(media.id)
+        queries = flush_queries()
+
+        recorded = Enum.find_index(queries, &(&1 =~ ~r/INSERT INTO "storage_cleanups"/))
+        committed = Enum.find_index(queries, &(&1 == "commit"))
+        assert recorded && committed && recorded < committed, inspect(queries, pretty: true)
+      end
+    after
+      :telemetry.detach(handler)
+    end
+  end
+
+  defp flush_queries(acc \\ []) do
+    receive do
+      {:query, query} -> flush_queries([query | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
+
   test "reservations of uploads stuck past their lifetime stop counting", %{
     network: network,
     org_a: org_a

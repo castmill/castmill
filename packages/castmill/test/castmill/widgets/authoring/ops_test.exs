@@ -340,6 +340,46 @@ defmodule Castmill.Widgets.Authoring.OpsTest do
       assert {:error, {:invalid_op, 20, "the draft would exceed " <> _}} =
                Ops.apply_ops(document, moves ++ [grow])
     end
+
+    test "a move onto itself costs nothing", %{document: document} do
+      # Counted as removing and reinserting the template, the move would add
+      # the bytes of $ids its nodes already have.
+      empty = put_in(document, ["translations"], %{"p" => ""})
+      pad = 7_999_995 - byte_size(Jason.encode!(empty))
+      document = put_in(document, ["translations"], %{"p" => String.duplicate("x", pad)})
+
+      assert byte_size(Jason.encode!(document)) == 7_999_995
+
+      for path <- ["/template", "node:root", "/template/components/1"] do
+        from = if path == "node:root", do: "/template", else: path
+
+        assert {:ok, %{document: ^document, touched: []}} =
+                 Ops.apply_ops(document, [%{"op" => "move", "from" => from, "path" => path}])
+      end
+    end
+  end
+
+  test "gathers the keys of a batch in linear time" do
+    # Appending each op's keys to those of the ops before it copies them
+    # every time, which made a batch quadratic in its length: eight times the
+    # ops took about twelve times the reductions (and fifty times as long).
+    nodes = for i <- 1..100, do: %{"$id" => "n#{i}", "type" => "text"}
+    document = put_in(@fixture["document"], ["template", "components"], nodes)
+    test_op = %{"op" => "test", "path" => "/template", "value" => document["template"]}
+
+    # Work, not time: reductions are deterministic, so the check holds on
+    # slow or busy machines.
+    work = fn n ->
+      ops = List.duplicate(test_op, n)
+      {:reductions, before} = Process.info(self(), :reductions)
+      {:ok, %{reads: reads}} = Ops.apply_ops(document, ops)
+      {:reductions, after_} = Process.info(self(), :reductions)
+      assert length(reads) == 102
+      after_ - before
+    end
+
+    small = max(work.(500), 1)
+    assert work.(4_000) / small < 10
   end
 
   test "overlap?/2 compares pointers by prefix" do
