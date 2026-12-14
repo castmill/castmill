@@ -11664,6 +11664,350 @@
           "params": { "type": "video" }
         }
       ]
+    },
+    {
+      "name": "style keys are property names, ASCII case-insensitive and never tokenized, and comments in values separate tokens",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "dis/**/play": "grid",
+            "inset/**/": "0",
+            "grid area": "a",
+            "Aspect-Ratio": "1",
+            "DISPLAY": "/*;*/grid",
+            "display": "gr/**/id",
+            "width": "min/**/(1px, 2px)",
+            "height": "10/**/dvh",
+            "color": "rgb(1/**/2 3)"
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/Aspect-Ratio",
+          "node_name": "root",
+          "params": {
+            "property": "Aspect-Ratio",
+            "feature": "Aspect-Ratio"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/DISPLAY",
+          "node_name": "root",
+          "params": {
+            "property": "DISPLAY",
+            "feature": "grid"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/color",
+          "node_name": "root",
+          "params": {
+            "property": "color",
+            "feature": "space-separated rgb()/hsl()"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a cond renders only the branches the player can pick: its literal key decides it, and an eq object or array never holds",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "display": {
+              "list": {
+                "items": [
+                  {
+                    "a": "x",
+                    "n": 5
+                  }
+                ],
+                "item": {
+                  "cond": {
+                    "key": "$.a",
+                    "eq": "y",
+                    "then": "grid",
+                    "else": "block"
+                  }
+                },
+                "join": ""
+              }
+            },
+            "justify-content": {
+              "list": {
+                "items": [
+                  {
+                    "a": "x",
+                    "n": 5
+                  }
+                ],
+                "item": {
+                  "cond": {
+                    "key": "$.n",
+                    "gte": 3,
+                    "then": "space-evenly",
+                    "else": "center"
+                  }
+                },
+                "join": ""
+              }
+            },
+            "align-content": {
+              "list": {
+                "items": [
+                  {
+                    "a": "x",
+                    "n": 5
+                  }
+                ],
+                "item": {
+                  "cond": {
+                    "key": "$.n",
+                    "lt": 3,
+                    "then": "space-evenly",
+                    "else": "center"
+                  }
+                },
+                "join": ""
+              }
+            },
+            "overflow": {
+              "cond": {
+                "key": "options.o",
+                "eq": {},
+                "then": "clip",
+                "else": "hidden"
+              }
+            },
+            "overflow-x": {
+              "cond": {
+                "key": "options.o",
+                "eq": [],
+                "then": "clip",
+                "else": "hidden"
+              }
+            },
+            "overflow-y": {
+              "list": {
+                "items": [
+                  {
+                    "a": "x",
+                    "n": 5
+                  }
+                ],
+                "item": {
+                  "cond": {
+                    "key": "$.b",
+                    "neq": "z",
+                    "then": "clip",
+                    "else": "hidden"
+                  }
+                },
+                "join": ""
+              }
+            },
+            "width": {
+              "list": {
+                "items": [
+                  {
+                    "a": "x",
+                    "n": 5
+                  }
+                ],
+                "item": {
+                  "cond": {
+                    "key": "$.a",
+                    "neq": "y",
+                    "then": "var(--w)",
+                    "else": "1px"
+                  }
+                },
+                "join": ""
+              }
+            },
+            "height": {
+              "list": {
+                "items": [
+                  {
+                    "a": "x",
+                    "n": 5
+                  }
+                ],
+                "item": {
+                  "cond": {
+                    "key": "$.a",
+                    "gte": "w",
+                    "then": "var(--h)",
+                    "else": "1px"
+                  }
+                },
+                "join": ""
+              }
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/justify-content",
+          "node_name": "root",
+          "params": {
+            "property": "justify-content",
+            "feature": "space-evenly"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/width",
+          "node_name": "root",
+          "params": {
+            "property": "width",
+            "feature": "var()"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a layout container rect overrides its style position and the sides it sets to a literal, so the style never renders them",
+      "widget": {
+        "template": {
+          "type": "layout",
+          "name": "root",
+          "opts": {
+            "containers": [
+              {
+                "playlist": {
+                  "key": "options.p1"
+                },
+                "rect": {
+                  "width": "50%",
+                  "top": null,
+                  "left": {
+                    "key": "options.l"
+                  }
+                },
+                "style": {
+                  "position": "sticky",
+                  "WIDTH": "min(1px, 2px)",
+                  "top": "var(--t)",
+                  "left": "var(--l)",
+                  "height": "10dvh"
+                }
+              },
+              {
+                "playlist": {
+                  "key": "options.p2"
+                },
+                "style": {
+                  "position": "sticky",
+                  "width": "min(1px, 2px)"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/opts/containers/0/style/height",
+          "node_name": "root",
+          "params": {
+            "property": "height",
+            "feature": "dvh/svh/lvh/vi/vb/cq* unit"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/opts/containers/0/style/left",
+          "node_name": "root",
+          "params": {
+            "property": "left",
+            "feature": "var()"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/opts/containers/0/style/top",
+          "node_name": "root",
+          "params": {
+            "property": "top",
+            "feature": "var()"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "css-degraded",
+          "path": "/template/opts/containers/1/style/position",
+          "node_name": "root",
+          "params": {
+            "property": "position",
+            "feature": "sticky"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/opts/containers/1/style/width",
+          "node_name": "root",
+          "params": {
+            "property": "width",
+            "feature": "clamp()/min()/max()"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a layout container rect only overrides the style sides it renders: an unrendered or wrong-case rect key leaves the style's value rendered",
+      "widget": {
+        "template": {
+          "type": "layout",
+          "name": "root",
+          "opts": {
+            "containers": [
+              {
+                "playlist": { "key": "options.p" },
+                "rect": { "right": "0", "Width": "5%" },
+                "style": { "right": "var(--r)", "width": "var(--w)" }
+              }
+            ]
+          }
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/opts/containers/0/style/right",
+          "node_name": "root",
+          "params": { "property": "right", "feature": "var()" }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/opts/containers/0/style/width",
+          "node_name": "root",
+          "params": { "property": "width", "feature": "var()" }
+        }
+      ]
     }
   ]
 }
