@@ -11352,6 +11352,100 @@
       "expected": []
     },
     {
+      "name": "an escaped character in a bound url() never closes it, so what follows stays url contents",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "style": {
+            "background-image": {
+              "concat": [
+                "url(a\\),b",
+                {
+                  "key": "options.a"
+                },
+                " var(--x)"
+              ]
+            },
+            "border-image": {
+              "concat": [
+                "url(ab\\",
+                {
+                  "switch": {
+                    "key": "options.m",
+                    "cases": {
+                      "a": ")",
+                      "default": ") "
+                    }
+                  }
+                },
+                " var(--x)"
+              ]
+            },
+            "background": {
+              "concat": [
+                "url(a\\\n\\),b",
+                {
+                  "key": "options.b"
+                },
+                " var(--x)"
+              ]
+            },
+            "list-style-image": {
+              "concat": [
+                "url(\\\"a,b",
+                {
+                  "key": "options.c"
+                },
+                " var(--x)\\\")"
+              ]
+            },
+            "border-image-source": {
+              "concat": [
+                "url(a\\\\),b",
+                {
+                  "key": "options.d"
+                },
+                " var(--x)"
+              ]
+            },
+            "content": {
+              "concat": [
+                "url(a\\\n),b",
+                {
+                  "key": "options.e"
+                },
+                " var(--x)"
+              ]
+            }
+          },
+          "components": []
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/border-image-source",
+          "node_name": "root",
+          "params": {
+            "property": "border-image-source",
+            "feature": "var()"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/style/content",
+          "node_name": "root",
+          "params": {
+            "property": "content",
+            "feature": "var()"
+          }
+        }
+      ]
+    },
+    {
       "name": "a quoted string still open at the end runs to the end of the value",
       "widget": {
         "template": {
