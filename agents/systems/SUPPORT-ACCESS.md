@@ -32,6 +32,11 @@ extra code. Onboarding work that needs admin powers (inviting the
 customer's users and choosing their admins) is done from the **network
 dashboard's invite endpoint**, which managers may use only for organizations
 where they hold an active grant or that they created as onboarding support.
+The dashboard's compulsory first-run dialog for an organization created at
+sign-up (`onboarding_completed: false`) is for its admins, who alone may
+complete it: `Organizations.list_user_organizations/2` reports onboarding
+pending only to admins, so support staff joining such an organization are
+not blocked by a dialog they cannot complete.
 Because an accepted invitation is a permanent membership, a manager may not
 invite network staff (themselves included; `Networks.staff_email?/2`,
 case-insensitive, 403 `staff_invitee`), and a manager's invite response has
@@ -128,13 +133,14 @@ leave an invitation outside the revoked window. That helper is the shared
 and checks it in a later statement, so the database clock is read after any
 wait for the lock. Creating a team from the dashboard (`Teams.create_team/3`
 with `authorize: true`, every caller but root) re-runs the dashboard's
-`teams:create` check for the creator once the team is written
-(`Organizations.lock_access?/4`: the membership row is locked, last as in
-the lock order, then `has_access/4`, so parent-org members and explicit
-grants still pass), so a creator whose access ended meanwhile creates
-nothing, and a removal that starts later waits and deletes the new team
-membership. Only a creator with a membership of the team's organization
-joins the team as its admin: access through a parent organization or an
+`teams:create` check for the creator once the team and the creator's team
+membership are written (`Organizations.lock_access?/4`: the membership row
+is locked, last as in the lock order, then `has_access/4`, so parent-org
+members and explicit grants still pass), so a creator whose access ended
+meanwhile creates nothing, and a removal that starts later waits and
+deletes the new team membership. Only a creator with a membership of the
+team's organization stays in the team as its admin (the team membership is
+deleted again otherwise): access through a parent organization or an
 explicit grant is not removed with the organization's memberships, so a
 team membership derived from it would outlive it. Team invitations and memberships
 (`OrganizationsUsers` timestamps autogenerate with `Repo.db_now/0`) are
@@ -166,11 +172,12 @@ support member.
 `Organizations.broadcast_membership_changed/2` after commit, as role updates
 do, so open Andromote relays check access and deadline again. `convert/4` requires the active membership's
 `support_grant_id` to be the grant's (`:not_active` otherwise), so an
-expired grant whose membership an invitation replaced converts nothing. It
-locks that membership row `FOR UPDATE` before checking it
-(`lock_membership_active_at/4` with `:update`), so a transaction holding the
-row (a team invitation from the member) cannot make it wait past the grant's
-end and then make an expired membership permanent.
+expired grant whose membership an invitation replaced converts nothing.
+`extend/4` and `convert/4` lock that membership row `FOR UPDATE` before
+checking it (`lock_membership_active_at/4` with `:update`) and read the
+database clock after the lock, so a transaction holding the row (a team
+invitation from the member) cannot make them wait past the grant's end and
+then extend an expired grant or make an expired membership permanent.
 
 Global lock order: network row (`FOR NO KEY UPDATE`, role changes only) →
 networks_users row → organization members advisory lock → grant rows →
@@ -190,7 +197,10 @@ row before its cascade reaches the user's organizations_users rows, so
 nothing that holds one of those rows may then take a `KEY SHARE` lock on a
 users row (a foreign key to `users` written in that transaction): a team
 invitation holds its sender's membership row while writing the invitation,
-which is why `invited_by_id` is not a foreign key.
+which is why `invited_by_id` is not a foreign key, and team creation writes
+the creator's `teams_users` row (a foreign key to `users`) before it locks
+their organizations_users row. So: users row (`KEY SHARE` from a foreign
+key, or the deletion's row lock) → organizations_users rows.
 
 Grant writers insert an audit event that references the organization (a
 foreign-key `KEY SHARE` lock on its row) while holding the grant, so

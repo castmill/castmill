@@ -136,6 +136,25 @@ defmodule Castmill.SupportAccessTest do
                )
              )
     end
+
+    # The dashboard blocks on pending onboarding, which only admins may
+    # complete: support staff would be locked out of the organization.
+    test "pending onboarding is listed only to the organization's admins", %{
+      organization: org,
+      customer: customer,
+      manager: manager
+    } do
+      {:ok, _} = Organizations.update_organization(org, %{onboarding_completed: false})
+      grant!(org, manager)
+
+      onboarded? = fn user ->
+        [listed] = Organizations.list_user_organizations(user.id, org.network_id)
+        listed.onboarding_completed
+      end
+
+      refute onboarded?.(customer)
+      assert onboarded?.(manager)
+    end
   end
 
   describe "expiry" do

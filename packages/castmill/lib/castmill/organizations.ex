@@ -107,6 +107,11 @@ defmodule Castmill.Organizations do
   When `network_id` is provided, only returns organizations belonging to that network.
   This is used to scope results to the network the user is currently accessing
   (determined by the request's Origin domain).
+
+  Onboarding is pending (`onboarding_completed: false`) only for members who
+  may complete it (admins, as `complete_onboarding`): the dashboard blocks
+  on it, so others (e.g. network support staff: a grant is never admin)
+  see the organization as onboarded.
   """
   def list_user_organizations(user_id, network_id \\ nil) do
     query =
@@ -115,7 +120,7 @@ defmodule Castmill.Organizations do
         on: ou.organization_id == o.id,
         where: ou.user_id == ^user_id,
         where: OrganizationsUsers.active_membership?(ou),
-        select: o
+        select: %{o | onboarding_completed: o.onboarding_completed or ou.role != :admin}
       )
 
     query =

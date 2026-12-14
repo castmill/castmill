@@ -611,6 +611,104 @@ defmodule Castmill.SupportAccessLockingTest do
            )
   end
 
+  # As for converting: extending waits for the membership row before it
+  # reads the clock, so it finds the grant over instead of restoring an
+  # expired membership.
+  test "extending a grant that expires while waiting for its membership is refused",
+       %{organization: org, manager: manager, customer: customer} do
+    {:ok, grant} = SupportAccess.grant(org, manager, actor_id: manager.id)
+    expires_at = db_now() |> DateTime.add(2) |> DateTime.truncate(:second)
+
+    from(g in SupportGrant, where: g.id == ^grant.id)
+    |> Repo.update_all(set: [expires_at: expires_at])
+
+    from(ou in OrganizationsUsers, where: ou.support_grant_id == ^grant.id)
+    |> Repo.update_all(set: [expires_at: expires_at])
+
+    parent = self()
+
+    holding =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          true = Organizations.lock_role_in?(org.id, manager.id, [:manager])
+          send(parent, :locked)
+          receive do: (:commit -> :ok)
+        end)
+      end)
+
+    assert_receive :locked, 5_000
+    extending = in_own_session(fn -> SupportAccess.extend(grant, 3, customer.id) end)
+    await_lock_waiters(1)
+    await_db_time_past(expires_at)
+    send(holding.pid, :commit)
+
+    assert {:ok, _} = Task.await(holding, 5_000)
+    assert {:error, :not_active} = Task.await(extending, 5_000)
+    assert %{expires_at: ^expires_at} = Repo.get!(SupportGrant, grant.id)
+
+    assert [^expires_at] =
+             Repo.all(
+               from(ou in OrganizationsUsers,
+                 where: ou.support_grant_id == ^grant.id,
+                 select: ou.expires_at
+               )
+             )
+  end
+
+  # Account deletion's `DELETE FROM users` locks the users row, then its
+  # cascade waits for the user's membership rows (here held by another
+  # session, in a mode that still lets team creation lock it). Team creation
+  # writes the creator's team membership (a foreign-key KEY SHARE lock on
+  # the users row) before locking their organization membership, so it
+  # waits for the deletion instead of holding the membership it needs.
+  test "a team created while the creator's account is deleted does not deadlock",
+       %{organization: org, co_admin: creator} do
+    {:ok, _} = Organizations.add_user(org.id, creator.id, :manager)
+    parent = self()
+
+    holding =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          Repo.all(
+            from(ou in OrganizationsUsers,
+              where: ou.organization_id == ^org.id and ou.user_id == ^creator.id,
+              lock: "FOR KEY SHARE"
+            )
+          )
+
+          send(parent, :holding)
+          receive do: (:release -> :ok)
+        end)
+      end)
+
+    assert_receive :holding, 5_000
+
+    deleting =
+      in_own_session(fn ->
+        rescue_db_error(fn -> Castmill.Accounts.delete_user(creator.id) end)
+      end)
+
+    await_lock_waiters(1)
+
+    creating =
+      in_own_session(fn ->
+        rescue_db_error(fn ->
+          Teams.create_team(%{name: "Deleting creator", organization_id: org.id}, creator,
+            authorize: true
+          )
+        end)
+      end)
+
+    await_lock_waiters(2)
+    send(holding.pid, :release)
+
+    assert {:ok, _} = Task.await(holding, 5_000)
+    assert {:ok, _} = Task.await(deleting, 5_000)
+    # The creator is gone: the team membership's foreign key fails.
+    assert {:error, %Ecto.Changeset{}} = Task.await(creating, 5_000)
+    assert Teams.list_teams(org.id) == []
+  end
+
   # Account deletion locks the user's networks_users rows, then the members
   # locks of their organizations. A staff invite racing it takes them in the
   # same order, so both finish instead of one being killed as a deadlock.

@@ -152,26 +152,23 @@ defmodule Castmill.Teams do
         |> Multi.insert(:team, Team.changeset(%Team{}, attrs))
 
       multi =
-        cond do
-          # Checked after the team is written, so the membership row is
-          # locked last (the lock order) and its expiry read by the database
-          # clock. Only a member of the organization joins the team: access
-          # inherited from a parent organization (or an explicit grant) is
-          # not taken away with the organization's memberships, so a team
-          # membership from it would outlive it.
-          creator_id && opts[:authorize] ->
-            multi
-            |> Multi.run(:creator_access, check_creator_access(organization_id, creator_id))
-            |> Multi.run(:membership, fn repo, %{team: team, creator_access: member?} ->
-              if member?, do: repo.insert(creator_membership(team, creator_id)), else: {:ok, nil}
-            end)
+        if creator_id,
+          do: Multi.insert(multi, :membership, &creator_membership(&1.team, creator_id)),
+          else: multi
 
-          creator_id ->
-            Multi.insert(multi, :membership, &creator_membership(&1.team, creator_id))
-
-          true ->
-            multi
-        end
+      # Checked after the writes, so the membership row is locked last (the
+      # lock order: the team membership's foreign key takes a `KEY SHARE`
+      # lock on the users row, which account deletion locks before the
+      # memberships) and its expiry read by the database clock. Only a
+      # member of the organization stays in the team: access inherited from
+      # a parent organization (or an explicit grant) is not taken away with
+      # the organization's memberships, so a team membership from it would
+      # outlive it.
+      multi =
+        if creator_id && opts[:authorize],
+          do:
+            Multi.run(multi, :creator_access, check_creator_access(organization_id, creator_id)),
+          else: multi
 
       case Repo.transaction(multi) do
         {:ok, %{team: team}} -> {:ok, team}
@@ -184,12 +181,20 @@ defmodule Castmill.Teams do
     end
   end
 
-  # {:ok, member?}: whether the creator is a member of the organization.
+  # Removes the creator's team membership again when their access is not a
+  # membership of the organization.
   defp check_creator_access(organization_id, creator_id) do
-    fn _repo, _changes ->
-      if Castmill.Organizations.lock_access?(organization_id, creator_id, "teams", :create),
-        do: {:ok, Castmill.Organizations.get_user_role(organization_id, creator_id) != nil},
-        else: {:error, :forbidden}
+    fn repo, %{membership: membership} ->
+      cond do
+        not Castmill.Organizations.lock_access?(organization_id, creator_id, "teams", :create) ->
+          {:error, :forbidden}
+
+        Castmill.Organizations.get_user_role(organization_id, creator_id) ->
+          {:ok, :member}
+
+        true ->
+          with {:ok, _} <- repo.delete(membership), do: {:ok, :not_member}
+      end
     end
   end
 

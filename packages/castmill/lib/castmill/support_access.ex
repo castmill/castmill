@@ -546,6 +546,7 @@ defmodule Castmill.SupportAccess do
         end
 
       reauthorize!(grant, actor_id, :extend, opts)
+      lock_own_active_membership!(grant)
 
       now = Repo.db_now()
       if DateTime.compare(grant.expires_at, now) != :gt, do: Repo.rollback(:not_active)
@@ -610,21 +611,7 @@ defmodule Castmill.SupportAccess do
           end
 
         reauthorize!(grant, actor_id, :convert, opts)
-
-        # The active membership must be this grant's: an expired grant's
-        # membership may have been replaced by an accepted invitation. It is
-        # locked for the update below before it is checked, so a wait for
-        # the row (e.g. a team invitation holding it) cannot let the grant
-        # expire between the check and the update.
-        case Organizations.lock_membership_active_at(
-               grant.organization_id,
-               grant.user_id,
-               nil,
-               :update
-             ) do
-          %OrganizationsUsers{support_grant_id: ^id} -> :ok
-          _ -> Repo.rollback(:not_active)
-        end
+        lock_own_active_membership!(grant)
 
         unless Organizations.room_for_member?(grant.organization_id),
           do: Repo.rollback(:quota_exceeded)
@@ -837,6 +824,24 @@ defmodule Castmill.SupportAccess do
 
     record_event!(ended, reason, actor_id, data)
     ended
+  end
+
+  # Before a write to a locked active grant's membership (extend, convert):
+  # the active membership must be the grant's own, as an expired grant's may
+  # have been replaced by an accepted invitation. It is locked for the write
+  # before its expiry is checked, by the database clock after any wait for
+  # the row (e.g. a team invitation holding it), so the grant cannot expire
+  # between the check and the write. Rolls back with `:not_active`.
+  defp lock_own_active_membership!(%SupportGrant{id: id} = grant) do
+    case Organizations.lock_membership_active_at(
+           grant.organization_id,
+           grant.user_id,
+           nil,
+           :update
+         ) do
+      %OrganizationsUsers{support_grant_id: ^id} -> :ok
+      _ -> Repo.rollback(:not_active)
+    end
   end
 
   defp lock_grant_membership(%SupportGrant{id: id}) do
