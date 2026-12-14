@@ -46,6 +46,11 @@ sections (`WidgetDraft.sections/0`):
 | `active_fixture` | The fixture previews and validation use: `null` or the name of a fixture     |
 | `settings`       | `description`, `aspect_ratio`, `update_interval_seconds` (5-3600)            |
 
+Sections can't be removed (`{:invalid_document, "<section> can't be removed"}`):
+replace `active_fixture` with `null` to clear it, so the saved draft matches the
+broadcast ops. Asset uploads to a widget without a valid slug (stored asset
+keys are under it) are refused with `{:invalid_asset, message}`.
+
 A draft may hold incomplete fonts, but the report has a `field` error (which
 blocks publishing) for each font without a non-empty `name` and `url`.
 
