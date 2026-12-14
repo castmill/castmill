@@ -136,6 +136,36 @@ defmodule Castmill.Widgets.TemplateLintTest do
     assert big_work < 6 * small_work
   end
 
+  # A layout whose containers are `levels` nested bindings of one kind: a switch with only
+  # a default case, a cond without an else (which may resolve to nothing) or a first.
+  defp nested_binding_layout(kind, levels) do
+    containers =
+      Enum.reduce(1..levels, [%{"playlist" => "p"}], fn i, inner ->
+        case kind do
+          :switch -> %{"switch" => %{"key" => "options.k#{i}", "cases" => %{"default" => inner}}}
+          :cond -> %{"cond" => %{"key" => "options.k#{i}", "then" => inner}}
+          :first -> %{"first" => [inner]}
+        end
+      end)
+
+    %{"type" => "layout", "name" => "root", "opts" => %{"containers" => containers}}
+  end
+
+  test "lists nested switches, conds and firsts with work linear in their depth" do
+    for kind <- [:switch, :cond, :first] do
+      {small_work, small_findings} =
+        work(fn -> TemplateLint.check(%{"template" => nested_binding_layout(kind, 10)}) end)
+
+      {big_work, big_findings} =
+        work(fn -> TemplateLint.check(%{"template" => nested_binding_layout(kind, 20)}) end)
+
+      assert small_findings == [], "#{kind}"
+      assert big_findings == [], "#{kind}"
+      # Twice the nesting costs about twice the work, not four times.
+      assert big_work < 3 * small_work, "#{kind}: #{small_work} -> #{big_work}"
+    end
+  end
+
   # A group whose margin lists `count` literal elements through an item that switches on
   # an element key over 2000 cases.
   defp switch_item_group(count) do

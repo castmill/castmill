@@ -243,6 +243,7 @@ export const lintTemplate = (
   renderBudget = outcomeBudget = RULES.limits.renderedBytes;
   tooComplex = false;
   boundCss = new Set();
+  listed = new Map();
   charged = 0;
   const { bytes, depth } = jsonStats(template === undefined ? null : template);
 
@@ -605,12 +606,37 @@ const outcomes = (
   if (kind === undefined) return reach([[value, path, walked]]);
   if (kind === 'key') return reach(elementReads(value, path, elements));
   if (kind === 'list') return reach([[UNKNOWN, path, walked]]);
+  const id = (walked ? '1' : '0') + path;
+  const memo = elements ? undefined : listed.get(value);
+  const known = memo && memo.get(id);
+  if (known) return known;
   const children = resolvedChildren(value, path, walked, elements);
   const beyond = beyondChildren(value, kind, children);
   const found: Reached = beyond ? [[beyond, path, walked]] : [];
-  for (const [, , child] of children) append(found, child);
-  return reach(found);
+  // Each sentinel is listed once, so nested switches, conds and firsts do not
+  // pile up one per level.
+  const sentinels: Json[] = beyond ? [beyond] : [];
+  for (const [, , child] of children)
+    for (const outcome of child) {
+      if (isUnknown(outcome[0])) {
+        if (sentinels.indexOf(outcome[0]) >= 0) continue;
+        sentinels.push(outcome[0]);
+      }
+      found.push(outcome);
+    }
+  reach(found);
+  if (!elements) {
+    const byPath = memo || new Map<string, Reached>();
+    byPath.set(id, found);
+    if (!memo) listed.set(value, byPath);
+  }
+  return found;
 };
+
+// What `outcomes` listed for each binding outside list items, by `walked`
+// and path, so `reachableEntries` and `resolvedChildren` list each nested
+// binding once however deep it is. Callers never change a listing.
+let listed = new Map<Json, Map<string, Reached>>();
 
 /**
  * What a binding may resolve to besides what its children resolve to, if
@@ -1113,22 +1139,20 @@ const printed = (texts: string[]) =>
  * url() spans
  * it, so it is kept (in `settled`) and the text goes on from the cssBreak;
  * and the content of an open url( with no quote or ")" is blanked whatever
- * follows, so it stays one character.
+ * follows, so it stays one character (and a trailing backslash, which
+ * escapes what follows). An escaped ")" never closes a url(.
  */
 const settle = (text: string, settled: Set<string>) => {
   const open = openUrl(text);
   const content = text.slice(open + 4);
   if (open >= 0 && !/["')]/.test(content) && /[^ \t\n\r\f]/.test(content))
-    text = text.slice(0, open + 4) + 'x';
+    text =
+      text.slice(0, open + 4) +
+      'x' +
+      (content.match(/\\*$/)![0].length % 2 ? '\\' : '');
   const cut = text.lastIndexOf(RULES.cssBreak);
-  const head = lowerAscii(text.slice(0, cut));
-  const url = head.lastIndexOf('url(');
-  if (
-    cut < 1 ||
-    /["']|\/\*/.test(head) ||
-    (url >= 0 && head.indexOf(')', url) < 0)
-  )
-    return text;
+  const head = text.slice(0, cut);
+  if (cut < 1 || /["']|\/\*/.test(head) || openUrl(head) >= 0) return text;
   settled.add(text.slice(0, cut + 1));
   return text.slice(cut);
 };

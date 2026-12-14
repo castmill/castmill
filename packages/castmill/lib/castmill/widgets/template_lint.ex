@@ -51,6 +51,7 @@ defmodule Castmill.Widgets.TemplateLint do
   @css_break @table["cssBreak"]
   @render_budget {__MODULE__, :render_budget}
   @outcome_budget {__MODULE__, :outcome_budget}
+  @listed {__MODULE__, :listed}
   # The outcomes only known on the player (`outcomes`).
   @unknowns [:unknown, :inherited]
   @too_complex {__MODULE__, :too_complex}
@@ -156,6 +157,7 @@ defmodule Castmill.Widgets.TemplateLint do
     after
       Process.delete(@render_budget)
       Process.delete(@outcome_budget)
+      Process.delete(@listed)
       Process.delete(@too_complex)
       Process.delete(@bound_css)
     end
@@ -495,27 +497,51 @@ defmodule Castmill.Widgets.TemplateLint do
   # the value as non-data; a key's `default` it never walks. `elements`: what a list
   # `item` resolves against, nil when the list elements are data (or outside an item).
   defp outcomes(value, path, walked, elements \\ nil) do
-    reach(
-      case if(is_map(value), do: binding_kind(value)) do
-        nil ->
-          [{value, path, walked}]
+    case if(is_map(value), do: binding_kind(value)) do
+      nil -> reach([{value, path, walked}])
+      "key" -> reach(element_reads(value, path, elements))
+      "list" -> reach([{:unknown, path, walked}])
+      _kind -> listed(value, path, walked, elements)
+    end
+  end
 
-        "key" ->
-          element_reads(value, path, elements)
+  # What a binding outside list items lists is kept for this check, by `walked` and path
+  # (with the value it listed), so `reachable_entries` and `resolved_children` list each
+  # nested binding once however deep it is. Each sentinel is listed once, so nested
+  # switches, conds and firsts do not pile up one per level.
+  defp listed(value, path, walked, nil) do
+    case Process.get(@listed, %{}) do
+      %{{^walked, ^path} => {listed, found}} when listed === value ->
+        found
 
-        "list" ->
-          [{:unknown, path, walked}]
+      _ ->
+        found = binding_outcomes(value, path, walked, nil)
+        # Read again: listing the children kept theirs.
+        Process.put(@listed, Map.put(Process.get(@listed, %{}), {walked, path}, {value, found}))
+        found
+    end
+  end
 
-        _kind ->
-          children = resolved_children(value, path, walked, elements)
-          found = for {_at, _child, found} <- children, outcome <- found, do: outcome
+  defp listed(value, path, walked, elements),
+    do: binding_outcomes(value, path, walked, elements)
 
-          case beyond_children(value, children) do
-            nil -> found
-            beyond -> [{beyond, path, walked} | found]
+  defp binding_outcomes(value, path, walked, elements) do
+    children = resolved_children(value, path, walked, elements)
+    beyond = beyond_children(value, children)
+    sentinels = if beyond, do: [beyond], else: []
+
+    {found, _sentinels} =
+      for {_, _, found} <- children, {v, _, _} = outcome <- found, reduce: {[], sentinels} do
+        {found, sentinels} ->
+          cond do
+            v not in @unknowns -> {[outcome | found], sentinels}
+            v in sentinels -> {found, sentinels}
+            true -> {[outcome | found], [v | sentinels]}
           end
       end
-    )
+
+    found = Enum.reverse(found)
+    reach(if beyond, do: [{beyond, path, walked} | found], else: found)
   end
 
   # What a binding may resolve to besides what its children resolve to, if anything:
@@ -1656,7 +1682,8 @@ defmodule Castmill.Widgets.TemplateLint do
   # value: the text up to its last `cssBreak` is final (no match holds one after its first
   # character) unless a quote, a comment or an open url() spans it, so it is kept (in `settled`) and
   # the text goes on from the cssBreak; and the content of an open url( with no quote or
-  # ")" is blanked whatever follows, so it stays one character.
+  # ")" is blanked whatever follows, so it stays one character (and a trailing backslash,
+  # which escapes what follows). An escaped ")" never closes a url(.
   defp settle(text, settled) do
     text =
       case open_url(text) do
@@ -1665,23 +1692,24 @@ defmodule Castmill.Widgets.TemplateLint do
 
         open ->
           content = binary_part(text, open + 4, byte_size(text) - open - 4)
+          [backslashes] = Regex.run(~r/\\*\z/, content)
 
           if String.contains?(content, ["\"", "'", ")"]) or
                not Regex.match?(~r/[^ \t\n\r\f]/, content),
              do: text,
-             else: binary_part(text, 0, open + 4) <> "x"
+             else:
+               binary_part(text, 0, open + 4) <>
+                 "x" <> String.duplicate("\\", rem(byte_size(backslashes), 2))
       end
 
     cut = last_match(text, @css_break)
-    head = String.downcase(binary_part(text, 0, cut || 0), :ascii)
-    url = last_match(head, "url(")
+    head = binary_part(text, 0, cut || 0)
 
-    if cut in [nil, 0] or String.contains?(head, ["\"", "'", "/*"]) or
-         (url != nil and not String.contains?(binary_part(head, url, cut - url), ")")),
-       do: {text, settled},
-       else:
-         {binary_part(text, cut, byte_size(text) - cut),
-          MapSet.put(settled, binary_part(text, 0, cut + 1))}
+    if cut in [nil, 0] or String.contains?(head, ["\"", "'", "/*"]) or open_url(head) != nil,
+      do: {text, settled},
+      else:
+        {binary_part(text, cut, byte_size(text) - cut),
+         MapSet.put(settled, binary_part(text, 0, cut + 1))}
   end
 
   # Where a url( that `cssTokens` reads as still open at the end of text starts, if any:
