@@ -455,19 +455,94 @@ defmodule Castmill.Widgets.TemplateLint do
           do: {join(path, ["$styles", i, "style"]), entry["style"]}
   end
 
+  # The literals a value can resolve to (`resolveOption`), with their paths: the value
+  # itself unless it is a binding, else what its switch cases, cond branches and first
+  # entries can resolve to, and a key binding's `default` (`resolveBinding` returns it as
+  # is). A list, concat or fmt builds an array or a string, so it reaches no literal map.
+  # `walked`: `binding` checks the bindings in the value as non-data; a key's `default`
+  # it never walks.
+  defp reachable_literals(value, path, walked) do
+    case if(is_map(value), do: binding_kind(value)) do
+      nil ->
+        [{value, path, walked}]
+
+      "key" ->
+        if Map.has_key?(value, "default"),
+          do: [{value["default"], join(path, "default"), false}],
+          else: []
+
+      "list" ->
+        []
+
+      _kind ->
+        for {segments, child, true} <- child_bindings(value),
+            found <- reachable_literals(child, join(path, segments), walked),
+            do: found
+    end
+  end
+
+  # The entries of every array a value can resolve to, with their paths and whether
+  # `binding` already walks them (see `reachable_literals`): a literal list's, those of the
+  # arrays its switch cases, cond branches, first entries and key `default` can resolve
+  # to, and a list binding's (without a string `join`): each literal its `item` can
+  # resolve to, else each literal its `items` can (`resolveDeep`; `binding` walks list
+  # items as non-data).
+  defp reachable_entries(value, path) do
+    case if(is_map(value), do: binding_kind(value)) do
+      nil ->
+        if is_list(value),
+          do: for({entry, i} <- Enum.with_index(value), do: {entry, join(path, i), false}),
+          else: []
+
+      "key" ->
+        if Map.has_key?(value, "default"),
+          do: reachable_entries(value["default"], join(path, "default")),
+          else: []
+
+      "list" ->
+        list_entries(value["list"], join(path, "list"))
+
+      _kind ->
+        for {segments, child, true} <- child_bindings(value),
+            found <- reachable_entries(child, join(path, segments)),
+            do: found
+    end
+  end
+
+  defp list_entries(%{"join" => separator}, _path) when is_binary(separator), do: []
+
+  defp list_entries(%{"item" => item}, path),
+    do: reachable_literals(item, join(path, "item"), false)
+
+  defp list_entries(%{"items" => items}, path) when is_list(items) do
+    for {entry, i} <- Enum.with_index(items),
+        found <- reachable_literals(entry, join(path, ["items", i]), true),
+        do: found
+  end
+
+  defp list_entries(_list, _path), do: []
+
+  # The object entries of every array an `optItems` opt can resolve to, with their paths
+  # and whether `binding` already walks them: the player resolves only their listed fields.
+  defp opt_item_entries(%{"opts" => opts}, opt, path)
+       when is_map(opts) and is_map_key(opts, opt) do
+    for {entry, at, walked} <- reachable_entries(opts[opt], join(path, ["opts", opt])),
+        is_map(entry),
+        do: {entry, at, walked}
+  end
+
+  defp opt_item_entries(_node, _opt, _path), do: []
+
   # The style maps of the entries of `optStyles` opts (layout containers).
-  defp opt_style_maps(%{"opts" => opts}, spec, path) when is_map(opts) do
+  defp opt_style_maps(node, spec, path) do
     opt_styles = spec["optStyles"] || %{}
 
     for opt <- sorted_keys(opt_styles),
-        is_list(opts[opt]),
-        {entry, i} <- Enum.with_index(opts[opt]),
+        {entry, at, _walked} <- opt_item_entries(node, opt, path),
         {key, rendered} <- Enum.sort(opt_styles[opt]),
-        is_map(entry) and is_map(entry[key]),
-        do: {join(path, ["opts", opt, i, key]), rendered_style(entry[key], rendered)}
+        is_map(entry[key]),
+        do: {join(at, key), rendered_style(entry[key], rendered)}
   end
-
-  defp opt_style_maps(_node, _spec, _path), do: []
 
   # `true`: every property renders; a list: only those properties (a rect's sides).
   defp rendered_style(style, true), do: style
@@ -1466,13 +1541,16 @@ defmodule Castmill.Widgets.TemplateLint do
 
   # The node entries the player resolves (`resolveOption`): `when`, a group's `context`,
   # and each entry of `style`, of a `$styles` entry's style, of the opts its component
-  # reads and of the entries it reads inside a key or opt (`keyEntries`, `optEntries`).
+  # reads and of the entries it reads inside a key or opt (`keyEntries`, `optEntries`) or
+  # inside the entries of the arrays an opt resolves to (`optItems`).
   # Ignored keys, opts and entries are never resolved, so they hold no bindings to check.
   defp bindings(acc, node, spec, path) do
     reads = @node_keys ++ (spec["keys"] || [])
     all = fn _key -> true end
     key_entries = spec["keyEntries"] || %{}
     opt_entries = spec["optEntries"] || %{}
+    opt_items = spec["optItems"] || %{}
+    opt_styles = spec["optStyles"] || %{}
 
     for key <- sorted_keys(node), key in reads, reduce: acc do
       acc ->
@@ -1495,6 +1573,20 @@ defmodule Castmill.Widgets.TemplateLint do
                 cond do
                   is_map_key(opt_entries, opt) ->
                     binding_values(acc, option, join(at, opt), node, all, opt_entries[opt])
+
+                  # The arrays it resolves to are data: only their entries' fields resolve
+                  # (the walk above already checks a list's items).
+                  is_map_key(opt_items, opt) ->
+                    acc = binding(acc, option, join(at, opt), node, true)
+
+                    for {entry, entry_at, false} <- opt_item_entries(node, opt, path),
+                        field <- sorted_keys(Map.take(entry, opt_items[opt])),
+                        reduce: acc do
+                      acc ->
+                        if is_map_key(opt_styles[opt] || %{}, field),
+                          do: binding_values(acc, entry[field], join(entry_at, field), node, all),
+                          else: binding(acc, entry[field], join(entry_at, field), node, true)
+                    end
 
                   opt in (spec["opts"] || []) ->
                     binding(acc, option, join(at, opt), node, opt in (spec["dataOpts"] || []))

@@ -10092,6 +10092,389 @@
         }
       },
       "expected": []
+    },
+    {
+      "name": "layout containers a binding returns as is are checked like literal ones, at their own paths",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "layout",
+              "name": "switched",
+              "opts": {
+                "containers": {
+                  "switch": {
+                    "key": "options.mode",
+                    "cases": {
+                      "split": [
+                        {
+                          "rect": {
+                            "width": "50dvh",
+                            "display": "grid"
+                          }
+                        }
+                      ],
+                      "default": [
+                        {
+                          "style": {
+                            "position": "absolute",
+                            "inset": "0",
+                            "top": {
+                              "key": 5
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "layout",
+              "name": "defaulted",
+              "opts": {
+                "containers": {
+                  "key": "options.containers",
+                  "default": [
+                    null,
+                    {
+                      "style": {
+                        "inset": "0"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "layout",
+              "name": "chosen",
+              "opts": {
+                "containers": {
+                  "first": [
+                    {
+                      "cond": {
+                        "key": "options.wide",
+                        "eq": true,
+                        "then": [
+                          {
+                            "style": {
+                              "gap": "1em"
+                            }
+                          }
+                        ],
+                        "else": {
+                          "key": "options.none"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "layout",
+              "name": "built",
+              "opts": {
+                "containers": {
+                  "concat": [
+                    {
+                      "key": "options.a"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/0/opts/containers/switch/cases/default/0/style/inset",
+          "node_name": "switched",
+          "params": {
+            "property": "inset",
+            "feature": "inset"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/0/opts/containers/switch/cases/split/0/rect/width",
+          "node_name": "switched",
+          "params": {
+            "property": "width",
+            "feature": "dvh/svh/lvh/vi/vb/cq* unit"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "malformed-binding",
+          "path": "/template/components/0/opts/containers/switch/cases/default/0/style/top/key",
+          "node_name": "switched",
+          "params": {
+            "binding": "key",
+            "expected": "a string key"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/1/opts/containers/default/1/style/inset",
+          "node_name": "defaulted",
+          "params": {
+            "property": "inset",
+            "feature": "inset"
+          }
+        },
+        {
+          "severity": "warning",
+          "rule": "css-degraded",
+          "path": "/template/components/2/opts/containers/first/0/cond/then/0/style/gap",
+          "node_name": "chosen",
+          "params": {
+            "property": "gap",
+            "feature": "gap"
+          }
+        }
+      ]
+    },
+    {
+      "name": "layout containers and zones only resolve their playlist, rect and style, so other fields are not bindings",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "layout",
+              "name": "containers",
+              "opts": {
+                "containers": [
+                  {
+                    "key": 123,
+                    "playlist": {
+                      "key": "options.p1"
+                    },
+                    "style": {
+                      "top": "0%"
+                    },
+                    "rect": {
+                      "width": 50
+                    }
+                  },
+                  {
+                    "switch": 1,
+                    "cond": 2,
+                    "style": {
+                      "left": {
+                        "key": 7
+                      }
+                    },
+                    "playlist": {
+                      "cond": {
+                        "eq": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "type": "layout",
+              "name": "zones",
+              "opts": {
+                "aspectRatio": "16:9",
+                "zones": [
+                  {
+                    "key": 123,
+                    "id": "a",
+                    "rect": {
+                      "x": 0,
+                      "y": 0,
+                      "width": 100,
+                      "height": 100
+                    },
+                    "playlist": {
+                      "key": "options.p2"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "malformed-binding",
+          "path": "/template/components/0/opts/containers/1/playlist/cond",
+          "node_name": "containers",
+          "params": {
+            "binding": "cond",
+            "expected": "a string key"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "malformed-binding",
+          "path": "/template/components/0/opts/containers/1/style/left/key",
+          "node_name": "containers",
+          "params": {
+            "binding": "key",
+            "expected": "a string key"
+          }
+        }
+      ]
+    },
+    {
+      "name": "layout containers a list binding returns are its literal items, or what its item resolves to",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "layout",
+              "name": "items",
+              "opts": {
+                "containers": {
+                  "list": {
+                    "items": [
+                      {
+                        "style": {
+                          "position": "absolute",
+                          "inset": "0",
+                          "top": {
+                            "key": 5
+                          }
+                        }
+                      },
+                      {
+                        "key": "options.extra",
+                        "default": {
+                          "rect": {
+                            "width": "50dvh",
+                            "height": {
+                              "key": 9
+                            }
+                          }
+                        }
+                      }
+                    ],
+                    "limit": 2
+                  }
+                }
+              }
+            },
+            {
+              "type": "layout",
+              "name": "mapped",
+              "opts": {
+                "containers": {
+                  "list": {
+                    "key": "data.rows",
+                    "item": {
+                      "style": {
+                        "inset": "0",
+                        "left": {
+                          "key": 7
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "layout",
+              "name": "joined",
+              "opts": {
+                "containers": {
+                  "list": {
+                    "items": [
+                      {
+                        "style": {
+                          "inset": "0"
+                        }
+                      }
+                    ],
+                    "join": ","
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/0/opts/containers/list/items/0/style/inset",
+          "node_name": "items",
+          "params": {
+            "property": "inset",
+            "feature": "inset"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/0/opts/containers/list/items/1/default/rect/width",
+          "node_name": "items",
+          "params": {
+            "property": "width",
+            "feature": "dvh/svh/lvh/vi/vb/cq* unit"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "malformed-binding",
+          "path": "/template/components/0/opts/containers/list/items/0/style/top/key",
+          "node_name": "items",
+          "params": {
+            "binding": "key",
+            "expected": "a string key"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "malformed-binding",
+          "path": "/template/components/0/opts/containers/list/items/1/default/rect/height/key",
+          "node_name": "items",
+          "params": {
+            "binding": "key",
+            "expected": "a string key"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "css-unsupported",
+          "path": "/template/components/1/opts/containers/list/item/style/inset",
+          "node_name": "mapped",
+          "params": {
+            "property": "inset",
+            "feature": "inset"
+          }
+        },
+        {
+          "severity": "error",
+          "rule": "malformed-binding",
+          "path": "/template/components/1/opts/containers/list/item/style/left/key",
+          "node_name": "mapped",
+          "params": {
+            "binding": "key",
+            "expected": "a string key"
+          }
+        }
+      ]
     }
   ]
 }
