@@ -1,5 +1,5 @@
 {
-  "$comment": "Widget draft op cases, shared by Castmill.Widgets.Authoring.Ops (packages/castmill/test/castmill/widgets/authoring/ops_test.exs) and the designer's TypeScript applyOps. Each case applies `ops` to `document`: either it fails at op index `error`, or the JSON pointers in `values` hold those values, those in `absent` do not exist, and the write touched (wrote) exactly the keys `touched` and read the other keys `reads`, in order (keys are JSON pointers anchored to the deepest node: `#<$id>/...`). Ops can't grow the document past a budget (8,000,000 bytes of JSON, and limits.templateBytes / 18 template nodes), checked before each op from what it adds and removes (values and object keys counted as their encoded JSON, escapes included). Docs: agents/systems/WIDGET-AUTHORING.md.",
+  "$comment": "Widget draft op cases, shared by Castmill.Widgets.Authoring.Ops (packages/castmill/test/castmill/widgets/authoring/ops_test.exs) and the designer's TypeScript applyOps. Each case applies `ops` to `document`: either it fails at op index `error`, or the JSON pointers in `values` hold those values, those in `absent` do not exist, and the write touched (wrote) exactly the keys `touched` and read the other keys `reads`, in order (keys are JSON pointers anchored to the deepest node: `#<$id>/...`). Ops can't grow the document past a budget (8,000,000 bytes of JSON, and limits.templateBytes / 18 template nodes), checked before each op from what it adds and removes (a move onto itself neither; values and object keys counted as their encoded JSON, escapes included). Docs: agents/systems/WIDGET-AUTHORING.md.",
   "document": {
     "template": {
       "$id": "root",
@@ -495,6 +495,165 @@
       },
       "touched": [],
       "reads": ["/template", "#root/components"]
+    },
+    {
+      "name": "a move onto itself costs nothing, even at the byte budget",
+      "ops": [
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/16",
+          "path": "/settings/s16"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/15",
+          "path": "/settings/s15"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/11",
+          "path": "/settings/s11"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/10",
+          "path": "/settings/s10"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/6",
+          "path": "/settings/s6"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/4",
+          "path": "/settings/s4"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/1",
+          "path": "/settings/s1"
+        },
+        {
+          "op": "add",
+          "path": "/settings/p",
+          "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        {
+          "op": "move",
+          "from": "/template",
+          "path": "/template"
+        }
+      ],
+      "values": {
+        "/template/$id": "root"
+      },
+      "touched": [
+        "/fixtures",
+        "/settings/s16",
+        "/settings/s15",
+        "/settings/s11",
+        "/settings/s10",
+        "/settings/s6",
+        "/settings/s4",
+        "/settings/s1",
+        "/settings/p"
+      ],
+      "reads": [
+        "/fixtures/16",
+        "/fixtures/15",
+        "/fixtures/11",
+        "/fixtures/10",
+        "/fixtures/6",
+        "/fixtures/4",
+        "/fixtures/1",
+        "/template"
+      ]
     },
     {
       "name": "unknown op",

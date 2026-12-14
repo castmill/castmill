@@ -179,18 +179,25 @@ defmodule Castmill.Workers.JobRecovery do
   end
 
   # A failed media is never transcoded again, so its staged input is deleted.
+  # The deletion is recorded in the transaction that fails the media, so a
+  # crash or an organization deletion right after can't leave the input behind.
   defp mark_expired_media do
-    {count, upload_uris} =
-      Castmill.Quotas.expired_uploads(Media)
-      |> select([m], m.upload_uri)
-      |> Repo.update_all(
-        set: [
-          status: :failed,
-          status_message: "Marked as failed by job recovery (stuck too long)"
-        ]
-      )
+    {:ok, {count, cleanups}} =
+      Repo.transaction(fn ->
+        {count, upload_uris} =
+          Castmill.Quotas.expired_uploads(Media)
+          |> select([m], m.upload_uri)
+          |> Repo.update_all(
+            set: [
+              status: :failed,
+              status_message: "Marked as failed by job recovery (stuck too long)"
+            ]
+          )
 
-    Castmill.Resources.release_staged_uploads(upload_uris)
+        {count, Castmill.Resources.record_staged_uploads(upload_uris)}
+      end)
+
+    Castmill.StorageCleanups.run_soon(cleanups)
     count
   end
 end
