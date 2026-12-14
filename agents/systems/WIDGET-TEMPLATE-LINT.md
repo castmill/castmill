@@ -94,7 +94,9 @@ Notes on the choices:
   `playlist`. Other entry fields (such as a container's `key`) are ignored,
   not bindings. The entries of every array the opt can resolve to are
   checked at their own paths: a literal array, or one a binding returns as
-  is (switch cases, cond branches, `first` entries, a key's `default`), so
+  is (switch cases, cond branches, the `first` entries up to one that
+  cannot be empty, a key's `default` when it is a literal array: the player
+  returns a default as is, so a binding there is never resolved), so
   `{switch: {..., cases: {default: [{style: {inset: '0'}}]}}}` reports
   `.../switch/cases/default/0/style/inset`. A `list` without a string
   `join` reaches each literal its `item` can resolve to, else each of its
@@ -213,11 +215,18 @@ Notes on the choices:
   reports `bindings-too-complex` and lists the entries again without reading
   list elements (linear work), so the walk still checks their bindings and
   their errors still block saving. It then
-  reports the warning `bindings-too-complex` instead of the walk's CSS
-  findings: the CSS of those bindings was not fully checked for Chrome 38,
-  so that part does not block saving (it is not an error), and the author is
-  asked to simplify them. No partial CSS result is reported, since it could
-  miss a problem. Only the CSS rendering shares that budget: the structural,
+  reports the warning `bindings-too-complex` instead of the CSS findings the
+  walk rendered from bindings: the CSS of those bindings was not fully
+  checked for Chrome 38, so that part does not block saving (it is not an
+  error), and the author is asked to simplify them. No partial binding CSS
+  result is reported, since it could miss a problem. The CSS findings of a
+  style map whose entry is read from list elements give way too, since
+  only a listing within the outcome budget reaches that map. Findings that
+  never depend on the budget stay: unsupported property names, and the
+  values of binding-free style values, which render as they are on a budget
+  of their own (so a literal `display: "grid"` in a node's style or a
+  literal container still blocks saving, wherever the budget ran out). Only
+  the CSS rendering of bindings shares that budget: the structural,
   engine and binding checks still run and report their errors, and the
   values other checks render (a list's `transition`, an animated node's
   style) get a budget of their own, so where the CSS ran out never changes

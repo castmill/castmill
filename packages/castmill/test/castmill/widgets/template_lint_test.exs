@@ -304,6 +304,35 @@ defmodule Castmill.Widgets.TemplateLintTest do
            ] = TemplateLint.check(%{"template" => template})
   end
 
+  test "reports the css of layout entries alike wherever the outcome budget ran out" do
+    # As above, `heavy` uses up the outcome budget. `read` lists its container from a list
+    # element, which only a walk within the budget reads; `plain` lists a literal one.
+    cases = Map.new(0..399, &{"c#{&1}", %{"key" => "$.x"}}) |> Map.put("default", %{})
+    items = List.duplicate(%{"x" => %{"rect" => %{}}}, 400)
+    layout = &%{"type" => "layout", "name" => &1, "opts" => %{"containers" => &2}}
+
+    heavy =
+      layout.("heavy", %{
+        "list" => %{
+          "items" => items,
+          "item" => %{"switch" => %{"key" => "options.s", "cases" => cases}}
+        }
+      })
+
+    grid = %{"style" => %{"display" => "grid"}}
+    read = layout.("read", %{"list" => %{"items" => [grid], "item" => %{"key" => "$"}}})
+    plain = layout.("plain", [grid])
+
+    for components <- [[heavy, read, plain], [read, plain, heavy]] do
+      template = %{"type" => "group", "name" => "root", "components" => components}
+
+      assert [
+               %{rule: "bindings-too-complex", severity: :warning, node_name: nil},
+               %{rule: "css-unsupported", severity: :error, node_name: "plain"}
+             ] = TemplateLint.check(%{"template" => template})
+    end
+  end
+
   # A layout whose list item reads `$.c[0]` `steps` times from a literal item of
   # `levels` nested `{c: [...]}` maps.
   defp indexed_key_layout(levels, steps) do
