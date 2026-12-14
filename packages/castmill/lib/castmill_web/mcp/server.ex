@@ -419,6 +419,14 @@ defmodule CastmillWeb.MCP.Server do
   #     without a scheme (`//host/x`). Browsers read a backslash as a slash.
   #   * The authority runs to the next slash, backslash, `?`, `#` or
   #     whitespace, and everything in it up to its last `@` is userinfo.
+  #     Where whitespace ends it but an `@` follows before the next URL
+  #     start (a password with spaces in prose), everything up to the last
+  #     such `@` is taken as userinfo instead, even if that over-redacts.
+  #     A special scheme with an `@` within 32 characters after it, and no
+  #     slash between (`ws:x@`, `profile: x@`), does not end that reach, as
+  #     a userinfo never holds a slash; the bound keeps the scan linear.
+  #     Tabs and newlines are dropped before the scan, so this can reach
+  #     past a line end.
   #     Browsers accept quotes in userinfo, so a quote (raw or JSON-escaped
   #     as `\"`) does not end it. No URL starts inside an authority, so a
   #     scheme in a password cannot cut it apart.
@@ -432,11 +440,13 @@ defmodule CastmillWeb.MCP.Server do
   # lookahead keep each scan a single linear pass.
   @special_scheme "(?:https?|wss?|ftp|file):"
   @url_start ~r/^(?:#{@special_scheme}|(?:[a-z][a-z0-9+.-]{0,31}:)?[\/\\]{2})/i
+  @next_url "[\\/\\\\]{2}|[a-z][a-z0-9+.-]{0,31}:[\\/\\\\]{2}|#{@special_scheme}"
   @url_in_text ~r/
     (?:#{@special_scheme}[\/\\]*+|(?:[a-z][a-z0-9+.-]{0,31}:)?[\/\\]{2,}+)
+    ((?:\\"|[^\/\\?\#\s])*+\s
+      (?:(?:(?!#{@next_url})[^@])*+(?:#{@special_scheme}[^\/\\?\#@]{0,32}+)?@)++)?
     (?:\\"|[^\/\\?\#\s])*+
-    (?:(?![\/\\]{2}|[a-z][a-z0-9+.-]{0,31}:[\/\\]{2}|#{@special_scheme})
-      (?:\\.|[^\s"\\?\#]))*+
+    (?:(?!#{@next_url})(?:\\.|[^\s"\\?\#]))*+
     (?:\?(?:\\.|[^\s\\\#])*+)?
     (?:\#(?:\\.|[^\s\\])*+)?
   /ix
@@ -489,13 +499,26 @@ defmodule CastmillWeb.MCP.Server do
     normalised = IO.iodata_to_binary([kept, binary_part(text, last, byte_size(text) - last)])
 
     {spans, _} =
-      for [{pos, len}] <- Regex.scan(@url_in_text, normalised, return: :index),
+      for [{pos, len} | userinfo] <- Regex.scan(@url_in_text, normalised, return: :index),
           reduce: {[], {Enum.reverse(shifts), 0}} do
         {spans, {shifts, removed}} ->
           {shifts, from} = removed_before(shifts, pos, removed)
           {shifts, to} = removed_before(shifts, pos + len - 1, from)
-          span = {{pos + from, len + to - from}, binary_part(normalised, pos, len)}
-          {[span | spans], {shifts, to}}
+          url = binary_part(normalised, pos, len)
+
+          # Userinfo with whitespace is cut down to its final `@`, which
+          # `redact_url/2` then drops with the rest of the userinfo.
+          url =
+            case userinfo do
+              [{at, size}] when size > 0 ->
+                binary_part(url, 0, at - pos) <>
+                  binary_part(url, at - pos + size - 1, len - (at - pos) - size + 1)
+
+              _ ->
+                url
+            end
+
+          {[{{pos + from, len + to - from}, url} | spans], {shifts, to}}
       end
 
     Enum.reverse(spans)

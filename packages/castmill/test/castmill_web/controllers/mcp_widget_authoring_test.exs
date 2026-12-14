@@ -391,6 +391,39 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
       end
     end
 
+    test "URLs in prose with whitespace in their userinfo keep no password", ctx do
+      %{"widget" => %{"id" => id}} = create(ctx.secret)
+
+      for text <- [
+            "Logo: https://user:pa55 word@files.example.com/logo.png",
+            "Logo: https://user:pa55\tw ord@files.example.com/logo.png and more",
+            "see https://a.example/x, then //user:pa55 \t word@files.example.com/logo.png",
+            "Logo: https://user:pa55 profile: word@files.example.com/logo.png",
+            "Logo: https://user:pa55 ws:word@files.example.com/logo.png"
+          ] do
+        assert CastmillWeb.MCP.Server.redact_text([], text) =~ "files.example.com/logo.png"
+        assert %{"v" => logged} = CastmillWeb.MCP.Server.loggable_arguments(%{"v" => text})
+        assert logged =~ "files.example.com/logo.png"
+
+        call_tool(ctx.secret, "set_widget_fixture", %{
+          "widget_id" => id,
+          "name" => text,
+          "options" => %{}
+        })
+
+        assert %{data: [action | _]} =
+                 Agents.list_actions(ctx.organization.id, %{"agent_id" => ctx.agent.id})
+
+        for part <- ["pa55", "word", "user:"] do
+          refute CastmillWeb.MCP.Server.redact_text([], text) =~ part, inspect(text)
+          refute logged =~ part, inspect(text)
+          refute URI.decode(action.path) =~ part, inspect(action.path)
+          refute Jason.encode!(action.arguments) =~ part
+          refute (action.error || "") =~ part
+        end
+      end
+    end
+
     test "URL arguments in any form browsers accept keep no userinfo", ctx do
       %{"widget" => %{"id" => id}} = create(ctx.secret)
 
