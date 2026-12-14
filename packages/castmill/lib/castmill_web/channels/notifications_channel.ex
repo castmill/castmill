@@ -55,11 +55,15 @@ defmodule CastmillWeb.NotificationsChannel do
 
   # The user left or lost an organization (removed, support access ended,
   # temporary membership expired, organization deleted): stop receiving its
-  # broadcasts and tell the dashboard, which drops it.
+  # broadcasts and tell the dashboard, which drops it. Ignored while the user
+  # has an active membership: the broadcast may arrive after they rejoined.
   @impl true
   def handle_info({:membership_ended, organization_id}, socket) do
-    Phoenix.PubSub.unsubscribe(Castmill.PubSub, "organization:#{organization_id}")
-    push(socket, "membership_ended", %{organization_id: organization_id})
+    unless Castmill.Organizations.get_user_role(organization_id, socket.assigns.user.id) do
+      Phoenix.PubSub.unsubscribe(Castmill.PubSub, "organization:#{organization_id}")
+      push(socket, "membership_ended", %{organization_id: organization_id})
+    end
+
     {:noreply, socket}
   end
 

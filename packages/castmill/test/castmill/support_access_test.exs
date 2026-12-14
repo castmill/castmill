@@ -400,6 +400,20 @@ defmodule Castmill.SupportAccessTest do
       assert {:error, :not_active} = SupportAccess.convert(grant, "admin", customer.id)
     end
 
+    test "refuses an expired grant whose membership an invitation replaced", %{
+      organization: org,
+      manager: manager,
+      customer: customer
+    } do
+      grant = org |> grant!(manager) |> expire!()
+      {:ok, token} = Organizations.invite_user(org.id, manager.email, :editor)
+      assert {:ok, _} = Organizations.accept_invitation(token, manager.id)
+
+      assert {:error, :not_active} = SupportAccess.convert(grant, :admin, customer.id)
+      assert Organizations.get_user_role(org.id, manager.id) == :editor
+      assert Repo.get!(SupportGrant, grant.id).status == "active"
+    end
+
     test "needs room in the users quota", %{organization: org, manager: manager, customer: c} do
       grant = grant!(org, manager)
       Quotas.add_quota_to_organization(org.id, :users, 1)

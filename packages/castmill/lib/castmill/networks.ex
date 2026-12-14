@@ -505,6 +505,23 @@ defmodule Castmill.Networks do
     |> Repo.one()
   end
 
+  @doc """
+  Locks all of the user's networks_users rows (`FOR UPDATE`, in network
+  order) inside the caller's transaction, before it touches their support
+  grants (`Castmill.Accounts.delete_user/1`): a role change or removal
+  (`set_network_role/5`, `remove_user_from_network/2`) holds that row while
+  it ends the grants, so taking it first keeps the lock order.
+  """
+  def lock_user_networks(user_id) do
+    from(nu in NetworksUsers,
+      where: nu.user_id == ^user_id,
+      order_by: nu.network_id,
+      lock: "FOR UPDATE",
+      select: nu.network_id
+    )
+    |> Repo.all()
+  end
+
   @doc "Whether the email (any case) belongs to network staff of the network."
   def staff_email?(email, network_id) when is_binary(email) do
     email = email |> String.trim() |> String.downcase()
@@ -540,7 +557,7 @@ defmodule Castmill.Networks do
   `actor_id` (nil for trusted callers) must be a network admin. A network
   keeps at least one admin, and admins cannot remove their own admin role.
   A user who stops being network staff loses their support access to the
-  network's organizations (`Castmill.SupportAccess.end_user_grants/4`).
+  network's organizations in the same transaction.
   `only_from: role` refuses (`{:error, :not_admin}`) unless the user has
   that role now.
 
@@ -575,37 +592,58 @@ defmodule Castmill.Networks do
       only_from = Keyword.get(opts, :only_from)
       if only_from && membership.role != only_from, do: Repo.rollback(:not_admin)
 
-      cond do
-        membership.role == role ->
-          membership
+      updated =
+        cond do
+          membership.role == role ->
+            membership
 
-        membership.role == :admin and actor_id == user_id ->
-          Repo.rollback(:self)
+          membership.role == :admin and actor_id == user_id ->
+            Repo.rollback(:self)
 
-        membership.role == :admin and count_network_admins(network_id) <= 1 ->
-          Repo.rollback(:last_admin)
+          membership.role == :admin and count_network_admins(network_id) <= 1 ->
+            Repo.rollback(:last_admin)
 
-        true ->
-          membership
-          |> NetworksUsers.changeset(%{role: role})
-          |> Repo.update()
-          |> case do
-            {:ok, updated} -> updated
-            {:error, changeset} -> Repo.rollback(changeset)
-          end
-      end
+          true ->
+            membership
+            |> NetworksUsers.changeset(%{role: role})
+            |> Repo.update()
+            |> case do
+              {:ok, updated} -> updated
+              {:error, changeset} -> Repo.rollback(changeset)
+            end
+        end
+
+      ended_grants =
+        if updated.role in [:admin, :manager],
+          do: [],
+          else: close_staff_grants(user_id, network_id, actor_id)
+
+      {updated, ended_grants}
     end)
-    |> tap(fn
-      {:ok, %NetworksUsers{role: :member}} ->
-        Castmill.SupportAccess.end_user_grants(user_id, network_id, :staff_removed, actor_id)
-
-      _ ->
-        :ok
-    end)
+    |> after_staff_change()
   end
 
   def set_network_role(_user_id, _network_id, _role, _actor_id, _opts),
     do: {:error, :invalid_role}
+
+  # A user who is no longer network staff loses their support grants in the
+  # same transaction, while their network membership row is locked: a grant
+  # being created waits for it (`Networks.lock_network_role/2`), and no
+  # regular member keeps organization access after the commit.
+  defp close_staff_grants(user_id, network_id, actor_id) do
+    Castmill.SupportAccess.close_user_grants(user_id, :staff_removed,
+      network_id: network_id,
+      actor_id: actor_id
+    )
+  end
+
+  # Notifies about the grants `close_staff_grants/3` ended, once committed.
+  defp after_staff_change({:ok, {membership, ended_grants}}) do
+    Castmill.SupportAccess.after_grants_ended(ended_grants)
+    {:ok, membership}
+  end
+
+  defp after_staff_change(error), do: error
 
   defp count_network_admins(network_id) do
     Repo.aggregate(
@@ -762,16 +800,21 @@ defmodule Castmill.Networks do
   Removes a user from a network.
   """
   def remove_user_from_network(user_id, network_id) do
-    case Repo.get_by(NetworksUsers, user_id: user_id, network_id: network_id) do
-      nil ->
-        {:error, :not_found}
+    Repo.transaction(fn ->
+      membership =
+        Repo.one(
+          from(nu in NetworksUsers,
+            where: nu.user_id == ^user_id and nu.network_id == ^network_id,
+            lock: "FOR UPDATE"
+          )
+        ) || Repo.rollback(:not_found)
 
-      nu ->
-        with {:ok, deleted} <- Repo.delete(nu) do
-          Castmill.SupportAccess.end_user_grants(user_id, network_id, :staff_removed)
-          {:ok, deleted}
-        end
-    end
+      case Repo.delete(membership) do
+        {:ok, deleted} -> {deleted, close_staff_grants(user_id, network_id, nil)}
+        {:error, changeset} -> Repo.rollback(changeset)
+      end
+    end)
+    |> after_staff_change()
   end
 
   @doc """

@@ -160,4 +160,76 @@ defmodule Castmill.SupportAccessLockingTest do
     assert %{status: "ended", end_reason: "staff_removed"} = Repo.get!(SupportGrant, grant.id)
     assert Organizations.get_organizations_user(org.id, manager.id) == nil
   end
+
+  # Losing staff status and losing the grants commit together: while a grant
+  # is held by another transaction, the change waits with the user still
+  # staff instead of committing first and leaving a regular network member
+  # with organization access.
+  defp leave_staff(:demotion, user_id, network_id),
+    do: Castmill.Networks.set_network_role(user_id, network_id, :member)
+
+  defp leave_staff(:removal, user_id, network_id),
+    do: Castmill.Networks.remove_user_from_network(user_id, network_id)
+
+  for change <- [:demotion, :removal] do
+    test "a #{change} from the network ends the user's grants in the same transaction",
+         %{organization: org, manager: manager, network: network} do
+      {:ok, grant} = SupportAccess.grant(org, manager, actor_id: manager.id)
+      parent = self()
+
+      holding =
+        in_own_session(fn ->
+          Repo.transaction(fn ->
+            Repo.one!(from(g in SupportGrant, where: g.id == ^grant.id, lock: "FOR UPDATE"))
+            send(parent, :held)
+            receive do: (:release -> :ok)
+          end)
+        end)
+
+      assert_receive :held, 5_000
+      changing = in_own_session(fn -> leave_staff(unquote(change), manager.id, network.id) end)
+      await_lock_waiters(1)
+
+      assert Castmill.Networks.network_role(manager.id, network.id) == :manager
+      send(holding.pid, :release)
+
+      assert {:ok, _} = Task.await(holding, 5_000)
+      assert {:ok, _} = Task.await(changing, 5_000)
+      assert Castmill.Networks.network_role(manager.id, network.id) in [:member, nil]
+      assert %{status: "ended", end_reason: "staff_removed"} = Repo.get!(SupportGrant, grant.id)
+      assert Organizations.get_organizations_user(org.id, manager.id) == nil
+    end
+
+    # Deleting the account takes the user's network membership rows before
+    # their grants, the order a staff change takes them in: with a grant
+    # held, the deletion waits first and the staff change queues behind it
+    # on the membership row instead of deadlocking on the grant.
+    test "a #{change} racing the user's account deletion does not deadlock",
+         %{organization: org, manager: manager, network: network} do
+      {:ok, grant} = SupportAccess.grant(org, manager, actor_id: manager.id)
+      parent = self()
+
+      holding =
+        in_own_session(fn ->
+          Repo.transaction(fn ->
+            Repo.one!(from(g in SupportGrant, where: g.id == ^grant.id, lock: "FOR UPDATE"))
+            send(parent, :held)
+            receive do: (:release -> :ok)
+          end)
+        end)
+
+      assert_receive :held, 5_000
+      deleting = in_own_session(fn -> Castmill.Accounts.delete_user(manager.id) end)
+      await_lock_waiters(1)
+      changing = in_own_session(fn -> leave_staff(unquote(change), manager.id, network.id) end)
+      await_lock_waiters(2)
+      send(holding.pid, :release)
+
+      assert {:ok, _} = Task.await(holding, 5_000)
+      assert {:ok, _} = Task.await(deleting, 5_000)
+      assert {:error, _} = Task.await(changing, 5_000)
+      assert %{status: "ended", end_reason: "account_deleted"} = Repo.get!(SupportGrant, grant.id)
+      assert Organizations.get_organizations_user(org.id, manager.id) == nil
+    end
+  end
 end

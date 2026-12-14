@@ -1349,8 +1349,9 @@ The system was migrated from UUID primary keys to auto-incrementing integers for
   active memberships only (`Organizations.list_user_organizations/2`).
   When a membership ends (removal, expiry swept, support grant ended,
   organization deleted) `Organizations.broadcast_membership_ended/2` sends
-  `{:membership_ended, org_id}` on `users:<id>`; the channel unsubscribes
-  and pushes `membership_ended` (`%{organization_id}`). A new support grant
+  `{:membership_ended, org_id}` on `users:<id>`; unless the user has an
+  active membership again (a late broadcast after a rejoin), the channel
+  unsubscribes and pushes `membership_ended` (`%{organization_id}`). A new support grant
   sends `membership_started`, and the channel subscribes and pushes it.
 - `support_access_granted`, `support_access_extended` and
   `support_access_ended` are `:security` notifications, emailed to the

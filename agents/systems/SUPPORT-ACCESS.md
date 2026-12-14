@@ -87,7 +87,9 @@ Other rules:
    expired row swept, organization deleted) broadcasts
    `{:membership_ended, org_id}` on `users:<user_id>`. `NotificationsChannel`
    unsubscribes from `organization:<org_id>` and pushes `membership_ended`
-   (`%{organization_id}`); a grant pushes `membership_started`. Ending a
+   (`%{organization_id}`) unless the user has an active membership again
+   (a late broadcast after a rejoin is ignored); a grant pushes
+   `membership_started`. Ending a
    grant broadcasts only when the user has no active membership left (they
    may have accepted an invitation after the grant expired and before the
    sweep, which replaced the support row).
@@ -104,7 +106,23 @@ and `Organizations.remove_user/3` also take the organization's members
 advisory lock, and take it first, so no transaction waits for the members
 lock while holding a grant. Ending a grant locks its membership row before
 deleting it, so an invitation accepted meanwhile waits and its replacement
-membership is never deleted.
+membership is never deleted. `convert/3` requires the active membership's
+`support_grant_id` to be the grant's (`:not_active` otherwise), so an
+expired grant whose membership an invitation replaced converts nothing.
+
+Global lock order: network row (`FOR NO KEY UPDATE`, role changes only) →
+networks_users row → organization members advisory lock → grant rows →
+organizations_users rows. A role change to `:member` and
+`remove_user_from_network/2` end the user's grants in the network
+(`SupportAccess.close_user_grants/3` with `:network_id`) in the same
+transaction, while holding the networks_users row `FOR UPDATE`, and notify
+after commit; so a demoted user never keeps organization access, and a
+re-promotion followed by a new grant cannot be ended by a stale cleanup.
+`Accounts.delete_user/1` follows the same order: it locks all of the
+user's networks_users rows (`Networks.lock_user_networks/1`) first, then the
+members locks of their organizations, then ends their grants, so a demotion
+or removal racing the deletion waits on the networks_users row instead of
+deadlocking on a grant.
 
 ## Ending a grant
 
@@ -122,7 +140,7 @@ LiveView) revoke without the check. Grants also end when:
 
 - the user stops being network staff (`Networks.set_network_role/5` to
   `:member`) or leaves the network (`remove_user_from_network/2`):
-  `staff_removed`;
+  `staff_removed`, in the same transaction as the change;
 - the user's account is deleted: `account_deleted`;
 - the organization is deleted: `cancelled` (the grant is kept with its
   snapshots, `organization_id` becomes NULL).

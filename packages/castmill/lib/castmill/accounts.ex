@@ -265,12 +265,14 @@ defmodule Castmill.Accounts do
       if Repo.exists?(from(t in AccessToken, where: t.user_id == ^user_id and t.is_root)),
         do: Repo.rollback(:root_admin)
 
+      # Lock order (see agents/systems/SUPPORT-ACCESS.md): the user's
+      # network memberships, then the organizations' members locks, then
+      # the grants. A concurrent demotion or removal from a network holds
+      # the membership row while it ends the user's grants.
+      Castmill.Networks.lock_user_networks(user_id)
+
       if network_name = last_admin_network(user_id),
         do: Repo.rollback({:last_network_admin, network_name})
-
-      # A support person's grants end with their account (keeping the
-      # grants as the audit record); their support memberships go with them.
-      ended_grants = Castmill.SupportAccess.close_user_grants(user_id, :account_deleted)
 
       # Lock every organization the user is in, then read the memberships:
       # one that changed while waiting for a lock is seen as it is now.
@@ -282,6 +284,10 @@ defmodule Castmill.Accounts do
       )
       |> Repo.all()
       |> Enum.each(&Castmill.Organizations.lock_members/1)
+
+      # A support person's grants end with their account (keeping the
+      # grants as the audit record); their support memberships go with them.
+      ended_grants = Castmill.SupportAccess.close_user_grants(user_id, :account_deleted)
 
       # A temporary membership can expire at any moment, so every check
       # below judges all memberships at this one instant.

@@ -448,6 +448,7 @@ defmodule CastmillWeb.NotificationsChannelTest do
         |> socket(user.id, %{user: user})
         |> subscribe_and_join(CastmillWeb.NotificationsChannel, "notifications:#{user.id}")
 
+      Organizations.delete_membership(org.id, user.id)
       Organizations.broadcast_membership_ended(user.id, org.id)
       org_id = org.id
       assert_push "membership_ended", %{organization_id: ^org_id}
@@ -461,6 +462,29 @@ defmodule CastmillWeb.NotificationsChannelTest do
 
       refute_push "widget_config_data_update", _payload, 200
       assert Process.alive?(socket.channel_pid)
+    end
+
+    test "ignores a membership end delivered after the user rejoined", %{
+      user: user,
+      organization: org
+    } do
+      {:ok, _, _socket} =
+        CastmillWeb.UserSocket
+        |> socket(user.id, %{user: user})
+        |> subscribe_and_join(CastmillWeb.NotificationsChannel, "notifications:#{user.id}")
+
+      # The user is a member again (the setup membership) when the end of
+      # their previous membership arrives.
+      Organizations.broadcast_membership_ended(user.id, org.id)
+      refute_push "membership_ended", _payload, 100
+
+      Phoenix.PubSub.broadcast(
+        Castmill.PubSub,
+        "organization:#{org.id}",
+        {:widget_config_data_update, %{widget_id: 1, organization_id: org.id}}
+      )
+
+      assert_push "widget_config_data_update", %{widget_id: 1}
     end
 
     test "subscribes to an organization the user joins", %{user: user, network: network} do

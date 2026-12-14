@@ -24,7 +24,11 @@ defmodule Castmill.SupportAccess do
   and `Organizations.remove_user/3` also take the organization's members
   lock, and they take it first, so nothing waits for the members lock while
   holding a grant. Ending a grant locks its membership row before deleting
-  it.
+  it. Losing network staff status ends the user's grants in the same
+  transaction, under their networks_users row lock (`close_user_grants/3`).
+  Lock order: network row, networks_users row, members lock, grants,
+  organizations_users rows (account deletion takes the user's networks_users
+  rows first too, `Networks.lock_user_networks/1`).
   """
 
   import Ecto.Query, warn: false
@@ -490,8 +494,12 @@ defmodule Castmill.SupportAccess do
             [] -> Repo.rollback(:not_active)
           end
 
-        if is_nil(Organizations.get_organizations_user(grant.organization_id, grant.user_id)),
-          do: Repo.rollback(:not_active)
+        # The active membership must be this grant's: an expired grant's
+        # membership may have been replaced by an accepted invitation.
+        case Organizations.get_organizations_user(grant.organization_id, grant.user_id) do
+          %OrganizationsUsers{support_grant_id: ^id} -> :ok
+          _ -> Repo.rollback(:not_active)
+        end
 
         unless Organizations.room_for_member?(grant.organization_id),
           do: Repo.rollback(:quota_exceeded)
@@ -520,32 +528,25 @@ defmodule Castmill.SupportAccess do
     end
   end
 
-  @doc """
-  Ends the user's active grants in the network's organizations, for example
-  when they stop being network staff. Returns the ended grants.
-  """
-  def end_user_grants(user_id, network_id, reason, actor_id \\ nil) do
-    {:ok, grants} =
-      Repo.transaction(fn ->
-        from(g in SupportGrant,
-          where: g.user_id == ^user_id and g.network_id == ^network_id
-        )
-        |> lock_active()
-        |> Enum.map(&close!(&1, reason, actor_id))
-      end)
-
-    after_grants_ended(grants)
-    grants
-  end
-
   @doc false
-  # Ends all of a user's active grants inside the caller's transaction (the
-  # user's account is being deleted). Pass the result to
+  # Ends the user's active grants inside the caller's transaction: all of
+  # them (the account is being deleted) or, with `:network_id`, those in the
+  # network's organizations (the user stops being its staff; call it while
+  # holding their network membership row, see `Networks.set_network_role/5`).
+  # `:actor_id` records who ended them. Pass the result to
   # `after_grants_ended/1` once committed.
-  def close_user_grants(user_id, reason) do
-    from(g in SupportGrant, where: g.user_id == ^user_id)
+  def close_user_grants(user_id, reason, opts \\ []) do
+    query = from(g in SupportGrant, where: g.user_id == ^user_id)
+
+    query =
+      case Keyword.get(opts, :network_id) do
+        nil -> query
+        network_id -> from(g in query, where: g.network_id == ^network_id)
+      end
+
+    query
     |> lock_active()
-    |> Enum.map(&close!(&1, reason, nil))
+    |> Enum.map(&close!(&1, reason, Keyword.get(opts, :actor_id)))
   end
 
   @doc false
