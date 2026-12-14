@@ -18,8 +18,9 @@ defmodule Castmill.Workers.JobRecovery do
   ## When to Run
 
   - **On startup** — call `recover_all/0` after BullMQ workers are running.
-  - **Periodically** — schedule via a maintenance BullMQ job or a simple
-    `Process.send_after` loop.
+  - **Daily** — the maintenance job (`Castmill.Workers.FeedMediaCleanup`)
+    runs it, so media whose reservation lapsed is failed (and its staged
+    input deleted) without waiting for a restart.
   - **After BullMQ backend incident** — run manually via `iex`.
 
   ## Supported Recovery Targets
@@ -63,31 +64,25 @@ defmodule Castmill.Workers.JobRecovery do
   Only media with an associated uploaded file on disk/S3 can be recovered.
   Media in `:uploading` that never had a file written will be marked `:failed`.
 
-  ## Options
-
-    * `:max_age_hours` — Only recover media stuck for at most this many hours.
-      Defaults to 168 (7 days). Older media is marked `:failed` directly.
+  Only media whose upload still reserves storage
+  (`Castmill.Quotas.reserving_uploads/1`) is recovered; the rest (its
+  transcoder made no progress for `Castmill.Quotas.upload_reservation_ttl_hours/0`)
+  is marked `:failed` directly.
   """
-  def recover_stuck_media(opts \\ []) do
-    max_age_hours = Keyword.get(opts, :max_age_hours, 168)
-    cutoff = DateTime.utc_now() |> DateTime.add(-max_age_hours * 3600, :second)
-
+  def recover_stuck_media do
     # Fetch media stuck in processing states
     stuck_media =
-      from(m in Media,
+      from(m in Castmill.Quotas.reserving_uploads(Media),
         where: m.status in [:uploading, :transcoding],
-        where: m.updated_at >= ^cutoff,
         select: m
       )
       |> Repo.all()
 
-    # Also mark very old stuck media as failed (beyond recovery window)
-    expired_count = mark_expired_media(cutoff)
+    # Also mark media whose reservation expired as failed (beyond recovery)
+    expired_count = mark_expired_media()
 
     if expired_count > 0 do
-      Logger.warning(
-        "[JobRecovery] Marked #{expired_count} expired media as :failed (older than #{max_age_hours}h)"
-      )
+      Logger.warning("[JobRecovery] Marked #{expired_count} expired media as :failed")
     end
 
     results =
@@ -129,10 +124,12 @@ defmodule Castmill.Workers.JobRecovery do
     }
 
     cond do
+      # Created without a recorded input (for example before it was recorded).
+      is_nil(media.upload_uri) ->
+        {:error, :no_upload}
+
       image?(media.mimetype) ->
-        # For images we need the filepath. The original upload path is stored
-        # in media.path (set by upload_controller as the original filename).
-        # In the upload flow, the file is stored at uploads/<filename>.
+        # The transcoder reads the input staged by the upload (`upload_uri`).
         BullMQHelper.add_job(
           "image_transcoder",
           "image_transcode",
@@ -161,15 +158,9 @@ defmodule Castmill.Workers.JobRecovery do
     end
   end
 
-  defp upload_path(media) do
-    # The upload controller stores files using the original filename in media.path.
-    # The file location depends on the storage backend (local or S3).
-    # For S3, the filepath in the job data is the S3 key; for local, it's the
-    # filesystem path. Since both transcoders call Helpers.get_file_from_uri/1
-    # which handles both local paths and URLs, we can use media.path directly —
-    # the transcoder will resolve it the same way the original upload did.
-    media.path
-  end
+  # The staged input recorded by the upload (`file://` or `s3://`), which the
+  # transcoders resolve as they did for the original job.
+  defp upload_path(media), do: media.upload_uri
 
   defp image?(mimetype) when is_binary(mimetype), do: String.starts_with?(mimetype, "image/")
   defp image?(_), do: false
@@ -188,19 +179,26 @@ defmodule Castmill.Workers.JobRecovery do
     end
   end
 
-  defp mark_expired_media(cutoff) do
-    {count, _} =
-      from(m in Media,
-        where: m.status in [:uploading, :transcoding],
-        where: m.updated_at < ^cutoff
-      )
-      |> Repo.update_all(
-        set: [
-          status: :failed,
-          status_message: "Marked as failed by job recovery (stuck too long)"
-        ]
-      )
+  @expired_message "Marked as failed by job recovery (stuck too long)"
 
-    count
+  # A failed media is never transcoded again, so its staged input is deleted.
+  # The deletion is recorded in the transaction that fails the media, so a
+  # crash or an organization deletion right after can't leave the input behind.
+  # The failures are broadcast once committed: the lost transcoders can't.
+  defp mark_expired_media do
+    {:ok, {ids, cleanups}} =
+      Repo.transaction(fn ->
+        {_count, expired} =
+          Castmill.Quotas.expired_uploads(Media)
+          |> select([m], {m.id, m.upload_uri})
+          |> Repo.update_all(set: [status: :failed, status_message: @expired_message])
+
+        {ids, upload_uris} = Enum.unzip(expired)
+        {ids, Castmill.Resources.record_staged_uploads(upload_uris)}
+      end)
+
+    Enum.each(ids, &Castmill.Resources.broadcast_media_failed(&1, @expired_message))
+    Castmill.StorageCleanups.run_soon(cleanups)
+    length(ids)
   end
 end

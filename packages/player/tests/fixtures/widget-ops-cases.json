@@ -1,0 +1,2177 @@
+{
+  "$comment": "Widget draft op cases, shared by Castmill.Widgets.Authoring.Ops (packages/castmill/test/castmill/widgets/authoring/ops_test.exs) and the designer's TypeScript applyOps. Each case applies `ops` to `document`: either it fails at op index `error`, or the JSON pointers in `values` hold those values, those in `absent` do not exist, and the write touched (wrote) exactly the keys `touched` and read the other keys `reads`, in order (keys are JSON pointers anchored to the deepest node: `#<$id>/...`). Ops can't grow the document past a budget (8,000,000 bytes of JSON, and limits.templateBytes / 18 template nodes nested at most limits.templateDepth levels deep, counting only the nodes a value brings where nodes go: the template, a node's `component` and the elements of its `components`; each of them that gets a new `$id` counts the bytes it adds: its 8 characters over the value of the `$id` it replaces, or the `\"$id\":\"<8 characters>\"` member (and a comma when the node has other members) when it has none, so moved nodes, which keep theirs, count none), checked before each op from what it adds and removes (a move onto itself neither; values and object keys counted as their encoded JSON, escapes included, and a comma only between members of a container). Docs: agents/systems/WIDGET-AUTHORING.md.",
+  "document": {
+    "template": {
+      "$id": "root",
+      "type": "group",
+      "name": "root",
+      "fontScale": true,
+      "components": [
+        {
+          "$id": "a",
+          "type": "text",
+          "name": "title",
+          "opts": {
+            "text": "A"
+          },
+          "style": {
+            "color": "red"
+          }
+        },
+        {
+          "$id": "b",
+          "type": "group",
+          "name": "box",
+          "components": [
+            {
+              "$id": "c",
+              "type": "text",
+              "name": "body",
+              "opts": {
+                "text": "C"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "options_schema": {},
+    "data_schema": {},
+    "translations": {},
+    "fonts": [],
+    "assets": {},
+    "fixtures": [
+      {
+        "name": "Default",
+        "options": {},
+        "data": {}
+      }
+    ],
+    "active_fixture": "Default",
+    "settings": {}
+  },
+  "cases": [
+    {
+      "name": "replace by JSON pointer",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/template/components/0/style/color",
+          "value": "blue"
+        }
+      ],
+      "values": {
+        "/template/components/0/style/color": "blue"
+      },
+      "touched": ["#a/style/color"],
+      "reads": ["/template", "#root/components"]
+    },
+    {
+      "name": "replace by node address",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "node:a/style/color",
+          "value": "blue"
+        }
+      ],
+      "values": {
+        "/template/components/0/style/color": "blue"
+      },
+      "touched": ["#a/style/color"],
+      "reads": []
+    },
+    {
+      "name": "add a key to a node",
+      "ops": [
+        {
+          "op": "add",
+          "path": "node:c/style",
+          "value": {
+            "color": "red"
+          }
+        }
+      ],
+      "values": {
+        "/template/components/1/components/0/style": {
+          "color": "red"
+        }
+      },
+      "touched": ["#c/style"],
+      "reads": []
+    },
+    {
+      "name": "append a node touches the array",
+      "ops": [
+        {
+          "op": "add",
+          "path": "/template/components/-",
+          "value": {
+            "$id": "d",
+            "type": "text",
+            "opts": {
+              "text": "D"
+            }
+          }
+        }
+      ],
+      "values": {
+        "/template/components/2/$id": "d"
+      },
+      "touched": ["#root/components"],
+      "reads": ["/template"]
+    },
+    {
+      "name": "a stale-able index path reads the arrays it goes through",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/template/components/1/components/0/opts/text",
+          "value": "X"
+        }
+      ],
+      "values": {
+        "/template/components/1/components/0/opts/text": "X"
+      },
+      "touched": ["#c/opts/text"],
+      "reads": ["/template", "#root/components", "#b/components"]
+    },
+    {
+      "name": "insert a node before others",
+      "ops": [
+        {
+          "op": "add",
+          "path": "node:root/components/0",
+          "value": {
+            "$id": "d",
+            "type": "text",
+            "opts": {
+              "text": "D"
+            }
+          }
+        }
+      ],
+      "values": {
+        "/template/components/0/$id": "d",
+        "/template/components/1/$id": "a"
+      },
+      "touched": ["#root/components"],
+      "reads": []
+    },
+    {
+      "name": "remove a node",
+      "ops": [
+        {
+          "op": "remove",
+          "path": "node:a"
+        }
+      ],
+      "values": {
+        "/template/components/0/$id": "b"
+      },
+      "absent": ["/template/components/1"],
+      "touched": ["#root/components", "#a"],
+      "reads": []
+    },
+    {
+      "name": "remove a key",
+      "ops": [
+        {
+          "op": "remove",
+          "path": "node:a/style/color"
+        }
+      ],
+      "values": {
+        "/template/components/0/style": {}
+      },
+      "touched": ["#a/style/color"],
+      "reads": []
+    },
+    {
+      "name": "replacing a node writes its array and the nodes inside it",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "node:b",
+          "value": {
+            "type": "group",
+            "components": []
+          }
+        }
+      ],
+      "values": {
+        "/template/components/1/components": []
+      },
+      "touched": ["#root/components", "#b", "#c"],
+      "reads": []
+    },
+    {
+      "name": "removing a node writes the nodes inside it",
+      "ops": [
+        {
+          "op": "remove",
+          "path": "node:b"
+        }
+      ],
+      "values": {
+        "/template/components/0/$id": "a"
+      },
+      "absent": ["/template/components/1"],
+      "touched": ["#root/components", "#b", "#c"],
+      "reads": []
+    },
+    {
+      "name": "replacing the root writes its position",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "/template",
+          "value": {
+            "type": "group",
+            "components": []
+          }
+        }
+      ],
+      "values": {
+        "/template/components": []
+      },
+      "touched": ["/template", "#root", "#a", "#b", "#c"],
+      "reads": []
+    },
+    {
+      "name": "copying a node reads the nodes inside it",
+      "ops": [
+        {
+          "op": "copy",
+          "from": "node:b",
+          "path": "/template/components/-"
+        }
+      ],
+      "values": {
+        "/template/components/2/name": "box",
+        "/template/components/2/components/0/opts/text": "C"
+      },
+      "touched": ["#root/components"],
+      "reads": ["#b", "#c", "/template"]
+    },
+    {
+      "name": "move a node keeps its $id",
+      "ops": [
+        {
+          "op": "move",
+          "from": "node:c",
+          "path": "/template/components/-"
+        }
+      ],
+      "values": {
+        "/template/components/2/$id": "c",
+        "/template/components/1/components": []
+      },
+      "touched": ["#b/components", "#root/components"],
+      "reads": ["/template"]
+    },
+    {
+      "name": "copy a fixture and rename it",
+      "ops": [
+        {
+          "op": "copy",
+          "from": "/fixtures/0",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "replace",
+          "path": "/fixtures/1/name",
+          "value": "Copy"
+        }
+      ],
+      "values": {
+        "/fixtures/0/name": "Default",
+        "/fixtures/1/name": "Copy"
+      },
+      "touched": ["/fixtures", "/fixtures/1/name"],
+      "reads": ["/fixtures/0"]
+    },
+    {
+      "name": "test guards a write",
+      "ops": [
+        {
+          "op": "test",
+          "path": "node:a/opts/text",
+          "value": "A"
+        },
+        {
+          "op": "replace",
+          "path": "node:a/opts/text",
+          "value": "B"
+        }
+      ],
+      "values": {
+        "/template/components/0/opts/text": "B"
+      },
+      "touched": ["#a/opts/text"],
+      "reads": []
+    },
+    {
+      "name": "escaped pointer segments",
+      "ops": [
+        {
+          "op": "add",
+          "path": "/translations/a~1b~0c",
+          "value": 1
+        }
+      ],
+      "values": {
+        "/translations/a~1b~0c": 1
+      },
+      "touched": ["/translations/a~1b~0c"],
+      "reads": []
+    },
+    {
+      "name": "settings and active fixture",
+      "ops": [
+        {
+          "op": "add",
+          "path": "/settings/aspect_ratio",
+          "value": "9:16"
+        },
+        {
+          "op": "replace",
+          "path": "/active_fixture",
+          "value": "Default"
+        }
+      ],
+      "values": {
+        "/settings/aspect_ratio": "9:16"
+      },
+      "touched": ["/settings/aspect_ratio", "/active_fixture"],
+      "reads": []
+    },
+    {
+      "name": "a failed test fails the write",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "node:a/opts/text",
+          "value": "B"
+        },
+        {
+          "op": "test",
+          "path": "node:a/opts/text",
+          "value": "A"
+        }
+      ],
+      "error": 1
+    },
+    {
+      "name": "$id is read-only",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "node:a/$id",
+          "value": "z"
+        }
+      ],
+      "error": 0
+    },
+    {
+      "name": "the asset manifest is read-only",
+      "ops": [
+        {
+          "op": "add",
+          "path": "/assets/images",
+          "value": {}
+        }
+      ],
+      "error": 0
+    },
+    {
+      "name": "unknown section",
+      "ops": [
+        {
+          "op": "add",
+          "path": "/name",
+          "value": "x"
+        }
+      ],
+      "error": 0
+    },
+    {
+      "name": "the whole draft can't be replaced",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "",
+          "value": {}
+        }
+      ],
+      "error": 0
+    },
+    {
+      "name": "unknown node",
+      "ops": [
+        {
+          "op": "remove",
+          "path": "node:zz"
+        }
+      ],
+      "error": 0
+    },
+    {
+      "name": "index out of range",
+      "ops": [
+        {
+          "op": "add",
+          "path": "/template/components/3",
+          "value": {
+            "type": "group"
+          }
+        }
+      ],
+      "error": 0
+    },
+    {
+      "name": "replace needs an existing value",
+      "ops": [
+        {
+          "op": "replace",
+          "path": "node:c/style",
+          "value": {}
+        }
+      ],
+      "error": 0
+    },
+    {
+      "name": "move a node out of the template writes the nodes it removes",
+      "ops": [
+        {
+          "op": "move",
+          "from": "node:b",
+          "path": "/fixtures/0/data/saved"
+        }
+      ],
+      "values": {
+        "/fixtures/0/data/saved/components/0/$id": "c"
+      },
+      "absent": ["/template/components/1"],
+      "touched": ["#root/components", "#b", "#c", "/fixtures/0/data/saved"],
+      "reads": ["/fixtures"]
+    },
+    {
+      "name": "move into itself",
+      "ops": [
+        {
+          "op": "move",
+          "from": "node:b",
+          "path": "node:b/components/-"
+        }
+      ],
+      "error": 0
+    },
+    {
+      "name": "move a node onto its own address is a no-op",
+      "ops": [
+        {
+          "op": "move",
+          "from": "node:a",
+          "path": "node:a"
+        }
+      ],
+      "values": {
+        "/template/components/0/$id": "a",
+        "/template/components/1/$id": "b"
+      },
+      "touched": [],
+      "reads": []
+    },
+    {
+      "name": "move onto its own pointer is a no-op",
+      "ops": [
+        {
+          "op": "move",
+          "from": "/template/components/0",
+          "path": "/template/components/0"
+        }
+      ],
+      "values": {
+        "/template/components/0/$id": "a",
+        "/template/components/1/$id": "b"
+      },
+      "touched": [],
+      "reads": ["/template", "#root/components"]
+    },
+    {
+      "name": "a move onto itself costs nothing, even at the byte budget",
+      "ops": [
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/16",
+          "path": "/settings/s16"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/15",
+          "path": "/settings/s15"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/11",
+          "path": "/settings/s11"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/10",
+          "path": "/settings/s10"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/6",
+          "path": "/settings/s6"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/4",
+          "path": "/settings/s4"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/1",
+          "path": "/settings/s1"
+        },
+        {
+          "op": "add",
+          "path": "/settings/p",
+          "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        {
+          "op": "move",
+          "from": "/template",
+          "path": "/template"
+        }
+      ],
+      "values": {
+        "/template/$id": "root"
+      },
+      "touched": [
+        "/fixtures",
+        "/settings/s16",
+        "/settings/s15",
+        "/settings/s11",
+        "/settings/s10",
+        "/settings/s6",
+        "/settings/s4",
+        "/settings/s1",
+        "/settings/p"
+      ],
+      "reads": [
+        "/fixtures/16",
+        "/fixtures/15",
+        "/fixtures/11",
+        "/fixtures/10",
+        "/fixtures/6",
+        "/fixtures/4",
+        "/fixtures/1",
+        "/template"
+      ]
+    },
+    {
+      "name": "a move keeps its $ids, so it costs no $id allowance, even at the byte budget",
+      "ops": [
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/16",
+          "path": "/settings/s16"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/15",
+          "path": "/settings/s15"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/11",
+          "path": "/settings/s11"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/10",
+          "path": "/settings/s10"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/6",
+          "path": "/settings/s6"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/4",
+          "path": "/settings/s4"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/1",
+          "path": "/settings/s1"
+        },
+        {
+          "op": "add",
+          "path": "/settings/p",
+          "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        {
+          "op": "move",
+          "from": "/template/components/0",
+          "path": "/template/components/-"
+        }
+      ],
+      "values": {
+        "/template/components/0/$id": "b",
+        "/template/components/1/$id": "a"
+      },
+      "touched": [
+        "/fixtures",
+        "/settings/s16",
+        "/settings/s15",
+        "/settings/s11",
+        "/settings/s10",
+        "/settings/s6",
+        "/settings/s4",
+        "/settings/s1",
+        "/settings/p",
+        "#root/components"
+      ],
+      "reads": [
+        "/fixtures/16",
+        "/fixtures/15",
+        "/fixtures/11",
+        "/fixtures/10",
+        "/fixtures/6",
+        "/fixtures/4",
+        "/fixtures/1",
+        "/template"
+      ]
+    },
+    {
+      "name": "unknown op",
+      "ops": [
+        {
+          "op": "merge",
+          "path": "/settings",
+          "value": {}
+        }
+      ],
+      "error": 0
+    },
+    {
+      "name": "copies stop at the document byte budget",
+      "ops": [
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        }
+      ],
+      "error": 17
+    },
+    {
+      "name": "a copied node counts only the bytes its new $id adds, even at the byte budget",
+      "ops": [
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/16",
+          "path": "/settings/s16"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/15",
+          "path": "/settings/s15"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/11",
+          "path": "/settings/s11"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/10",
+          "path": "/settings/s10"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/6",
+          "path": "/settings/s6"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/4",
+          "path": "/settings/s4"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/1",
+          "path": "/settings/s1"
+        },
+        {
+          "op": "add",
+          "path": "/settings/p",
+          "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        {
+          "op": "copy",
+          "from": "/template/components/1/components/0",
+          "path": "/template/components/1/components/-"
+        }
+      ],
+      "values": {
+        "/template/components/1/components/1/name": "body"
+      },
+      "touched": [
+        "/fixtures",
+        "/settings/s16",
+        "/settings/s15",
+        "/settings/s11",
+        "/settings/s10",
+        "/settings/s6",
+        "/settings/s4",
+        "/settings/s1",
+        "/settings/p",
+        "#b/components"
+      ],
+      "reads": [
+        "/fixtures/16",
+        "/fixtures/15",
+        "/fixtures/11",
+        "/fixtures/10",
+        "/fixtures/6",
+        "/fixtures/4",
+        "/fixtures/1",
+        "#c",
+        "/template",
+        "#root/components"
+      ]
+    },
+    {
+      "name": "a copied node's new $id still counts the bytes it adds",
+      "ops": [
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/16",
+          "path": "/settings/s16"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/15",
+          "path": "/settings/s15"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/11",
+          "path": "/settings/s11"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/10",
+          "path": "/settings/s10"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/6",
+          "path": "/settings/s6"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/4",
+          "path": "/settings/s4"
+        },
+        {
+          "op": "copy",
+          "from": "/fixtures/1",
+          "path": "/settings/s1"
+        },
+        {
+          "op": "add",
+          "path": "/settings/p",
+          "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        {
+          "op": "copy",
+          "from": "/template/components/1/components/0",
+          "path": "/template/components/1/components/-"
+        }
+      ],
+      "error": 25
+    },
+    {
+      "name": "adding the only member of a container takes no separator, even at the byte budget",
+      "ops": [
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/16",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/15",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/11",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/10",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/6",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/4",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/3",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/2",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/1",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "replace",
+          "path": "/fixtures/0/name",
+          "value": "Defaultxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        {
+          "op": "add",
+          "path": "/settings/a",
+          "value": ""
+        }
+      ],
+      "reads": [
+        "/fixtures/16",
+        "/fixtures/15",
+        "/fixtures/11",
+        "/fixtures/10",
+        "/fixtures/6",
+        "/fixtures/4",
+        "/fixtures/3",
+        "/fixtures/2",
+        "/fixtures/1"
+      ],
+      "touched": ["/fixtures", "/fixtures/0/name", "/settings/a"],
+      "values": {
+        "/settings/a": ""
+      }
+    },
+    {
+      "error": 28,
+      "name": "removing the only member of a container frees no separator",
+      "ops": [
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/16",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/15",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/11",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/10",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/6",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/4",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/3",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/2",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "from": "/fixtures/1",
+          "op": "copy",
+          "path": "/fixtures/-"
+        },
+        {
+          "op": "replace",
+          "path": "/fixtures/0/name",
+          "value": "Defaultxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        {
+          "op": "remove",
+          "path": "/template/components/0/style/color"
+        },
+        {
+          "op": "replace",
+          "path": "/fixtures/0/name",
+          "value": "Defaultxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      ]
+    },
+    {
+      "name": "template nodes nest at most limits.templateDepth levels deep",
+      "ops": [
+        {
+          "op": "add",
+          "path": "/template/components/-",
+          "value": {
+            "type": "group",
+            "component": {
+              "type": "group",
+              "component": {
+                "type": "group",
+                "component": {
+                  "type": "group",
+                  "component": {
+                    "type": "group",
+                    "component": {
+                      "type": "group",
+                      "component": {
+                        "type": "group",
+                        "component": {
+                          "type": "group",
+                          "component": {
+                            "type": "group",
+                            "component": {
+                              "type": "group",
+                              "component": {
+                                "type": "group",
+                                "component": {
+                                  "type": "group",
+                                  "component": {
+                                    "type": "group",
+                                    "component": {
+                                      "type": "group",
+                                      "component": {
+                                        "type": "group",
+                                        "component": {
+                                          "type": "group",
+                                          "component": {
+                                            "type": "group",
+                                            "component": {
+                                              "type": "group",
+                                              "component": {
+                                                "type": "group",
+                                                "component": {
+                                                  "type": "group",
+                                                  "component": {
+                                                    "type": "group",
+                                                    "component": {
+                                                      "type": "group",
+                                                      "component": {
+                                                        "type": "group",
+                                                        "component": {
+                                                          "type": "group",
+                                                          "component": {
+                                                            "type": "group",
+                                                            "component": {
+                                                              "type": "group",
+                                                              "component": {
+                                                                "type": "group",
+                                                                "component": {
+                                                                  "type": "group",
+                                                                  "component": {
+                                                                    "type": "group",
+                                                                    "component": {
+                                                                      "type": "group",
+                                                                      "component": {
+                                                                        "type": "group",
+                                                                        "component": {
+                                                                          "type": "group",
+                                                                          "component": {
+                                                                            "type": "group",
+                                                                            "component": {
+                                                                              "type": "group",
+                                                                              "component": {
+                                                                                "type": "group",
+                                                                                "component": {
+                                                                                  "type": "group",
+                                                                                  "component": {
+                                                                                    "type": "group",
+                                                                                    "component": {
+                                                                                      "type": "group",
+                                                                                      "component": {
+                                                                                        "type": "group",
+                                                                                        "component": {
+                                                                                          "type": "group",
+                                                                                          "component": {
+                                                                                            "type": "group",
+                                                                                            "component": {
+                                                                                              "type": "group",
+                                                                                              "component": {
+                                                                                                "type": "group",
+                                                                                                "component": {
+                                                                                                  "type": "group",
+                                                                                                  "component": {
+                                                                                                    "type": "group",
+                                                                                                    "component": {
+                                                                                                      "type": "group",
+                                                                                                      "component": {
+                                                                                                        "type": "group",
+                                                                                                        "component": {
+                                                                                                          "type": "group",
+                                                                                                          "component": {
+                                                                                                            "type": "group",
+                                                                                                            "component": {
+                                                                                                              "type": "group",
+                                                                                                              "component": {
+                                                                                                                "type": "group",
+                                                                                                                "component": {
+                                                                                                                  "type": "group",
+                                                                                                                  "component": {
+                                                                                                                    "type": "group",
+                                                                                                                    "component": {
+                                                                                                                      "type": "group",
+                                                                                                                      "component": {
+                                                                                                                        "type": "group",
+                                                                                                                        "component": {
+                                                                                                                          "type": "group",
+                                                                                                                          "component": {
+                                                                                                                            "type": "group",
+                                                                                                                            "component": {
+                                                                                                                              "type": "group",
+                                                                                                                              "component": {
+                                                                                                                                "type": "group",
+                                                                                                                                "component": {
+                                                                                                                                  "type": "group",
+                                                                                                                                  "component": {
+                                                                                                                                    "type": "group",
+                                                                                                                                    "component": {
+                                                                                                                                      "type": "group",
+                                                                                                                                      "component": {
+                                                                                                                                        "type": "group"
+                                                                                                                                      }
+                                                                                                                                    }
+                                                                                                                                  }
+                                                                                                                                }
+                                                                                                                              }
+                                                                                                                            }
+                                                                                                                          }
+                                                                                                                        }
+                                                                                                                      }
+                                                                                                                    }
+                                                                                                                  }
+                                                                                                                }
+                                                                                                              }
+                                                                                                            }
+                                                                                                          }
+                                                                                                        }
+                                                                                                      }
+                                                                                                    }
+                                                                                                  }
+                                                                                                }
+                                                                                              }
+                                                                                            }
+                                                                                          }
+                                                                                        }
+                                                                                      }
+                                                                                    }
+                                                                                  }
+                                                                                }
+                                                                              }
+                                                                            }
+                                                                          }
+                                                                        }
+                                                                      }
+                                                                    }
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/template/component",
+          "value": {
+            "type": "group",
+            "component": {
+              "type": "group",
+              "component": {
+                "type": "group",
+                "component": {
+                  "type": "group",
+                  "component": {
+                    "type": "group",
+                    "component": {
+                      "type": "group",
+                      "component": {
+                        "type": "group",
+                        "component": {
+                          "type": "group",
+                          "component": {
+                            "type": "group",
+                            "component": {
+                              "type": "group",
+                              "component": {
+                                "type": "group",
+                                "component": {
+                                  "type": "group",
+                                  "component": {
+                                    "type": "group",
+                                    "component": {
+                                      "type": "group",
+                                      "component": {
+                                        "type": "group",
+                                        "component": {
+                                          "type": "group",
+                                          "component": {
+                                            "type": "group",
+                                            "component": {
+                                              "type": "group",
+                                              "component": {
+                                                "type": "group",
+                                                "component": {
+                                                  "type": "group",
+                                                  "component": {
+                                                    "type": "group",
+                                                    "component": {
+                                                      "type": "group",
+                                                      "component": {
+                                                        "type": "group",
+                                                        "component": {
+                                                          "type": "group",
+                                                          "component": {
+                                                            "type": "group",
+                                                            "component": {
+                                                              "type": "group",
+                                                              "component": {
+                                                                "type": "group",
+                                                                "component": {
+                                                                  "type": "group",
+                                                                  "component": {
+                                                                    "type": "group",
+                                                                    "component": {
+                                                                      "type": "group",
+                                                                      "component": {
+                                                                        "type": "group",
+                                                                        "component": {
+                                                                          "type": "group",
+                                                                          "component": {
+                                                                            "type": "group",
+                                                                            "component": {
+                                                                              "type": "group",
+                                                                              "component": {
+                                                                                "type": "group",
+                                                                                "component": {
+                                                                                  "type": "group",
+                                                                                  "component": {
+                                                                                    "type": "group",
+                                                                                    "component": {
+                                                                                      "type": "group",
+                                                                                      "component": {
+                                                                                        "type": "group",
+                                                                                        "component": {
+                                                                                          "type": "group",
+                                                                                          "component": {
+                                                                                            "type": "group",
+                                                                                            "component": {
+                                                                                              "type": "group",
+                                                                                              "component": {
+                                                                                                "type": "group",
+                                                                                                "component": {
+                                                                                                  "type": "group",
+                                                                                                  "component": {
+                                                                                                    "type": "group",
+                                                                                                    "component": {
+                                                                                                      "type": "group",
+                                                                                                      "component": {
+                                                                                                        "type": "group",
+                                                                                                        "component": {
+                                                                                                          "type": "group",
+                                                                                                          "component": {
+                                                                                                            "type": "group",
+                                                                                                            "component": {
+                                                                                                              "type": "group",
+                                                                                                              "component": {
+                                                                                                                "type": "group",
+                                                                                                                "component": {
+                                                                                                                  "type": "group",
+                                                                                                                  "component": {
+                                                                                                                    "type": "group",
+                                                                                                                    "component": {
+                                                                                                                      "type": "group",
+                                                                                                                      "component": {
+                                                                                                                        "type": "group",
+                                                                                                                        "component": {
+                                                                                                                          "type": "group",
+                                                                                                                          "component": {
+                                                                                                                            "type": "group",
+                                                                                                                            "component": {
+                                                                                                                              "type": "group",
+                                                                                                                              "component": {
+                                                                                                                                "type": "group",
+                                                                                                                                "component": {
+                                                                                                                                  "type": "group",
+                                                                                                                                  "component": {
+                                                                                                                                    "type": "group",
+                                                                                                                                    "component": {
+                                                                                                                                      "type": "group",
+                                                                                                                                      "component": {
+                                                                                                                                        "type": "group",
+                                                                                                                                        "component": {
+                                                                                                                                          "type": "group"
+                                                                                                                                        }
+                                                                                                                                      }
+                                                                                                                                    }
+                                                                                                                                  }
+                                                                                                                                }
+                                                                                                                              }
+                                                                                                                            }
+                                                                                                                          }
+                                                                                                                        }
+                                                                                                                      }
+                                                                                                                    }
+                                                                                                                  }
+                                                                                                                }
+                                                                                                              }
+                                                                                                            }
+                                                                                                          }
+                                                                                                        }
+                                                                                                      }
+                                                                                                    }
+                                                                                                  }
+                                                                                                }
+                                                                                              }
+                                                                                            }
+                                                                                          }
+                                                                                        }
+                                                                                      }
+                                                                                    }
+                                                                                  }
+                                                                                }
+                                                                              }
+                                                                            }
+                                                                          }
+                                                                        }
+                                                                      }
+                                                                    }
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "error": 1
+    },
+    {
+      "name": "copies stop at the template node budget",
+      "ops": [
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        }
+      ],
+      "error": 11
+    },
+    {
+      "name": "at the node budget, edits that add no nodes still apply",
+      "ops": [
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template/components/12",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template/components/10",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template/components/4",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template/components/2",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template/components/0",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "replace",
+          "path": "/template/components/0/style",
+          "value": {
+            "color": "blue"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/template/components/0/opts/saved",
+          "value": {
+            "type": "text"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/template/components/-",
+          "value": {
+            "type": "text"
+          }
+        }
+      ],
+      "error": 18
+    },
+    {
+      "name": "copied nodes count against the node budget only where nodes go",
+      "ops": [
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/-"
+        },
+        {
+          "op": "copy",
+          "from": "/template/components",
+          "path": "/template/components/0/opts/components"
+        },
+        {
+          "op": "copy",
+          "from": "/template",
+          "path": "/template/components/0/component"
+        }
+      ],
+      "error": 12
+    }
+  ]
+}

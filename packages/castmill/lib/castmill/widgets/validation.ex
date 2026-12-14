@@ -26,7 +26,11 @@ defmodule Castmill.Widgets.Validation do
   within #{@max_findings_bytes} bytes of JSON, with string params and node names cut to
   #{@max_param_length} characters. `truncated` is true when findings were left out.
 
-  Options: `:data`, sample data checked against the data schema when given.
+  Options: `:data` and `:options`, sample data and option values checked against the
+  data and options schemas when given; `:findings`, findings of the caller's own checks
+  (built with `finding/4`) listed first; `:annotate`, a function applied to each of
+  the (at most #{@max_findings}) listed candidates before the byte budget is applied
+  (e.g. to add fields), so its work is bounded by the cap, not by the finding count.
   """
   def report(widget, opts \\ []) do
     widget = normalize(widget)
@@ -34,23 +38,37 @@ defmodule Castmill.Widgets.Validation do
 
     data_schema = schema("data-schema", "/data_schema", widget["data_schema"], [])
 
+    options_schema =
+      schema("options-schema", "/options_schema", widget["options_schema"],
+        choices: true,
+        visible_when: true
+      )
+
     findings =
-      bindings(widget["template"]) ++
-        schema("options-schema", "/options_schema", widget["options_schema"],
-          choices: true,
-          visible_when: true
+      (opts[:findings] || []) ++
+        bindings(widget["template"]) ++
+        options_schema ++
+        if(options_schema == [],
+          do: sample("options", widget["options_schema"], opts[:options]),
+          else: []
         ) ++
         choices_provider(widget["options_schema"], widget["meta"]) ++
         cast_errors(widget) ++
+        fonts(widget["fonts"]) ++
         data_schema ++
-        if(data_schema == [], do: sample_data(widget["data_schema"], data), else: []) ++
+        if(data_schema == [], do: sample("data", widget["data_schema"], data), else: []) ++
         Enum.map(TemplateLint.check(widget, data: data), fn finding ->
           finding = clip_params(finding)
           Map.put(finding, :message, TemplateLint.message(finding))
         end)
 
     {errors, warnings} = Enum.split_with(findings, &(&1.severity == :error))
-    listed = within_budget(Enum.take(errors ++ warnings, @max_findings))
+
+    listed =
+      (errors ++ warnings)
+      |> Enum.take(@max_findings)
+      |> Enum.map(opts[:annotate] || (& &1))
+      |> within_budget()
 
     %{
       valid: errors == [],
@@ -73,21 +91,21 @@ defmodule Castmill.Widgets.Validation do
   end
 
   defp bindings(template) do
-    {errors, warnings} = TemplateBindings.check(template)
+    {errors, warnings} = TemplateBindings.locate(template)
 
     Enum.map(errors, &binding_finding(:error, &1)) ++
       Enum.map(warnings, &binding_finding(:warning, &1))
   end
 
-  # TemplateBindings paths name components, not JSON pointers.
-  defp binding_finding(severity, {path, message}) do
-    finding(severity, "bindings", "/template", %{
+  # `at` names the components leading to the problem; `path` is its JSON pointer.
+  defp binding_finding(severity, {path, message, pointer}) do
+    finding(severity, "bindings", "/template" <> pointer, %{
       "at" => Enum.join(path, " > "),
       "message" => message
     })
   end
 
-  # Saving accepts a missing or empty schema (it is never cast as a change).
+  # Saving accepts a missing or empty schema (see Widget.validate_schema/3).
   defp schema(_rule, _path, schema, _opts) when schema in [nil, %{}], do: []
 
   defp schema(rule, path, schema, opts) do
@@ -115,22 +133,46 @@ defmodule Castmill.Widgets.Validation do
     end
   end
 
+  # Players load every font entry by its URL under its name.
+  defp fonts(fonts) when is_list(fonts) do
+    for {font, i} <- Enum.with_index(fonts),
+        is_map(font),
+        font = normalize(font),
+        field = Enum.find(["name", "url"], &(not non_empty_string?(font[&1]))) do
+      finding(:error, "field", "/fonts/#{i}", %{
+        "message" => "fonts[#{i}].#{field} must be a non-empty string"
+      })
+    end
+  end
+
+  defp fonts(_fonts), do: []
+
+  defp non_empty_string?(value), do: is_binary(value) and String.trim(value) != ""
+
   defp describe_type(:map), do: "an object"
   defp describe_type(:integer), do: "an integer"
   defp describe_type({:array, :map}), do: "a list of objects"
   defp describe_type(type), do: "a #{inspect(type)}"
 
-  # Omitted sample data is not checked; anything else must match the data schema.
-  defp sample_data(_schema, nil), do: []
+  # Omitted sample values (`rule`: "data" or "options") are not checked; anything
+  # else must match its schema. Like fixtures, they may hold safe embedded images.
+  defp sample(_rule, _schema, nil), do: []
 
-  defp sample_data(schema, data) do
-    case Schema.validate_data(schema, data) do
-      {:ok, _} -> []
-      {:error, message} -> [finding(:error, "data", "/data", %{"message" => to_string(message)})]
+  defp sample(rule, schema, value) do
+    case Schema.validate_data(schema || %{}, value, embedded_images: true) do
+      {:ok, _} ->
+        []
+
+      {:error, message} ->
+        [finding(:error, rule, "/" <> rule, %{"message" => to_string(message)})]
     end
   end
 
-  defp finding(severity, rule, path, params) do
+  @doc """
+  A finding of `rule` (`message_key` "widgetValidation.<rule>") at the JSON pointer
+  `path`, with its string params clipped and `params["message"]` as its `message`.
+  """
+  def finding(severity, rule, path, params) do
     finding =
       clip_params(%{
         severity: severity,
@@ -142,6 +184,17 @@ defmodule Castmill.Widgets.Validation do
       })
 
     Map.put(finding, :message, finding.params["message"])
+  end
+
+  @doc """
+  `severity` findings of the `asset` rule for asset reference errors
+  (`Castmill.Widgets.PackageProcessor.asset_reference_errors/2`), at their paths.
+  """
+  def asset_findings(errors, severity) do
+    for {path, message} <- errors do
+      pointer = path |> Enum.map(&to_string/1) |> Castmill.Widgets.Authoring.Ops.pointer()
+      finding(severity, "asset", pointer, %{"message" => message})
+    end
   end
 
   # Node names are echoed too, and can be as long as any template string.

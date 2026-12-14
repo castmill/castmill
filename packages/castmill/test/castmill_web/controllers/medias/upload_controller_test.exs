@@ -142,6 +142,34 @@ defmodule CastmillWeb.UploadControllerTest do
       File.rm(temp_file_path)
     end
 
+    test "deletes the staged file when the media cannot be created", %{
+      conn: conn,
+      organization: organization
+    } do
+      # The storage pre-check passes, but creating the media is then refused
+      # (as when concurrent uploads use up the storage first).
+      Quotas.add_quota_to_organization(organization.id, :medias, 0)
+
+      temp_file_path = create_temp_jpeg_file(64 * 1024)
+      on_exit(fn -> File.rm(temp_file_path) end)
+      content = File.read!(temp_file_path)
+      staged_before = staged_files()
+
+      response_conn =
+        post(conn, "/dashboard/organizations/#{organization.id}/medias", %{
+          "file" => %Plug.Upload{path: temp_file_path, filename: "image.jpg"}
+        })
+
+      assert json_response(response_conn, 403)["error"] == "Media quota exceeded"
+
+      leftovers =
+        (staged_files() -- staged_before)
+        |> Enum.filter(&(File.read(&1) == {:ok, content}))
+
+      Enum.each(leftovers, &File.rm/1)
+      assert leftovers == []
+    end
+
     test "default max_upload_size quota is 2GB in bytes", %{
       conn: _conn,
       organization: organization
@@ -182,6 +210,10 @@ defmodule CastmillWeb.UploadControllerTest do
     assert media.mimetype == "image/webp"
     assert media.status == :ready
 
+    # The staged input is recorded so job recovery can transcode it again.
+    assert "file://" <> staged = media.upload_uri
+    assert Path.dirname(staged) == Path.expand(System.tmp_dir!())
+
     for context <- ["thumbnail", "preview", "poster"] do
       file = media.files[context]
       assert file.mimetype == "image/jpeg"
@@ -217,6 +249,8 @@ defmodule CastmillWeb.UploadControllerTest do
     end
   end
 
+  defp staged_files, do: Path.wildcard(Path.join(System.tmp_dir!(), "*.tmp"))
+
   # Helper function to create a temporary JPEG file with specified size.
   # Includes proper JPEG magic bytes so the file type detection recognizes it.
   defp create_temp_jpeg_file(size_bytes) do
@@ -251,4 +285,110 @@ defmodule CastmillWeb.UploadControllerTest do
 
     temp_path
   end
+end
+
+defmodule CastmillWeb.UploadControllerS3Test do
+  # Changes global S3 configuration, so it cannot run concurrently.
+  use CastmillWeb.ConnCase, async: false
+
+  alias Castmill.Quotas
+
+  import Castmill.AccountsFixtures
+  import Castmill.NetworksFixtures
+  import Castmill.OrganizationsFixtures
+
+  # Answers ExAws requests in-process and reports each one to the test.
+  defmodule FakeS3 do
+    @behaviour ExAws.Request.HttpClient
+
+    @impl true
+    def request(method, url, _body, _headers, _opts) do
+      %URI{path: "/" <> path, query: query} = URI.parse(url)
+      [bucket, key] = String.split(path, "/", parts: 2)
+      send(self(), {:s3_request, method, bucket, URI.decode(key), query || ""})
+      {:ok, reply(method, query || "")}
+    end
+
+    defp reply(:post, "uploads" <> _),
+      do:
+        xml(
+          "<InitiateMultipartUploadResult><UploadId>upload-1</UploadId></InitiateMultipartUploadResult>"
+        )
+
+    defp reply(:put, _), do: %{status_code: 200, headers: [{"ETag", "\"etag\""}], body: ""}
+    defp reply(:post, _), do: xml("<CompleteMultipartUploadResult/>")
+    defp reply(:delete, _), do: %{status_code: 204, headers: [], body: ""}
+
+    defp xml(body), do: %{status_code: 200, headers: [], body: body}
+  end
+
+  setup %{conn: conn} do
+    user = user_fixture()
+    access_token = access_token_fixture(%{secret: "test_token", user_id: user.id})
+    organization = organization_fixture(%{network_id: network_fixture().id})
+    Castmill.Organizations.add_user(organization.id, user.id, :admin)
+
+    previous_storage = Application.get_env(:castmill, :file_storage)
+    previous_client = Application.get_env(:ex_aws, :http_client)
+    previous_s3 = Application.get_env(:ex_aws, :s3)
+    previous_bucket = System.get_env("AWS_S3_TMP_BUCKET")
+
+    Application.put_env(:castmill, :file_storage, :s3)
+    Application.put_env(:ex_aws, :http_client, FakeS3)
+
+    Application.put_env(
+      :ex_aws,
+      :s3,
+      Keyword.merge(previous_s3 || [], access_key_id: "test", secret_access_key: "test")
+    )
+
+    System.put_env("AWS_S3_TMP_BUCKET", "tmp-bucket")
+
+    on_exit(fn ->
+      Application.put_env(:castmill, :file_storage, previous_storage)
+      restore_env(:ex_aws, :http_client, previous_client)
+      restore_env(:ex_aws, :s3, previous_s3)
+
+      if previous_bucket,
+        do: System.put_env("AWS_S3_TMP_BUCKET", previous_bucket),
+        else: System.delete_env("AWS_S3_TMP_BUCKET")
+    end)
+
+    conn = put_req_header(conn, "authorization", "Bearer #{access_token.secret}")
+    {:ok, conn: conn, organization: organization}
+  end
+
+  test "stages each upload under its own key and deletes only that key when refused", %{
+    conn: conn,
+    organization: organization
+  } do
+    Quotas.add_quota_to_organization(organization.id, :medias, 0)
+
+    temp_file_path =
+      Path.join(System.tmp_dir!(), "s3_upload_#{System.unique_integer([:positive])}.jpg")
+
+    File.write!(temp_file_path, <<0xFF, 0xD8, 0xFF, 0xE0>> <> :crypto.strong_rand_bytes(1024))
+    on_exit(fn -> File.rm(temp_file_path) end)
+
+    keys =
+      for _ <- 1..2 do
+        response_conn =
+          post(conn, "/dashboard/organizations/#{organization.id}/medias", %{
+            "file" => %Plug.Upload{path: temp_file_path, filename: "photo.jpg"}
+          })
+
+        assert json_response(response_conn, 403)["error"] == "Media quota exceeded"
+
+        assert_received {:s3_request, :post, "tmp-bucket", staged_key, "uploads" <> _}
+        assert_received {:s3_request, :delete, "tmp-bucket", ^staged_key, _}
+        staged_key
+      end
+
+    # The client's filename is shared between uploads, so it must not be the key.
+    refute "photo.jpg" in keys
+    assert Enum.uniq(keys) == keys
+  end
+
+  defp restore_env(app, key, nil), do: Application.delete_env(app, key)
+  defp restore_env(app, key, value), do: Application.put_env(app, key, value)
 end

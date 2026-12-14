@@ -126,8 +126,7 @@ defmodule CastmillWeb.OrganizationController do
   end
 
   def check_access(actor_id, :update_widget, %{"organization_id" => organization_id}) do
-    # Only admins can update widgets for now
-    {:ok, Organizations.is_admin?(organization_id, actor_id)}
+    {:ok, Organizations.has_access(organization_id, actor_id, "widgets", :update)}
   end
 
   def check_access(actor_id, :list_members, %{"organization_id" => organization_id}) do
@@ -388,6 +387,13 @@ defmodule CastmillWeb.OrganizationController do
     end
   end
 
+  defp can_author_widgets?(conn, organization_id) do
+    case conn.assigns[:current_actor] || conn.assigns[:current_user] do
+      %{id: actor_id} -> Organizations.has_access(organization_id, actor_id, "widgets", :update)
+      _ -> false
+    end
+  end
+
   # Lists the widgets available to the organization: its own, its network's and system
   # widgets (restricted ones only when enabled for it).
   def list_widgets(conn, %{"organization_id" => organization_id} = params) do
@@ -397,7 +403,9 @@ defmodule CastmillWeb.OrganizationController do
       page_size: String.to_integer(params["page_size"] || "10"),
       search: params["search"],
       key: params["key"] || "name",
-      direction: params["direction"] || "ascending"
+      direction: params["direction"] || "ascending",
+      # The widgets page also lists unpublished designer drafts, to authors only.
+      drafts: params["drafts"] == "true" and can_author_widgets?(conn, organization_id)
     }
 
     widgets = Castmill.Widgets.list_available_widgets(organization_id, query_params)
@@ -449,11 +457,34 @@ defmodule CastmillWeb.OrganizationController do
         |> json(%{errors: %{detail: "Pass a widget_id or a widget object"}})
 
       widget ->
-        json(conn, Castmill.Widgets.Validation.report(widget, data: params["data"]))
+        json(
+          conn,
+          Castmill.Widgets.Validation.report(widget,
+            data: params["data"],
+            findings: placeholder_findings(widget)
+          )
+        )
     end
   end
 
-  def create_widget(conn, %{"organization_id" => organization_id, "widget" => widget_file}) do
+  # Only uploads and drafts resolve `{{asset:...}}` placeholders (against their
+  # packaged or uploaded assets, so stored widgets have none): an inline
+  # widget's would be shown as they are.
+  defp placeholder_findings(%Castmill.Widgets.Widget{}), do: []
+
+  defp placeholder_findings(widget) do
+    alias Castmill.Widgets.{PackageProcessor, Validation}
+
+    Validation.asset_findings(
+      PackageProcessor.asset_reference_errors(widget, fn _ -> nil end),
+      :warning
+    )
+  end
+
+  def create_widget(conn, %{
+        "organization_id" => organization_id,
+        "widget" => %Plug.Upload{} = widget_file
+      }) do
     alias Castmill.Widgets.PackageProcessor
 
     case PackageProcessor.process_upload(widget_file) do
@@ -469,6 +500,10 @@ defmodule CastmillWeb.OrganizationController do
         render_create_widget_error(conn, error)
     end
   end
+
+  # Without a package file: a new widget with a draft, from a starter or the
+  # given sections (same widgets :create permission).
+  def create_widget(conn, params), do: CastmillWeb.WidgetAuthoringController.create(conn, params)
 
   defp create_widget_from_package(conn, organization_id, widget_data, assets) do
     # Get the slug from widget data (or generate one from name)
@@ -537,6 +572,9 @@ defmodule CastmillWeb.OrganizationController do
   # Inserting the widget first reserves its slug (unique index): a concurrent upload of
   # the same slug waits on it and fails before touching storage. So only this upload
   # writes the slug's assets directory, and only it removes it again on failure.
+  # The insert holds the name lock until commit (`Widget.lock_names/1`), so cleanups
+  # of a deleted widget of the slug (`Castmill.Widgets.Packages.delete_local_assets/1`)
+  # wait for it.
   defp create_widget_with_assets(organization_id, widget_data, widget_slug, assets) do
     alias Castmill.Widgets.AssetStorage
 
@@ -678,12 +716,14 @@ defmodule CastmillWeb.OrganizationController do
   def delete_widget(conn, %{"organization_id" => organization_id, "widget_id" => widget_id}) do
     with widget when not is_nil(widget) <-
            Castmill.Widgets.get_organization_widget(organization_id, widget_id),
-         {:ok, _} <- Castmill.Widgets.delete_widget_with_cascade(widget) do
-      # Also delete the widget's assets
-      Castmill.Widgets.AssetStorage.delete_assets(widget.slug)
+         {:ok, asset_keys} <-
+           Castmill.Widgets.Packages.delete_organization_widget(organization_id, widget) do
+      # Also delete the widget's assets: package uploads and designer uploads
+      Castmill.Widgets.Packages.delete_local_assets(widget.slug)
+      Castmill.Widgets.Packages.release_assets(widget.slug, asset_keys)
       send_resp(conn, :no_content, "")
     else
-      nil ->
+      not_found when not_found in [nil, {:error, :not_found}] ->
         conn
         |> put_status(:not_found)
         |> json(%{error: "Widget not found"})
@@ -700,14 +740,20 @@ defmodule CastmillWeb.OrganizationController do
         conn,
         %{"organization_id" => organization_id, "widget_id" => widget_id} = params
       ) do
-    with widget when not is_nil(widget) <-
-           Castmill.Widgets.get_organization_widget(organization_id, widget_id),
-         {:ok, updated_widget} <- Castmill.Widgets.update_organization_widget(widget, params) do
-      conn
-      |> put_status(:ok)
-      |> json(Castmill.Widgets.put_access(updated_widget, organization_id))
-    else
-      nil ->
+    actor = conn.assigns[:current_actor] || conn.assigns[:current_user]
+
+    case Castmill.Widgets.Authoring.update_details(
+           organization_id,
+           actor && actor.id,
+           widget_id,
+           params
+         ) do
+      {:ok, updated_widget} ->
+        conn
+        |> put_status(:ok)
+        |> json(Castmill.Widgets.put_access(updated_widget, organization_id))
+
+      {:error, :not_found} ->
         conn
         |> put_status(:not_found)
         |> json(%{error: "Widget not found"})
@@ -717,6 +763,12 @@ defmodule CastmillWeb.OrganizationController do
         |> put_status(:unprocessable_entity)
         |> put_view(CastmillWeb.ChangesetJSON)
         |> render("error.json", changeset: changeset)
+
+      # The description would take the widget's draft over its budget.
+      {:error, {:invalid_document, message}} ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{error: message})
 
       {:error, reason} ->
         conn

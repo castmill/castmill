@@ -149,6 +149,8 @@ defmodule Castmill.Application do
       CastmillWeb.ChallengeStore,
       # Andromote remote-management relays, signaling and session reaper
       Castmill.Andromote.Supervisor,
+      # Who has the widget designer open (and their view state)
+      CastmillWeb.Presence,
       # Start the Endpoint (http/https)
       CastmillWeb.Endpoint
     ]
@@ -410,55 +412,71 @@ defmodule Castmill.Application do
          connection: connection,
          processor: processor_fn,
          concurrency: concurrency,
-         on_failed: Castmill.Workers.BullMQCallbacks.on_failed(queue_name)},
+         on_failed:
+           Castmill.Workers.BullMQCallbacks.on_failed(queue_name, fn job, reason ->
+             worker_on_failed(queue_name, job, reason)
+           end)},
         id: worker_id
       )
     end)
   end
 
   # Route a job to the appropriate worker module based on queue and job name
-  defp route_job_to_worker(queue_name, %BullMQ.Job{name: job_name} = job) do
-    worker_module =
-      case {queue_name, job_name} do
-        # Image transcoder queue
-        {:image_transcoder, _} ->
-          Castmill.Workers.ImageTranscoder
+  defp route_job_to_worker(queue_name, %BullMQ.Job{} = job) do
+    worker_module(queue_name, job).process(job)
+  end
 
-        # Video transcoder queue
-        {:video_transcoder, _} ->
-          Castmill.Workers.VideoTranscoder
+  # Lets the job's worker module end a job that failed for good, when it
+  # exports `on_failed/2`.
+  defp worker_on_failed(queue_name, %BullMQ.Job{} = job, reason) do
+    module = worker_module(queue_name, job)
 
-        # Integration polling queue (for Spotify and similar OAuth pollers)
-        {:integration_polling, _} ->
-          Castmill.Workers.SpotifyPoller
+    if Code.ensure_loaded?(module) and function_exported?(module, :on_failed, 2) do
+      apply(module, :on_failed, [job, reason])
+    end
+  end
 
-        # Integrations queue (for API key based integrations)
-        {:integrations, _} ->
-          Castmill.Workers.IntegrationPoller
+  defp worker_on_failed(_queue_name, _job, _reason), do: :ok
 
-        # Maintenance queue - route based on job name
-        {:maintenance, "integration_data_cleanup"} ->
-          Castmill.Workers.IntegrationDataCleanup
+  defp worker_module(queue_name, %BullMQ.Job{name: job_name}) do
+    case {queue_name, job_name} do
+      # Image transcoder queue
+      {:image_transcoder, _} ->
+        Castmill.Workers.ImageTranscoder
 
-        {:maintenance, "encryption_rotation"} ->
-          Castmill.Workers.EncryptionRotation
+      # Video transcoder queue
+      {:video_transcoder, _} ->
+        Castmill.Workers.VideoTranscoder
 
-        {:maintenance, "feed_media_cleanup"} ->
-          Castmill.Workers.FeedMediaCleanup
+      # Integration polling queue (for Spotify and similar OAuth pollers)
+      {:integration_polling, _} ->
+        Castmill.Workers.SpotifyPoller
 
-        {:feed_media, _} ->
-          Castmill.Workers.FeedMediaDownloader
+      # Integrations queue (for API key based integrations)
+      {:integrations, _} ->
+        Castmill.Workers.IntegrationPoller
 
-        # Email queue
-        {:email, _} ->
-          Castmill.Workers.EmailWorker
+      # Maintenance queue - route based on job name
+      {:maintenance, "integration_data_cleanup"} ->
+        Castmill.Workers.IntegrationDataCleanup
 
-        _ ->
-          require Logger
-          Logger.error("Unknown job type: queue=#{queue_name}, name=#{job_name}")
-          raise "Unknown job type: queue=#{queue_name}, name=#{job_name}"
-      end
+      {:maintenance, "encryption_rotation"} ->
+        Castmill.Workers.EncryptionRotation
 
-    worker_module.process(job)
+      {:maintenance, "feed_media_cleanup"} ->
+        Castmill.Workers.FeedMediaCleanup
+
+      {:feed_media, _} ->
+        Castmill.Workers.FeedMediaDownloader
+
+      # Email queue
+      {:email, _} ->
+        Castmill.Workers.EmailWorker
+
+      _ ->
+        require Logger
+        Logger.error("Unknown job type: queue=#{queue_name}, name=#{job_name}")
+        raise "Unknown job type: queue=#{queue_name}, name=#{job_name}"
+    end
   end
 end

@@ -21,7 +21,8 @@ defmodule Castmill.Widgets.Widget do
              :assets,
              :translations,
              :scope,
-             :can_manage
+             :can_manage,
+             :published
            ]}
   schema "widgets" do
     field(:name, :string)
@@ -49,6 +50,10 @@ defmodule Castmill.Widgets.Widget do
     belongs_to(:network, Castmill.Networks.Network, type: Ecto.UUID)
     belongs_to(:organization, Castmill.Organizations.Organization, type: Ecto.UUID)
     field(:restricted, :boolean, default: false)
+
+    # Widgets authored in the designer stay unpublished (hidden from playlists)
+    # until their draft is first published (see Castmill.Widgets.Authoring).
+    field(:published, :boolean, default: true)
 
     many_to_many(:enabled_organizations, Castmill.Organizations.Organization,
       join_through: Castmill.Widgets.WidgetOrganization,
@@ -102,7 +107,8 @@ defmodule Castmill.Widgets.Widget do
     widget
     |> cast(attrs, @fields)
     |> validate_required([:name, :template])
-    |> unique_constraint(:name)
+    |> validate_column_lengths()
+    |> unique_name()
     |> unique_constraint(:slug)
     |> validate_template_bindings()
     |> validate_template_lint()
@@ -140,7 +146,85 @@ defmodule Castmill.Widgets.Widget do
     widget
     |> cast(attrs, [:name, :description])
     |> validate_required([:name])
-    |> unique_constraint(:name)
+    |> validate_column_lengths()
+    |> unique_name()
+  end
+
+  @doc """
+  Takes the widget name lock, held until commit: every write that sets an
+  organization widget's name checks it is free holding it (`changeset/2`,
+  `organization_update_changeset/2`), as does the allocation of a free name
+  (`Castmill.Widgets.Authoring`). It comes after every other lock the writer
+  takes, the organization's (`Castmill.Organizations.lock_organization/1`)
+  and asset locks included: a writer first takes, shared, the asset locks
+  of the owners whose directories the row will newly reference
+  (`Castmill.Widgets.Packages.lock_assets/2`), which the
+  `widget_asset_dir_refs` trigger takes again at no cost.
+  """
+  def lock_names(repo \\ Castmill.Repo),
+    do: repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", ["widget-names"])
+
+  @doc "Whether a widget other than `except_id` has `name`, ignoring case."
+  def name_taken?(repo \\ Castmill.Repo, name, except_id \\ nil) do
+    query =
+      from(w in __MODULE__, where: fragment("lower(?)", w.name) == fragment("lower(?)", ^name))
+
+    query = if except_id, do: from(w in query, where: w.id != ^except_id), else: query
+    repo.exists?(query)
+  end
+
+  # Organization widget names are globally unique, ignoring case, which no
+  # index enforces: every write that sets one checks it under the name lock
+  # (`lock_names/1`), in the write's transaction, so concurrent writers never
+  # both take a name. A taken name fails like a unique constraint. Platform
+  # writers (system widget loader, network installs) don't check theirs, so no
+  # organization's widget can block them.
+  defp unique_name(changeset) do
+    prepare_changes(changeset, fn changeset ->
+      case fetch_change(changeset, :name) do
+        {:ok, name} when is_binary(name) ->
+          if get_field(changeset, :organization_id),
+            do: check_name(changeset, name),
+            else: changeset
+
+        _ ->
+          changeset
+      end
+    end)
+  end
+
+  defp check_name(changeset, name) do
+    # The global lock order: the organization's row lock (its deletion locks it
+    # and then its rows), then the asset locks the row's insert or update takes
+    # (its newly referenced directories' owners), then the name lock. Writers
+    # holding them already (`Castmill.Widgets.Authoring`) take them again at no cost.
+    case Castmill.Organizations.lock_organization(get_field(changeset, :organization_id)) do
+      {:ok, _network_id} -> lock_and_check_name(changeset, name)
+      {:error, :not_found} -> add_error(changeset, :organization_id, "does not exist")
+    end
+  end
+
+  defp lock_and_check_name(changeset, name) do
+    %__MODULE__{}
+    |> struct(changeset.changes)
+    |> Castmill.Widgets.Packages.referenced_dirs()
+    |> Enum.map(&Castmill.Widgets.Packages.key_owner/1)
+    |> Castmill.Widgets.Packages.lock_assets(share: true)
+
+    lock_names(changeset.repo)
+
+    if name_taken?(changeset.repo, name, changeset.data.id),
+      do: add_error(changeset, :name, "has already been taken", constraint: :unique),
+      else: changeset
+  end
+
+  # These are string (varchar 255) columns; Postgres counts codepoints.
+  defp validate_column_lengths(changeset) do
+    Enum.reduce(
+      [:name, :description, :aspect_ratio],
+      changeset,
+      &validate_length(&2, &1, max: 255, count: :codepoints)
+    )
   end
 
   # Rejects malformed fmt/list/first bindings (see Castmill.Widgets.TemplateBindings).
@@ -168,14 +252,19 @@ defmodule Castmill.Widgets.Widget do
   end
 
   def validate_schema(changeset, field, opts \\ []) when is_atom(field) do
-    validate_change(changeset, field, fn field, schema ->
-      case Castmill.Widgets.Schema.validate_schema(schema, opts) do
-        {:ok, nil} ->
-          []
+    validate_change(changeset, field, fn
+      # A widget without options or data (e.g. a publish that removes the last field).
+      _field, schema when schema == %{} ->
+        []
 
-        {:error, message} ->
-          [{field, message}]
-      end
+      field, schema ->
+        case Castmill.Widgets.Schema.validate_schema(schema, opts) do
+          {:ok, nil} ->
+            []
+
+          {:error, message} ->
+            [{field, message}]
+        end
     end)
   end
 

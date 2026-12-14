@@ -105,6 +105,82 @@ defmodule Castmill.NetworksTest do
       assert nil == Networks.get_network(network.id)
     end
 
+    test "delete_network/1 deletes its unfinished uploads' staged inputs" do
+      network = network_fixture()
+
+      organization =
+        Castmill.OrganizationsFixtures.organization_fixture(%{network_id: network.id})
+
+      path = Path.join(System.tmp_dir!(), "network-staged-#{System.unique_integer([:positive])}")
+      File.write!(path, "staged")
+      on_exit(fn -> File.rm(path) end)
+
+      {:ok, _media} =
+        Castmill.Resources.create_media(
+          %{
+            name: "Upload",
+            organization_id: organization.id,
+            mimetype: "image/png",
+            status: :uploading
+          },
+          upload_uri: "file://" <> path,
+          reserve_storage: 1
+        )
+
+      assert {:ok, %Network{}} = Networks.delete_network(network)
+      refute File.exists?(path)
+    end
+
+    test "delete_network/1 deletes its organizations' media files and feed media" do
+      Castmill.PublicStorage.Fake.install()
+      network = network_fixture()
+
+      organization =
+        Castmill.OrganizationsFixtures.organization_fixture(%{network_id: network.id})
+
+      name = "network-#{System.unique_integer([:positive])}.png"
+
+      dir =
+        Path.join([Application.app_dir(:castmill), "priv", "static", "medias", organization.id])
+
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf(dir) end)
+      path = Path.join(dir, name)
+      File.write!(path, "png")
+
+      {:ok, _file} =
+        Castmill.Files.create_file(%{
+          name: name,
+          uri: "http://localhost/medias/#{organization.id}/#{name}",
+          size: 3,
+          mimetype: "image/png",
+          organization_id: organization.id
+        })
+
+      feed =
+        %Castmill.Feeds.Feed{}
+        |> Castmill.Feeds.Feed.create_changeset(organization.id, %{name: "Posts"})
+        |> Repo.insert!()
+
+      key = "feeds/#{feed.id}/photo.jpg"
+      url = "https://example.com/photo.jpg"
+
+      feed_media =
+        Repo.insert!(%Castmill.Feeds.FeedMedia{
+          feed_id: feed.id,
+          organization_id: organization.id,
+          original_url: url,
+          url_hash: Castmill.Feeds.FeedMedia.hash_url(url),
+          storage_key: key,
+          status: "ready"
+        })
+
+      assert {:ok, %Network{}} = Networks.delete_network(network)
+      refute File.exists?(path)
+      assert_received {:feed_media_deleted, ^key}
+      refute Repo.get(Castmill.Feeds.FeedMedia, feed_media.id)
+    end
+
     test "change_network/1 returns a network changeset" do
       network = network_fixture()
       assert %Ecto.Changeset{} = Networks.change_network(network)

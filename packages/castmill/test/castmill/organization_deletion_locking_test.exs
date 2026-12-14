@@ -9,6 +9,7 @@ defmodule Castmill.OrganizationDeletionLockingTest do
   import Ecto.Query
   import Castmill.NetworksFixtures
   import Castmill.OrganizationsFixtures
+  import Castmill.LockingHelpers
 
   alias Castmill.{Organizations, Repo}
   alias Castmill.Feeds.{Feed, FeedMedia}
@@ -67,16 +68,6 @@ defmodule Castmill.OrganizationDeletionLockingTest do
     %{organization: organization, feed: feed, media: media}
   end
 
-  defp await_lock_waiters(count, attempts \\ 100) do
-    %{rows: [[waiting]]} = Repo.query!("SELECT count(*) FROM pg_locks WHERE NOT granted")
-
-    cond do
-      waiting >= count -> :ok
-      attempts == 0 -> flunk("Expected #{count} sessions waiting for a lock, got #{waiting}")
-      true -> Process.sleep(20) && await_lock_waiters(count, attempts - 1)
-    end
-  end
-
   test "a download finishing during the deletion has its object deleted", %{
     organization: organization,
     feed: feed,
@@ -88,9 +79,7 @@ defmodule Castmill.OrganizationDeletionLockingTest do
     # A download finishing: it holds the feed's lock, as `Feeds.Media` does
     # when it records a stored object.
     download =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           Repo.one!(from(f in Feed, where: f.id == ^feed.id, lock: "FOR UPDATE"))
           send(test_pid, :feed_locked)
@@ -105,8 +94,7 @@ defmodule Castmill.OrganizationDeletionLockingTest do
     assert_receive :feed_locked
 
     deletion =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         result = Organizations.delete_organization(organization)
         # Cleanups run inline in tests, in this process.
         deleted? = receive do: ({:feed_media_deleted, ^key} -> true), after: (0 -> false)
@@ -114,7 +102,7 @@ defmodule Castmill.OrganizationDeletionLockingTest do
       end)
 
     # The deletion waits for the download to record its object.
-    await_lock_waiters(1)
+    await_waiting(deletion)
     send(download.pid, :finish)
     assert {:ok, _} = Task.await(download)
 
@@ -140,19 +128,16 @@ defmodule Castmill.OrganizationDeletionLockingTest do
     ])
 
     deletion =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Organizations.delete_organization(organization)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(deletion)
 
     # A feed is created meanwhile, and a writer locks it and then references
     # the organization (as appending entries does).
     writer =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         feed =
           %Feed{}
           |> Feed.create_changeset(organization.id, %{name: "New feed"})
@@ -178,7 +163,7 @@ defmodule Castmill.OrganizationDeletionLockingTest do
     Postgrex.query!(holder, "COMMIT", [])
 
     # The deletion starts again and waits for the new feed's writer.
-    await_lock_waiters(1)
+    await_waiting(deletion)
     send(writer.pid, :finish)
 
     assert {:ok, _} = Task.await(writer, 10_000)

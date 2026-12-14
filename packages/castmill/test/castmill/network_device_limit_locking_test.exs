@@ -10,6 +10,7 @@ defmodule Castmill.NetworkDeviceLimitLockingTest do
   import Ecto.Query
   import Castmill.NetworksFixtures
   import Castmill.OrganizationsFixtures
+  import Castmill.LockingHelpers
 
   alias Castmill.{Devices, Networks, Quotas, Repo}
   alias Ecto.Adapters.SQL.Sandbox
@@ -54,20 +55,7 @@ defmodule Castmill.NetworkDeviceLimitLockingTest do
   end
 
   defp register_in_own_session(organization) do
-    Task.async(fn ->
-      :ok = Sandbox.checkout(Repo, sandbox: false)
-      Devices.create_device(attrs(organization))
-    end)
-  end
-
-  defp await_lock_waiters(count, attempts \\ 100) do
-    %{rows: [[waiting]]} = Repo.query!("SELECT count(*) FROM pg_locks WHERE NOT granted")
-
-    cond do
-      waiting >= count -> :ok
-      attempts == 0 -> flunk("Expected #{count} sessions waiting for a lock, got #{waiting}")
-      true -> Process.sleep(20) && await_lock_waiters(count, attempts - 1)
-    end
+    session_async(fn -> Devices.create_device(attrs(organization)) end)
   end
 
   test "two organizations registering the last device at once: only one succeeds", %{
@@ -90,7 +78,7 @@ defmodule Castmill.NetworkDeviceLimitLockingTest do
     )
 
     tasks = [register_in_own_session(org_a), register_in_own_session(org_b)]
-    await_lock_waiters(2)
+    await_waiting(tasks)
     Postgrex.query!(holder, "COMMIT", [])
 
     results = Task.await_many(tasks, 10_000)
@@ -124,7 +112,7 @@ defmodule Castmill.NetworkDeviceLimitLockingTest do
     )
 
     tasks = [register_in_own_session(org_a), register_in_own_session(org_a)]
-    await_lock_waiters(2)
+    await_waiting(tasks)
     Postgrex.query!(holder, "COMMIT", [])
 
     results = Task.await_many(tasks, 10_000)

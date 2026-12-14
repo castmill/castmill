@@ -231,12 +231,9 @@ defmodule Castmill.Widgets.PackageProcessor do
   end
 
   # Rejects "..", absolute paths and backslashes, so extraction and storage stay
-  # inside their directories (zip slip).
-  defp safe_relative_path?(path) do
-    not String.contains?(path, "\\") and
-      match?({:ok, _}, Path.safe_relative(path)) and
-      ".." not in Path.split(path)
-  end
+  # inside their directories (zip slip), and unnormalized paths ("a//b",
+  # "a/./b"), which are not valid storage keys either.
+  defp safe_relative_path?(path), do: Castmill.PublicStorage.valid_key?(path)
 
   defp valid_asset_file?(path) do
     ext = Path.extname(path) |> String.downcase()
@@ -284,6 +281,83 @@ defmodule Castmill.Widgets.PackageProcessor do
     end
   end
 
+  @doc "The size cap of an asset category in bytes, or nil for an unknown category."
+  def max_asset_size(category), do: Map.get(@max_file_size, category)
+
+  @doc """
+  Checks a single asset file (e.g. one uploaded in the widget designer) against
+  the package rules: the category's allowed extensions and size cap, content
+  that matches the extension (magic bytes; text for CSS and SVG), and no active
+  content in SVGs. `filename` gives the extension. Returns
+  `{:ok, content_type}` or `{:error, message}`.
+  """
+  def validate_asset(category, filename, body) when is_binary(filename) and is_binary(body) do
+    ext = filename |> Path.extname() |> String.downcase()
+
+    with :ok <- validate_asset_type(category, filename) do
+      validate_asset_content(category, ext, body, filename)
+    end
+  end
+
+  def validate_asset(_category, _filename, _body), do: {:error, "Invalid asset"}
+
+  defp validate_asset_content(category, ext, body, filename) do
+    cond do
+      byte_size(body) > @max_file_size[category] ->
+        {:error, "Asset exceeds maximum size of #{format_size(@max_file_size[category])}"}
+
+      not content_matches?(ext, body) ->
+        {:error, "The file content does not match its #{ext} extension"}
+
+      # SVGs are refused rather than rewritten when they could run code or load
+      # other resources: they are served from public storage as they are.
+      ext == ".svg" and not Castmill.Widgets.SafeSvg.safe?(body) ->
+        {:error, "SVG files must not contain scripts, event handlers or external references"}
+
+      true ->
+        {:ok, get_mime_type(filename)}
+    end
+  end
+
+  @doc """
+  Checks that `category` is an asset category (`images`, `icons`, ...) and
+  that `filename` has one of its extensions: both end up in the asset's path
+  and storage key, so check them before building either. Returns `:ok` or
+  `{:error, message}`.
+  """
+  def validate_asset_type(category, filename) when is_binary(filename) do
+    ext = filename |> Path.extname() |> String.downcase()
+
+    cond do
+      not (is_binary(category) and Map.has_key?(@allowed_extensions, category)) ->
+        {:error, "Unknown asset category (use #{Enum.join(Map.keys(@allowed_extensions), ", ")})"}
+
+      ext not in @allowed_extensions[category] ->
+        {:error,
+         "#{category} must be one of #{Enum.join(@allowed_extensions[category], ", ")} files"}
+
+      true ->
+        :ok
+    end
+  end
+
+  def validate_asset_type(_category, _filename), do: {:error, "Invalid asset"}
+
+  defp content_matches?(".png", <<0x89, "PNG", 13, 10, 26, 10, _::binary>>), do: true
+  defp content_matches?(ext, <<0xFF, 0xD8, 0xFF, _::binary>>) when ext in ~w(.jpg .jpeg), do: true
+  defp content_matches?(".gif", <<"GIF8", v, "a", _::binary>>) when v in [?7, ?9], do: true
+  defp content_matches?(".webp", <<"RIFF", _::32, "WEBP", _::binary>>), do: true
+  defp content_matches?(".ico", <<0, 0, 1, 0, _::binary>>), do: true
+  defp content_matches?(".woff", <<"wOFF", _::binary>>), do: true
+  defp content_matches?(".woff2", <<"wOF2", _::binary>>), do: true
+  defp content_matches?(".ttf", <<0, 1, 0, 0, _::binary>>), do: true
+  defp content_matches?(".ttf", <<"true", _::binary>>), do: true
+  defp content_matches?(".otf", <<"OTTO", _::binary>>), do: true
+  defp content_matches?(".css", body), do: String.valid?(body)
+  # SafeSvg checks the root element (with its namespace) after parsing.
+  defp content_matches?(".svg", body), do: String.valid?(body)
+  defp content_matches?(_ext, _body), do: false
+
   defp get_asset_category(path) do
     cond do
       String.contains?(path, "/icons/") -> "icons"
@@ -315,6 +389,11 @@ defmodule Castmill.Widgets.PackageProcessor do
   end
 
   @asset_reference ~r/\{\{\s*asset:([A-Za-z0-9_-]+)\.([A-Za-z0-9_.-]+)\s*\}\}/
+  @exact_asset_reference ~r/\A\{\{\s*asset:([A-Za-z0-9_-]+)\.([A-Za-z0-9_.-]+)\s*\}\}\z/
+  # Anything written as a placeholder, also with a syntax `@asset_reference`
+  # doesn't match (no category, a space in the name...): a malformed one is an
+  # error instead of being published as a literal URL.
+  @asset_placeholder ~r/\{\{\s*asset\s*:[^{}]*\}\}/
 
   @doc """
   Replaces `{{asset:category.name}}` placeholders with the URLs of stored assets.
@@ -326,60 +405,108 @@ defmodule Castmill.Widgets.PackageProcessor do
   strings or part of one (e.g. a CSS `url(...)`), anywhere except in `assets`
   itself.
 
-  Returns `{:ok, widget_data}` or `{:error, message}` for unknown references.
+  Returns `{:ok, widget_data}` or `{:error, message}`, the message of the first
+  of `asset_reference_errors/2` (unknown or malformed references).
   """
   def resolve_asset_references(widget_data, url_for) when is_function(url_for, 1) do
+    case asset_reference_errors(widget_data, url_for) do
+      [] -> {:ok, replace_asset_references(widget_data, url_for)}
+      [{_path, message} | _] -> {:error, message}
+    end
+  end
+
+  @doc """
+  `widget_data` with the placeholders `resolve_asset_references/2` resolves
+  replaced, keeping the others (`asset_reference_errors/2`) as they are.
+  """
+  def replace_asset_references(widget_data, url_for) when is_function(url_for, 1) do
     {assets, rest} = Map.pop(widget_data, "assets")
+    resolve = resolver(assets, url_for)
+
+    replaced =
+      map_strings(rest, fn value ->
+        Regex.replace(@asset_placeholder, value, fn placeholder ->
+          case resolve.(placeholder) do
+            {:ok, url} -> url
+            {:error, _message} -> placeholder
+          end
+        end)
+      end)
+
+    if is_nil(assets), do: replaced, else: Map.put(replaced, "assets", assets)
+  end
+
+  @doc """
+  Every placeholder in `widget_data` (outside `assets`) that
+  `resolve_asset_references/2` can't resolve, malformed ones included, as
+  `{path, message}`: `path` lists the keys and list indexes of the string
+  holding it. Ordered by path.
+  """
+  def asset_reference_errors(widget_data, url_for) when is_function(url_for, 1) do
+    {assets, rest} = Map.pop(widget_data, "assets")
+    resolve = resolver(assets, url_for)
+
+    for {path, string} <- strings(rest, []),
+        [placeholder] <- Regex.scan(@asset_placeholder, string),
+        {:error, message} <- [resolve.(placeholder)],
+        do: {path, message}
+  end
+
+  # A function resolving a placeholder (a match of `@asset_placeholder`) to
+  # `{:ok, url}` or `{:error, message}`.
+  defp resolver(assets, url_for) do
     declared = if is_map(assets), do: assets, else: %{}
 
-    resolve = fn category, name ->
-      with %{} = entries <- declared[category],
-           %{"path" => path} when is_binary(path) <- entries[name],
-           url when is_binary(url) <- url_for.(path) do
-        {:ok, url}
-      else
-        _ -> {:error, "Unknown asset reference {{asset:#{category}.#{name}}}"}
+    fn placeholder ->
+      case Regex.run(@exact_asset_reference, placeholder) do
+        [_placeholder, category, name] ->
+          with %{} = entries <- declared[category],
+               %{"path" => path} when is_binary(path) <- entries[name],
+               url when is_binary(url) <- url_for.(path) do
+            {:ok, url}
+          else
+            _ -> {:error, "Unknown asset reference {{asset:#{category}.#{name}}}"}
+          end
+
+        nil ->
+          {:error, "Malformed asset reference #{placeholder} (use {{asset:category.name}})"}
       end
     end
-
-    with {:ok, resolved} <- replace_references(rest, resolve) do
-      {:ok, if(is_nil(assets), do: resolved, else: Map.put(resolved, "assets", assets))}
-    end
   end
 
-  defp replace_references(value, resolve) when is_binary(value) do
-    Regex.scan(@asset_reference, value)
-    |> Enum.reduce_while({:ok, value}, fn [placeholder, category, name], {:ok, acc} ->
-      case resolve.(category, name) do
-        {:ok, url} -> {:cont, {:ok, String.replace(acc, placeholder, url)}}
-        error -> {:halt, error}
-      end
-    end)
+  @doc """
+  The `{category, name}` of every `{{asset:category.name}}` placeholder in
+  the strings of `value` (maps and lists searched recursively), with the
+  syntax `resolve_asset_references/2` resolves, so a check for a placeholder
+  finds exactly the ones publishing would resolve.
+  """
+  def asset_references(value) do
+    for {_path, string} <- strings(value, []),
+        [_placeholder, category, name] <- Regex.scan(@asset_reference, string),
+        do: {category, name}
   end
 
-  defp replace_references(value, resolve) when is_map(value) do
-    Enum.reduce_while(value, {:ok, %{}}, fn {key, item}, {:ok, acc} ->
-      case replace_references(item, resolve) do
-        {:ok, resolved} -> {:cont, {:ok, Map.put(acc, key, resolved)}}
-        error -> {:halt, error}
-      end
-    end)
-  end
+  # `{path, string}` of every string in `value`, ordered by path.
+  defp strings(value, path) when is_binary(value), do: [{Enum.reverse(path), value}]
 
-  defp replace_references(value, resolve) when is_list(value) do
-    Enum.reduce_while(value, {:ok, []}, fn item, {:ok, acc} ->
-      case replace_references(item, resolve) do
-        {:ok, resolved} -> {:cont, {:ok, [resolved | acc]}}
-        error -> {:halt, error}
-      end
-    end)
-    |> case do
-      {:ok, items} -> {:ok, Enum.reverse(items)}
-      error -> error
-    end
-  end
+  defp strings(value, path) when is_map(value) and not is_struct(value),
+    do: value |> Enum.sort() |> Enum.flat_map(fn {key, item} -> strings(item, [key | path]) end)
 
-  defp replace_references(value, _resolve), do: {:ok, value}
+  defp strings(value, path) when is_list(value),
+    do:
+      value
+      |> Enum.with_index()
+      |> Enum.flat_map(fn {item, index} -> strings(item, [index | path]) end)
+
+  defp strings(_value, _path), do: []
+
+  defp map_strings(value, fun) when is_binary(value), do: fun.(value)
+
+  defp map_strings(value, fun) when is_map(value) and not is_struct(value),
+    do: Map.new(value, fn {k, v} -> {k, map_strings(v, fun)} end)
+
+  defp map_strings(value, fun) when is_list(value), do: Enum.map(value, &map_strings(&1, fun))
+  defp map_strings(value, _fun), do: value
 
   @doc """
   Clean up temporary asset files after processing.

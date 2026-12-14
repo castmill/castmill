@@ -263,6 +263,47 @@ defmodule Castmill.Quotas do
   end
 
   @doc """
+  Takes the storage quota lock of the organization's network (or of the
+  organization when it has none) until the current transaction ends. Every
+  storage writer (media uploads, feed media copies, widget designer assets)
+  takes it before checking the storage it may use (`check_storage/2`) and
+  holds it until the usage is committed, so concurrent writes in a network
+  cannot exceed its limits together.
+
+  It first locks the organization (`Castmill.Organizations.lock_organization/1`),
+  so the network it reads stays current. Lock order: call it, or
+  `Castmill.Organizations.lock_organization/1` explicitly, before locking or
+  inserting any row of the organization (media, files, widgets); otherwise the
+  writer can deadlock with the organization's deletion, which locks the
+  organization and then its rows. Feed locks are the only exception and may
+  come first (deletion takes them first too). Only the advisory storage lock
+  itself should be taken as late as possible, since it serializes the network.
+  """
+  def lock_storage(organization_id) do
+    network_id =
+      case Castmill.Organizations.lock_organization(organization_id) do
+        {:ok, network_id} -> network_id
+        {:error, :not_found} -> nil
+      end
+
+    Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", [
+      "storage-quota:#{network_id || organization_id}"
+    ])
+
+    :ok
+  end
+
+  @doc """
+  Reserves `bytes` of storage for the current transaction: takes
+  `lock_storage/1` and runs `check_storage/2`. Call it in the transaction that
+  commits the usage (as late as possible, it serializes the network's writes).
+  """
+  def reserve_storage(organization_id, bytes) do
+    lock_storage(organization_id)
+    check_storage(organization_id, bytes)
+  end
+
+  @doc """
   Whether an organization may store `bytes` more: within its `storage`
   quota and, when its network has one, within the network's storage limit
   (`networks.max_storage_mb`), which all of the network's organizations
@@ -304,8 +345,8 @@ defmodule Castmill.Quotas do
   end
 
   @doc """
-  Bytes stored by all organizations of a network: their media files and
-  copied feed media.
+  Bytes stored by all organizations of a network: their media files, copied
+  feed media and widget designer assets.
   """
   def get_network_storage_used(network_id) do
     media_bytes =
@@ -321,7 +362,102 @@ defmodule Castmill.Quotas do
       )
       |> Repo.one()
 
-    media_bytes + Castmill.Feeds.Media.network_storage_used(network_id)
+    upload_bytes =
+      from(m in Castmill.Resources.Media,
+        join: o in Castmill.Organizations.Organization,
+        on: o.id == m.organization_id,
+        where: o.network_id == ^network_id
+      )
+      |> media_upload_bytes()
+
+    media_bytes + upload_bytes + Castmill.Feeds.Media.network_storage_used(network_id) +
+      Castmill.Widgets.Authoring.network_storage_used(network_id)
+  end
+
+  @doc """
+  The media `meta` key holding the bytes an upload reserved
+  (`reserve_storage/2`) until it is transcoded and its files count instead.
+  """
+  def upload_reservation_key, do: "upload_size"
+
+  @doc """
+  Hours an upload reservation lasts without progress. A media whose
+  transcoder has not reported progress for this long (its job was lost) stops
+  reserving storage, and `Castmill.Workers.JobRecovery` marks it `:failed`
+  instead of retrying it.
+  """
+  def upload_reservation_ttl_hours, do: 24
+
+  @doc """
+  When an upload reservation taken or renewed now expires
+  (`upload_reservation_ttl_hours/0` from now), for the media `reserved_until`.
+  """
+  def upload_reservation_expiry do
+    DateTime.utc_now()
+    |> DateTime.add(upload_reservation_ttl_hours() * 3600, :second)
+    |> DateTime.truncate(:second)
+  end
+
+  @doc """
+  Narrows a media `query` to the media whose upload still reserves storage:
+  it is still `:uploading` or `:transcoding` and its `reserved_until` has not
+  passed. Such media has no files yet, so the size its upload reserved counts
+  instead and concurrent uploads cannot exceed the limits. `:ready` and
+  `:failed` are terminal: media in them never reserves storage nor matches
+  the transcoders' updates again, however it got there.
+
+  Only the server sets `reserved_until`: `Castmill.Resources.create_media/2`
+  when it reserves the upload, and the transcoders, which only update media
+  matching this query and renew it with each progress update
+  (`Castmill.Resources.update_media_transcode/2`). They end the reservation
+  (clearing `reserved_until`) by storing the files and setting the media
+  `:ready`, or by setting it `:failed`, under the storage lock
+  (`Castmill.Resources.complete_media_transcode/3`,
+  `Castmill.Resources.fail_media_transcode/4`). Other media edits (a rename)
+  neither extend nor bring back a reservation.
+  """
+  def reserving_uploads(query), do: from(m in query, where: ^live_upload_reservation())
+
+  @doc """
+  Narrows a media `query` to the `:uploading` or `:transcoding` media whose
+  upload no longer reserves storage (the complement of `reserving_uploads/1`
+  among those statuses), which `Castmill.Workers.JobRecovery` marks `:failed`.
+
+  The predicate reads each row's own `reserved_until`, so an update waiting
+  on a transcoder renewing the reservation rechecks the renewed deadline.
+  """
+  def expired_uploads(query) do
+    from(m in query,
+      where: m.status in [:uploading, :transcoding],
+      where: ^dynamic([m], not coalesce(^live_upload_reservation(), false))
+    )
+  end
+
+  defp live_upload_reservation do
+    now = DateTime.utc_now()
+    dynamic([m], m.status in [:uploading, :transcoding] and m.reserved_until > ^now)
+  end
+
+  defp media_upload_bytes(query) do
+    from(m in reserving_uploads(query),
+      select:
+        type(
+          coalesce(
+            sum(
+              fragment(
+                "CASE WHEN jsonb_typeof(?->?) = 'number' THEN (?->>?)::numeric ELSE 0 END",
+                m.meta,
+                ^upload_reservation_key(),
+                m.meta,
+                ^upload_reservation_key()
+              )
+            ),
+            0
+          ),
+          :integer
+        )
+    )
+    |> Repo.one()
   end
 
   @doc """
@@ -350,7 +486,13 @@ defmodule Castmill.Quotas do
       nil -> 0
       size -> size
     end
+    |> Kernel.+(
+      media_upload_bytes(
+        from(m in Castmill.Resources.Media, where: m.organization_id == ^organization_id)
+      )
+    )
     |> Kernel.+(Castmill.Feeds.Media.storage_used(organization_id))
+    |> Kernel.+(Castmill.Widgets.Authoring.storage_used(organization_id))
   end
 
   def get_quota_used_for_organization(organization_id, Castmill.Organizations.OrganizationsUsers) do

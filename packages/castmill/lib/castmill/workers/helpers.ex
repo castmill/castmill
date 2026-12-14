@@ -3,6 +3,117 @@ defmodule Castmill.Workers.Helpers do
 
   @chunk_size 5_242_880
 
+  @doc """
+  Starts a transcoding job: sets its media `:transcoding` at 0% (and
+  broadcasts it, see `Castmill.Resources.update_media_transcode/2`). Returns
+  `:skip` when the media no longer reserves storage (it is `:ready` or
+  `:failed`, or its reservation lapsed), as its job must not bring it back
+  (see `Castmill.Resources.update_media_transcode/2`), after deleting the
+  job's staged `input_uri`.
+  """
+  def start_transcode(media_id, input_uri \\ nil) do
+    # Uploads queued before media recorded their staged input don't have it:
+    # record the job's in the same update, so it is deleted once the media is
+    # final, also by a completion or failure committed right after.
+    case Castmill.Resources.update_media_transcode(media_id,
+           status: :transcoding,
+           status_message: "0",
+           upload_uri: input_uri
+         ) do
+      :ok ->
+        :ok
+
+      {:error, :not_transcoding} ->
+        Logger.warning("Skipping transcoding job for media #{media_id}: no longer transcoding")
+        # Nothing will transcode the job's input any more. Its media already
+        # released the input it recorded, but an upload queued before media
+        # recorded it (or whose media was deleted) only has it in the job.
+        Castmill.Resources.release_staged_uploads([input_uri])
+        :skip
+    end
+  end
+
+  @doc """
+  Reports a transcoding job's `progress`: keeps its media `:transcoding` with
+  the progress as status message (renewing its storage reservation), which
+  broadcasts it on `"resource:media:<id>"`. Returns
+  `{:error, :not_transcoding}` without broadcasting when the media no longer
+  reserves storage, so a late report cannot announce a media that is already
+  `:ready`, `:failed` or deleted as transcoding again
+  (see `Castmill.Resources.update_media_transcode/2`).
+  """
+  def report_progress(media_id, progress) do
+    Castmill.Resources.update_media_transcode(media_id,
+      status: :transcoding,
+      status_message: "#{progress}"
+    )
+  end
+
+  @doc """
+  Tracks output files a transcoding job of `media_id` stores
+  (`Castmill.StorageCleanups`, kind `"file"`): kept while the media is
+  transcoding, then deleted unless its completion stored a file record for
+  them. So outputs of an attempt that fails for good, crashes, or whose media
+  (or organization) is deleted meanwhile are not left behind. Transcoders
+  store outputs with `store_output/4`, which tracks them around the write.
+  """
+  def track_outputs(media_id, organization_id, uris) do
+    Castmill.StorageCleanups.record(
+      for uri <- uris,
+          do:
+            {"file",
+             %{"uri" => uri, "organization_id" => organization_id, "media_id" => media_id}}
+    )
+
+    :ok
+  end
+
+  @doc """
+  Ends a failed transcoding attempt: unless BullMQ will retry it, fails its
+  media (see `fail_media/4`).
+  """
+  def fail_transcode(%BullMQ.Job{data: args} = job, media_id, organization_id, message) do
+    unless BullMQ.Job.should_retry?(job),
+      do: fail_media(media_id, organization_id, message, args["filepath"])
+
+    :ok
+  end
+
+  @doc """
+  BullMQ `on_failed` handler of the transcoder queues: fails the job's media
+  (see `fail_media/4`), also when BullMQ fails the job without its processor
+  returning (a stalled job or an exit).
+  """
+  def on_transcode_failed(%BullMQ.Job{data: %{"media" => media} = args}, reason) do
+    message =
+      cond do
+        is_binary(reason) -> reason
+        is_exception(reason) -> Exception.message(reason)
+        true -> inspect(reason)
+      end
+
+    fail_media(media["id"], media["organization_id"], message, args["filepath"])
+  end
+
+  def on_transcode_failed(_job, _reason), do: :ok
+
+  # Marks a media whose transcoding failed for good `:failed` with `message`
+  # (releasing its storage reservation and staged input, see
+  # `Castmill.Resources.fail_media_transcode/4`) and broadcasts the failure.
+  # The job's `input_uri` is released too: recorded for a media queued before
+  # media recorded it, or released directly when the media is no longer
+  # transcoding, as nothing will transcode it any more (`start_transcode/2`).
+  defp fail_media(media_id, organization_id, message, input_uri) do
+    case Castmill.Resources.fail_media_transcode(media_id, organization_id, message,
+           upload_uri: input_uri
+         ) do
+      :ok -> :ok
+      {:error, :not_transcoding} -> Castmill.Resources.release_staged_uploads([input_uri])
+    end
+
+    :ok
+  end
+
   def get_file_from_uri(uri) do
     file =
       case URI.parse(uri) do
@@ -93,6 +204,39 @@ defmodule Castmill.Workers.Helpers do
 
       %HTTPoison.AsyncEnd{id: ^request_id} ->
         :ok
+    end
+  end
+
+  @doc """
+  The URI a transcoder's output `filename` of `media_id` is stored at, in the
+  configured file storage.
+  """
+  def output_uri(organization_id, media_id, filename) do
+    dst_path = Path.join(["#{organization_id}", "#{media_id}", filename])
+
+    case Application.get_env(:castmill, :file_storage) do
+      :local -> "#{get_endpoint_url()}/#{Path.join("medias", dst_path)}"
+      :s3 -> get_s3_uri(System.get_env("AWS_S3_BUCKET"), dst_path)
+    end
+  end
+
+  @doc """
+  Stores a transcoder's output `filename` of `media_id`: `write` writes it and
+  returns its size. Returns `{uri, size}`.
+
+  The output is tracked (`track_outputs/3`) before the write, so one stored by
+  a write that then fails (for example the request reading back its size) is
+  deleted too, and again once the write ends, in case a cleanup ran meanwhile,
+  found nothing to delete yet and dropped the first row.
+  """
+  def store_output(media_id, organization_id, filename, write) do
+    uri = output_uri(organization_id, media_id, filename)
+    track_outputs(media_id, organization_id, [uri])
+
+    try do
+      {uri, write.()}
+    after
+      track_outputs(media_id, organization_id, [uri])
     end
   end
 

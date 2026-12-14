@@ -9,11 +9,21 @@ defmodule Castmill.StorageCleanups do
   is gone, so restarts and temporary storage errors are retried.
 
   Kinds:
-    * `"file"` – a media file (`%{"uri", "organization_id"}`);
+    * `"file"` – a media file (`%{"uri", "organization_id"}`), deleted only
+      when no file record still uses it. With `"media_id"` (a transcoder's
+      output, see `Castmill.Workers.Helpers.track_outputs/3`) it is kept,
+      untouched, while that media is still transcoding;
     * `"feed_media"` – a copied feed media object (`%{"key"}`), deleted only
       when no feed media record still uses it;
     * `"widget_assets"` – a widget's uploaded assets (`%{"slug"}`), deleted
-      only when no widget with that slug exists (slugs can be reused).
+      only when no widget with that slug exists (slugs can be reused);
+    * `"widget_asset_keys"` – widget designer uploads stored under a slug
+      (`%{"slug", "keys"}`), released with
+      `Castmill.Widgets.Packages.release_assets/3`: deleted only when no kept
+      version, draft or saved playlist item uses them;
+    * `"staged_upload"` – an upload's staged input (`%{"uri"}`, a media's
+      `upload_uri`) that nothing will transcode, deleted with
+      `Castmill.Resources.delete_staged_upload/1`.
   """
 
   import Ecto.Query
@@ -63,6 +73,9 @@ defmodule Castmill.StorageCleanups do
     |> Repo.all()
     |> Enum.reduce(%{done: 0, failed: 0}, fn cleanup, acc ->
       case perform(cleanup) do
+        :keep ->
+          acc
+
         :ok ->
           Repo.delete(cleanup)
           %{acc | done: acc.done + 1}
@@ -81,18 +94,29 @@ defmodule Castmill.StorageCleanups do
     end)
   end
 
-  defp perform(%StorageCleanup{kind: "file", data: %{"uri" => uri, "organization_id" => org_id}}) do
-    file = %Castmill.Files.File{uri: uri, organization_id: org_id}
+  # A transcoder's output: transcoders renew and end their media's
+  # reservation under the storage quota lock
+  # (`Castmill.Resources.update_media_transcode/2`), so hold it from the
+  # checks to the deletion. A renewal then either commits first, and the
+  # output is kept, or runs afterwards and finds the reservation expired.
+  defp perform(
+         %StorageCleanup{
+           kind: "file",
+           data: %{"uri" => _, "media_id" => media_id, "organization_id" => org_id}
+         } = cleanup
+       )
+       when not is_nil(media_id) do
+    {:ok, result} =
+      Repo.transaction(fn ->
+        Castmill.Quotas.lock_storage(org_id)
+        delete_unused_file(cleanup.data)
+      end)
 
-    case safely(fn -> Castmill.Resources.delete_stored_file(file) end) do
-      :ok -> :ok
-      {:ok, _} -> :ok
-      {:error, :enoent} -> :ok
-      {:error, {:http_error, 404, _}} -> :ok
-      {:error, reason} -> {:error, reason}
-      other -> {:error, other}
-    end
+    result
   end
+
+  defp perform(%StorageCleanup{kind: "file", data: %{"uri" => _, "organization_id" => _} = data}),
+    do: delete_unused_file(data)
 
   defp perform(%StorageCleanup{kind: "feed_media", data: %{"key" => key}}) do
     in_use =
@@ -103,13 +127,54 @@ defmodule Castmill.StorageCleanups do
       else: safely(fn -> Castmill.PublicStorage.delete(key) end)
   end
 
-  defp perform(%StorageCleanup{kind: "widget_assets", data: %{"slug" => slug}}) do
-    if Repo.exists?(from(w in Castmill.Widgets.Widget, where: w.slug == ^slug)),
-      do: :ok,
-      else: safely(fn -> Castmill.Widgets.AssetStorage.delete_assets(slug) end)
+  defp perform(%StorageCleanup{kind: "widget_assets", data: %{"slug" => slug}}),
+    do: safely(fn -> Castmill.Widgets.Packages.delete_local_assets(slug) end)
+
+  defp perform(%StorageCleanup{
+         kind: "widget_asset_keys",
+         data: %{"slug" => slug, "keys" => keys}
+       }),
+       do: safely(fn -> Castmill.Widgets.Packages.release_assets(slug, keys, retry: false) end)
+
+  defp perform(%StorageCleanup{kind: "staged_upload", data: %{"uri" => uri}}) do
+    case safely(fn -> Castmill.Resources.delete_staged_upload(uri) end) do
+      {:error, :enoent} -> :ok
+      {:ok, _} -> :ok
+      other -> other
+    end
   end
 
   defp perform(%StorageCleanup{} = cleanup), do: {:error, {:unknown_cleanup, cleanup.kind}}
+
+  # Checked in this order: a transcode ends by storing its file records and
+  # leaving the transcoding statuses in one transaction.
+  defp delete_unused_file(%{"uri" => uri, "organization_id" => org_id} = data) do
+    cond do
+      transcoding?(data["media_id"]) -> :keep
+      Repo.exists?(from(f in Castmill.Files.File, where: f.uri == ^uri)) -> :ok
+      true -> delete_stored_file(%Castmill.Files.File{uri: uri, organization_id: org_id})
+    end
+  end
+
+  defp transcoding?(nil), do: false
+
+  defp transcoding?(media_id) do
+    from(m in Castmill.Quotas.reserving_uploads(Castmill.Resources.Media),
+      where: m.id == ^media_id
+    )
+    |> Repo.exists?()
+  end
+
+  defp delete_stored_file(file) do
+    case safely(fn -> Castmill.Resources.delete_stored_file(file) end) do
+      :ok -> :ok
+      {:ok, _} -> :ok
+      {:error, :enoent} -> :ok
+      {:error, {:http_error, 404, _}} -> :ok
+      {:error, reason} -> {:error, reason}
+      other -> {:error, other}
+    end
+  end
 
   defp safely(fun) do
     fun.()

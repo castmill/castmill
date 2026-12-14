@@ -7,8 +7,8 @@ import {
   JSX,
   onCleanup,
   onMount,
+  untrack,
 } from 'solid-js';
-import { getLogicalSize } from '../../utils/logical-size';
 import { Item } from './item';
 import { resolveArrayOption, resolveOption, TemplateConfig } from './binding';
 import {
@@ -48,7 +48,9 @@ export interface ScrollerComponentOptions {
   speed?: number;
 
   /**
-   * Gap between items in em units.
+   * Gap between items, any CSS length. A percentage is relative to the
+   * container's content size in the scroll axis (width for left/right, height
+   * for up/down, zero for an auto height), as with CSS column-gap/row-gap.
    * Default: '2em'
    */
   gap?: string;
@@ -86,10 +88,10 @@ export interface ScrollerComponentOptions {
  *   },
  *   "component": {
  *     "type": "group",
- *     "style": { "display": "flex", "alignItems": "center", "gap": "0.5em" },
+ *     "style": { "display": "flex", "alignItems": "center" },
  *     "components": [
- *       { "type": "text", "opts": { "text": { "key": "$.symbol" } }, "style": { "fontWeight": "bold" } },
- *       { "type": "text", "opts": { "text": { "key": "$.price" } } },
+ *       { "type": "text", "opts": { "text": { "key": "$.symbol" } }, "style": { "fontWeight": "bold", "marginRight": "0.5em" } },
+ *       { "type": "text", "opts": { "text": { "key": "$.price" } }, "style": { "marginRight": "0.5em" } },
  *       { "type": "text", "opts": { "text": { "key": "$.changeFormatted" } }, "style": { "color": { "key": "$.changeColor" } } }
  *     ]
  *   }
@@ -277,25 +279,6 @@ export class ScrollAnimation {
   }
 }
 
-/**
- * Parse a CSS gap value (e.g., '2em', '20px') to pixels.
- * Uses a temporary element to compute the actual pixel value.
- */
-function parseGap(gap: string, referenceElement: HTMLElement): number {
-  // Create a temporary element to measure the gap
-  const temp = document.createElement('div');
-  temp.style.position = 'absolute';
-  temp.style.visibility = 'hidden';
-  temp.style.width = gap;
-
-  // Append to the reference element's parent to inherit font-size for em units
-  referenceElement.parentElement?.appendChild(temp);
-  const width = getLogicalSize(temp).width;
-  temp.remove();
-
-  return width;
-}
-
 interface ScrollerProps extends BaseComponentProps {
   config: TemplateConfig;
   opts: ScrollerComponentOptions;
@@ -312,7 +295,6 @@ export const Scroller: Component<ScrollerProps> = (props) => {
   let containerRef: HTMLDivElement | undefined;
   let contentRef: HTMLDivElement | undefined;
   let scrollAnimation: ScrollAnimation | null = null;
-  let resizeObserver: ResizeObserver | undefined;
   let disposed = false;
   let timelineItem: TimelineItem | undefined;
   let optionsFrame: number | undefined;
@@ -372,22 +354,21 @@ export const Scroller: Component<ScrollerProps> = (props) => {
     }
   };
 
-  const measureScrollDistance = (gap = props.opts.gap || '2em') => {
+  const measureScrollDistance = () => {
     if (!contentRef) return 0;
     const isHorizontal =
       props.opts.direction === 'left' || props.opts.direction === 'right';
-    // Get the size of one set of items (half of duplicated content)
-    const contentRect = getLogicalSize(contentRef);
-
-    // The content has 2n items with (2n-1) gaps between them.
-    // Half the content gives us n items but only (n - 0.5) gaps worth.
-    // We need to add half a gap to get the correct scroll distance
-    // (which represents n items + n gaps, including the gap to the duplicate's first item)
-    const gapPx = parseGap(gap, contentRef);
-    const halfContentSize = isHorizontal
-      ? contentRect.width / 2
-      : contentRect.height / 2;
-    return halfContentSize + gapPx / 2;
+    // One loop is the distance from the first item to its duplicate: n items
+    // and the n gaps after them. Layout offsets ignore transforms (the scroll
+    // itself and device rotation) and do not depend on the content box, which
+    // fills the container rather than wrapping the items.
+    const items = contentRef.children;
+    const first = items[0] as HTMLElement | undefined;
+    const duplicate = items[items.length / 2] as HTMLElement | undefined;
+    if (!first || !duplicate) return 0;
+    return isHorizontal
+      ? Math.abs(duplicate.offsetLeft - first.offsetLeft)
+      : Math.abs(duplicate.offsetTop - first.offsetTop);
   };
 
   const initializeScroll = () => {
@@ -400,6 +381,7 @@ export const Scroller: Component<ScrollerProps> = (props) => {
       props.opts.direction === 'left' || props.opts.direction === 'right';
     const isReverse =
       props.opts.direction === 'right' || props.opts.direction === 'down';
+    measureAxis();
     const oneSetSize = measureScrollDistance();
 
     const pixelsPerSecond = props.opts.speed || 100;
@@ -445,22 +427,34 @@ export const Scroller: Component<ScrollerProps> = (props) => {
     props.onReady();
   };
 
-  const resizeScroll = (gap = props.opts.gap || '2em') => {
+  const resizeScroll = () => {
+    measureAxis();
     if (!scrollAnimation || !timelineItem) return;
-    const distance = measureScrollDistance(gap);
+    const distance = measureScrollDistance();
     if (distance <= 0) return;
     scrollAnimation.resize(distance);
     timelineItem.duration = scrollAnimation.duration * 1000;
   };
 
   const onResize = () => resizeScroll();
+  // The loop distance is the items' extent plus the gaps, so watch the items
+  // themselves (the content box fills the container and does not grow with
+  // them), the content box (a percentage gap follows its size while
+  // fixed-size items do not) and the container (a vertical percentage gap
+  // follows its height). Without ResizeObserver (legacy players) window
+  // resizes and item layout updates still remeasure.
+  const resizeObserver =
+    typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(onResize)
+      : undefined;
+  const observe = (el: HTMLElement) => {
+    if (!resizeObserver) return;
+    resizeObserver.observe(el);
+    onCleanup(() => resizeObserver.unobserve(el));
+  };
 
   onMount(() => {
     window.addEventListener('resize', onResize);
-    if (typeof ResizeObserver !== 'undefined' && contentRef) {
-      resizeObserver = new ResizeObserver(onResize);
-      resizeObserver.observe(contentRef);
-    }
   });
 
   onCleanup(() => {
@@ -502,6 +496,52 @@ export const Scroller: Component<ScrollerProps> = (props) => {
     () => props.opts.direction === 'left' || props.opts.direction === 'right'
   );
 
+  // A percentage margin resolves against the containing block's width on
+  // both axes, so a vertical percentage gap is converted to px from the
+  // container's content height, as CSS resolves row-gap (layout size, so
+  // device rotation does not change it).
+  const gapOption = () => String(props.opts.gap || '2em');
+  const percentGap = () => !isHorizontal() && /%\s*$/.test(gapOption());
+  const [verticalGap, setVerticalGap] = createSignal(0);
+  const measureAxis = () => {
+    const container = containerRef;
+    const content = contentRef;
+    if (!container || !content || !untrack(percentGap)) return;
+    const style = window.getComputedStyle(container);
+    const height = () =>
+      container.clientHeight -
+      (parseFloat(style.paddingTop) || 0) -
+      (parseFloat(style.paddingBottom) || 0);
+    const applyGap = (px: number) => {
+      setVerticalGap(px);
+      // Also written directly: inside a Solid batch (e.g. an effect calling
+      // onLayoutUpdate) the signal reaches the DOM only after the batch, but
+      // the height check below and the loop distance need it now.
+      Array.from(content.children).forEach((item) => {
+        (item as HTMLElement).style.marginBottom = `${px}px`;
+      });
+    };
+    const before = height();
+    applyGap((parseFloat(untrack(gapOption)) * before) / 100 || 0);
+    // An auto height grows with the gaps, so a percentage of it never
+    // settles: treat it as indefinite (zero), as CSS does for flex gaps. A
+    // height capped by max-height settles, so it keeps its gap (CSS would
+    // still call it indefinite).
+    if (height() !== before) applyGap(0);
+  };
+  const gap = createMemo(() =>
+    percentGap() ? `${verticalGap()}px` : gapOption()
+  );
+
+  // Flexbox `gap` is ignored by legacy players (Chrome 38), so the gap is a
+  // margin after every item in the scroll axis. Physical sides keep it
+  // uniform in RTL too: only the extra gap moves to the other end.
+  const itemStyle = createMemo<JSX.CSSProperties>(() => ({
+    'flex-shrink': 0,
+    display: isHorizontal() ? 'inline-flex' : 'flex',
+    [isHorizontal() ? 'margin-right' : 'margin-bottom']: gap(),
+  }));
+
   // Container style with overflow hidden
   const containerStyle = createMemo<JSX.CSSProperties>(() => ({
     ...props.style,
@@ -513,7 +553,6 @@ export const Scroller: Component<ScrollerProps> = (props) => {
   const contentStyle = createMemo<JSX.CSSProperties>(() => ({
     display: 'flex',
     'flex-direction': isHorizontal() ? 'row' : 'column',
-    gap: props.opts.gap || '2em',
     'will-change': 'transform',
     'flex-wrap': 'nowrap',
     'white-space': isHorizontal() ? 'nowrap' : undefined,
@@ -526,7 +565,8 @@ export const Scroller: Component<ScrollerProps> = (props) => {
     const speed = props.opts.speed || 100;
     const horizontal = direction === 'left' || direction === 'right';
     const reverse = direction === 'right' || direction === 'down';
-    const gap = props.opts.gap || '2em';
+    // Track the gap: changing it resizes the items' spacing.
+    void props.opts.gap;
 
     if (scrollAnimation) {
       scrollAnimation.updateOptions(speed, horizontal, reverse);
@@ -535,27 +575,31 @@ export const Scroller: Component<ScrollerProps> = (props) => {
       }
       optionsFrame = requestAnimationFrame(() => {
         optionsFrame = undefined;
-        resizeScroll(gap);
+        resizeScroll();
       });
     }
   });
 
   return (
     <div
-      ref={(el) => (containerRef = el)}
+      ref={(el) => {
+        containerRef = el;
+        observe(el);
+      }}
       data-component="scroller"
       data-name={props.name}
       style={containerStyle()}
     >
-      <div ref={(el) => (contentRef = el)} style={contentStyle()}>
+      <div
+        ref={(el) => {
+          contentRef = el;
+          observe(el);
+        }}
+        style={contentStyle()}
+      >
         <For each={duplicatedItems()}>
           {(entry) => (
-            <div
-              style={{
-                'flex-shrink': 0,
-                display: isHorizontal() ? 'inline-flex' : 'flex',
-              }}
-            >
+            <div ref={observe} style={itemStyle()}>
               <Item
                 config={props.config}
                 context={entry.item}

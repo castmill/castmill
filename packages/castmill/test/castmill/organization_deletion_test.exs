@@ -100,6 +100,27 @@ defmodule Castmill.OrganizationDeletionTest do
              )
   end
 
+  test "deletes the staged inputs of its unfinished uploads", %{organization: organization} do
+    path = Path.join(System.tmp_dir!(), "deletion_#{Ecto.UUID.generate()}.png")
+    File.write!(path, "staged")
+    on_exit(fn -> File.rm(path) end)
+
+    {:ok, _media} =
+      Castmill.Resources.create_media(
+        %{
+          name: "Upload",
+          mimetype: "image/png",
+          organization_id: organization.id,
+          status: :uploading
+        },
+        reserve_storage: 6,
+        upload_uri: "file://" <> path
+      )
+
+    assert {:ok, _} = Organizations.delete_organization(organization)
+    assert eventually(fn -> not File.exists?(path) end)
+  end
+
   test "refuses organizations with child organizations", %{
     network: network,
     organization: organization
