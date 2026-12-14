@@ -792,8 +792,28 @@ defmodule Castmill.Widgets.TemplateLint do
         {entry, at, _walked} <- entries,
         {key, rendered} <- Enum.sort(opt_styles[opt]),
         is_map(entry[key]),
-        do: {join(at, key), rendered_style(entry[key], rendered), not MapSet.member?(unread, at)}
+        over = overridden(entry, opt_styles[opt], spec["optOverrides"][opt][key]),
+        style = rendered_style(entry[key], rendered),
+        style = Map.reject(style, fn {prop, _} -> String.downcase(prop, :ascii) in over end),
+        do: {join(at, key), style, not MapSet.member?(unread, at)}
   end
+
+  # The properties an entry's style never renders, as another of its keys sets them after
+  # it (`optOverrides`; a container's rect, `rectToStyle`).
+  defp overridden(entry, entry_styles, %{"by" => by, "always" => always}) do
+    case entry[by] do
+      sides when is_map(sides) ->
+        for {prop, value} <- rendered_style(sides, entry_styles[by] || true),
+            value != nil and not (is_map(value) and binding_kind(value) != nil),
+            into: MapSet.new(always),
+            do: String.downcase(prop, :ascii)
+
+      _none ->
+        MapSet.new()
+    end
+  end
+
+  defp overridden(_entry, _entry_styles, _override), do: MapSet.new()
 
   defp unread_paths([], _node, _opt, _path), do: MapSet.new()
 
@@ -854,12 +874,25 @@ defmodule Castmill.Widgets.TemplateLint do
           do: name
   end
 
-  # A css property name ending in `*` matches every property with that prefix.
+  # A css property name ending in `*` matches every property with that prefix. The player
+  # sets each style key as a property name (`setProperty`), ASCII case-insensitive and never
+  # tokenized, so a key with a comment or any other character no property name has is no
+  # property.
   defp property?(names, prop) do
+    prop = String.downcase(prop, :ascii)
+
     Enum.any?(names, fn name ->
-      if String.ends_with?(name, "*"),
-        do: String.starts_with?(prop, String.trim_trailing(name, "*")),
-        else: name == prop
+      if String.ends_with?(name, "*") do
+        prefix = String.trim_trailing(name, "*")
+
+        String.starts_with?(prop, prefix) and
+          String.match?(
+            binary_part(prop, byte_size(prefix), byte_size(prop) - byte_size(prefix)),
+            ~r/^[a-z0-9-]*$/
+          )
+      else
+        name == prop
+      end
     end)
   end
 
@@ -1111,8 +1144,7 @@ defmodule Castmill.Widgets.TemplateLint do
 
   defp rendered(%{"switch" => _}, _at), do: []
 
-  defp rendered(%{"cond" => cond}, at) when is_map(cond),
-    do: union(if(then_applies?(cond), do: [cond["then"], cond["else"]], else: [cond["else"]]), at)
+  defp rendered(%{"cond" => cond}, at) when is_map(cond), do: union(cond_branches(cond, at), at)
 
   defp rendered(%{"cond" => _}, _at), do: []
 
@@ -1283,10 +1315,80 @@ defmodule Castmill.Widgets.TemplateLint do
   # Whether a cond's `then` can apply (`resolveConditionalBinding`): a numeric comparison
   # may hold, else only the first of `eq`/`neq` is tested, and a null value takes `else`,
   # so `eq: null` never holds.
+  # (`===` never holds between two JSON values that are not scalars, so neither does an
+  # `eq` map or list).
   defp then_applies?(cond) do
     Enum.any?(~w(gte gt lte lt), &Map.has_key?(cond, &1)) or
-      if(Map.has_key?(cond, "eq"), do: cond["eq"] != nil, else: Map.has_key?(cond, "neq"))
+      if(Map.has_key?(cond, "eq"),
+        do: cond["eq"] != nil and scalar?(cond["eq"]),
+        else: Map.has_key?(cond, "neq")
+      )
   end
+
+  # The cond branches that can apply: the one its key's literal picks, else `then` (when
+  # it can apply) and `else`.
+  defp cond_branches(cond, at) do
+    holds =
+      case literal_value(cond["key"], at) do
+        :missing -> cond_holds(cond, nil)
+        {:ok, value, _outer} -> cond_holds(cond, value)
+        nil -> :unknown
+      end
+
+    cond do
+      holds == :unknown ->
+        if then_applies?(cond), do: [cond["then"], cond["else"]], else: [cond["else"]]
+
+      holds ->
+        [cond["then"]]
+
+      true ->
+        [cond["else"]]
+    end
+  end
+
+  # Whether a cond holds for a known literal value (`resolveConditionalBinding`), or
+  # :unknown when that is not known in both implementations: a missing or null value takes
+  # `else`; a number meets the first numeric comparison set, anything else the first of
+  # `eq`/`neq` (`===`, never between non-scalars).
+  defp cond_holds(_cond, nil), do: false
+
+  defp cond_holds(cond, value) do
+    op = Enum.find(~w(gte gt lte lt), &(is_number(value) and Map.has_key?(cond, &1)))
+
+    cond do
+      not scalar?(value) ->
+        :unknown
+
+      op != nil ->
+        if exact_number?(value) and exact_number?(cond[op]),
+          do: compare(op, value, cond[op]),
+          else: :unknown
+
+      Map.has_key?(cond, "eq") ->
+        strict_equal(value, cond["eq"])
+
+      Map.has_key?(cond, "neq") ->
+        with equal when is_boolean(equal) <- strict_equal(value, cond["neq"]), do: not equal
+
+      true ->
+        false
+    end
+  end
+
+  defp compare("gte", a, b), do: a >= b
+  defp compare("gt", a, b), do: a > b
+  defp compare("lte", a, b), do: a <= b
+  defp compare("lt", a, b), do: a < b
+
+  # JavaScript's `===` between a scalar and a JSON value.
+  defp strict_equal(a, b) when is_number(a) and is_number(b),
+    do: if(exact_number?(a) and exact_number?(b), do: a == b, else: :unknown)
+
+  defp strict_equal(a, b), do: a === b
+
+  # A number both implementations read alike.
+  defp exact_number?(value), do: is_number(value) and abs(value) < @exact_numbers
 
   # A list renders its results joined (`resolveListBinding`; an array prints
   # comma-joined): each element renders its `item` (whose `$` keys read the element) or

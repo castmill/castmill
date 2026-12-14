@@ -87,7 +87,11 @@ Notes on the choices:
   ignored). A rect sets `position: absolute` and only the sides
   (`width`, `height`, `top`, `left`) it gives override the style; its other
   keys are ignored, so `optStyles` lists the sides and only those are
-  checked (`style: true` checks every property).
+  checked (`style: true` checks every property). `optOverrides` says the
+  rect is set over the style (`rectToStyle`): when a container's rect is an
+  object, its style's `position` and the sides the rect sets to a literal
+  other than null never render, so they are not checked (a side the rect
+  binds may resolve to nothing, so the style's is still checked).
 - A component's `optItems` maps an opt the player resolves as an array
   (`resolveArrayOption`) to the only fields of its object entries that it
   resolves: a container's `playlist`, `rect` and `style`, a zone's
@@ -140,7 +144,8 @@ Notes on the choices:
   returns the default as is, so a binding there never resolves), `switch`
   cases, the `cond` branches that can apply (`then` needs a comparison that
   can hold: `gte`/`gt`/`lte`/`lt`, else the first of `eq`/`neq`, and
-  `eq: null` never holds), the `first` entries up to the first one that
+  `eq: null` or an `eq` object or array never holds; a key reading a known
+  literal list element picks its branch, as for a switch), the `first` entries up to the first one that
   cannot be empty, a `list`'s joined results, and a `fmt`'s literals and
   the `default` fallbacks it can reach (a `default` after one with a
   non-empty text never applies; other formatters may empty the value again,
@@ -256,7 +261,10 @@ Notes on the choices:
   reads them left to right, so whichever starts first wins:
   `display: /* grid */ flex` is not grid, while the `url(` in
   `font-family: "url(", var(--font)` is part of a string and `var()` is
-  still flagged. A backslash escapes the
+  still flagged. A comment separates tokens, so `gr/**/id` is no `grid`
+  and `/*;*/grid` is. Style keys are property names the player passes to
+  `setProperty`: ASCII case-insensitive (`DISPLAY` is `display`) and never
+  tokenized, so `inset/**/` or `dis/**/play` is no property. A backslash escapes the
   next character, as in CSS: `"Foo\" min("` is one string and `url(a\)b)`
   one URL, and a string still open at the end of the value runs to the
   end (`"Foo min(` is one string). Patterns spell out ASCII
