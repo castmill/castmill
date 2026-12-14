@@ -27,7 +27,9 @@ defmodule Castmill.Widgets.Validation do
   #{@max_param_length} characters. `truncated` is true when findings were left out.
 
   Options: `:data` and `:options`, sample data and option values checked against the
-  data and options schemas when given.
+  data and options schemas when given; `:findings`, findings of the caller's own checks
+  (built with `finding/4`) listed first; `:annotate`, a function applied to every
+  finding before the budget is applied (e.g. to add fields).
   """
   def report(widget, opts \\ []) do
     widget = normalize(widget)
@@ -42,7 +44,8 @@ defmodule Castmill.Widgets.Validation do
       )
 
     findings =
-      bindings(widget["template"]) ++
+      (opts[:findings] || []) ++
+        bindings(widget["template"]) ++
         options_schema ++
         if(options_schema == [],
           do: sample("options", widget["options_schema"], opts[:options]),
@@ -58,6 +61,7 @@ defmodule Castmill.Widgets.Validation do
           Map.put(finding, :message, TemplateLint.message(finding))
         end)
 
+    findings = Enum.map(findings, opts[:annotate] || (& &1))
     {errors, warnings} = Enum.split_with(findings, &(&1.severity == :error))
     listed = within_budget(Enum.take(errors ++ warnings, @max_findings))
 
@@ -82,15 +86,15 @@ defmodule Castmill.Widgets.Validation do
   end
 
   defp bindings(template) do
-    {errors, warnings} = TemplateBindings.check(template)
+    {errors, warnings} = TemplateBindings.locate(template)
 
     Enum.map(errors, &binding_finding(:error, &1)) ++
       Enum.map(warnings, &binding_finding(:warning, &1))
   end
 
-  # TemplateBindings paths name components, not JSON pointers.
-  defp binding_finding(severity, {path, message}) do
-    finding(severity, "bindings", "/template", %{
+  # `at` names the components leading to the problem; `path` is its JSON pointer.
+  defp binding_finding(severity, {path, message, pointer}) do
+    finding(severity, "bindings", "/template" <> pointer, %{
       "at" => Enum.join(path, " > "),
       "message" => message
     })
@@ -159,7 +163,11 @@ defmodule Castmill.Widgets.Validation do
     end
   end
 
-  defp finding(severity, rule, path, params) do
+  @doc """
+  A finding of `rule` (`message_key` "widgetValidation.<rule>") at the JSON pointer
+  `path`, with its string params clipped and `params["message"]` as its `message`.
+  """
+  def finding(severity, rule, path, params) do
     finding =
       clip_params(%{
         severity: severity,

@@ -143,7 +143,7 @@ defmodule Castmill.Widgets.Packages do
           package = Map.put(package, :asset_keys, keys)
 
           case install_widget(network_id, existing, widget_data, slug, urls, package, opts) do
-            {:ok, result, pruned_keys} -> {result, pruned_keys}
+            {:ok, result, pruned} -> {result, pruned}
             {:error, reason} -> Repo.rollback({reason, keys})
           end
         else
@@ -152,8 +152,9 @@ defmodule Castmill.Widgets.Packages do
         end
       end)
       |> case do
-        {:ok, {result, pruned_keys}} ->
+        {:ok, {result, {pruned_keys, pruned_dirs}}} ->
           release_assets(slug, pruned_keys, opts)
+          release_unreferenced(pruned_dirs)
           reconcile_polling(result)
           {:ok, result}
 
@@ -226,9 +227,10 @@ defmodule Castmill.Widgets.Packages do
              else: {:ok, nil}
            ),
          {:ok, _} <- Integrations.sync_integration_from_meta(widget),
-         {:ok, version, pruned_keys} <- record_version(widget, package, opts[:uploaded_by]) do
+         {:ok, version, pruned_keys, pruned_dirs} <-
+           record_version(widget, package, opts[:uploaded_by]) do
       {:ok, %{widget: widget, created: created?, version: version, warnings: warnings(widget)},
-       pruned_keys}
+       {pruned_keys, pruned_dirs}}
     end
   end
 
@@ -327,9 +329,13 @@ defmodule Castmill.Widgets.Packages do
     end
   end
 
-  # The directories a widget's row, drafts and saved playlist items reference.
+  # The directories a widget's row, drafts, saved playlist items and kept
+  # versions reference.
   defp widget_rows_dirs(widget) do
     drafts = Repo.all(from(d in Castmill.Widgets.WidgetDraft, where: d.widget_id == ^widget.id))
+
+    versions =
+      Repo.all(from(p in WidgetPackage, where: p.widget_id == ^widget.id, select: p.asset_dirs))
 
     configs =
       Repo.all(
@@ -339,7 +345,9 @@ defmodule Castmill.Widgets.Packages do
         )
       )
 
-    Enum.flat_map([widget | drafts ++ configs], &referenced_dirs/1) |> Enum.uniq()
+    Enum.flat_map([widget | drafts ++ configs], &referenced_dirs/1)
+    |> Enum.concat(List.flatten(versions))
+    |> Enum.uniq()
   end
 
   @doc """
@@ -664,10 +672,11 @@ defmodule Castmill.Widgets.Packages do
     Regex.scan(@asset_dir, Jason.encode!(term)) |> List.flatten() |> Enum.uniq()
   end
 
-  # Where a directory is in use: a key of a kept version or draft, or text of
-  # saved playlist items, widget rows or draft documents.
+  # Where a directory is in use: a key of a kept version or draft, a directory
+  # a kept version's widget row referenced, or text of saved playlist items,
+  # widget rows or draft documents.
   @dir_sources [
-    {WidgetPackage, [:asset_keys]},
+    {WidgetPackage, [:asset_keys, :asset_dirs]},
     {Castmill.Widgets.WidgetDraft,
      [
        :asset_keys,
@@ -871,10 +880,13 @@ defmodule Castmill.Widgets.Packages do
 
   @doc """
   Records `package` (`filename`, `content_type`, `size`, `sha256`, `content`,
-  `asset_keys`) as the next version of `widget` and drops the versions it no
-  longer keeps. Run it in the transaction that saves the version, holding the
-  slug's lock. Returns `{:ok, version, pruned_keys}`: release the asset keys of
-  the dropped versions with `release_assets/3` after commit.
+  `asset_keys`) as the next version of `widget` (the saved row) and drops the
+  versions it no longer keeps. The version also keeps the directories of the
+  stored assets the row references (`referenced_dirs/1`), such as another
+  widget's assets used by URL, so they stay while it is kept. Run it in the transaction that saves the version, holding the
+  slug's lock. Returns `{:ok, version, pruned_keys, pruned_dirs}`: after commit,
+  release the asset keys of the dropped versions with `release_assets/3` and
+  the directories they referenced with `release_unreferenced/1`.
   """
   def record_version(widget, package, uploaded_by) do
     version =
@@ -884,7 +896,7 @@ defmodule Castmill.Widgets.Packages do
          0) + 1
 
     %WidgetPackage{widget_id: widget.id, version: version, uploaded_by_id: uploaded_by}
-    |> Ecto.Changeset.change(package)
+    |> Ecto.Changeset.change(Map.put(package, :asset_dirs, referenced_dirs(widget)))
     |> Repo.insert()
     |> case do
       {:ok, _package} ->
@@ -892,13 +904,14 @@ defmodule Castmill.Widgets.Packages do
           Repo.delete_all(
             from(p in WidgetPackage,
               where: p.widget_id == ^widget.id and p.version <= ^(version - @kept_versions),
-              select: p.asset_keys
+              select: {p.asset_keys, p.asset_dirs}
             )
           )
 
-        pruned_keys = List.flatten(pruned)
+        {keys, dirs} = Enum.unzip(pruned)
+        pruned_keys = List.flatten(keys)
         defer_assets(widget.slug, pruned_keys)
-        {:ok, version, pruned_keys}
+        {:ok, version, pruned_keys, dirs |> List.flatten() |> Enum.uniq()}
 
       error ->
         error

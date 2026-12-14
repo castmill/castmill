@@ -231,6 +231,38 @@ defmodule Castmill.Widgets.AuthoringTest do
                Enum.find(report.findings, &(&1.severity == :error))
     end
 
+    test "locates a binding error in a child component at that component", ctx do
+      template = %{
+        "type" => "group",
+        "components" => [
+          %{"type" => "text", "name" => "t", "opts" => %{"text" => %{"fmt" => "{"}}}
+        ]
+      }
+
+      %{draft: draft, report: report} = create(ctx, %{"template" => template})
+      [_root, child_id] = ids(draft.template)
+
+      assert %{node_id: ^child_id, path: "/template/components/0/opts/text"} =
+               Enum.find(report.findings, &(&1.rule == "bindings"))
+    end
+
+    test "unknown asset placeholders are clipped and kept within the report budget", ctx do
+      name = String.duplicate("x", 70_000)
+
+      template = %{
+        "type" => "group",
+        "style" => %{"background-image" => "url({{asset:images.#{name}}})"}
+      }
+
+      %{report: report} = create(ctx, %{"template" => template})
+
+      assert [%{rule: "asset", message: message, params: %{"message" => message}}] =
+               Enum.filter(report.findings, &(&1.rule == "asset"))
+
+      assert String.length(message) <= 500
+      assert byte_size(Jason.encode!(report)) < 100_000
+    end
+
     test "labels and widget settings are limited to 255 characters, counted like the database",
          ctx do
       org = ctx.organization.id
