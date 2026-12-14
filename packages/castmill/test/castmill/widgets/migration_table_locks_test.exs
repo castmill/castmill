@@ -94,8 +94,10 @@ defmodule Castmill.Widgets.MigrationTableLocksTest do
     Postgrex.query!(conn, "SET LOCAL lock_timeout = '10s'", [])
     Postgrex.query!(conn, ~s(LOCK TABLE "#{first}" IN ROW EXCLUSIVE MODE), [])
 
+    # The migration runs on the test's (shared) sandbox session.
+    migration_pid = Castmill.LockingHelpers.backend_pid()
     migration = Task.async(migrate)
-    wait_for_lock_attempt(conn, 100)
+    wait_for_lock_attempt(conn, migration_pid, 100)
 
     # Granted only if the migration holds none of these while it waits for
     # `first`; otherwise Postgres aborts one of the two as a deadlock.
@@ -108,23 +110,27 @@ defmodule Castmill.Widgets.MigrationTableLocksTest do
     GenServer.stop(conn)
   end
 
-  defp wait_for_lock_attempt(_conn, 0), do: flunk("the migration never tried to lock")
+  defp wait_for_lock_attempt(_conn, _pid, 0), do: flunk("the migration never tried to lock")
 
-  defp wait_for_lock_attempt(conn, attempts) do
+  # Waits until the migration's own session has failed to take its tables
+  # (`lock_tables_sql/3` tries NOWAIT, then sleeps before retrying).
+  defp wait_for_lock_attempt(conn, pid, attempts) do
     # The activity a transaction reads is otherwise its first snapshot.
     Postgrex.query!(conn, "SELECT pg_stat_clear_snapshot()", [])
 
-    %{rows: [[trying]]} =
+    %{rows: [[retrying]]} =
       Postgrex.query!(
         conn,
         """
-        SELECT count(*) FROM pg_stat_activity
-        WHERE pid <> pg_backend_pid() AND state = 'active' AND query LIKE '%LOCK TABLE%'
+        SELECT count(*) > 0 FROM pg_stat_activity
+        WHERE pid = $1 AND state = 'active' AND wait_event = 'PgSleep'
         """,
-        []
+        [pid]
       )
 
-    Process.sleep(50)
-    if trying == 0, do: wait_for_lock_attempt(conn, attempts - 1)
+    if not retrying do
+      Process.sleep(50)
+      wait_for_lock_attempt(conn, pid, attempts - 1)
+    end
   end
 end
