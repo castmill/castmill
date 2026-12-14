@@ -115,8 +115,12 @@ defmodule Castmill.LockingHelpers do
     end
   end
 
-  # Gives a task the test left running time to finish (sessions it waited for
-  # are released when the test's holders exit), then stops it.
+  # Gives a task the test left running time to finish, then kills it (rolling
+  # back an open transaction). Sessions it waits for are released only when
+  # their holders exit: Postgrex holders linked to the test exit with it, but
+  # session tasks blocked in `receive` (held open for the test) never do, so a
+  # failed test kills each task behind such a holder, then the holder, after
+  # 10s each.
   defp await_exit(pid) do
     ref = Process.monitor(pid)
 
