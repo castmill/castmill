@@ -198,6 +198,60 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
       end
     end
 
+    test "scheme-relative signed URLs are not stored in the activity log", ctx do
+      %{"widget" => %{"id" => id}} = create(ctx.secret)
+      url = "//files.example.com/logo.png?X-Amz-Signature=s3cret"
+
+      text =
+        ctx.secret
+        |> call_tool("patch_widget_draft", %{
+          "widget_id" => id,
+          "base_revision" => 0,
+          "ops" => [%{"op" => "replace", "path" => "x" <> url, "value" => url}]
+        })
+        |> error_text()
+
+      assert text =~ "s3cret"
+
+      assert %{data: [action | _]} =
+               Agents.list_actions(ctx.organization.id, %{"agent_id" => ctx.agent.id})
+
+      assert action.tool == "patch_widget_draft"
+      assert Jason.encode!(action.arguments) =~ "//files.example.com/logo.png?[REDACTED]"
+      refute Jason.encode!(action.arguments) =~ "s3cret"
+      refute action.error =~ "s3cret"
+    end
+
+    test "scheme-relative URLs are redacted like URLs with a scheme" do
+      assert CastmillWeb.MCP.Server.redact_url_parts(
+               "see //u:p@h.example/x?sig=1#f //h2/y?s=2",
+               false
+             ) == "see //h.example/x?[REDACTED]#[REDACTED] //h2/y?[REDACTED]"
+
+      # A scheme-relative URL glued to another URL is redacted on its own.
+      assert CastmillWeb.MCP.Server.redact_url_parts("https://a/x,//bob:s3cr@b/", false) ==
+               "https://a/x,//b/"
+
+      # Values overlapping a scheme-relative URL still drop the whole run.
+      redacted = CastmillWeb.MCP.Server.redact_text(["tok"], "bad //u:pa55@h/tok?s=1")
+      refute redacted =~ "pa55"
+      refute redacted =~ "tok"
+
+      # Plain `//` text without an authority is left alone.
+      assert CastmillWeb.MCP.Server.redact_url_parts("a // b") == "a // b"
+
+      # Browsers read backslashes as slashes in these URLs.
+      for {url, redacted} <- [
+            {~S"\\u:pw@h/x?sig=s3cret", ~S"\\h/x?[REDACTED]"},
+            {~S"/\h/x?sig=s3cret#t", ~S"/\h/x?[REDACTED]#[REDACTED]"},
+            {~S"https:\\u:pw@h\x?sig=s3cret", ~S"https:\\h\x?[REDACTED]"}
+          ] do
+        assert CastmillWeb.MCP.Server.redact_url_parts(url, false) == redacted
+        refute CastmillWeb.MCP.Server.redact_text([], "bad " <> url) =~ "s3cret"
+        refute Jason.encode!(CastmillWeb.MCP.Server.loggable_arguments(%{"v" => url})) =~ "s3cret"
+      end
+    end
+
     test "URLs clipped inside their userinfo keep no part of it" do
       for clipped <- ["https://user:pa5", "x https://user:pa5\n[truncated]"] do
         refute CastmillWeb.MCP.Server.redact_url_parts(clipped) =~ "pa5"
@@ -250,8 +304,8 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
     end
 
     test "redacting many adjacent URLs takes linear time" do
-      for joiner <- [",", "#"] do
-        text = String.duplicate("a://u:p@b" <> joiner, 50_000)
+      for prefix <- ["a://", "//", ~S"\\"], joiner <- [",", "#"] do
+        text = String.duplicate(prefix <> "u:p@b" <> joiner, 50_000)
 
         {micros, redacted} =
           :timer.tc(fn -> CastmillWeb.MCP.Server.redact_url_parts(text, false) end)

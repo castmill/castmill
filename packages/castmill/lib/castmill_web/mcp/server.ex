@@ -403,11 +403,17 @@ defmodule CastmillWeb.MCP.Server do
   # dropped whole. Another URL scheme in a URL's authority or path
   # (comma-separated URLs, adjacent Markdown links, schemes glued to text)
   # ends the match, so every URL is redacted on its own; one in the query or
-  # fragment is dropped with it, so no text glued to it survives. Matches never overlap, the possessive quantifiers and the
-  # bounded lookahead keep the scan a single linear pass.
+  # fragment is dropped with it, so no text glued to it survives. Scheme-relative
+  # (network-path) references such as `//host/x?sig=1` are URLs too, so a
+  # `//` in an authority or path also starts a new URL. Browsers read a
+  # backslash as a slash in such URLs (`\\host/x`, `/\host/x`,
+  # `https:\\host\x`), so any two slashes or backslashes count as `//`,
+  # and a backslash ends the authority like a slash. Matches never overlap,
+  # the possessive quantifiers and the bounded lookahead keep the scan a
+  # single linear pass.
   @url_in_text ~r/
-    [a-z][a-z0-9+.-]{0,31}:\/\/
-    (?:(?![a-z][a-z0-9+.-]{0,31}:\/\/)(?:\\.|[^\s"\\?\#]))*+
+    (?:[a-z][a-z0-9+.-]{0,31}:)?[\/\\]{2}
+    (?:(?![\/\\]{2}|[a-z][a-z0-9+.-]{0,31}:[\/\\]{2})(?:\\.|[^\s"\\?\#]))*+
     (?:\?(?:\\.|[^\s"\\\#])*+)?
     (?:\#(?:\\.|[^\s"\\])*+)?
   /ix
@@ -415,11 +421,11 @@ defmodule CastmillWeb.MCP.Server do
   @doc false
   def redact_url_parts(text, clipped? \\ true) do
     Regex.replace(@url_in_text, text, fn url ->
-      [scheme, rest] = String.split(url, "://", parts: 2)
-      {authority, tail} = split_at_any(rest, ["/", "?", "#"])
+      [scheme, slashes, rest] = Regex.split(~r/[\/\\]{2}/, url, parts: 2, include_captures: true)
+      {authority, tail} = split_at_any(rest, ["/", "\\", "?", "#"])
 
       authority =
-        if clipped? and tail == "",
+        if clipped? and tail == "" and authority != "",
           do: "[REDACTED]",
           else: authority |> String.split("@") |> List.last()
 
@@ -427,7 +433,7 @@ defmodule CastmillWeb.MCP.Server do
       {_query, fragment} = split_at_any(tail, ["#"])
       query = if tail != fragment, do: "?[REDACTED]", else: ""
       fragment = if byte_size(fragment) > 1, do: "#[REDACTED]", else: fragment
-      scheme <> "://" <> authority <> path <> query <> fragment
+      scheme <> slashes <> authority <> path <> query <> fragment
     end)
   end
 
