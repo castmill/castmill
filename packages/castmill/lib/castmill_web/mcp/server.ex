@@ -547,10 +547,12 @@ defmodule CastmillWeb.MCP.Server do
   # leave the visible part of a value overlapping another. Instead an
   # Aho-Corasick automaton over the values' bytes finds, in one pass, the
   # longest value ending at each text position; their union is the union of
-  # all matches.
+  # all matches. Values longer than the text cannot occur in it and are left
+  # out, so a huge argument does not build a huge automaton for a short text.
   defp value_spans(values, text) do
     {goto, ends, _next} =
       values
+      |> Enum.filter(&(byte_size(&1) <= byte_size(text)))
       |> Enum.uniq()
       |> Enum.reduce({%{}, %{}, 1}, fn value, {goto, ends, next} ->
         {state, goto, next} =

@@ -387,6 +387,21 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
                "a [REDACTED] b"
     end
 
+    test "values longer than the text add no work to its redaction" do
+      text = "invalid asset URL"
+
+      cost = fn size ->
+        value = "https://h/x?q=" <> String.duplicate("a", size)
+        {:reductions, before} = Process.info(self(), :reductions)
+        assert CastmillWeb.MCP.Server.redact_text([value], text) == text
+        {:reductions, after_redact} = Process.info(self(), :reductions)
+        after_redact - before
+      end
+
+      # An automaton over the whole value would cost ten times more here.
+      assert cost.(200_000) < 2 * cost.(20_000)
+    end
+
     test "URL fragments are redacted like query strings" do
       redacted =
         CastmillWeb.MCP.Server.redact_url_parts(
