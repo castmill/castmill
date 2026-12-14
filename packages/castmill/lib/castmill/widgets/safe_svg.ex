@@ -115,11 +115,13 @@ defmodule Castmill.Widgets.SafeSvg do
 
   # xml:base would let local fragment references resolve against another
   # document, so only the XML attributes that do not affect URLs are allowed.
-  defp attribute_allowed?(@xml_ns, _prefix, name, value),
-    do: name in ~w(lang space id) and css_safe?(value)
+  # Their values are names, not CSS, so they are not parsed as CSS.
+  defp attribute_allowed?(@xml_ns, _prefix, name, _value), do: name in ~w(lang space id)
 
-  defp attribute_allowed?(uri, _prefix, _name, value),
-    do: uri in @metadata_ns and css_safe?(value)
+  # Editor metadata attributes (such as `inkscape:label`) are never rendered,
+  # styled or run, so any value is allowed; parsing free text such as
+  # "Today's logo" as CSS would refuse ordinary editor exports.
+  defp attribute_allowed?(uri, _prefix, _name, _value), do: uri in @metadata_ns
 
   defp safe_ref?(value) do
     value

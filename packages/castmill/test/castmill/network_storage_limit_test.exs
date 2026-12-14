@@ -322,10 +322,12 @@ defmodule Castmill.NetworkStorageLimitTest do
 
   # A deletion of the media's organization committed between the terminal
   # transition and a later lookup of its staged input would leave it behind.
-  # Every path that ends a transcode, job recovery included, must record it.
-  test "ending a transcode records its staged input's deletion before committing", %{
-    org_a: org_a
-  } do
+  # Every path that ends a transcode, job recovery and media deletion included,
+  # must record it.
+  test "ending a transcode or deleting the media records its staged input's deletion before committing",
+       %{
+         org_a: org_a
+       } do
     alias Castmill.Resources
 
     me = self()
@@ -344,7 +346,8 @@ defmodule Castmill.NetworkStorageLimitTest do
             {& &1, &Resources.fail_media_transcode(&1, org_a.id, "boom")},
             {& &1, &Resources.update_media_transcode(&1, status: :failed, status_message: "x")},
             {&expire_reservation/1,
-             fn _ -> Castmill.Workers.JobRecovery.recover_stuck_media() end}
+             fn _ -> Castmill.Workers.JobRecovery.recover_stuck_media() end},
+            {& &1, &Resources.delete_media(Resources.get_media(&1))}
           ] do
         {:ok, media} =
           Resources.create_media(
