@@ -14,6 +14,8 @@ defmodule Castmill.Widgets.WidgetPackage do
     field(:sha256, :string)
     field(:content, :binary)
     field(:asset_keys, {:array, :string}, default: [])
+    # Directories of the stored assets the version's widget row referenced.
+    field(:asset_dirs, {:array, :string}, default: [])
     field(:uploaded_by_id, Ecto.UUID)
 
     belongs_to(:widget, Castmill.Widgets.Widget)

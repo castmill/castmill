@@ -415,9 +415,14 @@ defmodule Castmill.Widgets.Authoring do
              |> Ecto.Changeset.put_change(:published, true),
            :ok <- compatible(widget, changeset),
            {:ok, updated} <- Repo.update(changeset),
-           {:ok, version, pruned_keys} <-
+           {:ok, version, pruned_keys, pruned_dirs} <-
              Packages.record_version(updated, package(updated, draft), actor_id) do
-        removed = Packages.referenced_dirs(widget) -- Packages.referenced_dirs(updated)
+        removed =
+          Enum.uniq(
+            (Packages.referenced_dirs(widget) -- Packages.referenced_dirs(updated)) ++
+              pruned_dirs
+          )
+
         {updated, draft, version, report, pruned_keys, removed}
       else
         :conflict -> Repo.rollback({:conflict, draft})
@@ -667,41 +672,21 @@ defmodule Castmill.Widgets.Authoring do
 
         {:error, message} ->
           {Map.update!(document, "template", &Ops.strip_ids/1),
-           [
-             %{
-               severity: :error,
-               rule: "asset",
-               path: "/assets",
-               node_name: nil,
-               message_key: "widgetValidation.asset",
-               params: %{"message" => message},
-               message: message
-             }
-           ]}
+           [Validation.finding(:error, "asset", "/assets", %{"message" => message})]}
       end
 
     # The widget's integration (`meta`) is not part of the draft, but its choices
     # providers are validated against it.
     meta = Repo.one(from(w in Widget, where: w.id == ^draft.widget_id, select: w.meta))
 
-    report =
-      Validation.report(Map.put(widget, "meta", meta),
-        data: fixture && resolved_values(fixture["data"] || %{}, document),
-        options: fixture && resolved_values(fixture["options"] || %{}, document)
-      )
-
     nodes = Ops.nodes(draft.template)
 
-    %{
-      report
-      | valid: report.valid and asset_findings == [],
-        errors: report.errors + length(asset_findings),
-        findings:
-          Enum.map(
-            asset_findings ++ report.findings,
-            &Map.put(&1, :node_id, Ops.node_id_at(nodes, &1.path))
-          )
-    }
+    Validation.report(Map.put(widget, "meta", meta),
+      data: fixture && resolved_values(fixture["data"] || %{}, document),
+      options: fixture && resolved_values(fixture["options"] || %{}, document),
+      findings: asset_findings,
+      annotate: &Map.put(&1, :node_id, Ops.node_id_at(nodes, &1.path))
+    )
   end
 
   # The widget fields a draft publishes: no $ids, asset placeholders replaced
