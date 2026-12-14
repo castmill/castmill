@@ -155,6 +155,50 @@ describe('DeleteOrganization', () => {
     expect(organizationIds()).toEqual(['org-2']);
   });
 
+  it('keeps acting on the deleted organization when the selection moves first', async () => {
+    // The server ends the deleter's membership (and tells this dashboard)
+    // before it answers the request.
+    const deletion = deferred<void>();
+    vi.mocked(OrganizationsService.deleteOrganization).mockReturnValue(
+      deletion.promise
+    );
+    vi.mocked(OrganizationsService.getAll).mockRejectedValue(
+      new Error('offline')
+    );
+
+    // Like the organization page: the props follow the selected organization.
+    render(() => (
+      <DeleteOrganization
+        organizationId={store.organizations.selectedId!}
+        organizationName={store.organizations.selectedName}
+      />
+    ));
+    fireEvent.click(screen.getByText('organization.delete.action'));
+    fireEvent.input(
+      screen.getByLabelText('organization.delete.typeName:Org org-1'),
+      { target: { value: 'Org org-1' } }
+    );
+    fireEvent.click(
+      screen.getByText('organization.delete.confirmAction').closest('button')!
+    );
+    expect(OrganizationsService.deleteOrganization).toHaveBeenCalledWith(
+      'org-1',
+      'Org org-1'
+    );
+
+    dropOrganization('org-1');
+    expect(store.organizations.selectedId).toBe('org-2');
+    deletion.resolve();
+
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith('/org/org-2', { replace: true })
+    );
+    expect(organizationIds()).toEqual(['org-2', 'org-3']);
+    expect(mockToast.success).toHaveBeenCalledWith(
+      'organization.delete.deleted:Org org-1'
+    );
+  });
+
   it('cannot be dismissed while deleting', async () => {
     let finish: () => void = () => {};
     vi.mocked(OrganizationsService.deleteOrganization).mockReturnValue(
