@@ -133,6 +133,47 @@ public class PrefsAndConfigTest {
     }
   }
 
+  @Test
+  public void abxRejectsUnbalancedDocuments() throws Exception {
+    // Truncated at a token boundary, after a complete <setting>'s attributes.
+    AbxWriter w = new AbxWriter();
+    w.token(0, 1);
+    w.startTag("settings");
+    w.startTag("setting");
+    w.attrString("value", "3a6f296abd6077f0");
+    w.attrInterned("package", "com.castmill.android.app");
+    assertAbxRejected(w.bytes(), "EOF with open elements");
+    w.token(1, 1);
+    assertAbxRejected(w.bytes(), "END_DOCUMENT with open elements");
+
+    AbxWriter mismatched = new AbxWriter();
+    mismatched.startTag("a");
+    mismatched.endTag("b");
+    assertAbxRejected(mismatched.bytes(), "mismatched end tag");
+
+    AbxWriter stray = new AbxWriter();
+    stray.endTag("a");
+    assertAbxRejected(stray.bytes(), "end tag without start");
+
+    AbxWriter twoRoots = new AbxWriter();
+    twoRoots.startTag("a");
+    twoRoots.endTag("a");
+    twoRoots.startTag("a");
+    twoRoots.endTag("a");
+    assertAbxRejected(twoRoots.bytes(), "two root elements");
+
+    assertAbxRejected(new AbxWriter().bytes(), "empty document");
+  }
+
+  private static void assertAbxRejected(byte[] abx, String what) {
+    try {
+      AbxXml.toXml(abx);
+      fail(what + " must not parse");
+    } catch (java.io.IOException expected) {
+      // rejected
+    }
+  }
+
   /** Writes ABX like Android's BinaryXmlSerializer. */
   static final class AbxWriter {
     final java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();

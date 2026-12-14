@@ -52,13 +52,18 @@ public final class AbxXml {
         && data[3] == 0;
   }
 
-  /** Text XML for {@code data}; throws on anything that is not well-formed ABX. */
+  /**
+   * Text XML for {@code data}; throws on anything that is not well-formed ABX, including a document
+   * truncated at a token boundary (elements left open) or mismatched end tags.
+   */
   public static String toXml(byte[] data) throws IOException {
     if (!isAbx(data)) throw new IOException("not ABX");
     DataInputStream in = new DataInputStream(new ByteArrayInputStream(data, 4, data.length - 4));
     List<String> interned = new ArrayList<String>();
     StringBuilder out = new StringBuilder(data.length * 2);
+    List<String> open = new ArrayList<String>();
     boolean tagOpen = false;
+    boolean sawRoot = false;
     while (true) {
       int token = in.read();
       if (token < 0) break;
@@ -80,15 +85,27 @@ public final class AbxXml {
         case START_DOCUMENT:
         case END_DOCUMENT:
           readValue(in, type, interned);
-          if (event == END_DOCUMENT) return out.toString();
+          if (event == END_DOCUMENT) return finish(out, open, sawRoot);
           break;
         case START_TAG:
-          out.append('<').append(readInterned(in, interned));
-          tagOpen = true;
-          break;
+          {
+            String name = readInterned(in, interned);
+            if (open.isEmpty() && sawRoot) throw new IOException("more than one root element");
+            open.add(name);
+            sawRoot = true;
+            out.append('<').append(name);
+            tagOpen = true;
+            break;
+          }
         case END_TAG:
-          out.append("</").append(readInterned(in, interned)).append('>');
-          break;
+          {
+            String name = readInterned(in, interned);
+            if (open.isEmpty() || !open.remove(open.size() - 1).equals(name)) {
+              throw new IOException("unexpected end tag " + name);
+            }
+            out.append("</").append(name).append('>');
+            break;
+          }
         case TEXT:
         case CDSECT:
         case IGNORABLE_WHITESPACE:
@@ -104,7 +121,15 @@ public final class AbxXml {
           throw new IOException("unknown ABX token " + token);
       }
     }
-    if (tagOpen) out.append('>');
+    return finish(out, open, sawRoot);
+  }
+
+  private static String finish(StringBuilder out, List<String> open, boolean sawRoot)
+      throws IOException {
+    if (!open.isEmpty()) {
+      throw new IOException("truncated ABX: <" + open.get(open.size() - 1) + "> not closed");
+    }
+    if (!sawRoot) throw new IOException("ABX has no root element");
     return out.toString();
   }
 
