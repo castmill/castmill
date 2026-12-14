@@ -13,6 +13,7 @@ import {
   Renderer,
   setDebugOverlay,
   TemplateComponentType,
+  tickClock,
 } from '../dist/index.js';
 
 const fakePlaylist = (duration: () => number) => ({ duration }) as any;
@@ -309,6 +310,98 @@ describe('Layout widget duration before rendering', () => {
     expect(plays.filter((name) => name === 'b')).to.have.length(0);
   });
 
+  it('keeps container media playing when only the container style changes', async () => {
+    clock = useFakeTimers({
+      now: 0,
+      shouldClearNativeTimers: true,
+      toFake: [
+        'setTimeout',
+        'clearTimeout',
+        'setInterval',
+        'clearInterval',
+        'Date',
+      ],
+    });
+    const plays: string[] = [];
+    const loads: string[] = [];
+    const name = (video: HTMLVideoElement) =>
+      /\/(\w+)\.mp4$/.exec(video.src)![1];
+    const globalsWithVideo = {
+      target: 'poster' as const,
+      createVideoPlaybackController: (video: HTMLVideoElement) => {
+        video.load = () => {
+          loads.push(name(video));
+          setTimeout(() => {
+            Object.defineProperty(video, 'duration', { value: 60 });
+            Object.defineProperty(video, 'readyState', { value: 4 });
+            const event = video.ownerDocument.createEvent('Event');
+            event.initEvent('canplaythrough', false, false);
+            video.dispatchEvent(event);
+          }, 100);
+        };
+        return {
+          play: () => plays.push(name(video)),
+          pause: () => {},
+          seek: () => {},
+          dispose: () => {},
+        };
+      },
+    };
+    // The container's rect and style follow a reactive binding ("@now"), so
+    // they re-resolve while its playlist stays the same.
+    const item = {
+      name: 'layout',
+      duration: 0,
+      widget: {
+        name: 'layout',
+        template: {
+          name: 'layout',
+          type: 'layout',
+          opts: {
+            containers: [
+              {
+                playlist: { key: 'options.zone' },
+                style: { 'z-index': { key: '@now' } },
+                rect: { width: '50%', height: '100%', top: '0%', left: '0%' },
+              },
+            ],
+          },
+        },
+      },
+      config: {
+        data: {},
+        options: { zone: { name: 'zone', items: [videoItem('a', 60000)] } },
+      },
+    };
+    const queue = new Playlist('queue', resources);
+    queue.add(
+      Layer.fromPlaylist(
+        { name: 'channel', items: [item] } as any,
+        resources,
+        globalsWithVideo
+      )
+    );
+    const root = dom.window.document.getElementById('root')!;
+    const player = new Player(queue, new Renderer(root));
+    try {
+      player.play({ loop: true });
+      await clock.tickAsync(1000);
+      const video = root.querySelector('video');
+      expect(video).to.not.equal(null);
+      expect(plays).to.deep.equal(['a']);
+
+      tickClock();
+      await clock.tickAsync(1000);
+
+      expect(root.querySelector('video')).to.equal(video);
+      expect(video!.isConnected).to.equal(true);
+      expect(loads).to.deep.equal(['a']);
+      expect(plays).to.deep.equal(['a']);
+    } finally {
+      player.stop();
+    }
+  });
+
   it('keeps the last visible layer through failed retries in a nested layout', async () => {
     clock = useFakeTimers({
       now: 0,
@@ -370,19 +463,19 @@ describe('Layout widget duration before rendering', () => {
     };
     const show = Layer.prototype.show;
     const sample = Layer.prototype.samplePlayback;
-    const monitor = stub(Layer.prototype, 'samplePlayback').callsFake(function (
-      this: Layer
-    ) {
-      if (this.name === 'stalled')
-        return [
-          {
-            label: 'Image cache lookup 45000ms',
-            pending: 'Image cache lookup',
-          },
-          { label: 'Carousel photo 1/3 (2 prepared)' },
-        ];
-      return sample.call(this);
-    });
+    const monitor = stub(Layer.prototype, 'samplePlayback').callsFake(
+      function (this: Layer) {
+        if (this.name === 'stalled')
+          return [
+            {
+              label: 'Image cache lookup 45000ms',
+              pending: 'Image cache lookup',
+            },
+            { label: 'Carousel photo 1/3 (2 prepared)' },
+          ];
+        return sample.call(this);
+      }
+    );
     const siblings = new Map<string, HTMLElement>();
     let previous: HTMLElement | undefined;
     let replacement: HTMLElement | undefined;
