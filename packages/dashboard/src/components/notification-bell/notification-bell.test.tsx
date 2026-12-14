@@ -26,6 +26,12 @@ const { mockStore } = vi.hoisted(() => ({
 
 vi.mock('../../store', () => ({ store: mockStore }));
 
+const membership = vi.hoisted(() => ({
+  dropOrganization: vi.fn(),
+  reloadOrganizations: vi.fn(() => Promise.resolve()),
+}));
+vi.mock('../../utils/organization-membership', () => membership);
+
 describe('NotificationBell Component', () => {
   const renderWithI18n = (component: () => any) => {
     return render(() => <I18nProvider>{component()}</I18nProvider>);
@@ -131,5 +137,28 @@ describe('NotificationBell Component', () => {
 
     // Check if it's focusable (for keyboard navigation)
     expect(bell).toBeInstanceOf(HTMLElement);
+  });
+
+  it('updates the organizations when a membership ends or starts', async () => {
+    const handlers: Record<string, (payload: any) => void> = {};
+    const push = { receive: () => push };
+    mockStore.socket = {
+      channel: () => ({
+        join: () => push,
+        on: (event: string, handler: (payload: any) => void) => {
+          handlers[event] = handler;
+        },
+        leave: vi.fn(),
+      }),
+    };
+
+    renderWithI18n(() => <NotificationBell />);
+    await waitFor(() => expect(handlers.membership_ended).toBeDefined());
+
+    handlers.membership_ended({ organization_id: 'org-1' });
+    expect(membership.dropOrganization).toHaveBeenCalledWith('org-1');
+
+    handlers.membership_started({ organization_id: 'org-2' });
+    expect(membership.reloadOrganizations).toHaveBeenCalled();
   });
 });

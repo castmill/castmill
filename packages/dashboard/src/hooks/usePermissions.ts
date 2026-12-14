@@ -41,6 +41,7 @@ export function usePermissions() {
       loading: true,
       role: undefined,
       matrix: undefined,
+      supportAccess: null,
     });
 
     try {
@@ -53,6 +54,7 @@ export function usePermissions() {
         role: response.role,
         matrix: response.permissions,
         addonRoles: response.addon_roles ?? [],
+        supportAccess: response.support_access ?? null,
       });
     } catch (error) {
       console.error('Failed to load permissions:', error);

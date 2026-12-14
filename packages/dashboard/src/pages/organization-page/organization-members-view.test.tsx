@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@solidjs/testing-library';
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from '@solidjs/testing-library';
+import { HttpError } from '@castmill/ui-common';
 import { I18nProvider } from '../../i18n';
 import { OrganizationMembersView } from './organization-members-view';
 import { OrganizationsService } from '../../services/organizations.service';
@@ -28,6 +35,16 @@ vi.mock('../../services/organizations.service', () => ({
     inviteUser: vi.fn(),
     getAll: vi.fn(),
   },
+}));
+
+const supportService = vi.hoisted(() => ({
+  get: vi.fn(),
+  extend: vi.fn(),
+  convert: vi.fn(),
+  end: vi.fn(),
+}));
+vi.mock('../../services/support-access.service', () => ({
+  SupportAccessService: supportService,
 }));
 
 vi.mock('../../services/quotas.service', () => ({
@@ -67,6 +84,7 @@ const mockStore = {
     selectedId: 'org-1',
     selectedName: 'Test Organization',
   },
+  network: { isAdmin: false, role: undefined as string | undefined },
   get permissions() {
     return permissions();
   },
@@ -476,5 +494,259 @@ describe('OrganizationMembersView - addon roles', () => {
     setPermissions({ addonRoles: [{ id: 'reviewer', name: 'Reviewer' }] });
 
     expect(await screen.findByText('Reviewer')).toBeInTheDocument();
+  });
+});
+
+describe('OrganizationMembersView - support access', () => {
+  const expiresAt = '2030-01-15T10:00:00Z';
+  const grant = {
+    id: 'grant-1',
+    organization_id: 'org-1',
+    organization_name: 'Test Organization',
+    network_id: 'net-1',
+    user_id: 'support-1',
+    user_name: 'Sam Support',
+    user_email: 'sam@network.com',
+    role: 'manager',
+    origin: 'onboarding',
+    status: 'active',
+    starts_at: '2030-01-01T10:00:00Z',
+    expires_at: expiresAt,
+    ended_at: null,
+    end_reason: null,
+    granted_by_id: 'support-1',
+    ended_by_id: null,
+    message: null,
+    inserted_at: '2030-01-01T10:00:00Z',
+    updated_at: '2030-01-01T10:00:00Z',
+  };
+  const members = [
+    {
+      user: { id: 'user-1', name: 'Alice', email: 'alice@example.com' },
+      user_id: 'user-1',
+      role: 'admin',
+    },
+    {
+      user: { id: 'support-1', name: 'Sam Support', email: 'sam@network.com' },
+      user_id: 'support-1',
+      role: 'manager',
+      expires_at: expiresAt,
+      support: true,
+      support_grant_id: 'grant-1',
+    },
+  ];
+  const overview = (
+    permissions = { extend: true, end: true, convert: true }
+  ) => ({
+    active: [grant],
+    history: [],
+    limits: { default_days: 14, max_days: 30 },
+    permissions,
+  });
+
+  beforeEach(() => {
+    setPermissions({});
+    mockStore.network = { isAdmin: false, role: undefined };
+    vi.mocked(getUser).mockReturnValue({
+      id: 'user-1',
+      name: 'Alice',
+      email: 'alice@example.com',
+    });
+    vi.mocked(OrganizationsService.fetchMembers).mockResolvedValue({
+      count: 2,
+      data: members,
+    });
+    supportService.get.mockResolvedValue(overview());
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const renderView = () =>
+    render(() => (
+      <I18nProvider>
+        <OrganizationMembersView
+          organizationId="org-1"
+          organizationName="Test Organization"
+          onRemove={vi.fn()}
+        />
+      </I18nProvider>
+    ));
+
+  const findModal = async () => {
+    const overlays = await screen.findAllByTestId('modal-overlay');
+    const modal = overlays[overlays.length - 1];
+    await waitFor(() => expect(modal.className).toMatch(/active/));
+    return modal;
+  };
+
+  it('marks support members and offers extend, make permanent and end', async () => {
+    renderView();
+
+    expect(await screen.findByText(/^Support until /)).toBeInTheDocument();
+    // The support member's role is fixed by the grant.
+    expect(document.getElementById('member-role-support-1')).toBeNull();
+    expect(
+      await screen.findByRole('button', { name: 'Extend' })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Make permanent' })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'End access' })
+    ).toBeInTheDocument();
+    // Removing a support member happens through "End access".
+    expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(1);
+  });
+
+  it('extends support access by the chosen days', async () => {
+    supportService.extend.mockResolvedValue(grant);
+    renderView();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Extend' }));
+    const modal = await findModal();
+    const days = within(modal).getByLabelText('Extend by') as HTMLSelectElement;
+    // Up to the network's maximum.
+    expect(Array.from(days.options).map((o) => o.value)).toEqual([
+      '1',
+      '3',
+      '7',
+      '14',
+      '30',
+    ]);
+    expect(days.value).toBe('14');
+    fireEvent.change(days, { target: { value: '7' } });
+    fireEvent.click(within(modal).getByRole('button', { name: 'Extend' }));
+
+    await waitFor(() =>
+      expect(supportService.extend).toHaveBeenCalledWith('org-1', 'grant-1', 7)
+    );
+    await waitFor(() =>
+      expect(toastSpies.success).toHaveBeenCalledWith(
+        'Support access of Sam Support extended'
+      )
+    );
+    // The members and grants reload after the change.
+    await waitFor(() => expect(supportService.get).toHaveBeenCalledTimes(2));
+  });
+
+  it('makes a support member permanent with the chosen role', async () => {
+    supportService.convert.mockResolvedValue(grant);
+    renderView();
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Make permanent' })
+    );
+    const modal = await findModal();
+    fireEvent.change(within(modal).getByLabelText('Role'), {
+      target: { value: 'admin' },
+    });
+    fireEvent.click(
+      within(modal).getByRole('button', { name: 'Make permanent' })
+    );
+
+    await waitFor(() =>
+      expect(supportService.convert).toHaveBeenCalledWith(
+        'org-1',
+        'grant-1',
+        'admin'
+      )
+    );
+  });
+
+  it('ends support access after confirming and explains failures', async () => {
+    supportService.end.mockRejectedValue(new HttpError('not_active', 409));
+    renderView();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'End access' }));
+    const modal = await findModal();
+    fireEvent.click(within(modal).getByRole('button', { name: 'End access' }));
+
+    await waitFor(() =>
+      expect(supportService.end).toHaveBeenCalledWith('org-1', 'grant-1')
+    );
+    await waitFor(() =>
+      expect(toastSpies.error).toHaveBeenCalledWith(
+        'This support access has already ended.'
+      )
+    );
+  });
+
+  it('hides the support actions the user may not use', async () => {
+    supportService.get.mockResolvedValue(
+      overview({ extend: false, end: true, convert: false })
+    );
+    renderView();
+
+    expect(
+      await screen.findByRole('button', { name: 'End access' })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Extend' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Make permanent' })).toBeNull();
+  });
+
+  it('lets the support person leave their last organization without the account warning', async () => {
+    mockStore.network = { isAdmin: false, role: 'manager' };
+    vi.mocked(getUser).mockReturnValue({
+      id: 'support-1',
+      name: 'Sam Support',
+      email: 'sam@network.com',
+    });
+    vi.mocked(OrganizationsService.getAll).mockResolvedValue([]);
+    vi.mocked(
+      OrganizationsService.removeMemberFromOrganization
+    ).mockResolvedValue(undefined);
+    renderView();
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: /leave organization/i })
+    );
+
+    await waitFor(() =>
+      expect(
+        OrganizationsService.removeMemberFromOrganization
+      ).toHaveBeenCalledWith('org-1', 'support-1')
+    );
+    expect(screen.queryByText(/leave your last organization/i)).toBeNull();
+    // The support person ends their own access with Leave, not End access.
+    expect(screen.queryByRole('button', { name: 'End access' })).toBeNull();
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith('/network/organizations', {
+        replace: true,
+      })
+    );
+  });
+
+  it('shows the support badge on phone cards', async () => {
+    const OriginalResizeObserver = globalThis.ResizeObserver;
+    const originalRect = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function () {
+      return {
+        width: 320,
+        height: 40,
+        top: 0,
+        left: 0,
+        right: 320,
+        bottom: 40,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      } as DOMRect;
+    };
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+
+    try {
+      const { container } = renderView();
+      expect(await screen.findByText(/^Support until /)).toBeInTheDocument();
+      expect(container.querySelector('table')).toBeNull();
+    } finally {
+      Element.prototype.getBoundingClientRect = originalRect;
+      globalThis.ResizeObserver = OriginalResizeObserver;
+    }
   });
 });

@@ -58,6 +58,8 @@ defmodule Castmill.Organizations.Organization do
     has_many(:medias, Castmill.Resources.Media)
 
     many_to_many(:users, Castmill.Accounts.User,
+      # membership-scope: all (unfiltered association; use
+      # Organizations.list_users/1 to read members)
       join_through: "organizations_users",
       on_replace: :delete
     )

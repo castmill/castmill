@@ -522,11 +522,24 @@
           "too_many": "Too many values."
         }
       },
-      "addMeAsAdmin": "Add me as an administrator",
       "join": "Join",
       "joinTitle": "Join as an administrator",
       "joinSuccess": "You are now an administrator of {{name}}.",
-      "joinError": "Could not join the organization."
+      "joinError": "Could not join the organization.",
+      "joinTemporary": "Join temporarily",
+      "joinTemporaryTitle": "Join with support access",
+      "joinTemporaryDescription": "Get time-limited support access to {{name}} as a manager. It ends automatically.",
+      "joinTemporarySuccess": "You have support access to {{name}} for {{duration}}.",
+      "joinPermanent": "Join permanently",
+      "joinPermanentTitle": "Join as a permanent administrator",
+      "joinPermanentConfirmation": "Become a permanent administrator of \"{{name}}\"? Your access will not expire. Use temporary support access unless the customer asked for this.",
+      "myAccess": "Your access",
+      "supportFor": "Support access for {{duration}}",
+      "accessNone": "No access",
+      "accessPermanent": "Permanent administrator",
+      "yourAccess": "Your access",
+      "member": "Member",
+      "inviteDescription": "Invite a user to {{name}}."
     },
     "users": {
       "listTitle": "All Users",
@@ -543,8 +556,6 @@
       "inviteEmailLabel": "Email Address",
       "inviteEmailPlaceholder": "Enter email address",
       "roleLabel": "Role",
-      "roleAdmin": "Administrator",
-      "roleMember": "Member",
       "sendInvite": "Send Invitation",
       "inviteSuccess": "Invitation sent successfully",
       "inviteError": "Failed to send invitation",
@@ -565,18 +576,21 @@
       "deleteSuccess": "User deleted successfully",
       "deleteError": "Failed to delete user",
       "networkRole": "Network role",
-      "networkAdmin": "Network admin",
-      "networkMember": "Member",
-      "makeAdmin": "Make network admin",
-      "makeAdminTitle": "Make Network Admin",
-      "makeAdminConfirmation": "Make \"{{name}}\" a network admin? They will be able to manage this network's settings, organizations, users and widgets.",
-      "makeAdminSuccess": "{{name}} is now a network admin",
-      "makeAdminError": "Failed to make the user a network admin",
-      "removeAdmin": "Remove network admin",
-      "removeAdminTitle": "Remove Network Admin",
-      "removeAdminConfirmation": "Remove \"{{name}}\" as a network admin? They will stay in the network and keep their roles in organizations.",
-      "removeAdminSuccess": "{{name}} is no longer a network admin",
-      "removeAdminError": "Failed to remove the network admin role"
+      "roles": {
+        "admin": "Network admin",
+        "manager": "Network manager",
+        "member": "Member"
+      },
+      "roleDescriptions": {
+        "admin": "Manages the network's settings, organizations, users and widgets.",
+        "manager": "Sees the organizations of the network, creates them and works in them with time-limited support access.",
+        "member": "No access to the network dashboard."
+      },
+      "changeRole": "Change network role",
+      "changeRoleTitle": "Change Network Role",
+      "changeRoleDescription": "Choose the network role of \"{{name}}\".",
+      "changeRoleSuccess": "{{name}} is now {{role}}",
+      "changeRoleError": "Failed to change the network role"
     },
     "invitations": {
       "title": "Network Invitations",
@@ -981,6 +995,43 @@
       "errorChildren": "This organization has child organizations. Delete them first.",
       "errorName": "The name you typed does not match the organization's name.",
       "errorGeneric": "The organization could not be deleted. Try again."
+    },
+    "supportAccess": {
+      "days": {
+        "one": "{{count}} day",
+        "other": "{{count}} days"
+      },
+      "badge": "Support",
+      "badgeUntil": "Support until {{date}}",
+      "badgeTitle": "Time-limited access for network support staff",
+      "duration": "Duration",
+      "extend": "Extend",
+      "extendTitle": "Extend support access",
+      "extendDescription": "Give {{name}} more time. Support access can last at most {{max}} from now.",
+      "extendBy": "Extend by",
+      "extendSuccess": "Support access of {{name}} extended",
+      "makePermanent": "Make permanent",
+      "makePermanentTitle": "Make permanent member",
+      "makePermanentDescription": "{{name}} becomes a permanent member with the role you choose, and their support access ends.",
+      "makePermanentSuccess": "{{name}} is now a permanent member",
+      "end": "End access",
+      "endTitle": "End support access",
+      "endConfirmation": "End the support access of {{name}}? They lose access to this organization right away.",
+      "endSuccess": "Support access of {{name}} ended",
+      "leave": "Leave",
+      "leaveTitle": "Leave organization",
+      "leaveConfirmation": "End your support access to {{name}}? You lose access right away.",
+      "bannerText": "You have support access to {{name}} until {{date}}.",
+      "errors": {
+        "forbidden": "You don't have permission to change this support access.",
+        "notActive": "This support access has already ended.",
+        "limitReached": "Support access is already at its maximum duration.",
+        "generic": "Could not change the support access. Please try again."
+      },
+      "manage": "Support access",
+      "manageTitle": "Support access to {{name}}",
+      "manageDescription": "Network staff who can work in this organization for a limited time.",
+      "noActive": "No one has support access to this organization."
     }
   },
   "login": {
@@ -2034,6 +2085,24 @@
         "organizationDeleted": {
           "title": "Organization deleted",
           "description": "Organization '{{organization_name}}' was deleted with its content and screens."
+        },
+        "supportAccessGranted": {
+          "title": "Support access granted",
+          "description": "{{user_name}} has support access to {{organization_name}} until {{expires_at}}.",
+          "titleSelf": "Support access granted",
+          "descriptionSelf": "You have support access to {{organization_name}} until {{expires_at}}."
+        },
+        "supportAccessExtended": {
+          "title": "Support access extended",
+          "description": "The support access of {{user_name}} to {{organization_name}} now lasts until {{expires_at}}.",
+          "titleSelf": "Your support access was extended",
+          "descriptionSelf": "Your support access to {{organization_name}} now lasts until {{expires_at}}."
+        },
+        "supportAccessEnded": {
+          "title": "Support access ended",
+          "description": "The support access of {{user_name}} to {{organization_name}} has ended.",
+          "titleSelf": "Your support access ended",
+          "descriptionSelf": "Your support access to {{organization_name}} has ended."
         }
       }
     }
@@ -2206,9 +2275,7 @@
     },
     "noOrganizations": {
       "title": "No Organizations",
-      "description": "You don't belong to any organization in this network yet. Please contact your network administrator to get access.",
-      "networkAdminDescription": "You don't belong to any organization yet. As a network administrator, you can create organizations and invite people to them, including yourself.",
-      "manageOrganizations": "Manage organizations"
+      "description": "You don't belong to any organization in this network yet. Please contact your network administrator to get access."
     }
   },
   "aspectRatio": {

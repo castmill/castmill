@@ -40,6 +40,8 @@ defmodule Castmill.Accounts.User do
     many_to_many(
       :organizations,
       Castmill.Organizations.Organization,
+      # membership-scope: all (unfiltered association; use
+      # Organizations.list_user_organizations/2 to read memberships)
       join_through: "organizations_users",
       on_replace: :delete
     )

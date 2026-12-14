@@ -4,7 +4,7 @@ defmodule CastmillWeb.NotificationsChannelTest do
   import Castmill.OrganizationsFixtures
   import Castmill.NetworksFixtures
 
-  alias Castmill.{Repo, Notifications}
+  alias Castmill.{Repo, Notifications, Organizations}
   alias Castmill.Notifications.Notification
 
   setup do
@@ -435,6 +435,48 @@ defmodule CastmillWeb.NotificationsChannelTest do
       )
 
       assert_push "notification_read", %{id: _, unread_count: 0}
+    end
+  end
+
+  describe "membership changes" do
+    test "stops the organization's broadcasts when the membership ends", %{
+      user: user,
+      organization: org
+    } do
+      {:ok, _, socket} =
+        CastmillWeb.UserSocket
+        |> socket(user.id, %{user: user})
+        |> subscribe_and_join(CastmillWeb.NotificationsChannel, "notifications:#{user.id}")
+
+      Organizations.broadcast_membership_ended(user.id, org.id)
+      org_id = org.id
+      assert_push "membership_ended", %{organization_id: ^org_id}
+
+      # The channel no longer receives what is broadcast to the organization
+      Phoenix.PubSub.broadcast(
+        Castmill.PubSub,
+        "organization:#{org.id}",
+        {:widget_config_data_update, %{widget_id: 1, organization_id: org.id}}
+      )
+
+      refute_push "widget_config_data_update", _payload, 200
+      assert Process.alive?(socket.channel_pid)
+    end
+
+    test "subscribes to an organization the user joins", %{user: user, network: network} do
+      {:ok, _, _socket} =
+        CastmillWeb.UserSocket
+        |> socket(user.id, %{user: user})
+        |> subscribe_and_join(CastmillWeb.NotificationsChannel, "notifications:#{user.id}")
+
+      other = organization_fixture(%{network_id: network.id})
+      Organizations.broadcast_membership_started(user.id, other.id)
+      refute_push "membership_started", _payload, 100
+
+      {:ok, _} = Organizations.add_user(other.id, user.id, :member)
+      Organizations.broadcast_membership_started(user.id, other.id)
+      other_id = other.id
+      assert_push "membership_started", %{organization_id: ^other_id}
     end
   end
 end

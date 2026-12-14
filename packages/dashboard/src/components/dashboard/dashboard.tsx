@@ -2,6 +2,7 @@ import { RouteSectionProps } from '@solidjs/router';
 import { Component } from 'solid-js';
 
 import SidePanel from '../sidepanel/sidepanel';
+import { SupportAccessBanner } from '../support-access/support-access-banner';
 
 import './dashboard.scss';
 import { AddOnTree } from '../../classes/addon-tree';
@@ -15,7 +16,10 @@ const Dashboard: Component<DashboardProps> = (props) => {
   return (
     <div class="castmill-dashboard">
       <SidePanel addons={props.addons} />
-      <div class="content">{props.children}</div>
+      <div class="content">
+        <SupportAccessBanner />
+        {props.children}
+      </div>
     </div>
   );
 };

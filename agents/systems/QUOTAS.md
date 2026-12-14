@@ -293,7 +293,7 @@ end
 
 2. **Storage Calculation**: Storage quota is calculated by summing file sizes from `files` table via `files_medias` join.
 
-3. **User Count**: User quotas count entries in `organizations_users` join table, not the users table directly.
+3. **User Count**: User quotas count entries in `organizations_users` join table, not the users table directly. Only active memberships count; AI agents and network support staff with a support grant (`support_grant_id` set, see `SUPPORT-ACCESS.md`) are free until made permanent members.
 
 4. **Plans are Network-Scoped**: Plans belong to a network via `network_id` field.
 

@@ -352,7 +352,7 @@ render(() => {
                   <Route
                     path="/organizations"
                     component={() => (
-                      <NetworkProvider>
+                      <NetworkProvider managerAccess>
                         <NetworkOrganizations />
                       </NetworkProvider>
                     )}

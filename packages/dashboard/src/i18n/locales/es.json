@@ -487,11 +487,24 @@
           "too_many": "Demasiados valores."
         }
       },
-      "addMeAsAdmin": "Añadirme como administrador",
       "join": "Unirme",
       "joinTitle": "Unirme como administrador",
       "joinSuccess": "Ahora eres administrador de {{name}}.",
-      "joinError": "No se pudo unir a la organización."
+      "joinError": "No se pudo unir a la organización.",
+      "joinTemporary": "Unirme temporalmente",
+      "joinTemporaryTitle": "Unirme con acceso de soporte",
+      "joinTemporaryDescription": "Obtén acceso de soporte temporal a {{name}} como gerente. Termina automáticamente.",
+      "joinTemporarySuccess": "Tienes acceso de soporte a {{name}} durante {{duration}}.",
+      "joinPermanent": "Unirme permanentemente",
+      "joinPermanentTitle": "Unirme como administrador permanente",
+      "joinPermanentConfirmation": "¿Convertirte en administrador permanente de \"{{name}}\"? Tu acceso no caducará. Usa el acceso de soporte temporal salvo que el cliente lo haya pedido.",
+      "myAccess": "Tu acceso",
+      "supportFor": "Acceso de soporte durante {{duration}}",
+      "accessNone": "Sin acceso",
+      "accessPermanent": "Administrador permanente",
+      "yourAccess": "Tu acceso",
+      "member": "Miembro",
+      "inviteDescription": "Invita a un usuario a {{name}}."
     },
     "users": {
       "listTitle": "Todos los Usuarios",
@@ -508,8 +521,6 @@
       "inviteEmailLabel": "Dirección de Correo",
       "inviteEmailPlaceholder": "Ingresa dirección de correo",
       "roleLabel": "Rol",
-      "roleAdmin": "Administrador",
-      "roleMember": "Miembro",
       "sendInvite": "Enviar Invitación",
       "inviteSuccess": "Invitación enviada exitosamente",
       "inviteError": "Error al enviar invitación",
@@ -530,18 +541,21 @@
       "deleteSuccess": "Usuario eliminado correctamente",
       "deleteError": "Error al eliminar el usuario",
       "networkRole": "Rol en la red",
-      "networkAdmin": "Administrador de red",
-      "networkMember": "Miembro",
-      "makeAdmin": "Hacer administrador de red",
-      "makeAdminTitle": "Hacer administrador de red",
-      "makeAdminConfirmation": "¿Hacer a \"{{name}}\" administrador de red? Podrá gestionar la configuración, las organizaciones, los usuarios y los widgets de esta red.",
-      "makeAdminSuccess": "{{name}} ahora es administrador de red",
-      "makeAdminError": "No se pudo hacer administrador de red al usuario",
-      "removeAdmin": "Quitar administrador de red",
-      "removeAdminTitle": "Quitar administrador de red",
-      "removeAdminConfirmation": "¿Quitar a \"{{name}}\" como administrador de red? Seguirá en la red y conservará sus roles en las organizaciones.",
-      "removeAdminSuccess": "{{name}} ya no es administrador de red",
-      "removeAdminError": "No se pudo quitar el rol de administrador de red"
+      "roles": {
+        "admin": "Administrador de red",
+        "manager": "Gerente de red",
+        "member": "Miembro"
+      },
+      "roleDescriptions": {
+        "admin": "Gestiona la configuración, las organizaciones, los usuarios y los widgets de la red.",
+        "manager": "Ve las organizaciones de la red, las crea y trabaja en ellas con acceso de soporte temporal.",
+        "member": "Sin acceso al panel de la red."
+      },
+      "changeRole": "Cambiar rol de red",
+      "changeRoleTitle": "Cambiar rol de red",
+      "changeRoleDescription": "Elige el rol de red de \"{{name}}\".",
+      "changeRoleSuccess": "{{name}} ahora es {{role}}",
+      "changeRoleError": "No se pudo cambiar el rol de red"
     },
     "invitations": {
       "title": "Invitaciones de Red",
@@ -1030,6 +1044,43 @@
       "errorChildren": "Esta organización tiene organizaciones hijas. Elimínalas primero.",
       "errorName": "El nombre escrito no coincide con el nombre de la organización.",
       "errorGeneric": "No se pudo eliminar la organización. Inténtalo de nuevo."
+    },
+    "supportAccess": {
+      "days": {
+        "one": "{{count}} día",
+        "other": "{{count}} días"
+      },
+      "badge": "Soporte",
+      "badgeUntil": "Soporte hasta {{date}}",
+      "badgeTitle": "Acceso temporal del equipo de soporte de la red",
+      "duration": "Duración",
+      "extend": "Ampliar",
+      "extendTitle": "Ampliar acceso de soporte",
+      "extendDescription": "Da más tiempo a {{name}}. El acceso de soporte puede durar como máximo {{max}} desde ahora.",
+      "extendBy": "Ampliar en",
+      "extendSuccess": "Acceso de soporte de {{name}} ampliado",
+      "makePermanent": "Hacer permanente",
+      "makePermanentTitle": "Convertir en miembro permanente",
+      "makePermanentDescription": "{{name}} pasa a ser miembro permanente con el rol que elijas y su acceso de soporte termina.",
+      "makePermanentSuccess": "{{name}} ya es miembro permanente",
+      "end": "Terminar acceso",
+      "endTitle": "Terminar acceso de soporte",
+      "endConfirmation": "¿Terminar el acceso de soporte de {{name}}? Perderá el acceso a esta organización de inmediato.",
+      "endSuccess": "Acceso de soporte de {{name}} terminado",
+      "leave": "Salir",
+      "leaveTitle": "Salir de la organización",
+      "leaveConfirmation": "¿Terminar tu acceso de soporte a {{name}}? Perderás el acceso de inmediato.",
+      "bannerText": "Tienes acceso de soporte a {{name}} hasta el {{date}}.",
+      "errors": {
+        "forbidden": "No tienes permiso para cambiar este acceso de soporte.",
+        "notActive": "Este acceso de soporte ya ha terminado.",
+        "limitReached": "El acceso de soporte ya tiene la duración máxima.",
+        "generic": "No se pudo cambiar el acceso de soporte. Inténtalo de nuevo."
+      },
+      "manage": "Acceso de soporte",
+      "manageTitle": "Acceso de soporte a {{name}}",
+      "manageDescription": "Personal de la red que puede trabajar en esta organización por tiempo limitado.",
+      "noActive": "Nadie tiene acceso de soporte a esta organización."
     }
   },
   "signup": {
@@ -2025,6 +2076,24 @@
         "organizationDeleted": {
           "title": "Organización eliminada",
           "description": "La organización '{{organization_name}}' se eliminó junto con su contenido y sus pantallas."
+        },
+        "supportAccessGranted": {
+          "title": "Acceso de soporte concedido",
+          "description": "{{user_name}} tiene acceso de soporte a {{organization_name}} hasta el {{expires_at}}.",
+          "titleSelf": "Acceso de soporte concedido",
+          "descriptionSelf": "Tienes acceso de soporte a {{organization_name}} hasta el {{expires_at}}."
+        },
+        "supportAccessExtended": {
+          "title": "Acceso de soporte ampliado",
+          "description": "El acceso de soporte de {{user_name}} a {{organization_name}} dura ahora hasta el {{expires_at}}.",
+          "titleSelf": "Tu acceso de soporte se ha ampliado",
+          "descriptionSelf": "Tu acceso de soporte a {{organization_name}} dura ahora hasta el {{expires_at}}."
+        },
+        "supportAccessEnded": {
+          "title": "Acceso de soporte terminado",
+          "description": "El acceso de soporte de {{user_name}} a {{organization_name}} ha terminado.",
+          "titleSelf": "Tu acceso de soporte ha terminado",
+          "descriptionSelf": "Tu acceso de soporte a {{organization_name}} ha terminado."
         }
       }
     }
@@ -2212,9 +2281,7 @@
     },
     "noOrganizations": {
       "title": "Sin organizaciones",
-      "description": "Aún no perteneces a ninguna organización en esta red. Contacta con el administrador de la red para obtener acceso.",
-      "networkAdminDescription": "Aún no perteneces a ninguna organización. Como administrador de la red, puedes crear organizaciones e invitar a personas a ellas, incluido tú.",
-      "manageOrganizations": "Gestionar organizaciones"
+      "description": "Aún no perteneces a ninguna organización en esta red. Contacta con el administrador de la red para obtener acceso."
     }
   },
   "aspectRatio": {

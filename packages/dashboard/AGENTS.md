@@ -350,6 +350,15 @@ components for phone/tablet layouts (see
 - Master/detail views that stack on phones must scroll the detail into view
   when an item is picked (see Network → Widget Access).
 
+## Network Staff and Support Access
+
+Network managers (`store.network.role === 'manager'`) only use Network →
+Organizations; gate network UI with `isNetworkStaff()` or
+`store.network.isAdmin`, and wrap manager-visible network pages in
+`<NetworkProvider managerAccess>`. Time-limited support members are marked
+with `SupportBadge`, and their grants are changed through
+`SupportAccessService`. See `agents/systems/SUPPORT-ACCESS.md` ("Dashboard").
+
 ## Modals and Forms
 
 The ui-common `Modal` becomes a bottom sheet under `36em`, with the body as

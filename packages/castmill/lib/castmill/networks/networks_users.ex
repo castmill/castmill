@@ -9,6 +9,9 @@ defmodule Castmill.Networks.NetworksUsers do
 
   Roles:
   - :admin - Network administrator, can manage network settings
+  - :manager - Network staff: lists the network's organizations, creates
+    and joins them with time-limited support access (Castmill.SupportAccess)
+    and onboards their users; everything else is admin-only
   - :member - Regular network member
 
   A user may belong to multiple networks (each with its own role).
@@ -16,7 +19,7 @@ defmodule Castmill.Networks.NetworksUsers do
   """
 
   schema "networks_users" do
-    field :role, Ecto.Enum, values: [:admin, :member]
+    field :role, Ecto.Enum, values: [:admin, :manager, :member]
 
     belongs_to :network, Castmill.Networks.Network, type: Ecto.UUID
     belongs_to :user, Castmill.Accounts.User, type: Ecto.UUID

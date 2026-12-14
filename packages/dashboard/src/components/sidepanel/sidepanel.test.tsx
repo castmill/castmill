@@ -445,6 +445,31 @@ describe('SidePanel responsive navigation', () => {
     expect(document.querySelector('#organization-selector')).toBeNull();
   });
 
+  it('shows network managers only the network organizations', () => {
+    setStore('network', { isAdmin: false, role: 'manager' });
+    renderPanel(new AddOnTree(addons));
+
+    expect(screen.getByText('sidebar.network').closest('a')).toHaveAttribute(
+      'href',
+      '/network/organizations'
+    );
+    for (const text of [
+      'sidebar.networkSettings',
+      'sidebar.networkUsers',
+      'sidebar.networkWidgets',
+      'Billing',
+    ]) {
+      expect(screen.queryByText(text)).toBeNull();
+    }
+  });
+
+  it('hides the network section from network members', () => {
+    setStore('network', { isAdmin: false, role: 'member' });
+    renderPanel(new AddOnTree(addons));
+
+    expect(screen.queryByText('sidebar.network')).toBeNull();
+  });
+
   it('shows role-restricted add-ons only to the roles they list', () => {
     mockViewport(DESKTOP);
     const invoices = {

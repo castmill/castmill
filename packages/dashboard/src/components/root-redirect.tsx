@@ -1,8 +1,8 @@
 import { Component, createEffect, JSX, Show } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import { useNavigate, useSearchParams } from '@solidjs/router';
-import { Button } from '@castmill/ui-common';
 import { store } from '../store/store';
+import { isNetworkStaff } from '../utils/network-staff';
 import { useI18n } from '../i18n';
 
 type Layout = Component<{ children: JSX.Element }>;
@@ -15,7 +15,6 @@ interface RootRedirectProps {
 const PlainLayout: Layout = (props) => <>{props.children}</>;
 
 const NoOrganizations: Component = () => {
-  const navigate = useNavigate();
   const { t } = useI18n();
 
   return (
@@ -34,17 +33,8 @@ const NoOrganizations: Component = () => {
     >
       <h2>{t('dashboard.noOrganizations.title')}</h2>
       <p style={{ 'max-width': '30em', color: 'var(--cm-text-tertiary)' }}>
-        {store.network.isAdmin
-          ? t('dashboard.noOrganizations.networkAdminDescription')
-          : t('dashboard.noOrganizations.description')}
+        {t('dashboard.noOrganizations.description')}
       </p>
-      <Show when={store.network.isAdmin}>
-        <Button
-          label={t('dashboard.noOrganizations.manageOrganizations')}
-          onClick={() => navigate('/network/organizations')}
-          color="primary"
-        />
-      </Show>
     </div>
   );
 };
@@ -71,9 +61,22 @@ const RootRedirect: Component<RootRedirectProps> = (props) => {
     }
   });
 
+  // Network staff without organizations (e.g. after their support access
+  // ended) work from the network's organization list.
+  const noOrganizations = () =>
+    store.organizations.loaded &&
+    !store.organizations.loading &&
+    store.organizations.data.length === 0;
+
+  createEffect(() => {
+    if (noOrganizations() && store.network.loaded && isNetworkStaff()) {
+      navigate('/network/organizations', { replace: true });
+    }
+  });
+
   return (
     <Show
-      when={store.organizations.loaded && store.organizations.data.length === 0}
+      when={noOrganizations() && store.network.loaded && !isNetworkStaff()}
       fallback={<div style="min-height: 10em;"></div>}
     >
       <Dynamic component={props.layout ?? PlainLayout}>

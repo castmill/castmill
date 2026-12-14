@@ -191,6 +191,7 @@ defmodule CastmillWeb.AndromoteRelaySocket do
 
     org_ids = organization_line(org_id, [])
 
+    # membership-scope: all (judged at the access check's DB instant)
     expires_at =
       from(ou in Castmill.Organizations.OrganizationsUsers,
         join: o in Castmill.Organizations.Organization,

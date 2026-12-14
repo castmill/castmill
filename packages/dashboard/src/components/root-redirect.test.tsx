@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library';
+import { render, screen, waitFor } from '@solidjs/testing-library';
 import {
   createMemoryHistory,
   MemoryRouter,
@@ -17,7 +17,11 @@ vi.mock('../store/store', () => {
       loaded: false,
       loading: false,
     },
-    network: { isAdmin: false },
+    network: {
+      isAdmin: false,
+      loaded: true,
+      role: undefined as string | undefined,
+    },
   });
   return { store, setStore };
 });
@@ -63,7 +67,7 @@ describe('RootRedirect', () => {
       loaded: false,
       loading: false,
     });
-    setStore('network', { isAdmin: false });
+    setStore('network', { isAdmin: false, loaded: true, role: undefined });
   });
 
   afterAll(async () => {
@@ -172,26 +176,30 @@ describe('RootRedirect', () => {
     expect(screen.queryByTestId('layout')).not.toBeInTheDocument();
   });
 
-  it('lets a network admin without organizations go manage them', async () => {
+  it.each([
+    { isAdmin: true, role: 'admin' as const },
+    { isAdmin: false, role: 'manager' as const },
+  ])(
+    'sends network staff ($role) without organizations to the network',
+    async (network) => {
+      setStore('organizations', { loaded: true });
+      setStore('network', network);
+      renderRedirect('/');
+
+      await waitFor(() =>
+        expect(screen.getByTestId('destination')).toHaveTextContent(
+          '/network/organizations'
+        )
+      );
+      expect(screen.queryByTestId('no-organizations')).not.toBeInTheDocument();
+    }
+  );
+
+  it('waits for the network role before showing the message', () => {
     setStore('organizations', { loaded: true });
-    setStore('network', { isAdmin: true });
+    setStore('network', { loaded: false });
     renderRedirect('/');
 
-    expect(
-      screen.getByText('dashboard.noOrganizations.networkAdminDescription')
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByText('dashboard.noOrganizations.description')
-    ).not.toBeInTheDocument();
-
-    fireEvent.click(
-      screen.getByText('dashboard.noOrganizations.manageOrganizations')
-    );
-
-    await waitFor(() =>
-      expect(screen.getByTestId('destination')).toHaveTextContent(
-        '/network/organizations'
-      )
-    );
+    expect(screen.queryByTestId('no-organizations')).not.toBeInTheDocument();
   });
 });

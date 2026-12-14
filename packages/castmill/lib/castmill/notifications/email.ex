@@ -21,6 +21,8 @@ defmodule Castmill.Notifications.Email do
 
   import Ecto.Query, warn: false
 
+  require Castmill.Organizations.OrganizationsUsers
+
   alias Castmill.Accounts.User
   alias Castmill.EmailBrand
   alias Castmill.EmailDelivery
@@ -38,8 +40,20 @@ defmodule Castmill.Notifications.Email do
     "device_removal" => :security,
     "invitation_accepted" => :security,
     "member_removed" => :security,
+    "support_access_granted" => :security,
+    "support_access_extended" => :security,
+    "support_access_ended" => :security,
     "device_offline_alert" => :alert
   }
+
+  # Notifications about people, which link to the members page.
+  @member_types [
+    "invitation_accepted",
+    "member_removed",
+    "support_access_granted",
+    "support_access_extended",
+    "support_access_ended"
+  ]
 
   # How long notifications are collected before the email goes out.
   @delay_seconds 300
@@ -241,9 +255,7 @@ defmodule Castmill.Notifications.Email do
         join: u in User,
         on: u.id == ou.user_id,
         where: ou.organization_id == ^org_id and ou.role in ^roles,
-        where:
-          is_nil(ou.expires_at) or
-            ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')"),
+        where: OrganizationsUsers.active_membership?(ou),
         where: not is_nil(u.email),
         select: {u.id, u.email, ou.role, ou.expires_at}
       )
@@ -305,7 +317,10 @@ defmodule Castmill.Notifications.Email do
               "device_registration",
               "device_removal",
               "invitation_accepted",
-              "member_removed"
+              "member_removed",
+              "support_access_granted",
+              "support_access_extended",
+              "support_access_ended"
             ],
        do: [:admin]
 
@@ -442,6 +457,17 @@ defmodule Castmill.Notifications.Email do
         if one?,
           do: "A screen is offline in #{org}",
           else: "#{count} screens are offline in #{org}"
+
+      "support_access_granted" ->
+        if one?,
+          do: "Support staff got access to #{org}",
+          else: "#{count} support staff got access to #{org}"
+
+      "support_access_extended" ->
+        "Support access to #{org} was extended"
+
+      "support_access_ended" ->
+        "Support access to #{org} ended"
     end
   end
 
@@ -468,9 +494,21 @@ defmodule Castmill.Notifications.Email do
 
   defp item(type, %Notification{} = n) do
     name =
-      if type in ["invitation_accepted", "member_removed"],
+      if type in @member_types,
         do: meta(n, "user_name"),
         else: meta(n, "device_name")
+
+    until =
+      case {type, meta(n, "expires_at")} do
+        {"support_access_ended", _} ->
+          []
+
+        {"support_access_" <> _, expires_at} when not is_nil(expires_at) ->
+          [" until " <> Castmill.SupportAccess.Notifier.format_date(expires_at)]
+
+        _ ->
+          []
+      end
 
     by =
       case n do
@@ -483,7 +521,7 @@ defmodule Castmill.Notifications.Email do
       end
 
     [{:strong, name || "Unnamed"}] ++
-      by ++ [", " <> Calendar.strftime(n.inserted_at, "%Y-%m-%d %H:%M UTC")]
+      until ++ by ++ [", " <> Calendar.strftime(n.inserted_at, "%Y-%m-%d %H:%M UTC")]
   end
 
   defp meta(%Notification{metadata: metadata}, key) do
@@ -506,16 +544,25 @@ defmodule Castmill.Notifications.Email do
 
       "device_offline_alert" ->
         ["These screens of ", {:strong, org}, " are offline:"]
+
+      "support_access_granted" ->
+        ["Network support staff can now work in ", {:strong, org}, ", for a limited time:"]
+
+      "support_access_extended" ->
+        ["Support access to ", {:strong, org}, " was extended:"]
+
+      "support_access_ended" ->
+        ["Support access to ", {:strong, org}, " ended:"]
     end
   end
 
-  defp button(type) when type in ["invitation_accepted", "member_removed"], do: "View members"
+  defp button(type) when type in @member_types, do: "View members"
   defp button(_type), do: "View screens"
 
   defp url(%EmailBrand{dashboard_url: nil}, _type, _org), do: nil
 
   defp url(%EmailBrand{dashboard_url: base}, type, %Organization{id: id})
-       when type in ["invitation_accepted", "member_removed"],
+       when type in @member_types,
        do: "#{base}/org/#{id}/organization"
 
   defp url(%EmailBrand{dashboard_url: base}, _type, %Organization{id: id}),

@@ -450,41 +450,7 @@ defmodule Castmill.Networks do
   end
 
   def promote_to_network_admin(user_id, network_id, actor_id) do
-    Repo.transaction(fn ->
-      case Repo.one(from(n in Network, where: n.id == ^network_id, lock: "FOR UPDATE")) do
-        nil ->
-          Repo.rollback(:network_not_found)
-
-        _network ->
-          if actor_id && !is_network_admin?(actor_id, network_id) do
-            Repo.rollback(:actor_not_admin)
-          else
-            case Repo.one(
-                   from(nu in NetworksUsers,
-                     where: nu.user_id == ^user_id and nu.network_id == ^network_id,
-                     lock: "FOR UPDATE"
-                   )
-                 ) do
-              nil ->
-                case Repo.get(User, user_id) do
-                  nil -> Repo.rollback(:user_not_found)
-                  _user -> Repo.rollback(:user_not_in_network)
-                end
-
-              %NetworksUsers{role: :admin} = membership ->
-                membership
-
-              membership ->
-                case membership
-                     |> NetworksUsers.changeset(%{role: :admin})
-                     |> Repo.update() do
-                  {:ok, updated} -> updated
-                  {:error, changeset} -> Repo.rollback(changeset)
-                end
-            end
-          end
-      end
-    end)
+    set_network_role(user_id, network_id, :admin, actor_id)
   end
 
   @doc """
@@ -499,59 +465,151 @@ defmodule Castmill.Networks do
       {:error, :not_admin}
   """
   def demote_from_network_admin(user_id, network_id, actor_id \\ nil) do
+    if actor_id && actor_id == user_id do
+      {:error, if(is_network_admin?(actor_id, network_id), do: :self, else: :actor_not_admin)}
+    else
+      set_network_role(user_id, network_id, :member, actor_id, only_from: :admin)
+    end
+  end
+
+  @doc """
+  The user's role in the network: `:admin`, `:manager`, `:member` or nil.
+  """
+  def network_role(nil, _network_id), do: nil
+  def network_role(_user_id, nil), do: nil
+
+  def network_role(user_id, network_id) do
+    from(nu in NetworksUsers,
+      where: nu.user_id == ^user_id and nu.network_id == ^network_id,
+      select: nu.role
+    )
+    |> Repo.one()
+  end
+
+  @doc "Whether the user is network staff (admin or manager) of the network."
+  def is_network_staff?(user_id, network_id),
+    do: network_role(user_id, network_id) in [:admin, :manager]
+
+  @doc """
+  Like `network_role/2`, inside the caller's transaction, but locks the
+  user's networks_users row (`FOR SHARE`) until it commits, so a role
+  change or removal (`set_network_role/5`, `remove_user_from_network/2`)
+  waits for it, and it reads the role they committed.
+  """
+  def lock_network_role(user_id, network_id) do
+    from(nu in NetworksUsers,
+      where: nu.user_id == ^user_id and nu.network_id == ^network_id,
+      lock: "FOR SHARE",
+      select: nu.role
+    )
+    |> Repo.one()
+  end
+
+  @doc "Whether the email (any case) belongs to network staff of the network."
+  def staff_email?(email, network_id) when is_binary(email) do
+    email = email |> String.trim() |> String.downcase()
+
+    Repo.exists?(
+      from(u in User,
+        join: nu in NetworksUsers,
+        on: nu.user_id == u.id,
+        where:
+          nu.network_id == ^network_id and nu.role in [:admin, :manager] and
+            fragment("lower(?)", u.email) == ^email
+      )
+    )
+  end
+
+  def staff_email?(_email, _network_id), do: false
+
+  @doc "The network's staff (admins and managers) with their role, as `{user, role}`."
+  def list_network_staff(network_id) do
+    from(u in User,
+      join: nu in NetworksUsers,
+      on: nu.user_id == u.id,
+      where: nu.network_id == ^network_id and nu.role in [:admin, :manager],
+      order_by: [asc: u.email],
+      select: {u, nu.role}
+    )
+    |> Repo.all()
+  end
+
+  @doc """
+  Sets a network member's role (`:admin`, `:manager` or `:member`).
+
+  `actor_id` (nil for trusted callers) must be a network admin. A network
+  keeps at least one admin, and admins cannot remove their own admin role.
+  A user who stops being network staff loses their support access to the
+  network's organizations (`Castmill.SupportAccess.end_user_grants/4`).
+  `only_from: role` refuses (`{:error, :not_admin}`) unless the user has
+  that role now.
+
+  Returns `{:ok, %NetworksUsers{}}` or `{:error, reason}`: `:invalid_role`,
+  `:network_not_found`, `:actor_not_admin`, `:user_not_found`,
+  `:user_not_in_network`, `:self`, `:last_admin` or `:not_admin`.
+  """
+  def set_network_role(user_id, network_id, role, actor_id \\ nil, opts \\ [])
+
+  def set_network_role(user_id, network_id, role, actor_id, opts)
+      when role in [:admin, :manager, :member] do
     Repo.transaction(fn ->
-      case Repo.one(from(n in Network, where: n.id == ^network_id, lock: "FOR UPDATE")) do
-        nil ->
-          Repo.rollback(:network_not_found)
+      Repo.one(from(n in Network, where: n.id == ^network_id, lock: "FOR UPDATE")) ||
+        Repo.rollback(:network_not_found)
 
-        _network ->
-          if actor_id && !is_network_admin?(actor_id, network_id) do
-            Repo.rollback(:actor_not_admin)
-          else
-            if actor_id == user_id do
-              Repo.rollback(:self)
-            else
-              case Repo.one(
-                     from(nu in NetworksUsers,
-                       where: nu.user_id == ^user_id and nu.network_id == ^network_id,
-                       lock: "FOR UPDATE"
-                     )
-                   ) do
-                nil ->
-                  case Repo.get(User, user_id) do
-                    nil -> Repo.rollback(:user_not_found)
-                    _user -> Repo.rollback(:user_not_in_network)
-                  end
+      if actor_id && !is_network_admin?(actor_id, network_id), do: Repo.rollback(:actor_not_admin)
 
-                %NetworksUsers{role: :member} ->
-                  Repo.rollback(:not_admin)
+      membership =
+        Repo.one(
+          from(nu in NetworksUsers,
+            where: nu.user_id == ^user_id and nu.network_id == ^network_id,
+            lock: "FOR UPDATE"
+          )
+        ) ||
+          Repo.rollback(
+            if(Repo.get(User, user_id), do: :user_not_in_network, else: :user_not_found)
+          )
 
-                %NetworksUsers{role: :admin} = membership ->
-                  admin_count =
-                    Repo.aggregate(
-                      from(nu in NetworksUsers,
-                        where: nu.network_id == ^network_id and nu.role == :admin
-                      ),
-                      :count,
-                      :id
-                    )
+      only_from = Keyword.get(opts, :only_from)
+      if only_from && membership.role != only_from, do: Repo.rollback(:not_admin)
 
-                  if admin_count <= 1 do
-                    Repo.rollback(:last_admin)
-                  else
-                    membership
-                    |> NetworksUsers.changeset(%{role: :member})
-                    |> Repo.update()
-                    |> case do
-                      {:ok, updated} -> updated
-                      {:error, changeset} -> Repo.rollback(changeset)
-                    end
-                  end
-              end
-            end
+      cond do
+        membership.role == role ->
+          membership
+
+        membership.role == :admin and actor_id == user_id ->
+          Repo.rollback(:self)
+
+        membership.role == :admin and count_network_admins(network_id) <= 1 ->
+          Repo.rollback(:last_admin)
+
+        true ->
+          membership
+          |> NetworksUsers.changeset(%{role: role})
+          |> Repo.update()
+          |> case do
+            {:ok, updated} -> updated
+            {:error, changeset} -> Repo.rollback(changeset)
           end
       end
     end)
+    |> tap(fn
+      {:ok, %NetworksUsers{role: :member}} ->
+        Castmill.SupportAccess.end_user_grants(user_id, network_id, :staff_removed, actor_id)
+
+      _ ->
+        :ok
+    end)
+  end
+
+  def set_network_role(_user_id, _network_id, _role, _actor_id, _opts),
+    do: {:error, :invalid_role}
+
+  defp count_network_admins(network_id) do
+    Repo.aggregate(
+      from(nu in NetworksUsers, where: nu.network_id == ^network_id and nu.role == :admin),
+      :count,
+      :id
+    )
   end
 
   @doc """
@@ -702,8 +760,14 @@ defmodule Castmill.Networks do
   """
   def remove_user_from_network(user_id, network_id) do
     case Repo.get_by(NetworksUsers, user_id: user_id, network_id: network_id) do
-      nil -> {:error, :not_found}
-      nu -> Repo.delete(nu)
+      nil ->
+        {:error, :not_found}
+
+      nu ->
+        with {:ok, deleted} <- Repo.delete(nu) do
+          Castmill.SupportAccess.end_user_grants(user_id, network_id, :staff_removed)
+          {:ok, deleted}
+        end
     end
   end
 

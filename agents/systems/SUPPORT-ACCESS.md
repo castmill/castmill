@@ -1,0 +1,257 @@
+# Support Access (time-limited staff access to organizations)
+
+Network staff (network admins and **network managers**) can work inside a
+customer's organization for a limited time, to onboard it or give support.
+Issue: castmill/castmill#732. This document covers PR 1 (enforceable
+time-limited access). PR 2 adds customer consent agreements, a "Get help"
+request button and a request queue; PR 3 adds reminders and exports.
+
+## Model
+
+| Table | Purpose |
+| --- | --- |
+| `support_grants` | The audited, time-boxed grant. `status` is `requested` (PR 2), `active` or `ended`. Keeps snapshots (`organization_name`, `user_name`, `user_email`) so it survives deletion of the organization (FK nilified) or the user. |
+| `support_grant_events` | Append-only audit log (`activated`, `extended`, `expired`, `left`, `revoked`, `converted`, `staff_removed`, `account_deleted`, `cancelled`, ...). A trigger rejects `UPDATE`/`DELETE`; foreign key actions (cascades, nilify) are allowed. |
+| `organizations_users.support_grant_id` | While a grant is active it is materialized as a normal membership row with `support_grant_id` and a mandatory `expires_at` (CHECK constraint). Deleting the grant deletes the row. |
+
+Constraints on `support_grants`: one active grant per (organization, user)
+(partial unique index), an active grant has a user and an expiry, the role
+is never `admin`.
+
+Code: `Castmill.SupportAccess` (context), `SupportAccess.SupportGrant`,
+`SupportAccess.SupportGrantEvent`, `SupportAccess.Notifier`,
+`Castmill.Workers.SupportAccessExpiry`, `CastmillWeb.SupportAccessController`.
+
+## Least privilege without a new role
+
+A grant carries any organization role **except admin** (nor an addon role
+whose permissions are admin's); the default is `:manager`, which has full
+content, devices, channels, teams and automations. Every `is_admin?` check,
+addon role check and billing check therefore denies support staff with no
+extra code. Onboarding work that needs admin powers (inviting the
+customer's users and choosing their admins) is done from the **network
+dashboard's invite endpoint**, which managers may use only for organizations
+where they hold an active grant or that they created as onboarding support.
+Because an accepted invitation is a permanent membership, a manager may not
+invite network staff (themselves included; `Networks.staff_email?/2`,
+case-insensitive, 403 `staff_invitee`), and a manager's invite response has
+no `token`: only the invitee gets the link, by email. Otherwise a manager
+could invite an address and accept the link with their own account.
+
+Other rules:
+
+- A user who already has an active membership is refused
+  (`{:error, :already_member}`): a grant never replaces or downgrades one.
+- Only staff of the organization's own network can hold a grant, so a
+  grant never adds someone from another network. `grant_in_transaction/3`
+  reads the role with `Networks.lock_network_role/2` (`FOR SHARE` on the
+  networks_users row), so a demotion or removal from the network waits for
+  a grant being created (and then ends it) instead of racing it.
+- The network dashboard's create endpoint takes only `name` from managers.
+  Admins may also pass `default_role`, `visibility_mode` and a parent
+  (`organization_id`), which must be an organization of their network:
+  members of a child organization reach what the parent shares with
+  children.
+- Support members don't count against the `users` quota and are never
+  counted as admins. Account deletion ignores them when deciding whether an
+  organization is left empty or without an admin.
+- A support member's role cannot be changed (`update_role` returns
+  `{:error, :support_member}`); "Make permanent" (`convert/3`) is the way
+  to give them another role (admin included). It needs room in the quota.
+
+## How expiry is guaranteed
+
+1. **Read-time scope**: every read of `organizations_users` uses
+   `OrganizationsUsers.active/1` (named binding) or the
+   `OrganizationsUsers.active_membership?/1` macro (any binding;
+   `require Castmill.Organizations.OrganizationsUsers`). It compares with
+   the database clock, so access stops at `expires_at` even if no job runs.
+2. **Guard test**: `test/castmill/organizations_users_scope_test.exs` fails
+   when code in `lib/` reads the table without the scope. Queries that must
+   see expired rows (writes, cleanups, account deletion judging all rows at
+   one instant) carry a `# membership-scope: all (reason)` comment on the
+   line or up to three lines above.
+3. **Sweeper**: `Castmill.Workers.SupportAccessExpiry`, a BullMQ job on the
+   `maintenance` queue every 60 s (scheduled at startup on worker nodes,
+   like `FeedMediaCleanup`). `SupportAccess.sweep/0` ends due grants in
+   batches of 200 with `FOR UPDATE SKIP LOCKED` (idempotent: only `active`
+   rows are touched), deletes their memberships and team memberships,
+   notifies, and also deletes expired memberships of time-limited
+   invitations. Its lag only delays cleanup and notifications, never access.
+4. **Live sessions**: ending a membership (support grant ended, `remove_user`,
+   expired row swept, organization deleted) broadcasts
+   `{:membership_ended, org_id}` on `users:<user_id>`. `NotificationsChannel`
+   unsubscribes from `organization:<org_id>` and pushes `membership_ended`
+   (`%{organization_id}`); a grant pushes `membership_started`. Ending a
+   grant broadcasts only when the user has no active membership left (they
+   may have accepted an invitation after the grant expired and before the
+   sweep, which replaced the support row).
+
+Locking: writes lock the grant row (`FOR UPDATE`). Only `convert/3` also
+takes the organization's members advisory lock, and takes it first, so no
+transaction waits for the members lock while holding a grant.
+
+## Ending a grant
+
+`SupportAccess.end_grant(grant, reason, actor_id)` never goes through
+`Organizations.remove_user/3`, so the last-organization and last-admin rules
+don't apply. `remove_user/3` (and so the existing "Leave" and "Remove member"
+routes) routes support members to it (`left` for the user themself,
+`revoked` otherwise) and applies `SupportAccess.authorize(grant, actor,
+:end)` first, so the members routes follow the same rules as
+`DELETE /support-access/grants/:id` (403 `forbidden`; a time-limited admin
+may not revoke). Trusted callers that pass no `:actor_id` (the admin
+LiveView) revoke without the check. Grants also end when:
+
+- the user stops being network staff (`Networks.set_network_role/5` to
+  `:member`) or leaves the network (`remove_user_from_network/2`):
+  `staff_removed`;
+- the user's account is deleted: `account_deleted`;
+- the organization is deleted: `cancelled` (the grant is kept with its
+  snapshots, `organization_id` becomes NULL).
+
+`Organizations.delete_membership/2` is the shared helper that deletes a
+membership with its team memberships and explicit access grants.
+
+## Who may do what
+
+| Action | Who |
+| --- | --- |
+| Create a grant | Network staff, from the network dashboard (create or join an organization) |
+| View (`GET support-access`) | Members of the organization, network admins |
+| Extend | Permanent organization admins; network admins only while the organization has no permanent admin |
+| End | The grantee (leave), permanent organization admins, network admins |
+| Make permanent | Permanent organization admins |
+
+A *permanent admin* is an admin membership with no `expires_at` and no
+`support_grant_id` (`Organizations.permanent_admin?/2`).
+
+Durations: default 14 days, max 30 (`SupportAccess.limits/1`), never above
+90. Requested days are clamped. An extension adds days to the current end,
+capped at `max_days` from now. Per-network settings arrive in PR 2.
+
+## Network roles
+
+`networks_users.role` is `:admin | :manager | :member` (a string column, no
+migration needed). `Networks.network_role/2`, `is_network_staff?/2`,
+`list_network_staff/1` and `set_network_role/5` (actor must be an admin; a
+network keeps one admin; admins can't change their own role).
+`promote_to_network_admin` and `demote_from_network_admin` wrap it.
+`SessionUtils.is_network_admin?` stays admin-only.
+
+Network managers may use, in `NetworkDashboardController`
+(`get_staff_network_id/1`): `GET /network/admin-status`,
+`GET /network/organizations`, `POST /network/organizations` (always timed),
+`POST /network/organizations/:id/join` (always timed) and, for organizations
+they may onboard, `POST /network/organizations/:id/invitations`,
+`GET /network/invitations` (filtered) and `DELETE /network/invitations/:id`.
+Everything else is admin-only.
+
+## API
+
+Organization side (`/dashboard/organizations/:organization_id`):
+
+- `GET /support-access` → `{active: [grant], history: [grant], limits:
+  {default_days, max_days}, permissions: {extend, end, convert}}`.
+- `PATCH /support-access/grants/:id` with `{days}` (extend) or
+  `{convert: role}` → `{data: grant}`. Errors: 403 `forbidden`,
+  403 `quota_exceeded`, 404 `not_found`, 409 `not_active`,
+  409 `limit_reached`, 422 `invalid_role`, 422 `days_or_convert_required`.
+- `DELETE /support-access/grants/:id` → `{data: grant}` (left or revoked).
+- `GET /permissions` adds `support_access: {grant_id, expires_at, origin} | nil`.
+- `GET /members` rows add `support` (bool) and `support_grant_id`.
+
+Network side (`/dashboard/network`):
+
+- `GET /admin-status` adds `role` (`"admin"`/`"manager"`); managers get
+  `is_admin: false` with their `network_id` and `access: "manager"`.
+- `GET /organizations` rows add `support_access` (the caller's active grant
+  or null) and `can_onboard`.
+- `POST /organizations` takes `support_days`; managers always get a timed
+  join (default days when missing), admins get timed with `support_days`,
+  permanent with `join: true`, none otherwise. The response adds
+  `support_access`.
+- `POST /organizations/:id/join` takes `days`; managers are always timed;
+  an admin without `days` joins permanently (backward compatible).
+- `PUT /users/:user_id/role` with `{role: admin | manager | member}`
+  (admin-only). `GET /users` rows have `role` admin/manager/member.
+
+Grant JSON: `id, organization_id, organization_name, network_id, user_id,
+user_name, user_email, role, origin (onboarding | network_join |
+customer_request), status, starts_at, expires_at, ended_at, end_reason,
+granted_by_id, ended_by_id, message, inserted_at, updated_at`.
+
+## Notifications
+
+Types `support_access_granted`, `support_access_extended` and
+`support_access_ended` (`metadata.reason`) are `:security` level: in-app for
+the organization and emailed to its admins (`Notifications.Email`). The
+support person also gets an in-app notification (`...titleSelf` /
+`...descriptionSelf` keys) and a direct email when someone else extended or
+ended their access. Translation keys:
+`organizations.notifications.types.supportAccess{Granted,Extended,Ended}.{title,description,titleSelf,descriptionSelf}`.
+Metadata: `grant_id, organization_id, organization_name, user_name,
+user_email, role, origin, expires_at, reason`.
+
+The dashboard formats `metadata.expires_at` in the user's locale before
+interpolating it (`notification-dialog.tsx`).
+
+## Dashboard
+
+Code lives in `packages/dashboard/src`:
+
+- **Network role.** `store.network.role` (`admin | manager | member`) comes
+  from `GET /network/admin-status`; `store.network.isAdmin` is derived from
+  it. Use `isNetworkStaff()` (`utils/network-staff.ts`) for "admin or
+  manager". Managers see a single Network link (to `/network/organizations`)
+  in the side panel; `NetworkProvider managerAccess` opens a page to them
+  without loading the admin-only settings and stats, and other network pages
+  redirect them to Organizations. `RootRedirect` sends staff without
+  organizations to `/network/organizations`.
+- **Network → Organizations.** The create form has a "Your access" picker:
+  support access for 1/3/7/14/30 days (default 14, `utils/support-access.ts`)
+  and, for admins only, "No access" or "Permanent administrator" (behind a
+  confirm). Rows offer "Join temporarily" (duration modal), "Join
+  permanently" (admins, confirm), and "Invite user" when the row's
+  `can_onboard` is true (admins always). Block, delete and integration
+  settings are admin-only. The caller's own grant shows as a `SupportBadge`
+  ("Support until {date}") in the table and on phone cards. Admins also get
+  a "Support access" action that opens `SupportGrantsModal`
+  (`components/support-access/`): every active grant of the organization
+  with Extend / End access per `GET /support-access` `permissions`, so they
+  can manage other staff's grants without joining the organization.
+- **Network → Users.** "Change network role" opens a modal with
+  member/manager/admin (blocked users: member only) and calls
+  `PUT /network/users/:id/role`. The invite modal
+  (`pages/network/network-invite-modal.tsx`, shared with Organizations)
+  offers every core and addon role (`utils/organization-roles.ts`).
+- **Organization → Members.** Support rows show their fixed role with a
+  `SupportBadge`; the role is not editable and "Remove" is replaced by
+  "Extend", "Make permanent" and "End access", shown per
+  `GET /support-access` `permissions`. The support person leaves with the
+  usual Leave button (no "last organization deletes your account" warning).
+- **Banner.** `SupportAccessBanner` (in the dashboard layout, organization
+  routes only) tells the support person until when their access lasts, from
+  `permissions.support_access`, with a Leave action. The design's
+  informational banner for customer admins ("support staff have access
+  until ...") is deferred to PR 2 (it fits the consent and request UI);
+  in PR 1 customer admins see support members by their badge in Members,
+  and get notifications and emails.
+- **Extend form.** `SupportExtendForm` is shared by Members and
+  `SupportGrantsModal`.
+- **Live updates.** The notification bell's channel handles
+  `membership_ended` (drop the organization; `ProtectedRoute` then leaves its
+  URL) and `membership_started` (reload the organizations), through
+  `utils/organization-membership.ts`.
+- i18n: `organization.supportAccess.*`, `network.organizations.joinTemporary*`
+  / `joinPermanent*`, `network.users.roles.*`, `network.users.changeRole*`.
+
+## Addons and castmill-saas
+
+Code outside this repository that reads `organizations_users` directly is
+not covered by the guard test and must apply `OrganizationsUsers.active/1`
+(or use `Organizations.get_user_role/2`). castmill-saas billing does
+(`castmill_billing/controller.ex` and `castmill_billing.ex`); because a
+grant's role is never admin this is defense in depth, but an expired,
+not-yet-swept admin membership of a time-limited invitation would otherwise
+still pass its check.

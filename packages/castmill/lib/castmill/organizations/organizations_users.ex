@@ -16,7 +16,10 @@ defmodule Castmill.Organizations.OrganizationsUsers do
     # - :guest - Read-only access
     # Addons can add roles: see Castmill.Organizations.Role.
     field :role, Castmill.Organizations.Role
+    # A temporary membership ends at `expires_at`. Memberships of a support
+    # grant (Castmill.SupportAccess) always have both fields.
     field :expires_at, :utc_datetime
+    field :support_grant_id, :binary_id
 
     belongs_to :organization, Castmill.Organizations.Organization,
       type: Ecto.UUID,
@@ -30,9 +33,10 @@ defmodule Castmill.Organizations.OrganizationsUsers do
   @doc false
   def changeset(organizations_users, attrs) do
     organizations_users
-    |> cast(attrs, [:role, :organization_id, :user_id, :expires_at])
+    |> cast(attrs, [:role, :organization_id, :user_id, :expires_at, :support_grant_id])
     |> validate_required([:role, :organization_id, :user_id])
     |> unique_constraint([:organization_id, :user_id])
+    |> check_constraint(:expires_at, name: :organizations_users_support_expires)
   end
 
   @doc """
@@ -42,13 +46,30 @@ defmodule Castmill.Organizations.OrganizationsUsers do
     from(ou in __MODULE__, as: :organizations_users)
   end
 
-  @doc "Restricts a named membership query to currently active memberships."
+  @doc """
+  The condition of `active/1` for a membership binding `ou` in any query
+  (`require Castmill.Organizations.OrganizationsUsers` first):
+
+      from(ou in OrganizationsUsers, where: OrganizationsUsers.active_membership?(ou))
+  """
+  defmacro active_membership?(ou) do
+    quote do
+      is_nil(unquote(ou).expires_at) or
+        unquote(ou).expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')")
+    end
+  end
+
+  @doc """
+  Restricts a named membership query to currently active memberships.
+
+  Every read of organizations_users must use this scope (or
+  `active_membership?/1` in a query with other bindings), so a temporary or
+  support membership stops giving access at `expires_at`, judged by the
+  database clock, even before the expired row is swept. A test fails when a
+  query reads the table without it (`organizations_users_scope_test.exs`).
+  """
   def active(query) do
-    from([organizations_users: ou] in query,
-      where:
-        is_nil(ou.expires_at) or
-          ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')")
-    )
+    from([organizations_users: ou] in query, where: active_membership?(ou))
   end
 
   def where_organization_id(query, nil), do: query

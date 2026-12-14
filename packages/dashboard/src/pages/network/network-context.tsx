@@ -12,7 +12,8 @@ import {
   JSX,
   Show,
 } from 'solid-js';
-import { Button, useToast } from '@castmill/ui-common';
+import { Button } from '@castmill/ui-common';
+import { Navigate } from '@solidjs/router';
 import {
   NetworkService,
   NetworkSettings,
@@ -43,9 +44,14 @@ export const useNetworkContext = (): NetworkContextValue => {
   return ctx;
 };
 
-export const NetworkProvider: Component<{ children: JSX.Element }> = (
-  props
-) => {
+export const NetworkProvider: Component<{
+  children: JSX.Element;
+  /**
+   * The page is open to network managers too. They get no network settings
+   * or stats (admin-only); other pages send them to Organizations.
+   */
+  managerAccess?: boolean;
+}> = (props) => {
   const { t } = useI18n();
   const [loading, setLoading] = createSignal(true);
   const [error, setError] = createSignal<string | null>(null);
@@ -53,12 +59,21 @@ export const NetworkProvider: Component<{ children: JSX.Element }> = (
   const [stats, setStats] = createSignal<NetworkStats | null>(null);
 
   const isNetworkAdmin = () => store.network?.isAdmin ?? false;
+  const isNetworkManager = () => store.network?.role === 'manager';
+  const [managerView, setManagerView] = createSignal(false);
 
   const loadNetworkData = async () => {
     setLoading(true);
     setError(null);
 
     try {
+      if (!isNetworkAdmin() && isNetworkManager()) {
+        setManagerView(true);
+        setError(props.managerAccess ? null : 'manager_only');
+        setLoading(false);
+        return;
+      }
+
       if (!isNetworkAdmin()) {
         setError('not_admin');
         setLoading(false);
@@ -113,7 +128,18 @@ export const NetworkProvider: Component<{ children: JSX.Element }> = (
       </Show>
 
       {/* Error State */}
-      <Show when={!loading() && error() && error() !== 'not_admin'}>
+      <Show when={!loading() && error() === 'manager_only'}>
+        <Navigate href="/network/organizations" />
+      </Show>
+
+      <Show
+        when={
+          !loading() &&
+          error() &&
+          error() !== 'not_admin' &&
+          error() !== 'manager_only'
+        }
+      >
         <div class={styles['error-container']}>
           <div class={styles['error-icon']}>⚠️</div>
           <div class={styles['error-message']}>{error()}</div>
@@ -138,7 +164,9 @@ export const NetworkProvider: Component<{ children: JSX.Element }> = (
       </Show>
 
       {/* Main Content */}
-      <Show when={!loading() && !error() && settings()}>{props.children}</Show>
+      <Show when={!loading() && !error() && (settings() || managerView())}>
+        {props.children}
+      </Show>
     </NetworkContext.Provider>
   );
 };

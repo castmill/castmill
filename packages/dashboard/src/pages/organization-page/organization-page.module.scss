@@ -95,3 +95,12 @@
   gap: 0.5em 0.75em;
   min-width: 0;
 }
+
+// Role of a support member, followed by the "Support until" badge.
+.support-role {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25em 0.6em;
+  min-width: 0;
+}

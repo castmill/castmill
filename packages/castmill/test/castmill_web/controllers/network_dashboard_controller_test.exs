@@ -72,7 +72,8 @@ defmodule CastmillWeb.NetworkDashboardControllerTest do
       assert json_response(conn, 200) == %{
                "is_admin" => true,
                "network_id" => network.id,
-               "access" => "admin"
+               "access" => "admin",
+               "role" => "admin"
              }
     end
 
@@ -394,7 +395,7 @@ defmodule CastmillWeb.NetworkDashboardControllerTest do
         })
 
       assert json_response(conn, 403) == %{
-               "error" => "You must be a network admin to create organizations"
+               "error" => "You must be network staff to create organizations"
              }
 
       # Verify organization was not created

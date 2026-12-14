@@ -1,0 +1,140 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@solidjs/testing-library';
+import { I18nProvider } from '../../i18n';
+import { NetworkInviteModal } from './network-invite-modal';
+import { NetworkService } from '../../services/network.service';
+
+const toastSpies = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  info: vi.fn(),
+}));
+
+vi.mock('@castmill/ui-common', async () => ({
+  ...(await vi.importActual('@castmill/ui-common')),
+  useToast: () => toastSpies,
+}));
+
+vi.mock('../../services/network.service', () => ({
+  NetworkService: {
+    listOrganizations: vi.fn(),
+    inviteUserToOrganization: vi.fn(),
+  },
+}));
+
+const organization = {
+  id: 'org-1',
+  name: 'Acme',
+  inserted_at: '2024-01-01T00:00:00Z',
+  updated_at: '2024-01-01T00:00:00Z',
+};
+
+const renderModal = (
+  props: Partial<Parameters<typeof NetworkInviteModal>[0]> = {}
+) => {
+  const onClose = vi.fn();
+  const onInvited = vi.fn();
+  render(() => (
+    <I18nProvider>
+      <NetworkInviteModal onClose={onClose} onInvited={onInvited} {...props} />
+    </I18nProvider>
+  ));
+  return { onClose, onInvited };
+};
+
+const modal = async () => {
+  const overlay = await screen.findByTestId('modal-overlay');
+  await waitFor(() => expect(overlay.className).toMatch(/active/));
+  return within(overlay);
+};
+
+describe('NetworkInviteModal', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(NetworkService.listOrganizations).mockResolvedValue({
+      data: [organization],
+      pagination: { page: 1, page_size: 10, total_count: 1, total_pages: 1 },
+    });
+  });
+
+  it('lets network admins pick the organization', async () => {
+    renderModal();
+    const view = await modal();
+
+    expect(view.getByText('Organization')).toBeInTheDocument();
+    // Nothing to send before an organization and email are chosen.
+    expect(
+      view.getByRole('button', { name: 'Send Invitation' })
+    ).toBeDisabled();
+  });
+
+  it('rejects an invalid email address', async () => {
+    renderModal({ organization });
+    const view = await modal();
+
+    fireEvent.input(view.getByLabelText('Email Address'), {
+      target: { value: 'not-an-email' },
+    });
+    fireEvent.click(view.getByRole('button', { name: 'Send Invitation' }));
+
+    expect(
+      await view.findByText('Please enter a valid email address')
+    ).toBeInTheDocument();
+    expect(NetworkService.inviteUserToOrganization).not.toHaveBeenCalled();
+  });
+
+  it('shows the server error and stays open', async () => {
+    vi.mocked(NetworkService.inviteUserToOrganization).mockRejectedValue(
+      new Error('You can only invite to organizations you onboard')
+    );
+    const { onClose, onInvited } = renderModal({ organization });
+    const view = await modal();
+
+    fireEvent.input(view.getByLabelText('Email Address'), {
+      target: { value: 'owner@customer.com' },
+    });
+    fireEvent.click(view.getByRole('button', { name: 'Send Invitation' }));
+
+    expect(
+      await view.findByText('You can only invite to organizations you onboard')
+    ).toBeInTheDocument();
+    expect(toastSpies.error).toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onInvited).not.toHaveBeenCalled();
+  });
+
+  it('invites as admin by default and reports success', async () => {
+    vi.mocked(NetworkService.inviteUserToOrganization).mockResolvedValue({
+      success: true,
+      message: 'ok',
+    });
+    const { onClose, onInvited } = renderModal({ organization });
+    const view = await modal();
+
+    fireEvent.input(view.getByLabelText('Email Address'), {
+      target: { value: 'owner@customer.com' },
+    });
+    fireEvent.click(view.getByRole('button', { name: 'Send Invitation' }));
+
+    await waitFor(() => expect(onInvited).toHaveBeenCalled());
+    expect(NetworkService.inviteUserToOrganization).toHaveBeenCalledWith(
+      'org-1',
+      'owner@customer.com',
+      'admin'
+    );
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('closes with Cancel', async () => {
+    const { onClose } = renderModal({ organization });
+    const view = await modal();
+    fireEvent.click(view.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalled();
+  });
+});

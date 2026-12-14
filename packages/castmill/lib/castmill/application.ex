@@ -48,6 +48,7 @@ defmodule Castmill.Application do
           Castmill.Workers.JobRecovery.recover_all()
           Castmill.Workers.FeedMediaCleanup.ensure_scheduled()
           Castmill.Notifications.Email.ensure_scheduled()
+          Castmill.Workers.SupportAccessExpiry.ensure_scheduled()
         end)
       end
 
@@ -445,6 +446,9 @@ defmodule Castmill.Application do
 
         {:maintenance, "feed_media_cleanup"} ->
           Castmill.Workers.FeedMediaCleanup
+
+        {:maintenance, "support_access_expiry"} ->
+          Castmill.Workers.SupportAccessExpiry
 
         {:feed_media, _} ->
           Castmill.Workers.FeedMediaDownloader

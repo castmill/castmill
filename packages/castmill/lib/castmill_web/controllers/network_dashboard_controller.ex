@@ -8,11 +8,17 @@ defmodule CastmillWeb.NetworkDashboardController do
   - Getting network statistics
   - Listing network organizations and users
 
-  All endpoints require the user to be authenticated and be a network admin.
+  All endpoints require the user to be authenticated and be a network admin,
+  except those network managers may use too (see `get_staff_network_id/1`):
+  listing, creating and joining organizations (always with time-limited
+  support access, `Castmill.SupportAccess`) and, for organizations where
+  they hold an active support grant or that they created, inviting users
+  and managing those invitations.
   """
   use CastmillWeb, :controller
 
   alias Castmill.Networks
+  alias Castmill.SupportAccess
   alias Castmill.Organizations.Organization
   alias Castmill.Accounts.User
   alias Castmill.Repo
@@ -451,21 +457,33 @@ defmodule CastmillWeb.NetworkDashboardController do
   Only accessible to network admins.
   """
   def create_organization(conn, %{"organization" => org_params} = params) do
-    with {:ok, network_id} <- get_admin_network_id(conn),
-         {:ok, organization} <-
-           create_organization_for_network(
-             network_id,
-             org_params,
-             params["join"] in [true, "true"] && conn.assigns.current_user
-           ) do
+    user = conn.assigns.current_user
+
+    with {:ok, network_id, role} <- get_staff_network_id(conn),
+         join = creation_join(role, params),
+         {:ok, attrs} <- organization_attrs(role, network_id, org_params),
+         {:ok, organization, grant} <-
+           create_organization_for_network(attrs, user, join) do
+      if grant, do: SupportAccess.after_granted(grant)
+
       conn
       |> put_status(:created)
-      |> json(organization_to_json(organization))
+      |> json(Map.put(organization_to_json(organization), :support_access, grant_json(grant)))
     else
       {:error, :not_admin} ->
         conn
         |> put_status(:forbidden)
-        |> json(%{error: "You must be a network admin to create organizations"})
+        |> json(%{error: "You must be network staff to create organizations"})
+
+      {:error, :not_staff} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{error: "You must be network staff to create organizations"})
+
+      {:error, :parent_not_found} ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{errors: %{organization_id: ["is not an organization of your network"]}})
 
       {:error, changeset} ->
         conn
@@ -485,7 +503,11 @@ defmodule CastmillWeb.NetworkDashboardController do
   - search: Search term for organization name
   """
   def list_organizations(conn, params) do
-    with {:ok, network_id} <- get_admin_network_id(conn) do
+    with {:ok, network_id, _role} <- get_staff_network_id(conn) do
+      user_id = conn.assigns.current_user.id
+      grants = SupportAccess.active_grants_by_organization(user_id, network_id)
+      onboardable = SupportAccess.onboardable_organization_ids(user_id, network_id)
+
       page = parse_int(params["page"], 1)
       page_size = min(parse_int(params["page_size"], 10), 100)
       search = params["search"]
@@ -501,7 +523,17 @@ defmodule CastmillWeb.NetworkDashboardController do
       conn
       |> put_status(:ok)
       |> json(%{
-        data: Enum.map(organizations, &organization_to_json/1),
+        data:
+          Enum.map(organizations, fn organization ->
+            grant = grants[organization.id]
+
+            organization
+            |> organization_to_json()
+            |> Map.merge(%{
+              support_access: grant_json(grant),
+              can_onboard: SupportAccess.onboardable?(onboardable, organization.id)
+            })
+          end),
         pagination: %{
           page: page,
           page_size: page_size,
@@ -586,12 +618,13 @@ defmodule CastmillWeb.NetworkDashboardController do
           search: search
         )
 
-      admin_ids = network_id |> Networks.list_network_admins() |> MapSet.new(& &1.id)
+      staff_roles =
+        network_id |> Networks.list_network_staff() |> Map.new(fn {u, role} -> {u.id, role} end)
 
       conn
       |> put_status(:ok)
       |> json(%{
-        data: Enum.map(users, &user_to_json(&1, network_role(&1, admin_ids))),
+        data: Enum.map(users, &user_to_json(&1, Map.get(staff_roles, &1.id, :member))),
         pagination: %{
           page: page,
           page_size: page_size,
@@ -614,8 +647,14 @@ defmodule CastmillWeb.NetworkDashboardController do
   def list_invitations(conn, _params) do
     alias Castmill.Organizations
 
-    with {:ok, network_id} <- get_admin_network_id(conn) do
-      invitations = Organizations.list_invitations_for_network(network_id)
+    with {:ok, network_id, _role} <- get_staff_network_id(conn) do
+      onboardable =
+        SupportAccess.onboardable_organization_ids(conn.assigns.current_user.id, network_id)
+
+      invitations =
+        network_id
+        |> Organizations.list_invitations_for_network()
+        |> Enum.filter(&SupportAccess.onboardable?(onboardable, &1.organization_id))
 
       conn
       |> put_status(:ok)
@@ -635,8 +674,16 @@ defmodule CastmillWeb.NetworkDashboardController do
   def delete_invitation(conn, %{"id" => id}) do
     alias Castmill.Organizations
 
-    with {:ok, network_id} <- get_admin_network_id(conn),
-         {:ok, _invitation} <- Organizations.delete_invitation_for_network(id, network_id) do
+    user_id = conn.assigns[:current_user] && conn.assigns.current_user.id
+
+    with {:ok, network_id, _role} <- get_staff_network_id(conn),
+         {:ok, _invitation} <-
+           Organizations.delete_invitation_for_network(id, network_id, fn organization_id ->
+             SupportAccess.onboardable?(
+               SupportAccess.onboardable_organization_ids(user_id, network_id),
+               organization_id
+             )
+           end) do
       conn
       |> put_status(:ok)
       |> json(%{success: true, message: "Invitation deleted successfully"})
@@ -646,7 +693,7 @@ defmodule CastmillWeb.NetworkDashboardController do
         |> put_status(:not_found)
         |> json(%{error: "Invitation not found"})
 
-      {:error, :not_admin} ->
+      {:error, reason} when reason in [:not_admin, :forbidden] ->
         conn
         |> put_status(:forbidden)
         |> json(%{error: "You must be a network admin to delete invitations"})
@@ -664,13 +711,22 @@ defmodule CastmillWeb.NetworkDashboardController do
       }) do
     alias Castmill.Organizations
 
-    with {:ok, network_id} <- get_admin_network_id(conn),
+    with {:ok, network_id, staff_role} <- get_staff_network_id(conn),
          organization when not is_nil(organization) <- Organizations.get_organization(org_id),
          true <- organization.network_id == network_id,
+         true <-
+           SupportAccess.can_onboard?(conn.assigns.current_user.id, organization) ||
+             {:error, :not_admin},
+         :ok <- check_manager_invitee(staff_role, email, network_id),
          {:ok, token} <- Organizations.invite_user(org_id, email, role) do
+      # Only the invitee gets a manager's invitation link (by email): a
+      # manager holding it could accept it with their own account.
+      body = %{success: true, message: "Invitation sent successfully"}
+      body = if staff_role == :admin, do: Map.put(body, :token, token), else: body
+
       conn
       |> put_status(:created)
-      |> json(%{success: true, message: "Invitation sent successfully", token: token})
+      |> json(body)
     else
       nil ->
         conn
@@ -686,6 +742,14 @@ defmodule CastmillWeb.NetworkDashboardController do
         conn
         |> put_status(:forbidden)
         |> json(%{error: "You must be a network admin to invite users"})
+
+      {:error, :staff_invitee} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{
+          error: "Network managers cannot invite network staff; staff join with support access",
+          code: "staff_invitee"
+        })
 
       {:error, :already_member} ->
         conn
@@ -713,6 +777,16 @@ defmodule CastmillWeb.NetworkDashboardController do
         |> json(%{error: "Failed to send invitation", reason: inspect(reason)})
     end
   end
+
+  # Network managers get time-limited access only, so they may not invite
+  # network staff (themselves included): an accepted invitation would make
+  # the invitee a permanent member, maybe an admin. Their invitation links
+  # go only to the invitee (see invite_user_to_organization/2).
+  defp check_manager_invitee(:manager, email, network_id) do
+    if Networks.staff_email?(email, network_id), do: {:error, :staff_invitee}, else: :ok
+  end
+
+  defp check_manager_invitee(_role, _email, _network_id), do: :ok
 
   @doc """
   Makes a user of the network a network admin.
@@ -749,6 +823,34 @@ defmodule CastmillWeb.NetworkDashboardController do
     end
   end
 
+  @doc """
+  Sets a network member's role: `admin`, `manager` or `member`.
+  Only accessible to network admins. Admins cannot change their own role,
+  a network keeps at least one admin, and blocked users cannot become
+  staff. Users who stop being staff lose their support access.
+  """
+  def set_user_role(conn, %{"user_id" => user_id, "role" => role}) do
+    current_user = conn.assigns[:current_user]
+
+    with {:ok, network_id} <- get_admin_network_id(conn),
+         {:ok, role} <- parse_network_role(role),
+         {:ok, target} <- fetch_network_user(network_id, user_id),
+         :ok <- if(target.id == current_user.id, do: {:error, :self}, else: :ok),
+         :ok <- if(target.blocked_at && role != :member, do: {:error, :blocked}, else: :ok),
+         {:ok, _} <- Networks.set_network_role(target.id, network_id, role, current_user.id) do
+      json(conn, %{success: true, user: user_to_json(target, role)})
+    else
+      error -> network_role_error(conn, error)
+    end
+  end
+
+  def set_user_role(conn, _params), do: network_role_error(conn, {:error, :invalid_role})
+
+  defp parse_network_role(role) when role in ["admin", "manager", "member"],
+    do: {:ok, String.to_existing_atom(role)}
+
+  defp parse_network_role(_role), do: {:error, :invalid_role}
+
   defp demote_network_admin(user, network_id, actor_id) do
     case Networks.demote_from_network_admin(user.id, network_id, actor_id) do
       {:error, :not_admin} -> {:error, :not_network_admin}
@@ -781,6 +883,7 @@ defmodule CastmillWeb.NetworkDashboardController do
         :actor_not_admin -> {:forbidden, "You must be a network admin to manage network admins"}
         :not_found -> {:not_found, "User not found"}
         :self -> {:forbidden, "You cannot remove your own network admin role"}
+        :invalid_role -> {:unprocessable_entity, "Role must be admin, manager or member"}
         :blocked -> {:conflict, "Unblock this user before making them a network admin"}
         :not_network_admin -> {:conflict, "This user is not a network admin"}
         :last_admin -> {:conflict, "A network must keep at least one network admin"}
@@ -1047,17 +1150,19 @@ defmodule CastmillWeb.NetworkDashboardController do
     {:ok, %{is_admin: false, network_id: nil}}
   end
 
+  # The user's role in the current network (resolved from Origin). Managers
+  # get `network_id` and `role` so the dashboard shows them the network
+  # pages they may use.
   defp get_user_network_admin_status(user, network_id) do
-    # Check if user is admin of the current network (resolved from Origin)
-    if Networks.is_network_admin?(user.id, network_id) do
-      {:ok,
-       %{
-         is_admin: true,
-         network_id: network_id,
-         access: "admin"
-       }}
-    else
-      {:ok, %{is_admin: false, network_id: nil}}
+    case Networks.network_role(user.id, network_id) do
+      :admin ->
+        {:ok, %{is_admin: true, network_id: network_id, access: "admin", role: "admin"}}
+
+      :manager ->
+        {:ok, %{is_admin: false, network_id: network_id, access: "manager", role: "manager"}}
+
+      _ ->
+        {:ok, %{is_admin: false, network_id: nil}}
     end
   end
 
@@ -1144,44 +1249,131 @@ defmodule CastmillWeb.NetworkDashboardController do
     end
   end
 
-  defp create_organization_for_network(network_id, params, joining_user) do
+  # Network admins and managers, with their role. Managers may use only the
+  # endpoints that call this instead of get_admin_network_id/1.
+  defp get_staff_network_id(conn) do
+    user = conn.assigns[:current_user]
+    network_id = conn.assigns[:network_id]
+
+    case user && network_id && Networks.network_role(user.id, network_id) do
+      role when role in [:admin, :manager] -> {:ok, network_id, role}
+      _ -> {:error, :not_admin}
+    end
+  end
+
+  # How the creator joins a new organization: `support_days` gives them
+  # time-limited support access (always, for managers, with the network's
+  # default duration when missing); admins may instead join permanently
+  # (`join: true`) or not at all.
+  defp creation_join(:manager, params), do: {:support, params["support_days"]}
+
+  defp creation_join(:admin, params) do
+    cond do
+      present?(params["support_days"]) -> {:support, params["support_days"]}
+      params["join"] in [true, "true"] -> :permanent
+      true -> :none
+    end
+  end
+
+  defp present?(value), do: value not in [nil, ""]
+
+  # The organization fields the network dashboard may set. Only network
+  # admins may create a child organization (`organization_id`), and only of
+  # an organization of their network: members of a child reach what its
+  # parent shares with children.
+  @creatable_fields ~w(name default_role visibility_mode organization_id)
+
+  defp organization_attrs(:admin, network_id, params) do
+    attrs = params |> Map.take(@creatable_fields) |> Map.put("network_id", network_id)
+
+    case attrs["organization_id"] do
+      parent_id when parent_id in [nil, ""] ->
+        {:ok, Map.delete(attrs, "organization_id")}
+
+      parent_id ->
+        case fetch_network_organization(network_id, parent_id) do
+          {:ok, _parent} -> {:ok, attrs}
+          {:error, :not_found} -> {:error, :parent_not_found}
+        end
+    end
+  end
+
+  defp organization_attrs(_role, network_id, params),
+    do: {:ok, %{"name" => params["name"], "network_id" => network_id}}
+
+  defp create_organization_for_network(attrs, user, join) do
     alias Castmill.Organizations
 
-    org_attrs = Map.merge(params, %{"network_id" => network_id})
-
-    # The network admin only becomes an organization admin when asked to
-    # join; otherwise they invite the organization's users.
+    # Staff only become organization members when asked to join; otherwise
+    # they invite the organization's users.
     Repo.transaction(fn ->
-      with {:ok, organization} <- Organizations.create_organization(org_attrs),
-           {:ok, _} <- maybe_join(organization, joining_user) do
-        organization
+      with {:ok, organization} <- Organizations.create_organization(attrs) do
+        case join do
+          :none ->
+            {organization, nil}
+
+          :permanent ->
+            case Organizations.add_user(organization.id, user.id, :admin) do
+              {:ok, _} -> {organization, nil}
+              {:error, reason} -> Repo.rollback(reason)
+            end
+
+          {:support, days} ->
+            grant =
+              SupportAccess.grant_in_transaction(organization, user,
+                origin: :onboarding,
+                days: days,
+                actor_id: user.id
+              )
+
+            {organization, grant}
+        end
       else
         {:error, reason} -> Repo.rollback(reason)
       end
     end)
+    |> case do
+      {:ok, {organization, grant}} -> {:ok, organization, grant}
+      error -> error
+    end
   end
 
-  defp maybe_join(_organization, false), do: {:ok, nil}
+  defp grant_json(nil), do: nil
 
-  defp maybe_join(organization, user),
-    do: Castmill.Organizations.add_user(organization.id, user.id, :admin)
+  defp grant_json(grant) do
+    %{
+      grant_id: grant.id,
+      role: grant.role,
+      origin: grant.origin,
+      expires_at: grant.expires_at
+    }
+  end
 
   @doc """
-  Makes the current network admin an administrator of an organization in
-  their network, so they can work in it from the dashboard.
+  Lets network staff work in an organization of their network from the
+  dashboard. With `days`, they get time-limited support access
+  (`Castmill.SupportAccess`, role manager, clamped to the network's limits);
+  network managers always do, with the network's default duration when
+  `days` is missing. A network admin who leaves out `days` becomes a
+  permanent administrator.
   """
-  def join_organization(conn, %{"organization_id" => org_id}) do
+  def join_organization(conn, %{"organization_id" => org_id} = params) do
     user = conn.assigns[:current_user]
 
-    with {:ok, network_id} <- get_admin_network_id(conn),
+    with {:ok, network_id, role} <- get_staff_network_id(conn),
          {:ok, organization} <- fetch_network_organization(network_id, org_id),
-         {:ok, _} <- Castmill.Organizations.join(organization.id, user.id, :admin) do
-      json(conn, organization_to_json(organization))
+         {:ok, grant} <- join_as(role, organization, user, params["days"]) do
+      json(conn, Map.put(organization_to_json(organization), :support_access, grant_json(grant)))
     else
       {:error, :not_admin} ->
         conn
         |> put_status(:forbidden)
-        |> json(%{error: "You must be a network admin to join organizations"})
+        |> json(%{error: "You must be network staff to join organizations"})
+
+      {:error, :not_staff} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{error: "You must be network staff to join organizations"})
 
       {:error, :not_found} ->
         conn
@@ -1193,6 +1385,15 @@ defmodule CastmillWeb.NetworkDashboardController do
         |> put_status(:conflict)
         |> json(%{error: "You are already a member of this organization"})
     end
+  end
+
+  defp join_as(:admin, organization, user, days) when days in [nil, ""] do
+    with {:ok, _} <- Castmill.Organizations.join(organization.id, user.id, :admin),
+         do: {:ok, nil}
+  end
+
+  defp join_as(_role, organization, user, days) do
+    SupportAccess.grant(organization, user, origin: :network_join, days: days, actor_id: user.id)
   end
 
   defp fetch_network_organization(network_id, org_id) do
@@ -1273,9 +1474,6 @@ defmodule CastmillWeb.NetworkDashboardController do
       inserted_at: user.inserted_at
     }
   end
-
-  defp network_role(user, admin_ids),
-    do: if(MapSet.member?(admin_ids, user.id), do: :admin, else: :member)
 
   defp user_to_json_with_blocked(user) do
     %{

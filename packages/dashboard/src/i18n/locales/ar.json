@@ -486,11 +486,24 @@
           "too_many": "عدد القيم كبير جدًا."
         }
       },
-      "addMeAsAdmin": "أضفني كمسؤول",
       "join": "انضمام",
       "joinTitle": "الانضمام كمسؤول",
       "joinSuccess": "أنت الآن مسؤول عن {{name}}.",
-      "joinError": "تعذر الانضمام إلى المنظمة."
+      "joinError": "تعذر الانضمام إلى المنظمة.",
+      "joinTemporary": "انضمام مؤقت",
+      "joinTemporaryTitle": "الانضمام بوصول دعم",
+      "joinTemporaryDescription": "احصل على وصول دعم مؤقت إلى {{name}} بصفة مدير. ينتهي تلقائيًا.",
+      "joinTemporarySuccess": "لديك وصول دعم إلى {{name}} لمدة {{duration}}.",
+      "joinPermanent": "انضمام دائم",
+      "joinPermanentTitle": "الانضمام كمسؤول دائم",
+      "joinPermanentConfirmation": "هل تريد أن تصبح مسؤولًا دائمًا عن \"{{name}}\"؟ لن ينتهي وصولك. استخدم وصول الدعم المؤقت ما لم يطلب العميل ذلك.",
+      "myAccess": "وصولك",
+      "supportFor": "وصول دعم لمدة {{duration}}",
+      "accessNone": "بدون وصول",
+      "accessPermanent": "مسؤول دائم",
+      "yourAccess": "وصولك",
+      "member": "عضو",
+      "inviteDescription": "دعوة مستخدم إلى {{name}}."
     },
     "users": {
       "listTitle": "جميع المستخدمين",
@@ -507,8 +520,6 @@
       "inviteEmailLabel": "عنوان البريد الإلكتروني",
       "inviteEmailPlaceholder": "أدخل عنوان البريد الإلكتروني",
       "roleLabel": "الدور",
-      "roleAdmin": "مسؤول",
-      "roleMember": "عضو",
       "sendInvite": "إرسال الدعوة",
       "inviteSuccess": "تم إرسال الدعوة بنجاح",
       "inviteError": "فشل إرسال الدعوة",
@@ -529,18 +540,21 @@
       "deleteSuccess": "تم حذف المستخدم بنجاح",
       "deleteError": "فشل في حذف المستخدم",
       "networkRole": "الدور في الشبكة",
-      "networkAdmin": "مسؤول الشبكة",
-      "networkMember": "عضو",
-      "makeAdmin": "تعيين كمسؤول شبكة",
-      "makeAdminTitle": "تعيين كمسؤول شبكة",
-      "makeAdminConfirmation": "هل تريد تعيين \"{{name}}\" مسؤولاً للشبكة؟ سيتمكن من إدارة إعدادات هذه الشبكة ومنظماتها ومستخدميها وأدواتها.",
-      "makeAdminSuccess": "أصبح {{name}} مسؤولاً للشبكة",
-      "makeAdminError": "تعذر تعيين المستخدم مسؤولاً للشبكة",
-      "removeAdmin": "إزالة دور مسؤول الشبكة",
-      "removeAdminTitle": "إزالة مسؤول الشبكة",
-      "removeAdminConfirmation": "هل تريد إزالة \"{{name}}\" من مسؤولي الشبكة؟ سيبقى في الشبكة ويحتفظ بأدواره في المنظمات.",
-      "removeAdminSuccess": "لم يعد {{name}} مسؤولاً للشبكة",
-      "removeAdminError": "تعذرت إزالة دور مسؤول الشبكة"
+      "roles": {
+        "admin": "مسؤول الشبكة",
+        "manager": "مدير الشبكة",
+        "member": "عضو"
+      },
+      "roleDescriptions": {
+        "admin": "يدير إعدادات الشبكة ومؤسساتها ومستخدميها وأدواتها.",
+        "manager": "يرى مؤسسات الشبكة وينشئها ويعمل فيها بوصول دعم مؤقت.",
+        "member": "لا يمكنه الوصول إلى لوحة تحكم الشبكة."
+      },
+      "changeRole": "تغيير دور الشبكة",
+      "changeRoleTitle": "تغيير دور الشبكة",
+      "changeRoleDescription": "اختر دور الشبكة لـ \"{{name}}\".",
+      "changeRoleSuccess": "أصبح {{name}} الآن {{role}}",
+      "changeRoleError": "تعذر تغيير دور الشبكة"
     },
     "invitations": {
       "title": "دعوات الشبكة",
@@ -1029,6 +1043,43 @@
       "errorChildren": "لهذه المؤسسة مؤسسات فرعية. احذفها أولًا.",
       "errorName": "الاسم الذي كتبته لا يطابق اسم المؤسسة.",
       "errorGeneric": "تعذّر حذف المؤسسة. حاول مرة أخرى."
+    },
+    "supportAccess": {
+      "days": {
+        "one": "يوم واحد",
+        "other": "{{count}} أيام"
+      },
+      "badge": "دعم",
+      "badgeUntil": "دعم حتى {{date}}",
+      "badgeTitle": "وصول مؤقت لفريق دعم الشبكة",
+      "duration": "المدة",
+      "extend": "تمديد",
+      "extendTitle": "تمديد وصول الدعم",
+      "extendDescription": "امنح {{name}} وقتًا إضافيًا. يمكن أن يستمر وصول الدعم {{max}} كحد أقصى من الآن.",
+      "extendBy": "التمديد بمقدار",
+      "extendSuccess": "تم تمديد وصول الدعم لـ {{name}}",
+      "makePermanent": "جعله دائمًا",
+      "makePermanentTitle": "جعله عضوًا دائمًا",
+      "makePermanentDescription": "يصبح {{name}} عضوًا دائمًا بالدور الذي تختاره، وينتهي وصول الدعم الخاص به.",
+      "makePermanentSuccess": "أصبح {{name}} عضوًا دائمًا",
+      "end": "إنهاء الوصول",
+      "endTitle": "إنهاء وصول الدعم",
+      "endConfirmation": "هل تريد إنهاء وصول الدعم لـ {{name}}؟ سيفقد الوصول إلى هذه المؤسسة فورًا.",
+      "endSuccess": "تم إنهاء وصول الدعم لـ {{name}}",
+      "leave": "مغادرة",
+      "leaveTitle": "مغادرة المؤسسة",
+      "leaveConfirmation": "هل تريد إنهاء وصول الدعم الخاص بك إلى {{name}}؟ ستفقد الوصول فورًا.",
+      "bannerText": "لديك وصول دعم إلى {{name}} حتى {{date}}.",
+      "errors": {
+        "forbidden": "ليس لديك إذن بتغيير وصول الدعم هذا.",
+        "notActive": "انتهى وصول الدعم هذا بالفعل.",
+        "limitReached": "وصل وصول الدعم بالفعل إلى أقصى مدة.",
+        "generic": "تعذر تغيير وصول الدعم. يرجى المحاولة مرة أخرى."
+      },
+      "manage": "وصول الدعم",
+      "manageTitle": "وصول الدعم إلى {{name}}",
+      "manageDescription": "موظفو الشبكة الذين يمكنهم العمل في هذه المؤسسة لفترة محدودة.",
+      "noActive": "لا أحد لديه وصول دعم إلى هذه المؤسسة."
     }
   },
   "playlists": {
@@ -2024,6 +2075,24 @@
         "organizationDeleted": {
           "title": "تم حذف المؤسسة",
           "description": "تم حذف المؤسسة '{{organization_name}}' مع محتواها وشاشاتها."
+        },
+        "supportAccessGranted": {
+          "title": "تم منح وصول الدعم",
+          "description": "لدى {{user_name}} وصول دعم إلى {{organization_name}} حتى {{expires_at}}.",
+          "titleSelf": "تم منح وصول الدعم",
+          "descriptionSelf": "لديك وصول دعم إلى {{organization_name}} حتى {{expires_at}}."
+        },
+        "supportAccessExtended": {
+          "title": "تم تمديد وصول الدعم",
+          "description": "يستمر وصول الدعم لـ {{user_name}} إلى {{organization_name}} الآن حتى {{expires_at}}.",
+          "titleSelf": "تم تمديد وصول الدعم الخاص بك",
+          "descriptionSelf": "يستمر وصول الدعم الخاص بك إلى {{organization_name}} الآن حتى {{expires_at}}."
+        },
+        "supportAccessEnded": {
+          "title": "انتهى وصول الدعم",
+          "description": "انتهى وصول الدعم لـ {{user_name}} إلى {{organization_name}}.",
+          "titleSelf": "انتهى وصول الدعم الخاص بك",
+          "descriptionSelf": "انتهى وصول الدعم الخاص بك إلى {{organization_name}}."
         }
       }
     }
@@ -2211,9 +2280,7 @@
     },
     "noOrganizations": {
       "title": "لا توجد منظمات",
-      "description": "أنت لا تنتمي إلى أي منظمة في هذه الشبكة بعد. يرجى الاتصال بمسؤول الشبكة للحصول على حق الوصول.",
-      "networkAdminDescription": "أنت لا تنتمي إلى أي منظمة بعد. بصفتك مسؤول الشبكة، يمكنك إنشاء منظمات ودعوة أشخاص إليها، بما في ذلك نفسك.",
-      "manageOrganizations": "إدارة المنظمات"
+      "description": "أنت لا تنتمي إلى أي منظمة في هذه الشبكة بعد. يرجى الاتصال بمسؤول الشبكة للحصول على حق الوصول."
     }
   },
   "aspectRatio": {

@@ -10,6 +10,10 @@ import { notificationsService } from '../../services/notifications.service';
 import { NotificationDialog } from '../notification-dialog/notification-dialog';
 import { getUser } from '../auth';
 import { store } from '../../store';
+import {
+  dropOrganization,
+  reloadOrganizations,
+} from '../../utils/organization-membership';
 import './notification-bell.scss';
 
 interface NotificationBellProps {}
@@ -77,6 +81,18 @@ const NotificationBell: Component<NotificationBellProps> = () => {
     // change the unread count even while the dialog is closed.
     notifChannel.on('notifications_deleted', (payload: any) => {
       updateUnreadCount(payload.unread_count);
+    });
+
+    // A membership ended (support access expired, member removed) or
+    // started: update the organization switcher. Leaving the current
+    // organization redirects to another one.
+    notifChannel.on('membership_ended', (payload: any) => {
+      if (payload?.organization_id) dropOrganization(payload.organization_id);
+    });
+    notifChannel.on('membership_started', () => {
+      reloadOrganizations().catch((error) =>
+        console.error('Failed to reload organizations:', error)
+      );
     });
 
     setChannel(notifChannel);

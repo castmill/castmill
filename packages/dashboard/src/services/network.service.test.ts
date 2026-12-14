@@ -456,6 +456,27 @@ describe('NetworkService', () => {
       expect(result.id).toBe('org-new');
     });
 
+    it('sends support_days for time-limited support access', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 201,
+        json: () => Promise.resolve({ id: 'org-new', name: 'New' }),
+      });
+
+      await NetworkService.createOrganization('New', { supportDays: 14 });
+
+      expect(mockFetch).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          body: JSON.stringify({
+            organization: { name: 'New' },
+            join: false,
+            support_days: 14,
+          }),
+        })
+      );
+    });
+
     it('throws error for non-admin user', async () => {
       mockFetch.mockResolvedValueOnce({
         ok: false,
@@ -500,6 +521,24 @@ describe('NetworkService', () => {
         expect.objectContaining({ method: 'POST' })
       );
       expect(result).toEqual({ id: 'org-1', name: 'Acme' });
+    });
+
+    it('sends days for time-limited support access', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ id: 'org-1', name: 'Acme' }),
+      });
+
+      await NetworkService.joinOrganization('org-1', 7);
+
+      expect(mockFetch).toHaveBeenCalledWith(
+        expect.stringContaining('/dashboard/network/organizations/org-1/join'),
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ days: 7 }),
+        })
+      );
     });
 
     it('throws the server error when already a member', async () => {
@@ -576,13 +615,10 @@ describe('NetworkService', () => {
     });
   });
 
-  describe('network admin roles', () => {
-    it.each([
-      ['makeNetworkAdmin', 'POST', 'admin'],
-      ['removeNetworkAdmin', 'DELETE', 'member'],
-    ] as const)(
-      '%s sends %s to the user’s admin role',
-      async (method, httpMethod, role) => {
+  describe('network roles', () => {
+    it.each(['admin', 'manager', 'member'] as const)(
+      'setNetworkRole sends PUT with role %s',
+      async (role) => {
         const user = {
           id: 'user-1',
           name: 'User 1',
@@ -596,11 +632,14 @@ describe('NetworkService', () => {
           json: () => Promise.resolve({ success: true, user }),
         });
 
-        const result = await NetworkService[method]('user-1');
+        const result = await NetworkService.setNetworkRole('user-1', role);
 
         expect(mockFetch).toHaveBeenCalledWith(
-          expect.stringContaining('/dashboard/network/users/user-1/admin'),
-          expect.objectContaining({ method: httpMethod })
+          expect.stringContaining('/dashboard/network/users/user-1/role'),
+          expect.objectContaining({
+            method: 'PUT',
+            body: JSON.stringify({ role }),
+          })
         );
         expect(result.user.role).toBe(role);
       }
@@ -616,9 +655,9 @@ describe('NetworkService', () => {
           }),
       });
 
-      await expect(NetworkService.removeNetworkAdmin('me')).rejects.toThrow(
-        'You cannot remove your own network admin role'
-      );
+      await expect(
+        NetworkService.setNetworkRole('me', 'member')
+      ).rejects.toThrow('You cannot remove your own network admin role');
     });
   });
 

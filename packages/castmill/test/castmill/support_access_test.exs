@@ -1,0 +1,532 @@
+defmodule Castmill.SupportAccessTest do
+  use Castmill.DataCase
+
+  import Castmill.NetworksFixtures
+  import Castmill.OrganizationsFixtures
+  import Castmill.TeamsFixtures
+  import Castmill.MediasFixtures
+
+  alias Castmill.{Accounts, Networks, Organizations, Quotas, SupportAccess, Teams}
+  alias Castmill.Authorization.ResourceAccess
+  alias Castmill.Notifications.Notification
+  alias Castmill.Organizations.OrganizationsUsers
+  alias Castmill.Protocol.Access
+  alias Castmill.SupportAccess.{SupportGrant, SupportGrantEvent}
+
+  setup do
+    network = network_fixture()
+    organization = organization_fixture(%{network_id: network.id, name: "Customer"})
+    customer = user_fixture(%{network_id: network.id})
+    {:ok, _} = Organizations.add_user(organization.id, customer.id, :admin)
+    manager = user_fixture(%{network_id: network.id, network_role: :manager})
+    network_admin = user_fixture(%{network_id: network.id, network_role: :admin})
+
+    %{
+      network: network,
+      organization: organization,
+      customer: customer,
+      manager: manager,
+      network_admin: network_admin
+    }
+  end
+
+  defp grant!(organization, user, opts \\ []) do
+    {:ok, grant} =
+      SupportAccess.grant(organization, user, Keyword.put_new(opts, :actor_id, user.id))
+
+    grant
+  end
+
+  # Moves a grant (and its membership) to the past without running the sweeper.
+  defp expire!(grant) do
+    past = DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second)
+
+    from(g in SupportGrant, where: g.id == ^grant.id) |> Repo.update_all(set: [expires_at: past])
+
+    from(ou in OrganizationsUsers, where: ou.support_grant_id == ^grant.id)
+    |> Repo.update_all(set: [expires_at: past])
+
+    Repo.get!(SupportGrant, grant.id)
+  end
+
+  defp events(grant), do: grant.id |> SupportAccess.list_events() |> Enum.map(& &1.event)
+
+  describe "grant/3" do
+    test "creates an active grant, a support membership and an event", %{
+      organization: org,
+      manager: manager
+    } do
+      grant = grant!(org, manager, origin: :onboarding, days: 5)
+
+      assert %SupportGrant{status: "active", role: :manager, origin: "onboarding"} = grant
+      assert grant.user_name == manager.name and grant.organization_name == "Customer"
+      assert DateTime.diff(grant.expires_at, grant.starts_at) == 5 * 86_400
+
+      membership = Organizations.get_organizations_user(org.id, manager.id)
+      assert membership.support_grant_id == grant.id
+      assert membership.expires_at == grant.expires_at
+      assert membership.role == :manager
+      assert Organizations.get_user_role(org.id, manager.id) == :manager
+      refute Organizations.is_admin?(org.id, manager.id)
+      assert events(grant) == ["activated"]
+      assert SupportAccess.active_grant(org.id, manager.id).id == grant.id
+
+      assert Repo.exists?(
+               from(n in Notification,
+                 where: n.organization_id == ^org.id and n.type == "support_access_granted"
+               )
+             )
+    end
+
+    test "clamps the duration to the network's limits", %{organization: org, manager: manager} do
+      assert SupportAccess.limits(org.network_id) == %{default_days: 14, max_days: 30}
+      grant = grant!(org, manager, days: 365)
+      assert DateTime.diff(grant.expires_at, grant.starts_at) == 30 * 86_400
+
+      assert SupportAccess.clamp_days(nil, org.network_id) == 14
+      assert SupportAccess.clamp_days("0", org.network_id) == 1
+      assert SupportAccess.clamp_days("7", org.network_id) == 7
+      assert SupportAccess.clamp_days("x", org.network_id) == 14
+    end
+
+    test "never grants admin", %{organization: org, manager: manager} do
+      assert {:error, :invalid_role} = SupportAccess.grant(org, manager, role: :admin)
+      assert {:error, :invalid_role} = SupportAccess.grant(org, manager, role: :nope)
+      refute SupportGrant.allowed_role?(:admin)
+      assert SupportGrant.allowed_role?(:guest)
+      assert {:ok, %{role: :editor}} = SupportAccess.grant(org, manager, role: :editor)
+    end
+
+    test "only staff of the organization's network", %{organization: org, customer: customer} do
+      member = user_fixture(%{network_id: org.network_id})
+      other_network = network_fixture()
+      outsider = user_fixture(%{network_id: other_network.id, network_role: :admin})
+
+      assert {:error, :not_staff} = SupportAccess.grant(org, member)
+      assert {:error, :not_staff} = SupportAccess.grant(org, outsider)
+      refute Networks.is_network_member?(outsider.id, org.network_id)
+
+      # A permanent member is never replaced by a grant
+      {:ok, _} = Networks.set_network_role(customer.id, org.network_id, :manager)
+      assert {:error, :already_member} = SupportAccess.grant(org, customer)
+    end
+
+    test "a second grant while one is active is refused", %{organization: org, manager: manager} do
+      grant!(org, manager)
+      assert {:error, :already_member} = SupportAccess.grant(org, manager)
+    end
+  end
+
+  describe "expiry" do
+    test "an expired support membership gives nothing before the sweeper runs", %{
+      organization: org,
+      manager: manager
+    } do
+      media = media_fixture(%{organization_id: org.id})
+      grant = org |> grant!(manager) |> expire!()
+
+      assert grant.status == "active"
+      refute Organizations.get_user_role(org.id, manager.id)
+
+      assert {:ok, false} =
+               ResourceAccess.check_resource_access(manager.id, org.id, :medias, :list)
+
+      assert {:ok, false} = Access.canAccess(org, manager, :read)
+      assert {:ok, false} = Castmill.Resources.canAccessResource(media, manager, :show)
+      refute org.id in Enum.map(Organizations.list_user_organizations(manager.id), & &1.id)
+
+      refute Enum.any?(
+               Organizations.list_users(%{organization_id: org.id}),
+               &(&1.user_id == manager.id)
+             )
+    end
+
+    test "the sweeper ends due grants once, removes teams and notifies", %{
+      organization: org,
+      manager: manager
+    } do
+      grant = grant!(org, manager)
+      team = team_fixture(%{organization_id: org.id})
+      {:ok, _} = Teams.add_user_to_team(team.id, manager.id, :member)
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "users:#{manager.id}")
+      expire!(grant)
+
+      assert %{grants: 1} = SupportAccess.expire_due()
+      assert %{grants: 0, memberships: 0} = SupportAccess.sweep()
+
+      ended = Repo.get!(SupportGrant, grant.id)
+      assert %{status: "ended", end_reason: "expired", ended_by_id: nil} = ended
+      assert events(grant) == ["activated", "expired"]
+
+      refute Repo.exists?(
+               from(ou in OrganizationsUsers,
+                 where: ou.organization_id == ^org.id and ou.user_id == ^manager.id
+               )
+             )
+
+      refute Repo.exists?(
+               from(tu in Teams.TeamsUsers,
+                 where: tu.team_id == ^team.id and tu.user_id == ^manager.id
+               )
+             )
+
+      org_id = org.id
+      assert_receive {:membership_ended, ^org_id}
+
+      assert Repo.exists?(
+               from(n in Notification,
+                 where: n.organization_id == ^org.id and n.type == "support_access_ended"
+               )
+             )
+    end
+
+    test "the sweeper deletes expired memberships of time-limited invitations", %{
+      organization: org
+    } do
+      user = user_fixture(%{network_id: org.network_id})
+      past = DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second)
+      {:ok, _} = Organizations.add_user(org.id, user.id, :member)
+
+      from(ou in OrganizationsUsers, where: ou.user_id == ^user.id)
+      |> Repo.update_all(set: [expires_at: past])
+
+      assert %{memberships: 1} = SupportAccess.expire_due()
+      refute Repo.exists?(from(ou in OrganizationsUsers, where: ou.user_id == ^user.id))
+    end
+
+    test "the sweeper job runs the sweep", %{organization: org, manager: manager} do
+      grant = org |> grant!(manager) |> expire!()
+
+      assert :ok =
+               Castmill.Workers.SupportAccessExpiry.process(%BullMQ.Job{
+                 id: "1",
+                 name: "support_access_expiry",
+                 data: %{},
+                 queue_name: "maintenance"
+               })
+
+      assert Repo.get!(SupportGrant, grant.id).status == "ended"
+    end
+  end
+
+  describe "end_grant/3" do
+    test "works on the user's last organization and only once", %{
+      organization: org,
+      manager: manager,
+      customer: customer
+    } do
+      grant = grant!(org, manager)
+
+      assert {:ok, %{end_reason: "revoked"}} =
+               SupportAccess.end_grant(grant, :revoked, customer.id)
+
+      assert {:error, :not_active} = SupportAccess.end_grant(grant, :revoked, customer.id)
+      refute Organizations.get_user_role(org.id, manager.id)
+      assert Accounts.get_user(manager.id)
+      assert events(grant) == ["activated", "revoked"]
+
+      # The support person is told (in the app) that someone else ended it
+      assert Repo.exists?(
+               from(n in Notification,
+                 where: n.user_id == ^manager.id and n.type == "support_access_ended"
+               )
+             )
+    end
+
+    test "remove_user/3 ends the grant of a support member", %{
+      organization: org,
+      manager: manager,
+      customer: customer
+    } do
+      grant = grant!(org, manager)
+      assert {:ok, _} = Organizations.remove_user(org.id, manager.id, actor_id: customer.id)
+      assert %{end_reason: "revoked"} = Repo.get!(SupportGrant, grant.id)
+
+      grant = grant!(org, manager)
+      assert {:ok, _} = Organizations.remove_user(org.id, manager.id, actor_id: manager.id)
+      assert %{end_reason: "left"} = Repo.get!(SupportGrant, grant.id)
+    end
+
+    test "remove_user/3 needs the right to end the grant", %{organization: org, manager: manager} do
+      grant = grant!(org, manager)
+
+      # An admin whose own membership is time-limited may not revoke it
+      temporary_admin = user_fixture(%{network_id: org.network_id})
+      {:ok, _} = Organizations.add_user(org.id, temporary_admin.id, :admin)
+
+      from(ou in OrganizationsUsers, where: ou.user_id == ^temporary_admin.id)
+      |> Repo.update_all(set: [expires_at: DateTime.add(DateTime.utc_now(), 3600)])
+
+      assert {:error, :forbidden} =
+               Organizations.remove_user(org.id, manager.id, actor_id: temporary_admin.id)
+
+      assert {:error, :forbidden} = Organizations.remove_user(org.id, manager.id, actor_id: nil)
+      assert Repo.get!(SupportGrant, grant.id).status == "active"
+
+      # Trusted callers (no actor) revoke it
+      assert {:ok, _} = Organizations.remove_user(org.id, manager.id)
+      assert %{end_reason: "revoked", ended_by_id: nil} = Repo.get!(SupportGrant, grant.id)
+    end
+
+    test "a grant swept after the user became a member again keeps the membership", %{
+      organization: org,
+      manager: manager
+    } do
+      grant = org |> grant!(manager) |> expire!()
+      {:ok, token} = Organizations.invite_user(org.id, manager.email, :editor)
+      assert {:ok, _} = Organizations.accept_invitation(token, manager.id)
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "users:#{manager.id}")
+
+      assert %{grants: 1} = SupportAccess.expire_due()
+      assert %{end_reason: "expired"} = Repo.get!(SupportGrant, grant.id)
+      assert Organizations.get_user_role(org.id, manager.id) == :editor
+      refute_receive {:membership_ended, _}
+    end
+
+    test "update_role/3 keeps a support member's role", %{organization: org, manager: manager} do
+      grant!(org, manager)
+      assert {:error, :support_member} = Organizations.update_role(org.id, manager.id, :admin)
+    end
+  end
+
+  describe "extend/3" do
+    test "extends up to the maximum from now", %{
+      organization: org,
+      manager: manager,
+      customer: customer
+    } do
+      grant = grant!(org, manager, days: 10)
+      assert {:ok, extended} = SupportAccess.extend(grant, 5, customer.id)
+      assert DateTime.diff(extended.expires_at, grant.expires_at) == 5 * 86_400
+
+      assert Organizations.get_organizations_user(org.id, manager.id).expires_at ==
+               extended.expires_at
+
+      assert {:ok, capped} = SupportAccess.extend(extended, 30, customer.id)
+
+      assert DateTime.diff(capped.expires_at, capped.starts_at) in (30 * 86_400)..(30 * 86_400 + 5)
+
+      assert {:error, :limit_reached} = SupportAccess.extend(capped, 1, customer.id)
+      assert events(grant) == ["activated", "extended", "extended"]
+    end
+
+    test "an expired grant cannot be extended", %{organization: org, manager: manager} do
+      grant = org |> grant!(manager) |> expire!()
+      assert {:error, :not_active} = SupportAccess.extend(grant, 1, nil)
+      {:ok, _} = SupportAccess.end_grant(grant, :expired, nil)
+      assert {:error, :not_active} = SupportAccess.extend(grant, 1, nil)
+    end
+  end
+
+  describe "convert/3" do
+    test "makes the support member permanent with any role", %{
+      organization: org,
+      manager: manager,
+      customer: customer
+    } do
+      grant = grant!(org, manager)
+      assert Quotas.get_quota_used_for_organization(org.id, OrganizationsUsers) == 1
+
+      assert {:ok, %{end_reason: "converted"}} =
+               SupportAccess.convert(grant, "admin", customer.id)
+
+      assert %{role: :admin, expires_at: nil, support_grant_id: nil} =
+               Organizations.get_organizations_user(org.id, manager.id)
+
+      assert Quotas.get_quota_used_for_organization(org.id, OrganizationsUsers) == 2
+      assert {:error, :invalid_role} = SupportAccess.convert(grant, "boss", customer.id)
+      assert {:error, :not_active} = SupportAccess.convert(grant, "admin", customer.id)
+    end
+
+    test "needs room in the users quota", %{organization: org, manager: manager, customer: c} do
+      grant = grant!(org, manager)
+      Quotas.add_quota_to_organization(org.id, :users, 1)
+      assert {:error, :quota_exceeded} = SupportAccess.convert(grant, :member, c.id)
+      assert Repo.get!(SupportGrant, grant.id).status == "active"
+    end
+  end
+
+  describe "exclusions" do
+    test "support members are not admins and do not use the users quota", %{
+      organization: org,
+      manager: manager,
+      customer: customer
+    } do
+      grant!(org, manager)
+      assert Quotas.get_quota_used_for_organization(org.id, OrganizationsUsers) == 1
+      assert Organizations.permanent_admin?(org.id, customer.id)
+      refute Organizations.permanent_admin?(org.id, manager.id)
+      assert Organizations.has_permanent_admin?(org.id)
+    end
+
+    test "deleting a support person's account ends their grants", %{
+      organization: org,
+      manager: manager
+    } do
+      grant = grant!(org, manager)
+      assert {:ok, _} = Accounts.delete_user(manager.id)
+      ended = Repo.get!(SupportGrant, grant.id)
+      assert %{status: "ended", end_reason: "account_deleted", user_id: nil} = ended
+      assert ended.user_email == manager.email
+      assert Organizations.get_organization(org.id)
+    end
+
+    test "an organization left with only support staff goes with its last user", %{
+      organization: org,
+      manager: manager,
+      customer: customer
+    } do
+      grant = grant!(org, manager)
+      assert {:ok, _} = Accounts.delete_user(customer.id)
+      refute Organizations.get_organization(org.id)
+
+      assert %{status: "ended", end_reason: "cancelled", organization_id: nil} =
+               Repo.get!(SupportGrant, grant.id)
+    end
+
+    test "losing staff status ends the user's grants in the network", %{
+      organization: org,
+      manager: manager,
+      network_admin: admin
+    } do
+      grant = grant!(org, manager)
+      assert {:ok, _} = Networks.set_network_role(manager.id, org.network_id, :member, admin.id)
+      assert %{end_reason: "staff_removed"} = Repo.get!(SupportGrant, grant.id)
+
+      {:ok, _} = Networks.set_network_role(manager.id, org.network_id, :manager, admin.id)
+      grant = grant!(org, manager)
+      assert {:ok, _} = Networks.remove_user_from_network(manager.id, org.network_id)
+      assert %{end_reason: "staff_removed"} = Repo.get!(SupportGrant, grant.id)
+    end
+
+    test "grants read the network role under a lock", %{
+      organization: org,
+      manager: manager,
+      customer: customer
+    } do
+      assert Networks.lock_network_role(manager.id, org.network_id) == :manager
+      assert Networks.lock_network_role(customer.id, org.network_id) == :member
+      assert Networks.lock_network_role(Ecto.UUID.generate(), org.network_id) == nil
+    end
+  end
+
+  describe "network roles" do
+    test "set_network_role/5 keeps an admin and checks the actor", %{
+      network: network,
+      manager: manager,
+      network_admin: admin
+    } do
+      assert Networks.network_role(manager.id, network.id) == :manager
+      assert Networks.is_network_staff?(manager.id, network.id)
+      refute Networks.is_network_admin?(manager.id, network.id)
+
+      assert {:error, :actor_not_admin} =
+               Networks.set_network_role(admin.id, network.id, :member, manager.id)
+
+      assert {:error, :self} = Networks.set_network_role(admin.id, network.id, :manager, admin.id)
+      assert {:error, :last_admin} = Networks.set_network_role(admin.id, network.id, :manager)
+      assert {:error, :invalid_role} = Networks.set_network_role(admin.id, network.id, :owner)
+
+      assert {:error, :not_admin} =
+               Networks.demote_from_network_admin(manager.id, network.id, admin.id)
+
+      assert {:ok, _} = Networks.promote_to_network_admin(manager.id, network.id, admin.id)
+      assert {:ok, _} = Networks.demote_from_network_admin(manager.id, network.id, admin.id)
+      assert Networks.network_role(manager.id, network.id) == :member
+
+      assert [{%{id: id}, :admin}] = Networks.list_network_staff(network.id)
+      assert id == admin.id
+    end
+  end
+
+  describe "authorize/3" do
+    test "who may do what", %{
+      organization: org,
+      manager: manager,
+      customer: customer,
+      network_admin: admin
+    } do
+      grant = grant!(org, manager)
+      member = user_fixture(%{network_id: org.network_id})
+      {:ok, _} = Organizations.add_user(org.id, member.id, :member)
+
+      assert :ok = SupportAccess.authorize(grant, member.id, :view)
+      assert :ok = SupportAccess.authorize(grant, admin.id, :view)
+      assert {:ok, :left} = SupportAccess.authorize(grant, manager.id, :end)
+      assert {:ok, :revoked} = SupportAccess.authorize(grant, customer.id, :end)
+      assert {:ok, :revoked} = SupportAccess.authorize(grant, admin.id, :end)
+      assert {:error, :forbidden} = SupportAccess.authorize(grant, member.id, :end)
+      assert :ok = SupportAccess.authorize(grant, customer.id, :extend)
+      assert {:error, :forbidden} = SupportAccess.authorize(grant, manager.id, :extend)
+      # Network admins extend only while the organization has no permanent admin
+      assert {:error, :forbidden} = SupportAccess.authorize(grant, admin.id, :extend)
+      assert :ok = SupportAccess.authorize(grant, customer.id, :convert)
+      assert {:error, :forbidden} = SupportAccess.authorize(grant, admin.id, :convert)
+
+      new_org = organization_fixture(%{network_id: org.network_id})
+      onboarding = grant!(new_org, manager, origin: :onboarding)
+      assert :ok = SupportAccess.authorize(onboarding, admin.id, :extend)
+    end
+
+    test "managers onboard organizations they created or hold a grant in", %{
+      organization: org,
+      manager: manager,
+      network_admin: admin
+    } do
+      refute SupportAccess.can_onboard?(manager.id, org)
+      assert SupportAccess.can_onboard?(admin.id, org)
+      grant = grant!(org, manager)
+      assert SupportAccess.can_onboard?(manager.id, org)
+      {:ok, _} = SupportAccess.end_grant(grant, :left, manager.id)
+      refute SupportAccess.can_onboard?(manager.id, org)
+
+      created = organization_fixture(%{network_id: org.network_id})
+      onboarding = grant!(created, manager, origin: :onboarding)
+      {:ok, _} = SupportAccess.end_grant(onboarding, :left, manager.id)
+      assert SupportAccess.can_onboard?(manager.id, created)
+      assert SupportAccess.onboardable_organization_ids(admin.id, org.network_id) == :all
+      refute SupportAccess.can_onboard?(user_fixture().id, org)
+    end
+  end
+
+  test "events are append-only", %{organization: org, manager: manager} do
+    grant = grant!(org, manager)
+
+    assert_raise Postgrex.Error, ~r/append-only/, fn ->
+      Repo.update_all(from(e in SupportGrantEvent, where: e.grant_id == ^grant.id),
+        set: [event: "revoked"]
+      )
+    end
+  end
+
+  test "deleting an organization ends its grants and keeps them", %{
+    organization: org,
+    manager: manager
+  } do
+    grant = grant!(org, manager)
+    {:ok, _} = Organizations.delete_organization(org)
+
+    assert %{status: "ended", end_reason: "cancelled", organization_id: nil} =
+             Repo.get!(SupportGrant, grant.id)
+
+    assert events(grant) == ["activated", "cancelled"]
+  end
+
+  test "list_for_org/1 splits active grants and history", %{
+    organization: org,
+    manager: manager,
+    network_admin: admin
+  } do
+    first = grant!(org, manager)
+    {:ok, _} = SupportAccess.end_grant(first, :left, manager.id)
+    second = grant!(org, admin)
+
+    assert %{active: [%{id: active_id}], history: [%{id: history_id}]} =
+             SupportAccess.list_for_org(org.id)
+
+    assert {active_id, history_id} == {second.id, first.id}
+    assert SupportAccess.get_grant(org.id, first.id).id == first.id
+    refute SupportAccess.get_grant(org.id, "bad")
+    refute SupportAccess.active_grant("bad", manager.id)
+  end
+end

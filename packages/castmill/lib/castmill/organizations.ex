@@ -4,6 +4,8 @@ defmodule Castmill.Organizations do
   """
 
   import Ecto.Query, warn: false
+
+  require Castmill.Organizations.OrganizationsUsers
   alias Castmill.Repo
 
   alias Castmill.Organizations.Organization
@@ -112,9 +114,7 @@ defmodule Castmill.Organizations do
         join: o in Organization,
         on: ou.organization_id == o.id,
         where: ou.user_id == ^user_id,
-        where:
-          is_nil(ou.expires_at) or
-            ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')"),
+        where: OrganizationsUsers.active_membership?(ou),
         select: o
       )
 
@@ -305,6 +305,9 @@ defmodule Castmill.Organizations do
 
     Enum.each(devices, &Repo.delete!/1)
 
+    # Support grants are kept as the audit record; they end with it.
+    Castmill.SupportAccess.end_organization_grants(id)
+
     # Feed media records are kept (unlinked) when an organization goes;
     # delete them, their stored objects are recorded above.
     Repo.delete_all(from(m in Castmill.Feeds.FeedMedia, where: m.organization_id == ^id))
@@ -337,6 +340,8 @@ defmodule Castmill.Organizations do
   def after_organization_removed(%Organization{} = organization, removed, opts \\ []) do
     # Players reset now that their devices are gone.
     Enum.each(removed.devices, &Castmill.Devices.broadcast_removal/1)
+
+    Enum.each(removed.members, &broadcast_membership_ended(&1, organization.id))
 
     # Organization notifications cannot reference the deleted
     # organization: each former member is told directly instead.
@@ -378,6 +383,7 @@ defmodule Castmill.Organizations do
       left_join: a in Castmill.Agents.Agent,
       on: a.user_id == ou.user_id and a.organization_id == ^organization_id,
       where: ou.organization_id == ^organization_id and is_nil(a.id),
+      where: OrganizationsUsers.active_membership?(ou),
       select: ou.user_id
     )
     |> Repo.all()
@@ -516,6 +522,21 @@ defmodule Castmill.Organizations do
     role == :admin
   end
 
+  @doc """
+  Whether the user is a permanent admin of the organization: not a
+  temporary member and not network support staff. Only they may manage
+  support access (see `Castmill.SupportAccess`).
+  """
+  def permanent_admin?(organization_id, user_id) do
+    case get_organizations_user(organization_id, user_id) do
+      %OrganizationsUsers{role: :admin, expires_at: nil, support_grant_id: nil} -> true
+      _ -> false
+    end
+  end
+
+  @doc "Whether the organization has a permanent (human) admin."
+  def has_permanent_admin?(organization_id), do: count_org_admins(organization_id, true) > 0
+
   def is_manager?(organization_id, user_id) do
     role = get_user_role(organization_id, user_id)
     role == :manager
@@ -584,9 +605,7 @@ defmodule Castmill.Organizations do
   defp expired_membership?(organization_id, user_id) do
     from(ou in OrganizationsUsers,
       where: ou.organization_id == ^organization_id and ou.user_id == ^user_id,
-      where:
-        not is_nil(ou.expires_at) and
-          ou.expires_at <= fragment("(statement_timestamp() AT TIME ZONE 'UTC')")
+      where: not OrganizationsUsers.active_membership?(ou)
     )
     |> Repo.exists?()
   end
@@ -667,8 +686,7 @@ defmodule Castmill.Organizations do
               where:
                 oua.user_id == ^user_id and oua.access == ^"#{resource_type}:#{action}" and
                   (o.id == ^organization_id or o.organization_id == ^organization_id) and
-                  (is_nil(ou.user_id) or is_nil(ou.expires_at) or
-                     ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')")),
+                  (is_nil(ou.user_id) or OrganizationsUsers.active_membership?(ou)),
               select: oua
             )
 
@@ -742,6 +760,8 @@ defmodule Castmill.Organizations do
         user_id: ou.user_id,
         role: ou.role,
         expires_at: ou.expires_at,
+        support: not is_nil(ou.support_grant_id),
+        support_grant_id: ou.support_grant_id,
         inserted_at: ou.inserted_at,
         user: %{
           id: u.id,
@@ -902,6 +922,12 @@ defmodule Castmill.Organizations do
   def invite_user(organization_id, email, role, membership_duration_seconds),
     do: do_invite_user(organization_id, email, role, membership_duration_seconds)
 
+  @doc false
+  # Whether one more person fits in the organization's `users` quota, with
+  # its pending invitations; call it under `lock_members/1`.
+  def room_for_member?(organization_id),
+    do: members_room?(organization_id, count_pending_invitations(organization_id) + 1)
+
   # Whether `extra` more people fit in the organization's `users` quota
   # (AI agents do not count as people).
   defp members_room?(organization_id, extra) do
@@ -1040,9 +1066,7 @@ defmodule Castmill.Organizations do
       join: u in "users",
       on: u.id == ou.user_id,
       where: ou.organization_id == ^organization_id and u.email == ^email,
-      where:
-        is_nil(ou.expires_at) or
-          ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')")
+      where: OrganizationsUsers.active_membership?(ou)
     )
     |> Repo.exists?()
   end
@@ -1113,9 +1137,10 @@ defmodule Castmill.Organizations do
 
   @doc """
   Deletes an organization invitation by ID, verifying it belongs to the given network.
-  Used by the network admin dashboard.
+  Used by the network admin dashboard. `allowed?` is given the invitation's
+  organization ID; `{:error, :forbidden}` when it returns false.
   """
-  def delete_invitation_for_network(invitation_id, network_id) do
+  def delete_invitation_for_network(invitation_id, network_id, allowed? \\ fn _ -> true end) do
     case parse_invitation_id(invitation_id) do
       {:error, :not_found} ->
         {:error, :not_found}
@@ -1129,8 +1154,13 @@ defmodule Castmill.Organizations do
           )
 
         case Repo.one(query) do
-          nil -> {:error, :not_found}
-          invitation -> Repo.delete(invitation)
+          nil ->
+            {:error, :not_found}
+
+          invitation ->
+            if allowed?.(invitation.organization_id),
+              do: Repo.delete(invitation),
+              else: {:error, :forbidden}
         end
     end
   end
@@ -1776,8 +1806,11 @@ defmodule Castmill.Organizations do
     Repo.transaction(fn ->
       lock_members(organization_id)
 
-      existing =
-        Repo.get_by(OrganizationsUsers, organization_id: organization_id, user_id: user_id)
+      existing = get_organizations_user(organization_id, user_id)
+
+      # A support member keeps the role of their grant; making them a
+      # permanent member is how they get another role (SupportAccess.convert/3).
+      if existing && existing.support_grant_id, do: Repo.rollback(:support_member)
 
       if existing && role != :admin do
         case ensure_additional_org_admins(organization_id, existing) do
@@ -1835,13 +1868,13 @@ defmodule Castmill.Organizations do
   # operation with invitation quota checks and other acceptances.
   defp accept_membership(invitation, user_id) do
     organization_id = invitation.organization_id
+    # membership-scope: all (an expired membership is replaced)
     existing = Repo.get_by(OrganizationsUsers, organization_id: organization_id, user_id: user_id)
 
     if existing do
       if get_organizations_user(organization_id, user_id), do: Repo.rollback(:already_member)
 
-      delete_member_grants(organization_id, user_id)
-      Repo.delete!(existing)
+      delete_membership(organization_id, user_id)
     end
 
     expires_at =
@@ -1859,6 +1892,49 @@ defmodule Castmill.Organizations do
       expires_at: expires_at
     })
     |> Repo.insert()
+  end
+
+  @doc """
+  Deletes a user's membership of an organization together with what it
+  gave them there: their team memberships in the organization's teams and
+  their explicit access grants. Runs no checks; callers decide whether the
+  membership may go (see `remove_user/3` and `Castmill.SupportAccess`) and,
+  once committed, call `broadcast_membership_ended/2`.
+
+  Returns the number of memberships deleted (0 or 1).
+  """
+  def delete_membership(organization_id, user_id) do
+    # membership-scope: all (expired memberships are deleted too)
+    {count, _} =
+      from(ou in OrganizationsUsers,
+        where: ou.organization_id == ^organization_id and ou.user_id == ^user_id
+      )
+      |> Repo.delete_all()
+
+    delete_member_grants(organization_id, user_id)
+    count
+  end
+
+  @doc """
+  Tells the user's open dashboards that they no longer belong to the
+  organization: their notifications channel stops receiving its broadcasts
+  and the dashboard drops it (see `CastmillWeb.NotificationsChannel`).
+  """
+  def broadcast_membership_ended(user_id, organization_id) do
+    Phoenix.PubSub.broadcast(
+      Castmill.PubSub,
+      "users:#{user_id}",
+      {:membership_ended, organization_id}
+    )
+  end
+
+  @doc "Like `broadcast_membership_ended/2`, for a membership that started."
+  def broadcast_membership_started(user_id, organization_id) do
+    Phoenix.PubSub.broadcast(
+      Castmill.PubSub,
+      "users:#{user_id}",
+      {:membership_started, organization_id}
+    )
   end
 
   defp delete_member_grants(organization_id, user_id) do
@@ -1928,6 +2004,35 @@ defmodule Castmill.Organizations do
     `actor_id:` in `opts` is the user who removed them, shown in the notification.
   """
   def remove_user(organization_id, user_id, opts \\ []) do
+    case Castmill.SupportAccess.active_grant(organization_id, user_id) do
+      nil -> do_remove_member(organization_id, user_id, opts)
+      grant -> remove_support_member(grant, Keyword.fetch(opts, :actor_id))
+    end
+  end
+
+  # A support member is removed by ending their grant: no last-organization
+  # or last-admin rule applies, and the grant records why it ended. An actor
+  # needs `SupportAccess.authorize/3`'s `:end` right; trusted callers pass
+  # no `:actor_id`.
+  defp remove_support_member(grant, actor) do
+    with {:ok, actor_id, reason} <- support_removal(grant, actor),
+         {:ok, _grant} <- Castmill.SupportAccess.end_grant(grant, reason, actor_id) do
+      {:ok, "User successfully removed."}
+    else
+      {:error, :not_active} -> {:error, :not_found}
+      error -> error
+    end
+  end
+
+  defp support_removal(_grant, :error), do: {:ok, nil, :revoked}
+  defp support_removal(_grant, {:ok, nil}), do: {:error, :forbidden}
+
+  defp support_removal(grant, {:ok, actor_id}) do
+    with {:ok, reason} <- Castmill.SupportAccess.authorize(grant, actor_id, :end),
+         do: {:ok, actor_id, reason}
+  end
+
+  defp do_remove_member(organization_id, user_id, opts) do
     Repo.transaction(fn ->
       lock_members(organization_id)
 
@@ -1938,6 +2043,8 @@ defmodule Castmill.Organizations do
     end)
     |> case do
       {:ok, result} ->
+        broadcast_membership_ended(user_id, organization_id)
+
         # Notify members only once the removal is committed.
         if user = Castmill.Accounts.get_user(user_id) do
           Castmill.Notifications.Events.notify_member_removed(
@@ -1955,15 +2062,15 @@ defmodule Castmill.Organizations do
   end
 
   defp do_remove_user(organization_id, user_id) do
+    # membership-scope: all (an expired membership can be removed too)
     with %OrganizationsUsers{} = org_user <-
            Repo.get_by(OrganizationsUsers,
              organization_id: organization_id,
              user_id: user_id
            ),
          :ok <- ensure_additional_org_admins(organization_id, org_user),
-         :ok <- ensure_user_has_other_organizations(user_id, organization_id),
-         {:ok, _} <- Repo.delete(org_user) do
-      delete_member_grants(organization_id, user_id)
+         :ok <- ensure_user_has_other_organizations(user_id, organization_id) do
+      delete_membership(organization_id, user_id)
       {:ok, "User successfully removed."}
     else
       nil ->
@@ -2292,7 +2399,7 @@ defmodule Castmill.Organizations do
       OrganizationsUsers.base_query()
       |> OrganizationsUsers.where_organization_id(organization_id)
       |> OrganizationsUsers.active()
-      |> where([organizations_users: ou], ou.role == :admin)
+      |> where([organizations_users: ou], ou.role == :admin and is_nil(ou.support_grant_id))
       |> join(:inner, [ou], u in assoc(ou, :user), as: :user)
       |> exclude_agent_users()
 

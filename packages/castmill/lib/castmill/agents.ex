@@ -18,6 +18,7 @@ defmodule Castmill.Agents do
   """
 
   import Ecto.Query, warn: false
+  require Castmill.Organizations.OrganizationsUsers
 
   alias Castmill.Repo
   alias Castmill.Accounts.User
@@ -66,7 +67,9 @@ defmodule Castmill.Agents do
   defp agents_query(organization_id) do
     from(a in Agent,
       left_join: ou in OrganizationsUsers,
-      on: ou.user_id == a.user_id and ou.organization_id == a.organization_id,
+      on:
+        ou.user_id == a.user_id and ou.organization_id == a.organization_id and
+          OrganizationsUsers.active_membership?(ou),
       where: a.organization_id == ^organization_id,
       select_merge: %{role: ou.role, has_credentials: not is_nil(a.secret_hash)}
     )

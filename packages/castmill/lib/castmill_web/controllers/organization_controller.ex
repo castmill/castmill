@@ -808,6 +808,11 @@ defmodule CastmillWeb.OrganizationController do
         |> put_status(:not_found)
         |> json(%{error: "member_not_found"})
 
+      {:error, :forbidden} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{error: "forbidden"})
+
       {:error, _} ->
         conn
         |> put_status(:bad_request)

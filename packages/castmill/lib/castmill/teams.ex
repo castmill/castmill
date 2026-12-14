@@ -4,6 +4,8 @@ defmodule Castmill.Teams do
   """
 
   import Ecto.Query, warn: false
+
+  require Castmill.Organizations.OrganizationsUsers
   alias Ecto.Multi
 
   alias Swoosh.Email
@@ -624,8 +626,7 @@ defmodule Castmill.Teams do
         on: ou.organization_id == t.organization_id and ou.user_id == tu.user_id,
         where: tu.user_id == ^user_id,
         where:
-          is_nil(ou.user_id) or is_nil(ou.expires_at) or
-            ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')"),
+          is_nil(ou.user_id) or Castmill.Organizations.OrganizationsUsers.active_membership?(ou),
         select: tr.access
       )
 

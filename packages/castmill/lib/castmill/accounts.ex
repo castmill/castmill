@@ -268,8 +268,13 @@ defmodule Castmill.Accounts do
       if network_name = last_admin_network(user_id),
         do: Repo.rollback({:last_network_admin, network_name})
 
+      # A support person's grants end with their account (keeping the
+      # grants as the audit record); their support memberships go with them.
+      ended_grants = Castmill.SupportAccess.close_user_grants(user_id, :account_deleted)
+
       # Lock every organization the user is in, then read the memberships:
       # one that changed while waiting for a lock is seen as it is now.
+      # membership-scope: all (locks every organization, expired or not)
       from(ou in OrganizationsUsers,
         where: ou.user_id == ^user_id,
         order_by: ou.organization_id,
@@ -283,9 +288,10 @@ defmodule Castmill.Accounts do
       %{rows: [[now]]} = Repo.query!("SELECT statement_timestamp()")
       now = DateTime.truncate(now, :second)
 
+      # membership-scope: all (active at `now`, the one DB instant above)
       user_orgs =
         from(ou in OrganizationsUsers,
-          where: ou.user_id == ^user_id,
+          where: ou.user_id == ^user_id and is_nil(ou.support_grant_id),
           where: is_nil(ou.expires_at) or ou.expires_at > ^now,
           order_by: ou.organization_id,
           select: %{org_id: ou.organization_id, role: ou.role, expires_at: ou.expires_at}
@@ -298,14 +304,16 @@ defmodule Castmill.Accounts do
         Enum.flat_map(user_orgs, fn %{org_id: org_id, role: role, expires_at: expires_at} ->
           # The other people in this organization. AI agent members do not
           # count: an organization left with only agents is deleted together
-          # with its last human member.
+          # with its last human member, and so is one left with only network
+          # support staff.
+          # membership-scope: all (active at `now`)
           other_users =
             from(ou in OrganizationsUsers,
               join: u in Castmill.Accounts.User,
               on: u.id == ou.user_id,
               where:
                 ou.organization_id == ^org_id and ou.user_id != ^user_id and
-                  u.is_agent == false,
+                  u.is_agent == false and is_nil(ou.support_grant_id),
               where: is_nil(ou.expires_at) or ou.expires_at > ^now,
               select: count(ou.user_id)
             )
@@ -327,6 +335,7 @@ defmodule Castmill.Accounts do
 
             # If user is sole admin but there are other users, prevent deletion
             role == :admin ->
+              # membership-scope: all (active at `now`)
               admins =
                 from(ou in OrganizationsUsers,
                   join: u in Castmill.Accounts.User,
@@ -371,14 +380,16 @@ defmodule Castmill.Accounts do
              )
            ) do
         {1, nil} ->
-          removed
+          {removed, ended_grants}
 
         _ ->
           Repo.rollback(:not_found)
       end
     end)
     |> case do
-      {:ok, removed} ->
+      {:ok, {removed, ended_grants}} ->
+        Castmill.SupportAccess.after_grants_ended(ended_grants)
+
         # The deleted user is not told about their own organizations.
         Enum.each(removed, fn {org, removal} ->
           Castmill.Organizations.after_organization_removed(

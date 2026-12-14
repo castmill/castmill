@@ -98,6 +98,11 @@ defmodule CastmillWeb.UserController do
         conn
         |> put_status(:unprocessable_entity)
         |> json(%{error: "cannot_remove_last_organization_admin"})
+
+      {:error, :support_member} ->
+        conn
+        |> put_status(:conflict)
+        |> json(%{error: "support_member_role_is_fixed"})
     end
   end
 
@@ -115,6 +120,11 @@ defmodule CastmillWeb.UserController do
         conn
         |> put_status(:unprocessable_entity)
         |> json(%{error: "cannot_remove_last_organization_admin"})
+
+      {:error, :forbidden} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{error: "forbidden"})
 
       {:error, _} ->
         conn

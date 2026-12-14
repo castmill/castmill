@@ -5,6 +5,12 @@ import { NetworkProvider, useNetworkContext } from './network-context';
 import { NetworkService } from '../../services/network.service';
 import { Component } from 'solid-js';
 import { createStore } from 'solid-js/store';
+import {
+  createMemoryHistory,
+  MemoryRouter,
+  Route,
+  useLocation,
+} from '@solidjs/router';
 
 vi.mock('../../services/network.service', () => ({
   NetworkService: {
@@ -13,7 +19,9 @@ vi.mock('../../services/network.service', () => ({
   },
 }));
 
-let mockStoreState: { network: { loaded: boolean; isAdmin: boolean } } = {
+let mockStoreState: {
+  network: { loaded: boolean; isAdmin: boolean; role?: string };
+} = {
   network: { loaded: true, isAdmin: true },
 };
 
@@ -134,6 +142,63 @@ describe('NetworkProvider', () => {
     // The provider renders its own error UI (not the children)
     await waitFor(() => {
       expect(screen.getByText('Network error')).toBeInTheDocument();
+    });
+  });
+
+  describe('network managers', () => {
+    beforeEach(() => {
+      mockStoreState = {
+        network: { loaded: true, isAdmin: false, role: 'manager' },
+      };
+    });
+
+    it('render manager pages without admin-only settings and stats', async () => {
+      render(() => (
+        <I18nProvider>
+          <NetworkProvider managerAccess>
+            <ContextConsumer />
+          </NetworkProvider>
+        </I18nProvider>
+      ));
+
+      await waitFor(() =>
+        expect(screen.getByTestId('loading').textContent).toBe('false')
+      );
+      expect(screen.getByTestId('error').textContent).toBe('none');
+      expect(NetworkService.getSettings).not.toHaveBeenCalled();
+      expect(NetworkService.getStats).not.toHaveBeenCalled();
+    });
+
+    it('are sent from admin pages to the organizations', async () => {
+      const Location = () => (
+        <div data-testid="location">{useLocation().pathname}</div>
+      );
+      const history = createMemoryHistory();
+      history.set({ value: '/network/settings', replace: true, scroll: false });
+      vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+
+      render(() => (
+        <I18nProvider>
+          <MemoryRouter history={history}>
+            <Route
+              path="/network/settings"
+              component={() => (
+                <NetworkProvider>
+                  <ContextConsumer />
+                </NetworkProvider>
+              )}
+            />
+            <Route path="/network/organizations" component={Location} />
+          </MemoryRouter>
+        </I18nProvider>
+      ));
+
+      await waitFor(() =>
+        expect(screen.getByTestId('location').textContent).toBe(
+          '/network/organizations'
+        )
+      );
+      expect(NetworkService.getSettings).not.toHaveBeenCalled();
     });
   });
 });

@@ -279,12 +279,14 @@ const ProtectedRoute: Component<ProtectedRouteProps> = (
 
     try {
       const status = await NetworkService.checkAdminStatus();
+      const role = status.role ?? (status.is_admin ? 'admin' : undefined);
       setStore('network', {
         loaded: true,
         loading: false,
-        isAdmin: status.is_admin,
+        isAdmin: role === 'admin',
         networkId: status.network_id,
         access: status.access,
+        role,
       });
     } catch (error) {
       console.warn('Failed to load network admin status:', error);
@@ -293,6 +295,7 @@ const ProtectedRoute: Component<ProtectedRouteProps> = (
         loading: false,
         isAdmin: false,
         networkId: null,
+        role: undefined,
       });
     }
   };

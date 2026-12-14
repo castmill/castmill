@@ -4,6 +4,7 @@ import { buildRedirectUrl } from './protected-route';
 import ProtectedRoute from './protected-route';
 import { store, setStore } from '../store/store';
 import { OrganizationsService } from '../services/organizations.service';
+import { NetworkService } from '../services/network.service';
 
 // ----- module mocks -----
 
@@ -278,5 +279,47 @@ describe('ProtectedRoute organization selection', () => {
     localStorage.setItem('castmill_last_organization_id', 'org-9');
 
     expect(await selectedOrganization()).toBe('org-1');
+  });
+});
+
+describe('ProtectedRoute network role', () => {
+  const networkUpdate = async () => {
+    render(() => ProtectedRoute({ children: (_addons) => <></> }));
+    let update: any;
+    await waitFor(() => {
+      const call = vi
+        .mocked(setStore)
+        .mock.calls.find(
+          ([key, value]: any[]) => key === 'network' && value?.loaded === true
+        );
+      expect(call).toBeDefined();
+      update = call![1];
+    });
+    return update;
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockCheckAuth.mockReturnValue(true);
+    mockGetUser.mockReturnValue({ id: 'user-1' });
+    vi.mocked(OrganizationsService.getAll).mockResolvedValue([]);
+    store.network.loaded = false;
+    store.network.loading = false;
+  });
+
+  afterEach(() => cleanup());
+
+  it.each([
+    [{ is_admin: true, network_id: 'n', role: 'admin' }, 'admin', true],
+    [{ is_admin: false, network_id: 'n', role: 'manager' }, 'manager', false],
+    // Servers without the role field: admins only.
+    [{ is_admin: true, network_id: 'n' }, 'admin', true],
+    [{ is_admin: false, network_id: null }, undefined, false],
+  ])('stores the role from %o', async (status, role, isAdmin) => {
+    vi.mocked(NetworkService.checkAdminStatus).mockResolvedValue(status as any);
+
+    const update = await networkUpdate();
+    expect(update.role).toBe(role);
+    expect(update.isAdmin).toBe(isAdmin);
   });
 });

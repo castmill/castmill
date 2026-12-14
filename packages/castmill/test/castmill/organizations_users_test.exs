@@ -34,6 +34,8 @@ defmodule Castmill.OrganizationsUsersTest do
           },
           role: :admin,
           expires_at: nil,
+          support: false,
+          support_grant_id: nil,
           inserted_at: List.first(result).inserted_at
         }
       ]

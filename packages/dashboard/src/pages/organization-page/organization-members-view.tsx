@@ -13,10 +13,16 @@ import {
   tableCardLabels,
 } from '@castmill/ui-common';
 import { store, setStore } from '../../store/store';
-import { addonRoleItems } from '../../utils/addon-access';
+import { isNetworkStaff } from '../../utils/network-staff';
+import { organizationRoleItems } from '../../utils/organization-roles';
 import { PermissionButton } from '../../components/permission-button/permission-button';
 import { usePermissions } from '../../hooks/usePermissions';
-import { BsCheckLg } from 'solid-icons/bs';
+import {
+  BsCheckLg,
+  BsClockHistory,
+  BsPersonCheck,
+  BsXCircle,
+} from 'solid-icons/bs';
 import { AiOutlineDelete } from 'solid-icons/ai';
 import {
   memberCard,
@@ -33,10 +39,27 @@ import { useI18n } from '../../i18n';
 import { getUser } from '../../components/auth';
 import { useNavigate } from '@solidjs/router';
 import styles from './organization-page.module.scss';
+import {
+  SupportAccessService,
+  SupportAccessOverview,
+  SupportGrant,
+} from '../../services/support-access.service';
+import { SupportBadge } from '../../components/support-access/support-badge';
+import { SupportExtendForm } from '../../components/support-access/support-extend-form';
+import supportStyles from '../../components/support-access/support-access.module.scss';
+import { supportAccessErrorMessage } from '../../utils/support-access';
 
-const [data, setData] = createSignal<
-  { user: User; user_id: string; role: string; expires_at?: string | null }[]
->([], {
+type MemberRow = {
+  user: User;
+  user_id: string;
+  role: string;
+  expires_at?: string | null;
+  /** Network staff with time-limited support access. */
+  support?: boolean;
+  support_grant_id?: string | null;
+};
+
+const [data, setData] = createSignal<MemberRow[]>([], {
   equals: false,
 });
 
@@ -90,7 +113,7 @@ export const OrganizationMembersView = (props: {
   organizationName: string;
   onRemove: (member: User) => void;
 }) => {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const cardLabels = tableCardLabels(t);
   const { canPerformAction } = usePermissions();
   const toast = useToast();
@@ -129,18 +152,64 @@ export const OrganizationMembersView = (props: {
 
   const currentUser = getUser();
 
+  // Support access of network staff: active grants and what the user may
+  // do with them (extend, end, make permanent).
+  const [support, setSupport] = createSignal<SupportAccessOverview | null>(
+    null
+  );
+  const [grantToExtend, setGrantToExtend] = createSignal<SupportGrant | null>(
+    null
+  );
+  const [grantToConvert, setGrantToConvert] = createSignal<SupportGrant | null>(
+    null
+  );
+  const [convertRole, setConvertRole] = createSignal('member');
+  const [grantToEnd, setGrantToEnd] = createSignal<SupportGrant | null>(null);
+  const [savingGrant, setSavingGrant] = createSignal(false);
+
+  const grantFor = (item: MemberRow) =>
+    item.support
+      ? support()?.active.find((grant) => grant.id === item.support_grant_id)
+      : undefined;
+  const supportAllows = (
+    item: MemberRow,
+    action: keyof SupportAccessOverview['permissions']
+  ) => !!grantFor(item) && !!support()?.permissions[action];
+
+  const loadSupport = async () => {
+    try {
+      setSupport(await SupportAccessService.get(props.organizationId));
+    } catch {
+      setSupport(null);
+    }
+  };
+
+  // Runs a support grant change, then reloads the members.
+  const updateGrant = async (
+    change: () => Promise<unknown>,
+    successKey: string,
+    grant: SupportGrant
+  ) => {
+    setSavingGrant(true);
+    try {
+      await change();
+      toast.success(t(successKey, { name: grant.user_name ?? '' }));
+      setGrantToExtend(null);
+      setGrantToConvert(null);
+      setGrantToEnd(null);
+      refreshData();
+    } catch (error) {
+      toast.error(supportAccessErrorMessage(t, error));
+    } finally {
+      setSavingGrant(false);
+    }
+  };
+
   // A memo: addon roles arrive with the permissions, which can load after
   // this view mounts.
-  const roleItems = createMemo(() => [
-    { name: t('organization.roleAdmin'), value: 'admin' },
-    { name: t('organization.roleManager'), value: 'manager' },
-    { name: t('organization.roleEditor'), value: 'editor' },
-    { name: t('organization.rolePublisher'), value: 'publisher' },
-    { name: t('organization.roleDeviceManager'), value: 'device_manager' },
-    { name: t('organization.roleMember'), value: 'member' },
-    { name: t('organization.roleGuest'), value: 'guest' },
-    ...addonRoleItems(store.permissions?.addonRoles, t),
-  ]);
+  const roleItems = createMemo(() =>
+    organizationRoleItems(t, store.permissions?.addonRoles)
+  );
 
   const handleRoleChange = async (
     memberId: string,
@@ -210,10 +279,21 @@ export const OrganizationMembersView = (props: {
     const isCurrentUser = item.user_id === currentUser?.id;
     const canUpdate = canPerformAction('organizations', 'update');
 
+    const roleLabel = () =>
+      roleItems().find((r) => r.value === item.role)?.name || item.role;
+
+    // A support member's role is fixed by the grant.
+    if (item.support) {
+      return (
+        <span class={styles.supportRole}>
+          <span>{roleLabel()}</span>
+          <SupportBadge expiresAt={item.expires_at} />
+        </span>
+      );
+    }
+
     // Disable role change for current user or if no permission
     if (isCurrentUser || !canUpdate) {
-      const roleLabel = () =>
-        roleItems().find((r) => r.value === item.role)?.name || item.role;
       return <span>{roleLabel()}</span>;
     }
 
@@ -265,9 +345,37 @@ export const OrganizationMembersView = (props: {
     },
   ];
 
+  // Member rows are typed as users by TableView.
   const actions = [
     {
+      icon: BsClockHistory,
+      label: t('organization.supportAccess.extend'),
+      hidden: (item: any) => !supportAllows(item, 'extend'),
+      handler: (item: any) => {
+        setGrantToExtend(grantFor(item)!);
+      },
+    },
+    {
+      icon: BsPersonCheck,
+      label: t('organization.supportAccess.makePermanent'),
+      hidden: (item: any) => !supportAllows(item, 'convert'),
+      handler: (item: any) => {
+        setConvertRole('member');
+        setGrantToConvert(grantFor(item)!);
+      },
+    },
+    {
+      icon: BsXCircle,
+      label: t('organization.supportAccess.end'),
+      hidden: (item: any) =>
+        // The support person leaves with "Leave organization" below.
+        item.user_id === currentUser?.id || !supportAllows(item, 'end'),
+      handler: (item: any) => setGrantToEnd(grantFor(item)!),
+    },
+    {
       icon: AiOutlineDelete,
+      // Support access ends with "End access" instead.
+      hidden: (item: any) => !!item.support,
       handler: (item: any) => {
         if (!canPerformAction('organizations', 'delete')) {
           toast.error(
@@ -319,6 +427,7 @@ export const OrganizationMembersView = (props: {
       tableViewRef.reloadData();
     }
     loadUsersQuota();
+    loadSupport();
   };
 
   createEffect(() => {
@@ -372,7 +481,8 @@ export const OrganizationMembersView = (props: {
     // Check if this is the user's last organization
     const totalOrganizations = store.organizations.data.length;
 
-    if (totalOrganizations <= 1) {
+    // Ending support access never deletes the account.
+    if (totalOrganizations <= 1 && !currentMembership()?.support) {
       // Show warning dialog - this will effectively delete the account
       setShowLeaveWarningDialog(true);
     } else {
@@ -423,6 +533,9 @@ export const OrganizationMembersView = (props: {
         // Navigate to the first available organization
         const nextOrg = updatedOrganizations[0];
         navigate(`/org/${nextOrg.id}`, { replace: true });
+      } else if (isNetworkStaff()) {
+        // Network staff keep working from the network's organizations.
+        navigate('/network/organizations', { replace: true });
       } else {
         // User has no organizations left - redirect to login with message
         toast.info(t('organization.messages.noOrganizationsRemaining'));
@@ -590,6 +703,110 @@ export const OrganizationMembersView = (props: {
           />
         </div>
       </Show>
+
+      <Show when={grantToExtend()}>
+        {(grant) => (
+          <Modal
+            title={t('organization.supportAccess.extendTitle')}
+            description={t('organization.supportAccess.extendDescription', {
+              name: grant().user_name ?? '',
+              max: tp(
+                'organization.supportAccess.days',
+                support()?.limits.max_days ?? 0
+              ),
+            })}
+            onClose={() => setGrantToExtend(null)}
+          >
+            <SupportExtendForm
+              limits={support()!.limits}
+              saving={savingGrant()}
+              onCancel={() => setGrantToExtend(null)}
+              onExtend={(days) =>
+                updateGrant(
+                  () =>
+                    SupportAccessService.extend(
+                      props.organizationId,
+                      grant().id,
+                      days
+                    ),
+                  'organization.supportAccess.extendSuccess',
+                  grant()
+                )
+              }
+            />
+          </Modal>
+        )}
+      </Show>
+
+      <Show when={grantToConvert()}>
+        {(grant) => (
+          <Modal
+            title={t('organization.supportAccess.makePermanentTitle')}
+            description={t(
+              'organization.supportAccess.makePermanentDescription',
+              { name: grant().user_name ?? '' }
+            )}
+            onClose={() => setGrantToConvert(null)}
+          >
+            <div class={supportStyles.form}>
+              <Dropdown
+                id="support-convert-role"
+                name="support_convert_role"
+                label={t('common.role')}
+                items={roleItems()}
+                value={convertRole()}
+                onSelectChange={(value: string | null) => {
+                  if (value) setConvertRole(value);
+                }}
+              />
+              <div class={supportStyles.actions} data-modal-actions>
+                <Button
+                  label={t('organization.supportAccess.makePermanent')}
+                  color="success"
+                  disabled={savingGrant()}
+                  onClick={() =>
+                    updateGrant(
+                      () =>
+                        SupportAccessService.convert(
+                          props.organizationId,
+                          grant().id,
+                          convertRole()
+                        ),
+                      'organization.supportAccess.makePermanentSuccess',
+                      grant()
+                    )
+                  }
+                />
+                <Button
+                  label={t('common.cancel')}
+                  color="secondary"
+                  onClick={() => setGrantToConvert(null)}
+                />
+              </div>
+            </div>
+          </Modal>
+        )}
+      </Show>
+
+      <ConfirmDialog
+        show={!!grantToEnd()}
+        title={t('organization.supportAccess.endTitle')}
+        message={t('organization.supportAccess.endConfirmation', {
+          name: grantToEnd()?.user_name ?? '',
+        })}
+        confirmLabel={t('organization.supportAccess.end')}
+        cancelLabel={t('common.cancel')}
+        onClose={() => setGrantToEnd(null)}
+        onConfirm={() => {
+          const grant = grantToEnd();
+          if (grant && !savingGrant())
+            updateGrant(
+              () => SupportAccessService.end(props.organizationId, grant.id),
+              'organization.supportAccess.endSuccess',
+              grant
+            );
+        }}
+      />
 
       <ConfirmDialog
         show={showLeaveWarningDialog()}

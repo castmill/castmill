@@ -9,7 +9,6 @@ import {
   useToast,
   ConfirmDialog,
   Modal,
-  ComboBox,
   Dropdown,
   Table,
   type Column,
@@ -20,9 +19,9 @@ import {
 } from '@castmill/ui-common';
 import {
   NetworkService,
-  Organization,
   NetworkUser,
   NetworkInvitation,
+  NetworkRole,
 } from '../../services/network.service';
 import { useI18n } from '../../i18n';
 import {
@@ -30,12 +29,12 @@ import {
   BsTrash,
   BsSlashCircle,
   BsUnlock,
-  BsShieldPlus,
-  BsShieldMinus,
+  BsShieldLock,
 } from 'solid-icons/bs';
 import { getUser } from '../../components/auth';
 import { IoPersonOutline } from 'solid-icons/io';
 import { useNetworkContext } from './network-context';
+import { NetworkInviteModal } from './network-invite-modal';
 import { invitationCard as pendingInvitationCard } from '../../components/entity-cards/invitation-card';
 import styles from './network.module.scss';
 import { networkEntityCardParts } from '../../components/entity-cards/network-entity-card';
@@ -66,17 +65,21 @@ const NetworkUsers: Component = () => {
   );
   const [blockingUser, setBlockingUser] = createSignal(false);
   const [blockUserReason, setBlockUserReason] = createSignal('');
-  const [userToPromote, setUserToPromote] = createSignal<NetworkUser | null>(
-    null
-  );
-  const [userToDemote, setUserToDemote] = createSignal<NetworkUser | null>(
-    null
-  );
+  const [userForRole, setUserForRole] = createSignal<NetworkUser | null>(null);
+  const [newRole, setNewRole] = createSignal<NetworkRole>('member');
+  const [savingRole, setSavingRole] = createSignal(false);
 
   // Network admins and yourself cannot be blocked or deleted, and you cannot
-  // remove your own admin role, so a network always keeps an admin.
+  // change your own role, so a network always keeps an admin.
   const isSelf = (user: NetworkUser) => user.id === getUser()?.id;
   const isNetworkAdmin = (user: NetworkUser) => user.role === 'admin';
+  const networkRoleLabel = (role?: NetworkRole) =>
+    t(`network.users.roles.${role ?? 'member'}`);
+  const networkRoleItems = (user: NetworkUser | null) =>
+    (['member', 'manager', 'admin'] as const)
+      // Blocked users can only be members.
+      .filter((role) => role === 'member' || !user?.blocked_at)
+      .map((role) => ({ name: networkRoleLabel(role), value: role }));
 
   // Invitations state
   const [invitations, setInvitations] = createSignal<NetworkInvitation[]>([]);
@@ -84,20 +87,7 @@ const NetworkUsers: Component = () => {
   const [invitationToDelete, setInvitationToDelete] =
     createSignal<NetworkInvitation | null>(null);
 
-  // Invite modal state
   const [showInviteModal, setShowInviteModal] = createSignal(false);
-  const [inviteEmail, setInviteEmail] = createSignal('');
-  const [selectedInviteOrg, setSelectedInviteOrg] = createSignal<
-    Organization | undefined
-  >(undefined);
-  const [inviteRole, setInviteRole] = createSignal<'admin' | 'member'>('admin');
-  const [inviting, setInviting] = createSignal(false);
-  const [inviteError, setInviteError] = createSignal<string | null>(null);
-
-  const isValidEmail = (value: string): boolean => {
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    return emailRegex.test(value);
-  };
 
   onMount(async () => {
     await Promise.all([loadUsers(), loadInvitations()]);
@@ -143,42 +133,35 @@ const NetworkUsers: Component = () => {
   };
 
   // User actions
-  const changeNetworkRole = async (
-    user: NetworkUser,
-    role: 'admin' | 'member'
-  ) => {
-    const promoting = role === 'admin';
+  const openRoleChange = (user: NetworkUser) => {
+    setNewRole(user.role ?? 'member');
+    setUserForRole(user);
+  };
+
+  const changeNetworkRole = async () => {
+    const user = userForRole();
+    if (!user) return;
+    const role = newRole();
+    setSavingRole(true);
     try {
-      if (promoting) {
-        await NetworkService.makeNetworkAdmin(user.id);
-      } else {
-        await NetworkService.removeNetworkAdmin(user.id);
-      }
+      await NetworkService.setNetworkRole(user.id, role);
       setUsers((prev) =>
         prev.map((u) => (u.id === user.id ? { ...u, role } : u))
       );
       toast.success(
-        t(
-          promoting
-            ? 'network.users.makeAdminSuccess'
-            : 'network.users.removeAdminSuccess',
-          { name: user.name }
-        )
+        t('network.users.changeRoleSuccess', {
+          name: user.name,
+          role: networkRoleLabel(role),
+        })
       );
+      setUserForRole(null);
     } catch (err) {
       console.error('Failed to change network role:', err);
       toast.error(
-        err instanceof Error
-          ? err.message
-          : t(
-              promoting
-                ? 'network.users.makeAdminError'
-                : 'network.users.removeAdminError'
-            )
+        err instanceof Error ? err.message : t('network.users.changeRoleError')
       );
     } finally {
-      setUserToPromote(null);
-      setUserToDemote(null);
+      setSavingRole(false);
     }
   };
 
@@ -268,67 +251,6 @@ const NetworkUsers: Component = () => {
     }
   };
 
-  // Invite
-  const handleInviteUser = async () => {
-    const org = selectedInviteOrg();
-    if (!inviteEmail().trim() || !org) {
-      setInviteError(t('network.users.inviteEmailRequired'));
-      return;
-    }
-
-    if (!isValidEmail(inviteEmail())) {
-      setInviteError(t('network.users.inviteEmailInvalid'));
-      return;
-    }
-
-    setInviting(true);
-    setInviteError(null);
-
-    try {
-      await NetworkService.inviteUserToOrganization(
-        org.id,
-        inviteEmail(),
-        inviteRole()
-      );
-      toast.success(t('network.users.inviteSuccess'));
-      setInviteEmail('');
-      setSelectedInviteOrg(undefined);
-      setInviteRole('admin');
-      setShowInviteModal(false);
-      // Reload invitations to show the new one
-      await loadInvitations();
-    } catch (err) {
-      console.error('Failed to invite user:', err);
-      const errorMessage =
-        err instanceof Error ? err.message : t('network.users.inviteError');
-      setInviteError(errorMessage);
-      toast.error(errorMessage);
-    } finally {
-      setInviting(false);
-    }
-  };
-
-  const fetchOrganizationsForInvite = async (
-    page: number,
-    pageSize: number,
-    searchQuery: string
-  ): Promise<{ count: number; data: Organization[] }> => {
-    try {
-      const result = await NetworkService.listOrganizations({
-        page,
-        pageSize,
-        search: searchQuery,
-      });
-      return {
-        count: result.pagination.total_count,
-        data: result.data,
-      };
-    } catch (error) {
-      console.error('Failed to fetch organizations for invite:', error);
-      return { count: 0, data: [] };
-    }
-  };
-
   // Delete invitation
   const handleDeleteInvitation = async () => {
     const invitation = invitationToDelete();
@@ -357,12 +279,7 @@ const NetworkUsers: Component = () => {
       title: user.name || user.email,
       titleText: user.name || user.email,
       subtitle: user.name ? user.email : undefined,
-      meta: [
-        isNetworkAdmin(user)
-          ? t('network.users.networkAdmin')
-          : t('network.users.networkMember'),
-        ...network.meta,
-      ],
+      meta: [networkRoleLabel(user.role), ...network.meta],
       footer: network.footer,
     };
   };
@@ -380,18 +297,11 @@ const NetworkUsers: Component = () => {
       key: 'role',
       title: () => t('network.users.networkRole'),
       render: (user) => (
-        <Show
-          when={isNetworkAdmin(user)}
-          fallback={
-            <span class={styles['role-member']}>
-              {t('network.users.networkMember')}
-            </span>
-          }
+        <span
+          class={styles[user.role === 'admin' ? 'role-admin' : 'role-member']}
         >
-          <span class={styles['role-admin']}>
-            {t('network.users.networkAdmin')}
-          </span>
-        </Show>
+          {networkRoleLabel(user.role)}
+        </span>
       ),
     },
     {
@@ -424,17 +334,10 @@ const NetworkUsers: Component = () => {
 
   const userActions = (): TableAction<NetworkUser>[] => [
     {
-      icon: BsShieldPlus,
-      label: () => t('network.users.makeAdmin'),
-      hidden: (user) =>
-        isNetworkAdmin(user) || !!user.blocked_at || isSelf(user),
-      handler: (user) => setUserToPromote(user),
-    },
-    {
-      icon: BsShieldMinus,
-      label: () => t('network.users.removeAdmin'),
-      hidden: (user) => !isNetworkAdmin(user) || isSelf(user),
-      handler: (user) => setUserToDemote(user),
+      icon: BsShieldLock,
+      label: () => t('network.users.changeRole'),
+      hidden: (user) => isSelf(user),
+      handler: openRoleChange,
     },
     {
       icon: BsSlashCircle,
@@ -657,97 +560,10 @@ const NetworkUsers: Component = () => {
 
       {/* Invite Modal */}
       <Show when={showInviteModal()}>
-        <Modal
-          title={t('network.users.inviteModalTitle')}
-          description={t('network.users.inviteDescription')}
-          onClose={() => {
-            setShowInviteModal(false);
-            setInviteEmail('');
-            setSelectedInviteOrg(undefined);
-            setInviteRole('admin');
-            setInviteError(null);
-          }}
-        >
-          <div class={styles['invite-form']}>
-            <ComboBox<Organization>
-              closeLabel={t('common.close')}
-              id="invite-org-selector"
-              label={t('network.users.selectOrganization')}
-              placeholder={t('network.users.selectOrganizationPlaceholder')}
-              value={selectedInviteOrg()}
-              fetchItems={fetchOrganizationsForInvite}
-              renderItem={(org: Organization) => (
-                <div class={styles['org-combobox-item']}>
-                  <div class={styles['org-name']}>{org.name}</div>
-                </div>
-              )}
-              onSelect={(org: Organization) => setSelectedInviteOrg(org)}
-              clearable={true}
-              clearLabel={t('common.clear')}
-              onClear={() => setSelectedInviteOrg(undefined)}
-            />
-
-            <FormItem
-              label={t('network.users.inviteEmailLabel')}
-              id="invite-email"
-              value={inviteEmail()}
-              placeholder={t('network.users.inviteEmailPlaceholder')}
-              type="email"
-              onInput={(value) => setInviteEmail(String(value))}
-            />
-
-            <Dropdown
-              id="invite-role"
-              name="role"
-              label={t('network.users.roleLabel')}
-              items={[
-                {
-                  name: t('network.users.roleAdmin'),
-                  value: 'admin',
-                },
-                {
-                  name: t('network.users.roleMember'),
-                  value: 'member',
-                },
-              ]}
-              defaultValue={inviteRole()}
-              onSelectChange={(value: string | null) => {
-                if (value) {
-                  setInviteRole(value as 'admin' | 'member');
-                }
-              }}
-            />
-
-            <Show when={inviteError()}>
-              <div class={styles['error-message']}>{inviteError()}</div>
-            </Show>
-
-            <div class={styles['modal-actions']} data-modal-actions>
-              <Button
-                label={
-                  inviting()
-                    ? t('common.sending')
-                    : t('network.users.sendInvite')
-                }
-                onClick={handleInviteUser}
-                disabled={
-                  inviting() || !inviteEmail().trim() || !selectedInviteOrg()
-                }
-                color="primary"
-              />
-              <Button
-                label={t('common.cancel')}
-                onClick={() => {
-                  setShowInviteModal(false);
-                  setInviteEmail('');
-                  setSelectedInviteOrg(undefined);
-                  setInviteRole('admin');
-                  setInviteError(null);
-                }}
-              />
-            </div>
-          </div>
-        </Modal>
+        <NetworkInviteModal
+          onClose={() => setShowInviteModal(false)}
+          onInvited={loadInvitations}
+        />
       </Show>
 
       {/* Block User Modal */}
@@ -815,25 +631,47 @@ const NetworkUsers: Component = () => {
         onClose={() => setUserToDelete(null)}
       />
 
-      {/* Network admin role modals */}
-      <ConfirmDialog
-        show={!!userToPromote()}
-        title={t('network.users.makeAdminTitle')}
-        message={t('network.users.makeAdminConfirmation', {
-          name: userToPromote()?.name || '',
-        })}
-        onConfirm={() => changeNetworkRole(userToPromote()!, 'admin')}
-        onClose={() => setUserToPromote(null)}
-      />
-      <ConfirmDialog
-        show={!!userToDemote()}
-        title={t('network.users.removeAdminTitle')}
-        message={t('network.users.removeAdminConfirmation', {
-          name: userToDemote()?.name || '',
-        })}
-        onConfirm={() => changeNetworkRole(userToDemote()!, 'member')}
-        onClose={() => setUserToDemote(null)}
-      />
+      {/* Network role modal */}
+      <Show when={userForRole()}>
+        {(user) => (
+          <Modal
+            title={t('network.users.changeRoleTitle')}
+            description={t('network.users.changeRoleDescription', {
+              name: user().name,
+            })}
+            onClose={() => setUserForRole(null)}
+          >
+            <div class={styles['block-form']}>
+              <Dropdown
+                id="network-role"
+                name="network_role"
+                label={t('network.users.networkRole')}
+                items={networkRoleItems(user())}
+                value={newRole()}
+                onSelectChange={(value: string | null) => {
+                  if (value) setNewRole(value as NetworkRole);
+                }}
+              />
+              <p class={styles['role-help']}>
+                {t(`network.users.roleDescriptions.${newRole()}`)}
+              </p>
+              <div class={styles['modal-actions']} data-modal-actions>
+                <Button
+                  label={savingRole() ? t('common.saving') : t('common.save')}
+                  onClick={changeNetworkRole}
+                  disabled={savingRole() || newRole() === user().role}
+                  color="success"
+                />
+                <Button
+                  label={t('common.cancel')}
+                  onClick={() => setUserForRole(null)}
+                  color="secondary"
+                />
+              </div>
+            </div>
+          </Modal>
+        )}
+      </Show>
 
       {/* Delete Invitation Modal */}
       <ConfirmDialog
