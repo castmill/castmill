@@ -216,6 +216,82 @@ describe('widget draft ops', () => {
     });
   });
 
+  describe('batches (same limits as Castmill.Widgets.Authoring.Ops)', () => {
+    const limits = JSON.parse(
+      readFileSync(
+        new URL('../src/widgets/template/lint/rules.json', import.meta.url),
+        'utf8'
+      )
+    ).limits;
+
+    it('take at most limits.opsPerBatch ops', () => {
+      const op = { op: 'test', path: '/settings', value: document.settings };
+      const max = limits.opsPerBatch;
+
+      expect(applyOps(document, Array(max).fill(op)).ok).to.equal(true);
+
+      const result = applyOps(document, Array(max + 1).fill(op));
+      expect(result).to.deep.equal({
+        ok: false,
+        index: null,
+        message: `a batch can have at most ${max} ops`,
+      });
+    });
+
+    it('scan at most limits.nodeScansPerBatch template nodes', function () {
+      // A batch of ops on a large template takes a while.
+      this.timeout(10_000);
+      // Each op that adds, moves or removes nodes scans the template again.
+      const size = 2000;
+      const large = {
+        ...document,
+        template: {
+          ...document.template,
+          components: Array.from({ length: size }, (_, i) => ({
+            $id: `n${i + 1}`,
+            type: 'text',
+          })),
+        },
+      };
+      const adds = Array(300).fill({
+        op: 'add',
+        path: '/template/components/-',
+        value: { type: 'text' },
+      });
+
+      const result = applyOps(large, adds);
+      expect(result.ok).to.equal(false);
+      if (!result.ok) {
+        expect(result.message).to.equal(
+          'the batch changes the nodes of this template too often; split it'
+        );
+        // The same range the server's test allows.
+        const scans = limits.nodeScansPerBatch;
+        expect(result.index).to.be.within(
+          Math.floor(scans / (2 * (size + 300))),
+          Math.floor(scans / size)
+        );
+      }
+
+      // Ops that leave the nodes where they are scan it once.
+      const tests = Array(300).fill({
+        op: 'test',
+        path: 'node:n1/type',
+        value: 'text',
+      });
+      expect(applyOps(large, tests).ok).to.equal(true);
+
+      // And a small template takes a full batch of node changes.
+      expect(applyOps(document, adds).ok).to.equal(true);
+      const moves = Array(300).fill({
+        op: 'move',
+        from: '/template/components/0',
+        path: '/template/components/-',
+      });
+      expect(applyOps(document, moves).ok).to.equal(true);
+    });
+  });
+
   it('is not part of the device bundle', () => {
     expect((player as any).applyOps).to.equal(undefined);
   });
@@ -249,7 +325,7 @@ describe('widget draft ops', () => {
       return Math.max(scanned, 1);
     };
 
-    const small = work(250);
-    expect(work(2000) / small).to.be.below(10);
+    const small = work(60);
+    expect(work(480) / small).to.be.below(10);
   });
 });

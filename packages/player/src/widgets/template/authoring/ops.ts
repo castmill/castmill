@@ -16,6 +16,10 @@
  * most `limits.templateDepth` levels deep. Each op is checked against it from the sizes of what it adds and removes (a move onto
  * itself neither), before it runs. Ops that shrink a document already over budget still apply.
  *
+ * A batch has at most `limits.opsPerBatch` ops, and scans at most
+ * `limits.nodeScansPerBatch` template nodes: the template's nodes once, and
+ * again after each op that adds, moves or removes nodes.
+ *
  * Functions are pure: the input document is never mutated.
  *
  * Exported from `@castmill/player/lint`, never from the main entry, so devices
@@ -66,10 +70,15 @@ const OPS = ['add', 'remove', 'replace', 'move', 'copy', 'test'];
 // takes at least `{"$id":"<8 characters>"}`.
 const MAX_BYTES = 8_000_000;
 const NODE_BYTES = 18;
+// The JSON of a `$id` value `newId` makes: eight characters, quoted.
+const ID_BYTES = 10;
 const MAX_NODES = Math.floor(rulesTable.limits.templateBytes / NODE_BYTES);
 // Template nodes nest at most as deep as lint allows a template's JSON, so
 // paths to them (`templateNodes`) stay short.
 const MAX_DEPTH: number = rulesTable.limits.templateDepth;
+// The batch limits (see above), as the server's.
+const MAX_OPS: number = rulesTable.limits.opsPerBatch;
+const MAX_SCANS: number = rulesTable.limits.nodeScansPerBatch;
 
 type Segs = string[];
 type Json = any;
@@ -104,15 +113,31 @@ export function applyOps(
   if (!Array.isArray(ops)) {
     return { ok: false, index: null, message: 'ops must be a list' };
   }
+  if (ops.length > MAX_OPS) {
+    return {
+      ok: false,
+      index: null,
+      message: `a batch can have at most ${MAX_OPS} ops`,
+    };
+  }
   let doc: Json = document;
   let bytes = jsonBytes(document);
   const writes: string[] = [];
   const reads: string[] = [];
   const ids: string[] = [];
+  let scans = 0;
+  let rescan = true;
   for (let index = 0; index < ops.length; index++) {
     try {
       bytes = budget(doc, bytes, ops[index]);
+      if (rescan) scans += templateNodes(doc.template).length;
+      rescan = changesNodes(doc, ops[index]);
       const result = applyOp(doc, ops[index]);
+      if (scans > MAX_SCANS) {
+        fail(
+          'the batch changes the nodes of this template too often; split it'
+        );
+      }
       doc = result.doc;
       writes.push(...result.writes);
       reads.push(...result.reads);
@@ -272,9 +297,9 @@ function budget(doc: Json, bytes: number, op: Json): number {
   let newBytes = bytes;
   const nodes = templateNodes(doc.template).length;
   let newNodes = nodes;
-  for (const [value, key, addedNodes, newIds] of added as Addition[]) {
+  for (const [value, key, addedNodes, idBytes] of added as Addition[]) {
     // Nodes written to the template may get a new `$id`.
-    newBytes += jsonBytes(value) + key + NODE_BYTES * newIds;
+    newBytes += jsonBytes(value) + key + idBytes;
     newNodes += addedNodes;
   }
   for (const [removedBytes, removedNodes] of removed) {
@@ -292,7 +317,7 @@ function budget(doc: Json, bytes: number, op: Json): number {
 
 type Removal = [bytes: number, nodes: number];
 /** What a write adds (see `addition`); null when it nests nodes too deep. */
-type Addition = [value: Json, keyBytes: number, nodes: number, newIds: number];
+type Addition = [value: Json, keyBytes: number, nodes: number, idBytes: number];
 
 /** What `op` adds, as `addition`s, and removes, as `removal`s. */
 function change(
@@ -385,12 +410,12 @@ const separator = (others: number): number => (others > 0 ? 1 : 0);
 
 /**
  * What writing `value` at `segs` of `doc` (where it `inserts`, as for
- * `keyBytes`) adds: `[value, keyBytes, nodes, newIds]`, with the template
+ * `keyBytes`) adds: `[value, keyBytes, nodes, idBytes]`, with the template
  * nodes it brings (those of a node where `templateNodes` finds one, or of each
  * node in a `components` array of a node; values elsewhere, such as a node's
- * `style` or `opts`, bring none) and how many of them `ensureIds` gives a new
- * `$id`: all but one per valid `$id` the template doesn't keep elsewhere, so
- * moved nodes cost none. Null when the nodes would nest deeper than the depth
+ * `style` or `opts`, bring none) and the bytes of the new `$id`s `ensureIds`
+ * gives them: all but one per valid `$id` the template doesn't keep elsewhere
+ * get one, so moved nodes cost none. Null when the nodes would nest deeper than the depth
  * limit, checked before any path to them is built.
  */
 function addition(
@@ -424,12 +449,31 @@ function addition(
       taken[id] = true;
     }
   }
-  const ids: Json[] = [];
+  const nodes: Json[] = [];
   for (const root of roots) {
-    for (const entry of templateNodes(root)) ids.push(entry.node.$id);
+    for (const entry of templateNodes(root)) nodes.push(entry.node);
   }
-  const kept = uniq(ids.filter((id) => freeId(id, taken)));
-  return [value, key, ids.length, ids.length - kept.length];
+  return [value, key, nodes.length, idBytes(nodes, taken)];
+}
+
+/**
+ * The JSON bytes the `$id`s `ensureIds` gives `nodes` (none for those that
+ * keep a valid `$id` not in `taken`, nor already kept by an earlier one) add:
+ * a new `$id` replaces the value of the node's `$id`, or is added as a member
+ * (with a comma when the node has others).
+ */
+function idBytes(nodes: Json[], taken: Record<string, true>): number {
+  const kept: Record<string, true> = Object.assign(Object.create(null), taken);
+  let bytes = 0;
+  for (const node of nodes) {
+    if (freeId(node.$id, kept)) kept[node.$id] = true;
+    else if (has(node, '$id')) bytes += ID_BYTES - jsonBytes(node.$id);
+    else {
+      bytes +=
+        jsonBytes('$id') + 1 + ID_BYTES + separator(Object.keys(node).length);
+    }
+  }
+  return bytes;
 }
 
 /**
@@ -447,6 +491,24 @@ function nodeSlot(doc: Json, segs: Segs): boolean {
   return (
     segs[segs.length - 1] === 'component' && nodeAt(doc, segs.slice(0, -1))
   );
+}
+
+/**
+ * Whether `op` writes where nodes are in `doc` (a node slot or a node's
+ * `components`): only those add, move or remove nodes.
+ */
+function changesNodes(doc: Json, op: Json): boolean {
+  if (!isMap(op) || op.op === 'test') return false;
+  const paths = op.op === 'move' ? [op.from, op.path] : [op.path];
+  return paths.some((path) => {
+    const segs = resolvePath(doc, path);
+    if (!segs) return false;
+    const parent = segs.slice(0, -1);
+    return (
+      nodeSlot(doc, segs) ||
+      (segs[segs.length - 1] === 'components' && nodeAt(doc, parent))
+    );
+  });
 }
 
 function nodeAt(doc: Json, segs: Segs): boolean {
