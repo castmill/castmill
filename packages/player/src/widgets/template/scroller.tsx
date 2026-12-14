@@ -151,7 +151,7 @@ export class ScrollerComponent implements TemplateComponent {
  * Simple scroll animation controller using requestAnimationFrame.
  * Provides play/pause/seek functionality without external dependencies.
  */
-class ScrollAnimation {
+export class ScrollAnimation {
   private position = 0;
   private lastTime: number | null = null;
   private animationId: number | null = null;
@@ -182,7 +182,7 @@ class ScrollAnimation {
   resize(scrollDistance: number): void {
     if (scrollDistance <= 0 || !isFinite(scrollDistance)) return;
     this.config.scrollDistance = scrollDistance;
-    this.position %= scrollDistance;
+    this.position = this.wrap(this.position);
     this.updateTransform();
   }
 
@@ -220,10 +220,7 @@ class ScrollAnimation {
       return;
     }
     // Calculate position based on time
-    const distance = (timeMs / 1000) * this.config.speed;
-    const newPosition = distance % this.config.scrollDistance;
-
-    this.position = newPosition;
+    this.position = this.wrap((timeMs / 1000) * this.config.speed);
     this.updateTransform();
   }
 
@@ -248,12 +245,8 @@ class ScrollAnimation {
       const deltaMs = now - this.lastTime;
       const deltaPx = (deltaMs / 1000) * this.config.speed;
 
-      this.position += deltaPx;
-
       // Reset when we've scrolled one full set (seamless loop)
-      if (this.position >= this.config.scrollDistance) {
-        this.position = this.position % this.config.scrollDistance;
-      }
+      this.position = this.wrap(this.position + deltaPx);
 
       this.updateTransform();
     }
@@ -261,6 +254,17 @@ class ScrollAnimation {
     this.lastTime = now;
     this.animationId = requestAnimationFrame(this.tick);
   };
+
+  /**
+   * Wraps a position into one loop. Content measured before it has a size
+   * (e.g. empty labels with a zero gap) gives a zero distance, so `x % 0`
+   * would be NaN and stick through later resizes; stay at 0 instead.
+   */
+  private wrap(position: number): number {
+    const distance = this.config.scrollDistance;
+    const wrapped = distance > 0 ? position % distance : 0;
+    return isFinite(wrapped) ? wrapped : 0;
+  }
 
   private updateTransform(): void {
     const offset = this.config.isReverse ? this.position : -this.position;

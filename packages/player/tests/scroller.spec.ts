@@ -1,5 +1,6 @@
 /* oxlint-disable no-unused-expressions */
 import { expect } from 'chai';
+import { ScrollAnimation as PlayerScrollAnimation } from '../dist/index.js';
 
 // Mock requestAnimationFrame and cancelAnimationFrame for Node.js environment
 let rafId = 0;
@@ -399,6 +400,64 @@ describe('ScrollAnimation', () => {
       animation.destroy();
       expect(animation.paused).to.be.true;
     });
+  });
+});
+
+describe('player ScrollAnimation with zero-size content', () => {
+  const real = {
+    performance: (global as any).performance,
+    requestAnimationFrame: (global as any).requestAnimationFrame,
+    cancelAnimationFrame: (global as any).cancelAnimationFrame,
+  };
+  let now = 0;
+
+  beforeEach(() => {
+    now = 0;
+    // Other specs replace the frame globals; drive frames by hand here.
+    (global as any).performance = { now: () => now };
+    (global as any).requestAnimationFrame = (
+      callback: FrameRequestCallback
+    ) => {
+      const id = ++rafId;
+      rafCallbacks.set(id, callback);
+      return id;
+    };
+    (global as any).cancelAnimationFrame = (id: number) => {
+      rafCallbacks.delete(id);
+    };
+    rafCallbacks.clear();
+  });
+
+  afterEach(() => {
+    Object.assign(global, real);
+    rafCallbacks.clear();
+  });
+
+  it('scrolls after empty labels load with a zero gap', () => {
+    const element = { style: {} as Record<string, string> };
+    // Empty labels and gap '0px' measure a zero scroll distance.
+    const animation = new PlayerScrollAnimation(element as any, {
+      speed: 100,
+      scrollDistance: 0,
+      isHorizontal: true,
+      isReverse: false,
+    });
+    animation.seek(0);
+    expect(element.style.transform).to.equal('translateX(0px)');
+
+    // The labels load and the content gets a size.
+    animation.resize(200);
+    expect(element.style.transform).to.equal('translateX(0px)');
+
+    animation.play();
+    advanceFrame(0);
+    now = 500;
+    advanceFrame(500);
+    expect(element.style.transform).to.equal('translateX(-50px)');
+    now = 2500;
+    advanceFrame(2500);
+    expect(element.style.transform).to.equal('translateX(-50px)');
+    animation.destroy();
   });
 });
 
