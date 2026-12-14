@@ -887,8 +887,14 @@ defmodule Castmill.Widgets.Authoring do
       # The whole name keeps paths unique ("logo" and "logo.png" are two assets).
       path = "assets/#{category}/#{name}#{ext}"
       # The key is tracked before storing it, so a failure (or a crash) before
-      # the manifest commits can't leave the stored file behind.
-      track = fn %{slug: slug} -> [Packages.asset_key(slug, path, body)] end
+      # the manifest commits can't leave the stored file behind. Keys are
+      # under the widget's slug: widgets without a valid one can't store any.
+      track = fn %{slug: slug} ->
+        if AssetStorage.valid_slug?(slug),
+          do: {:ok, [Packages.asset_key(slug, path, body)]},
+          else: {:error, {:invalid_asset, "the widget has no slug to store assets under"}}
+      end
+
       locks = [assets: :exclusive, quota: organization_id, track: track]
 
       # The content is checked once the widget is known to be the caller's.
@@ -1347,13 +1353,13 @@ defmodule Castmill.Widgets.Authoring do
   # `Widgets.set_widget_scope/2`, locks it for update), so it holds until
   # commit. `fun` returns the result or rolls back. Returns `{:ok, result}` or
   # `{:error, reason}` (`:not_found` when not owned). `track:` (opts, with
-  # `assets: :exclusive`) gives the storage keys the transaction may store,
-  # tracked ahead of it (`Packages.with_tracked_assets/4`).
+  # `assets: :exclusive`) gives `{:ok, keys}`, the storage keys the transaction
+  # may store, tracked ahead of it (`Packages.with_tracked_assets/4`), or
+  # `{:error, reason}` to refuse it.
   defp with_own_widget(organization_id, widget_id, lock, opts \\ [], fun) do
     with %Widget{} = widget <-
-           Widgets.get_organization_widget(organization_id, widget_id) || {:error, :not_found} do
-      keys = if track = opts[:track], do: track.(widget), else: []
-
+           Widgets.get_organization_widget(organization_id, widget_id) || {:error, :not_found},
+         {:ok, keys} <- if(track = opts[:track], do: track.(widget), else: {:ok, []}) do
       Packages.with_tracked_assets(widget.slug, keys, fn ->
         own_widget_transaction(organization_id, widget, lock, opts, keys, fun)
       end)
@@ -1510,6 +1516,10 @@ defmodule Castmill.Widgets.Authoring do
         {:error,
          {:invalid_document,
           "fixtures must be objects with unique names of at most #{@max_label_length} characters"}}
+
+      # A removed section would be saved as null, unlike what the op said.
+      (section = Enum.find(WidgetDraft.sections(), &(not Map.has_key?(document, &1)))) != nil ->
+        {:error, {:invalid_document, "#{section} can't be removed"}}
 
       not (is_nil(document["active_fixture"]) or
                Enum.any?(fixtures, &(&1["name"] == document["active_fixture"]))) ->

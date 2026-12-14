@@ -369,6 +369,22 @@ defmodule Castmill.Widgets.AuthoringTest do
                ])
     end
 
+    test "sections can't be removed: the saved draft and the broadcast ops agree", ctx do
+      %{widget: widget} = create(ctx)
+      Phoenix.PubSub.subscribe(Castmill.PubSub, Authoring.topic(widget.id))
+      remove = [%{"op" => "remove", "path" => "/active_fixture"}]
+
+      assert {:error, {:invalid_document, "active_fixture can't be removed"}} =
+               ops(ctx, widget, 0, remove)
+
+      refute_received {:widget_draft, _}
+
+      # No active fixture is null, as saved and as broadcast.
+      unset = [%{"op" => "replace", "path" => "/active_fixture", "value" => nil}]
+      assert {:ok, %{draft: %{revision: 1, active_fixture: nil}}} = ops(ctx, widget, 0, unset)
+      assert_receive {:widget_draft, %{revision: 1, ops: ^unset}}
+    end
+
     test "unpublished widgets are hidden from playlists but listed as drafts", ctx do
       %{widget: widget} = create(ctx)
       org = ctx.organization.id
