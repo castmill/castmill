@@ -88,6 +88,18 @@ Notes on the choices:
   (`width`, `height`, `top`, `left`) it gives override the style; its other
   keys are ignored, so `optStyles` lists the sides and only those are
   checked (`style: true` checks every property).
+- A component's `optItems` maps an opt the player resolves as an array
+  (`resolveArrayOption`) to the only fields of its object entries that it
+  resolves: a container's `playlist`, `rect` and `style`, a zone's
+  `playlist`. Other entry fields (such as a container's `key`) are ignored,
+  not bindings. The entries of every array the opt can resolve to are
+  checked at their own paths: a literal array, or one a binding returns as
+  is (switch cases, cond branches, `first` entries, a key's `default`), so
+  `{switch: {..., cases: {default: [{style: {inset: '0'}}]}}}` reports
+  `.../switch/cases/default/0/style/inset`. A `list` without a string
+  `join` reaches each literal its `item` can resolve to, else each of its
+  literal `items` (`.../list/items/0/style/inset`); `concat` and `fmt`
+  build a string and reach no literal array.
 - `gap` is a warning: three shipped system widgets (location demo, RSS news,
   stock ticker) use it, and Chrome 38 only loses the spacing.
 - `malformed-binding` is an error: the player calls `resolveKey(key)`

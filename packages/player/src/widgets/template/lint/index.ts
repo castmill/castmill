@@ -55,6 +55,12 @@ interface ComponentSpec {
    */
   optStyles?: Record<string, Record<string, true | string[]>>;
   /**
+   * Opts the player resolves as an array (`resolveArrayOption`), mapped to
+   * the only fields of their object entries it resolves (a layout
+   * container's playlist, rect and style).
+   */
+  optItems?: Record<string, string[]>;
+  /**
    * Opts whose literal arrays the player passes to the children as data
    * without resolving them (list items), so they hold no bindings.
    */
@@ -515,6 +521,98 @@ const styleMaps = (
   ),
 ];
 
+/**
+ * The literals a value can resolve to (`resolveOption`), with their paths:
+ * the value itself unless it is a binding, else what its switch cases, cond
+ * branches and first entries can resolve to, and a key binding's `default`
+ * (`resolveBinding` returns it as is). A list, concat or fmt builds an array
+ * or a string, so it reaches no literal object. `walked`: `binding` checks
+ * the bindings in the value as non-data; a key's `default` it never walks.
+ */
+const reachableLiterals = (
+  value: Json,
+  path: string,
+  walked: boolean
+): [Json, string, boolean][] => {
+  const kind = isObject(value) ? bindingKind(value) : undefined;
+  if (kind === undefined) return [[value, path, walked]];
+  if (kind === 'key')
+    return has(value, 'default')
+      ? [[value.default, join(path, 'default'), false]]
+      : [];
+  if (kind === 'list') return [];
+  return childBindings(value)
+    .filter(([, , resolved]) => resolved)
+    .reduce<[Json, string, boolean][]>(
+      (found, [segments, child]) =>
+        found.concat(reachableLiterals(child, join(path, ...segments), walked)),
+      []
+    );
+};
+
+/**
+ * The entries of every array a value can resolve to, with their paths and
+ * whether `binding` already walks them (see `reachableLiterals`): a literal
+ * array's, those of the arrays its switch cases, cond branches, first entries
+ * and key `default` can resolve to, and a list's (without a string `join`):
+ * each literal its `item` can resolve to, else each literal its `items` can
+ * (`resolveDeep`; `binding` walks list items as non-data).
+ */
+const reachableEntries = (
+  value: Json,
+  path: string
+): [Json, string, boolean][] => {
+  const kind = isObject(value) ? bindingKind(value) : undefined;
+  if (kind === undefined)
+    return Array.isArray(value)
+      ? value.map((entry: Json, i: number) => [entry, join(path, i), false])
+      : [];
+  if (kind === 'key')
+    return has(value, 'default')
+      ? reachableEntries(value.default, join(path, 'default'))
+      : [];
+  if (kind === 'list') {
+    const list = value.list;
+    if (typeof list.join === 'string') return [];
+    if (has(list, 'item'))
+      return reachableLiterals(list.item, join(path, 'list', 'item'), false);
+    return Array.isArray(list.items)
+      ? list.items.reduce(
+          (found: [Json, string, boolean][], entry: Json, i: number) =>
+            found.concat(
+              reachableLiterals(entry, join(path, 'list', 'items', i), true)
+            ),
+          []
+        )
+      : [];
+  }
+  return childBindings(value)
+    .filter(([, , resolved]) => resolved)
+    .reduce<[Json, string, boolean][]>(
+      (found, [segments, child]) =>
+        found.concat(reachableEntries(child, join(path, ...segments))),
+      []
+    );
+};
+
+/**
+ * The object entries of every array an `optItems` opt can resolve to, with
+ * their paths and whether `binding` already walks them: the player resolves
+ * only their listed fields.
+ */
+const optItemEntries = (
+  node: Record<string, Json>,
+  opt: string,
+  path: string
+) => {
+  const entries: [Record<string, Json>, string, boolean][] = [];
+  if (!isObject(node.opts) || !has(node.opts, opt)) return entries;
+  const optPath = join(path, 'opts', opt);
+  for (const [entry, at, walked] of reachableEntries(node.opts[opt], optPath))
+    if (isObject(entry)) entries.push([entry, at, walked]);
+  return entries;
+};
+
 /** The style maps of the entries of `optStyles` opts (layout containers). */
 const optStyleMaps = (
   node: Record<string, Json>,
@@ -523,21 +621,17 @@ const optStyleMaps = (
 ) => {
   const maps: [string, Json][] = [];
   const optStyles = spec.optStyles || {};
-  for (const opt of isObject(node.opts) ? sortedKeys(optStyles) : []) {
-    const entries = node.opts[opt];
-    if (!Array.isArray(entries)) continue;
-    entries.forEach((entry: Json, i: number) => {
+  for (const opt of sortedKeys(optStyles))
+    for (const [entry, at] of optItemEntries(node, opt, path))
       for (const key of sortedKeys(optStyles[opt])) {
-        const style = isObject(entry) ? entry[key] : undefined;
+        const style = entry[key];
         if (!isObject(style)) continue;
         const rendered = optStyles[opt][key];
         maps.push([
-          join(path, 'opts', opt, i, key),
+          join(at, key),
           rendered === true ? style : pick(style, rendered),
         ]);
       }
-    });
-  }
   return maps;
 };
 
@@ -1497,7 +1591,8 @@ const css = (
 // The node entries the player resolves (`resolveOption`): `when`, a group's
 // `context`, and each entry of `style`, of a `$styles` entry's style, of the
 // opts its component reads and of the entries it reads inside a key or opt
-// (`keyEntries`, `optEntries`). Ignored keys, opts and entries are never
+// (`keyEntries`, `optEntries`) or inside the entries of the arrays an opt
+// resolves to (`optItems`). Ignored keys, opts and entries are never
 // resolved, so they hold no bindings to check.
 const bindings = (
   node: Record<string, Json>,
@@ -1510,6 +1605,8 @@ const bindings = (
   const all = () => true;
   const keyEntries = spec.keyEntries || {};
   const optEntries = spec.optEntries || {};
+  const optItems = spec.optItems || {};
+  const optStyles = spec.optStyles || {};
   for (const key of sortedKeys(node).filter(reads)) {
     const value = node[key];
     const at = join(path, key);
@@ -1523,7 +1620,28 @@ const bindings = (
         const optAt = join(at, opt);
         if (has(optEntries, opt))
           bindingValues(value[opt], optAt, node, acc, all, optEntries[opt]);
-        else if ((spec.opts || []).indexOf(opt) >= 0)
+        else if (has(optItems, opt)) {
+          // The arrays it resolves to are data: only their entries' fields resolve
+          // (the walk above already checks a list's items).
+          binding(value[opt], optAt, node, acc, true);
+          for (const [entry, entryAt, walked] of optItemEntries(
+            node,
+            opt,
+            path
+          ))
+            if (!walked)
+              for (const field of sortedKeys(pick(entry, optItems[opt])))
+                if (has(optStyles[opt] || {}, field))
+                  bindingValues(
+                    entry[field],
+                    join(entryAt, field),
+                    node,
+                    acc,
+                    all
+                  );
+                else
+                  binding(entry[field], join(entryAt, field), node, acc, true);
+        } else if ((spec.opts || []).indexOf(opt) >= 0)
           binding(value[opt], optAt, node, acc, isDataOpt(spec, opt));
       }
     else if (key === '$styles')
