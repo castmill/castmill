@@ -151,6 +151,25 @@ describe('widget draft ops', () => {
       }
     });
 
+    it('counts a key as its escaped JSON', () => {
+      // Each quote takes two bytes of JSON.
+      const key = '"'.repeat(1000);
+      const empty = { ...document, translations: { p: '' } };
+      // The fixture document is ASCII: its JSON length is its byte size.
+      const pad = 7_998_500 - JSON.stringify(empty).length;
+      const full = { ...empty, translations: { p: 'x'.repeat(pad) } };
+      expect(JSON.stringify(full).length).to.equal(7_998_500);
+      expect(JSON.stringify({ [key]: '' }).length).to.be.above(1500);
+
+      const result = applyOps(full, [
+        { op: 'add', path: `/translations/${key}`, value: '' },
+      ]);
+      expect(result.ok).to.equal(false);
+      if (result.ok) return;
+      expect(result.index).to.equal(0);
+      expect(result.message).to.match(/^the draft would exceed /);
+    });
+
     it("doesn't lower the size estimate when moving array elements", () => {
       const fixtures = Array.from({ length: 11 }, (_, i) => ({
         name: `f${i}`,

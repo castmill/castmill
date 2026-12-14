@@ -283,11 +283,18 @@ defmodule Castmill.Widgets.NetworkAccess do
     end)
   end
 
-  # The policy rows reference the network and its organizations, and deleting the
-  # network (`Networks.delete_network/1`) cascades to its widgets. Take the shared
-  # key locks in the global order (organizations in id order, then the network)
-  # before the widget's, so a concurrent deletion waits instead of deadlocking.
-  defp lock_network(network_id) do
+  @doc """
+  Key-share locks a network's organizations (id order), then the network, for
+  the current transaction.
+
+  Access policy rows and network widgets reference the network and its
+  organizations, and deleting the network (`Networks.delete_network/1`) locks
+  them in this global order before its widgets. Callers take these locks before
+  any write referencing the network or locking a widget (inserting a network
+  widget, an access change), so a concurrent deletion waits instead of
+  deadlocking.
+  """
+  def lock_network(network_id) do
     network_id
     |> network_organization_ids()
     |> order_by([o], o.id)

@@ -16,7 +16,7 @@ defmodule Castmill.NetworkDeletionLockingTest do
   alias Castmill.{Networks, Quotas, Repo}
   alias Castmill.Feeds.{Feed, FeedMedia}
   alias Castmill.Networks.Network
-  alias Castmill.Widgets.{NetworkAccess, NetworkWidgetOrganization, WidgetStoredAsset}
+  alias Castmill.Widgets.{NetworkAccess, NetworkWidgetOrganization, Widget, WidgetStoredAsset}
   alias Ecto.Adapters.SQL.Sandbox
 
   setup do
@@ -274,6 +274,158 @@ defmodule Castmill.NetworkDeletionLockingTest do
     assert entry.widget.id == widget.id
     assert {:ok, _} = Task.await(deletion, 10_000)
     refute Repo.get(Network, network.id)
-    refute Repo.get(Castmill.Widgets.Widget, widget.id)
+    refute Repo.get(Widget, widget.id)
+  end
+
+  test "a package installed during the deletion has its assets cleaned up", %{
+    network: network
+  } do
+    test_pid = self()
+    widget = widget_fixture(%{is_system: false, network_id: network.id})
+    key = "widget-assets/#{widget.slug}/new.png"
+
+    # An installation of a new version of the widget: it holds the slug's and
+    # the widget's locks while it stores and commits the package's assets.
+    install =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Repo.transaction(fn ->
+          Castmill.Widgets.Packages.lock_slug(widget.slug)
+          Repo.one!(from(w in Widget, where: w.id == ^widget.id, lock: "FOR UPDATE"))
+          send(test_pid, :widget_locked)
+          receive do: (:finish -> :ok)
+
+          Repo.insert!(%Castmill.Widgets.WidgetPackage{
+            widget_id: widget.id,
+            version: 1,
+            filename: "widget.zip",
+            content_type: "application/zip",
+            size: 1,
+            sha256: "0",
+            content: "0",
+            asset_keys: [key]
+          })
+        end)
+      end)
+
+    assert_receive :widget_locked, 5_000
+
+    deletion =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        result = Networks.delete_network(network)
+        {result, deleted_keys([])}
+      end)
+
+    await_lock_waiters(1)
+    send(install.pid, :finish)
+
+    assert {:ok, _} = Task.await(install, 10_000)
+    assert {{:ok, _}, deleted} = Task.await(deletion, 10_000)
+    refute Repo.get(Widget, widget.id)
+    assert key in deleted
+  end
+
+  test "a package creating a network widget during the deletion does not deadlock", %{
+    network: network
+  } do
+    test_pid = self()
+    slug = "locking-#{network.id}"
+
+    package =
+      Path.join(System.tmp_dir!(), "package-#{System.unique_integer([:positive])}.zip")
+
+    {:ok, _} =
+      :zip.create(String.to_charlist(package), [
+        {~c"widget.json",
+         Jason.encode!(%{
+           "name" => "Locking #{slug}",
+           "slug" => slug,
+           "template" => %{"type" => "image", "name" => "logo", "opts" => %{"url" => "x"}},
+           "assets" => %{"images" => %{"logo" => %{"path" => "assets/images/logo.png"}}}
+         })},
+        {~c"assets/images/logo.png", <<137, 80, 78, 71, 13, 10, 26, 10>>}
+      ])
+
+    on_exit(fn -> File.rm(package) end)
+
+    # Another session key-share locks the network, so the deletion stops
+    # there, holding the organizations' locks.
+    holder =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Repo.transaction(fn ->
+          Repo.all(from(n in Network, where: n.id == ^network.id, lock: "FOR KEY SHARE"))
+          send(test_pid, :network_locked)
+          receive do: (:finish -> :ok)
+        end)
+      end)
+
+    assert_receive :network_locked, 5_000
+
+    # The installation stops while storing the package's assets, before it
+    # inserts the widget (referencing the network) and writes its access.
+    store = fn key, _body, _type ->
+      send(test_pid, {:storing, self()})
+      receive do: (:store -> :ok)
+      {:ok, "https://cdn.test/" <> key}
+    end
+
+    install =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Castmill.Widgets.Packages.install(
+          network.id,
+          %Plug.Upload{path: package, filename: "w.zip", content_type: "application/zip"},
+          store: store,
+          delete: fn _key -> :ok end
+        )
+      end)
+
+    assert_receive {:storing, installer}, 5_000
+
+    deletion =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        Networks.delete_network(network)
+      end)
+
+    await_lock_waiters(1)
+    send(installer, :store)
+
+    # Let the installation run until it finishes or waits for a lock before
+    # the holder lets the deletion lock the network.
+    await_until(fn -> waiting_locks() >= 2 or not Process.alive?(install.pid) end)
+    send(holder.pid, :finish)
+    assert {:ok, :ok} = Task.await(holder, 10_000)
+
+    assert {:ok, %{created: true, widget: widget}} = Task.await(install, 10_000)
+    assert {:ok, _} = Task.await(deletion, 10_000)
+    refute Repo.get(Network, network.id)
+    refute Repo.get(Widget, widget.id)
+  end
+
+  defp waiting_locks do
+    %{rows: [[waiting]]} = Repo.query!("SELECT count(*) FROM pg_locks WHERE NOT granted")
+    waiting
+  end
+
+  defp await_until(condition, attempts \\ 100) do
+    cond do
+      condition.() -> :ok
+      attempts == 0 -> flunk("Timed out waiting")
+      true -> Process.sleep(20) && await_until(condition, attempts - 1)
+    end
+  end
+
+  defp deleted_keys(keys) do
+    receive do
+      {:feed_media_deleted, key} -> deleted_keys([key | keys])
+    after
+      0 -> keys
+    end
   end
 end

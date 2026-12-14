@@ -512,6 +512,10 @@ defmodule Castmill.Widgets.Authoring do
               {source_document_keys, _dirs} -> source_document_keys
             end
 
+          # The clone has its own name: the source's name translations would
+          # show the source's name instead of it.
+          document = without_name_translations(document)
+
           insert = fn name, slug ->
             {%{"document" => document, "icon" => icon, "small_icon" => small_icon}, copy} =
               own_local_assets(
@@ -574,6 +578,20 @@ defmodule Castmill.Widgets.Authoring do
         {{source, document, asset_keys}, dirs}
     end
   end
+
+  # The document without the widget-level name translations (each locale's
+  # `"name"`), keeping the other translations (description, option labels).
+  defp without_name_translations(%{"translations" => %{} = translations} = document) do
+    translations =
+      Map.new(translations, fn
+        {locale, %{} = entries} -> {locale, Map.delete(entries, "name")}
+        entry -> entry
+      end)
+
+    Map.put(document, "translations", translations)
+  end
+
+  defp without_name_translations(document), do: document
 
   # Widgets uploaded as ZIPs by organizations keep their assets under
   # /widget_assets/<slug>/, which is deleted with the widget: `data` pointing

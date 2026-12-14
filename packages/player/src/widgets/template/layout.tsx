@@ -12,10 +12,11 @@ import {
   isPlainObject,
   resolveArrayOption,
   resolveOption,
+  resolveStyle,
 } from './binding';
 import { Subscription, share, switchMap, take } from 'rxjs';
 import { TemplateComponent, TemplateComponentType } from './template';
-import { JsonPlaylist, LayoutOptionValue, LayoutZone } from '../../interfaces';
+import { JsonPlaylist, LayoutZone } from '../../interfaces';
 import { Playlist } from '../../playlist';
 import { ResourceManager } from '@castmill/cache';
 import { Renderer } from '../../renderer';
@@ -41,14 +42,13 @@ export interface LayoutComponentOptions {
   containers: LayoutContainer[];
 }
 
-/** The zones a layout can render: objects with an object `rect`. */
-const renderableZones = (zones: unknown): LayoutZone[] =>
-  Array.isArray(zones)
-    ? zones.filter((zone) => isPlainObject(zone) && isPlainObject(zone.rect))
-    : [];
+/** A zone a layout can render: an object with an object `rect`. */
+const isRenderableZone = (zone: unknown): zone is LayoutZone =>
+  isPlainObject(zone) && isPlainObject(zone.rect);
 
 /**
- * Converts LayoutOptionValue (zone-based format) to LayoutContainer array.
+ * Converts the zones of a LayoutOptionValue (zone-based format) to a
+ * LayoutContainer array.
  * This bridges the zone-based format with the existing container-based rendering.
  *
  * Note: Zones can specify either:
@@ -56,12 +56,12 @@ const renderableZones = (zones: unknown): LayoutZone[] =>
  * - A `playlistId` for direct reference (requires config to contain playlist mapping)
  */
 function zonesToContainers(
-  layoutValue: LayoutOptionValue,
+  zones: LayoutZone[],
   config: TemplateConfig,
   context: any,
   globals: PlayerGlobals
 ): LayoutContainer[] {
-  return renderableZones(layoutValue?.zones).map((zone) => {
+  return zones.map((zone) => {
     // If the zone has a playlist binding, resolve it
     // This matches the existing container format for playlist resolution
     let resolvedPlaylist: JsonPlaylist | null = null;
@@ -198,9 +198,12 @@ export class LayoutComponent implements TemplateComponent {
         const containers: LayoutContainer[] = [];
 
         // Get zones from the layout (they should be stored with the layoutRef)
-        const zones = renderableZones(layoutRef.zones?.zones);
+        const zones: unknown = layoutRef.zones?.zones;
+        const renderable = Array.isArray(zones)
+          ? zones.filter(isRenderableZone)
+          : [];
 
-        for (const zone of zones) {
+        for (const zone of renderable) {
           const zoneAssignment = layoutRef.zonePlaylistMap[zone.id];
           containers.push({
             playlist: zoneAssignment?.playlist || null,
@@ -212,22 +215,19 @@ export class LayoutComponent implements TemplateComponent {
       }
     }
 
-    // Check if this is the zone-based format
-    // This format has 'zones' array and 'aspectRatio' property
-    if (opts.zones && Array.isArray(opts.zones)) {
-      const layoutValue = resolveOption(
-        opts,
+    // Zone-based format: a 'zones' array (literal or bound) and an
+    // 'aspectRatio' property
+    if (opts.zones != null) {
+      const zones = resolveArrayOption(
+        opts.zones,
         config,
         context,
-        globals
-      ) as LayoutOptionValue;
-      const containers = zonesToContainers(
-        layoutValue,
-        config,
-        context,
-        globals
+        globals,
+        isRenderableZone
       );
-      return { containers };
+      return {
+        containers: zonesToContainers(zones, config, context, globals),
+      };
     }
 
     // Legacy format: template-based containers
@@ -250,20 +250,17 @@ export class LayoutComponent implements TemplateComponent {
         globals
       );
 
-      const result: LayoutContainer = {
-        playlist: resolvedPlaylist,
-        style: container.style || {},
-      };
-
-      // If rect is provided, convert to CSS style properties
-      if (container.rect) {
-        result.style = {
-          ...result.style,
-          ...rectToStyle(container.rect),
-        };
+      // Style and rect values may be bindings; a rect sets absolute
+      // positioning over the style.
+      const style = resolveStyle(container.style, config, context, globals);
+      if (isPlainObject(container.rect)) {
+        Object.assign(
+          style,
+          rectToStyle(resolveStyle(container.rect, config, context, globals))
+        );
       }
 
-      return result;
+      return { playlist: resolvedPlaylist, style } as LayoutContainer;
     });
 
     return { containers };

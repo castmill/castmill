@@ -36,6 +36,28 @@ defmodule Castmill.Widgets.Authoring.StartersTest do
     assert fixture["options"]["message"] != ""
   end
 
+  test "fixture defaults keep the undeclared fields of list items" do
+    schema = %{
+      "items" => %{
+        "type" => "list",
+        "items" => %{
+          "type" => "map",
+          "schema" => %{
+            "text" => %{"type" => "string"},
+            "size" => %{"type" => "number", "default" => 3}
+          }
+        }
+      }
+    }
+
+    fixture = %{"options" => %{"items" => [%{"text" => "a", "extra" => 1}, %{"text" => "b"}]}}
+
+    assert Starters.with_defaults(fixture, schema)["options"]["items"] == [
+             %{"text" => "a", "size" => 3, "extra" => 1},
+             %{"text" => "b", "size" => 3}
+           ]
+  end
+
   for %{"id" => id} <- Starters.list() do
     @id id
     describe "starter #{id}" do
