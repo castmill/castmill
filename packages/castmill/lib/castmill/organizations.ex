@@ -538,7 +538,7 @@ defmodule Castmill.Organizations do
   """
   def permanent_admin?(organization_id, user_id) do
     case get_organizations_user(organization_id, user_id) do
-      %OrganizationsUsers{role: :admin, expires_at: nil, support_grant_id: nil} -> true
+      %OrganizationsUsers{role: :admin} = membership -> OrganizationsUsers.permanent?(membership)
       _ -> false
     end
   end

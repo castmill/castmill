@@ -1032,8 +1032,7 @@ defmodule Castmill.Teams do
 
     network_id != nil and
       Castmill.Networks.lock_network_role(user_id, network_id) in [:admin, :manager] and
-      not match?(
-        %{support_grant_id: nil},
+      not Castmill.Organizations.OrganizationsUsers.permanent?(
         Castmill.Organizations.lock_membership_active_at(organization_id, user_id)
       )
   end

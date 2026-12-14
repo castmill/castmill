@@ -75,6 +75,13 @@ defmodule Castmill.Organizations.OrganizationsUsers do
     from([organizations_users: ou] in query, where: active_membership?(ou))
   end
 
+  @doc """
+  Whether `membership` is permanent: neither temporary (`expires_at`) nor
+  of a support grant. False for nil (no membership).
+  """
+  def permanent?(%__MODULE__{expires_at: nil, support_grant_id: nil}), do: true
+  def permanent?(_membership), do: false
+
   def where_organization_id(query, nil), do: query
   def where_organization_id(query, ""), do: query
 

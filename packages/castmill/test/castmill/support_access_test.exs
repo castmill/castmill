@@ -646,6 +646,42 @@ defmodule Castmill.SupportAccessTest do
       assert Teams.user_in_team?(team.id, member.email)
     end
 
+    # A temporary membership ends, so it does not count as permanent.
+    test "cannot be accepted by network staff with a temporary membership", %{
+      organization: org,
+      manager: manager,
+      network_admin: network_admin,
+      team: team
+    } do
+      grant!(org, manager)
+      expires_at = DateTime.utc_now() |> DateTime.add(3600) |> DateTime.truncate(:second)
+
+      {:ok, _} =
+        Repo.insert(%OrganizationsUsers{
+          organization_id: org.id,
+          user_id: network_admin.id,
+          role: :admin,
+          expires_at: expires_at
+        })
+
+      {:ok, token} =
+        Teams.add_invitation_to_team(org.id, team.id, network_admin.email, :member,
+          invited_by: manager.id
+        )
+
+      assert {:error, :staff_invitee} = Teams.accept_invitation(token, network_admin.id)
+      refute Teams.user_in_team?(team.id, network_admin.email)
+
+      # Once permanent, the same invitation can be accepted
+      from(ou in OrganizationsUsers,
+        where: ou.organization_id == ^org.id and ou.user_id == ^network_admin.id
+      )
+      |> Repo.update_all(set: [expires_at: nil])
+
+      assert {:ok, _} = Teams.accept_invitation(token, network_admin.id)
+      assert Teams.user_in_team?(team.id, network_admin.email)
+    end
+
     # Staff of an organization they belong to permanently, such as the
     # operator's own, add each other to teams.
     test "can be accepted by network staff with a permanent membership", %{
