@@ -108,7 +108,7 @@ defmodule Castmill.Widgets.Widget do
     |> cast(attrs, @fields)
     |> validate_required([:name, :template])
     |> validate_column_lengths()
-    |> unique_constraint(:name)
+    |> unique_name()
     |> unique_constraint(:slug)
     |> validate_template_bindings()
     |> validate_template_lint()
@@ -147,7 +147,65 @@ defmodule Castmill.Widgets.Widget do
     |> cast(attrs, [:name, :description])
     |> validate_required([:name])
     |> validate_column_lengths()
-    |> unique_constraint(:name)
+    |> unique_name()
+  end
+
+  @doc """
+  Takes the widget name lock, held until commit: every write that sets an
+  organization widget's name checks it is free holding it (`changeset/2`,
+  `organization_update_changeset/2`), as does the allocation of a free name
+  (`Castmill.Widgets.Authoring`). It comes after every other lock the writer
+  takes, asset locks included: a writer first takes, shared, the asset locks
+  of the owners whose directories the row will newly reference
+  (`Castmill.Widgets.Packages.lock_assets/2`), which the
+  `widget_asset_dir_refs` trigger takes again at no cost.
+  """
+  def lock_names(repo \\ Castmill.Repo),
+    do: repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", ["widget-names"])
+
+  @doc "Whether a widget other than `except_id` has `name`, ignoring case."
+  def name_taken?(repo \\ Castmill.Repo, name, except_id \\ nil) do
+    query =
+      from(w in __MODULE__, where: fragment("lower(?)", w.name) == fragment("lower(?)", ^name))
+
+    query = if except_id, do: from(w in query, where: w.id != ^except_id), else: query
+    repo.exists?(query)
+  end
+
+  # Organization widget names are globally unique, ignoring case, which no
+  # index enforces: every write that sets one checks it under the name lock
+  # (`lock_names/1`), in the write's transaction, so concurrent writers never
+  # both take a name. A taken name fails like a unique constraint. Platform
+  # writers (system widget loader, network installs) don't check theirs, so no
+  # organization's widget can block them.
+  defp unique_name(changeset) do
+    prepare_changes(changeset, fn changeset ->
+      case fetch_change(changeset, :name) do
+        {:ok, name} when is_binary(name) ->
+          if get_field(changeset, :organization_id),
+            do: check_name(changeset, name),
+            else: changeset
+
+        _ ->
+          changeset
+      end
+    end)
+  end
+
+  defp check_name(changeset, name) do
+    # The asset locks the row's insert or update takes (its newly referenced
+    # directories' owners) come before the name lock, in the global order.
+    %__MODULE__{}
+    |> struct(changeset.changes)
+    |> Castmill.Widgets.Packages.referenced_dirs()
+    |> Enum.map(&Castmill.Widgets.Packages.key_owner/1)
+    |> Castmill.Widgets.Packages.lock_assets(share: true)
+
+    lock_names(changeset.repo)
+
+    if name_taken?(changeset.repo, name, changeset.data.id),
+      do: add_error(changeset, :name, "has already been taken", constraint: :unique),
+      else: changeset
   end
 
   # These are string (varchar 255) columns; Postgres counts codepoints.
