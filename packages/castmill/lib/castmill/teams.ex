@@ -715,6 +715,14 @@ defmodule Castmill.Teams do
   rolled back if their membership expired meanwhile, by the database clock
   (`Organizations.lock_membership_active_at/4`). Returns `{:error, :unauthorized}`
   when they may not invite any more.
+
+  An invitation sent by a support member (a membership from a support
+  grant) or by a manager of the organization's network excludes network
+  staff (`excludes_staff`): `accept_invitation/2` refuses it to network
+  admins and managers without an active permanent membership of the
+  organization, who reach it with support access, not through a standalone
+  team membership. The inviter's networks_users
+  row is locked before their membership, as the global lock order requires.
   """
   def add_invitation_to_team(_organization_id, team_id, email, role \\ :member, opts \\ []) do
     token =
@@ -722,6 +730,10 @@ defmodule Castmill.Teams do
       |> Base.url_encode64(padding: false)
 
     Ecto.Multi.new()
+    # 0a) The inviter's network role, locked before their membership
+    |> Ecto.Multi.run(:inviter_network_role, fn _repo, _changes ->
+      {:ok, opts[:invited_by] && lock_network_role(team_id, opts[:invited_by])}
+    end)
     # 0) The inviter may still invite
     |> Ecto.Multi.run(:check_inviter, fn _repo, _changes ->
       inviter_id = opts[:invited_by]
@@ -766,7 +778,7 @@ defmodule Castmill.Teams do
       end
     end)
     # 3) Insert the new invitation row
-    |> Ecto.Multi.insert(:invitation, fn _changes ->
+    |> Ecto.Multi.insert(:invitation, fn changes ->
       %Invitation{}
       |> Invitation.changeset(%{
         team_id: team_id,
@@ -779,6 +791,10 @@ defmodule Castmill.Teams do
       # cleanup's revoked window holds it whatever the app node's clock says
       |> Ecto.Changeset.put_change(:inserted_at, Repo.db_now())
       |> Ecto.Changeset.put_change(:invited_by_id, opts[:invited_by])
+      |> Ecto.Changeset.put_change(
+        :excludes_staff,
+        excludes_staff?(team_id, opts[:invited_by], changes)
+      )
     end)
     # 3b) The inviter's membership did not expire before the invitation was
     #     written (cleanup revokes only invitations sent while it lasted)
@@ -921,6 +937,20 @@ defmodule Castmill.Teams do
     Repo.transaction(fn ->
       now = DateTime.utc_now()
 
+      # For an invitation that excludes staff, whether the user is staff
+      # without a permanent membership, read from rows locked before the
+      # invitation row (the global lock order) so it holds until this commits.
+      staff_invitee? =
+        case Repo.one(
+               from(i in Invitation,
+                 where: i.token == ^token,
+                 select: {i.excludes_staff, i.team_id}
+               )
+             ) do
+          {true, team_id} -> staff_without_permanent_membership?(team_id, user_id)
+          _ -> false
+        end
+
       case Repo.update_all(
              from(i in Invitation,
                where:
@@ -934,6 +964,11 @@ defmodule Castmill.Teams do
         # accept it, whatever their account's email is now.
         {1, [%Invitation{invited_by_id: ^user_id}]} ->
           Repo.rollback(:own_invitation)
+
+        # Staff join with support access, never through an invitation that
+        # excludes them, whatever their account's email is now.
+        {1, [%Invitation{excludes_staff: true}]} when staff_invitee? ->
+          Repo.rollback(:staff_invitee)
 
         {1, [invitation]} ->
           # Convert atom role to string for add_user_to_team
@@ -968,6 +1003,57 @@ defmodule Castmill.Teams do
 
         {:ok, invitation}
     end
+  end
+
+  # The team's organization and its network.
+  defp team_organization(team_id) do
+    Repo.one(
+      from(t in Team,
+        join: o in assoc(t, :organization),
+        where: t.id == ^team_id,
+        select: {o.id, o.network_id}
+      )
+    ) || {nil, nil}
+  end
+
+  # The user's role in the network of the team's organization, locked
+  # (`Networks.lock_network_role/2`) until the transaction commits.
+  defp lock_network_role(team_id, user_id) do
+    {_organization_id, network_id} = team_organization(team_id)
+    network_id && Castmill.Networks.lock_network_role(user_id, network_id)
+  end
+
+  # Whether the user is an admin or manager of the network of the team's
+  # organization without an active permanent membership of it. Their
+  # networks_users row, then their membership row, are locked (the global
+  # lock order) until the transaction commits.
+  defp staff_without_permanent_membership?(team_id, user_id) do
+    {organization_id, network_id} = team_organization(team_id)
+
+    network_id != nil and
+      Castmill.Networks.lock_network_role(user_id, network_id) in [:admin, :manager] and
+      not match?(
+        %{support_grant_id: nil},
+        Castmill.Organizations.lock_membership_active_at(organization_id, user_id)
+      )
+  end
+
+  # Whether the invitation's sender (authorized, so their membership row is
+  # locked) is a network manager or a support member: its invitation then
+  # excludes network staff, as a manager's organization invitation does.
+  defp excludes_staff?(_team_id, _inviter_id, %{check_inviter: :no_inviter_check}), do: false
+
+  defp excludes_staff?(team_id, inviter_id, %{inviter_network_role: network_role}) do
+    network_role == :manager or
+      Repo.exists?(
+        # membership-scope: all (the locked row whose role was just checked)
+        from(ou in Castmill.Organizations.OrganizationsUsers,
+          join: t in Team,
+          on: t.organization_id == ou.organization_id,
+          where: t.id == ^team_id and ou.user_id == ^inviter_id,
+          where: not is_nil(ou.support_grant_id)
+        )
+      )
   end
 
   # Rejects an invitation by updating the status to rejected

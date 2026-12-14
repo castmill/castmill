@@ -607,6 +607,103 @@ defmodule Castmill.SupportAccessTest do
       assert Teams.user_in_team?(team.id, member.email)
     end
 
+    # Support members and network managers' team invitations give staff
+    # without a permanent membership no standalone team access.
+    test "sent by a support member or network manager cannot be accepted by network staff", %{
+      organization: org,
+      manager: manager,
+      network_admin: network_admin,
+      team: team
+    } do
+      grant!(org, manager)
+      other_manager = user_fixture(%{network_id: org.network_id, network_role: :manager})
+      permanent_manager = user_fixture(%{network_id: org.network_id, network_role: :manager})
+      {:ok, _} = Organizations.add_user(org.id, permanent_manager.id, :admin)
+
+      for {inviter, staff} <- [
+            {manager, other_manager},
+            {manager, network_admin},
+            {permanent_manager, other_manager}
+          ] do
+        {:ok, token} =
+          Teams.add_invitation_to_team(org.id, team.id, staff.email, :member,
+            invited_by: inviter.id
+          )
+
+        assert {:error, :staff_invitee} = Teams.accept_invitation(token, staff.id)
+        refute Teams.user_in_team?(team.id, staff.email)
+        Repo.delete_all(from(i in Teams.Invitation, where: i.token == ^token))
+      end
+
+      member = user_fixture(%{network_id: org.network_id})
+
+      {:ok, token} =
+        Teams.add_invitation_to_team(org.id, team.id, member.email, :member,
+          invited_by: manager.id
+        )
+
+      assert {:ok, _} = Teams.accept_invitation(token, member.id)
+      assert Teams.user_in_team?(team.id, member.email)
+    end
+
+    # Staff of an organization they belong to permanently, such as the
+    # operator's own, add each other to teams.
+    test "can be accepted by network staff with a permanent membership", %{
+      organization: org,
+      manager: manager,
+      network_admin: network_admin,
+      team: team
+    } do
+      grant!(org, manager)
+      {:ok, _} = Organizations.add_user(org.id, network_admin.id, :admin)
+      permanent_manager = user_fixture(%{network_id: org.network_id, network_role: :manager})
+      {:ok, _} = Organizations.add_user(org.id, permanent_manager.id, :member)
+
+      # A support member's invitation, to staff with a permanent membership
+      {:ok, token} =
+        Teams.add_invitation_to_team(org.id, team.id, network_admin.email, :member,
+          invited_by: manager.id
+        )
+
+      assert %Teams.Invitation{excludes_staff: true} = Teams.get_invitation(token)
+      assert {:ok, _} = Teams.accept_invitation(token, network_admin.id)
+      assert Teams.user_in_team?(team.id, network_admin.email)
+
+      # A network admin's invitation does not exclude staff
+      {:ok, token} =
+        Teams.add_invitation_to_team(org.id, team.id, manager.email, :member,
+          invited_by: network_admin.id
+        )
+
+      assert %Teams.Invitation{excludes_staff: false} = Teams.get_invitation(token)
+      assert {:ok, _} = Teams.accept_invitation(token, manager.id)
+      assert Teams.user_in_team?(team.id, manager.email)
+
+      # A support member's invitation, to a manager with a permanent membership
+      {:ok, token} =
+        Teams.add_invitation_to_team(org.id, team.id, permanent_manager.email, :member,
+          invited_by: manager.id
+        )
+
+      assert {:ok, _} = Teams.accept_invitation(token, permanent_manager.id)
+      assert Teams.user_in_team?(team.id, permanent_manager.email)
+    end
+
+    test "sent by a customer member can be accepted by network staff", %{
+      organization: org,
+      customer: customer,
+      manager: manager,
+      team: team
+    } do
+      {:ok, token} =
+        Teams.add_invitation_to_team(org.id, team.id, manager.email, :member,
+          invited_by: customer.id
+        )
+
+      assert {:ok, _} = Teams.accept_invitation(token, manager.id)
+      assert Teams.user_in_team?(team.id, manager.email)
+    end
+
     test "of a removed member are revoked", %{organization: org, customer: customer, team: team} do
       member = user_fixture(%{network_id: org.network_id})
       other = organization_fixture(%{network_id: org.network_id})

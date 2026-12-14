@@ -59,6 +59,20 @@ before the members lock (the global lock order below), so a promotion
 waits for the acceptance or commits first and refuses it. Staff join with
 support access or, as network admins, permanently (`Organizations.join/3`);
 network admins' invitations do not exclude staff.
+Team invitations follow the same rule: one sent by a support member (whose
+membership comes from a support grant) or by a manager of the
+organization's network is flagged `excludes_staff`
+(`Teams.add_invitation_to_team/5`, which locks the sender's networks_users
+row before their membership; network admins' invitations do not exclude
+staff), and `Teams.accept_invitation/2` refuses it to network admins and
+managers without an active permanent membership of the organization
+(`{:error, :staff_invitee}`, 403). It locks their networks_users row
+(`Networks.lock_network_role/2`), then their membership row, before the
+invitation row. Ending a support grant ends only its holder's access, so a
+standalone team membership given to other staff would outlive it; staff
+with a permanent membership (e.g. of the operator's own organization) add
+each other to teams. The migration adding the flag sets it on such senders'
+pending invitations.
 
 Other rules:
 

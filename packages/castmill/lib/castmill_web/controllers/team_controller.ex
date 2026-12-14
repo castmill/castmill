@@ -259,6 +259,11 @@ defmodule CastmillWeb.TeamController do
         |> put_status(:unprocessable_entity)
         |> json(%{errors: errors})
 
+      {:error, :staff_invitee} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{error: "staff_invitee"})
+
       {:error, _} ->
         conn
         |> put_status(:bad_request)
