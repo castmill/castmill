@@ -254,7 +254,9 @@ describe('Layout widget duration before rendering', () => {
   // Returns when the layout reported ready, or undefined if it never did.
   const readyTimeWithPhases = async (
     phases: { until?: number; containers: string[] }[],
-    loadTimes: Record<string, number>
+    loadTimes: Record<string, number>,
+    // Options of playlists without videos (e.g. an empty playlist).
+    extraOptions: Record<string, unknown> = {}
   ) => {
     clock = useFakeTimers({
       now: 0,
@@ -267,6 +269,9 @@ describe('Layout widget duration before rendering', () => {
         'Date',
       ],
     });
+    // The "@now" clock is shared across tests: restart it so each phase
+    // switch below changes it.
+    tickClock();
     const container = (zone: string) => ({
       playlist: { key: `options.${zone}` },
       style: { width: '50%', height: '100%' },
@@ -286,7 +291,7 @@ describe('Layout widget duration before rendering', () => {
             },
       undefined
     );
-    const options: Record<string, unknown> = {};
+    const options: Record<string, unknown> = { ...extraOptions };
     Object.keys(loadTimes).forEach((name) => {
       options[name] = { name, items: [videoItem(name, 0)] };
     });
@@ -363,6 +368,43 @@ describe('Layout widget duration before rendering', () => {
       { a: 3000, b: 100, c: 5000 }
     );
     expect(readyAt).to.equal(6000);
+  });
+
+  it('reports ready when the only loading zone is removed', async () => {
+    // Zone 0 ("a") is ready at 100ms; zone 1 ("c") never loads and is
+    // removed at 500ms.
+    const readyAt = await readyTimeWithPhases(
+      [{ until: 500, containers: ['a', 'c'] }, { containers: ['a'] }],
+      { a: 100, c: 60000 }
+    );
+    expect(readyAt).to.equal(500);
+  });
+
+  it('reports ready when all of its loading zones are removed', async () => {
+    const readyAt = await readyTimeWithPhases(
+      [{ until: 500, containers: ['c'] }, { containers: [] }],
+      { c: 60000 }
+    );
+    expect(readyAt).to.equal(500);
+  });
+
+  it("reports ready when a loading zone's playlist is replaced with an empty one", async () => {
+    const readyAt = await readyTimeWithPhases(
+      [{ until: 500, containers: ['a', 'c'] }, { containers: ['a', 'empty'] }],
+      { a: 100, c: 60000 },
+      { empty: { name: 'empty', items: [] } }
+    );
+    expect(readyAt).to.equal(500);
+  });
+
+  it('reports ready when loading zones are reordered after loading', async () => {
+    // Swapping the zones replaces both slots' playlists; both are ready
+    // again once their new videos load.
+    const readyAt = await readyTimeWithPhases(
+      [{ until: 500, containers: ['a', 'c'] }, { containers: ['c', 'a'] }],
+      { a: 100, c: 1000 }
+    );
+    expect(readyAt).to.equal(1500);
   });
 
   it('does not restart the layout videos after a 10s default duration', async () => {
