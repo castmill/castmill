@@ -563,29 +563,40 @@ const outcomes = (
   if (kind === 'key') return elementReads(value, path, elements);
   const unknown: Reached = [[UNKNOWN, path, walked]];
   if (kind === 'list') return unknown;
-  return resolvedChildren(value, elements).reduce<Reached>(
-    (found, [segments, child]) =>
-      found.concat(outcomes(child, join(path, ...segments), walked, elements)),
+  return resolvedChildren(value, path, walked, elements).reduce<Reached>(
+    (all, [, , found]) => all.concat(found),
     unknown
   );
 };
 
 /**
- * The children a binding resolves to as they are (`childBindings`); of a
- * `first`, only the entries up to one that cannot be empty, as
- * `resolveFirstBinding` never reads past it.
+ * The children a binding resolves to as they are (`childBindings`), with
+ * their paths and what each can resolve to (`outcomes`); of a `first`, only
+ * the entries up to one that cannot be empty, as `resolveFirstBinding` never
+ * reads past it. Each child's outcomes are enumerated once and also tell
+ * whether it can be empty, so nested bindings cost work linear in their size.
  */
-const resolvedChildren = (value: Record<string, Json>, elements?: Reached) => {
-  const children = childBindings(value).filter(([, , resolved]) => resolved);
-  if (bindingKind(value) !== 'first') return children;
-  for (let i = 0; i < children.length; i++)
-    if (!mayBeEmpty(children[i][1], elements)) return children.slice(0, i + 1);
+const resolvedChildren = (
+  value: Record<string, Json>,
+  path: string,
+  walked: boolean,
+  elements?: Reached
+) => {
+  const first = bindingKind(value) === 'first';
+  const children: [string, Json, Reached][] = [];
+  for (const [segments, child, resolved] of childBindings(value)) {
+    if (!resolved) continue;
+    const at = join(path, ...segments);
+    const found = outcomes(child, at, walked, elements);
+    children.push([at, child, found]);
+    if (first && !mayBeEmpty(found)) break;
+  }
   return children;
 };
 
-/** Whether a value can resolve to an empty one (`isEmptyValue`). */
-const mayBeEmpty = (value: Json, elements?: Reached) =>
-  outcomes(value, '', false, elements).some(
+/** Whether any of a value's outcomes is empty (`isEmptyValue`). */
+const mayBeEmpty = (found: Reached) =>
+  found.some(
     ([v]) =>
       v === UNKNOWN ||
       v === null ||
@@ -700,9 +711,8 @@ const reachableEntries = (value: Json, path: string): Reached => {
       elements
     );
   }
-  return resolvedChildren(value).reduce<Reached>(
-    (found, [segments, child]) =>
-      found.concat(reachableEntries(child, join(path, ...segments))),
+  return resolvedChildren(value, path, false).reduce<Reached>(
+    (found, [at, child]) => found.concat(reachableEntries(child, at)),
     []
   );
 };
