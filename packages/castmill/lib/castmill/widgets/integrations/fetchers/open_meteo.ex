@@ -1222,9 +1222,8 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
 
   defp sun_events(_daily), do: []
 
-  # 1 from sunrise to sunset, else 0; nil without sun events.
-  defp solar_is_day([], _time), do: nil
-
+  # 1 from sunrise to sunset, else 0. Only called with sun events (the schedule
+  # has no boundaries without them).
   defp solar_is_day([{_first, kind} | _] = events, time) do
     case events |> Enum.filter(fn {at, _} -> NaiveDateTime.compare(at, time) != :gt end) do
       [] -> if kind == :rise, do: 0, else: 1
