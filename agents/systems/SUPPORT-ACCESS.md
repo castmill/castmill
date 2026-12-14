@@ -137,10 +137,14 @@ Other rules:
    `require Castmill.Organizations.OrganizationsUsers`). It compares with
    the database clock, so access stops at `expires_at` even if no job runs.
 2. **Guard test**: `test/castmill/organizations_users_scope_test.exs` fails
-   when code in `lib/` reads the table without the scope. Queries that must
-   see expired rows (writes, cleanups, account deletion judging all rows at
-   one instant) carry a `# membership-scope: all (reason)` comment on the
-   line or up to three lines above.
+   when code in `lib/` reads the table without the scope. It parses each
+   file and checks every statement (each expression of a function body,
+   block or clause, with aliases resolved), so a read split across lines,
+   piped or made through an alias is found, and the scope must be in the
+   same statement. Queries that must see expired rows (writes, cleanups,
+   account deletion judging all rows at one instant) carry a
+   `# membership-scope: all (reason)` comment from three lines above the
+   statement up to the read.
 3. **Sweeper**: `Castmill.Workers.SupportAccessExpiry`, a BullMQ job on the
    `maintenance` queue every 60 s (scheduled at startup on worker nodes,
    like `FeedMediaCleanup`). `SupportAccess.sweep/0` ends due grants in
@@ -503,19 +507,22 @@ Code lives in `packages/dashboard/src`:
   `membership_changed` (a role or expiry change: `refreshOrganizationAccess`),
   through `utils/organization-membership.ts`. `NotificationsChannel` pushes
   `membership_changed` for the `{:membership_changed, org_id}` broadcasts of
-  `update_role`, `extend/4` and `convert/4`. Events sent while the socket is
-  disconnected are lost, so every rejoin of the channel (Phoenix re-runs the
-  join's `ok` hook) calls `refreshOrganizationAccess()` without an
-  organization: it reloads the organizations and the selected
-  organization's permissions. The server side needs no resync: a rejoin is
-  a new channel process that subscribes to the user's active organizations.
+  `update_role`, `extend/4` and `convert/4`. Events sent before the channel
+  subscribes are lost: those sent while the dashboard loads its access over
+  HTTP and before the first join, and those sent while the socket is
+  disconnected. So every join of the channel, the first one and every
+  rejoin (Phoenix re-runs the join's `ok` hook), calls
+  `refreshOrganizationAccess()` without an organization: it reloads the
+  organizations and the selected organization's permissions. The server
+  side needs no resync: a join is a new channel process that subscribes to
+  the user's active organizations.
 - **Network role.** `utils/network-staff.ts` `loadNetworkStatus()` loads the
   user's network role into `store.network` once per sign-in
   (`resetSession()` clears it with the organizations). `Networks`
   broadcasts `{:network_role_changed, network_id}` to `users:<id>` after
   `set_network_role` and `remove_user_from_network` commit;
   `NotificationsChannel` pushes `network_role_changed` and the bell calls
-  `loadNetworkStatus({ refresh: true })`, as every channel rejoin does. The
+  `loadNetworkStatus({ refresh: true })`, as every channel join does. The
   server checks the role on every request, so this only updates the UI.
 - **Organization dialogs.** Dialogs that act on an organization (remove a
   member, leave, delete) pin it with `useOrganizationConfirmation` when they
