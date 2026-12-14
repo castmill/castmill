@@ -115,6 +115,7 @@ interface RuleTable {
   /** The date formatter's field tokens, longest first (`formatDate`). */
   dateTokens: string[];
   cssBreak: string;
+  cssTokens: string;
   rules: Record<
     string,
     { severity: LintSeverity; category: string; message: string }
@@ -1062,7 +1063,8 @@ const printed = (texts: string[]) =>
 /**
  * What a css pattern can still read of a text that is the start of the
  * whole style value: the text up to its last `cssBreak` is final (no match
- * holds one after its first character) unless a quote or an open url() spans
+ * holds one after its first character) unless a quote, a comment or an open
+ * url() spans
  * it, so it is kept (in `settled`) and the text goes on from the cssBreak;
  * and the content of an open url( with no quote or ")" is blanked whatever
  * follows, so it stays one character.
@@ -1075,7 +1077,11 @@ const settle = (text: string, settled: Set<string>) => {
   const cut = text.lastIndexOf(RULES.cssBreak);
   const head = lowerAscii(text.slice(0, cut));
   const url = head.lastIndexOf('url(');
-  if (cut < 1 || /["']/.test(head) || (url >= 0 && head.indexOf(')', url) < 0))
+  if (
+    cut < 1 ||
+    /["']|\/\*/.test(head) ||
+    (url >= 0 && head.indexOf(')', url) < 0)
+  )
     return text;
   settled.add(text.slice(0, cut + 1));
   return text.slice(cut);
@@ -1088,8 +1094,8 @@ const lowerAscii = (text: string) =>
  * How many of a run of parts that render `texts` cover what a css pattern
  * can read: the parts `limits.cssWindow` characters can touch, and one more.
  * No match reads past a `cssBreak` character, so a separator with one keeps
- * each match to one part and its neighbours, unless quotes or url() (blanked
- * before matching) hide it.
+ * each match to one part and its neighbours, unless quotes, comments or url()
+ * (blanked before matching) hide it.
  */
 const runParts = (texts: string[], separator: string) => {
   const pieces = texts
@@ -1098,7 +1104,7 @@ const runParts = (texts: string[], separator: string) => {
   if (!pieces.length) return 0;
   if (
     separator.indexOf(RULES.cssBreak) >= 0 &&
-    !pieces.some((piece) => /["']|url\(/i.test(piece))
+    !pieces.some((piece) => /["']|url\(|\/\*/i.test(piece + separator))
   )
     return 3;
   const shortest = pieces.reduce(
@@ -1832,23 +1838,22 @@ const fmtSegments = (fmt: string): FmtSegment[] | null => {
 const objectValues = (object: Json): Json[] =>
   isObject(object) ? sortedKeys(object).map((key) => object[key]) : [];
 
-/** A CSS escape (kept) or quoted string, closed or not (blanked). */
-const CSS_STRING =
-  /\\[\s\S]|"(?:[^"\\]|\\[\s\S]?)*("|$)|'(?:[^'\\]|\\[\s\S]?)*('|$)/g;
+/** CSS escapes, strings, comments and url(...), in the order they start. */
+const CSS_TOKENS = new RegExp(RULES.cssTokens, 'g');
 
 /**
- * The CSS text patterns read: ASCII lowercased, with url(...) contents
- * (closed or not) and quoted strings blanked, so URLs, data URIs and font
- * names never look like tokens. A backslash escapes the next character, inside
- * strings (`"a\" b"`) and out (kept as is).
+ * The CSS text patterns read: ASCII lowercased, with quoted strings,
+ * comments and url(...) contents (closed or not) blanked, so URLs, data URIs,
+ * font names and comments never look like tokens. A backslash escapes the
+ * next character, inside strings (`"a\" b"`) and out (kept as is).
  */
 const cssText = (text: string) =>
-  lowerAscii(text)
-    .replace(
-      /url\(([ \t\n\r\f]*"(?:[^"\\]|\\[\s\S])*"[ \t\n\r\f]*|[ \t\n\r\f]*'(?:[^'\\]|\\[\s\S])*'[ \t\n\r\f]*|(?:[^)\\]|\\[\s\S]?)*)(\)|$)/g,
-      'url()'
-    )
-    .replace(CSS_STRING, (match) => (match.charAt(0) === '\\' ? match : '""'));
+  lowerAscii(text).replace(CSS_TOKENS, (token) => {
+    const first = token.charAt(0);
+    if (first === '\\') return token;
+    if (first === '"' || first === "'") return '""';
+    return first === '/' ? ' ' : 'url()';
+  });
 
 const genericFallback = (value: string) => {
   const families = value.split(',');
@@ -2374,9 +2379,11 @@ const renders = (text: string, target: string) => {
 interface VideoCounts {
   count: number;
   children: VideoCounts[];
+  /** The values keys must equal for any of the node's videos to mount. */
+  requires: Map<string, Json>;
 }
 
-const NO_VIDEOS: VideoCounts = { count: 0, children: [] };
+const NO_VIDEOS: VideoCounts = { count: 0, children: [], requires: new Map() };
 
 const componentSpec = (node: Json) => {
   const spec =
@@ -2396,27 +2403,48 @@ const componentSpec = (node: Json) => {
 const videoCounts = (node: Json): VideoCounts => {
   const spec = componentSpec(node);
   if (!spec || !isObject(node)) return NO_VIDEOS;
-  if (spec.video === true) return { count: 1, children: [] };
-  const kids = childNodes(node, spec);
-  const counts = kids.map(videoCounts);
+  if (spec.video === true)
+    return { count: 1, children: [], requires: requiredValues(node) };
+  const counts = childNodes(node, spec).map(videoCounts);
   return {
     count: Math.min(
       MANY,
-      mountedVideos(kids, counts, spec, node.opts) *
-        mountedCopies(spec, node.opts)
+      mountedVideos(counts, spec, node.opts) * mountedCopies(spec, node.opts)
     ),
     children: counts,
+    requires: videoRequirements(node, counts),
   };
 };
 
 /**
+ * The values keys must equal for any video of a node to mount: its own, and
+ * those every child with videos requires of the template config or globals
+ * (not of the context, `$`, which can differ between a node and its children).
+ */
+const videoRequirements = (node: Json, counts: VideoCounts[]) => {
+  const requires = new Map<string, Json>();
+  const withVideos = counts.filter(({ count }) => count > 0);
+  if (withVideos.length)
+    withVideos[0].requires.forEach((value, key) => {
+      if (
+        key.charAt(0) !== '$' &&
+        withVideos.every(
+          (kid) => kid.requires.has(key) && kid.requires.get(key) === value
+        )
+      )
+        requires.set(key, value);
+    });
+  requiredValues(node).forEach((value, key) => requires.set(key, value));
+  return requires;
+};
+
+/**
  * The videos of the children that can mount at once. A `limit` opt mounts at
- * most that many (`group.tsx`), and siblings that need the same key to
- * equal different values never show together (`isVisible`), so only the
- * worst value of each such key counts, and the key that shows fewest wins.
+ * most that many (`group.tsx`), and siblings whose videos need the same key
+ * to equal different values never show them together (`isVisible`), so only
+ * the worst value of each such key counts, and the key that shows fewest wins.
  */
 const mountedVideos = (
-  kids: Json[],
   counts: VideoCounts[],
   spec: ComponentSpec,
   opts: Json
@@ -2431,10 +2459,10 @@ const mountedVideos = (
   // Histograms: how many children mount each count of videos (0..MANY).
   const all = Array(MANY + 1).fill(0);
   const byKey = new Map<string, Map<Json, number[]>>();
-  counts.forEach(({ count }, i) => {
+  counts.forEach(({ count, requires }) => {
     all[count]++;
     if (count === 0) return;
-    requiredValues(kids[i]).forEach((value, key) => {
+    requires.forEach((value, key) => {
       const classes = byKey.get(key) || new Map<Json, number[]>();
       byKey.set(key, classes);
       const histogram = classes.get(value) || Array(MANY + 1).fill(0);
