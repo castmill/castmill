@@ -62,6 +62,7 @@ defmodule Castmill.Workers.BullMQCallbacksTest do
       end)
 
     assert log =~ "attempt=2: smtp down"
-    assert capture_log(fn -> catch_error(processor.(%{})) end) == ""
+    # Only this worker's lines: capture_log also catches other async tests' logs.
+    refute capture_log(fn -> catch_error(processor.(%{})) end) =~ "queue=email"
   end
 end
