@@ -753,6 +753,19 @@ defmodule Castmill.Organizations do
     end
   end
 
+  @doc false
+  # The recheck of an actor whose role was checked under their membership
+  # row lock (`lock_membership/3`) before the transaction waited for other
+  # locks: the row lock keeps their role, but not their expiry, so a
+  # temporary membership can expire while the write waits. Call it after the
+  # write (or once every lock the write waits for is held) and it rolls back
+  # with `:forbidden` unless their membership is still active by the
+  # database clock. It checks only the expiry, not the role, so a write to
+  # the actor's own membership (a self-demotion) does not fail it.
+  def recheck_actor_active!(organization_id, actor_id) do
+    lock_membership_active_at(organization_id, actor_id) || Repo.rollback(:forbidden)
+  end
+
   defp normalize_role_input(nil), do: nil
 
   # Core and addon role names; unknown names match no role.
@@ -2095,7 +2108,10 @@ defmodule Castmill.Organizations do
     still be an admin (`{:error, :forbidden}`). The target's membership row
     is locked `FOR UPDATE` (after the actor's) before it is checked, so the
     expiry sweeper cannot delete it meanwhile; a role change never clears
-    `expires_at` or `support_grant_id`.
+    `expires_at` or `support_grant_id`. After the write the actor's
+    membership must still be active by the database clock
+    (`recheck_actor_active!/2`, `{:error, :forbidden}`), as a temporary
+    admin's can expire while the change waits for the target's row.
   """
   def update_role(organization_id, user_id, role, opts \\ [])
 
@@ -2139,8 +2155,13 @@ defmodule Castmill.Organizations do
              on_conflict: [set: [role: role]],
              conflict_target: [:organization_id, :user_id]
            ) do
-        {:ok, membership} -> membership
-        {:error, reason} -> Repo.rollback(reason)
+        {:ok, membership} ->
+          # The actor was checked before the wait for the target's row.
+          if actor_id, do: recheck_actor_active!(organization_id, actor_id)
+          membership
+
+        {:error, reason} ->
+          Repo.rollback(reason)
       end
     end)
     |> tap(fn

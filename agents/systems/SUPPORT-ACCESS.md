@@ -120,7 +120,11 @@ Other rules:
   (`lock_membership_active_at/4` with `:update`): the expiry sweeper does
   not take the members lock but skips locked rows, so it cannot delete the
   membership between the check and the write (which would insert a new
-  one without `expires_at`). A role change only sets `role`, never
+  one without `expires_at`). After the write it checks again, by the
+  database clock, that the actor's membership is still active
+  (`Organizations.recheck_actor_active!/2`, `:forbidden`): a temporary
+  admin's can expire while the change waits for the target's row. It
+  checks only the expiry, so a self-demotion still succeeds. A role change only sets `role`, never
   `expires_at` or `support_grant_id`. Without `actor_id` (API, trusted
   callers) it still adds the user. The members page disables a row's role dropdown while its
   change is in flight.

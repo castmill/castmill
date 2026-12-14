@@ -1421,6 +1421,62 @@ defmodule Castmill.SupportAccessLockingTest do
     refute Repo.get_by(OrganizationsUsers, organization_id: org.id, user_id: member.id)
   end
 
+  # The actor's role is checked before the wait for the target's row: a
+  # temporary admin whose membership expires meanwhile changes nothing.
+  test "a role change by an admin whose membership expires while it waits is refused",
+       %{organization: org, co_admin: actor, staff_admin: member} do
+    {:ok, _} = Organizations.add_user(org.id, member.id, :member)
+    {:ok, _} = Organizations.add_user(org.id, actor.id, :admin)
+    expires_at = Repo.db_now() |> DateTime.add(2)
+
+    from(ou in OrganizationsUsers,
+      where: ou.organization_id == ^org.id and ou.user_id == ^actor.id
+    )
+    |> Repo.update_all(set: [expires_at: expires_at])
+
+    parent = self()
+
+    holding =
+      session_async(fn ->
+        Repo.transaction(fn ->
+          :ok = Organizations.lock_membership(org.id, member.id, :update)
+          send(parent, :locked)
+          receive do: (:release -> :ok)
+        end)
+      end)
+
+    assert_receive :locked, 5_000
+
+    updating =
+      session_async(fn ->
+        Organizations.update_role(org.id, member.id, :editor, actor_id: actor.id)
+      end)
+
+    await_waiting(updating)
+    await_db_time_past(expires_at)
+    send(holding.pid, :release)
+
+    assert {:ok, :ok} = Task.await(holding, 5_000)
+    assert {:error, :forbidden} = Task.await(updating, 5_000)
+    assert Organizations.get_user_role(org.id, member.id) == :member
+  end
+
+  # The recheck looks only at the actor's expiry, not their role.
+  test "a temporary admin can still demote themselves",
+       %{organization: org, co_admin: actor} do
+    {:ok, _} = Organizations.add_user(org.id, actor.id, :admin)
+
+    from(ou in OrganizationsUsers,
+      where: ou.organization_id == ^org.id and ou.user_id == ^actor.id
+    )
+    |> Repo.update_all(set: [expires_at: Repo.db_now() |> DateTime.add(3600)])
+
+    assert {:ok, %OrganizationsUsers{role: :editor}} =
+             Organizations.update_role(org.id, actor.id, :editor, actor_id: actor.id)
+
+    assert Organizations.get_user_role(org.id, actor.id) == :editor
+  end
+
   defp assert_role_change_refused(org, member, actor, reason, change) do
     parent = self()
 
