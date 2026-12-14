@@ -174,14 +174,15 @@ defmodule Castmill.Widgets.Authoring.Ops do
     new_bytes =
       bytes +
         Enum.sum(
-          for {segs, value, key} <- added, do: json_bytes(value) + key + extra_bytes(segs, value)
+          # Nodes written to the template may get a `$id`.
+          for {value, key, nodes} <- added, do: json_bytes(value) + key + @node_bytes * nodes
         ) -
         Enum.sum(for {removed_bytes, _nodes} <- removed, do: removed_bytes)
 
     nodes = length(nodes(doc["template"]))
 
     new_nodes =
-      nodes + Enum.sum(for {["template" | _], value, _key} <- added, do: node_count(value)) -
+      nodes + Enum.sum(for {_value, _key, added_nodes} <- added, do: added_nodes) -
         Enum.sum(for {_bytes, removed_nodes} <- removed, do: removed_nodes)
 
     cond do
@@ -196,13 +197,15 @@ defmodule Castmill.Widgets.Authoring.Ops do
     end
   end
 
-  # What `op` adds, as `{segments, value, key_bytes/3}`, and removes, as
+  # What `op` adds, as `{value, key_bytes/3, node_count/3}`, and removes, as
   # `removal/3`s.
   defp change(doc, %{"op" => op, "path" => path} = op_map)
        when op in ~w(add replace) and is_map_key(op_map, "value") do
     case locate(doc, path) do
       {:ok, segs, _fixed} ->
-        {[{segs, op_map["value"], key_bytes(doc, segs, op == "add")}],
+        value = op_map["value"]
+
+        {[{value, key_bytes(doc, segs, op == "add"), node_count(doc, segs, value)}],
          replaced(doc, segs, op == "add")}
 
       _ ->
@@ -226,7 +229,8 @@ defmodule Castmill.Widgets.Authoring.Ops do
          {:ok, value} <- fetch(doc, from_segs),
          {:ok, base, moved} <- move_source(doc, op, from_segs, value),
          {:ok, segs, _} <- locate(base, path) do
-      {[{segs, value, key_bytes(base, segs, true)}], moved ++ replaced(base, segs, true)}
+      {[{value, key_bytes(base, segs, true), node_count(base, segs, value)}],
+       moved ++ replaced(base, segs, true)}
     else
       _ -> {[], []}
     end
@@ -261,11 +265,6 @@ defmodule Castmill.Widgets.Authoring.Ops do
      Enum.count(nodes(doc["template"]), fn {node_segs, _} -> prefix?(segs, node_segs) end)}
   end
 
-  # What a value written at `segs` takes besides its JSON and key: the `$id`s
-  # its nodes may get in the template.
-  defp extra_bytes(["template" | _], value), do: @node_bytes * node_count(value)
-  defp extra_bytes(_segs, _value), do: 0
-
   # What the value at `segs` of `doc` takes besides its JSON: an object member
   # its key as JSON (quoted and escaped) and colon, and either a comma when its
   # container holds other members (written there, or removed from there, when
@@ -290,9 +289,43 @@ defmodule Castmill.Widgets.Authoring.Ops do
 
   defp separator(others), do: if(others > 0, do: 1, else: 0)
 
-  # The nodes in a value written to the template: a node or a list of them.
-  defp node_count(list) when is_list(list), do: list |> Enum.map(&node_count/1) |> Enum.sum()
-  defp node_count(value), do: length(walk(value, [], []))
+  # The template nodes `value` brings when written at `segs` of `doc`: those of
+  # a node where `nodes/1` finds one, or of each node in a `components` array of
+  # a node. Values elsewhere, such as a node's `style` or `opts`, bring none.
+  defp node_count(doc, segs, value) do
+    {parent, last} = Enum.split(segs, -1)
+
+    cond do
+      node_slot?(doc, segs) ->
+        length(walk(value, [], []))
+
+      last == ["components"] and is_list(value) and node_at?(doc, parent) ->
+        value |> Enum.map(&length(walk(&1, [], []))) |> Enum.sum()
+
+      true ->
+        0
+    end
+  end
+
+  # Whether a value written at `segs` of `doc` is where `walk/3` finds a node:
+  # the template, a node's `component`, or an element of its `components` array.
+  defp node_slot?(_doc, ["template"]), do: true
+
+  defp node_slot?(doc, segs) do
+    case Enum.split(segs, -2) do
+      {node, ["components", _index]} ->
+        node_at?(doc, node) and
+          match?({:ok, list} when is_list(list), fetch(doc, node ++ ["components"]))
+
+      {_, [_, "component"]} ->
+        node_at?(doc, Enum.drop(segs, -1))
+
+      _ ->
+        false
+    end
+  end
+
+  defp node_at?(doc, segs), do: node_slot?(doc, segs) and match?({:ok, %{}}, fetch(doc, segs))
 
   defp json_bytes(value), do: value |> Jason.encode_to_iodata!() |> IO.iodata_length()
 
