@@ -68,7 +68,20 @@ const NetworkUsers: Component = () => {
   const [blockUserReason, setBlockUserReason] = createSignal('');
   const [userForRole, setUserForRole] = createSignal<NetworkUser | null>(null);
   const [newRole, setNewRole] = createSignal<NetworkRole>('member');
-  const [savingRole, setSavingRole] = createSignal(false);
+  // Users whose role change is still being saved. It outlives the dialog,
+  // so the same user's next change waits for it and the saves cannot finish
+  // out of order; other users stay editable.
+  const [savingRoleFor, setSavingRoleFor] = createSignal<ReadonlySet<string>>(
+    new Set()
+  );
+  const isSavingRole = (userId: string) => savingRoleFor().has(userId);
+  const setRoleSaving = (userId: string, saving: boolean) =>
+    setSavingRoleFor((prev) => {
+      const next = new Set(prev);
+      if (saving) next.add(userId);
+      else next.delete(userId);
+      return next;
+    });
   // A late response must not close a role dialog opened since.
   const roleDialog = useDialogSession(() => userForRole());
 
@@ -141,17 +154,15 @@ const NetworkUsers: Component = () => {
   // User actions
   const openRoleChange = (user: NetworkUser) => {
     setNewRole(user.role ?? 'member');
-    // A request from a dialog closed since must not show as saving here.
-    setSavingRole(false);
     setUserForRole(user);
   };
 
   const changeNetworkRole = async () => {
     const user = userForRole();
-    if (!user) return;
+    if (!user || isSavingRole(user.id)) return;
     const role = newRole();
     const isCurrent = roleDialog.begin();
-    setSavingRole(true);
+    setRoleSaving(user.id, true);
     try {
       await NetworkService.setNetworkRole(user.id, role);
       setUsers((prev) =>
@@ -170,7 +181,7 @@ const NetworkUsers: Component = () => {
         err instanceof Error ? err.message : t('network.users.changeRoleError')
       );
     } finally {
-      if (isCurrent()) setSavingRole(false);
+      setRoleSaving(user.id, false);
     }
   };
 
@@ -666,9 +677,15 @@ const NetworkUsers: Component = () => {
               </p>
               <div class={styles['modal-actions']} data-modal-actions>
                 <Button
-                  label={savingRole() ? t('common.saving') : t('common.save')}
+                  label={
+                    isSavingRole(user().id)
+                      ? t('common.saving')
+                      : t('common.save')
+                  }
                   onClick={changeNetworkRole}
-                  disabled={savingRole() || newRole() === user().role}
+                  disabled={
+                    isSavingRole(user().id) || newRole() === user().role
+                  }
                   color="success"
                 />
                 <Button

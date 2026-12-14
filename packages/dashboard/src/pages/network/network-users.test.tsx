@@ -350,6 +350,79 @@ describe('NetworkUsers', () => {
       );
     });
 
+    it("waits for a user's pending role change before saving another", async () => {
+      let respond: (value: any) => void = () => {};
+      vi.mocked(NetworkService.setNetworkRole)
+        .mockReturnValueOnce(new Promise((resolve) => (respond = resolve)))
+        .mockResolvedValue({
+          success: true,
+          user: { ...roleUsers[3], role: 'admin' },
+        });
+      renderUsers();
+      await waitFor(() => screen.getByText('Plain Member'));
+
+      let dialog = await openRoleModal('Plain Member');
+      fireEvent.change(within(dialog).getByRole('combobox'), {
+        target: { value: 'manager' },
+      });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() =>
+        expect(screen.queryByTestId('modal-overlay')).toBeNull()
+      );
+
+      // Reopened while the first change is pending: another change for the
+      // same user cannot be sent, so the two cannot finish out of order.
+      dialog = await openRoleModal('Plain Member');
+      fireEvent.change(within(dialog).getByRole('combobox'), {
+        target: { value: 'admin' },
+      });
+      const saving = within(dialog).getByRole('button', { name: 'Saving...' });
+      expect(saving).toBeDisabled();
+      fireEvent.click(saving);
+      expect(NetworkService.setNetworkRole).toHaveBeenCalledTimes(1);
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() =>
+        expect(screen.queryByTestId('modal-overlay')).toBeNull()
+      );
+
+      // Other users stay editable.
+      dialog = await openRoleModal('Other Admin');
+      fireEvent.change(within(dialog).getByRole('combobox'), {
+        target: { value: 'manager' },
+      });
+      expect(
+        within(dialog).getByRole('button', { name: 'Save' })
+      ).not.toBeDisabled();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() =>
+        expect(screen.queryByTestId('modal-overlay')).toBeNull()
+      );
+
+      respond({ success: true, user: { ...roleUsers[3], role: 'manager' } });
+      await waitFor(() =>
+        expect(
+          within(row('Plain Member')).getByText('Network manager')
+        ).toBeInTheDocument()
+      );
+
+      // Once it has finished, the next change is sent and shown.
+      dialog = await openRoleModal('Plain Member');
+      fireEvent.change(within(dialog).getByRole('combobox'), {
+        target: { value: 'admin' },
+      });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+      await waitFor(() =>
+        expect(
+          within(row('Plain Member')).getByText('Network admin')
+        ).toBeInTheDocument()
+      );
+      expect(NetworkService.setNetworkRole).toHaveBeenLastCalledWith(
+        'member-1',
+        'admin'
+      );
+    });
+
     it('only offers the member role to blocked users', async () => {
       renderUsers();
       await waitFor(() => screen.getByText('Blocked Admin'));
