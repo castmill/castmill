@@ -192,6 +192,28 @@ describe('widget draft ops', () => {
       expect(result.index).to.equal(20);
       expect(result.message).to.match(/^the draft would exceed /);
     });
+
+    it('rejects a too-deep value looking no deeper than the depth limit', () => {
+      // A chain of 5000 groups whose `components` reads are counted: work,
+      // not time, so the check holds on slow or busy machines.
+      let reads = 0;
+      let chain: any = { type: 'text' };
+      for (let i = 0; i < 5000; i++) {
+        const child = [chain];
+        chain = { type: 'group' };
+        Object.defineProperty(chain, 'components', {
+          enumerable: true,
+          get: () => (reads++, child),
+        });
+      }
+      const result = applyOps(document, [
+        { op: 'add', path: '/template/components/-', value: chain },
+      ]);
+      expect(result.ok).to.equal(false);
+      if (result.ok) return;
+      expect(result.message).to.match(/levels deep$/);
+      expect(reads).to.be.below(200);
+    });
   });
 
   it('is not part of the device bundle', () => {

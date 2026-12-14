@@ -12,8 +12,8 @@
  *
  * Ops can't grow a document past a budget: 8,000,000 bytes of JSON and a
  * template of as many nodes as fit in the template size limit (lint
- * `limits.templateBytes` over the bytes of a node with its `$id`). Each op is
- * checked against it from the sizes of what it adds and removes (a move onto
+ * `limits.templateBytes` over the bytes of a node with its `$id`), nested at
+ * most `limits.templateDepth` levels deep. Each op is checked against it from the sizes of what it adds and removes (a move onto
  * itself neither), before it runs. Ops that shrink a document already over budget still apply.
  *
  * Functions are pure: the input document is never mutated.
@@ -67,6 +67,9 @@ const OPS = ['add', 'remove', 'replace', 'move', 'copy', 'test'];
 const MAX_BYTES = 8_000_000;
 const NODE_BYTES = 18;
 const MAX_NODES = Math.floor(rulesTable.limits.templateBytes / NODE_BYTES);
+// Template nodes nest at most as deep as lint allows a template's JSON, so
+// paths to them (`templateNodes`) stay short.
+const MAX_DEPTH: number = rulesTable.limits.templateDepth;
 
 type Segs = string[];
 type Json = any;
@@ -263,12 +266,15 @@ function applyOp(doc: Json, op: Json): OpResult {
  */
 function budget(doc: Json, bytes: number, op: Json): number {
   const { added, removed } = change(doc, op);
+  if (added.indexOf(null) !== -1) {
+    fail(`the template would nest nodes more than ${MAX_DEPTH} levels deep`);
+  }
   let newBytes = bytes;
   const nodes = templateNodes(doc.template).length;
   let newNodes = nodes;
-  for (const [value, key, addedNodes] of added) {
-    // Nodes written to the template may get a `$id`.
-    newBytes += jsonBytes(value) + key + NODE_BYTES * addedNodes;
+  for (const [value, key, addedNodes, newIds] of added as Addition[]) {
+    // Nodes written to the template may get a new `$id`.
+    newBytes += jsonBytes(value) + key + NODE_BYTES * newIds;
     newNodes += addedNodes;
   }
   for (const [removedBytes, removedNodes] of removed) {
@@ -285,28 +291,21 @@ function budget(doc: Json, bytes: number, op: Json): number {
 }
 
 type Removal = [bytes: number, nodes: number];
+/** What a write adds (see `addition`); null when it nests nodes too deep. */
+type Addition = [value: Json, keyBytes: number, nodes: number, newIds: number];
 
-/**
- * What `op` adds, as `[value, keyBytes, nodeCount]`, and removes, as
- * `removal`s.
- */
+/** What `op` adds, as `addition`s, and removes, as `removal`s. */
 function change(
   doc: Json,
   op: Json
-): { added: [Json, number, number][]; removed: Removal[] } {
+): { added: (Addition | null)[]; removed: Removal[] } {
   const none = { added: [], removed: [] };
   if (!isMap(op)) return none;
   try {
     if ((op.op === 'add' || op.op === 'replace') && has(op, 'value')) {
       const { segs } = locate(doc, op.path);
       return {
-        added: [
-          [
-            op.value,
-            keyBytes(doc, segs, op.op === 'add'),
-            nodeCount(doc, segs, op.value),
-          ],
-        ],
+        added: [addition(doc, segs, op.value, op.op === 'add')],
         removed: replaced(doc, segs, op.op === 'add'),
       };
     }
@@ -325,9 +324,7 @@ function change(
       const moved = op.op === 'move' ? [removal(doc, fromSegs, value)] : [];
       const { segs } = locate(base, op.path);
       return {
-        added: [
-          [value, keyBytes(base, segs, true), nodeCount(base, segs, value)],
-        ],
+        added: [addition(base, segs, value, true)],
         removed: [...moved, ...replaced(base, segs, true)],
       };
     }
@@ -387,24 +384,52 @@ function keyBytes(doc: Json, segs: Segs, inserts: boolean): number {
 const separator = (others: number): number => (others > 0 ? 1 : 0);
 
 /**
- * The template nodes `value` brings when written at `segs` of `doc`: those of
- * a node where `templateNodes` finds one, or of each node in a `components`
- * array of a node. Values elsewhere, such as a node's `style` or `opts`, bring
- * none.
+ * What writing `value` at `segs` of `doc` (where it `inserts`, as for
+ * `keyBytes`) adds: `[value, keyBytes, nodes, newIds]`, with the template
+ * nodes it brings (those of a node where `templateNodes` finds one, or of each
+ * node in a `components` array of a node; values elsewhere, such as a node's
+ * `style` or `opts`, bring none) and how many of them `ensureIds` gives a new
+ * `$id`: all but one per valid `$id` the template doesn't keep elsewhere, so
+ * moved nodes cost none. Null when the nodes would nest deeper than the depth
+ * limit, checked before any path to them is built.
  */
-function nodeCount(doc: Json, segs: Segs, value: Json): number {
-  if (nodeSlot(doc, segs)) return templateNodes(value).length;
-  if (
+function addition(
+  doc: Json,
+  segs: Segs,
+  value: Json,
+  inserts: boolean
+): Addition | null {
+  const key = keyBytes(doc, segs, inserts);
+  let roots: Json[] = [];
+  if (nodeSlot(doc, segs)) roots = [value];
+  else if (
     segs[segs.length - 1] === 'components' &&
     Array.isArray(value) &&
     nodeAt(doc, segs.slice(0, -1))
   ) {
-    return value.reduce(
-      (sum: number, item) => sum + templateNodes(item).length,
-      0
-    );
+    roots = value;
   }
-  return 0;
+  // A node slot's path names a node level with each `component(s)`.
+  const levels =
+    MAX_DEPTH -
+    segs.filter((seg) => seg === 'component' || seg === 'components').length;
+  for (const root of roots) if (!withinDepth(root, levels)) return null;
+  if (roots.length === 0) return [value, key, 0, 0];
+
+  const overwrites = replaced(doc, segs, inserts).length > 0;
+  const taken: Record<string, true> = Object.create(null);
+  for (const entry of templateNodes(doc.template)) {
+    const id = entry.node.$id;
+    if (typeof id === 'string' && !(overwrites && prefix(segs, entry.segs))) {
+      taken[id] = true;
+    }
+  }
+  const ids: Json[] = [];
+  for (const root of roots) {
+    for (const entry of templateNodes(root)) ids.push(entry.node.$id);
+  }
+  const kept = uniq(ids.filter((id) => freeId(id, taken)));
+  return [value, key, ids.length, ids.length - kept.length];
 }
 
 /**
@@ -733,6 +758,22 @@ export function templateNodes(template: unknown): TemplateNodeEntry[] {
   return out;
 }
 
+/**
+ * Whether the template's nodes (as `templateNodes` finds them) nest at most
+ * `levels` deep (the template depth limit by default). Linear, and looks no
+ * deeper than that.
+ */
+export function withinDepth(template: unknown, levels = MAX_DEPTH): boolean {
+  if (!isMap(template)) return true;
+  if (levels <= 0) return false;
+  const children = Array.isArray(template.components)
+    ? template.components
+    : [];
+  return [template.component]
+    .concat(children)
+    .every((child: unknown) => withinDepth(child, levels - 1));
+}
+
 function deepest(nodes: TemplateNodeEntry[], segs: Segs) {
   let best: TemplateNodeEntry | undefined;
   for (const entry of nodes) {
@@ -776,7 +817,7 @@ function ensureIds(
   if (segs[0] !== 'template') return { doc, writes, reads, ids: [] };
   const all = templateNodes(doc.template);
   const inside = all.filter((entry) => prefix(segs, entry.segs));
-  const taken: Record<string, true> = {};
+  const taken: Record<string, true> = Object.create(null);
   for (const entry of all) {
     if (!prefix(segs, entry.segs) && typeof entry.node.$id === 'string') {
       taken[entry.node.$id] = true;
@@ -785,7 +826,7 @@ function ensureIds(
   const ids: string[] = [];
   for (const entry of inside) {
     const id = entry.node.$id;
-    if (typeof id === 'string' && ID_PATTERN.test(id) && !taken[id]) {
+    if (freeId(id, taken)) {
       taken[id] = true;
     } else {
       const fresh = newId(taken);
@@ -796,6 +837,10 @@ function ensureIds(
   }
   return { doc, writes, reads, ids };
 }
+
+/** Whether `id` is a valid `$id` not in `taken` (kept by `ensureIds`). */
+const freeId = (id: unknown, taken: Record<string, true>): id is string =>
+  typeof id === 'string' && ID_PATTERN.test(id) && !taken[id];
 
 const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
 
