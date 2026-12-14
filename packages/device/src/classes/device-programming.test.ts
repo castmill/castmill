@@ -8,7 +8,11 @@ type Internals = {
   resourceManager?: unknown;
   contentQueue?: unknown;
   player?: unknown;
-  enqueueProgramming(json: unknown): Promise<boolean>;
+  enqueueProgramming(
+    json: unknown,
+    generation?: number,
+    channel?: string
+  ): Promise<boolean>;
   isOnlyQueuedContent(json: unknown): boolean;
   clearPlayback(): void;
 };
@@ -146,6 +150,46 @@ describe('Device programming queue', () => {
 
     internals.clearPlayback();
     expect(internals.isOnlyQueuedContent(playlist)).toBe(false);
+  });
+
+  it('labels queued programming with its channel without keeping a per-playlist map', async () => {
+    const device = new Device({} as Machine, {} as StorageIntegration);
+    const internals = device as unknown as Internals & {
+      playlistChannels?: Map<string, string>;
+    };
+    // A layer per playlist id, as in a channel rotating through playlists.
+    const layers: unknown[] = [];
+    internals.resourceManager = {};
+    internals.player = { play: vi.fn(), clear: vi.fn() };
+    internals.contentQueue = {
+      layers,
+      get length() {
+        return layers.length;
+      },
+      add: (layer: unknown) => layers.push(layer),
+      remove: (layer: unknown) => layers.splice(layers.indexOf(layer), 1),
+      time: 0,
+    };
+    vi.spyOn(Layer, 'fromPlaylist').mockImplementation(
+      async () => ({ on: vi.fn(), off: vi.fn(), unload: vi.fn() }) as never
+    );
+
+    for (let id = 1; id <= 20; id++) {
+      await internals.enqueueProgramming(
+        { id, name: `Playlist ${id}`, items: [] },
+        undefined,
+        `Channel ${id}`
+      );
+      const sources = (device as any).playbackSources as WeakMap<
+        object,
+        unknown
+      >;
+      expect(sources.get(layers[layers.length - 1] as object)).toEqual({
+        playlist: `Playlist ${id}`,
+        channel: `Channel ${id}`,
+      });
+    }
+    expect(internals.playlistChannels).toBeUndefined();
   });
 
   it('waits a bounded time for widget template media before queueing', async () => {

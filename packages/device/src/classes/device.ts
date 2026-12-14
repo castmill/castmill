@@ -379,8 +379,6 @@ export class Device extends EventEmitter {
   private programmingPlaylists = new WeakMap<Layer, string>();
   /** What each queued layer plays, for the menu's status. */
   private playbackSources = new WeakMap<Layer, PlaybackInfo>();
-  /** The channel each programming playlist was last scheduled from. */
-  private playlistChannels = new Map<string, string>();
   private player?: Player;
   private channels: Channel[] = [];
   private channelIndex = 0;
@@ -694,10 +692,6 @@ export class Device extends EventEmitter {
           const calendar = this.channels[this.channelIndex];
           const entry = calendar.getPlaylistAt(Date.now());
           if (entry) {
-            this.playlistChannels.set(
-              String(entry.playlist),
-              calendar.attrs.name
-            );
             const jsonPlaylist: JsonPlaylist | void =
               await this.resourceManager.getData(
                 `${this.baseUrl}/devices/${device.id}/playlists/${entry.playlist}`,
@@ -725,7 +719,8 @@ export class Device extends EventEmitter {
 
               const enqueued = await this.enqueueProgramming(
                 jsonPlaylist,
-                currentGeneration
+                currentGeneration,
+                calendar.attrs.name
               );
               if (!enqueued) continue;
             }
@@ -790,7 +785,8 @@ export class Device extends EventEmitter {
    */
   private async enqueueProgramming(
     jsonPlaylist: JsonPlaylist,
-    generation = this.channelGeneration
+    generation = this.channelGeneration,
+    channel?: string
   ): Promise<boolean> {
     if (!this.resourceManager || !this.contentQueue || !this.player)
       return false;
@@ -817,7 +813,7 @@ export class Device extends EventEmitter {
     this.programmingPlaylists.set(layer, JSON.stringify(jsonPlaylist));
     this.playbackSources.set(layer, {
       playlist: jsonPlaylist.name,
-      channel: this.playlistChannels.get(String(jsonPlaylist.id)),
+      channel,
     });
     this.updateIdleEffect();
 
