@@ -120,6 +120,8 @@ interface RuleTable {
     /** Whole numbers below this print alike in both implementations. */
     exactNumbers: number;
   };
+  /** The page size of an activeOnly list whose pageSize is unset. */
+  activePageSize: number;
   opaque: string;
   /** The date formatter's field tokens, longest first (`formatDate`). */
   dateTokens: string[];
@@ -135,6 +137,7 @@ interface RuleTable {
 export const TEMPLATE_LINT_RULES = rulesTable as unknown as RuleTable;
 
 const RULES = TEMPLATE_LINT_RULES;
+const ANIMATION_PROPERTIES = new Set(RULES.animationProperties);
 
 // A css property name ending in `*` matches every property with that prefix.
 // The player sets each style key as a property name (`setProperty`), ASCII
@@ -2436,17 +2439,12 @@ const animationFindings = (
     acc.findings.push(finding('one-shot-conditioned', path, node));
   }
 
-  const properties: string[] = [];
+  const properties = new Set<string>();
   for (const frame of animation.keyframes) {
     for (const kind of ['from', 'set', 'to']) {
       if (!isObject(frame[kind])) continue;
       for (const property of sortedKeys(frame[kind])) {
-        if (
-          RULES.animationProperties.indexOf(property) < 0 &&
-          properties.indexOf(property) < 0
-        ) {
-          properties.push(property);
-        }
+        if (!ANIMATION_PROPERTIES.has(property)) properties.add(property);
       }
     }
   }
@@ -2490,13 +2488,26 @@ const childNodes = (
 const mountedCopies = (spec: ComponentSpec, opts: Json) => {
   if (spec.scroller === true) return MANY;
   if (spec.list !== true) return 1;
-  if (!isObject(opts) || opts.activeOnly !== true || opts.pageSize !== 1)
+  if (
+    !isObject(opts) ||
+    opts.activeOnly !== true ||
+    activePageSize(opts.pageSize) !== 1
+  )
     return MANY;
   return ownBudgetTexts(opts.transition).some((text) =>
     renders(text, 'slide-left')
   )
     ? 2
     : 1;
+};
+
+/**
+ * The items per page of an activeOnly list with a literal `pageSize`, as the
+ * player pages them (`active-pages.tsx`); null for a bound one.
+ */
+const activePageSize = (size: Json | undefined) => {
+  const literal = size || RULES.activePageSize;
+  return typeof literal === 'number' ? Math.max(1, Math.floor(literal)) : null;
 };
 
 /** Whether a rendered text, whose OPAQUE parts can be anything, can be `target`. */

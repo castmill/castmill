@@ -63,6 +63,44 @@ describe('template lint', () => {
     expect(TEMPLATE_LINT_RULES.dateTokens).to.deep.equal(player.DATE_TOKENS);
   });
 
+  it('pages active-only lists with the player default page size', () => {
+    expect(TEMPLATE_LINT_RULES.activePageSize).to.equal(
+      player.ACTIVE_PAGE_SIZE
+    );
+  });
+
+  it('lists unknown animated properties with work linear in their number', () => {
+    // Work is every element a linear array search scans: deterministic,
+    // unlike time.
+    const lint = (count: number) => {
+      const from: Record<string, number> = {};
+      for (let i = 0; i < count; i++) from[`p${i}`] = 0;
+      const template = {
+        type: 'group',
+        name: 'root',
+        components: [],
+        animations: [{ keyframes: [{ from }, { to: from }] }],
+      };
+      const indexOf = Array.prototype.indexOf;
+      let scanned = 0;
+      Array.prototype.indexOf = function (this: unknown[], ...args) {
+        scanned += this.length;
+        return indexOf.apply(this, args as [unknown, number?]);
+      };
+      try {
+        return { findings: lintTemplate({ template }), scanned };
+      } finally {
+        Array.prototype.indexOf = indexOf;
+      }
+    };
+    const small = lint(500);
+    const big = lint(1000);
+    expect(small.findings).to.have.length(500);
+    expect(big.findings).to.have.length(1000);
+    // Twice the properties cost about twice the work, not four times.
+    expect(big.scanned).to.be.below(3 * small.scanned);
+  });
+
   it('warns about templates over the size limit', () => {
     const limit = TEMPLATE_LINT_RULES.limits.templateBytes;
     const template = {
