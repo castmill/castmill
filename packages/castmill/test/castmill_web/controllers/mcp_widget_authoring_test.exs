@@ -1453,6 +1453,58 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
     assert %{"a" => "\n" <> _, "b" => _} = Jason.decode!(text)
   end
 
+  test "deeply nested oversized results are fitted encoding each value once" do
+    # About 106 KB nested 1,000 levels deep, like a large widget schema.
+    pad = String.duplicate("p", 90)
+    body = Enum.reduce(1..1_000, %{"leaf" => pad}, &%{"pad" => pad, "level#{&1}" => &2})
+    input_size = byte_size(Jason.encode!(body))
+    assert input_size > 100_000
+
+    # Sum the bytes every Jason.encode/encode! call returns while fitting
+    # (the one-argument forms delegate to these).
+    parent = self()
+
+    task =
+      Task.async(fn ->
+        receive do: (:go -> send(parent, {:text, CastmillWeb.MCP.Tools.encode_text(body)}))
+      end)
+
+    :erlang.trace(task.pid, true, [:call])
+    match_spec = [{:_, [], [{:return_trace}]}]
+    :erlang.trace_pattern({Jason, :encode!, 2}, match_spec, [:local])
+    :erlang.trace_pattern({Jason, :encode, 2}, match_spec, [:local])
+
+    encoded =
+      try do
+        send(task.pid, :go)
+        assert_receive {:text, text}, 30_000
+        Task.await(task)
+        assert byte_size(text) <= 100_000
+        assert %{"pad" => ^pad, "level1000" => %{}} = Jason.decode!(text)
+        encoded_bytes(0)
+      after
+        :erlang.trace_pattern({Jason, :encode!, 2}, false, [:local])
+        :erlang.trace_pattern({Jason, :encode, 2}, false, [:local])
+      end
+
+    assert encoded < 4 * input_size
+  end
+
+  defp encoded_bytes(total) do
+    receive do
+      {:trace, _, :return_from, {Jason, _, _}, {:ok, json}} ->
+        encoded_bytes(total + byte_size(json))
+
+      {:trace, _, :return_from, {Jason, _, _}, json} when is_binary(json) ->
+        encoded_bytes(total + byte_size(json))
+
+      {:trace, _, :call, _} ->
+        encoded_bytes(total)
+    after
+      0 -> total
+    end
+  end
+
   test "authoring tools only reach the organization's own widgets", ctx do
     other_org = organization_fixture(%{network_id: ctx.network.id, name: "Other org"})
 

@@ -1322,6 +1322,7 @@ defmodule CastmillWeb.MCP.Tools do
   def encode_text(body) when is_binary(body), do: truncate(body)
 
   @omitted "Over the result size cap: use pagination (page/page_size) or narrower queries."
+  @omitted_size byte_size(Jason.encode!(@omitted))
 
   # Structured results are fitted under the cap before they are encoded, so
   # they are always valid JSON.
@@ -1330,8 +1331,8 @@ defmodule CastmillWeb.MCP.Tools do
       {:ok, json} when byte_size(json) <= @max_text_length ->
         json
 
-      {:ok, json} ->
-        fitted = fit_json(body, byte_size(json), @max_text_length)
+      {:ok, _json} ->
+        {fitted, _size} = fit_json(body, json_sizes(body), @max_text_length)
 
         case Jason.encode!(fitted) do
           text when byte_size(text) <= @max_text_length -> text
@@ -1343,54 +1344,85 @@ defmodule CastmillWeb.MCP.Tools do
     end
   end
 
+  # The encoded size of `value` with the sizes of its nested values, as
+  # `{size, children}`, computed bottom-up in one pass (only leaves and keys
+  # are encoded) so fitting never re-encodes a subtree.
+  defp json_sizes(map) when is_map(map) and not is_struct(map) do
+    children = Map.new(map, fn {key, value} -> {key, json_sizes(value)} end)
+
+    entries =
+      Enum.reduce(children, 0, fn {key, {size, _}}, acc ->
+        acc + json_size(to_string(key)) + 1 + size
+      end)
+
+    {entries + separators(map_size(map)), children}
+  end
+
+  defp json_sizes(list) when is_list(list) do
+    children = Enum.map(list, &json_sizes/1)
+    {Enum.reduce(children, 0, &(elem(&1, 0) + &2)) + separators(length(list)), children}
+  end
+
+  defp json_sizes(value), do: {json_size(value), nil}
+
+  # Brackets and the commas between `count` entries.
+  defp separators(count), do: 2 + max(count - 1, 0)
+
   # Shrinks the largest values first (recursively) until `value` encodes in
   # `budget` bytes: lists keep the items that fit and a note, strings a prefix,
-  # and values that cannot be shrunk enough become a note.
-  defp fit_json(value, size, budget) when size <= budget, do: value
+  # and values that cannot be shrunk enough become a note. Takes the sizes
+  # from json_sizes/1 and returns `{fitted, size}`, so each subtree is sized
+  # once and the work stays linear in the result size.
+  defp fit_json(value, {size, _}, budget) when size <= budget, do: {value, size}
 
-  defp fit_json(%{} = map, size, budget) do
-    map
-    |> Enum.map(fn {key, value} -> {key, json_size(value)} end)
-    |> Enum.sort_by(&elem(&1, 1), :desc)
-    |> Enum.reduce_while({map, size}, fn {key, value_size}, {map, total} ->
+  defp fit_json(map, {size, children}, budget) when is_map(children) do
+    children
+    |> Enum.sort_by(fn {_key, {value_size, _}} -> value_size end, :desc)
+    |> Enum.reduce_while({map, size}, fn {key, {value_size, _} = sizes}, {map, total} ->
       if total <= budget do
         {:halt, {map, total}}
       else
         room = budget - (total - value_size)
 
-        value =
+        {value, fitted_size} =
           cond do
-            room > byte_size(@omitted) + 2 -> fit_json(map[key], value_size, room)
-            value_size > byte_size(@omitted) + 2 -> @omitted
-            true -> map[key]
+            room > @omitted_size -> fit_json(map[key], sizes, room)
+            value_size > @omitted_size -> {@omitted, @omitted_size}
+            true -> {map[key], value_size}
           end
 
-        {:cont, {Map.put(map, key, value), total - value_size + json_size(value)}}
+        {:cont, {Map.put(map, key, value), total - value_size + fitted_size}}
       end
     end)
-    |> elem(0)
   end
 
-  defp fit_json(list, _size, budget) when is_list(list) do
-    room = budget - byte_size(@omitted) - 32
+  defp fit_json(list, {_size, children}, budget) when is_list(children) do
+    room = budget - @omitted_size - 32
 
-    {kept, _} =
-      Enum.reduce_while(list, {[], 2}, fn item, {kept, used} ->
-        used = used + json_size(item) + 1
-        if used <= room, do: {:cont, {[item | kept], used}}, else: {:halt, {kept, used}}
+    {kept, used} =
+      list
+      |> Enum.zip(children)
+      |> Enum.reduce_while({[], 2}, fn {item, {item_size, _}}, {kept, used} ->
+        next = used + item_size + 1
+        if next <= room, do: {:cont, {[item | kept], next}}, else: {:halt, {kept, used}}
       end)
 
-    Enum.reverse(kept, ["#{length(list) - length(kept)} more items omitted. " <> @omitted])
+    note = "#{length(list) - length(kept)} more items omitted. " <> @omitted
+    {Enum.reverse(kept, [note]), used + json_size(note)}
   end
 
   # Escaping makes some strings encode longer than their bytes, so the longest
   # prefix that fits is bisected (a prefix encodes in at least its bytes).
-  defp fit_json(text, _size, budget) when is_binary(text) do
+  defp fit_json(text, _sizes, budget) when is_binary(text) do
     clip = &(utf8_prefix(text, &1) <> "…")
-    clip.(longest_prefix(&(json_size(clip.(&1)) <= budget), 0, min(byte_size(text), budget)))
+
+    fitted =
+      clip.(longest_prefix(&(json_size(clip.(&1)) <= budget), 0, min(byte_size(text), budget)))
+
+    {fitted, json_size(fitted)}
   end
 
-  defp fit_json(_value, _size, _budget), do: @omitted
+  defp fit_json(_value, _sizes, _budget), do: {@omitted, @omitted_size}
 
   # The largest length in low..high that fits? accepts, or low.
   defp longest_prefix(_fits?, low, high) when low >= high, do: low
