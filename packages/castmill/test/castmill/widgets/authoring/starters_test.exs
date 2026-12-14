@@ -58,6 +58,41 @@ defmodule Castmill.Widgets.Authoring.StartersTest do
            ]
   end
 
+  test "fixture defaults are applied to resolved options, keeping the fixture's own values" do
+    schema = %{
+      "logo" => %{"type" => "url"},
+      "items" => %{
+        "type" => "list",
+        "items" => %{
+          "type" => "map",
+          "schema" => %{
+            "image" => %{"type" => "url"},
+            "size" => %{"type" => "number", "default" => 3}
+          }
+        }
+      },
+      "title" => %{"type" => "string", "default" => "Hi"}
+    }
+
+    options = %{
+      "logo" => "{{asset:images.logo}}",
+      "items" => [%{"image" => "{{asset:images.a}}"}]
+    }
+
+    resolve = fn options ->
+      options
+      |> Jason.encode!()
+      |> String.replace(~r/\{\{asset:[^}]+\}\}/, "https://cdn.test/a.png")
+      |> Jason.decode!()
+    end
+
+    assert Starters.with_defaults(%{"options" => options}, schema, resolve)["options"] == %{
+             "logo" => "{{asset:images.logo}}",
+             "items" => [%{"image" => "{{asset:images.a}}", "size" => 3}],
+             "title" => "Hi"
+           }
+  end
+
   for %{"id" => id} <- Starters.list() do
     @id id
     describe "starter #{id}" do

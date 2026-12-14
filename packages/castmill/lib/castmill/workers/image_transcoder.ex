@@ -23,7 +23,7 @@ defmodule Castmill.Workers.ImageTranscoder do
     media_id = media["id"]
 
     # Start by setting media status to transcoding
-    with :ok <- Helpers.start_transcode(media_id) do
+    with :ok <- Helpers.start_transcode(media_id, args["filepath"]) do
       result =
         try do
           transcode(args, media_id, organization_id)

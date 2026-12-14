@@ -80,25 +80,38 @@ defmodule Castmill.Widgets.Authoring.Starters do
   (its own values are kept). The preview resolves options from the fixture (and
   the bindings' own defaults), not from the options schema. A fixture whose
   options don't match the schema is returned as it is.
-  """
-  def with_defaults(fixture, options_schema) do
-    options = fixture["options"] || %{}
 
-    case Schema.validate_data(options_schema, options, embedded_images: true) do
-      {:ok, validated} -> Map.put(fixture, "options", keep_unknown(options, validated))
+  `resolve` maps the options to the values to validate (e.g. asset placeholders
+  replaced with their URLs); the fixture keeps its own (unresolved) values.
+  """
+  def with_defaults(fixture, options_schema, resolve \\ &Function.identity/1) do
+    options = fixture["options"] || %{}
+    resolved = resolve.(options)
+
+    case Schema.validate_data(options_schema, resolved, embedded_images: true) do
+      {:ok, validated} -> Map.put(fixture, "options", keep_own(options, resolved, validated))
       {:error, _} -> fixture
     end
   end
 
   # The validated options (the fixture's values with the defaults, nested ones
   # too) plus the values validation leaves out, such as unknown keys, also in
-  # list items (validation keeps every item, in order).
-  defp keep_unknown(raw, validated) when is_map(raw) and is_map(validated),
-    do: Map.merge(raw, validated, fn _key, raw, validated -> keep_unknown(raw, validated) end)
+  # list items (validation keeps every item, in order). A value `resolve`
+  # changed (a placeholder) stays as the fixture had it.
+  defp keep_own(raw, resolved, validated) when is_map(raw) and is_map(validated) do
+    resolved = if is_map(resolved), do: resolved, else: raw
 
-  defp keep_unknown(raw, validated)
-       when is_list(raw) and is_list(validated) and length(raw) == length(validated),
-       do: Enum.zip_with(raw, validated, &keep_unknown/2)
+    Map.merge(raw, validated, fn key, raw, validated ->
+      keep_own(raw, Map.get(resolved, key, raw), validated)
+    end)
+  end
 
-  defp keep_unknown(_raw, validated), do: validated
+  defp keep_own(raw, resolved, validated)
+       when is_list(raw) and is_list(validated) and length(raw) == length(validated) do
+    resolved = if is_list(resolved) and length(resolved) == length(raw), do: resolved, else: raw
+    Enum.zip_with([raw, resolved, validated], fn [r, rs, v] -> keep_own(r, rs, v) end)
+  end
+
+  defp keep_own(raw, resolved, _validated) when raw != resolved, do: raw
+  defp keep_own(_raw, _resolved, validated), do: validated
 end
