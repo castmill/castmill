@@ -9,6 +9,7 @@ defmodule Castmill.OrganizationRenameLockingTest do
   import Ecto.Query
   import Castmill.NetworksFixtures
   import Castmill.OrganizationsFixtures
+  import Castmill.LockingHelpers
 
   alias Castmill.{Organizations, Repo}
   alias Castmill.Organizations.Organization
@@ -38,16 +39,6 @@ defmodule Castmill.OrganizationRenameLockingTest do
     %{org_a: org_a, org_b: org_b}
   end
 
-  defp await_lock_waiters(count, attempts \\ 100) do
-    %{rows: [[waiting]]} = Repo.query!("SELECT count(*) FROM pg_locks WHERE NOT granted")
-
-    cond do
-      waiting >= count -> :ok
-      attempts == 0 -> flunk("Expected #{count} sessions waiting for a lock, got #{waiting}")
-      true -> Process.sleep(20) && await_lock_waiters(count, attempts - 1)
-    end
-  end
-
   test "renaming two organizations to each other's names does not deadlock", %{
     org_a: org_a,
     org_b: org_b
@@ -66,15 +57,14 @@ defmodule Castmill.OrganizationRenameLockingTest do
     ])
 
     rename = fn organization, name ->
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Organizations.update_organization(organization, %{name: name})
       end)
     end
 
     renames = [rename.(org_a, org_b.name), rename.(org_b, org_a.name)]
 
-    await_lock_waiters(2)
+    await_waiting(renames)
     Postgrex.query!(holder, "COMMIT", [])
     GenServer.stop(holder)
 

@@ -10,6 +10,7 @@ defmodule Castmill.StorageLockOrderTest do
   import Ecto.Query
   import Castmill.NetworksFixtures
   import Castmill.OrganizationsFixtures
+  import Castmill.LockingHelpers
 
   alias Castmill.{Quotas, Repo}
   alias Ecto.Adapters.SQL.Sandbox
@@ -45,9 +46,7 @@ defmodule Castmill.StorageLockOrderTest do
     test_pid = self()
 
     writer =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           Quotas.lock_storage(organization.id)
           send(test_pid, :storage_locked)
@@ -101,12 +100,11 @@ defmodule Castmill.StorageLockOrderTest do
     ])
 
     completion =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         Castmill.Resources.complete_media_transcode(media.id, organization.id, %{})
       end)
 
-    await_lock_waiters(1)
+    await_waiting(completion)
 
     # The completion has not locked the media yet, so the deletion can go on
     # to remove it (cascade) without deadlocking.
@@ -120,15 +118,5 @@ defmodule Castmill.StorageLockOrderTest do
 
     # A media gone with its organization is a rejected completion.
     assert Task.await(completion, 10_000) == {:error, :not_transcoding}
-  end
-
-  defp await_lock_waiters(count, attempts \\ 100) do
-    %{rows: [[waiting]]} = Repo.query!("SELECT count(*) FROM pg_locks WHERE NOT granted")
-
-    cond do
-      waiting >= count -> :ok
-      attempts == 0 -> flunk("Expected #{count} sessions waiting for a lock, got #{waiting}")
-      true -> Process.sleep(20) && await_lock_waiters(count, attempts - 1)
-    end
   end
 end

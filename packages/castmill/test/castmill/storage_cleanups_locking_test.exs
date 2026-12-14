@@ -11,6 +11,7 @@ defmodule Castmill.StorageCleanupsLockingTest do
   import Ecto.Query
   import Castmill.NetworksFixtures
   import Castmill.OrganizationsFixtures
+  import Castmill.LockingHelpers
 
   alias Castmill.{Quotas, Repo, StorageCleanups}
   alias Castmill.Resources.Media
@@ -54,16 +55,6 @@ defmodule Castmill.StorageCleanupsLockingTest do
     %{organization: organization}
   end
 
-  defp await_lock_waiters(count, attempts \\ 100) do
-    %{rows: [[waiting]]} = Repo.query!("SELECT count(*) FROM pg_locks WHERE NOT granted")
-
-    cond do
-      waiting >= count -> :ok
-      attempts == 0 -> flunk("Expected #{count} sessions waiting for a lock, got #{waiting}")
-      true -> Process.sleep(20) && await_lock_waiters(count, attempts - 1)
-    end
-  end
-
   test "an output is kept while a renewal of its media's reservation is committing", %{
     organization: organization
   } do
@@ -98,9 +89,7 @@ defmodule Castmill.StorageCleanupsLockingTest do
     # A progress update that renewed the reservation before it expired and
     # has not committed yet (`Resources.update_media_transcode/2`).
     renewal =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-
+      session_async(fn ->
         Repo.transaction(fn ->
           :ok = Quotas.lock_storage(organization.id)
 
@@ -116,12 +105,11 @@ defmodule Castmill.StorageCleanupsLockingTest do
     assert_receive :renewed, 5_000
 
     cleanup =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
+      session_async(fn ->
         StorageCleanups.run([cleanup_id])
       end)
 
-    await_lock_waiters(1)
+    await_waiting(cleanup)
     send(renewal.pid, :finish)
 
     assert {:ok, :ok} = Task.await(renewal, 10_000)
