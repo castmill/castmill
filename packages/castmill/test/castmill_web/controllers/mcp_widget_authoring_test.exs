@@ -283,11 +283,61 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
             # They also drop tabs and newlines anywhere in a URL.
             {"https://u:s3\tcret@h/x", "https://h/x"},
             {"https://u:s3cret\n@h/x", "https://h/x"},
-            {"https:/\t/u:s3cret@h/x", "https:/\t/h/x"}
+            {"https:/\t/u:s3cret@h/x", "https://h/x"},
+            # Even inside the scheme, and as JSON escapes in error texts.
+            {"ht\ttps:u:s3cret@h/x", "https:h/x"},
+            {"ht\ntps://u:s3cret@h/x", "https://h/x"},
+            {~S"https://u:s3\tcret@h/x", "https://h/x"},
+            {~S"https://u:s3cret\n@h/x", "https://h/x"},
+            {~S"h\rttps:u:s3cret@h/x", "https:h/x"},
+            # A scheme inside the userinfo does not start another URL.
+            {"https://u:s3https:cret@h/x", "https://h/x"},
+            {"https://u:s3https:\tcret@h/x", "https://h/x"},
+            # Browsers accept quotes in userinfo, raw or JSON-escaped.
+            {~S(https://u:s3"cret@h/x), "https://h/x"},
+            {~S(https://u:s3\"cret@h/x), "https://h/x"}
           ] do
         assert CastmillWeb.MCP.Server.redact_url_parts(url, false) == redacted
         refute CastmillWeb.MCP.Server.redact_text([], "bad " <> url) =~ "s3cret"
         refute Jason.encode!(CastmillWeb.MCP.Server.loggable_arguments(%{"v" => url})) =~ "s3cret"
+      end
+    end
+
+    test "URLs without secrets keep tabs, newlines and escaped backslashes" do
+      for text <- ["a\tb https://h/x\n", ~S"see https:\\nas\share", "https://h/\tx"] do
+        assert CastmillWeb.MCP.Server.redact_url_parts(text, false) == text
+        assert CastmillWeb.MCP.Server.redact_text(["zz"], text) == text
+      end
+
+      assert CastmillWeb.MCP.Server.redact_url_parts("a\t https://u:p@h/x?s=1\t b", false) ==
+               "a\t https://h/x?[REDACTED]\t b"
+    end
+
+    test "rejected paths with newlines or JSON-escaped tabs in userinfo keep no password",
+         ctx do
+      %{"widget" => %{"id" => id}} = create(ctx.secret)
+
+      for url <- [
+            "https://user:pa55word\n@files.example.com/x.png",
+            "https://user:pa\t55word@files.example.com/x.png",
+            "ht\ttps:user:pa55word@files.example.com/x.png",
+            "https://user:pa55https:word@files.example.com/x.png"
+          ] do
+        ctx.secret
+        |> call_tool("patch_widget_draft", %{
+          "widget_id" => id,
+          "base_revision" => 0,
+          "ops" => [%{"op" => "replace", "path" => "x" <> url, "value" => %{"u" => url}}]
+        })
+        |> error_text()
+
+        assert %{data: [action | _]} =
+                 Agents.list_actions(ctx.organization.id, %{"agent_id" => ctx.agent.id})
+
+        for part <- ["pa55", "55word", "word@"] do
+          refute action.error =~ part, inspect(action.error)
+          refute Jason.encode!(action.arguments) =~ part
+        end
       end
     end
 
