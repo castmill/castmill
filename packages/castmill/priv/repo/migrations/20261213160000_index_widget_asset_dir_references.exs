@@ -5,7 +5,10 @@ defmodule Castmill.Repo.Migrations.IndexWidgetAssetDirReferences do
   # the tables that can reference them uses, kept by triggers in the writing
   # transaction, so `Castmill.Widgets.Packages.missing_asset_dirs/1` looks up
   # only the directories it checks instead of scanning every row. The tables
-  # and columns match `Castmill.Widgets.Packages.dir_sources/0`.
+  # and columns match `Castmill.Widgets.Packages.dir_sources/0`. Creating and
+  # dropping the triggers blocks writes to their tables, which are locked
+  # first, all at once (`Castmill.Repo.lock_tables_sql/3`), so this never holds
+  # one while waiting for another that a transaction holding it waits for.
   @pattern ~S(widget-assets/[^/"\\[:space:]?#]+/[0-9a-f]{16}/)
 
   @sources [
@@ -55,6 +58,8 @@ defmodule Castmill.Repo.Migrations.IndexWidgetAssetDirReferences do
     $$
     """)
 
+    lock_tables([], "SHARE ROW EXCLUSIVE")
+
     for {table, fields} <- @sources do
       args = Enum.map_join(fields, ", ", &"'#{&1}'")
 
@@ -74,11 +79,20 @@ defmodule Castmill.Repo.Migrations.IndexWidgetAssetDirReferences do
   end
 
   def down do
+    lock_tables(["widget_asset_dir_refs"], "ACCESS EXCLUSIVE")
+
     for {table, _} <- @sources,
         do: execute(~s|DROP TRIGGER widget_asset_dir_refs_sync ON "#{table}"|)
 
     execute("DROP FUNCTION widget_asset_dir_refs_sync()")
     execute("DROP FUNCTION widget_asset_dirs(jsonb, text[])")
     drop(table(:widget_asset_dir_refs))
+  end
+
+  # Creating or dropping a trigger takes SHARE ROW EXCLUSIVE, so reads go on;
+  # down also drops `widget_asset_dir_refs`, which the triggers write.
+  defp lock_tables(also, mode) do
+    tables = Enum.map(@sources, &elem(&1, 0)) ++ also
+    execute(Castmill.Repo.lock_tables_sql(tables, mode))
   end
 end
