@@ -2010,6 +2010,20 @@ defmodule Castmill.Resources do
   end
 
   @doc """
+  Records `uri` as the staged input (`upload_uri`) of a media that has none
+  (an upload queued before media recorded it), so ending its transcoding
+  deletes it (`release_staged_uploads/1`). Returns `:ok`.
+  """
+  def put_missing_upload_uri(_media_id, nil), do: :ok
+
+  def put_missing_upload_uri(media_id, uri) do
+    from(m in Media, where: m.id == ^media_id and is_nil(m.upload_uri))
+    |> Repo.update_all(set: [upload_uri: uri])
+
+    :ok
+  end
+
+  @doc """
   Deletes uploads' staged inputs (media `upload_uri`s) once nothing will
   transcode them: their media is `:ready`, `:failed` or deleted, or was never
   created. They are deleted as `"staged_upload"` cleanups

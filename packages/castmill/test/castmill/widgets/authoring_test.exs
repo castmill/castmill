@@ -837,6 +837,37 @@ defmodule Castmill.Widgets.AuthoringTest do
                Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
     end
 
+    test "a fixture's asset placeholder options get the other defaults", ctx do
+      %{widget: widget, draft: draft} = create(ctx, %{"starter" => "headline-image"})
+      key = "widget-assets/#{widget.slug}/0123456789abcdef/images/logo.png"
+
+      draft
+      |> Ecto.Changeset.change(
+        assets: %{
+          "images" => %{
+            "logo" => %{
+              "path" => "images/logo.png",
+              "url" => "https://cdn.test/" <> key,
+              "key" => key
+            }
+          }
+        },
+        asset_keys: [key]
+      )
+      |> Repo.update!()
+
+      assert {:ok, %{draft: draft, report: %{valid: true}}} =
+               Authoring.put_fixture(ctx.organization.id, ctx.user.id, widget.id, "Logo", %{
+                 "options" => %{"image" => "{{asset:images.logo}}"},
+                 "active" => true
+               })
+
+      options = Enum.find(draft.fixtures, &(&1["name"] == "Logo"))["options"]
+      assert options["image"] == "{{asset:images.logo}}"
+      assert options["headline"] == "Your headline here"
+      assert options["background"] == "#0f172a"
+    end
+
     test "a fixture without options is checked as empty options", ctx do
       %{widget: widget} = create(ctx)
 
