@@ -17,7 +17,23 @@
   ],
   "type": "module",
   "types": "dist/index.d.ts",
-  "exports": "./dist/index.js",
+  "typesVersions": {
+    "*": {
+      "lint": [
+        "dist/lint.d.ts"
+      ]
+    }
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./lint": {
+      "types": "./dist/lint.d.ts",
+      "default": "./dist/lint.js"
+    }
+  },
   "scripts": {
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",

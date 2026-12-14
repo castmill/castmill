@@ -34,7 +34,7 @@ defmodule Castmill.PlaylistsFixtures do
     defaults = %{
       name: "Widget #{unique_id}",
       slug: "widget-#{unique_id}",
-      template: %{"components" => []},
+      template: %{"type" => "group", "components" => []},
       options_schema: %{},
       data_schema: %{},
       is_system: true

@@ -895,6 +895,8 @@
     "currentPlaylist": "Playlist actuelle",
     "selectPlaylist": "Sélectionner une playlist",
     "clearDefaultPlaylist": "Effacer la playlist par défaut",
+    "openPlaylist": "Ouvrir la playlist",
+    "openPlaylistNamed": "Ouvrir la playlist « {{name}} »",
     "dragPlaylists": "Glisser les playlists",
     "retryPlaylists": "Réessayer",
     "repeatWeekly": "Répéter chaque semaine ?",

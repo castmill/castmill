@@ -272,8 +272,10 @@ defmodule Castmill.Feeds.Media do
     end
   end
 
-  defp check_quota(organization_id, size) do
-    case Quotas.check_storage(organization_id, size) do
+  defp check_quota(organization_id, size, opts \\ []) do
+    check = if opts[:reserve], do: &Quotas.reserve_storage/2, else: &Quotas.check_storage/2
+
+    case check.(organization_id, size) do
       :ok -> :ok
       {:error, _} -> {:error, :quota_exceeded}
     end
@@ -306,6 +308,11 @@ defmodule Castmill.Feeds.Media do
         stored.shared and not live_key?(stored.storage_key) ->
           Repo.rollback(:shared_copy_removed)
 
+        # The check before storing runs unlocked: reserve under the quota lock.
+        not stored.shared and
+            check_quota(media.organization_id, stored.size, reserve: true) != :ok ->
+          Repo.rollback(:quota_exceeded)
+
         true ->
           current
           |> Ecto.Changeset.change(
@@ -328,6 +335,10 @@ defmodule Castmill.Feeds.Media do
       {:error, :gone} ->
         unless stored.shared, do: delete_file(stored.storage_key)
         :ok
+
+      {:error, :quota_exceeded} ->
+        delete_file(stored.storage_key)
+        fail(media, :quota_exceeded)
 
       {:error, :shared_copy_removed} when not final? ->
         {:retry, :shared_copy_removed}

@@ -35,11 +35,31 @@ defmodule Castmill.Widgets.AssetStorage do
   end
 
   @doc """
+  The assets directory of a widget, when it has one: nil for a slug that
+  cannot be a directory name (`valid_slug?/1`, e.g. widgets without a slug)
+  and when the directory does not exist.
+  """
+  def existing_assets_dir(widget_slug) do
+    if valid_slug?(widget_slug) do
+      dir = widget_assets_dir(widget_slug)
+      if File.dir?(dir), do: dir
+    end
+  end
+
+  @doc """
   Returns the public URL path for a widget's assets.
   """
   def widget_assets_url(widget_slug) do
     "/widget_assets/#{widget_slug}"
   end
+
+  @doc """
+  The key under which a widget's assets directory counts in its organization's
+  storage (a `Castmill.Widgets.WidgetStoredAsset`) when it is recorded there
+  (clones' copies), deleted with it
+  (`Castmill.Widgets.Packages.delete_local_assets/1`).
+  """
+  def stored_key(widget_slug), do: "widget_assets/#{widget_slug}"
 
   @doc """
   Stores assets from a temporary extraction directory to permanent storage.
@@ -214,12 +234,7 @@ defmodule Castmill.Widgets.AssetStorage do
   Deletes all assets for a widget.
   """
   def delete_assets(widget_slug) do
-    target_dir = widget_assets_dir(widget_slug)
-
-    if valid_slug?(widget_slug) and File.exists?(target_dir) do
-      File.rm_rf!(target_dir)
-    end
-
+    if target_dir = existing_assets_dir(widget_slug), do: File.rm_rf!(target_dir)
     :ok
   end
 

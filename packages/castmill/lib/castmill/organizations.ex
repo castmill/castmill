@@ -217,27 +217,68 @@ defmodule Castmill.Organizations do
   """
   def update_organization(%Organization{} = organization, attrs) do
     Repo.transaction(fn ->
-      # Lock existing organizations with the same name_lower in this network (if name is being changed)
-      # This prevents race conditions when updating to a name that conflicts (case-insensitive)
-      if attrs["name"] || attrs[:name] do
-        name = attrs["name"] || attrs[:name]
-        name_lower = String.downcase(String.trim(name))
-
-        from(o in Organization,
-          where: o.network_id == ^organization.network_id and o.name_lower == ^name_lower,
-          lock: "FOR UPDATE"
-        )
-        |> Repo.all()
-      end
+      # Lock the organization and read its current network: `organization`
+      # may be stale (e.g. it moved to another network since it was loaded).
+      network_id = lock_organization_network(organization.id, attrs["name"] || attrs[:name])
 
       # Now update - if there was a conflict, the lock ensures we see it
       case organization
            |> Organization.changeset(attrs)
            |> Repo.update() do
-        {:ok, updated_organization} -> updated_organization
-        {:error, changeset} -> Repo.rollback(changeset)
+        {:ok, updated_organization} ->
+          move_stored_assets(organization.id, network_id)
+          updated_organization
+
+        {:error, changeset} ->
+          Repo.rollback(changeset)
       end
     end)
+  end
+
+  # Locks the organization and, when it is being renamed, the organization
+  # holding the new name in its network, in one statement in id order: two
+  # organizations renamed to each other's names lock the same rows in the
+  # same order instead of each holding its own row and waiting for the
+  # other's (a deadlock). The unique name index still decides the conflict.
+  defp lock_organization_network(id, name) do
+    query =
+      from(o in Organization,
+        where: o.id == ^id,
+        order_by: o.id,
+        lock: "FOR UPDATE",
+        select: {o.id, o.network_id}
+      )
+
+    query =
+      if is_binary(name) do
+        name_lower = String.downcase(String.trim(name))
+        network = from(o in Organization, where: o.id == ^id, select: o.network_id)
+
+        or_where(
+          query,
+          [o],
+          o.name_lower == ^name_lower and o.network_id in subquery(network)
+        )
+      else
+        query
+      end
+
+    Enum.find_value(Repo.all(query), fn {row_id, network_id} -> row_id == id && network_id end)
+  end
+
+  # Widget designer uploads record their organization's network (they outlive
+  # the organization, counting there), so they follow it to another network.
+  # The network is read from the organization's row as just written (the
+  # updated struct keeps a stale network when the update did not set it).
+  defp move_stored_assets(id, previous_network_id) do
+    network_id = Repo.one(from(o in Organization, where: o.id == ^id, select: o.network_id))
+
+    if network_id != previous_network_id do
+      Repo.update_all(
+        from(a in Castmill.Widgets.WidgetStoredAsset, where: a.organization_id == ^id),
+        set: [network_id: network_id]
+      )
+    end
   end
 
   @doc """
@@ -283,11 +324,12 @@ defmodule Castmill.Organizations do
     # feed's lock (`Feeds.Media`): lock the feeds so no download records a
     # key after the stored objects are collected. A download finishing
     # afterwards finds its media gone and deletes its own object.
-    feed_ids = lock_feeds(id)
+    organizations = from(o in Organization, where: o.id == ^id, select: o.id)
+    feed_ids = lock_feeds(organizations)
 
     # Support grant writers lock the grant and then reference the
     # organization (their audit event), so its grants are locked first too.
-    grants = Castmill.SupportAccess.lock_organization_grants(id)
+    grants = Castmill.SupportAccess.lock_organization_grants(organizations)
 
     # Lock the organization so no child organization, file, device or feed
     # can be added while it is checked and its contents are collected.
@@ -297,11 +339,8 @@ defmodule Castmill.Organizations do
     # A feed or grant created before the organization was locked is not
     # locked yet, and waiting for it now could deadlock: start again
     # instead, locking it first.
-    if Repo.exists?(
-         from(f in Castmill.Feeds.Feed,
-           where: f.organization_id == ^id and f.id not in ^feed_ids
-         )
-       ) or Castmill.SupportAccess.other_active_grants?(id, Enum.map(grants, & &1.id)),
+    if feeds_changed?(organizations, feed_ids) or
+         Castmill.SupportAccess.other_active_grants?(organizations, Enum.map(grants, & &1.id)),
        do: Repo.rollback(:contents_changed)
 
     if Repo.exists?(from(o in Organization, where: o.organization_id == ^id)),
@@ -309,16 +348,20 @@ defmodule Castmill.Organizations do
 
     devices = Repo.all(from(d in Castmill.Devices.Device, where: d.organization_id == ^id))
     members = member_ids(id)
-    cleanups = stored_objects(id)
+
+    cleanups =
+      stored_objects(
+        [id],
+        from(w in Castmill.Widgets.Widget, where: w.organization_id == ^id),
+        from(a in Castmill.Widgets.WidgetStoredAsset, where: a.organization_id == ^id)
+      )
 
     Enum.each(devices, &Repo.delete!/1)
 
     # Support grants are kept as the audit record; they end with it.
     Castmill.SupportAccess.end_organization_grants(grants)
 
-    # Feed media records are kept (unlinked) when an organization goes;
-    # delete them, their stored objects are recorded above.
-    Repo.delete_all(from(m in Castmill.Feeds.FeedMedia, where: m.organization_id == ^id))
+    delete_feed_media([id])
 
     # Agent users belong to exactly one organization, remove them too
     from(u in Castmill.Accounts.User,
@@ -375,14 +418,34 @@ defmodule Castmill.Organizations do
     removed.deleted
   end
 
-  defp lock_feeds(organization_id) do
+  @doc false
+  # Deleting organizations (`remove_organization/1`, `Networks.delete_network/1`)
+  # locks their feeds first, in id order, then the organizations: feed media
+  # downloads (`Feeds.Media`) hold the feed's lock before they lock the
+  # organization (storage reservation), so the reverse order could deadlock.
+  # `organizations` is a query selecting organization ids. Returns the ids of
+  # the locked feeds.
+  def lock_feeds(organizations) do
     from(f in Castmill.Feeds.Feed,
-      where: f.organization_id == ^organization_id,
+      where: f.organization_id in subquery(organizations),
       order_by: f.id,
       lock: "FOR UPDATE",
       select: f.id
     )
     |> Repo.all()
+  end
+
+  @doc false
+  # Whether, once the organizations are locked, they have a feed that
+  # `lock_feeds/1` did not lock (created in between). Feed writers lock the
+  # feed and then reference the organization, so waiting for it now could
+  # deadlock: the caller starts again instead, locking it first.
+  def feeds_changed?(organizations, feed_ids) do
+    Repo.exists?(
+      from(f in Castmill.Feeds.Feed,
+        where: f.organization_id in subquery(organizations) and f.id not in ^feed_ids
+      )
+    )
   end
 
   # Members to notify (agents' users are deleted with the organization).
@@ -397,35 +460,80 @@ defmodule Castmill.Organizations do
     |> Repo.all()
   end
 
-  # The stored objects an organization owns: its media files, copied feed
-  # media and its own widgets' assets.
-  defp stored_objects(organization_id) do
+  @doc false
+  # The stored objects to record (`Castmill.StorageCleanups`) before deleting
+  # the organizations `organization_ids` (alone or with their network): their
+  # media files, copied feed media, the staged inputs of their unfinished
+  # media uploads (ready and failed medias' were recorded when they ended),
+  # and the widget assets of `widgets` and `stored_assets`
+  # (`widget_stored_objects/2`).
+  def stored_objects(organization_ids, widgets, stored_assets) do
     files =
       from(f in Castmill.Files.File,
-        where: f.organization_id == ^organization_id,
-        select: f.uri
+        where: f.organization_id in ^organization_ids,
+        select: {f.uri, f.organization_id}
       )
       |> Repo.all()
-      |> Enum.map(&{"file", %{"uri" => &1, "organization_id" => organization_id}})
+      |> Enum.map(fn {uri, org_id} ->
+        {"file", %{"uri" => uri, "organization_id" => org_id}}
+      end)
 
     feed_media =
       from(m in Castmill.Feeds.FeedMedia,
-        where: m.organization_id == ^organization_id and not is_nil(m.storage_key),
+        where: m.organization_id in ^organization_ids and not is_nil(m.storage_key),
         distinct: true,
         select: m.storage_key
       )
       |> Repo.all()
       |> Enum.map(&{"feed_media", %{"key" => &1}})
 
-    widget_assets =
-      from(w in Castmill.Widgets.Widget,
-        where: w.organization_id == ^organization_id,
-        select: w.slug
+    staged_uploads =
+      from(m in Castmill.Resources.Media,
+        where:
+          m.organization_id in ^organization_ids and m.status in [:uploading, :transcoding] and
+            not is_nil(m.upload_uri),
+        select: m.upload_uri
       )
       |> Repo.all()
-      |> Enum.map(&{"widget_assets", %{"slug" => &1}})
+      |> Enum.map(&{"staged_upload", %{"uri" => &1}})
 
-    files ++ feed_media ++ widget_assets
+    files ++ feed_media ++ widget_stored_objects(widgets, stored_assets) ++ staged_uploads
+  end
+
+  @doc false
+  # Feed media records are kept (unlinked) when their organization goes:
+  # deletes those of `organization_ids`, whose stored objects
+  # `stored_objects/3` recorded.
+  def delete_feed_media(organization_ids) do
+    Repo.delete_all(
+      from(m in Castmill.Feeds.FeedMedia, where: m.organization_id in ^organization_ids)
+    )
+  end
+
+  @doc false
+  # The stored objects to record (`Castmill.StorageCleanups`) before deleting
+  # the widgets of the query `widgets` and the widget designer uploads of the
+  # query `stored_assets` (e.g. with their organization or network): the
+  # widgets' assets, and the uploads and their version/draft assets. Those may
+  # be shared with widgets that outlive them, so they are released by
+  # reference (`Castmill.Widgets.Packages.release_assets/3`).
+  def widget_stored_objects(widgets, stored_assets) do
+    widgets = widgets |> select([w], {w.id, w.slug}) |> Repo.all()
+    widget_assets = Enum.map(widgets, fn {_id, slug} -> {"widget_assets", %{"slug" => slug}} end)
+
+    designer_assets =
+      stored_assets
+      |> select([a], a.key)
+      |> Repo.all()
+      |> Kernel.++(
+        Enum.flat_map(widgets, fn {id, _slug} -> Castmill.Widgets.Packages.asset_keys(id) end)
+      )
+      |> Enum.uniq()
+      |> Enum.group_by(&Castmill.Widgets.Packages.key_owner/1)
+      |> Enum.reject(fn {slug, _keys} -> is_nil(slug) end)
+      |> Enum.map(fn {slug, keys} -> {"widget_asset_keys", %{"slug" => slug, "keys" => keys}} end)
+
+    widget_assets ++ designer_assets
   end
 
   @doc """
@@ -1037,6 +1145,27 @@ defmodule Castmill.Organizations do
       Castmill.Quotas.get_quota_used_for_organization(organization_id, OrganizationsUsers)
 
     members + extra <= Castmill.Quotas.get_quota_for_organization(organization_id, :users)
+  end
+
+  @doc """
+  Locks an organization's row (`FOR SHARE`) until the current transaction
+  ends, before the transaction locks or writes rows that reference it.
+  Deleting an organization locks it and then its rows (cascade): writers
+  locking it first too are serialized with the deletion instead of
+  deadlocking with it, and they read its current network (a network move
+  waits for them). Returns `{:ok, network_id}` or `{:error, :not_found}`.
+  """
+  def lock_organization(organization_id) do
+    from(o in Organization,
+      where: o.id == ^organization_id,
+      lock: "FOR SHARE",
+      select: o.network_id
+    )
+    |> Repo.all()
+    |> case do
+      [network_id] -> {:ok, network_id}
+      [] -> {:error, :not_found}
+    end
   end
 
   # Invitations and acceptances check the `users` quota and then write: a

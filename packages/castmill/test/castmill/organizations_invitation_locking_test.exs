@@ -9,6 +9,7 @@ defmodule Castmill.OrganizationsInvitationLockingTest do
   import Ecto.Query
   import Castmill.NetworksFixtures
   import Castmill.OrganizationsFixtures
+  import Castmill.LockingHelpers
 
   alias Castmill.Notifications
   alias Castmill.Organizations
@@ -59,25 +60,6 @@ defmodule Castmill.OrganizationsInvitationLockingTest do
     conn
   end
 
-  # Runs `fun` in a task with its own pool connection.
-  defp in_own_session(fun) do
-    Task.async(fn ->
-      :ok = Sandbox.checkout(Repo, sandbox: false)
-      fun.()
-    end)
-  end
-
-  # Waits until `count` sessions are waiting for a lock.
-  defp await_lock_waiters(count, attempts \\ 100) do
-    %{rows: [[waiting]]} = Repo.query!("SELECT count(*) FROM pg_locks WHERE NOT granted")
-
-    cond do
-      waiting >= count -> :ok
-      attempts == 0 -> flunk("Expected #{count} sessions waiting for a lock, got #{waiting}")
-      true -> Process.sleep(20) && await_lock_waiters(count, attempts - 1)
-    end
-  end
-
   defp invitation_notifications(user) do
     user.id
     |> Notifications.list_user_notifications()
@@ -126,13 +108,13 @@ defmodule Castmill.OrganizationsInvitationLockingTest do
         )
 
         tasks = [
-          in_own_session(fn -> Organizations.accept_invitation(invitation.token, user.id) end),
-          in_own_session(fn ->
+          session_async(fn -> Organizations.accept_invitation(invitation.token, user.id) end),
+          session_async(fn ->
             Organizations.resend_invitation(organization.id, invitation.id)
           end)
         ]
 
-        await_lock_waiters(2)
+        await_waiting(tasks)
         tasks
       end)
 
@@ -166,16 +148,16 @@ defmodule Castmill.OrganizationsInvitationLockingTest do
 
         # The first resend takes the invitation lock and waits for the row.
         first =
-          in_own_session(fn ->
+          session_async(fn ->
             Organizations.resend_invitation(organization.id, invitation.id)
           end)
 
-        await_lock_waiters(1)
+        await_waiting(first)
 
         # The second cannot take the invitation lock while the first delivers,
         # and gives up without holding a connection.
         second =
-          in_own_session(fn ->
+          session_async(fn ->
             Organizations.resend_invitation(organization.id, invitation.id)
           end)
 
@@ -205,10 +187,10 @@ defmodule Castmill.OrganizationsInvitationLockingTest do
 
     invites =
       for email <- ["first-#{key}@example.com", "second-#{key}@example.com"] do
-        in_own_session(fn -> Organizations.invite_user(organization.id, email, :member) end)
+        session_async(fn -> Organizations.invite_user(organization.id, email, :member) end)
       end
 
-    await_lock_waiters(2)
+    await_waiting(invites)
     Postgrex.query!(holder, "COMMIT", [])
     results = Task.await_many(invites, 10_000)
 
@@ -228,7 +210,7 @@ defmodule Castmill.OrganizationsInvitationLockingTest do
 
     # The deletion holds the organization row while the acceptance starts.
     deleting =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           Repo.one!(
             from(o in Castmill.Organizations.Organization,
@@ -246,9 +228,9 @@ defmodule Castmill.OrganizationsInvitationLockingTest do
     assert_receive :held, 5_000
 
     accepting =
-      in_own_session(fn -> Organizations.accept_invitation(invitation.token, user.id) end)
+      session_async(fn -> Organizations.accept_invitation(invitation.token, user.id) end)
 
-    await_lock_waiters(1)
+    await_waiting(accepting)
     send(deleting.pid, :continue)
 
     assert {:ok, %{deleted: _}} = Task.await(deleting, 5_000)

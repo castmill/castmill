@@ -3,6 +3,7 @@ defmodule Castmill.Widgets.PackagesTest do
   # upload tests inspect.
   use Castmill.DataCase, async: false
 
+  import Ecto.Query, only: [from: 2]
   import Castmill.NetworksFixtures
   import Castmill.OrganizationsFixtures
   import Castmill.PlaylistsFixtures
@@ -124,6 +125,8 @@ defmodule Castmill.Widgets.PackagesTest do
         Keyword.merge([store: ctx.store, delete: ctx.delete], opts)
       )
 
+  defp logo_key(ctx), do: Packages.asset_key(ctx.slug, "assets/images/logo.png", @logo)
+
   defp stored_keys do
     receive do
       {:stored, key, _body, _type} -> [key | stored_keys()]
@@ -155,8 +158,11 @@ defmodule Castmill.Widgets.PackagesTest do
       user = user_fixture()
       upload = zip(widget_json(ctx))
 
-      assert {:ok, %{widget: widget, created: true, version: 1, warnings: []}} =
+      # Template lint warnings come back with the binding warnings.
+      assert {:ok, %{widget: widget, created: true, version: 1, warnings: [font_warning]}} =
                install(ctx, upload, uploaded_by: user.id)
+
+      assert font_warning =~ "/fonts/0: Font Body blocks the item"
 
       assert widget.network_id == ctx.network.id
       refute widget.is_system
@@ -210,6 +216,14 @@ defmodule Castmill.Widgets.PackagesTest do
       refute_received {:stored, _, _, _}
       assert installed.fonts == []
       assert is_nil(Integrations.get_integration_by_widget_and_name(installed.id, "listing"))
+    end
+
+    test "installs a widget with a long slug whose icon URL is longer than 255", ctx do
+      ctx = %{ctx | slug: String.duplicate("s", 240)}
+
+      assert {:ok, %{widget: widget}} = install(ctx, zip(widget_json(ctx)))
+      assert String.length(widget.icon) > 255
+      assert Repo.get!(Castmill.Widgets.Widget, widget.id).icon == widget.icon
     end
 
     test "a new version updates the widget and its integration and keeps its access", ctx do
@@ -325,7 +339,11 @@ defmodule Castmill.Widgets.PackagesTest do
 
       stored = stored_keys()
       assert length(stored) == 2
-      assert Enum.sort(deleted_keys()) == Enum.sort(stored)
+      # The logo's key was tracked before storing, so its deletion is tried too.
+      assert Enum.sort(stored) == Enum.sort(deleted_keys()) -- [logo_key(ctx)]
+      # Scoped to the slug: unsandboxed tests (and runs) sharing the database
+      # commit trackers of their own.
+      refute Repo.exists?(from(a in WidgetDeferredAsset, where: a.slug == ^ctx.slug))
     end
 
     test "refuses slugs used by other scopes and widgets the platform manages", ctx do
@@ -450,6 +468,21 @@ defmodule Castmill.Widgets.PackagesTest do
 
       assert is_nil(Integrations.get_integration_by_widget_and_name(widget.id, "listings"))
       assert Enum.map(Packages.list_versions(widget.id), & &1.version) == [1]
+    end
+
+    test "an install failing after storing its assets leaves them to the next release", ctx do
+      # Aborts the transaction once an asset is stored, so the install raises.
+      store = fn key, body, type ->
+        Repo.query("SELECT 1/0")
+        ctx.store.(key, body, type)
+      end
+
+      assert_raise Postgrex.Error, fn -> install(ctx, zip(widget_json(ctx)), store: store) end
+      stored = stored_keys()
+      assert length(stored) == 3
+
+      assert :ok = Packages.release_assets(ctx.slug, [], delete: ctx.delete)
+      assert Enum.sort(deleted_keys()) == Enum.sort(stored)
     end
 
     test "reports storage failures", ctx do
@@ -617,6 +650,8 @@ defmodule Castmill.Widgets.PackagesTest do
         :zip.create(String.to_charlist(path), [
           {~c"widget.json", ~s({"name": "x", "template": {}})},
           {~c"assets/../../escaped.png", @logo},
+          {~c"assets/images//double.png", @logo},
+          {~c"assets/./images/dot.png", @logo},
           {~c"assets/images/ok.png", @logo}
         ])
 
@@ -625,6 +660,18 @@ defmodule Castmill.Widgets.PackagesTest do
       assert {:ok, _data, %{files: files} = assets} = PackageProcessor.process_zip_package(path)
       assert Map.keys(files) == ["assets/images/ok.png"]
       PackageProcessor.cleanup_assets(assets)
+    end
+
+    test "installs a package with unnormalized asset paths, skipping them", ctx do
+      extra = [
+        {~c"assets/images//double.png", @logo},
+        {~c"assets/./images/dot.png", @logo}
+      ]
+
+      assert {:ok, %{version: 1}} = install(ctx, zip(widget_json(ctx), extra))
+      assert_received {:stored, key, @logo, _type}
+      assert key =~ ~r"^widget-assets/#{ctx.slug}/\w+/images/logo\.png$"
+      refute_received {:stored, _key, @logo, _type}
     end
 
     test "resolves asset references anywhere but in the declaration" do
@@ -649,6 +696,300 @@ defmodule Castmill.Widgets.PackagesTest do
                  %{"assets" => "nope", "t" => "{{asset:fonts.bg}}"},
                  url_for
                )
+    end
+  end
+
+  describe "storage keys" do
+    test "asset_key/3 refuses a path or slug escaping the slug's directory" do
+      assert Packages.asset_key("w", "assets/images/a.png", "x") =~ ~r"^widget-assets/w/"
+
+      for {slug, path} <- [
+            {"w", "assets/../../other/a.png"},
+            {"w", "assets/images/../a.png"},
+            {"w", "assets/images//a.png"},
+            {"w", "assets/images\\a.png"},
+            {"w/..", "assets/images/a.png"},
+            {"", "assets/images/a.png"}
+          ] do
+        assert_raise ArgumentError, fn -> Packages.asset_key(slug, path, "x") end
+      end
+    end
+
+    @tag capture_log: true
+    test "public storage refuses keys leaving its directory, deleting nothing" do
+      Castmill.PublicStorage.Fake.install()
+
+      assert Castmill.PublicStorage.valid_key?("widget-assets/w/0123/images/a.png")
+      assert {:ok, _url} = Castmill.PublicStorage.put("a/b.png", "x", "image/png")
+
+      for key <- ["../a/b.png", "a/../b.png", "/a/b.png", "a\\b", "a/\0", "", nil] do
+        refute Castmill.PublicStorage.valid_key?(key)
+        assert {:error, :invalid_key} = Castmill.PublicStorage.put(key, "x", "image/png")
+        assert :ok = Castmill.PublicStorage.delete(key)
+      end
+
+      assert Map.keys(Castmill.PublicStorage.Fake.files()) == ["a/b.png"]
+      refute_received {:feed_media_deleted, _key}
+    end
+
+    test "public storage refuses to store unnormalized keys but still deletes them" do
+      Castmill.PublicStorage.Fake.install()
+
+      # Stored by older versions, which kept zip entry paths as they were.
+      for key <- ["a//b.png", "a/./b.png"] do
+        refute Castmill.PublicStorage.valid_key?(key)
+        assert {:error, :invalid_key} = Castmill.PublicStorage.put(key, "x", "image/png")
+        assert :ok = Castmill.PublicStorage.delete(key)
+        assert_received {:feed_media_deleted, ^key}
+      end
+    end
+  end
+
+  describe "asset_references/1" do
+    test "finds exactly the placeholders publishing resolves, whitespace included" do
+      data = %{
+        "template" => %{"a" => ["url({{\n\tasset:images.logo }})", 1, nil]},
+        "icon" => "{{asset:fonts.main.woff}} {{asset:bad category.x}}"
+      }
+
+      assert Enum.sort(PackageProcessor.asset_references(data)) ==
+               [{"fonts", "main.woff"}, {"images", "logo"}]
+
+      data = Map.update!(data, "icon", &String.replace(&1, " {{asset:bad category.x}}", ""))
+
+      declared = %{
+        "images" => %{"logo" => %{"path" => "l.png"}},
+        "fonts" => %{"main.woff" => %{"path" => "m.woff"}}
+      }
+
+      assert {:ok, resolved} =
+               PackageProcessor.resolve_asset_references(
+                 Map.put(data, "assets", declared),
+                 &("/u/" <> &1)
+               )
+
+      assert PackageProcessor.asset_references(Map.delete(resolved, "assets")) == []
+    end
+  end
+
+  describe "asset_reference_errors/2" do
+    test "lists every unknown or malformed placeholder by path, refusing to publish them" do
+      data = %{
+        "assets" => %{"images" => %{"logo" => %{"path" => "l.png"}}},
+        "template" => %{
+          "a" => ["{{asset:images.logo}} {{asset:images.x}}", %{"b" => "{{asset:logo}}"}],
+          "c" => "url({{ asset:images.my logo }}) {{ asset :images.logo}}"
+        },
+        "icon" => "{{asset:fonts.y}}"
+      }
+
+      url_for = &("/u/" <> &1)
+
+      assert PackageProcessor.asset_reference_errors(data, url_for) == [
+               {["icon"], "Unknown asset reference {{asset:fonts.y}}"},
+               {["template", "a", 0], "Unknown asset reference {{asset:images.x}}"},
+               {["template", "a", 1, "b"],
+                "Malformed asset reference {{asset:logo}} (use {{asset:category.name}})"},
+               {["template", "c"],
+                "Malformed asset reference {{ asset:images.my logo }} (use {{asset:category.name}})"},
+               {["template", "c"],
+                "Malformed asset reference {{ asset :images.logo}} (use {{asset:category.name}})"}
+             ]
+
+      assert {:error, "Unknown asset reference {{asset:fonts.y}}"} =
+               PackageProcessor.resolve_asset_references(data, url_for)
+
+      assert {:error, "Malformed asset reference {{asset:logo}}" <> _} =
+               PackageProcessor.resolve_asset_references(%{"t" => "{{asset:logo}}"}, url_for)
+
+      # Only the resolvable ones are replaced.
+      assert %{"template" => %{"a" => ["/u/l.png {{asset:images.x}}", _]}} =
+               PackageProcessor.replace_asset_references(data, url_for)
+    end
+  end
+
+  describe "IndexWidgetPackageAssetDirs migration" do
+    unless Code.ensure_loaded?(Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs) do
+      Code.require_file(
+        "../../../priv/repo/migrations/20261214140000_index_widget_package_asset_dirs.exs",
+        __DIR__
+      )
+    end
+
+    test "backfills the directories ZIP packages recorded before reference", ctx do
+      dir = "widget-assets/other/0123456789abcdef/"
+      json = Jason.encode!(%{"name" => "Zip", "icon" => "https://cdn.test/#{dir}logo.png"})
+
+      {:ok, {_name, zip}} =
+        :zip.create(~c"package.zip", [{~c"widget.json", json}, {~c"a.txt", "plain"}], [:memory])
+
+      widget = widget_fixture(%{is_system: false, organization_id: ctx.organization.id})
+
+      package =
+        Repo.insert!(%Castmill.Widgets.WidgetPackage{
+          widget_id: widget.id,
+          version: 1,
+          filename: "zip.zip",
+          content_type: "application/zip",
+          size: byte_size(zip),
+          sha256: "x",
+          content: zip
+        })
+
+      assert Packages.missing_asset_dirs([dir]) == [dir]
+
+      Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs.backfill_packages(Repo)
+
+      assert Repo.reload!(package).asset_dirs == [dir]
+      assert Packages.missing_asset_dirs([dir]) == []
+    end
+
+    test "the backfill takes no asset locks, so a concurrent install can't deadlock it", ctx do
+      dir = "widget-assets/other/0123456789abcdef/"
+      json = Jason.encode!(%{"name" => "Locked", "icon" => "https://cdn.test/#{dir}logo.png"})
+      widget = widget_fixture(%{is_system: false, organization_id: ctx.organization.id})
+
+      package =
+        Repo.insert!(%Castmill.Widgets.WidgetPackage{
+          widget_id: widget.id,
+          version: 1,
+          filename: "p.json",
+          content_type: "application/json",
+          size: byte_size(json),
+          sha256: "x",
+          content: json
+        })
+
+      # A separate session (an install) holding the asset lock of the owner,
+      # until the test process (linked) exits.
+      {:ok, holder} =
+        Repo.config()
+        |> Keyword.take([:hostname, :port, :username, :password, :database])
+        |> Postgrex.start_link()
+
+      Postgrex.query!(holder, "SELECT pg_advisory_lock(hashtext('widget-package:other'))", [])
+
+      # Waiting for it would fail instead of hanging.
+      Repo.query!("SET LOCAL lock_timeout = '5s'")
+
+      advisory =
+        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()"
+
+      %{rows: [[before]]} = Repo.query!(advisory)
+
+      Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs.backfill_packages(Repo)
+
+      assert %{rows: [[^before]]} = Repo.query!(advisory)
+      assert Repo.reload!(package).asset_dirs == [dir]
+      assert Packages.missing_asset_dirs([dir]) == []
+
+      # The recreated trigger indexes later writes of `asset_dirs`.
+      other = "widget-assets/again/0123456789abcdef/"
+      Repo.update!(Ecto.Changeset.change(package, asset_dirs: [other]))
+      assert Packages.missing_asset_dirs([dir, other]) == [dir]
+    end
+
+    test "backfills JSON-escaped directories of JSON and ZIP packages", ctx do
+      alias Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs, as: Migration
+
+      dir = "widget-assets/other/0123456789abcdef/"
+      # Valid JSON escaping every slash, as some encoders do.
+      json =
+        ~s({"name":"Escaped","icon":"https:\\/\\/cdn.test\\/#{String.replace(dir, "/", "\\/")}logo.png"})
+
+      assert Jason.decode!(json)["icon"] == "https://cdn.test/#{dir}logo.png"
+
+      {:ok, {_name, zip}} = :zip.create(~c"package.zip", [{~c"widget.json", json}], [:memory])
+      widget = widget_fixture(%{is_system: false, organization_id: ctx.organization.id})
+
+      packages =
+        for {{content, type}, version} <-
+              Enum.with_index([{json, "application/json"}, {zip, "application/zip"}], 1) do
+          Repo.insert!(%Castmill.Widgets.WidgetPackage{
+            widget_id: widget.id,
+            version: version,
+            filename: "p",
+            content_type: type,
+            size: byte_size(content),
+            sha256: "x",
+            content: content
+          })
+        end
+
+      Migration.backfill_packages(Repo)
+
+      assert Enum.map(packages, &Repo.reload!(&1).asset_dirs) == [[dir], [dir]]
+    end
+
+    test "inflates only a ZIP's widget.json, within the size limit" do
+      alias Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs, as: Migration
+
+      dir = "widget-assets/other/0123456789abcdef/"
+      json = Jason.encode!(%{"icon" => "https://cdn.test/#{dir}logo.png"})
+      # Unrelated entries, one referencing a directory: neither is read.
+      big = :binary.copy("widget-assets/x/fedcba9876543210/ ", 100_000)
+
+      {:ok, {_name, zip}} =
+        :zip.create(
+          ~c"package.zip",
+          [{~c"big.bin", big}, {~c"w/widget.json", json}, {~c"other/widget.json", "{}"}],
+          [:memory]
+        )
+
+      counting = fn get_bin ->
+        bin = get_bin.()
+        send(self(), {:inflated, byte_size(bin)})
+        bin
+      end
+
+      assert Migration.package_dirs(zip, counting) == [dir]
+      assert_received {:inflated, size} when size == byte_size(json)
+      refute_received {:inflated, _}
+
+      # A widget.json larger than the limit is scanned while inflating, not
+      # inflated whole, escaped slashes included.
+      escaped = "widget-assets\\/esc\\/fedcba9876543210\\/"
+      padding = :binary.copy(" ", 10 * 1024 * 1024 + 1)
+
+      huge =
+        ~s({"icon":"https://cdn.test/#{dir}a.png","pad":"#{padding}","b":"#{escaped}b.png"})
+
+      {:ok, {_name, zip}} = :zip.create(~c"package.zip", [{~c"widget.json", huge}], [:memory])
+
+      assert Migration.package_dirs(zip, counting) ==
+               Enum.sort([dir, "widget-assets/esc/fedcba9876543210/"])
+
+      refute_received {:inflated, _}
+
+      # Also when stored uncompressed.
+      {:ok, {_name, zip}} =
+        :zip.create(~c"package.zip", [{~c"widget.json", huge}], [:memory, uncompress: :all])
+
+      assert Migration.package_dirs(zip, counting) ==
+               Enum.sort([dir, "widget-assets/esc/fedcba9876543210/"])
+    end
+
+    test "decodes every JSON string escape in a widget.json larger than the limit" do
+      alias Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs, as: Migration
+
+      # Valid JSON for `widget-assets/other/0123456789abcdef/` and
+      # `widget-assets/uni/fedcba9876543210/`; an escaped backslash is not a slash.
+      unicode = ~S(widget-assets\u002fother\u002F0123456789abcdef\u002f)
+      mixed = ~S(widget\u002dassets/uni\/fedcba98765432\u00310/)
+      not_dir = ~S(widget-assets\\u002fno\\u002f0123456789abcdef\\u002f)
+      padding = :binary.copy(" ", 10 * 1024 * 1024 + 1)
+
+      huge =
+        ~s({"a":"#{unicode}a.png","pad":"#{padding}","b":"#{mixed}b.png","c":"#{not_dir}"})
+
+      assert Jason.decode!(huge)["a"] == "widget-assets/other/0123456789abcdef/a.png"
+
+      expected = ["widget-assets/other/0123456789abcdef/", "widget-assets/uni/fedcba9876543210/"]
+
+      for opts <- [[:memory], [:memory, uncompress: :all]] do
+        {:ok, {_name, zip}} = :zip.create(~c"package.zip", [{~c"widget.json", huge}], opts)
+        assert Migration.package_dirs(zip) == expected
+      end
     end
   end
 end

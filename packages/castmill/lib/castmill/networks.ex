@@ -318,7 +318,14 @@ defmodule Castmill.Networks do
   defp blank?(_value), do: false
 
   @doc """
-  Deletes a network.
+  Deletes a network with everything in it (database cascade). The stored
+  objects of its organizations (`Organizations.stored_objects/3`: media
+  files, feed media, staged uploads) and the widget assets its widgets and
+  designer uploads stored are recorded for cleanup
+  (`Castmill.StorageCleanups`) in the same transaction and released by
+  reference once it commits: assets still used elsewhere are kept. Returns
+  `{:error, :organizations_changed}` if organizations or feeds keep being
+  added to the network while it is locked.
 
   ## Examples
 
@@ -329,8 +336,133 @@ defmodule Castmill.Networks do
       {:error, %Ecto.Changeset{}}
 
   """
-  def delete_network(%Network{} = network) do
-    Repo.delete(network)
+  def delete_network(%Network{} = network), do: delete_network(network, 3)
+
+  defp delete_network(network, attempts) do
+    case Repo.transaction(fn -> remove_network(network) end) do
+      {:ok, {deleted, cleanup_ids}} ->
+        Castmill.StorageCleanups.run_soon(cleanup_ids)
+        {:ok, deleted}
+
+      {:error, :organizations_changed} when attempts > 1 ->
+        delete_network(network, attempts - 1)
+
+      error ->
+        error
+    end
+  end
+
+  @doc """
+  Locks the set of organizations of the given networks (id order) until the
+  current transaction ends: `:exclusive` while deleting a network, `:shared`
+  by writers that lock a network's organizations to reference them
+  (`Castmill.Widgets.NetworkAccess.lock_owners/2`). Take it before any row
+  lock.
+
+  Organizations can be created in a network while a writer holds their locks,
+  and the writer may then reference one it did not lock. A deletion would
+  lock that organization before reaching those the writer holds, and the two
+  would wait on each other; this lock makes the deletion wait for the writer
+  (or the writer for the deletion) before either takes a row lock.
+  """
+  def lock_organization_set(network_ids, mode) when mode in [:shared, :exclusive] do
+    function =
+      if mode == :shared, do: "pg_advisory_xact_lock_shared", else: "pg_advisory_xact_lock"
+
+    network_ids
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.each(
+      &Repo.query!("SELECT #{function}(hashtext($1))", ["network-organizations:#{&1}"])
+    )
+
+    :ok
+  end
+
+  # Takes the locks in the global order (agents/systems/QUOTAS.md and
+  # SUPPORT-ACCESS.md): the network's organization set
+  # (`lock_organization_set/2`) first, the network row (`NO KEY UPDATE`) and
+  # its networks_users rows, then, like `Organizations.remove_organization/1`:
+  # the organizations' feeds, their active support grants, then the
+  # organizations (id order), and the network `FOR UPDATE` last. Writers lock
+  # their feed or organization before referencing the network (e.g. a
+  # designer upload's record; widget access changes and package installs
+  # key-share lock the organizations and then the network first,
+  # `NetworkAccess.lock_network/1`), so taking the network `FOR UPDATE` first
+  # could deadlock with them (`NO KEY UPDATE` does not conflict with their
+  # `KEY SHARE`). Rows referencing a locked organization or the network wait,
+  # so none is added after the stored objects are collected.
+  defp remove_network(network) do
+    lock_organization_set([network.id], :exclusive)
+
+    # Role changes, removals and user deletion hold the network row (role
+    # changes, `FOR NO KEY UPDATE`) and networks_users rows while they end
+    # support grants (agents/systems/SUPPORT-ACCESS.md): take them in that
+    # order before the grants. `NO KEY UPDATE` lets writers referencing the
+    # network (`KEY SHARE`, which hold their organizations first) go on.
+    Repo.one(
+      from(n in Network, where: n.id == ^network.id, lock: "FOR NO KEY UPDATE", select: n.id)
+    )
+
+    from(nu in NetworksUsers,
+      where: nu.network_id == ^network.id,
+      order_by: nu.id,
+      lock: "FOR UPDATE",
+      select: nu.id
+    )
+    |> Repo.all()
+
+    organizations =
+      from(o in Castmill.Organizations.Organization,
+        where: o.network_id == ^network.id,
+        select: o.id
+      )
+
+    feed_ids = Castmill.Organizations.lock_feeds(organizations)
+
+    # Support grant writers hold the grant while their audit event references
+    # the organization: lock the grants (deleted with the network) before the
+    # organizations, as organization deletion does.
+    grant_ids =
+      organizations |> Castmill.SupportAccess.lock_organization_grants() |> Enum.map(& &1.id)
+
+    organization_ids =
+      organizations |> order_by([o], o.id) |> lock("FOR UPDATE") |> Repo.all()
+
+    Repo.one(from(n in Network, where: n.id == ^network.id, lock: "FOR UPDATE", select: n.id))
+
+    # An organization that moved into the network, or a feed or grant
+    # created, before the network was locked is not locked yet: start again,
+    # locking it first.
+    if Repo.all(order_by(organizations, [o], o.id)) != organization_ids or
+         Castmill.Organizations.feeds_changed?(organizations, feed_ids) or
+         Castmill.SupportAccess.other_active_grants?(organizations, grant_ids),
+       do: Repo.rollback(:organizations_changed)
+
+    widgets =
+      from(w in Castmill.Widgets.Widget,
+        where: w.network_id == ^network.id or w.organization_id in ^organization_ids
+      )
+
+    # Widget writers (package installs, access changes) hold the widget's row
+    # lock while they commit its assets: wait for them, after the network as
+    # `Widgets.NetworkAccess` does, so their keys are collected below.
+    widgets |> order_by([w], w.id) |> lock("FOR UPDATE") |> select([w], w.id) |> Repo.all()
+
+    cleanups =
+      Castmill.Organizations.stored_objects(
+        organization_ids,
+        widgets,
+        from(a in Castmill.Widgets.WidgetStoredAsset, where: a.network_id == ^network.id)
+      )
+
+    Castmill.Organizations.delete_feed_media(organization_ids)
+
+    case Repo.delete(network) do
+      {:ok, deleted} -> {deleted, Castmill.StorageCleanups.record(cleanups)}
+      {:error, changeset} -> Repo.rollback(changeset)
+    end
   end
 
   @doc """

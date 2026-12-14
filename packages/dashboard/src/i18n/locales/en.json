@@ -835,6 +835,8 @@
     "currentPlaylist": "Current playlist",
     "selectPlaylist": "Select Playlist",
     "clearDefaultPlaylist": "Clear default playlist",
+    "openPlaylist": "Open playlist",
+    "openPlaylistNamed": "Open playlist \"{{name}}\"",
     "dragPlaylists": "Drag playlists",
     "retryPlaylists": "Retry",
     "repeatWeekly": "Repeat Weekly?",

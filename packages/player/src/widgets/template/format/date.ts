@@ -89,7 +89,9 @@ export function parseDate(value: unknown): Date | undefined {
   return isNaN(date.getTime()) ? undefined : date;
 }
 
-const TOKENS = [
+// The field tokens, longest first; the template linter keeps a copy in
+// lint/rules.json (`dateTokens`).
+export const DATE_TOKENS = [
   'YYYY',
   'MMMM',
   'dddd',
@@ -137,8 +139,8 @@ export function formatDate(
     }
 
     let token: string | undefined;
-    for (let i = 0; i < TOKENS.length; i++) {
-      const candidate = TOKENS[i];
+    for (let i = 0; i < DATE_TOKENS.length; i++) {
+      const candidate = DATE_TOKENS[i];
       if (pattern.substr(index, candidate.length) === candidate) {
         token = candidate;
         break;

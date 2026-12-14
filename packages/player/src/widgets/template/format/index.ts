@@ -1,4 +1,4 @@
-export { parseDate, formatDate } from './date';
+export { parseDate, formatDate, DATE_TOKENS } from './date';
 export { formatNumber } from './number';
 export { LOCALES, resolveLocale, localeData } from './locales';
 export type { LocaleData } from './locales';

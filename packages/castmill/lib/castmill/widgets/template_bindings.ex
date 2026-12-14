@@ -40,10 +40,28 @@ defmodule Castmill.Widgets.TemplateBindings do
   @doc """
   Returns `{errors, warnings}` for a template. Each entry is `{path, message}`, where
   the path names the components and keys leading to the problem.
+
+  A template nested deeper than players check is not walked: `Castmill.Widgets.TemplateLint`
+  reports it (`template-depth`), and saving rejects it.
   """
   def check(template) do
-    {errors, warnings} = walk(template, [], {[], []})
-    {Enum.reverse(errors), Enum.reverse(warnings)}
+    {errors, warnings} = locate(template)
+    drop_pointer = fn {path, message, _pointer} -> {path, message} end
+    {Enum.map(errors, drop_pointer), Enum.map(warnings, drop_pointer)}
+  end
+
+  @doc """
+  Like `check/1`, with entries `{path, message, pointer}`: `pointer` is the JSON
+  pointer, relative to the template, of the value with the problem (`""` for the
+  template itself).
+  """
+  def locate(template) do
+    if Castmill.Widgets.TemplateLint.too_deep?(template) do
+      {[], []}
+    else
+      {errors, warnings} = walk(template, [], {[], []})
+      {Enum.reverse(errors), Enum.reverse(warnings)}
+    end
   end
 
   @doc "Returns `:ok` or `{:error, messages}` (warnings are ignored)."
@@ -81,9 +99,9 @@ defmodule Castmill.Widgets.TemplateBindings do
   defp walk(%{"list" => list} = map, path, acc) do
     acc =
       if is_map(list) do
-        walk_list(list, path ++ ["list"], acc)
+        walk_list(list, [seg("list") | path], acc)
       else
-        error(acc, path ++ ["list"], "list must be an object")
+        error(acc, [seg("list") | path], "list must be an object")
       end
 
     map |> Map.delete("list") |> walk(path, acc)
@@ -95,7 +113,7 @@ defmodule Castmill.Widgets.TemplateBindings do
         first
         |> Enum.with_index()
         |> Enum.reduce(acc, fn {value, index}, acc ->
-          walk(value, path ++ ["first[#{index}]"], acc)
+          walk(value, [{"first[#{index}]", ["first", "#{index}"]} | path], acc)
         end)
       else
         error(acc, path, "first must be a non-empty list")
@@ -109,33 +127,36 @@ defmodule Castmill.Widgets.TemplateBindings do
     acc =
       switch
       |> Map.delete("cases")
-      |> walk(path ++ ["switch"], acc)
+      |> walk([seg("switch") | path], acc)
 
     acc =
       cases
       |> Enum.sort_by(fn {label, _value} -> to_string(label) end)
       |> Enum.reduce(acc, fn {label, value}, acc ->
-        walk(value, path ++ ["switch", "cases", to_string(label)], acc)
+        walk(value, [seg(to_string(label)), seg("cases"), seg("switch") | path], acc)
       end)
 
     map |> Map.delete("switch") |> walk(path, acc)
   end
 
   defp walk(map, path, acc) when is_map(map) do
-    segment = fn key -> if is_binary(map["name"]), do: "#{map["name"]}.#{key}", else: key end
+    segment = fn key ->
+      {if(is_binary(map["name"]), do: "#{map["name"]}.#{key}", else: key), [key]}
+    end
+
     acc = check_editable(map, path, segment, acc)
 
     map
     |> Enum.sort_by(fn {key, _} -> key end)
     |> Enum.reduce(acc, fn {key, value}, acc ->
-      walk(value, path ++ [segment.(to_string(key))], acc)
+      walk(value, [segment.(to_string(key)) | path], acc)
     end)
   end
 
   defp walk(list, path, acc) when is_list(list) do
     list
     |> Enum.with_index()
-    |> Enum.reduce(acc, fn {value, index}, acc -> walk(value, path ++ ["[#{index}]"], acc) end)
+    |> Enum.reduce(acc, fn {value, index}, acc -> walk(value, [index_seg(index) | path], acc) end)
   end
 
   defp walk(string, path, acc) when is_binary(string) do
@@ -151,7 +172,7 @@ defmodule Castmill.Widgets.TemplateBindings do
   # --- editable texts (see agents/systems/IN-PLACE-TEXT-EDITING.md) -------------
 
   defp check_editable(%{"editable" => editable} = component, path, segment, acc) do
-    path = path ++ [segment.("editable")]
+    path = [segment.("editable") | path]
 
     cond do
       component["type"] != "text" ->
@@ -267,7 +288,7 @@ defmodule Castmill.Widgets.TemplateBindings do
           acc
 
         is_list(list["items"]) and not Map.has_key?(list, "key") ->
-          walk(list["items"], path ++ ["items"], acc)
+          walk(list["items"], [seg("items") | path], acc)
 
         true ->
           error(acc, path, "list needs either a key (string) or items (list)")
@@ -276,11 +297,12 @@ defmodule Castmill.Widgets.TemplateBindings do
     acc =
       case list["where"] do
         nil -> acc
-        where when is_list(where) -> check_conditions(where, path ++ ["where"], acc)
+        where when is_list(where) -> check_conditions(where, [seg("where") | path], acc)
         _ -> error(acc, path, "where must be a list of conditions")
       end
 
-    acc = if Map.has_key?(list, "item"), do: walk(list["item"], path ++ ["item"], acc), else: acc
+    acc =
+      if Map.has_key?(list, "item"), do: walk(list["item"], [seg("item") | path], acc), else: acc
 
     acc
     |> check_type(list, "sort", path, &is_binary/1, "a key path")
@@ -294,7 +316,7 @@ defmodule Castmill.Widgets.TemplateBindings do
     conditions
     |> Enum.with_index()
     |> Enum.reduce(acc, fn {condition, index}, acc ->
-      condition_path = path ++ ["[#{index}]"]
+      condition_path = [index_seg(index) | path]
 
       with true <- is_map(condition) || :not_map,
            true <- is_binary(condition["key"]) || :no_key,
@@ -334,30 +356,64 @@ defmodule Castmill.Widgets.TemplateBindings do
       else: acc
   end
 
-  defp error({errors, warnings}, path, message), do: {[{path, message} | errors], warnings}
-  defp warning({errors, warnings}, path, message), do: {errors, [{path, message} | warnings]}
+  # A path segment: its label (shown) and the JSON keys it stands for.
+  defp seg(key), do: {key, [key]}
+  defp index_seg(index), do: {"[#{index}]", ["#{index}"]}
+
+  # Paths are built in reverse (prepending is linear in the depth) and read in order here.
+  defp error({errors, warnings}, path, message),
+    do: {[entry(path, message) | errors], warnings}
+
+  defp warning({errors, warnings}, path, message),
+    do: {errors, [entry(path, message) | warnings]}
+
+  defp entry(path, message) do
+    path = Enum.reverse(path)
+
+    pointer =
+      for {_label, keys} <- path, key <- keys, into: "" do
+        "/" <> (key |> String.replace("~", "~0") |> String.replace("/", "~1"))
+      end
+
+    {Enum.map(path, &elem(&1, 0)), message, pointer}
+  end
 
   # --- fmt grammar ---------------------------------------------------------------
 
   @doc """
   Parses a `fmt` text and checks its formatters. Returns `:ok` or `{:error, message}`.
   """
-  def parse(fmt) when is_binary(fmt), do: literal(String.graphemes(fmt), 0)
+  def parse(fmt) when is_binary(fmt) do
+    with {:ok, _segments} <- segments(fmt), do: :ok
+  end
 
-  defp literal([], _pos), do: :ok
-  defp literal(["{", "{" | rest], pos), do: literal(rest, pos + 2)
-  defp literal(["}", "}" | rest], pos), do: literal(rest, pos + 2)
-  defp literal(["}" | _], pos), do: {:error, "unexpected \"}\" at position #{pos}"}
+  @doc """
+  Parses a `fmt` text into `{:ok, segments}` or `{:error, message}`, like `parseFmt` in
+  the player: each segment is a literal string or `{path, [{formatter, args}]}`.
+  """
+  def segments(fmt) when is_binary(fmt), do: literal(String.graphemes(fmt), 0, "", [])
 
-  defp literal(["{" | rest], pos) do
-    with {:ok, parts, rest, next} <-
+  defp literal([], _pos, text, acc), do: {:ok, Enum.reverse(push_literal(acc, text))}
+  defp literal(["{", "{" | rest], pos, text, acc), do: literal(rest, pos + 2, text <> "{", acc)
+  defp literal(["}", "}" | rest], pos, text, acc), do: literal(rest, pos + 2, text <> "}", acc)
+  defp literal(["}" | _], pos, _text, _acc), do: {:error, "unexpected \"}\" at position #{pos}"}
+
+  defp literal(["{" | rest], pos, text, acc) do
+    with {:ok, [[path] | formatters] = parts, rest, next} <-
            placeholder(rest, pos + 1, [[]], "", nil, 0, pos),
          :ok <- check_placeholder(parts, pos) do
-      literal(rest, next)
+      segment = {path, Enum.map(formatters, fn [name | args] -> {name, args} end)}
+      literal(rest, next, "", [segment | push_literal(acc, text)])
+    else
+      {:ok, parts, _rest, _next} -> check_placeholder(parts, pos)
+      error -> error
     end
   end
 
-  defp literal([_ | rest], pos), do: literal(rest, pos + 1)
+  defp literal([char | rest], pos, text, acc), do: literal(rest, pos + 1, text <> char, acc)
+
+  defp push_literal(acc, ""), do: acc
+  defp push_literal(acc, text), do: [text | acc]
 
   # Collects "|"-separated parts of ":"-separated items until the closing "}".
   defp placeholder([], _pos, _parts, _current, _quoted, _bracket_depth, start),

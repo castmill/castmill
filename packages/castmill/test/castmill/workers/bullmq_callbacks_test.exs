@@ -28,6 +28,21 @@ defmodule Castmill.Workers.BullMQCallbacksTest do
     assert log =~ "job=? id=? attempts=?: boom"
   end
 
+  test "on_failed hands the failed job to its handler and logs handler errors" do
+    on_failed =
+      BullMQCallbacks.on_failed(:email, fn job, reason -> send(self(), {job.id, reason}) end)
+
+    capture_log(fn -> on_failed.(job(3), "stalled") end)
+    assert_received {"7", "stalled"}
+
+    log =
+      capture_log(fn ->
+        BullMQCallbacks.on_failed(:email, fn _job, _reason -> raise "db down" end).(job(3), "x")
+      end)
+
+    assert log =~ "on_failed handler failed queue=email id=7: db down"
+  end
+
   test "the processor passes results through and logs retried attempts" do
     processor = BullMQCallbacks.processor(:feed_media, fn job -> job.data[:result] end)
 

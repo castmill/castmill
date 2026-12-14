@@ -7,6 +7,7 @@ defmodule CastmillWeb.MCPControllerTest do
   import Castmill.ChannelsFixtures
   import Castmill.DevicesFixtures
   import Castmill.TeamsFixtures
+  import CastmillWeb.MCPHelpers
 
   alias Castmill.Agents
   alias Castmill.Organizations
@@ -22,29 +23,6 @@ defmodule CastmillWeb.MCPControllerTest do
     %{organization: organization, agent: agent, secret: secret, network: network}
   end
 
-  defp mcp(secret, payload) do
-    build_conn()
-    |> put_req_header("content-type", "application/json")
-    |> put_req_header("accept", "application/json, text/event-stream")
-    |> put_req_header("authorization", "Bearer " <> secret)
-    |> post("/mcp", Jason.encode!(payload))
-  end
-
-  defp rpc(secret, method, params \\ %{}, id \\ 1) do
-    mcp(secret, %{"jsonrpc" => "2.0", "id" => id, "method" => method, "params" => params})
-  end
-
-  defp call_tool(secret, name, arguments) do
-    conn = rpc(secret, "tools/call", %{"name" => name, "arguments" => arguments})
-    %{"result" => result} = json_response(conn, 200)
-    result
-  end
-
-  defp decode(result) do
-    refute Map.has_key?(result, "structuredContent")
-    result |> Map.fetch!("content") |> hd() |> Map.fetch!("text") |> Jason.decode!()
-  end
-
   # Inserted without a quota check: `quotas_organizations` is keyed by
   # `resource` only, so a second organization cannot get a playlists quota.
   defp foreign_playlist_fixture(organization) do
@@ -54,11 +32,6 @@ defmodule CastmillWeb.MCPControllerTest do
       organization_id: organization.id
     })
     |> Castmill.Repo.insert!()
-  end
-
-  defp tool_names(secret) do
-    %{"result" => %{"tools" => tools}} = secret |> rpc("tools/list") |> json_response(200)
-    Map.new(tools, &{&1["name"], &1})
   end
 
   describe "authentication" do
@@ -178,14 +151,31 @@ defmodule CastmillWeb.MCPControllerTest do
       end
     end
 
-    test "resources expose the agent guide", %{secret: secret} do
-      %{"result" => %{"resources" => [resource]}} =
+    test "resources expose the agent guide and the widget authoring guide", %{secret: secret} do
+      %{"result" => %{"resources" => resources}} =
         secret |> rpc("resources/list") |> json_response(200)
 
-      %{"result" => %{"contents" => [content]}} =
-        secret |> rpc("resources/read", %{"uri" => resource["uri"]}) |> json_response(200)
+      assert Enum.map(resources, & &1["uri"]) ==
+               ["castmill://docs/agent-guide", "castmill://docs/widget-authoring"]
 
-      assert content["text"] =~ "Castmill agent guide"
+      read = fn uri ->
+        %{"result" => %{"contents" => [content]}} =
+          secret |> rpc("resources/read", %{"uri" => uri}) |> json_response(200)
+
+        content["text"]
+      end
+
+      assert read.("castmill://docs/agent-guide") =~ "Castmill agent guide"
+
+      # The rule catalogue is generated from the rule table shared with the player.
+      authoring = read.("castmill://docs/widget-authoring")
+      assert authoring =~ "# Castmill widget authoring"
+
+      for rule <- Map.keys(Castmill.Widgets.TemplateLint.table()["rules"]) do
+        assert authoring =~ "| `#{rule}` |"
+      end
+
+      assert authoring =~ "| `web` | `url`, `duration` |"
 
       assert %{"error" => _} =
                secret
@@ -711,6 +701,117 @@ defmodule CastmillWeb.MCPControllerTest do
       refute (action.error || "") =~ "very-secret"
     end
 
+    test "secrets in URLs are never stored in the activity log", %{
+      secret: secret,
+      agent: agent,
+      organization: organization
+    } do
+      call_tool(secret, "api_request", %{
+        "method" => "GET",
+        "path" => "/playlists",
+        "query" => %{
+          "source" => "https://user:pa55word@files.example.com/a.png?X-Amz-Signature=s1gn"
+        }
+      })
+
+      assert %{data: [action]} = Agents.list_actions(organization.id, %{"agent_id" => agent.id})
+      logged = Jason.encode!(action.arguments)
+      assert action.arguments["query"]["source"] == "[URL]"
+      refute logged =~ "pa55word"
+      refute logged =~ "s1gn"
+      refute (action.error || "") =~ "pa55word"
+    end
+
+    test "secrets in URLs embedded in text are never stored in the activity log", %{
+      secret: secret,
+      agent: agent,
+      organization: organization
+    } do
+      call_tool(secret, "api_request", %{
+        "method" => "GET",
+        "path" => "/playlists",
+        "query" => %{
+          "note" =>
+            "Logo: https://user:pa55word@files.example.com/a.png?sig=s1gn and https://example.com",
+          "host" => "https://u:pa55word@files.example.com"
+        }
+      })
+
+      assert %{data: [action]} = Agents.list_actions(organization.id, %{"agent_id" => agent.id})
+
+      assert action.arguments["query"]["note"] == "Logo: [URL] and [URL]"
+      assert action.arguments["query"]["host"] == "[URL]"
+      refute Jason.encode!(action.arguments) =~ "pa55word"
+      refute Jason.encode!(action.arguments) =~ "s1gn"
+    end
+
+    test "secrets in URLs used as map keys are never stored in the activity log", %{
+      secret: secret,
+      agent: agent,
+      organization: organization
+    } do
+      call_tool(secret, "api_request", %{
+        "method" => "GET",
+        "path" => "/playlists",
+        "query" => %{
+          "labels" => %{
+            "https://user:pa55word@files.example.com/logo.png?sig=s1gn" => "Logo",
+            "https://files.example.com/logo.png?[REDACTED]" => "Plain"
+          }
+        }
+      })
+
+      assert %{data: [action]} = Agents.list_actions(organization.id, %{"agent_id" => agent.id})
+
+      assert action.arguments["query"]["labels"] |> Map.values() |> Enum.sort() == [
+               "Logo",
+               "Plain"
+             ]
+
+      assert action.arguments["query"]["labels"] |> Map.keys() |> Enum.sort() ==
+               ["[URL]", "[URL] (2)"]
+
+      refute Jason.encode!(action.arguments) =~ "pa55word"
+      refute Jason.encode!(action.arguments) =~ "s1gn"
+      refute (action.error || "") =~ "pa55word"
+    end
+
+    test "many URL keys collapsing to one are de-duplicated in linear time" do
+      # Keys differing only in their query redact to the same text; each gets
+      # the next free suffix without rescanning the ones already taken.
+      args =
+        Map.new(1..30_000, &{"https://files.example.com/a.png?sig=#{&1}", &1})
+        |> Map.put("[URL] (3)", 0)
+
+      task = Task.async(fn -> CastmillWeb.MCP.Server.loggable_arguments(%{"labels" => args}) end)
+      assert %{"_truncated" => true} = Task.await(task, 15_000)
+    end
+
+    test "adjacent URLs are each redacted in the activity log", %{
+      secret: secret,
+      agent: agent,
+      organization: organization
+    } do
+      call_tool(secret, "api_request", %{
+        "method" => "GET",
+        "path" => "/playlists",
+        "query" => %{
+          "list" => "https://alice:first@a.example/x,https://bob:second@b.example/y",
+          "host" => "https://a.example,https://bob:second@b.example/",
+          "md" => "[a](https://alice:first@a.example/x)[b](https://bob:second@b.example/y)",
+          "fragment" => "https://a.example/x#f,https://bob:second@b.example/"
+        }
+      })
+
+      assert %{data: [action]} = Agents.list_actions(organization.id, %{"agent_id" => agent.id})
+      query = action.arguments["query"]
+      assert query["list"] == "[URL]"
+      assert query["host"] == "[URL]"
+      assert query["md"] == "[a]([URL]"
+      assert query["fragment"] == "[URL]"
+      refute Jason.encode!(action.arguments) =~ ~r/first|second/
+    end
+
     test "malformed query parameters are tool errors", %{secret: secret} do
       result =
         call_tool(secret, "api_request", %{
@@ -893,6 +994,99 @@ defmodule CastmillWeb.MCPControllerTest do
       full = decode(call_tool(secret, "get_widget", %{"widget_id" => widget.id}))
       assert full["data"]["options_schema"] == %{"title" => "string"}
       assert Map.has_key?(full["data"], "template")
+    end
+
+    test "validate_widget reports errors and warnings of an inline widget", %{secret: secret} do
+      widget = %{
+        "template" => %{
+          "type" => "group",
+          "name" => "root",
+          "style" => %{"display" => "grid", "gap" => "1em"},
+          "components" => [
+            %{
+              "type" => "text",
+              "name" => "price",
+              "opts" => %{"text" => %{"key" => "data.price"}}
+            }
+          ]
+        },
+        "data_schema" => %{"price" => %{"type" => "number"}}
+      }
+
+      result =
+        call_tool(secret, "validate_widget", %{"widget" => widget, "data" => %{"price" => "free"}})
+
+      refute result["isError"]
+
+      assert %{
+               "valid" => false,
+               "errors" => 2,
+               "warnings" => 1,
+               "truncated" => false,
+               "findings" => findings
+             } =
+               decode(result)
+
+      assert [
+               %{"rule" => "data", "path" => "/data", "severity" => "error"},
+               %{
+                 "rule" => "css-unsupported",
+                 "path" => "/template/style/display",
+                 "node_name" => "root",
+                 "message_key" => "templateLint.css-unsupported",
+                 "params" => %{"property" => "display", "feature" => "grid"},
+                 "message" => "display: grid is not supported by Chrome 38 players."
+               },
+               %{"rule" => "css-degraded", "severity" => "warning"}
+             ] = findings
+    end
+
+    test "validate_widget warns of asset placeholders, which inline widgets can't resolve",
+         %{secret: secret} do
+      widget = %{
+        "template" => %{
+          "type" => "image",
+          "name" => "logo",
+          "opts" => %{"url" => "{{asset:images.logo}}"},
+          "style" => %{"background-image" => "url({{asset:logo}})"}
+        }
+      }
+
+      assert %{"valid" => true, "warnings" => 2, "findings" => findings} =
+               decode(call_tool(secret, "validate_widget", %{"widget" => widget}))
+
+      assert [
+               %{"rule" => "asset", "severity" => "warning", "path" => "/template/opts/url"},
+               %{
+                 "rule" => "asset",
+                 "path" => "/template/style/background-image",
+                 "message" => "Malformed asset reference {{asset:logo}}" <> _
+               }
+             ] = Enum.filter(findings, &(&1["rule"] == "asset"))
+    end
+
+    test "validate_widget validates an available widget by id", %{secret: secret} do
+      widget = widget_fixture(%{name: "Valid widget"})
+
+      assert %{"valid" => true, "errors" => 0, "findings" => []} =
+               decode(call_tool(secret, "validate_widget", %{"widget_id" => widget.id}))
+
+      missing = call_tool(secret, "validate_widget", %{"widget_id" => 0})
+      assert missing["isError"]
+      assert hd(missing["content"])["text"] =~ "404"
+
+      invalid = call_tool(secret, "validate_widget", %{})
+      assert invalid["isError"]
+      assert hd(invalid["content"])["text"] =~ "widget_id"
+    end
+
+    test "validate_widget does not reach widgets of other organizations", %{secret: secret} do
+      other = organization_fixture()
+      widget = widget_fixture(%{is_system: false, organization_id: other.id})
+
+      result = call_tool(secret, "validate_widget", %{"widget_id" => widget.id})
+      assert result["isError"]
+      assert hd(result["content"])["text"] =~ "404"
     end
 
     test "editing and moving playlist items keeps the playlist consistent", %{

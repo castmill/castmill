@@ -6,6 +6,7 @@ import { JSDOM } from 'jsdom';
 import { firstValueFrom } from 'rxjs';
 
 import { PlayerUI, TemplateWidget, tickClock } from '../dist/index.js';
+import { stubScrollerLayout } from './scroller-layout';
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -563,16 +564,73 @@ describe('time-dependent template updates', () => {
           (item) => typeof item.child.duration === 'function'
         );
         const initialDuration = scrollItem.child.duration();
+        const item = content.firstElementChild as HTMLElement;
 
         expect(content.style.flexDirection).to.equal('row');
-        expect(content.style.gap).to.equal('2em');
+        expect(item.style.marginRight).to.equal('2em');
 
         advanceClock();
         await flush();
 
         expect(content.style.flexDirection).to.equal('column');
-        expect(content.style.gap).to.equal('4em');
+        expect(item.style.marginRight).to.equal('');
+        expect(item.style.marginBottom).to.equal('4em');
         expect(scrollItem.child.duration()).to.be.greaterThan(initialDuration);
+      },
+      async (root) => {
+        await stubScrollerLayout(root, () => 200);
+      }
+    );
+  });
+
+  it('settles a vertical percentage gap remeasured inside a Solid batch', async () => {
+    // Without ResizeObserver (legacy players), a text change remeasures from
+    // the text's effect, where signal writes reach the DOM only afterwards.
+    let content!: HTMLElement;
+    const gap = () =>
+      parseFloat(
+        (content.firstElementChild as HTMLElement).style.marginBottom
+      ) || 0;
+    await withWidget(
+      {
+        type: 'scroller',
+        name: 'clock-gap-scroller',
+        opts: { items: [{ name: 'one' }], direction: 'up', gap: '10%' },
+        component: {
+          type: 'text',
+          name: 'item',
+          opts: { text: { fmt: "{@now | date:'HH'}" } },
+        },
+      },
+      {},
+      async (root, widget, _media, advanceClock) => {
+        const scroller = root.querySelector(
+          '[data-component="scroller"]'
+        ) as HTMLElement;
+        const scrollItem = ((widget as any).timeline.items as any[]).find(
+          (item) => typeof item.child.duration === 'function'
+        );
+        let height = () => 200;
+        Object.defineProperty(scroller, 'clientHeight', {
+          configurable: true,
+          get: () => height(),
+        });
+        root.ownerDocument.defaultView!.dispatchEvent(
+          new (root.ownerDocument.defaultView as any).Event('resize')
+        );
+        expect(gap()).to.equal(20);
+        expect(scrollItem.child.duration()).to.equal(1200);
+
+        // An auto height: it grows with the gaps, so the gap is zero.
+        height = () => 100 + 2 * gap();
+        advanceClock();
+        await flush();
+
+        expect(gap()).to.equal(0);
+        expect(scrollItem.child.duration()).to.equal(1000);
+      },
+      async (root) => {
+        content = await stubScrollerLayout(root, () => 100 + gap());
       }
     );
   });
@@ -1248,30 +1306,14 @@ describe('time-dependent template updates', () => {
         ).to.equal('A much longer clock label');
         expect(scrollItem.duration).to.be.greaterThan(initialDuration);
       },
-      (root) => {
-        const elementPrototype =
-          root.ownerDocument.defaultView!.HTMLElement.prototype;
-        elementPrototype.getBoundingClientRect = function () {
-          const text = Array.from(
-            root.querySelectorAll('[data-component="text"] span')
-          );
-          const width =
-            text.reduce(
-              (total, span) => total + (span.textContent?.length || 0) * 20,
-              0
-            ) || 400;
-          return {
-            x: 0,
-            y: 0,
-            top: 0,
-            right: width,
-            bottom: 200,
-            left: 0,
-            width,
-            height: 200,
-            toJSON: () => ({}),
-          } as DOMRect;
-        };
+      async (root) => {
+        // Each item is 20px per character wide.
+        await stubScrollerLayout(
+          root,
+          () =>
+            (root.querySelector('[data-component="text"] span')?.textContent
+              ?.length || 20) * 20
+        );
       }
     );
   });

@@ -743,21 +743,26 @@ defmodule Castmill.SupportAccess do
   end
 
   @doc false
-  # Locks the active grants of an organization being deleted, before its
-  # row (grant writers hold the grant while their audit event references
-  # the organization). Pass them to `end_organization_grants/1`.
-  def lock_organization_grants(organization_id) do
-    from(g in SupportGrant, where: g.organization_id == ^organization_id, order_by: g.id)
+  # Locks the active grants of organizations being deleted (`organizations`
+  # is a query selecting their ids), in id order, before their rows (grant
+  # writers hold the grant while their audit event references the
+  # organization). Pass them to `end_organization_grants/1`.
+  def lock_organization_grants(organizations) do
+    from(g in SupportGrant,
+      where: g.organization_id in subquery(organizations),
+      order_by: g.id
+    )
     |> lock_active()
   end
 
   @doc false
-  # Whether the organization has active grants other than `grant_ids`.
-  def other_active_grants?(organization_id, grant_ids) do
+  # Whether the organizations (a query selecting their ids) have active
+  # grants other than `grant_ids`.
+  def other_active_grants?(organizations, grant_ids) do
     Repo.exists?(
       from(g in SupportGrant,
         where:
-          g.organization_id == ^organization_id and g.status == "active" and
+          g.organization_id in subquery(organizations) and g.status == "active" and
             g.id not in ^grant_ids
       )
     )

@@ -437,9 +437,10 @@ defmodule Castmill.OrganizationsTest do
       advisory_locks = fn ->
         # The invitation delivery lock (namespace 49201); the members lock is
         # a transaction lock, held until the test's sandbox transaction ends.
-        Repo.query!(
-          "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid = 49201"
-        ).rows
+        Repo.query!("""
+        SELECT count(*) FROM pg_locks
+        WHERE locktype = 'advisory' AND classid = 49201 AND pid = pg_backend_pid()
+        """).rows
       end
 
       invitation = invite(organization, "lock@example.com")

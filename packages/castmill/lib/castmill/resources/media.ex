@@ -12,6 +12,15 @@ defmodule Castmill.Resources.Media do
 
     field(:meta, :map)
 
+    # Until when its upload reserves storage, set only by the server
+    # (`Castmill.Quotas.reserving_uploads/1`).
+    field(:reserved_until, :utc_datetime)
+
+    # Where its upload's input was staged for transcoding (a `file://` or
+    # `s3://` URI), set only by the server, so job recovery
+    # (`Castmill.Workers.JobRecovery`) can transcode it again.
+    field(:upload_uri, :string)
+
     belongs_to(:organization, Castmill.Organizations.Organization,
       foreign_key: :organization_id,
       type: Ecto.UUID
@@ -42,10 +51,14 @@ defmodule Castmill.Resources.Media do
     |> validate_status_and_message()
   end
 
+  @doc """
+  Changeset for client edits of a media (`Castmill.Resources.update_media/2`):
+  only its name. Its status belongs to the server, which drives it through
+  the transcoders (`Castmill.Resources.update_media_transcode/2`).
+  """
   def update_changeset(media, attrs) do
     media
-    |> cast(attrs, [:name, :status, :status_message])
-    |> validate_status_and_message()
+    |> cast(attrs, [:name])
   end
 
   @doc """

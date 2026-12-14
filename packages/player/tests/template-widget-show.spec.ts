@@ -2,10 +2,13 @@ import { expect } from 'chai';
 import { afterEach, beforeEach, describe, it } from 'mocha';
 // @ts-ignore jsdom is hoisted from other workspaces without type declarations.
 import { JSDOM } from 'jsdom';
+// @ts-ignore Node built-ins have no type declarations in this package.
+import { readFileSync } from 'fs';
 import { firstValueFrom, Subject } from 'rxjs';
 import { spy, useFakeTimers } from 'sinon';
 
 import { TemplateWidget, Layer, Renderer } from '../dist/index.js';
+import { stubScrollerLayout } from './scroller-layout';
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const painted = () => new Promise((resolve) => setTimeout(resolve, 60));
@@ -909,7 +912,7 @@ describe('TemplateWidget.show', () => {
     }
   });
 
-  it('remeasures scroller duration when its content size changes', async () => {
+  it('remeasures scroller duration when an item size changes', async () => {
     const observed: Array<{
       target: Element;
       callback: ResizeObserverCallback;
@@ -920,6 +923,8 @@ describe('TemplateWidget.show', () => {
       observe(target: Element) {
         observed.push({ target, callback: this.callback });
       }
+
+      unobserve() {}
 
       disconnect() {}
     };
@@ -954,26 +959,14 @@ describe('TemplateWidget.show', () => {
     try {
       await firstValueFrom(widget.show(el, 0));
 
-      const scrollerContent = el.querySelector(
-        '[data-component="scroller"] > div'
-      ) as HTMLElement;
-      // Solid clones elements from the document it first rendered this
-      // template into (possibly another spec's window), so stub the element
-      // itself rather than a window's prototype.
-      scrollerContent.getBoundingClientRect = () =>
-        ({
-          x: 0,
-          y: 0,
-          left: 0,
-          top: 0,
-          right: contentWidth,
-          bottom: 20,
-          width: contentWidth,
-          height: 20,
-          toJSON: () => ({}),
-        }) as DOMRect;
+      const scrollerContent = await stubScrollerLayout(
+        el,
+        () => contentWidth / 2
+      );
+      // The content box fills the container, so only the items' own boxes
+      // change size when their content grows.
       const observer = observed.find(
-        ({ target }) => target === scrollerContent
+        ({ target }) => target === scrollerContent.firstElementChild
       );
       expect(observer).to.not.equal(undefined);
 
@@ -983,6 +976,192 @@ describe('TemplateWidget.show', () => {
       contentWidth = 400;
       observer?.callback([], {} as ResizeObserver);
       expect(widget.duration()).to.equal(2000);
+    } finally {
+      await widget.unload();
+    }
+  });
+
+  it('shows the big-number starter change indicator for a zero change', async () => {
+    const starter = JSON.parse(
+      readFileSync(
+        new URL(
+          '../../castmill/priv/widget_starters/big-number.json',
+          import.meta.url
+        ),
+        'utf8'
+      ),
+      // GSAP's ticker would outlive the restored animation frame globals.
+      (key, value) => (key === 'animations' ? undefined : value)
+    );
+    const render = async (data: Record<string, unknown>) => {
+      const root = dom.window.document.getElementById('root');
+      const widget = new TemplateWidget(
+        { getMedia: async (url: string) => url } as any,
+        {
+          widget: { name: 'big-number', template: starter.template } as any,
+          config: { options: {}, data } as any,
+          globals: { target: 'poster' },
+        }
+      );
+      try {
+        await firstValueFrom(widget.show(root, 0));
+        return root.querySelector('[data-name="change"]')?.textContent;
+      } finally {
+        await widget.unload();
+      }
+    };
+
+    expect(await render({ value: 12840, change: 0 })).to.contain('0.0 %');
+    expect(await render({ value: 12840 })).to.equal(undefined);
+  });
+
+  it('remeasures scroller duration when its container resizes the gaps', async () => {
+    const observed: Array<{
+      target: Element;
+      callback: ResizeObserverCallback;
+    }> = [];
+    globals.ResizeObserver = class {
+      constructor(private callback: ResizeObserverCallback) {}
+
+      observe(target: Element) {
+        observed.push({ target, callback: this.callback });
+      }
+
+      unobserve() {}
+
+      disconnect() {}
+    };
+
+    let loop = 100;
+    const widget = new TemplateWidget(
+      { getMedia: async (url: string) => url } as any,
+      {
+        widget: {
+          name: 'ticker',
+          template: {
+            type: 'scroller',
+            name: 'ticker',
+            opts: {
+              items: [{ label: 'first' }],
+              gap: '10%',
+              speed: 100,
+            },
+            component: {
+              type: 'text',
+              name: 'ticker-item',
+              opts: { text: { key: '$.label' } },
+            },
+          },
+        } as any,
+        config: { options: {}, data: {} } as any,
+        globals: { target: 'poster' },
+      }
+    );
+    const el = dom.window.document.getElementById('root');
+
+    try {
+      await firstValueFrom(widget.show(el, 0));
+
+      const scrollerContent = await stubScrollerLayout(el, () => loop);
+      // Fixed-size items keep their boxes while a percentage gap follows the
+      // content box, so the content box itself must be observed.
+      const observer = observed.find(
+        ({ target }) => target === scrollerContent
+      );
+      expect(observer).to.not.equal(undefined);
+
+      observer?.callback([], {} as ResizeObserver);
+      expect(widget.duration()).to.equal(1000);
+
+      loop = 300;
+      observer?.callback([], {} as ResizeObserver);
+      expect(widget.duration()).to.equal(3000);
+    } finally {
+      await widget.unload();
+    }
+  });
+
+  it('resolves a vertical percentage gap against the container height', async () => {
+    const observed: Array<{
+      target: Element;
+      callback: ResizeObserverCallback;
+    }> = [];
+    globals.ResizeObserver = class {
+      constructor(private callback: ResizeObserverCallback) {}
+
+      observe(target: Element) {
+        observed.push({ target, callback: this.callback });
+      }
+
+      unobserve() {}
+
+      disconnect() {}
+    };
+
+    const widget = new TemplateWidget(
+      { getMedia: async (url: string) => url } as any,
+      {
+        widget: {
+          name: 'ticker',
+          template: {
+            type: 'scroller',
+            name: 'ticker',
+            opts: {
+              items: [{ label: 'first' }],
+              direction: 'up',
+              gap: '10%',
+              speed: 100,
+            },
+            component: {
+              type: 'text',
+              name: 'ticker-item',
+              opts: { text: { key: '$.label' } },
+            },
+          },
+        } as any,
+        config: { options: {}, data: {} } as any,
+        globals: { target: 'poster' },
+      }
+    );
+    const el = dom.window.document.getElementById('root');
+
+    try {
+      await firstValueFrom(widget.show(el, 0));
+
+      const content = await stubScrollerLayout(el, () => 100);
+      const container = content.parentElement as HTMLElement;
+      let height = 400;
+      Object.defineProperty(container, 'clientHeight', {
+        configurable: true,
+        get: () => height,
+      });
+      const item = content.firstElementChild as HTMLElement;
+      const observer = observed.find(({ target }) => target === container);
+      expect(observer).to.not.equal(undefined);
+
+      // CSS would resolve a percentage margin-bottom against the width.
+      observer?.callback([], {} as ResizeObserver);
+      expect(item.style.marginBottom).to.equal('40px');
+
+      height = 200;
+      observer?.callback([], {} as ResizeObserver);
+      expect(item.style.marginBottom).to.equal('20px');
+
+      // Like row-gap, against the content box: the padding is left out.
+      container.style.paddingTop = '20px';
+      container.style.paddingBottom = '20px';
+      height = 400;
+      observer?.callback([], {} as ResizeObserver);
+      expect(item.style.marginBottom).to.equal('36px');
+      container.style.padding = '';
+
+      // An auto height grows with the gaps and never settles: no gap.
+      Object.defineProperty(container, 'clientHeight', {
+        configurable: true,
+        get: () => 100 + 2 * (parseFloat(item.style.marginBottom) || 0),
+      });
+      observer?.callback([], {} as ResizeObserver);
+      expect(item.style.marginBottom).to.equal('0px');
     } finally {
       await widget.unload();
     }
@@ -1032,23 +1211,10 @@ describe('TemplateWidget.show', () => {
         configurable: true,
         get: () => templateHeight,
       });
-      const content = el.querySelector(
-        '[data-component="scroller"] > div'
-      ) as HTMLElement;
-      content.getBoundingClientRect = () => {
-        const width = Number.parseFloat(template.style.fontSize || '0') * 40;
-        return {
-          x: 0,
-          y: 0,
-          left: 0,
-          top: 0,
-          right: width,
-          bottom: 20,
-          width,
-          height: 20,
-          toJSON: () => ({}),
-        } as DOMRect;
-      };
+      await stubScrollerLayout(
+        el,
+        () => Number.parseFloat(template.style.fontSize || '0') * 20
+      );
 
       dom.window.dispatchEvent(new dom.window.Event('resize'));
       expect(widget.duration()).to.equal(1000);

@@ -1,0 +1,122 @@
+{
+  "id": "blank",
+  "order": 1,
+  "name": "Blank",
+  "description": "An empty canvas to build your own design.",
+  "aspect_ratio": "16:9",
+  "template": {
+    "type": "group",
+    "name": "root",
+    "fontScale": true,
+    "style": {
+      "position": "relative",
+      "width": "100%",
+      "height": "100%",
+      "overflow": "hidden",
+      "box-sizing": "border-box",
+      "font-family": "Helvetica, Arial, sans-serif",
+      "background": {
+        "key": "options.background",
+        "default": "#0f172a"
+      }
+    },
+    "components": []
+  },
+  "options_schema": {
+    "background": {
+      "type": "color",
+      "default": "#0f172a"
+    }
+  },
+  "fixtures": [
+    {
+      "name": "Default",
+      "options": {},
+      "data": {}
+    }
+  ],
+  "translations": {
+    "en": {
+      "name": "Blank",
+      "description": "An empty canvas to build your own design.",
+      "options": {
+        "background": {
+          "label": "Background"
+        }
+      }
+    },
+    "es": {
+      "name": "En blanco",
+      "description": "Un lienzo vacío para crear tu propio diseño.",
+      "options": {
+        "background": {
+          "label": "Fondo"
+        }
+      }
+    },
+    "sv": {
+      "name": "Tom",
+      "description": "En tom yta att bygga din egen design på.",
+      "options": {
+        "background": {
+          "label": "Bakgrund"
+        }
+      }
+    },
+    "de": {
+      "name": "Leer",
+      "description": "Eine leere Fläche für Ihr eigenes Design.",
+      "options": {
+        "background": {
+          "label": "Hintergrund"
+        }
+      }
+    },
+    "fr": {
+      "name": "Vierge",
+      "description": "Une toile vierge pour créer votre propre design.",
+      "options": {
+        "background": {
+          "label": "Arrière-plan"
+        }
+      }
+    },
+    "zh": {
+      "name": "空白",
+      "description": "空白画布，用于创建您自己的设计。",
+      "options": {
+        "background": {
+          "label": "背景"
+        }
+      }
+    },
+    "ar": {
+      "name": "فارغ",
+      "description": "لوحة فارغة لإنشاء تصميمك الخاص.",
+      "options": {
+        "background": {
+          "label": "الخلفية"
+        }
+      }
+    },
+    "ko": {
+      "name": "빈 위젯",
+      "description": "나만의 디자인을 만들 수 있는 빈 캔버스입니다.",
+      "options": {
+        "background": {
+          "label": "배경"
+        }
+      }
+    },
+    "ja": {
+      "name": "空白",
+      "description": "独自のデザインを作成するための空のキャンバス。",
+      "options": {
+        "background": {
+          "label": "背景"
+        }
+      }
+    }
+  },
+  "fonts": []
+}

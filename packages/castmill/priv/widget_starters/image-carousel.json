@@ -1,0 +1,330 @@
+{
+  "id": "image-carousel",
+  "order": 6,
+  "name": "Image carousel",
+  "description": "Images shown one after another, with an optional caption.",
+  "aspect_ratio": "16:9",
+  "template": {
+    "type": "group",
+    "name": "root",
+    "fontScale": true,
+    "style": {
+      "position": "relative",
+      "width": "100%",
+      "height": "100%",
+      "overflow": "hidden",
+      "box-sizing": "border-box",
+      "font-family": "Helvetica, Arial, sans-serif",
+      "background": {
+        "key": "options.background",
+        "default": "#000000"
+      }
+    },
+    "components": [
+      {
+        "type": "image-carousel",
+        "name": "carousel",
+        "opts": {
+          "images": {
+            "key": "options.images",
+            "default": []
+          },
+          "imageDuration": {
+            "key": "options.image_duration",
+            "default": 8
+          },
+          "transition": {
+            "key": "options.transition",
+            "default": "slide"
+          }
+        },
+        "style": {
+          "position": "absolute",
+          "left": "0",
+          "top": "0",
+          "width": "100%",
+          "height": "100%"
+        }
+      },
+      {
+        "type": "group",
+        "name": "caption-bar",
+        "when": {
+          "key": "options.caption"
+        },
+        "style": {
+          "position": "absolute",
+          "left": "0",
+          "bottom": "0",
+          "width": "100%",
+          "height": "14%",
+          "background": "rgba(0, 0, 0, 0.55)"
+        },
+        "components": [
+          {
+            "type": "text",
+            "name": "caption",
+            "opts": {
+              "text": {
+                "key": "options.caption",
+                "default": ""
+              },
+              "autofit": {
+                "maxSize": 6
+              }
+            },
+            "style": {
+              "position": "absolute",
+              "left": "5%",
+              "top": "20%",
+              "width": "90%",
+              "height": "60%",
+              "color": "#ffffff",
+              "white-space": "nowrap"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "options_schema": {
+    "images": {
+      "type": "list",
+      "items": {
+        "type": "url"
+      },
+      "order": 1
+    },
+    "image_duration": {
+      "type": "number",
+      "default": 8,
+      "min": 2,
+      "max": 120,
+      "order": 2
+    },
+    "transition": {
+      "type": "string",
+      "enum": [
+        "slide",
+        "fade"
+      ],
+      "default": "slide",
+      "order": 3
+    },
+    "caption": {
+      "type": "string",
+      "order": 4
+    },
+    "background": {
+      "type": "color",
+      "default": "#000000",
+      "order": 5
+    }
+  },
+  "fixtures": [
+    {
+      "name": "Default",
+      "options": {
+        "images": [
+          "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNjAgOTAiPjxkZWZzPjxsaW5lYXJHcmFkaWVudCBpZD0iZyIgeDE9IjAiIHkxPSIwIiB4Mj0iMSIgeTI9IjEiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iIzBlYTVlOSIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzFlM2E4YSIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPjxyZWN0IHdpZHRoPSIxNjAiIGhlaWdodD0iOTAiIGZpbGw9InVybCgjZykiLz48L3N2Zz4=",
+          "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNjAgOTAiPjxkZWZzPjxsaW5lYXJHcmFkaWVudCBpZD0iZyIgeDE9IjAiIHkxPSIwIiB4Mj0iMSIgeTI9IjEiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iI2Y5NzMxNiIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2JlMTIzYyIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPjxyZWN0IHdpZHRoPSIxNjAiIGhlaWdodD0iOTAiIGZpbGw9InVybCgjZykiLz48L3N2Zz4=",
+          "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNjAgOTAiPjxkZWZzPjxsaW5lYXJHcmFkaWVudCBpZD0iZyIgeDE9IjAiIHkxPSIwIiB4Mj0iMSIgeTI9IjEiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iIzIyYzU1ZSIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzBmNzY2ZSIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPjxyZWN0IHdpZHRoPSIxNjAiIGhlaWdodD0iOTAiIGZpbGw9InVybCgjZykiLz48L3N2Zz4="
+        ],
+        "caption": "Our latest collection"
+      },
+      "data": {}
+    }
+  ],
+  "translations": {
+    "en": {
+      "name": "Image carousel",
+      "description": "Images shown one after another, with an optional caption.",
+      "options": {
+        "images": {
+          "label": "Images"
+        },
+        "image_duration": {
+          "label": "Seconds per image"
+        },
+        "transition": {
+          "label": "Transition"
+        },
+        "caption": {
+          "label": "Caption"
+        },
+        "background": {
+          "label": "Background"
+        }
+      }
+    },
+    "es": {
+      "name": "Carrusel de imágenes",
+      "description": "Imágenes que se muestran una tras otra, con un pie de foto opcional.",
+      "options": {
+        "images": {
+          "label": "Imágenes"
+        },
+        "image_duration": {
+          "label": "Segundos por imagen"
+        },
+        "transition": {
+          "label": "Transición"
+        },
+        "caption": {
+          "label": "Pie de foto"
+        },
+        "background": {
+          "label": "Fondo"
+        }
+      }
+    },
+    "sv": {
+      "name": "Bildkarusell",
+      "description": "Bilder som visas efter varandra, med valfri bildtext.",
+      "options": {
+        "images": {
+          "label": "Bilder"
+        },
+        "image_duration": {
+          "label": "Sekunder per bild"
+        },
+        "transition": {
+          "label": "Övergång"
+        },
+        "caption": {
+          "label": "Bildtext"
+        },
+        "background": {
+          "label": "Bakgrund"
+        }
+      }
+    },
+    "de": {
+      "name": "Bilderkarussell",
+      "description": "Bilder nacheinander, mit optionaler Bildunterschrift.",
+      "options": {
+        "images": {
+          "label": "Bilder"
+        },
+        "image_duration": {
+          "label": "Sekunden pro Bild"
+        },
+        "transition": {
+          "label": "Übergang"
+        },
+        "caption": {
+          "label": "Bildunterschrift"
+        },
+        "background": {
+          "label": "Hintergrund"
+        }
+      }
+    },
+    "fr": {
+      "name": "Carrousel d'images",
+      "description": "Des images affichées l'une après l'autre, avec une légende facultative.",
+      "options": {
+        "images": {
+          "label": "Images"
+        },
+        "image_duration": {
+          "label": "Secondes par image"
+        },
+        "transition": {
+          "label": "Transition"
+        },
+        "caption": {
+          "label": "Légende"
+        },
+        "background": {
+          "label": "Arrière-plan"
+        }
+      }
+    },
+    "zh": {
+      "name": "图片轮播",
+      "description": "依次显示的图片，可选说明文字。",
+      "options": {
+        "images": {
+          "label": "图片列表"
+        },
+        "image_duration": {
+          "label": "每张图片秒数"
+        },
+        "transition": {
+          "label": "过渡效果"
+        },
+        "caption": {
+          "label": "说明文字"
+        },
+        "background": {
+          "label": "背景"
+        }
+      }
+    },
+    "ar": {
+      "name": "عرض صور دوّار",
+      "description": "صور تُعرض واحدة تلو الأخرى، مع تعليق اختياري.",
+      "options": {
+        "images": {
+          "label": "الصور"
+        },
+        "image_duration": {
+          "label": "ثوانٍ لكل صورة"
+        },
+        "transition": {
+          "label": "الانتقال"
+        },
+        "caption": {
+          "label": "التعليق"
+        },
+        "background": {
+          "label": "الخلفية"
+        }
+      }
+    },
+    "ko": {
+      "name": "이미지 캐러셀",
+      "description": "이미지를 차례로 보여 주며, 캡션은 선택 사항입니다.",
+      "options": {
+        "images": {
+          "label": "이미지 목록"
+        },
+        "image_duration": {
+          "label": "이미지당 초"
+        },
+        "transition": {
+          "label": "전환"
+        },
+        "caption": {
+          "label": "캡션"
+        },
+        "background": {
+          "label": "배경"
+        }
+      }
+    },
+    "ja": {
+      "name": "画像カルーセル",
+      "description": "画像を順番に表示します。キャプションは任意です。",
+      "options": {
+        "images": {
+          "label": "画像一覧"
+        },
+        "image_duration": {
+          "label": "1枚あたりの秒数"
+        },
+        "transition": {
+          "label": "トランジション"
+        },
+        "caption": {
+          "label": "キャプション"
+        },
+        "background": {
+          "label": "背景"
+        }
+      }
+    }
+  },
+  "fonts": []
+}

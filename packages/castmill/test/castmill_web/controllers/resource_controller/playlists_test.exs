@@ -1166,7 +1166,7 @@ defmodule CastmillWeb.ResourceController.PlaylistsTest do
         Castmill.PlaylistsFixtures.widget_fixture(%{
           name: "Regular Widget Test",
           slug: "regular-widget-test",
-          template: %{"type" => "simple"},
+          template: %{"type" => "group"},
           options_schema: %{"playlist_1" => %{"type" => "ref", "collection" => "playlists"}}
         })
 
@@ -1570,7 +1570,7 @@ defmodule CastmillWeb.ResourceController.PlaylistsTest do
           name: "Spotify Test Widget #{System.unique_integer([:positive])}",
           slug: "spotify-test-#{System.unique_integer([:positive])}",
           is_system: true,
-          template: %{"html" => "<div>Spotify Test</div>"}
+          template: %{"type" => "group"}
         })
 
       # Create an integration with credential_schema that requires auth
@@ -1665,7 +1665,7 @@ defmodule CastmillWeb.ResourceController.PlaylistsTest do
           name: "Simple Widget #{System.unique_integer([:positive])}",
           slug: "simple-#{System.unique_integer([:positive])}",
           is_system: true,
-          template: %{"html" => "<div>Simple</div>"}
+          template: %{"type" => "group"}
         })
 
       # Create a new playlist

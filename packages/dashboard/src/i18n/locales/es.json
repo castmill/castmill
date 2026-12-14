@@ -884,6 +884,8 @@
     "currentPlaylist": "Lista de reproducción actual",
     "selectPlaylist": "Seleccionar lista de reproducción",
     "clearDefaultPlaylist": "Limpiar lista de reproducción predeterminada",
+    "openPlaylist": "Abrir lista de reproducción",
+    "openPlaylistNamed": "Abrir lista de reproducción \"{{name}}\"",
     "dragPlaylists": "Arrastra listas de reproducción",
     "retryPlaylists": "Reintentar",
     "repeatWeekly": "¿Repetir semanalmente?",

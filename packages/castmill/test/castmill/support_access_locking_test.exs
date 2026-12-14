@@ -11,6 +11,7 @@ defmodule Castmill.SupportAccessLockingTest do
   import Castmill.NetworksFixtures
   import Castmill.OrganizationsFixtures
   import Castmill.TeamsFixtures
+  import Castmill.LockingHelpers
 
   alias Castmill.{Organizations, Repo, SupportAccess, Teams}
   alias Castmill.Organizations.OrganizationsUsers
@@ -77,30 +78,18 @@ defmodule Castmill.SupportAccessLockingTest do
     }
   end
 
-  defp in_own_session(fun) do
-    Task.async(fn ->
-      :ok = Sandbox.checkout(Repo, sandbox: false)
-      fun.()
-    end)
-  end
-
-  defp await_lock_waiters(count, attempts \\ 100) do
-    %{rows: [[waiting]]} = Repo.query!("SELECT count(*) FROM pg_locks WHERE NOT granted")
-
+  # Waits until `task` waits for a lock or has finished.
+  defp await_blocked_or_done(task, attempts \\ 250) do
     cond do
-      waiting >= count -> :ok
-      attempts == 0 -> flunk("Expected #{count} sessions waiting for a lock, got #{waiting}")
-      true -> Process.sleep(20) && await_lock_waiters(count, attempts - 1)
-    end
-  end
+      waiting?(task) or not Process.alive?(task.pid) ->
+        :ok
 
-  defp await_blocked_or_done(task, attempts \\ 100) do
-    %{rows: [[waiting]]} = Repo.query!("SELECT count(*) FROM pg_locks WHERE NOT granted")
+      attempts == 0 ->
+        flunk("Expected the task to finish or wait for a lock")
 
-    cond do
-      waiting > 0 or not Process.alive?(task.pid) -> :ok
-      attempts == 0 -> flunk("Expected the task to finish or wait for a lock")
-      true -> Process.sleep(20) && await_blocked_or_done(task, attempts - 1)
+      true ->
+        Process.sleep(20)
+        await_blocked_or_done(task, attempts - 1)
     end
   end
 
@@ -120,7 +109,7 @@ defmodule Castmill.SupportAccessLockingTest do
     # The acceptance replaces the expired membership and gives a team, and
     # waits before committing.
     acceptance =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           {:ok, _} = Organizations.accept_invitation(token, manager.id)
           {:ok, _} = Teams.add_user_to_team(team.id, manager.id, :member)
@@ -131,8 +120,8 @@ defmodule Castmill.SupportAccessLockingTest do
 
     assert_receive :accepted, 5_000
 
-    ending = in_own_session(fn -> SupportAccess.end_grant(grant, :expired, nil) end)
-    await_lock_waiters(1)
+    ending = session_async(fn -> SupportAccess.end_grant(grant, :expired, nil) end)
+    await_waiting(ending)
     send(acceptance.pid, :commit)
 
     assert {:ok, _} = Task.await(acceptance, 5_000)
@@ -157,7 +146,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     writing =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           Repo.one!(from(g in SupportGrant, where: g.id == ^grant.id, lock: "FOR UPDATE"))
           send(parent, :held)
@@ -175,8 +164,8 @@ defmodule Castmill.SupportAccessLockingTest do
       end)
 
     assert_receive :held, 5_000
-    deleting = in_own_session(fn -> Organizations.delete_organization(org) end)
-    await_lock_waiters(1)
+    deleting = session_async(fn -> Organizations.delete_organization(org) end)
+    await_waiting(deleting)
     send(writing.pid, :continue)
 
     assert {:ok, _} = Task.await(writing, 5_000)
@@ -184,6 +173,53 @@ defmodule Castmill.SupportAccessLockingTest do
 
     assert %{status: "ended", end_reason: "cancelled", organization_id: nil} =
              Repo.get!(SupportGrant, grant.id)
+  end
+
+  # Network deletion locks its organizations' grants before the organization
+  # rows too, so it waits for a grant writer instead of deadlocking with it.
+  test "deleting the network while a grant writer holds a grant does not deadlock",
+       %{organization: org, manager: manager, network: network} do
+    {:ok, grant} = SupportAccess.grant(org, manager, actor_id: manager.id)
+
+    # The network's default plan refers to it; it is not deleted with it.
+    Repo.update_all(from(n in Castmill.Networks.Network, where: n.id == ^network.id),
+      set: [default_plan_id: nil]
+    )
+
+    Repo.delete_all(from(p in Castmill.Quotas.Plan, where: p.network_id == ^network.id))
+    parent = self()
+
+    writing =
+      session_async(fn ->
+        Repo.transaction(fn ->
+          Repo.one!(from(g in SupportGrant, where: g.id == ^grant.id, lock: "FOR UPDATE"))
+          send(parent, :held)
+          receive do: (:continue -> :ok)
+
+          %SupportGrantEvent{}
+          |> SupportGrantEvent.changeset(%{
+            grant_id: grant.id,
+            organization_id: org.id,
+            actor_type: "system",
+            event: "extended"
+          })
+          |> Repo.insert!()
+        end)
+      end)
+
+    assert_receive :held, 5_000
+
+    deleting =
+      session_async(fn ->
+        network.id |> Castmill.Networks.get_network() |> Castmill.Networks.delete_network()
+      end)
+
+    await_waiting(deleting)
+    send(writing.pid, :continue)
+
+    assert {:ok, _} = Task.await(writing, 5_000)
+    assert {:ok, _} = Task.await(deleting, 5_000)
+    refute Repo.get(SupportGrant, grant.id)
   end
 
   # Ending access deletes the user's pending team invitations before their
@@ -197,7 +233,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     acceptance =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           {:ok, _} = Teams.accept_invitation(token, manager.id)
           send(parent, :accepted)
@@ -206,8 +242,8 @@ defmodule Castmill.SupportAccessLockingTest do
       end)
 
     assert_receive :accepted, 5_000
-    ending = in_own_session(fn -> SupportAccess.end_grant(grant, :revoked, nil) end)
-    await_lock_waiters(1)
+    ending = session_async(fn -> SupportAccess.end_grant(grant, :revoked, nil) end)
+    await_waiting(ending)
     send(acceptance.pid, :commit)
 
     assert {:ok, _} = Task.await(acceptance, 5_000)
@@ -231,7 +267,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     inviting =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           true = Organizations.lock_role_in?(org.id, manager.id, [:manager])
           send(parent, :locked)
@@ -249,8 +285,8 @@ defmodule Castmill.SupportAccessLockingTest do
       end)
 
     assert_receive :locked, 5_000
-    ending = in_own_session(fn -> SupportAccess.end_grant(grant, :revoked, nil) end)
-    await_lock_waiters(1)
+    ending = session_async(fn -> SupportAccess.end_grant(grant, :revoked, nil) end)
+    await_waiting(ending)
     send(inviting.pid, :continue)
 
     assert {:ok, token} = Task.await(inviting, 5_000)
@@ -265,9 +301,15 @@ defmodule Castmill.SupportAccessLockingTest do
 
   defp await_db_time_past(%DateTime{} = deadline, attempts \\ 200) do
     cond do
-      DateTime.compare(db_now(), deadline) == :gt -> :ok
-      attempts == 0 -> flunk("The database clock did not pass #{deadline}")
-      true -> Process.sleep(20) && await_db_time_past(deadline, attempts - 1)
+      DateTime.compare(db_now(), deadline) == :gt ->
+        :ok
+
+      attempts == 0 ->
+        flunk("The database clock did not pass #{deadline}")
+
+      true ->
+        Process.sleep(20)
+        await_db_time_past(deadline, attempts - 1)
     end
   end
 
@@ -281,7 +323,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     blocker =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           Repo.insert!(%Teams.Invitation{
             team_id: team.id,
@@ -302,13 +344,13 @@ defmodule Castmill.SupportAccessLockingTest do
     |> Repo.update_all(set: [expires_at: expires_at])
 
     inviting =
-      in_own_session(fn ->
+      session_async(fn ->
         Teams.add_invitation_to_team(org.id, team.id, manager.email, :member,
           invited_by: manager.id
         )
       end)
 
-    await_lock_waiters(1)
+    await_waiting(inviting)
     await_db_time_past(expires_at)
     send(blocker.pid, :rollback)
 
@@ -325,7 +367,7 @@ defmodule Castmill.SupportAccessLockingTest do
     from(i in schema, where: i.token == ^token) |> Repo.update_all(set: [expires_at: expires_at])
 
     blocker =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           Repo.one!(from(i in schema, where: i.token == ^token, lock: "FOR UPDATE"))
           send(parent, :locked)
@@ -334,8 +376,8 @@ defmodule Castmill.SupportAccessLockingTest do
       end)
 
     assert_receive :locked, 5_000
-    accepting = in_own_session(accept)
-    await_lock_waiters(1)
+    accepting = session_async(accept)
+    await_waiting(accepting)
     await_db_time_past(expires_at)
     send(blocker.pid, :release)
 
@@ -367,7 +409,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     deleting =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           # What Teams.delete_team/1 locks first, before its cascade reaches
           # the team's invitations.
@@ -379,8 +421,8 @@ defmodule Castmill.SupportAccessLockingTest do
       end)
 
     assert_receive :locked, 5_000
-    accepting = in_own_session(fn -> Teams.accept_invitation(token, co_admin.id) end)
-    await_lock_waiters(1)
+    accepting = session_async(fn -> Teams.accept_invitation(token, co_admin.id) end)
+    await_waiting(accepting)
     send(deleting.pid, :continue)
 
     assert {:ok, _} = Task.await(deleting, 5_000)
@@ -424,7 +466,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     ending =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           SupportAccess.end_grant_in_transaction(grant, :revoked, nil)
           send(parent, :ended)
@@ -433,8 +475,8 @@ defmodule Castmill.SupportAccessLockingTest do
       end)
 
     assert_receive :ended, 5_000
-    inviting = in_own_session(fn -> invite_as_staff(org, manager, "new-admin@example.com") end)
-    await_lock_waiters(1)
+    inviting = session_async(fn -> invite_as_staff(org, manager, "new-admin@example.com") end)
+    await_waiting(inviting)
     send(ending.pid, :commit)
 
     assert {:ok, _} = Task.await(ending, 5_000)
@@ -455,7 +497,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     demoting =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           {:ok, _} = Castmill.Networks.set_network_role(manager.id, network.id, :member)
           send(parent, :demoted)
@@ -464,8 +506,8 @@ defmodule Castmill.SupportAccessLockingTest do
       end)
 
     assert_receive :demoted, 5_000
-    inviting = in_own_session(fn -> invite_as_staff(org, manager, "new-admin@example.com") end)
-    await_lock_waiters(1)
+    inviting = session_async(fn -> invite_as_staff(org, manager, "new-admin@example.com") end)
+    await_waiting(inviting)
     send(demoting.pid, :commit)
 
     assert {:ok, _} = Task.await(demoting, 5_000)
@@ -488,7 +530,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     demoting =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           {:ok, _} = Castmill.Networks.set_network_role(staff_admin.id, network.id, :manager)
           send(parent, :demoted)
@@ -499,9 +541,9 @@ defmodule Castmill.SupportAccessLockingTest do
     assert_receive :demoted, 5_000
 
     inviting =
-      in_own_session(fn -> invite_as_staff(org, staff_admin, "new-admin@example.com") end)
+      session_async(fn -> invite_as_staff(org, staff_admin, "new-admin@example.com") end)
 
-    await_lock_waiters(1)
+    await_waiting(inviting)
     send(demoting.pid, :commit)
 
     assert {:ok, _} = Task.await(demoting, 5_000)
@@ -532,7 +574,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     revoking =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           SupportAccess.end_grant_in_transaction(grant, :revoked, nil)
           send(parent, :revoked)
@@ -543,7 +585,7 @@ defmodule Castmill.SupportAccessLockingTest do
     assert_receive :revoked, 5_000
 
     deleting =
-      in_own_session(fn ->
+      session_async(fn ->
         Organizations.delete_invitation_for_network(
           invitation.id,
           network.id,
@@ -551,7 +593,7 @@ defmodule Castmill.SupportAccessLockingTest do
         )
       end)
 
-    await_lock_waiters(1)
+    await_waiting(deleting)
     send(revoking.pid, :commit)
 
     assert {:ok, _} = Task.await(revoking, 5_000)
@@ -577,7 +619,7 @@ defmodule Castmill.SupportAccessLockingTest do
 
     # The deletion holds the organization row while the join starts.
     deleting =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           Repo.one!(
             from(o in Castmill.Organizations.Organization,
@@ -595,11 +637,11 @@ defmodule Castmill.SupportAccessLockingTest do
     assert_receive :held, 5_000
 
     joining =
-      in_own_session(fn ->
+      session_async(fn ->
         SupportAccess.staff_join(org, staff_admin, network.id, :admin, :permanent)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(joining)
     send(deleting.pid, :continue)
 
     assert {:ok, %{deleted: _}} = Task.await(deleting, 5_000)
@@ -616,7 +658,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     demoting =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           {:ok, _} = Castmill.Networks.set_network_role(staff_admin.id, network.id, :manager)
           send(parent, :demoted)
@@ -627,11 +669,11 @@ defmodule Castmill.SupportAccessLockingTest do
     assert_receive :demoted, 5_000
 
     joining =
-      in_own_session(fn ->
+      session_async(fn ->
         SupportAccess.staff_join(organization, staff_admin, network.id, :admin, :permanent)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(joining)
     send(demoting.pid, :commit)
 
     assert {:ok, _} = Task.await(demoting, 5_000)
@@ -678,7 +720,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     demoting =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           {:ok, _} = demote.()
           send(parent, :demoted)
@@ -687,7 +729,7 @@ defmodule Castmill.SupportAccessLockingTest do
       end)
 
     assert_receive :demoted, 5_000
-    writing = in_own_session(fn -> support_write(action, grant, actor_id) end)
+    writing = session_async(fn -> support_write(action, grant, actor_id) end)
     await_blocked_or_done(writing)
     send(demoting.pid, :commit)
 
@@ -731,7 +773,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     ending =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           SupportAccess.end_grant_in_transaction(grant, :revoked, nil)
           send(parent, :ended)
@@ -742,11 +784,11 @@ defmodule Castmill.SupportAccessLockingTest do
     assert_receive :ended, 5_000
 
     creating =
-      in_own_session(fn ->
+      session_async(fn ->
         Teams.create_team(%{name: "Late", organization_id: org.id}, manager, authorize: true)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(creating)
     send(ending.pid, :commit)
 
     assert {:ok, _} = Task.await(ending, 5_000)
@@ -765,7 +807,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     deleting =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           Repo.one!(
             from(o in Castmill.Organizations.Organization,
@@ -783,11 +825,11 @@ defmodule Castmill.SupportAccessLockingTest do
     assert_receive :locked, 5_000
 
     creating =
-      in_own_session(fn ->
+      session_async(fn ->
         Teams.create_team(%{name: "Racing", organization_id: org.id}, customer, authorize: true)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(creating)
     send(deleting.pid, :continue)
 
     assert {:ok, _} = Task.await(deleting, 5_000)
@@ -812,7 +854,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     holding =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           true = Organizations.lock_role_in?(org.id, manager.id, [:manager])
           send(parent, :locked)
@@ -821,8 +863,8 @@ defmodule Castmill.SupportAccessLockingTest do
       end)
 
     assert_receive :locked, 5_000
-    converting = in_own_session(fn -> SupportAccess.convert(grant, "admin", customer.id) end)
-    await_lock_waiters(1)
+    converting = session_async(fn -> SupportAccess.convert(grant, "admin", customer.id) end)
+    await_waiting(converting)
     await_db_time_past(expires_at)
     send(holding.pid, :commit)
 
@@ -854,7 +896,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     holding =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           true = Organizations.lock_role_in?(org.id, manager.id, [:manager])
           send(parent, :locked)
@@ -863,8 +905,8 @@ defmodule Castmill.SupportAccessLockingTest do
       end)
 
     assert_receive :locked, 5_000
-    extending = in_own_session(fn -> SupportAccess.extend(grant, 3, customer.id) end)
-    await_lock_waiters(1)
+    extending = session_async(fn -> SupportAccess.extend(grant, 3, customer.id) end)
+    await_waiting(extending)
     await_db_time_past(expires_at)
     send(holding.pid, :commit)
 
@@ -893,7 +935,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     holding =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           Repo.all(
             from(ou in OrganizationsUsers,
@@ -910,14 +952,14 @@ defmodule Castmill.SupportAccessLockingTest do
     assert_receive :holding, 5_000
 
     deleting =
-      in_own_session(fn ->
+      session_async(fn ->
         rescue_db_error(fn -> Castmill.Accounts.delete_user(creator.id) end)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(deleting)
 
     creating =
-      in_own_session(fn ->
+      session_async(fn ->
         rescue_db_error(fn ->
           Teams.create_team(%{name: "Deleting creator", organization_id: org.id}, creator,
             authorize: true
@@ -925,7 +967,7 @@ defmodule Castmill.SupportAccessLockingTest do
         end)
       end)
 
-    await_lock_waiters(2)
+    await_waiting([deleting, creating])
     send(holding.pid, :release)
 
     assert {:ok, _} = Task.await(holding, 5_000)
@@ -948,7 +990,7 @@ defmodule Castmill.SupportAccessLockingTest do
     # Holds the support membership so the deletion waits right before
     # ending the grant, and team creation queues behind it for that row.
     holding =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           Repo.all(
             from(ou in OrganizationsUsers,
@@ -965,14 +1007,14 @@ defmodule Castmill.SupportAccessLockingTest do
     assert_receive :holding, 5_000
 
     deleting =
-      in_own_session(fn ->
+      session_async(fn ->
         rescue_db_error(fn -> Castmill.Accounts.delete_user(creator.id) end)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(deleting)
 
     creating =
-      in_own_session(fn ->
+      session_async(fn ->
         rescue_db_error(fn ->
           Teams.create_team(%{name: "Deleting support creator", organization_id: org.id}, creator,
             authorize: true
@@ -980,7 +1022,7 @@ defmodule Castmill.SupportAccessLockingTest do
         end)
       end)
 
-    await_lock_waiters(2)
+    await_waiting([deleting, creating])
     send(holding.pid, :release)
 
     assert {:ok, _} = Task.await(holding, 5_000)
@@ -1000,7 +1042,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     holding =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           Repo.all(from(g in SupportGrant, where: g.id == ^grant.id, lock: "FOR UPDATE"))
           send(parent, :holding)
@@ -1011,14 +1053,14 @@ defmodule Castmill.SupportAccessLockingTest do
     assert_receive :holding, 5_000
 
     deleting =
-      in_own_session(fn ->
+      session_async(fn ->
         rescue_db_error(fn -> Castmill.Accounts.delete_user(customer.id) end)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(deleting)
 
     creating_playlist =
-      in_own_session(fn ->
+      session_async(fn ->
         rescue_db_error(fn ->
           Castmill.Resources.create_playlist(%{name: "Racing", organization_id: org.id},
             created_by_id: customer.id
@@ -1029,13 +1071,13 @@ defmodule Castmill.SupportAccessLockingTest do
     await_blocked_or_done(creating_playlist)
 
     creating_team =
-      in_own_session(fn ->
+      session_async(fn ->
         rescue_db_error(fn ->
           Teams.create_team(%{name: "Racing", organization_id: org.id}, customer, authorize: true)
         end)
       end)
 
-    await_lock_waiters(2)
+    await_waiting([deleting, creating_team])
     send(holding.pid, :release)
 
     assert {:ok, _} = Task.await(holding, 5_000)
@@ -1055,7 +1097,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     holding =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           Organizations.lock_members(org.id)
           send(parent, :holding)
@@ -1066,7 +1108,7 @@ defmodule Castmill.SupportAccessLockingTest do
     assert_receive :holding, 5_000
 
     inviting =
-      in_own_session(fn ->
+      session_async(fn ->
         try do
           invite_as_staff(org, manager, "new-admin@example.com")
         rescue
@@ -1074,9 +1116,9 @@ defmodule Castmill.SupportAccessLockingTest do
         end
       end)
 
-    await_lock_waiters(1)
-    deleting = in_own_session(fn -> Castmill.Accounts.delete_user(manager.id) end)
-    await_lock_waiters(2)
+    await_waiting(inviting)
+    deleting = session_async(fn -> Castmill.Accounts.delete_user(manager.id) end)
+    await_waiting([inviting, deleting])
     send(holding.pid, :release)
 
     assert {:ok, _} = Task.await(holding, 5_000)
@@ -1095,7 +1137,7 @@ defmodule Castmill.SupportAccessLockingTest do
 
     # Pins the inviter between its membership lock and the insert.
     holding =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           Repo.one!(from(t in Teams.Team, where: t.id == ^team.id, lock: "FOR UPDATE"))
           send(parent, :holding)
@@ -1106,7 +1148,7 @@ defmodule Castmill.SupportAccessLockingTest do
     assert_receive :holding, 5_000
 
     inviting =
-      in_own_session(fn ->
+      session_async(fn ->
         try do
           Teams.add_invitation_to_team(org.id, team.id, "teammate@example.com", :member,
             invited_by: inviter.id
@@ -1116,10 +1158,10 @@ defmodule Castmill.SupportAccessLockingTest do
         end
       end)
 
-    await_lock_waiters(1)
+    await_waiting(inviting)
 
     deleting =
-      in_own_session(fn ->
+      session_async(fn ->
         try do
           Castmill.Accounts.delete_user(inviter.id)
         rescue
@@ -1127,7 +1169,7 @@ defmodule Castmill.SupportAccessLockingTest do
         end
       end)
 
-    await_lock_waiters(2)
+    await_waiting([inviting, deleting])
     send(holding.pid, :release)
 
     assert {:ok, _} = Task.await(holding, 5_000)
@@ -1162,7 +1204,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     ending =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           SupportAccess.end_grant_in_transaction(grant, :revoked, nil)
           send(parent, :ended)
@@ -1173,13 +1215,13 @@ defmodule Castmill.SupportAccessLockingTest do
     assert_receive :ended, 5_000
 
     inviting =
-      in_own_session(fn ->
+      session_async(fn ->
         Teams.add_invitation_to_team(org.id, team.id, manager.email, :member,
           invited_by: manager.id
         )
       end)
 
-    await_lock_waiters(1)
+    await_waiting(inviting)
     send(ending.pid, :commit)
 
     assert {:ok, _} = Task.await(ending, 5_000)
@@ -1203,7 +1245,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     acceptance =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           # What Organizations.accept_invitation/2 locks, in its order.
           Organizations.lock_members(org.id)
@@ -1222,7 +1264,7 @@ defmodule Castmill.SupportAccessLockingTest do
       end)
 
     assert_receive :held, 5_000
-    ending = in_own_session(fn -> SupportAccess.end_grant(grant, :expired, nil) end)
+    ending = session_async(fn -> SupportAccess.end_grant(grant, :expired, nil) end)
     await_blocked_or_done(ending)
     send(acceptance.pid, :continue)
 
@@ -1243,7 +1285,7 @@ defmodule Castmill.SupportAccessLockingTest do
     # The grant holds the manager's network membership (FOR SHARE) and
     # waits before inserting the grant, which references the network.
     granting =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           Castmill.Networks.lock_network_role(manager.id, network.id)
           send(parent, :checked)
@@ -1256,11 +1298,11 @@ defmodule Castmill.SupportAccessLockingTest do
 
     # The demotion locks the network, then waits for the membership.
     demotion =
-      in_own_session(fn ->
+      session_async(fn ->
         Castmill.Networks.set_network_role(manager.id, network.id, :member)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(demotion)
     send(granting.pid, :continue)
 
     assert {:ok, {grant, []}} = Task.await(granting, 5_000)
@@ -1281,7 +1323,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     holding =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           Castmill.Networks.lock_network_role(manager.id, network.id)
           send(parent, :held)
@@ -1292,14 +1334,14 @@ defmodule Castmill.SupportAccessLockingTest do
     assert_receive :held, 5_000
 
     promotion =
-      in_own_session(fn ->
+      session_async(fn ->
         Castmill.Networks.set_network_role(manager.id, network.id, :admin, actor.id)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(promotion)
 
     removal =
-      in_own_session(fn -> Castmill.Networks.remove_user_from_network(actor.id, network.id) end)
+      session_async(fn -> Castmill.Networks.remove_user_from_network(actor.id, network.id) end)
 
     assert {:ok, _} = Task.await(removal, 5_000)
     send(holding.pid, :continue)
@@ -1351,7 +1393,7 @@ defmodule Castmill.SupportAccessLockingTest do
     # A writer holds the member's row while it expires, and the sweep then
     # deletes it in the same transaction.
     sweeping =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           :ok = Organizations.lock_membership(org.id, member.id, :update)
           send(parent, :locked)
@@ -1363,11 +1405,11 @@ defmodule Castmill.SupportAccessLockingTest do
     assert_receive :locked, 5_000
 
     updating =
-      in_own_session(fn ->
+      session_async(fn ->
         Organizations.update_role(org.id, member.id, :editor, actor_id: actor.id)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(updating)
     await_db_time_past(expires_at)
     send(sweeping.pid, :sweep)
 
@@ -1383,7 +1425,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     changing =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           {:ok, _} = change.()
           send(parent, :changed)
@@ -1395,7 +1437,7 @@ defmodule Castmill.SupportAccessLockingTest do
     role_before = Organizations.get_user_role(org.id, member.id)
 
     updating =
-      in_own_session(fn ->
+      session_async(fn ->
         Organizations.update_role(org.id, member.id, :editor, actor_id: actor.id)
       end)
 
@@ -1415,7 +1457,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     blocking =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           {:ok, _} = Castmill.Networks.block_user(user.id, network.id, actor.id, "Spam")
           send(parent, :blocked)
@@ -1426,11 +1468,11 @@ defmodule Castmill.SupportAccessLockingTest do
     assert_receive :blocked, 5_000
 
     promotion =
-      in_own_session(fn ->
+      session_async(fn ->
         Castmill.Networks.set_network_role(user.id, network.id, :manager, actor.id)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(promotion)
     send(blocking.pid, :commit)
 
     assert {:ok, :ok} = Task.await(blocking, 5_000)
@@ -1443,7 +1485,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     promoting =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           {:ok, _} = Castmill.Networks.set_network_role(user.id, network.id, :manager, actor.id)
           send(parent, :promoted)
@@ -1454,11 +1496,11 @@ defmodule Castmill.SupportAccessLockingTest do
     assert_receive :promoted, 5_000
 
     blocking =
-      in_own_session(fn ->
+      session_async(fn ->
         Castmill.Networks.block_user(user.id, network.id, actor.id, "Spam")
       end)
 
-    await_lock_waiters(1)
+    await_waiting(blocking)
     send(promoting.pid, :commit)
 
     assert {:ok, :ok} = Task.await(promoting, 5_000)
@@ -1492,7 +1534,7 @@ defmodule Castmill.SupportAccessLockingTest do
 
     # The deletion holds the organization row while the grant starts.
     deleting =
-      in_own_session(fn ->
+      session_async(fn ->
         Repo.transaction(fn ->
           Repo.one!(
             from(o in Castmill.Organizations.Organization,
@@ -1508,8 +1550,8 @@ defmodule Castmill.SupportAccessLockingTest do
       end)
 
     assert_receive :held, 5_000
-    granting = in_own_session(fn -> SupportAccess.grant(org, manager, actor_id: manager.id) end)
-    await_lock_waiters(1)
+    granting = session_async(fn -> SupportAccess.grant(org, manager, actor_id: manager.id) end)
+    await_waiting(granting)
     send(deleting.pid, :continue)
 
     assert {:ok, %{deleted: _}} = Task.await(deleting, 5_000)
@@ -1534,7 +1576,7 @@ defmodule Castmill.SupportAccessLockingTest do
       parent = self()
 
       holding =
-        in_own_session(fn ->
+        session_async(fn ->
           Repo.transaction(fn ->
             Repo.one!(from(g in SupportGrant, where: g.id == ^grant.id, lock: "FOR UPDATE"))
             send(parent, :held)
@@ -1543,8 +1585,8 @@ defmodule Castmill.SupportAccessLockingTest do
         end)
 
       assert_receive :held, 5_000
-      changing = in_own_session(fn -> leave_staff(unquote(change), manager.id, network.id) end)
-      await_lock_waiters(1)
+      changing = session_async(fn -> leave_staff(unquote(change), manager.id, network.id) end)
+      await_waiting(changing)
 
       assert Castmill.Networks.network_role(manager.id, network.id) == :manager
       send(holding.pid, :release)
@@ -1566,7 +1608,7 @@ defmodule Castmill.SupportAccessLockingTest do
       parent = self()
 
       holding =
-        in_own_session(fn ->
+        session_async(fn ->
           Repo.transaction(fn ->
             Repo.one!(from(g in SupportGrant, where: g.id == ^grant.id, lock: "FOR UPDATE"))
             send(parent, :held)
@@ -1575,10 +1617,10 @@ defmodule Castmill.SupportAccessLockingTest do
         end)
 
       assert_receive :held, 5_000
-      deleting = in_own_session(fn -> Castmill.Accounts.delete_user(manager.id) end)
-      await_lock_waiters(1)
-      changing = in_own_session(fn -> leave_staff(unquote(change), manager.id, network.id) end)
-      await_lock_waiters(2)
+      deleting = session_async(fn -> Castmill.Accounts.delete_user(manager.id) end)
+      await_waiting(deleting)
+      changing = session_async(fn -> leave_staff(unquote(change), manager.id, network.id) end)
+      await_waiting([deleting, changing])
       send(holding.pid, :release)
 
       assert {:ok, _} = Task.await(holding, 5_000)
@@ -1620,7 +1662,7 @@ defmodule Castmill.SupportAccessLockingTest do
     parent = self()
 
     sweeper =
-      in_own_session(fn ->
+      session_async(fn ->
         rescue_db_error(fn ->
           Repo.transaction(fn ->
             membership |> lock("FOR UPDATE SKIP LOCKED") |> Repo.one!()
@@ -1637,11 +1679,11 @@ defmodule Castmill.SupportAccessLockingTest do
     assert_receive :locked, 5_000
 
     removal =
-      in_own_session(fn ->
+      session_async(fn ->
         rescue_db_error(fn -> Organizations.remove_user(org.id, member.id) end)
       end)
 
-    await_lock_waiters(1)
+    await_waiting(removal)
     send(sweeper.pid, :go)
 
     assert {:ok, 1} = Task.await(sweeper, 10_000)

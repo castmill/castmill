@@ -11,6 +11,7 @@ defmodule Castmill.InvitationUserLockingTest do
   import Ecto.Query
   import Castmill.NetworksFixtures
   import Castmill.OrganizationsFixtures
+  import Castmill.LockingHelpers
 
   alias Castmill.Accounts
   alias Castmill.Accounts.User
@@ -52,60 +53,30 @@ defmodule Castmill.InvitationUserLockingTest do
     %{network: network, organization: organization, user: user, token: token}
   end
 
-  # Runs `fun` in a task with its own database session, and returns the task
-  # with that session's backend pid. A raised error (e.g. a deadlock) is
-  # returned as `{:raised, exception}`; the task tells the test when done.
+  # Runs `fun` in its own database session (`session_async/1`). A raised
+  # error (e.g. a deadlock) is returned as `{:raised, exception}`.
   defp in_own_session(fun) do
-    parent = self()
-
-    task =
-      Task.async(fn ->
-        :ok = Sandbox.checkout(Repo, sandbox: false)
-        %{rows: [[pid]]} = Repo.query!("SELECT pg_backend_pid()")
-        send(parent, {:backend_pid, self(), pid})
-
-        result =
-          try do
-            fun.()
-          rescue
-            error -> {:raised, error}
-          end
-
-        send(parent, {:done, self()})
-        result
-      end)
-
-    task_pid = task.pid
-    assert_receive {:backend_pid, ^task_pid, backend_pid}, 5_000
-    {task, backend_pid}
+    session_async(fn ->
+      try do
+        fun.()
+      rescue
+        error -> {:raised, error}
+      end
+    end)
   end
 
-  # Waits until that session (by its own backend pid) waits for a lock, or,
-  # with `or_done`, until its task has finished.
-  defp await_blocked({task, backend_pid}, or_done \\ false, attempts \\ 250) do
-    task_pid = task.pid
-
-    %{rows: [[blocked]]} =
-      Repo.query!("SELECT cardinality(pg_blocking_pids($1)) > 0", [backend_pid])
-
-    done =
-      or_done and
-        receive do
-          {:done, ^task_pid} -> true
-        after
-          0 -> false
-        end
-
+  # Waits until `task` waits for a lock or has finished.
+  defp await_blocked_or_done(task, attempts \\ 250) do
     cond do
-      blocked or done ->
+      waiting?(task) or not Process.alive?(task.pid) ->
         :ok
 
       attempts == 0 ->
-        flunk("Session #{backend_pid} never waited for a lock")
+        flunk("The session never waited for a lock")
 
       true ->
         Process.sleep(20)
-        await_blocked({task, backend_pid}, or_done, attempts - 1)
+        await_blocked_or_done(task, attempts - 1)
     end
   end
 
@@ -117,7 +88,7 @@ defmodule Castmill.InvitationUserLockingTest do
   defp race_with_acceptance(user, token, writer) do
     parent = self()
 
-    {holder, _holder_pid} =
+    holder =
       in_own_session(fn ->
         Repo.transaction(fn ->
           Accounts.lock_user_email(user.id)
@@ -128,17 +99,14 @@ defmodule Castmill.InvitationUserLockingTest do
 
     assert_receive :held, 5_000
 
-    {writing, _} = writer_session = in_own_session(writer)
-    await_blocked(writer_session)
+    writing = in_own_session(writer)
+    await_waiting(writing)
 
     # Without a common lock order the acceptance gets the row and waits for
     # the writer's networks_users row; with it, it waits for the writer or
     # completes.
-    {accepting, _} =
-      accepting_session =
-      in_own_session(fn -> Organizations.accept_invitation(token, user.id) end)
-
-    await_blocked(accepting_session, true)
+    accepting = in_own_session(fn -> Organizations.accept_invitation(token, user.id) end)
+    await_blocked_or_done(accepting)
 
     send(holder.pid, :commit)
     assert {:ok, :ok} = Task.await(holder, 5_000)

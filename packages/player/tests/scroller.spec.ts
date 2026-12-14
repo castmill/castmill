@@ -1,5 +1,6 @@
 /* oxlint-disable no-unused-expressions */
 import { expect } from 'chai';
+import { ScrollAnimation as PlayerScrollAnimation } from '../dist/index.js';
 
 // Mock requestAnimationFrame and cancelAnimationFrame for Node.js environment
 let rafId = 0;
@@ -402,6 +403,64 @@ describe('ScrollAnimation', () => {
   });
 });
 
+describe('player ScrollAnimation with zero-size content', () => {
+  const real = {
+    performance: (global as any).performance,
+    requestAnimationFrame: (global as any).requestAnimationFrame,
+    cancelAnimationFrame: (global as any).cancelAnimationFrame,
+  };
+  let now = 0;
+
+  beforeEach(() => {
+    now = 0;
+    // Other specs replace the frame globals; drive frames by hand here.
+    (global as any).performance = { now: () => now };
+    (global as any).requestAnimationFrame = (
+      callback: FrameRequestCallback
+    ) => {
+      const id = ++rafId;
+      rafCallbacks.set(id, callback);
+      return id;
+    };
+    (global as any).cancelAnimationFrame = (id: number) => {
+      rafCallbacks.delete(id);
+    };
+    rafCallbacks.clear();
+  });
+
+  afterEach(() => {
+    Object.assign(global, real);
+    rafCallbacks.clear();
+  });
+
+  it('scrolls after empty labels load with a zero gap', () => {
+    const element = { style: {} as Record<string, string> };
+    // Empty labels and gap '0px' measure a zero scroll distance.
+    const animation = new PlayerScrollAnimation(element as any, {
+      speed: 100,
+      scrollDistance: 0,
+      isHorizontal: true,
+      isReverse: false,
+    });
+    animation.seek(0);
+    expect(element.style.transform).to.equal('translateX(0px)');
+
+    // The labels load and the content gets a size.
+    animation.resize(200);
+    expect(element.style.transform).to.equal('translateX(0px)');
+
+    animation.play();
+    advanceFrame(0);
+    now = 500;
+    advanceFrame(500);
+    expect(element.style.transform).to.equal('translateX(-50px)');
+    now = 2500;
+    advanceFrame(2500);
+    expect(element.style.transform).to.equal('translateX(-50px)');
+    animation.destroy();
+  });
+});
+
 describe('Scroller duration calculation', () => {
   // Test the loop duration formula
 
@@ -412,15 +471,6 @@ describe('Scroller duration calculation', () => {
 
     const loopDuration = oneSetSize / speed;
     expect(loopDuration).to.equal(5); // 5 seconds
-  });
-
-  it('should account for gap in scroll distance', () => {
-    // The scroll distance includes half a gap to account for the gap between sets
-    const halfContentSize = 480; // Content width / 2
-    const gapPx = 32; // e.g., 2em at 16px/em
-
-    const oneSetSize = halfContentSize + gapPx / 2;
-    expect(oneSetSize).to.equal(496);
   });
 
   it('should return duration in milliseconds for timeline', () => {

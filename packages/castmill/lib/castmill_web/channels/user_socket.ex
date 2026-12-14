@@ -12,6 +12,7 @@ defmodule CastmillWeb.UserSocket do
   channel("resource:*", CastmillWeb.ResourceUpdatesChannel)
   channel("users:*", CastmillWeb.UsersChannel)
   channel("notifications:*", CastmillWeb.NotificationsChannel)
+  channel("widget_designer:*", CastmillWeb.WidgetDesignerChannel)
 
   def connect(%{"token" => token}, socket, _connect_info) do
     with {:ok, user_id} <-

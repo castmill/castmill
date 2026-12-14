@@ -43,7 +43,8 @@ defmodule Castmill.Widgets.Packages do
     Widget,
     WidgetConfig,
     WidgetDeferredAsset,
-    WidgetPackage
+    WidgetPackage,
+    WidgetStoredAsset
   }
 
   alias Castmill.Widgets.Integrations
@@ -51,6 +52,7 @@ defmodule Castmill.Widgets.Packages do
   alias Castmill.Workers.IntegrationPoller
 
   @kept_versions 10
+  @snapshot_attempts 5
   @max_package_size 10 * 1024 * 1024
   @scope_fields ["is_system", "network_id", "organization_id", "restricted"]
 
@@ -112,7 +114,8 @@ defmodule Castmill.Widgets.Packages do
 
   # Storing a slug's assets, committing its package and deleting its unused assets
   # hold the slug's lock: cleanup can't delete an asset (same content, same key)
-  # that a concurrent upload stored and is about to commit.
+  # that a concurrent upload stored and is about to commit. The keys are tracked
+  # first (`with_tracked_assets/4`), so a failure or crash can't leave them.
   defp do_install(network_id, widget_data, assets, package, opts) do
     store = Keyword.get(opts, :store, &Castmill.PublicStorage.put/3)
     slug = widget_data["slug"] || slugify(widget_data["name"])
@@ -121,32 +124,51 @@ defmodule Castmill.Widgets.Packages do
     with :ok <- valid_slug(slug),
          :ok <- Integrations.validate_integration_meta(integration) do
       widget_data = Map.put(widget_data, "integration", integration)
+      keys_to_store = asset_keys_to_store(slug, assets)
 
-      Repo.transaction(fn ->
-        lock_slug(slug)
+      with_tracked_assets(slug, keys_to_store, fn ->
+        Repo.transaction(fn ->
+          # The network's organizations and the network first, in the global lock
+          # order (organizations, network, asset locks, rows) that network
+          # deletion and authoring writes follow: before the widget row (locked
+          # or inserted, referencing the network), the access policy written for
+          # a new widget and the asset locks.
+          :ok = NetworkAccess.lock_network(network_id)
+          # Its own slug exclusively and, shared, the owners of the other widgets'
+          # asset directories it references, which the `widget_asset_dir_refs`
+          # trigger takes when the widget row references them: all in slug order
+          # up front, so two installs referencing each other's assets don't
+          # deadlock.
+          widget_data |> asset_dirs() |> key_owners() |> lock_assets(share: true, exclusive: slug)
+          assert_tracked(slug, keys_to_store)
 
-        with {:ok, existing} <- replaceable(network_id, slug),
-             {:ok, urls, keys} <- store_assets(slug, assets, store) do
-          package = Map.put(package, :asset_keys, keys)
+          with {:ok, existing} <- replaceable(network_id, slug),
+               {:ok, urls, keys} <- store_assets(slug, assets, store) do
+            package = Map.put(package, :asset_keys, keys)
 
-          case install_widget(network_id, existing, widget_data, slug, urls, package, opts) do
-            {:ok, result, pruned_keys} -> {result, pruned_keys}
-            {:error, reason} -> Repo.rollback({reason, keys})
+            case install_widget(network_id, existing, widget_data, slug, urls, package, opts) do
+              {:ok, result, pruned} -> {result, pruned}
+              {:error, reason} -> Repo.rollback({reason, keys})
+            end
+          else
+            {:error, reason, keys} -> Repo.rollback({reason, keys})
+            {:error, reason} -> Repo.rollback({reason, []})
           end
-        else
-          {:error, reason, keys} -> Repo.rollback({reason, keys})
-          {:error, reason} -> Repo.rollback({reason, []})
-        end
+        end)
       end)
       |> case do
-        {:ok, {result, pruned_keys}} ->
+        {:ok, {result, {pruned_keys, pruned_dirs}}} ->
           release_assets(slug, pruned_keys, opts)
+          release_unreferenced(pruned_dirs)
           reconcile_polling(result)
           {:ok, result}
 
         {:error, {reason, keys}} ->
           release_assets(slug, keys, opts)
           {:error, reason}
+
+        {:error, :assets_untracked} ->
+          {:error, "The widget's assets are being cleaned up, please try again"}
       end
     end
   end
@@ -213,9 +235,10 @@ defmodule Castmill.Widgets.Packages do
              else: {:ok, nil}
            ),
          {:ok, _} <- Integrations.sync_integration_from_meta(widget),
-         {:ok, version, pruned_keys} <- record_package(widget, package, opts[:uploaded_by]) do
+         {:ok, version, pruned_keys, pruned_dirs} <-
+           record_version(widget, package, opts[:uploaded_by]) do
       {:ok, %{widget: widget, created: created?, version: version, warnings: warnings(widget)},
-       pruned_keys}
+       {pruned_keys, pruned_dirs}}
     end
   end
 
@@ -237,24 +260,184 @@ defmodule Castmill.Widgets.Packages do
     end
   end
 
-  # A transaction lock on the slug, for every node.
-  defp lock_slug(slug) do
-    Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", ["widget-package:#{slug}"])
+  @doc """
+  Takes a transaction lock on a widget slug's assets: storing, committing and
+  releasing them hold it, so cleanup never deletes an asset that a concurrent
+  write stored but has not committed yet. Pass `:share` to take it shared, as
+  writers of rows that reference the slug's assets do (see `lock_assets/2`).
+  """
+  def lock_slug(slug, mode \\ :exclusive)
+
+  def lock_slug(slug, :exclusive),
+    do: Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", ["widget-package:#{slug}"])
+
+  def lock_slug(slug, :share),
+    do:
+      Repo.query!("SELECT pg_advisory_xact_lock_shared(hashtext($1))", ["widget-package:#{slug}"])
+
+  @doc """
+  Takes the asset locks (`lock_slug/1`) of `slugs` in a deterministic order, so
+  holders of several never deadlock. With `share: true` they are taken shared:
+  a writer of rows that will reference the slugs' assets takes them before the
+  rows it locks (the order every holder follows: slug, then widget row), since
+  the `widget_asset_dir_refs` trigger takes them anyway for newly referenced
+  directories. With `quota: organization_id` it then also takes the storage
+  quota lock (`Castmill.Quotas.lock_storage/1`) shared by every storage writer,
+  so a storage check and the write it allows are serialized. With
+  `exclusive: slugs` those slugs are taken exclusively even with `share: true`.
+  """
+  def lock_assets(slugs, opts \\ []) do
+    exclusive = List.wrap(opts[:exclusive])
+
+    (slugs ++ exclusive)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.each(fn slug ->
+      lock_slug(slug, if(opts[:share] && slug not in exclusive, do: :share, else: :exclusive))
+    end)
+
+    with organization_id when is_binary(organization_id) <- opts[:quota],
+         do: Castmill.Quotas.lock_storage(organization_id)
+
+    :ok
   end
+
+  @doc """
+  Deletes an organization's own widget (as read before, maybe stale) with its
+  playlist items, holding its asset lock so no upload commits a key after its
+  keys are collected. The widget is locked and its owner checked again first:
+  a concurrent scope change may have moved it to another owner. Returns
+  `{:ok, asset_keys}` (release them with `release_assets/3` after commit; they
+  are deferred with the deletion, so the daily sweep releases them if that
+  doesn't happen), `{:error, :not_found}` or `{:error, reason}`.
+  """
+  def delete_organization_widget(organization_id, %Widget{} = widget) do
+    Repo.transaction(fn ->
+      lock_assets([widget.slug])
+
+      with %Widget{} = widget <-
+             Widgets.get_organization_widget(organization_id, widget.id, lock: :update),
+           asset_keys = asset_keys(widget.id),
+           dirs = widget_rows_dirs(widget),
+           :ok <- defer_assets(widget.slug, asset_keys),
+           {:ok, _} <- Widgets.delete_widget_with_cascade(widget) do
+        {asset_keys, dirs}
+      else
+        nil -> Repo.rollback(:not_found)
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+    |> case do
+      {:ok, {asset_keys, dirs}} ->
+        # Other widgets' assets its rows referenced (its own are the caller's).
+        dirs |> Enum.reject(&(key_owner(&1) == widget.slug)) |> release_unreferenced()
+        {:ok, asset_keys}
+
+      error ->
+        error
+    end
+  end
+
+  # The directories a widget's row, drafts, saved playlist items and kept
+  # versions reference.
+  defp widget_rows_dirs(widget) do
+    drafts = Repo.all(from(d in Castmill.Widgets.WidgetDraft, where: d.widget_id == ^widget.id))
+
+    versions =
+      Repo.all(from(p in WidgetPackage, where: p.widget_id == ^widget.id, select: p.asset_dirs))
+
+    configs =
+      Repo.all(
+        from(c in WidgetConfig,
+          where: c.widget_id == ^widget.id,
+          select: %WidgetConfig{options: c.options, data: c.data}
+        )
+      )
+
+    Enum.flat_map([widget | drafts ++ configs], &referenced_dirs/1)
+    |> Enum.concat(List.flatten(versions))
+    |> Enum.uniq()
+  end
+
+  @doc """
+  Calls `snapshot` (returning `{value, asset_keys}`) holding the asset locks of
+  `slugs` and of the slugs owning its keys, so the keys can't be released before
+  the caller's transaction commits its use. Locks are only ever taken in slug
+  order (`lock_assets/2`) and before any row the snapshot locks: when the
+  snapshot reveals an owner not locked yet, the locks taken here (asset and
+  row locks) are released (rolled back to a savepoint) and it starts over with
+  all the owners known so far. The last of `@snapshot_attempts` attempts takes
+  the missing locks anyway (PostgreSQL detects a resulting deadlock).
+
+  The snapshot may lock rows (released with the savepoint too) and, as a
+  1-arity function, gets the set of slugs whose locks are held: a write in it
+  that references stored assets (taking their owners' locks, see the
+  `widget_asset_dir_refs` triggers) should wait until their owners are among
+  them, returning the keys meanwhile. `opts` are those of `lock_assets/2`
+  (`share`, `exclusive`, `quota`), applied to `slugs`; discovered owners are
+  locked like the other `slugs`. The storage quota lock (`quota:`) is taken
+  last, once the slug set is settled: holding it while waiting for a
+  discovered owner could deadlock with that owner's storage writers.
+  """
+  def lock_snapshot(snapshot, slugs \\ [], opts \\ []) do
+    snapshot = if is_function(snapshot, 1), do: snapshot, else: fn _locked -> snapshot.() end
+    slugs = owner_set(slugs ++ List.wrap(opts[:exclusive]))
+    {quota, opts} = Keyword.pop(opts, :quota)
+
+    Repo.query!("SAVEPOINT widget_lock_snapshot")
+    result = do_lock_snapshot(snapshot, slugs, opts, @snapshot_attempts)
+    Repo.query!("RELEASE SAVEPOINT widget_lock_snapshot")
+    if is_binary(quota), do: Castmill.Quotas.lock_storage(quota)
+    result
+  end
+
+  defp do_lock_snapshot(snapshot, slugs, opts, attempts) do
+    lock_assets(MapSet.to_list(slugs), opts)
+    take_snapshot(snapshot, slugs, opts, attempts)
+  end
+
+  defp take_snapshot(snapshot, locked, opts, attempts) do
+    {_value, keys} = result = snapshot.(locked)
+    missing = MapSet.difference(owner_set(key_owners(keys)), locked)
+
+    cond do
+      MapSet.size(missing) == 0 ->
+        result
+
+      # Out of attempts: take them after the held ones (and the snapshot's rows).
+      attempts <= 1 ->
+        lock_assets(MapSet.to_list(missing), share: opts[:share])
+        take_snapshot(snapshot, MapSet.union(locked, missing), opts, attempts)
+
+      true ->
+        Repo.query!("ROLLBACK TO SAVEPOINT widget_lock_snapshot")
+        do_lock_snapshot(snapshot, MapSet.union(locked, missing), opts, attempts - 1)
+    end
+  end
+
+  defp owner_set(slugs), do: slugs |> Enum.reject(&is_nil/1) |> MapSet.new()
+
+  defp key_owners(keys), do: keys |> Enum.map(&key_owner/1) |> Enum.reject(&is_nil/1)
+
+  @doc "The slug whose asset lock guards a storage key (the slug it was stored for)."
+  def key_owner("widget-assets/" <> rest) do
+    case String.split(rest, "/", parts: 2) do
+      [slug, _path] when slug != "" -> slug
+      _ -> nil
+    end
+  end
+
+  def key_owner(_key), do: nil
 
   @doc "Whether the platform manages the widget (e.g. installs it at deploy)."
   def managed?(%Widget{meta: %{"managed_by" => by}}) when is_binary(by) and by != "", do: true
   def managed?(_widget), do: false
 
-  # Same content, same key: unchanged assets are stored once.
   defp store_assets(slug, %{files: files}, store) when map_size(files) > 0 do
     Enum.reduce_while(files, {:ok, %{}, []}, fn {path, info}, {:ok, urls, keys} ->
-      body = File.read!(info.path)
-      hash = :crypto.hash(:sha256, body) |> Base.encode16(case: :lower) |> binary_part(0, 16)
-      key = "widget-assets/#{slug}/#{hash}/#{String.replace_prefix(path, "assets/", "")}"
-
-      case store.(key, body, info.type) do
-        {:ok, url} ->
+      case store_asset(slug, path, File.read!(info.path), info.type, store) do
+        {:ok, url, key} ->
           {:cont, {:ok, Map.put(urls, path, url), [key | keys]}}
 
         {:error, reason} ->
@@ -265,60 +448,305 @@ defmodule Castmill.Widgets.Packages do
 
   defp store_assets(_slug, _assets, _store), do: {:ok, %{}, []}
 
-  defp release_assets(slug, keys, opts) do
+  # The keys `store_assets/3` stores the package's assets under.
+  defp asset_keys_to_store(slug, %{files: files}),
+    do: for({path, info} <- files, do: asset_key(slug, path, File.read!(info.path)))
+
+  defp asset_keys_to_store(_slug, _assets), do: []
+
+  @doc """
+  Stores one asset of a widget (`path` as in its package, e.g.
+  `assets/images/logo.png`) in public storage under a content-hash key: same
+  content, same key, so unchanged assets are stored once and a key's content
+  never changes. Call it holding `lock_slug/1`. Returns `{:ok, url, key}` or
+  `{:error, reason}`.
+  """
+  def store_asset(slug, path, body, content_type, store \\ &Castmill.PublicStorage.put/3) do
+    key = asset_key(slug, path, body)
+
+    with {:ok, url} <- store.(key, body, content_type), do: {:ok, url, key}
+  end
+
+  @doc """
+  The content-hash storage key `store_asset/5` stores an asset under. Raises
+  `ArgumentError` when `slug` or `path` would make a key outside the slug's
+  directory (callers validate both first).
+  """
+  def asset_key(slug, path, body) do
+    hash = :crypto.hash(:sha256, body) |> Base.encode16(case: :lower) |> binary_part(0, 16)
+    key = "widget-assets/#{slug}/#{hash}/#{String.replace_prefix(path, "assets/", "")}"
+
+    if Castmill.PublicStorage.valid_key?(key) and key_owner(key) == slug,
+      do: key,
+      else: raise(ArgumentError, "invalid widget asset #{inspect(slug)} #{inspect(path)}")
+  end
+
+  @doc """
+  Deletes a deleted widget's local assets directory
+  (`AssetStorage.delete_assets/1`) and the storage it counted in, when it is a
+  clone's copy (`AssetStorage.stored_key/1`), unless a widget has the slug
+  (again). Checked holding the name lock (`Widget.lock_names/1`), which writers
+  of the directory (clones, ZIP uploads) take when inserting their widget and
+  hold until it commits, so a directory being written for a new widget of the
+  slug is never deleted. (Taking the slug's asset lock instead would make those
+  writers take an asset lock after the name lock, against the lock order.)
+  """
+  def delete_local_assets(slug) do
+    if AssetStorage.valid_slug?(slug), do: do_delete_local_assets(slug)
+    :ok
+  end
+
+  # Slugs that cannot be directory names (`AssetStorage.valid_slug?/1`, e.g.
+  # nil) never have a local assets directory.
+  defp do_delete_local_assets(slug) do
+    {:ok, :ok} =
+      Repo.transaction(fn ->
+        Widget.lock_names()
+
+        unless Repo.exists?(from(w in Widget, where: w.slug == ^slug)) do
+          AssetStorage.delete_assets(slug)
+          key = AssetStorage.stored_key(slug)
+          Repo.delete_all(from(a in WidgetStoredAsset, where: a.key == ^key))
+        end
+
+        :ok
+      end)
+
+    :ok
+  end
+
+  @doc """
+  Deletes the local assets directories (`delete_local_assets/1`) that no
+  widget has and that were not modified for `max_age_hours`: left by a write
+  that failed or died before its widget committed. Run daily.
+  """
+  def release_orphaned_local_assets(max_age_hours \\ 24) do
+    base = AssetStorage.assets_base_dir()
+    cutoff = System.os_time(:second) - max_age_hours * 3600
+
+    slugs =
+      case File.ls(base) do
+        {:ok, names} -> Enum.filter(names, &AssetStorage.valid_slug?/1)
+        {:error, _reason} -> []
+      end
+
+    used = MapSet.new(Repo.all(from(w in Widget, where: w.slug in ^slugs, select: w.slug)))
+
+    slugs
+    |> Enum.reject(&MapSet.member?(used, &1))
+    |> Enum.filter(fn slug ->
+      case File.stat(Path.join(base, slug), time: :posix) do
+        {:ok, %File.Stat{type: :directory, mtime: mtime}} -> mtime < cutoff
+        _ -> false
+      end
+    end)
+    |> Enum.each(&delete_local_assets/1)
+  end
+
+  @doc """
+  Deletes the assets among `keys` that no kept version, widget draft or saved
+  playlist item of any widget uses (clones share keys; call it after the
+  transaction that stopped using them commits), holding the asset locks of the
+  slugs owning them. Takes the `:delete` option of `install/3`.
+
+  Returns `:ok`, or `{:error, {:not_deleted, keys}}` when deleting some unused
+  keys failed. Those are recorded as a `Castmill.StorageCleanups` row
+  (`"widget_asset_keys"`), retried until deleted, unless `retry: false` (the
+  caller retries them itself).
+  """
+  def release_assets(slug, keys, opts \\ []) do
     delete = Keyword.get(opts, :delete, &Castmill.PublicStorage.delete/1)
 
     Repo.transaction(fn ->
-      lock_slug(slug)
-      keys = Enum.uniq(keys ++ deferred_asset_keys(slug))
+      # Deferred keys may be owned by other slugs: lock their owners too.
+      owners = [slug | key_owners(keys)]
+
+      {keys, _keys} =
+        lock_snapshot(
+          fn ->
+            keys = Enum.uniq(keys ++ deferred_asset_keys(owners))
+            {keys, keys}
+          end,
+          owners
+        )
+
       defer_assets(slug, keys)
 
-      used =
-        from(p in WidgetPackage,
-          where: fragment("? && ?", p.asset_keys, type(^keys, {:array, :string})),
-          select: p.asset_keys
-        )
-        |> Repo.all()
-        |> List.flatten()
-        |> MapSet.new()
+      used = used_keys(keys)
 
       unused = Enum.reject(keys, &MapSet.member?(used, &1))
-      saved = saved_references(slug, unused)
+      saved = kept_keys(unused)
 
-      for key <- keys do
+      Enum.reject(keys, fn key ->
         cond do
           MapSet.member?(used, key) ->
-            forget_deferred_assets(slug, [key])
+            forget_deferred_assets([key])
+            true
 
           MapSet.member?(saved, key) ->
-            :ok
+            true
 
           true ->
             case delete.(key) do
               :ok ->
-                forget_deferred_assets(slug, [key])
-
-              {:error, reason} ->
-                Logger.warning(
-                  "[Widgets.Packages] Could not delete asset #{key}: #{inspect(reason)}"
-                )
+                forget_deferred_assets([key])
+                Repo.delete_all(from(a in WidgetStoredAsset, where: a.key == ^key))
+                true
 
               other ->
                 Logger.warning(
                   "[Widgets.Packages] Could not delete asset #{key}: #{inspect(other)}"
                 )
+
+                false
             end
         end
-      end
+      end)
     end)
+    |> case do
+      {:ok, []} ->
+        :ok
 
-    :ok
+      {:ok, failed} ->
+        if Keyword.get(opts, :retry, true),
+          do:
+            Castmill.StorageCleanups.record([
+              {"widget_asset_keys", %{"slug" => slug, "keys" => failed}}
+            ])
+
+        {:error, {:not_deleted, failed}}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
   end
 
+  # The keys among `keys` a kept version or draft uses (both `asset_keys`
+  # columns have GIN indexes for the overlap test).
+  defp used_keys([]), do: MapSet.new()
+
+  defp used_keys(keys) do
+    from(p in WidgetPackage,
+      where: fragment("? && ?", p.asset_keys, type(^keys, {:array, :string})),
+      select: p.asset_keys
+    )
+    |> Repo.all()
+    |> Kernel.++(
+      Repo.all(
+        from(d in Castmill.Widgets.WidgetDraft,
+          where: fragment("? && ?", d.asset_keys, type(^keys, {:array, :string})),
+          select: d.asset_keys
+        )
+      )
+    )
+    |> List.flatten()
+    |> MapSet.new()
+  end
+
+  @doc """
+  Retries the deferred keys of the owners of `dirs` (`asset_dirs/1`) with
+  `release_assets/3`: call it after a write that stopped referencing them
+  commits, since keys kept only because something referenced them are released
+  only when their owner's deferred keys are retried.
+  """
+  def release_unreferenced(dirs) do
+    dirs |> key_owners() |> Enum.uniq() |> Enum.each(&release_assets(&1, []))
+  end
+
+  @doc """
+  Retries every slug's deferred keys (`release_assets/3`). Run daily: it
+  releases keys kept only because a reference that is gone now held them,
+  whatever write removed it (e.g. a saved playlist item's options).
+  """
+  def release_deferred_assets do
+    from(a in WidgetDeferredAsset, distinct: true, select: a.slug)
+    |> Repo.all()
+    |> Enum.each(&release_assets(&1, []))
+  end
+
+  @doc """
+  The public storage keys a widget's kept versions and draft use (release them
+  with `release_assets/3` after deleting the widget).
+  """
+  def asset_keys(widget_id) do
+    from(p in WidgetPackage, where: p.widget_id == ^widget_id, select: p.asset_keys)
+    |> Repo.all()
+    |> Kernel.++(
+      Repo.all(
+        from(d in Castmill.Widgets.WidgetDraft,
+          where: d.widget_id == ^widget_id,
+          select: d.asset_keys
+        )
+      )
+    )
+    |> List.flatten()
+    |> Enum.uniq()
+  end
+
+  @doc """
+  Tracks `keys` about to be stored for `slug` as deferred, so a write that
+  stores them and then fails or dies before committing its use can't leave
+  them behind: the next release of the slug, or the daily
+  `release_deferred_assets/0`, deletes them unless something uses them. Call
+  it before (outside) the transaction that stores the keys, so it commits
+  whatever that transaction does. That transaction holds the slug's asset
+  lock while storing and committing, so a release waits for it.
+  """
+  def track_assets(slug, keys), do: defer_assets(slug, keys)
+
+  @doc """
+  Runs `transaction` (a function running the transaction that stores `keys`
+  for `slug` holding the slug's asset lock) with the keys tracked first
+  (`track_assets/2`). `transaction` must call `assert_tracked/2` once it holds
+  the lock: a release that ran between tracking and locking found the keys
+  unused and forgot them, so they are tracked again and `transaction` retried
+  (up to `attempts` times, then `{:error, :assets_untracked}`). A stored key
+  thus keeps its tracker until the write using it commits.
+  """
+  def with_tracked_assets(slug, keys, transaction, attempts \\ 3)
+
+  def with_tracked_assets(_slug, [], transaction, _attempts), do: transaction.()
+
+  def with_tracked_assets(slug, keys, transaction, attempts) do
+    track_assets(slug, keys)
+
+    case transaction.() do
+      {:error, :assets_untracked} when attempts > 1 ->
+        with_tracked_assets(slug, keys, transaction, attempts - 1)
+
+      result ->
+        result
+    end
+  end
+
+  @doc """
+  Rolls back with `:assets_untracked` unless every key in `keys` is still
+  tracked for `slug` (see `with_tracked_assets/4`). Call it holding the slug's
+  asset lock, which releases hold while forgetting trackers.
+  """
+  def assert_tracked(_slug, []), do: :ok
+
+  def assert_tracked(slug, keys) do
+    keys = Enum.uniq(keys)
+
+    tracked =
+      Repo.aggregate(
+        from(a in WidgetDeferredAsset, where: a.slug == ^slug and a.key in ^keys),
+        :count
+      )
+
+    if tracked == length(keys), do: :ok, else: Repo.rollback(:assets_untracked)
+  end
+
+  # Deferred keys are kept under the releasing slug and the slug owning them, so
+  # either one's next release retries them.
   defp defer_assets(_slug, []), do: :ok
 
   defp defer_assets(slug, keys) do
-    entries = Enum.map(Enum.uniq(keys), &%{slug: slug, key: &1})
+    entries =
+      for key <- Enum.uniq(keys),
+          owner <- Enum.uniq(Enum.reject([slug, key_owner(key)], &is_nil/1)),
+          do: %{slug: owner, key: key}
 
     Repo.insert_all(WidgetDeferredAsset, entries,
       on_conflict: :nothing,
@@ -328,45 +756,118 @@ defmodule Castmill.Widgets.Packages do
     :ok
   end
 
-  defp deferred_asset_keys(slug) do
-    from(a in WidgetDeferredAsset, where: a.slug == ^slug, select: a.key)
+  defp deferred_asset_keys(slugs) do
+    from(a in WidgetDeferredAsset, where: a.slug in ^List.wrap(slugs), select: a.key)
     |> Repo.all()
   end
 
-  defp forget_deferred_assets(slug, keys) do
-    Repo.delete_all(from(a in WidgetDeferredAsset, where: a.slug == ^slug and a.key in ^keys))
+  defp forget_deferred_assets(keys) do
+    Repo.delete_all(from(a in WidgetDeferredAsset, where: a.key in ^keys))
 
     :ok
   end
 
-  # The keys among `keys` that saved playlist items of the slug's widget still
-  # reference, e.g. an asset URL the playlist editor copied from an option's
-  # default. Matched by their content-hash directory, so files with the same
-  # content are kept together.
-  defp saved_references(_slug, []), do: MapSet.new()
+  # The keys among `keys` whose content-hash directory is still present
+  # (`missing_asset_dirs/1`): another key in it is used (files with the same
+  # content are kept together), or saved playlist items, widget rows or draft
+  # documents of any widget reference it (clones share keys), e.g. an asset URL
+  # the playlist editor copied from an option's default, a clone's icon copied
+  # from its source, or a URL an op wrote into another draft. Kept deferred, so
+  # a later release retries them. The same unit ops check before referencing.
+  defp kept_keys([]), do: MapSet.new()
 
-  defp saved_references(slug, keys) do
-    keys
-    |> Enum.group_by(&asset_dir/1)
-    |> Enum.filter(fn {dir, _keys} -> referenced?(slug, dir) end)
-    |> Enum.flat_map(fn {_dir, keys} -> keys end)
-    |> MapSet.new()
+  defp kept_keys(keys) do
+    missing =
+      keys |> Enum.map(&asset_dir/1) |> Enum.uniq() |> missing_asset_dirs() |> MapSet.new()
+
+    keys |> Enum.reject(&MapSet.member?(missing, asset_dir(&1))) |> MapSet.new()
   end
 
   defp asset_dir(key),
     do: key |> String.split("/") |> Enum.take(3) |> Enum.join("/") |> Kernel.<>("/")
 
-  defp referenced?(slug, dir) do
-    from(wc in WidgetConfig,
-      join: w in Widget,
-      on: w.id == wc.widget_id,
-      where:
-        w.slug == ^slug and
-          (fragment("strpos(?::text, ?) > 0", wc.options, ^dir) or
-             fragment("strpos(?::text, ?) > 0", wc.data, ^dir))
-    )
-    |> Repo.exists?()
+  # A stored key's content-hash directory, inside a URL or a key (`asset_key/3`).
+  @asset_dir ~r"widget-assets/[^/\"\\\s?#]+/[0-9a-f]{16}/"
+  # The `widget_asset_dir_refs` triggers (`missing_asset_dirs/1`) match the
+  # same pattern in PostgreSQL.
+
+  @doc """
+  The content-hash directories (`widget-assets/<slug>/<hash>/`) of the stored
+  assets `term` (any JSON value) references by URL or key: the unit
+  `release_assets/3` keeps while anything references it. Their owners
+  (`key_owner/1`) guard them, so `lock_snapshot/2` takes their locks.
+  """
+  def asset_dirs(term) do
+    Regex.scan(@asset_dir, Jason.encode!(term)) |> List.flatten() |> Enum.uniq()
   end
+
+  # Where a directory is in use: a key of a kept version or draft, a directory
+  # a kept version's widget row referenced, or text of saved playlist items,
+  # widget rows or draft documents.
+  @dir_sources [
+    {WidgetPackage, [:asset_keys, :asset_dirs]},
+    {Castmill.Widgets.WidgetDraft,
+     [
+       :asset_keys,
+       :template,
+       :options_schema,
+       :data_schema,
+       :fonts,
+       :fixtures,
+       :translations,
+       :settings
+     ]},
+    {WidgetConfig, [:options, :data]},
+    {Widget,
+     [
+       :icon,
+       :small_icon,
+       :fonts,
+       :template,
+       :options_schema,
+       :data_schema,
+       :assets,
+       :translations
+     ]}
+  ]
+
+  @doc """
+  The directories (`asset_dirs/1`) a widget row, draft or saved playlist item
+  references: deleting or rewriting it may release them
+  (`release_unreferenced/1`).
+  """
+  def referenced_dirs(%schema{} = row) do
+    for({^schema, fields} <- @dir_sources, field <- fields, field != :asset_keys, do: field)
+    |> then(&Map.take(row, &1))
+    |> asset_dirs()
+  end
+
+  @doc """
+  The directories among `dirs` (`asset_dirs/1`) whose assets were released:
+  no kept version or draft uses a key in them and nothing references them.
+  Call it holding their owners' locks.
+  """
+  def missing_asset_dirs(dirs) do
+    dirs = Enum.uniq(dirs)
+
+    # `widget_asset_dir_refs` indexes the directories each row of the
+    # `@dir_sources` references, kept by triggers in the writing transaction.
+    # A write adding a reference share-locks its owner (`lock_slug/1`) until
+    # commit, so holders of the owners' locks see it once committed.
+    kept =
+      Repo.query!(
+        "SELECT DISTINCT dir FROM widget_asset_dir_refs WHERE dir = ANY($1)",
+        [dirs]
+      ).rows
+      |> List.flatten()
+      |> MapSet.new()
+
+    Enum.reject(dirs, &MapSet.member?(kept, &1))
+  end
+
+  @doc false
+  # The tables and columns whose writes maintain `widget_asset_dir_refs`.
+  def dir_sources, do: @dir_sources
 
   defp widget_attrs(widget_data, slug, urls) do
     integration = widget_data["integration"]
@@ -506,8 +1007,17 @@ defmodule Castmill.Widgets.Packages do
   defp validate_saved_data(_schema, nil), do: {:ok, nil}
   defp validate_saved_data(schema, data), do: Schema.validate_data(schema, data)
 
-  # Returns the asset keys of the versions it no longer keeps.
-  defp record_package(widget, package, uploaded_by) do
+  @doc """
+  Records `package` (`filename`, `content_type`, `size`, `sha256`, `content`,
+  `asset_keys`) as the next version of `widget` (the saved row) and drops the
+  versions it no longer keeps. The version also keeps the directories of the
+  stored assets the row references (`referenced_dirs/1`), such as another
+  widget's assets used by URL, so they stay while it is kept. Run it in the transaction that saves the version, holding the
+  slug's lock. Returns `{:ok, version, pruned_keys, pruned_dirs}`: after commit,
+  release the asset keys of the dropped versions with `release_assets/3` and
+  the directories they referenced with `release_unreferenced/1`.
+  """
+  def record_version(widget, package, uploaded_by) do
     version =
       (Repo.one(
          from(p in WidgetPackage, where: p.widget_id == ^widget.id, select: max(p.version))
@@ -515,7 +1025,7 @@ defmodule Castmill.Widgets.Packages do
          0) + 1
 
     %WidgetPackage{widget_id: widget.id, version: version, uploaded_by_id: uploaded_by}
-    |> Ecto.Changeset.change(package)
+    |> Ecto.Changeset.change(Map.put(package, :asset_dirs, referenced_dirs(widget)))
     |> Repo.insert()
     |> case do
       {:ok, _package} ->
@@ -523,23 +1033,21 @@ defmodule Castmill.Widgets.Packages do
           Repo.delete_all(
             from(p in WidgetPackage,
               where: p.widget_id == ^widget.id and p.version <= ^(version - @kept_versions),
-              select: p.asset_keys
+              select: {p.asset_keys, p.asset_dirs}
             )
           )
 
-        pruned_keys = List.flatten(pruned)
+        {keys, dirs} = Enum.unzip(pruned)
+        pruned_keys = List.flatten(keys)
         defer_assets(widget.slug, pruned_keys)
-        {:ok, version, pruned_keys}
+        {:ok, version, pruned_keys, dirs |> List.flatten() |> Enum.uniq()}
 
       error ->
         error
     end
   end
 
-  defp warnings(widget) do
-    {_errors, warnings} = Widgets.TemplateBindings.check(widget.template)
-    Enum.map(warnings, &Widgets.TemplateBindings.describe/1)
-  end
+  defp warnings(widget), do: Widgets.Validation.template_warnings(widget)
 
   @doc "The kept versions of a widget's package, newest first, without their content."
   def list_versions(widget_id) do
@@ -600,14 +1108,7 @@ defmodule Castmill.Widgets.Packages do
           with %Widget{network_id: ^network_id} = widget <- lock_widget(widget.id),
                false <- managed?(widget),
                [] <- using_organizations(widget.id) do
-            keys =
-              Repo.all(
-                from(p in WidgetPackage, where: p.widget_id == ^widget.id, select: p.asset_keys)
-              )
-              |> List.flatten()
-
-            keys = keys ++ deferred_asset_keys(slug)
-            keys = Enum.uniq(keys)
+            keys = Enum.uniq(asset_keys(widget.id) ++ deferred_asset_keys(slug))
 
             defer_assets(slug, keys)
 
@@ -639,6 +1140,16 @@ defmodule Castmill.Widgets.Packages do
     Repo.one(from(w in Widget, where: w.id == ^widget_id, lock: "FOR UPDATE"))
   end
 
+  @doc """
+  Notifies the playlists using `widget_id` (their devices and automations) that
+  the widget changed, after a new version commits.
+  """
+  def notify_playlists(widget_id) do
+    widget_id
+    |> using_playlists()
+    |> Enum.each(&CastmillWeb.PlaylistController.notify_devices_of_playlist_update/1)
+  end
+
   @doc "The IDs of the playlists with items of `widget_id`."
   def using_playlists(widget_id) do
     from(wc in WidgetConfig,
@@ -668,7 +1179,8 @@ defmodule Castmill.Widgets.Packages do
     |> Repo.all()
   end
 
-  defp slugify(name) when is_binary(name) do
+  @doc "A slug for a widget name (lowercase letters, digits and dashes; may be empty)."
+  def slugify(name) when is_binary(name) do
     name
     |> String.downcase()
     |> String.replace(~r/[^a-z0-9\s-]/, "")
@@ -676,5 +1188,5 @@ defmodule Castmill.Widgets.Packages do
     |> String.trim("-")
   end
 
-  defp slugify(_name), do: ""
+  def slugify(_name), do: ""
 end

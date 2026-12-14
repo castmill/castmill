@@ -192,9 +192,46 @@ defmodule Castmill.Widgets.TemplateBindingsTest do
       assert TemplateBindings.check(template) == {[], []}
       assert TemplateBindings.validate(template) == :ok
     end
+
+    # A text whose option nests `levels` maps around an invalid fmt.
+    defp deep_text(levels) do
+      text = Enum.reduce(1..levels, %{"fmt" => "{data.x | nope}"}, &%{"a#{&1}" => &2})
+      %{"type" => "text", "opts" => %{"text" => text}}
+    end
+
+    defp work(fun) do
+      {:reductions, before} = :erlang.process_info(self(), :reductions)
+      result = fun.()
+      {:reductions, later} = :erlang.process_info(self(), :reductions)
+      {later - before, result}
+    end
+
+    test "leaves templates deeper than the lint checks to template-depth, with linear work" do
+      assert {[{_path, "invalid fmt" <> _}], []} = TemplateBindings.check(deep_text(20))
+
+      {small_work, small} = work(fn -> TemplateBindings.check(deep_text(2_000)) end)
+      {big_work, big} = work(fn -> TemplateBindings.check(deep_text(8_000)) end)
+
+      assert small == {[], []}
+      assert big == {[], []}
+      # Four times the depth costs about four times the work, not sixteen.
+      assert big_work < 8 * small_work
+    end
   end
 
   describe "widget changeset" do
+    test "rejects templates deeper than the lint checks" do
+      changeset =
+        Castmill.Widgets.Widget.changeset(%Castmill.Widgets.Widget{}, %{
+          name: "Deep",
+          template: deep_text(2_000)
+        })
+
+      refute changeset.valid?
+      assert [{:template, {message, []}}] = changeset.errors
+      assert message =~ "levels of objects and arrays"
+    end
+
     test "rejects templates with invalid bindings" do
       changeset =
         Castmill.Widgets.Widget.changeset(%Castmill.Widgets.Widget{}, %{
@@ -205,6 +242,28 @@ defmodule Castmill.Widgets.TemplateBindingsTest do
       refute changeset.valid?
       assert [{:template, {message, []}}] = changeset.errors
       assert message =~ ~s(unknown formatter "nope")
+    end
+  end
+
+  describe "locate/1" do
+    test "gives the JSON pointer of each problem" do
+      template = %{
+        "type" => "group",
+        "components" => [
+          %{"type" => "text", "name" => "a/b", "opts" => %{"text" => %{"fmt" => "{"}}},
+          %{"type" => "list", "list" => %{"items" => [], "where" => [%{"key" => "k"}]}},
+          %{"first" => [%{"fmt" => 1}]}
+        ]
+      }
+
+      assert {[
+                {["components", "[0]", "a/b.opts", "text"], "invalid fmt" <> _,
+                 "/components/0/opts/text"},
+                {["components", "[1]", "list", "where", "[0]"], "a condition needs one of" <> _,
+                 "/components/1/list/where/0"},
+                {["components", "[2]", "first[0]"], "fmt must be a string",
+                 "/components/2/first/0"}
+              ], []} = TemplateBindings.locate(template)
     end
   end
 end

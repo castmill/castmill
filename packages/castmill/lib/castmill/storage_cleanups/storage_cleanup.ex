@@ -3,7 +3,7 @@ defmodule Castmill.StorageCleanups.StorageCleanup do
   use Castmill.Schema
   import Ecto.Changeset
 
-  @kinds ~w(file feed_media widget_assets)
+  @kinds ~w(file feed_media widget_assets widget_asset_keys staged_upload)
 
   schema "storage_cleanups" do
     field :kind, :string

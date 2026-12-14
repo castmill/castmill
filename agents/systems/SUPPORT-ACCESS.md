@@ -346,6 +346,18 @@ A grant or feed created meanwhile makes the deletion start again
 (`:contents_changed`, retried) instead of waiting for it while holding the
 organization.
 
+Network deletion (`Networks.delete_network/1`) cascades to the network's
+memberships, grants and organizations, and fits both this order and the
+widget/quota order (agents/systems/QUOTAS.md, WIDGET-AUTHORING.md): it takes
+the network's organization-set lock (exclusive), then the network row
+`FOR NO KEY UPDATE` (as role changes do; it does not conflict with the
+`KEY SHARE` of writers that lock organizations before referencing the
+network), its networks_users rows (id order), the organizations' feeds,
+their active grants (`SupportAccess.lock_organization_grants/1`), the
+organization rows (id order) and only then the network `FOR UPDATE`. A grant,
+feed or organization added meanwhile makes it start again
+(`:organizations_changed`, retried).
+
 ## Ending a grant
 
 `SupportAccess.end_grant(grant, reason, actor_id)` never goes through
