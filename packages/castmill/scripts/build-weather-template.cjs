@@ -9,8 +9,9 @@
  * base64 data URIs (no network, works offline and on every player origin).
  *
  * Writes two identical files:
- *   - priv/repo/migrations/data/20261210120000_weather_template.json
- *     (frozen input of the migration that installs the template)
+ *   - priv/repo/migrations/data/20261214090000_weather_template.json
+ *     (frozen input of the migration that installs the template; earlier
+ *     migrations keep their own frozen copies)
  *   - ../player/tests/fixtures/weather-template.json (rendered by player specs)
  *
  * Usage: node packages/castmill/scripts/build-weather-template.cjs [--check]
@@ -38,7 +39,7 @@ const ART_DIR = path.join(CASTMILL, 'priv/static/widgets/weather/art/hero');
 const OUTPUTS = [
   path.join(
     CASTMILL,
-    'priv/repo/migrations/data/20261210120000_weather_template.json'
+    'priv/repo/migrations/data/20261214090000_weather_template.json'
   ),
   path.join(CASTMILL, '../player/tests/fixtures/weather-template.json'),
 ];
@@ -73,6 +74,21 @@ const and = (conds) => {
 
 const DAY = is('data.is_day', { 0: false }, true);
 const NIGHT = is('data.is_day', { 0: true }, false);
+// Dawn and dusk (around sunrise and sunset): clear skies show the sun on the
+// horizon instead of the full sun or the moon. The fetcher's `$at` switches
+// `phase` and `is_day` on the player's clock.
+const TWILIGHT = is('data.phase', { dawn: true, dusk: true }, false);
+const CLEAR_SKY = sw(
+  'data.condition_key',
+  { clear_sky: false, mostly_clear: false },
+  true
+);
+/** True except for clear skies at dawn and dusk. */
+const NOT_CLEAR_TWILIGHT = sw(
+  'data.phase',
+  { dawn: CLEAR_SKY, dusk: CLEAR_SKY },
+  true
+);
 const MOVING = is('options.motion', { still: false }, true);
 const STILL = is('options.motion', { still: true }, false);
 const FULL_MOTION = is('options.motion', { calm: false, still: false }, true);
@@ -682,6 +698,13 @@ const scenes = (keys, conds = []) =>
 
 /** The glyph layers in z-order (bottom to top), spec §2.3 and §4.4. */
 const glyphLayers = () => [
+  // The sun and the moon, which the horizon sun replaces for clear skies at
+  // dawn and dusk (one shared condition keeps the template small).
+  group('sky', FILL, skyLayers(), { when: NOT_CLEAR_TWILIGHT }),
+  ...weatherLayers(),
+];
+
+const skyLayers = () => [
   ...layer({
     name: 'stars',
     file: 'stars',
@@ -730,6 +753,18 @@ const glyphLayers = () => [
       clear_sky: FULL,
       mostly_clear: ORB,
     },
+  }),
+];
+
+const weatherLayers = () => [
+  // Clear dawn and dusk: the sun on the horizon (static, behind the small
+  // cloud of a mostly clear sky). Its art has no #FFFFFF ink, so one variant
+  // reads on both the dark and the light grounds.
+  ...layer({
+    name: 'horizon',
+    file: 'sun-horizon',
+    still: scenes(['clear_sky', 'mostly_clear'], [TWILIGHT]),
+    rects: { mostly_clear: ORB },
   }),
   ...layer({
     name: 'cloud-back',
@@ -1465,7 +1500,8 @@ const tiles = (sz, paged) => {
   // Feels: a thermometer over the value, like the other tiles.
   const feels = tile('feels', 0, [
     visual('feels-visual', art('thermometer')),
-    value(key('data.feels')),
+    // A dash rather than an empty band under the label.
+    value({ first: [key('data.feels'), '—'] }),
     label(key('data.labels.feels')),
   ]);
 

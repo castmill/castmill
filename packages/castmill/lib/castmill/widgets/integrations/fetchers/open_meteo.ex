@@ -732,6 +732,13 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
 
   @label_keys ~w(now next_hours week feels rain today wind sunrise sunset uv)
   @compass ~w(n ne e se s sw w nw)
+
+  # Dawn and dusk: this many minutes either side of sunrise and sunset (about
+  # civil twilight), shown as transition art.
+  @twilight_minutes 30
+  # How far ahead `$at` schedules the day/night changes (refetches replace it
+  # every 15 minutes; this covers missed refetches and offline players).
+  @timed_horizon_hours 24
   # WMO codes with a finer description than their condition key.
   @detail_keys %{
     0 => "clear",
@@ -821,7 +828,9 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
       "current" =>
         "temperature_2m,relative_humidity_2m,apparent_temperature,weather_code," <>
           "wind_speed_10m,is_day,wind_direction_10m",
-      "hourly" => "temperature_2m,weather_code,precipitation_probability,is_day,uv_index",
+      "hourly" =>
+        "temperature_2m,weather_code,precipitation_probability,is_day,uv_index," <>
+          "apparent_temperature",
       "daily" =>
         "weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset," <>
           "precipitation_probability_max",
@@ -880,9 +889,9 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
 
     code = current["weather_code"]
     condition_key = weather_condition_key(code)
+    ctx = context(response, daily, locale, options, temperature_unit)
 
-    apparent_temperature =
-      "#{format_temperature(current["apparent_temperature"])}#{temperature_unit}"
+    apparent_temperature = "#{format_temperature(ctx.apparent)}#{temperature_unit}"
 
     base = %{
       "display_locale" => locale,
@@ -892,7 +901,7 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
       "temperature_value" => current["temperature_2m"],
       "temperature_unit" => temperature_unit,
       "feels_like" => translate(locale, "feels_like", %{"temperature" => apparent_temperature}),
-      "feels_like_value" => current["apparent_temperature"],
+      "feels_like_value" => ctx.apparent,
       "condition" => translate(locale, condition_key),
       "condition_key" => condition_key,
       "weather_code" => code,
@@ -911,8 +920,6 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
       "forecast" => forecast,
       "last_updated" => System.system_time(:second)
     }
-
-    ctx = context(response, daily, locale, options, temperature_unit)
 
     {:ok, base |> Map.merge(thermochrome(ctx), fn _key, existing, _new -> existing end)}
   rescue
@@ -944,6 +951,8 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
       ]
       |> Enum.reduce(%{}, fn block, acc -> Map.merge(acc, run_block(fn -> block.(ctx) end)) end)
 
+    data = Map.merge(data, run_block(fn -> timed_block(ctx, data) end))
+
     if length(data["hours"] || []) == 6 and length(data["week"] || []) == 7,
       do: Map.put(data, "v", 2),
       else: data
@@ -965,6 +974,11 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
     is_day = if current["is_day"] in [0, 1], do: current["is_day"]
     now = parse_time(current["time"])
     band = band(to_celsius(current["temperature_2m"], fahrenheit))
+    i0 = hour_index(hourly, current["time"])
+    events = sun_events(daily)
+    zone = {response["timezone"], response["utc_offset_seconds"]}
+    schedule = schedule(events, now, zone)
+    art = art(is_day, band)
 
     %{
       locale: locale,
@@ -976,10 +990,33 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
       now: now,
       hourly: hourly,
       daily: daily,
-      i0: hour_index(hourly, current["time"]),
+      i0: i0,
       band: band,
-      art: if(is_day != 0 and band in ["freezing", "warm"], do: "deep", else: "light")
+      art: art,
+      apparent: apparent_temperature(current, hourly, i0),
+      events: events,
+      phase: phase_at(events, now, is_day),
+      zone: zone,
+      schedule: schedule,
+      # Light art now but deep later (a light ground after sunrise): items
+      # also carry `glyph_deep` for `$at` to switch to.
+      deep_ahead:
+        art == "light" and
+          Enum.any?(schedule, fn {_at, day, _phase} -> art(day, band) == "deep" end)
     }
+  end
+
+  defp art(is_day, band),
+    do: if(is_day != 0 and band in ["freezing", "warm"], do: "deep", else: "light")
+
+  # The 15-minute value, else the current hour's forecast (the newest slot may
+  # not have every variable yet).
+  defp apparent_temperature(current, hourly, i0) do
+    case current["apparent_temperature"] do
+      value when is_number(value) -> value
+      _ when is_integer(i0) -> hourly_at(hourly, "apparent_temperature", i0)
+      _ -> nil
+    end
   end
 
   defp current_block(%{current: current, code: code} = ctx) do
@@ -1000,7 +1037,7 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
          if(is_number(current["temperature_2m"]),
            do: bool_int(round(current["temperature_2m"]) < 0)
          ),
-       "feels" => degrees(current["apparent_temperature"]),
+       "feels" => degrees(ctx.apparent),
        "observed_at" => if(is_binary(current["time"]), do: current["time"])
      }}
   end
@@ -1066,7 +1103,7 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
   defp rain_chance_block(_ctx), do: :skip
 
   defp sun_block(%{now: now, daily: daily, locale: locale} = ctx) do
-    {sunrise, sunset} = today_sun(daily)
+    {sunrise, sunset} = sun_on(daily, now)
     sun_up = ctx.is_day == 1 and not is_nil(sunrise) and not is_nil(sunset)
 
     position =
@@ -1126,11 +1163,14 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
     |> Enum.find(&(&1 && NaiveDateTime.compare(&1, now) == :gt))
   end
 
-  # Today's sunrise and sunset; none in polar day or night, which Open-Meteo
-  # may report as null or as equal times.
-  defp today_sun(daily) do
-    sunrise = parse_time(first(daily["sunrise"]))
-    sunset = parse_time(first(daily["sunset"]))
+  # The sunrise and sunset of `now`'s date (today's without `now`); none in
+  # polar day or night, which Open-Meteo may report as null or as equal times.
+  defp sun_on(daily, now) do
+    index =
+      (now && Enum.find_index(daily["time"] || [], &(&1 == Date.to_iso8601(now)))) || 0
+
+    sunrise = parse_time(Enum.at(daily["sunrise"] || [], index))
+    sunset = parse_time(Enum.at(daily["sunset"] || [], index))
     if sunrise && sunrise == sunset, do: {nil, nil}, else: {sunrise, sunset}
   end
 
@@ -1154,22 +1194,194 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
 
   defp current_uv(_ctx), do: nil
 
-  defp phase_block(%{now: now, daily: daily, is_day: is_day}) do
-    near? = fn time ->
-      now && time && abs(NaiveDateTime.diff(now, time)) <= 45 * 60
+  defp phase_block(%{phase: phase}), do: {:ok, %{"phase" => phase}}
+
+  # --- Daylight schedule ---------------------------------------------------------
+  #
+  # The payload describes the 15-minute observation, which can be just before a
+  # sunrise or a sunset. `$at` lists what changes at each later dawn, sunrise,
+  # day, dusk, sunset and night boundary (the player applies the entry in force
+  # by its own clock, see packages/player/src/widgets/template/data/timed.ts),
+  # so the screen turns to day at sunrise without a refetch.
+
+  # Sunrises and sunsets of every day with both (none in polar day or night),
+  # in local time and in order.
+  defp sun_events(%{"sunrise" => sunrises, "sunset" => sunsets})
+       when is_list(sunrises) and is_list(sunsets) do
+    sunrises
+    |> Enum.zip(sunsets)
+    |> Enum.flat_map(fn {sunrise, sunset} ->
+      sunrise = parse_time(sunrise)
+      sunset = parse_time(sunset)
+
+      if sunrise && sunset && NaiveDateTime.compare(sunrise, sunset) == :lt,
+        do: [{sunrise, :rise}, {sunset, :set}],
+        else: []
+    end)
+  end
+
+  defp sun_events(_daily), do: []
+
+  # 1 from sunrise to sunset, else 0. Only called with sun events (the schedule
+  # has no boundaries without them).
+  defp solar_is_day([{_first, kind} | _] = events, time) do
+    case events |> Enum.filter(fn {at, _} -> NaiveDateTime.compare(at, time) != :gt end) do
+      [] -> if kind == :rise, do: 0, else: 1
+      past -> if elem(List.last(past), 1) == :rise, do: 1, else: 0
     end
+  end
 
-    {sunrise, sunset} = today_sun(daily)
+  defp phase_at(events, time, is_day) do
+    window = @twilight_minutes * 60
 
-    phase =
-      cond do
-        near?.(sunrise) -> "dawn"
-        near?.(sunset) -> "dusk"
-        is_day == 0 -> "night"
-        true -> "day"
+    kind =
+      time &&
+        Enum.find_value(events, fn {at, kind} ->
+          diff = NaiveDateTime.diff(time, at)
+          if diff >= -window and diff < window, do: kind
+        end)
+
+    case kind do
+      :rise -> "dawn"
+      :set -> "dusk"
+      _ -> if is_day == 0, do: "night", else: "day"
+    end
+  end
+
+  # `{local_time, is_day, phase}` at every boundary after the observation,
+  # within the horizon; none when local times cannot be placed in time.
+  defp schedule([], _now, _zone), do: []
+  defp schedule(_events, nil, _zone), do: []
+
+  defp schedule(events, now, zone) do
+    window = @twilight_minutes * 60
+    horizon = NaiveDateTime.add(now, @timed_horizon_hours * 3600)
+
+    if instant_ms(now, zone) do
+      events
+      |> Enum.flat_map(fn {at, _} ->
+        [NaiveDateTime.add(at, -window), at, NaiveDateTime.add(at, window)]
+      end)
+      |> Enum.filter(
+        &(NaiveDateTime.compare(&1, now) == :gt and NaiveDateTime.compare(&1, horizon) != :gt)
+      )
+      |> Enum.uniq()
+      |> Enum.sort(NaiveDateTime)
+      |> Enum.map(fn at ->
+        is_day = solar_is_day(events, at)
+        {at, is_day, phase_at(events, at, is_day)}
+      end)
+    else
+      []
+    end
+  end
+
+  # Epoch milliseconds of a local time at the location: by its time zone
+  # (Tzdata, so DST changes are right), else by the response's UTC offset.
+  defp instant_ms(local, {zone, offset}) do
+    zoned =
+      if is_binary(zone) and zone != "" do
+        try do
+          DateTime.from_naive(local, zone)
+        rescue
+          _ -> :error
+        end
       end
 
-    {:ok, %{"phase" => phase}}
+    case zoned do
+      {:ok, at} -> DateTime.to_unix(at, :millisecond)
+      {:ambiguous, at, _later} -> DateTime.to_unix(at, :millisecond)
+      {:gap, _before, at} -> DateTime.to_unix(at, :millisecond)
+      _ when is_number(offset) -> utc_ms(local) - round(offset) * 1000
+      _ -> nil
+    end
+  end
+
+  defp utc_ms(local),
+    do: local |> DateTime.from_naive!("Etc/UTC") |> DateTime.to_unix(:millisecond)
+
+  defp timed_block(%{schedule: [_ | _] = schedule} = ctx, data) do
+    snapshot = timed_values(ctx, data)
+
+    entries =
+      schedule
+      |> Enum.map(fn {at, is_day, phase} ->
+        later = %{ctx | now: at, is_day: is_day, phase: phase, art: art(is_day, ctx.band)}
+
+        values =
+          later
+          |> timed_values(data)
+          |> Map.merge(item_glyphs(ctx.art, later.art, data))
+
+        {instant_ms(at, ctx.zone), changes(values, snapshot)}
+      end)
+      |> Enum.dedup_by(fn {_from, set} -> set end)
+      |> Enum.drop_while(fn {_from, set} -> set == %{} end)
+      |> Enum.map(fn {from, set} -> %{"from" => from, "set" => set} end)
+
+    if entries == [], do: :skip, else: {:ok, %{"$at" => entries}}
+  end
+
+  defp timed_block(_ctx, _data), do: :skip
+
+  # What depends on the time of day, as `$at` paths (relative to `data`).
+  defp timed_values(ctx, data) do
+    ctx = %{ctx | deep_ahead: false}
+
+    now_glyphs =
+      if data["hours"] do
+        ctx
+        |> hour_glyphs(0, ctx.i0)
+        |> Map.new(fn {key, value} -> {"hours[0]." <> key, value} end)
+      else
+        %{}
+      end
+
+    [
+      fn ctx -> {:ok, %{"is_day" => ctx.is_day, "phase" => ctx.phase, "art" => ctx.art}} end,
+      &sun_block/1,
+      &headline_block/1
+    ]
+    |> Enum.reduce(now_glyphs, fn block, acc ->
+      Map.merge(acc, run_block(fn -> block.(ctx) end))
+    end)
+  end
+
+  # When the art variant changes, the other hours and the days switch to the
+  # matching glyph the payload already carries (`{"key": …}` copies it).
+  defp item_glyphs(art, art, _data), do: %{}
+
+  defp item_glyphs(_from, to, data) do
+    hours = Enum.drop(Enum.with_index(data["hours"] || []), 1)
+    days = Enum.with_index(data["week"] || [])
+
+    for {list, items} <- [{"hours", hours}, {"week", days}],
+        {item, index} <- items,
+        path = "#{list}[#{index}]",
+        {key, value} <- item_glyph_refs(to, item, path),
+        into: %{},
+        do: {key, value}
+  end
+
+  defp item_glyph_refs("light", %{"glyph_light" => _}, path),
+    do: [{path <> ".glyph", %{"key" => "data.#{path}.glyph_light"}}]
+
+  defp item_glyph_refs("deep", %{"glyph_deep" => _}, path) do
+    [
+      {path <> ".glyph", %{"key" => "data.#{path}.glyph_deep"}},
+      {path <> ".glyph_light", %{"key" => "data.#{path}.glyph"}}
+    ]
+  end
+
+  defp item_glyph_refs(_art, _item, _path), do: []
+
+  # Entries apply over the payload (they do not stack): every value that
+  # differs from it, nil for what it has and the entry does not.
+  defp changes(values, snapshot) do
+    (Map.keys(values) ++ Map.keys(snapshot))
+    |> Enum.uniq()
+    |> Enum.reject(&(Map.get(values, &1) == Map.get(snapshot, &1)))
+    |> Map.new(&{&1, Map.get(values, &1)})
   end
 
   defp hours_block(%{hourly: hourly, i0: i0} = ctx) when is_integer(i0) do
@@ -1228,20 +1440,30 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
         do: ctx.is_day,
         else: hourly_at(hourly, "is_day", i)
 
-    glyphs(code, is_day, ctx.art)
+    # Clear skies around sunrise and sunset take the dawn and dusk glyphs.
+    phase =
+      if k == 0,
+        do: ctx.phase,
+        else: phase_at(ctx.events, parse_time(hourly_at(hourly, "time", i)), is_day)
+
+    glyphs(ctx, code, is_day, phase)
   end
 
   # Navy glyphs suit the light grounds of the temperature theme, but the
   # template's night and brand themes are always dark, so deep days also carry
   # the light glyph (`theme` is template-only, not part of the discriminator).
-  defp glyphs(code, is_day, "deep") do
-    %{
-      "glyph" => Glyphs.uri(code, is_day, "deep"),
-      "glyph_light" => Glyphs.uri(code, is_day, "light")
-    }
-  end
+  defp glyphs(ctx, code, is_day, phase) do
+    name = Glyphs.name(code, is_day, phase)
 
-  defp glyphs(code, is_day, art), do: %{"glyph" => Glyphs.uri(code, is_day, art)}
+    variants =
+      if ctx.art == "deep",
+        do: %{"glyph" => Glyphs.uri(name, "deep"), "glyph_light" => Glyphs.uri(name, "light")},
+        else: %{"glyph" => Glyphs.uri(name, "light")}
+
+    if ctx.deep_ahead,
+      do: Map.put(variants, "glyph_deep", Glyphs.uri(name, "deep")),
+      else: variants
+  end
 
   defp stem_pct(temperature, {low, high}) when is_number(temperature) do
     if high == low, do: 50, else: round(15 + 70 * (temperature - low) / (high - low))
@@ -1285,7 +1507,7 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
           }),
           capsule(high, low, range)
         )
-        |> Map.merge(glyphs(code, 1, ctx.art))
+        |> Map.merge(glyphs(ctx, code, 1, nil))
       end)
 
     if week == [], do: :skip, else: {:ok, %{"week" => week}}

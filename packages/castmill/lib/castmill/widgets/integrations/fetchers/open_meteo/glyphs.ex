@@ -10,7 +10,7 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo.Glyphs do
   """
 
   @dir Path.expand("../../../../../../priv/static/widgets/weather/art/mini", __DIR__)
-  @names ~w(clear-day clear-night partly-day partly-night cloudy fog drizzle rain sleet snow storm unknown)
+  @names ~w(clear-day clear-night partly-day partly-night dawn dusk cloudy fog drizzle rain sleet snow storm unknown)
 
   for name <- @names do
     @external_resource Path.join(@dir, name <> ".svg")
@@ -45,10 +45,25 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo.Glyphs do
   (`0` means night; anything else means day) and art variant (`"light"` or
   `"deep"`).
   """
-  def uri(code, is_day, art) do
+  def uri(code, is_day, art), do: uri(name(code, is_day), art)
+
+  @doc "Returns the data URI of a mini glyph by name and art variant."
+  def uri(name, art) do
     variant = if art == "deep", do: "deep", else: "light"
-    @uris |> Map.fetch!(name(code, is_day)) |> Map.fetch!(variant)
+    @uris |> Map.fetch!(name) |> Map.fetch!(variant)
   end
+
+  @doc """
+  Maps a WMO weather code to a mini glyph name, given the daylight `phase`:
+  clear and mostly clear skies at "dawn" or "dusk" (around sunrise and
+  sunset) show the sun on the horizon. Partly cloudy skies keep their cloud,
+  like the template's main weather picture, which only uses the horizon sun
+  for clear and mostly clear skies.
+  """
+  def name(code, _is_day, phase) when code in [0, 1] and phase in ["dawn", "dusk"],
+    do: phase
+
+  def name(code, is_day, _phase), do: name(code, is_day)
 
   @doc "Maps a WMO weather code to a mini glyph name."
   def name(0, 0), do: "clear-night"

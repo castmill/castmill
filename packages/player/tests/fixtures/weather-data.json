@@ -120,6 +120,184 @@
   "hilo": "H 22° · L 10°",
   "sun_up": true,
   "freezing": 0,
+  "$at": [
+    {
+      "from": 1796916600000,
+      "set": {
+        "phase": "dusk",
+        "sun_x_pct": 89.2,
+        "sun_y_pct": 76.4
+      }
+    },
+    {
+      "from": 1796918400000,
+      "set": {
+        "art": "light",
+        "hours[0].glyph": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHBhdGggdHJhbnNmb3JtPSJ0cmFuc2xhdGUoLTMgLTUuMTIpIHNjYWxlKC4xOCkiIGQ9Ik00MSAxMDRhMjcgMjcgMCAxIDEgNTQgMGEyNyAyNyAwIDEgMSAtNTQgMHpNNzIgODdhMzggMzggMCAxIDEgNzYgMGEzOCAzOCAwIDEgMSAtNzYgMHpNMTI4IDExNmEyNCAyNCAwIDEgMSA0OCAwYTI0IDI0IDAgMSAxIC00OCAwek00OCAxMDBIMTUyYTIwIDIwIDAgMCAxIDAgNDBINDhhMjAgMjAgMCAwIDEgMCAtNDB6IiBmaWxsPSIjRkZGRkZGIiBmaWxsLW9wYWNpdHk9Ii42Ii8+PHBhdGggdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNCA0Ljg4KSBzY2FsZSgwLjIyKSIgZD0iTTQxIDEwNGEyNyAyNyAwIDEgMSA1NCAwYTI3IDI3IDAgMSAxIC01NCAwek03MiA4N2EzOCAzOCAwIDEgMSA3NiAwYTM4IDM4IDAgMSAxIC03NiAwek0xMjggMTE2YTI0IDI0IDAgMSAxIDQ4IDBhMjQgMjQgMCAxIDEgLTQ4IDB6TTQ4IDEwMEgxNTJhMjAgMjAgMCAwIDEgMCA0MEg0OGEyMCAyMCAwIDAgMSAwIC00MHoiIGZpbGw9IiNGRkZGRkYiLz48cGF0aCB0cmFuc2Zvcm09InRyYW5zbGF0ZSg0IDQuODgpIHNjYWxlKDAuMjIpIiBkPSJNMjguOTIgMTI2SDE3My44MkEyNCAyNCAwIDAgMSAxNTIgMTQwSDQ4QTIwIDIwIDAgMCAxIDI4LjkyIDEyNnoiIGZpbGw9IiMwQjFCM0EiIGZpbGwtb3BhY2l0eT0iLjE0Ii8+PC9zdmc+Cg==",
+        "hours[0].glyph_light": null,
+        "hours[1].glyph": {
+          "key": "data.hours[1].glyph_light"
+        },
+        "hours[2].glyph": {
+          "key": "data.hours[2].glyph_light"
+        },
+        "hours[3].glyph": {
+          "key": "data.hours[3].glyph_light"
+        },
+        "hours[4].glyph": {
+          "key": "data.hours[4].glyph_light"
+        },
+        "hours[5].glyph": {
+          "key": "data.hours[5].glyph_light"
+        },
+        "is_day": 0,
+        "phase": "dusk",
+        "sun_caption": "Sunrise",
+        "sun_time": "08:00",
+        "sun_up": false,
+        "sun_x_pct": null,
+        "sun_y_pct": null,
+        "week[0].glyph": {
+          "key": "data.week[0].glyph_light"
+        },
+        "week[1].glyph": {
+          "key": "data.week[1].glyph_light"
+        },
+        "week[2].glyph": {
+          "key": "data.week[2].glyph_light"
+        },
+        "week[3].glyph": {
+          "key": "data.week[3].glyph_light"
+        },
+        "week[4].glyph": {
+          "key": "data.week[4].glyph_light"
+        },
+        "week[5].glyph": {
+          "key": "data.week[5].glyph_light"
+        },
+        "week[6].glyph": {
+          "key": "data.week[6].glyph_light"
+        }
+      }
+    },
+    {
+      "from": 1796920200000,
+      "set": {
+        "art": "light",
+        "hours[0].glyph": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHBhdGggdHJhbnNmb3JtPSJ0cmFuc2xhdGUoLTMgLTUuMTIpIHNjYWxlKC4xOCkiIGQ9Ik00MSAxMDRhMjcgMjcgMCAxIDEgNTQgMGEyNyAyNyAwIDEgMSAtNTQgMHpNNzIgODdhMzggMzggMCAxIDEgNzYgMGEzOCAzOCAwIDEgMSAtNzYgMHpNMTI4IDExNmEyNCAyNCAwIDEgMSA0OCAwYTI0IDI0IDAgMSAxIC00OCAwek00OCAxMDBIMTUyYTIwIDIwIDAgMCAxIDAgNDBINDhhMjAgMjAgMCAwIDEgMCAtNDB6IiBmaWxsPSIjRkZGRkZGIiBmaWxsLW9wYWNpdHk9Ii42Ii8+PHBhdGggdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNCA0Ljg4KSBzY2FsZSgwLjIyKSIgZD0iTTQxIDEwNGEyNyAyNyAwIDEgMSA1NCAwYTI3IDI3IDAgMSAxIC01NCAwek03MiA4N2EzOCAzOCAwIDEgMSA3NiAwYTM4IDM4IDAgMSAxIC03NiAwek0xMjggMTE2YTI0IDI0IDAgMSAxIDQ4IDBhMjQgMjQgMCAxIDEgLTQ4IDB6TTQ4IDEwMEgxNTJhMjAgMjAgMCAwIDEgMCA0MEg0OGEyMCAyMCAwIDAgMSAwIC00MHoiIGZpbGw9IiNGRkZGRkYiLz48cGF0aCB0cmFuc2Zvcm09InRyYW5zbGF0ZSg0IDQuODgpIHNjYWxlKDAuMjIpIiBkPSJNMjguOTIgMTI2SDE3My44MkEyNCAyNCAwIDAgMSAxNTIgMTQwSDQ4QTIwIDIwIDAgMCAxIDI4LjkyIDEyNnoiIGZpbGw9IiMwQjFCM0EiIGZpbGwtb3BhY2l0eT0iLjE0Ii8+PC9zdmc+Cg==",
+        "hours[0].glyph_light": null,
+        "hours[1].glyph": {
+          "key": "data.hours[1].glyph_light"
+        },
+        "hours[2].glyph": {
+          "key": "data.hours[2].glyph_light"
+        },
+        "hours[3].glyph": {
+          "key": "data.hours[3].glyph_light"
+        },
+        "hours[4].glyph": {
+          "key": "data.hours[4].glyph_light"
+        },
+        "hours[5].glyph": {
+          "key": "data.hours[5].glyph_light"
+        },
+        "is_day": 0,
+        "phase": "night",
+        "sun_caption": "Sunrise",
+        "sun_time": "08:00",
+        "sun_up": false,
+        "sun_x_pct": null,
+        "sun_y_pct": null,
+        "week[0].glyph": {
+          "key": "data.week[0].glyph_light"
+        },
+        "week[1].glyph": {
+          "key": "data.week[1].glyph_light"
+        },
+        "week[2].glyph": {
+          "key": "data.week[2].glyph_light"
+        },
+        "week[3].glyph": {
+          "key": "data.week[3].glyph_light"
+        },
+        "week[4].glyph": {
+          "key": "data.week[4].glyph_light"
+        },
+        "week[5].glyph": {
+          "key": "data.week[5].glyph_light"
+        },
+        "week[6].glyph": {
+          "key": "data.week[6].glyph_light"
+        }
+      }
+    },
+    {
+      "from": 1796974200000,
+      "set": {
+        "art": "light",
+        "hours[0].glyph": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHBhdGggdHJhbnNmb3JtPSJ0cmFuc2xhdGUoLTMgLTUuMTIpIHNjYWxlKC4xOCkiIGQ9Ik00MSAxMDRhMjcgMjcgMCAxIDEgNTQgMGEyNyAyNyAwIDEgMSAtNTQgMHpNNzIgODdhMzggMzggMCAxIDEgNzYgMGEzOCAzOCAwIDEgMSAtNzYgMHpNMTI4IDExNmEyNCAyNCAwIDEgMSA0OCAwYTI0IDI0IDAgMSAxIC00OCAwek00OCAxMDBIMTUyYTIwIDIwIDAgMCAxIDAgNDBINDhhMjAgMjAgMCAwIDEgMCAtNDB6IiBmaWxsPSIjRkZGRkZGIiBmaWxsLW9wYWNpdHk9Ii42Ii8+PHBhdGggdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNCA0Ljg4KSBzY2FsZSgwLjIyKSIgZD0iTTQxIDEwNGEyNyAyNyAwIDEgMSA1NCAwYTI3IDI3IDAgMSAxIC01NCAwek03MiA4N2EzOCAzOCAwIDEgMSA3NiAwYTM4IDM4IDAgMSAxIC03NiAwek0xMjggMTE2YTI0IDI0IDAgMSAxIDQ4IDBhMjQgMjQgMCAxIDEgLTQ4IDB6TTQ4IDEwMEgxNTJhMjAgMjAgMCAwIDEgMCA0MEg0OGEyMCAyMCAwIDAgMSAwIC00MHoiIGZpbGw9IiNGRkZGRkYiLz48cGF0aCB0cmFuc2Zvcm09InRyYW5zbGF0ZSg0IDQuODgpIHNjYWxlKDAuMjIpIiBkPSJNMjguOTIgMTI2SDE3My44MkEyNCAyNCAwIDAgMSAxNTIgMTQwSDQ4QTIwIDIwIDAgMCAxIDI4LjkyIDEyNnoiIGZpbGw9IiMwQjFCM0EiIGZpbGwtb3BhY2l0eT0iLjE0Ii8+PC9zdmc+Cg==",
+        "hours[0].glyph_light": null,
+        "hours[1].glyph": {
+          "key": "data.hours[1].glyph_light"
+        },
+        "hours[2].glyph": {
+          "key": "data.hours[2].glyph_light"
+        },
+        "hours[3].glyph": {
+          "key": "data.hours[3].glyph_light"
+        },
+        "hours[4].glyph": {
+          "key": "data.hours[4].glyph_light"
+        },
+        "hours[5].glyph": {
+          "key": "data.hours[5].glyph_light"
+        },
+        "is_day": 0,
+        "phase": "dawn",
+        "sun_caption": "Sunrise",
+        "sun_time": "08:00",
+        "sun_up": false,
+        "sun_x_pct": null,
+        "sun_y_pct": null,
+        "week[0].glyph": {
+          "key": "data.week[0].glyph_light"
+        },
+        "week[1].glyph": {
+          "key": "data.week[1].glyph_light"
+        },
+        "week[2].glyph": {
+          "key": "data.week[2].glyph_light"
+        },
+        "week[3].glyph": {
+          "key": "data.week[3].glyph_light"
+        },
+        "week[4].glyph": {
+          "key": "data.week[4].glyph_light"
+        },
+        "week[5].glyph": {
+          "key": "data.week[5].glyph_light"
+        },
+        "week[6].glyph": {
+          "key": "data.week[6].glyph_light"
+        }
+      }
+    },
+    {
+      "from": 1796976000000,
+      "set": {
+        "phase": "dawn",
+        "sun_x_pct": 10.0,
+        "sun_y_pct": 92.0
+      }
+    },
+    {
+      "from": 1796977800000,
+      "set": {
+        "sun_x_pct": 10.8,
+        "sun_y_pct": 76.4
+      }
+    }
+  ],
   "phase": "day",
   "v": 2,
   "labels": {
