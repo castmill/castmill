@@ -222,6 +222,32 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
       refute action.error =~ "s3cret"
     end
 
+    test "URLs with extra leading slashes keep no password in the activity log", ctx do
+      %{"widget" => %{"id" => id}} = create(ctx.secret)
+
+      for url <- [
+            "https:///user:pa55word@files.example.com/logo.png",
+            "///user:pa55word@files.example.com/logo.png",
+            "https:/user:pa55word@files.example.com/logo.png",
+            "https:user:pa55word@files.example.com/logo.png"
+          ] do
+        ctx.secret
+        |> call_tool("patch_widget_draft", %{
+          "widget_id" => id,
+          "base_revision" => 0,
+          "ops" => [%{"op" => "replace", "path" => "x" <> url, "value" => url}]
+        })
+        |> error_text()
+
+        assert %{data: [action | _]} =
+                 Agents.list_actions(ctx.organization.id, %{"agent_id" => ctx.agent.id})
+
+        assert Jason.encode!(action.arguments) =~ "files.example.com/logo.png"
+        refute Jason.encode!(action.arguments) =~ "pa55word"
+        refute action.error =~ "pa55word"
+      end
+    end
+
     test "scheme-relative URLs are redacted like URLs with a scheme" do
       assert CastmillWeb.MCP.Server.redact_url_parts(
                "see //u:p@h.example/x?sig=1#f //h2/y?s=2",
@@ -244,7 +270,20 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
       for {url, redacted} <- [
             {~S"\\u:pw@h/x?sig=s3cret", ~S"\\h/x?[REDACTED]"},
             {~S"/\h/x?sig=s3cret#t", ~S"/\h/x?[REDACTED]#[REDACTED]"},
-            {~S"https:\\u:pw@h\x?sig=s3cret", ~S"https:\\h\x?[REDACTED]"}
+            {~S"https:\\u:pw@h\x?sig=s3cret", ~S"https:\\h\x?[REDACTED]"},
+            # Browsers skip extra leading slashes too.
+            {"https:///u:s3cret@h/x", "https:///h/x"},
+            {"///u:s3cret@h/x", "///h/x"},
+            {~S"https:/\\/u:s3cret@h/x", ~S"https:/\\/h/x"},
+            # After a special scheme they read an authority after any number
+            # of slashes, even none.
+            {"https:/u:s3cret@h/x?sig=s3cret", "https:/h/x?[REDACTED]"},
+            {"https:u:s3cret@h/x", "https:h/x"},
+            {"ws:\\u:s3cret@h", "ws:\\h"},
+            # They also drop tabs and newlines anywhere in a URL.
+            {"https://u:s3\tcret@h/x", "https://h/x"},
+            {"https://u:s3cret\n@h/x", "https://h/x"},
+            {"https:/\t/u:s3cret@h/x", "https:/\t/h/x"}
           ] do
         assert CastmillWeb.MCP.Server.redact_url_parts(url, false) == redacted
         refute CastmillWeb.MCP.Server.redact_text([], "bad " <> url) =~ "s3cret"

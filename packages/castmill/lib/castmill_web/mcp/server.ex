@@ -407,21 +407,30 @@ defmodule CastmillWeb.MCP.Server do
   # (network-path) references such as `//host/x?sig=1` are URLs too, so a
   # `//` in an authority or path also starts a new URL. Browsers read a
   # backslash as a slash in such URLs (`\\host/x`, `/\host/x`,
-  # `https:\\host\x`), so any two slashes or backslashes count as `//`,
-  # and a backslash ends the authority like a slash. Matches never overlap,
-  # the possessive quantifiers and the bounded lookahead keep the scan a
-  # single linear pass.
+  # `https:\\host\x`), and skip any extra ones (`https:///u:p@host/x`), so
+  # any run of two or more slashes or backslashes counts as `//`, and a
+  # backslash ends the authority like a slash. After a special scheme
+  # (http, https, ws, wss, ftp, file) browsers read an authority after any
+  # number of slashes, even none (`https:u:p@host/x`), so such a scheme
+  # always starts a URL. Browsers also drop tabs and newlines anywhere in a
+  # URL, so only other whitespace ends one. Matches never overlap, the
+  # possessive quantifiers and the bounded lookahead keep the scan a single
+  # linear pass.
   @url_in_text ~r/
-    (?:[a-z][a-z0-9+.-]{0,31}:)?[\/\\]{2}
-    (?:(?![\/\\]{2}|[a-z][a-z0-9+.-]{0,31}:[\/\\]{2})(?:\\.|[^\s"\\?\#]))*+
-    (?:\?(?:\\.|[^\s"\\\#])*+)?
-    (?:\#(?:\\.|[^\s"\\])*+)?
+    (?:(?:https?|wss?|ftp|file):[\/\\\t\n\r]*+
+      |(?:[a-z][a-z0-9+.-]{0,31}:)?[\/\\][\t\n\r]*+[\/\\][\/\\\t\n\r]*+)
+    (?:(?![\/\\]{2}|[a-z][a-z0-9+.-]{0,31}:[\/\\]{2}|(?:https?|wss?|ftp|file):)
+      (?:\\.|[^\x20\x0B\x0C"\\?\#]))*+
+    (?:\?(?:\\.|[^\x20\x0B\x0C"\\\#])*+)?
+    (?:\#(?:\\.|[^\x20\x0B\x0C"\\])*+)?
   /ix
 
   @doc false
   def redact_url_parts(text, clipped? \\ true) do
     Regex.replace(@url_in_text, text, fn url ->
-      [scheme, slashes, rest] = Regex.split(~r/[\/\\]{2}/, url, parts: 2, include_captures: true)
+      [_, scheme, slashes, rest] =
+        Regex.run(~r/^([a-z][a-z0-9+.-]*:)?([\/\\\t\n\r]*)(.*)$/is, url)
+
       {authority, tail} = split_at_any(rest, ["/", "\\", "?", "#"])
 
       authority =
