@@ -51,6 +51,8 @@ defmodule Castmill.Widgets.TemplateLint do
   @css_break @table["cssBreak"]
   @render_budget {__MODULE__, :render_budget}
   @outcome_budget {__MODULE__, :outcome_budget}
+  # The outcomes only known on the player (`outcomes`).
+  @unknowns [:unknown, :inherited]
   @too_complex {__MODULE__, :too_complex}
   # The css findings rendered from bindings or found in style maps read from list elements,
   # which give way past the render budget.
@@ -478,7 +480,7 @@ defmodule Castmill.Widgets.TemplateLint do
     do:
       for(
         {v, _at, _w} = found <- outcomes(value, path, walked, elements),
-        v != :unknown,
+        v not in @unknowns,
         do: found
       )
 
@@ -486,9 +488,9 @@ defmodule Castmill.Widgets.TemplateLint do
   # unless it is a binding, else what its switch cases, cond branches and reachable first
   # entries (`resolved_children`) can resolve to, and what a key binding reads
   # (`element_reads`), plus :unknown for anything else: data, or what a binding resolves
-  # to besides its literals (such as `undefined`; see `beyond_children?`), which may be
+  # to besides its literals (such as `undefined`; see `beyond_children`), which may be
   # empty and which a `$` key may fail to read (a list, concat or fmt builds an array or
-  # a string, so it reaches no literal map). `walked`: `binding` checks the bindings in
+  # a string, so it reaches no literal map), or :inherited when that is never empty. `walked`: `binding` checks the bindings in
   # the value as non-data; a key's `default` it never walks. `elements`: what a list
   # `item` resolves against, nil when the list elements are data (or outside an item).
   defp outcomes(value, path, walked, elements \\ nil) do
@@ -507,19 +509,35 @@ defmodule Castmill.Widgets.TemplateLint do
           children = resolved_children(value, path, walked, elements)
           found = for {_at, _child, found} <- children, outcome <- found, do: outcome
 
-          if beyond_children?(value, children),
-            do: [{:unknown, path, walked} | found],
-            else: found
+          case beyond_children(value, children) do
+            nil -> found
+            beyond -> [{beyond, path, walked} | found]
+          end
       end
     )
   end
 
-  # Whether a binding may resolve to something besides what its children resolve to: a
-  # `first` only when its last reached entry may be empty (it returns `undefined` when
-  # every entry is), any other kind always.
-  defp beyond_children?(value, children) do
-    binding_kind(value) != "first" or children == [] or
-      may_be_empty?(children |> List.last() |> elem(2))
+  # What a binding may resolve to besides what its children resolve to, if anything:
+  # `undefined` (:unknown) from a `first` only when its last reached entry may be empty,
+  # from a switch without a `default` case and from a cond without both `then` and `else`;
+  # else (:inherited, never empty) a value a switch with a `default` reads by a label
+  # every object inherits (`in` reads `Object.prototype`); anything (:unknown) from other
+  # kinds.
+  defp beyond_children(value, children) do
+    case {binding_kind(value), value} do
+      {"first", _} ->
+        if children == [] or may_be_empty?(children |> List.last() |> elem(2)),
+          do: :unknown
+
+      {"switch", %{"switch" => %{"cases" => %{"default" => _}}}} ->
+        :inherited
+
+      {"cond", %{"cond" => %{"then" => _, "else" => _}}} ->
+        nil
+
+      _ ->
+        :unknown
+    end
   end
 
   # Listing outcomes costs one unit of a budget of `renderedBytes` per check for each
@@ -606,7 +624,7 @@ defmodule Castmill.Widgets.TemplateLint do
             Enum.reduce(found, {[], MapSet.new(), fails}, fn {value, at, walked},
                                                              {next, seen, fails} ->
               known =
-                value != :unknown and is_map(value) and not String.contains?(step, "[") and
+                value not in @unknowns and is_map(value) and not String.contains?(step, "[") and
                   step != "__proto__" and not Map.has_key?(value, "__proto__")
 
               cond do
@@ -619,7 +637,7 @@ defmodule Castmill.Widgets.TemplateLint do
                 known ->
                   {next, seen, true}
 
-                value == :unknown ->
+                value in @unknowns ->
                   {[{:unknown, at, walked} | next], seen, true}
 
                 true ->
@@ -706,7 +724,7 @@ defmodule Castmill.Widgets.TemplateLint do
           false,
           if(read_elements, do: elements)
         ),
-      else: for({v, _at, _w} = found <- elements || [], v != :unknown, do: found)
+      else: for({v, _at, _w} = found <- elements || [], v not in @unknowns, do: found)
   end
 
   # The literal elements a list binding reads (`resolveListBinding`): its literal items,

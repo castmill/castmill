@@ -953,6 +953,55 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     refute Repo.get(Widget, widget.id)
   end
 
+  test "an upload whose tracker a release forgets before it locks tracks it again", %{
+    organization: organization
+  } do
+    org_id = organization.id
+    test_pid = self()
+
+    {:ok, %{widget: widget}} =
+      Authoring.create_widget(org_id, nil, %{"name" => "Tracked", "starter" => "announcement"})
+
+    key = Packages.asset_key(widget.slug, "assets/images/logo.png", @png)
+
+    # Another session holds the organization, so the upload waits there after
+    # tracking its key and before taking the slug's asset lock.
+    holder = start_holder()
+    Postgrex.query!(holder, "BEGIN", [])
+
+    Postgrex.query!(holder, "SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [
+      Ecto.UUID.dump!(org_id)
+    ])
+
+    upload =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        # Whether the stored file has a tracker a later sweep could reclaim it by,
+        # were the upload to die before committing.
+        Castmill.PublicStorage.Fake.on_put(fn ->
+          tracked = Repo.exists?(from(a in WidgetDeferredAsset, where: a.key == ^key))
+          send(test_pid, {:tracked_when_stored, tracked})
+        end)
+
+        send(test_pid, {:session, session()})
+        Authoring.put_asset(org_id, nil, widget.id, "images", "logo", "logo.png", @png)
+      end)
+
+    assert_receive {:session, upload_session}, 5_000
+    await_waiting([upload_session])
+    assert Repo.exists?(from(a in WidgetDeferredAsset, where: a.key == ^key))
+
+    # A release of the slug finds the key unused (nothing stored or uses it yet).
+    assert :ok = Packages.release_assets(widget.slug, [], delete: fn _key -> :ok end)
+    refute Repo.exists?(from(a in WidgetDeferredAsset, where: a.key == ^key))
+
+    Postgrex.query!(holder, "COMMIT", [])
+
+    assert {:ok, _} = Task.await(upload, 10_000)
+    assert_received {:tracked_when_stored, true}
+  end
+
   test "a clone and the organization's deletion are serialized, without deadlock", %{
     organization: organization
   } do

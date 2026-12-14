@@ -1133,6 +1133,52 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
              )
   end
 
+  test "an unknown category is refused before its key is tracked or stored", ctx do
+    widget = create(ctx)
+
+    for category <- ["../../other/x", "unknown"] do
+      assert {:error, {:invalid_asset, "Unknown asset category" <> _}} =
+               Authoring.put_asset(
+                 ctx.organization.id,
+                 ctx.user.id,
+                 widget.id,
+                 category,
+                 "logo",
+                 "a.png",
+                 image(1)
+               )
+    end
+
+    refute Repo.exists?(
+             from(a in Castmill.Widgets.WidgetDeferredAsset, where: a.slug == ^widget.slug)
+           )
+
+    assert Castmill.PublicStorage.Fake.files() == %{}
+  end
+
+  test "a filename with a disallowed extension is refused before its key is built", ctx do
+    widget = create(ctx)
+
+    for filename <- ["a.\\x", "a.\0", "a.exe", "a"] do
+      assert {:error, {:invalid_asset, "images must be one of" <> _}} =
+               Authoring.put_asset(
+                 ctx.organization.id,
+                 ctx.user.id,
+                 widget.id,
+                 "images",
+                 "logo",
+                 filename,
+                 image(1)
+               )
+    end
+
+    refute Repo.exists?(
+             from(a in Castmill.Widgets.WidgetDeferredAsset, where: a.slug == ^widget.slug)
+           )
+
+    assert Castmill.PublicStorage.Fake.files() == %{}
+  end
+
   test "removing a deleted widget's asset URL from a draft releases the asset", ctx do
     source = create(ctx)
     {:ok, %{draft: source_draft}} = put(ctx, source, "logo", image(10))

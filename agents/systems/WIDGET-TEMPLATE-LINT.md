@@ -95,7 +95,8 @@ Notes on the choices:
   not bindings. The entries of every array the opt can resolve to are
   checked at their own paths: a literal array, or one a binding returns as
   is (switch cases, cond branches, the `first` entries up to one that
-  cannot be empty, a key's `default` when it is a literal array: the player
+  cannot be empty — a switch with a `default` case or a cond with both
+  `then` and `else` is empty only when one of its cases is —, a key's `default` when it is a literal array: the player
   returns a default as is, so a binding there is never resolved), so
   `{switch: {..., cases: {default: [{style: {inset: '0'}}]}}}` reports
   `.../switch/cases/default/0/style/inset`. A `list` without a string

@@ -870,20 +870,18 @@ defmodule Castmill.Widgets.Authoring do
   Returns `{:ok, %{draft, report, reference}}` or `{:error, reason}`:
   `:not_found`, `{:invalid_asset, message}`, `:asset_in_use`, `:quota_exceeded`,
   `:network_storage_exceeded`, `{:invalid_document, message}` (the manifest
-  entry would take the draft over the budget of ops) or a storage error.
+  entry would take the draft over the budget of ops), `:assets_untracked`
+  (cleanups of the widget's assets kept racing it; retry) or a storage error.
   """
   def put_asset(organization_id, actor_id, widget_id, category, name, filename, body) do
-    with :ok <- valid_asset_name(category, name) do
+    with :ok <- valid_asset_name(category, name, filename) do
       ext = filename |> Path.extname() |> String.downcase()
       # The whole name keeps paths unique ("logo" and "logo.png" are two assets).
       path = "assets/#{category}/#{name}#{ext}"
       # The key is tracked before storing it, so a failure (or a crash) before
       # the manifest commits can't leave the stored file behind.
-      track = fn %{slug: slug} ->
-        Packages.track_assets(slug, [Packages.asset_key(slug, path, body)])
-      end
-
-      locks = [assets: :exclusive, quota: organization_id, before: track]
+      track = fn %{slug: slug} -> [Packages.asset_key(slug, path, body)] end
+      locks = [assets: :exclusive, quota: organization_id, track: track]
 
       # The content is checked once the widget is known to be the caller's.
       with_own_widget(organization_id, widget_id, :share, locks, fn %{slug: slug} = widget ->
@@ -1035,16 +1033,19 @@ defmodule Castmill.Widgets.Authoring do
     end
   end
 
-  defp valid_asset_name(category, name) when is_binary(category) and is_binary(name) do
+  # The category, name and extension end up in the asset's path and storage
+  # key, so they are checked before either is built.
+  defp valid_asset_name(category, name, filename) when is_binary(category) and is_binary(name) do
     if name =~ ~r/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$/,
-      do: :ok,
+      do: invalid_asset(PackageProcessor.validate_asset_type(category, filename)),
       else: {:error, {:invalid_asset, "name must be letters, digits, _, - or . (64 at most)"}}
   end
 
-  defp valid_asset_name(category, _name) when not is_binary(category),
+  defp valid_asset_name(category, _name, _filename) when not is_binary(category),
     do: {:error, {:invalid_asset, "category is required"}}
 
-  defp valid_asset_name(_category, _name), do: {:error, {:invalid_asset, "name is required"}}
+  defp valid_asset_name(_category, _name, _filename),
+    do: {:error, {:invalid_asset, "name is required"}}
 
   defp invalid_asset({:error, message}), do: {:error, {:invalid_asset, message}}
   defp invalid_asset(ok), do: ok
@@ -1337,43 +1338,54 @@ defmodule Castmill.Widgets.Authoring do
   # The ownership is checked again on the locked row (a transfer,
   # `Widgets.set_widget_scope/2`, locks it for update), so it holds until
   # commit. `fun` returns the result or rolls back. Returns `{:ok, result}` or
-  # `{:error, reason}` (`:not_found` when not owned). `before:` (opts) is
-  # called with the widget, as read before, ahead of the transaction.
+  # `{:error, reason}` (`:not_found` when not owned). `track:` (opts, with
+  # `assets: :exclusive`) gives the storage keys the transaction may store,
+  # tracked ahead of it (`Packages.with_tracked_assets/4`).
   defp with_own_widget(organization_id, widget_id, lock, opts \\ [], fun) do
+    with %Widget{} = widget <-
+           Widgets.get_organization_widget(organization_id, widget_id) || {:error, :not_found} do
+      keys = if track = opts[:track], do: track.(widget), else: []
+
+      Packages.with_tracked_assets(widget.slug, keys, fn ->
+        own_widget_transaction(organization_id, widget, lock, opts, keys, fun)
+      end)
+    end
+  end
+
+  defp own_widget_transaction(organization_id, widget, lock, opts, keys, fun) do
     references = Keyword.get(opts, :references, fn _widget -> nil end)
     exclusive = opts[:assets] == :exclusive
 
-    with %Widget{} = widget <-
-           Widgets.get_organization_widget(organization_id, widget_id) || {:error, :not_found} do
-      with before when is_function(before, 1) <- opts[:before], do: before.(widget)
+    Repo.transaction(fn ->
+      lock_organization(organization_id)
 
-      Repo.transaction(fn ->
-        lock_organization(organization_id)
+      Packages.lock_snapshot(
+        fn locked ->
+          case Widgets.get_organization_widget(organization_id, widget.id, lock: lock) do
+            %Widget{} = widget ->
+              {_draft, dirs} = snapshot_draft(widget, locked)
+              dirs = dirs ++ Packages.asset_dirs(references.(widget))
+              # Its own slug too (its holders lock this row), before waiting for any.
+              {widget, if(dirs == [], do: [], else: ["widget-assets/#{widget.slug}/" | dirs])}
 
-        Packages.lock_snapshot(
-          fn locked ->
-            case Widgets.get_organization_widget(organization_id, widget.id, lock: lock) do
-              %Widget{} = widget ->
-                {_draft, dirs} = snapshot_draft(widget, locked)
-                dirs = dirs ++ Packages.asset_dirs(references.(widget))
-                # Its own slug too (its holders lock this row), before waiting for any.
-                {widget, if(dirs == [], do: [], else: ["widget-assets/#{widget.slug}/" | dirs])}
+            nil ->
+              {nil, []}
+          end
+        end,
+        if(exclusive or opts[:quota], do: [widget.slug], else: []),
+        share: not exclusive,
+        exclusive: if(exclusive, do: [widget.slug], else: []),
+        quota: opts[:quota]
+      )
+      |> case do
+        {%Widget{} = widget, _dirs} ->
+          Packages.assert_tracked(widget.slug, keys)
+          fun.(widget)
 
-              nil ->
-                {nil, []}
-            end
-          end,
-          if(exclusive or opts[:quota], do: [widget.slug], else: []),
-          share: not exclusive,
-          exclusive: if(exclusive, do: [widget.slug], else: []),
-          quota: opts[:quota]
-        )
-        |> case do
-          {%Widget{} = widget, _dirs} -> fun.(widget)
-          {nil, _dirs} -> Repo.rollback(:not_found)
-        end
-      end)
-    end
+        {nil, _dirs} ->
+          Repo.rollback(:not_found)
+      end
+    end)
   end
 
   # Locks the organization (`Organizations.lock_organization/1`) before an
