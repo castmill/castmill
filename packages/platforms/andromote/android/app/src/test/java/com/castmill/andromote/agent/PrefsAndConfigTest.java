@@ -155,14 +155,45 @@ public class PrefsAndConfigTest {
     stray.endTag("a");
     assertAbxRejected(stray.bytes(), "end tag without start");
 
-    AbxWriter twoRoots = new AbxWriter();
-    twoRoots.startTag("a");
-    twoRoots.endTag("a");
-    twoRoots.startTag("a");
-    twoRoots.endTag("a");
-    assertAbxRejected(twoRoots.bytes(), "two root elements");
+    AbxWriter unclosedSibling = new AbxWriter();
+    unclosedSibling.startTag("settings");
+    unclosedSibling.endTag("settings");
+    unclosedSibling.startTag("namespaceHashes");
+    assertAbxRejected(unclosedSibling.bytes(), "unclosed sibling section");
 
     assertAbxRejected(new AbxWriter().bytes(), "empty document");
+  }
+
+  @Test
+  public void parsesSsaidFromAbxWithNamespaceHashesSection() throws Exception {
+    // Layout of AOSP SettingsState: <settings> then a sibling <namespaceHashes> section.
+    AbxWriter w = new AbxWriter();
+    w.token(0, 1);
+    w.startTag("settings");
+    w.attrInt("version", -1);
+    w.startTag("setting");
+    w.attrString("id", "3");
+    w.attrString("name", "10120");
+    w.attrString("value", "3a6f296abd6077f0");
+    w.attrInterned("package", "com.castmill.android.app");
+    w.attrBool("defaultSysSet", false);
+    w.endTag("setting");
+    w.endTag("settings");
+    w.startTag("namespaceHashes");
+    w.startTag("namespaceHash");
+    w.attrString("namespace", "ns");
+    w.attrString("bannedHash", "1234");
+    w.endTag("namespaceHash");
+    w.endTag("namespaceHashes");
+    w.token(1, 1);
+
+    String xml = AbxXml.toXml(w.bytes());
+    assertTrue(
+        xml,
+        xml.endsWith(
+            "</settings><namespaceHashes><namespaceHash namespace=\"ns\" bannedHash=\"1234\">"
+                + "</namespaceHash></namespaceHashes>"));
+    assertEquals("3a6f296abd6077f0", PrefsXml.ssaidFor(xml, "com.castmill.android.app"));
   }
 
   private static void assertAbxRejected(byte[] abx, String what) {

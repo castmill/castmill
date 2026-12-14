@@ -89,8 +89,9 @@ public final class AbxXml {
           break;
         case START_TAG:
           {
+            // Several top-level elements are allowed: SettingsState writes <namespaceHashes>
+            // after </settings>.
             String name = readInterned(in, interned);
-            if (open.isEmpty() && sawRoot) throw new IOException("more than one root element");
             open.add(name);
             sawRoot = true;
             out.append('<').append(name);
