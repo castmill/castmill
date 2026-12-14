@@ -1522,7 +1522,10 @@ defmodule Castmill.Widgets.AuthoringTest do
     test = self()
 
     Packages.release_assets(widget.slug, [key],
-      delete: fn key -> send(test, {:deleted, key}) && :ok end
+      delete: fn key ->
+        send(test, {:deleted, key})
+        :ok
+      end
     )
 
     refute_received {:deleted, ^key}
@@ -1530,7 +1533,10 @@ defmodule Castmill.Widgets.AuthoringTest do
     Repo.delete_all(WidgetDraft)
 
     Packages.release_assets(widget.slug, [key],
-      delete: fn key -> send(test, {:deleted, key}) && :ok end
+      delete: fn key ->
+        send(test, {:deleted, key})
+        :ok
+      end
     )
 
     assert_received {:deleted, ^key}

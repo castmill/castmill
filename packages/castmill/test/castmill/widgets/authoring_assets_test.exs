@@ -474,7 +474,11 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
       })
 
     test = self()
-    delete = fn key -> send(test, {:deleted, key}) && :ok end
+
+    delete = fn key ->
+      send(test, {:deleted, key})
+      :ok
+    end
 
     Packages.release_assets("a-clone", [key], delete: delete)
     refute_received {:deleted, ^key}
@@ -488,7 +492,12 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
 
   test "releasing keeps keys any widget row's icons or fonts reference", ctx do
     test = self()
-    delete = fn key -> send(test, {:deleted, key}) && :ok end
+
+    delete = fn key ->
+      send(test, {:deleted, key})
+      :ok
+    end
+
     icon = "widget-assets/clone-source/0123456789abcdef/icon.png"
     small = "widget-assets/clone-source/1123456789abcdef/small.png"
     font = "widget-assets/clone-source/2123456789abcdef/fonts/a.woff2"
@@ -986,7 +995,12 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
 
   test "releasing keeps keys another widget's draft document references", ctx do
     test = self()
-    delete = fn key -> send(test, {:deleted, key}) && :ok end
+
+    delete = fn key ->
+      send(test, {:deleted, key})
+      :ok
+    end
+
     source = create(ctx)
     {:ok, %{draft: source_draft}} = put(ctx, source, "logo", image(10))
     %{"url" => url, "key" => key} = source_draft.assets["images"]["logo"]
@@ -1074,7 +1088,12 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
 
   test "releasing keeps keys another widget's draft translations or settings reference", ctx do
     test = self()
-    delete = fn key -> send(test, {:deleted, key}) && :ok end
+
+    delete = fn key ->
+      send(test, {:deleted, key})
+      :ok
+    end
+
     translated = "widget-assets/clone-source/0123456789abcdef/images/a.png"
     setting = "widget-assets/clone-source/1123456789abcdef/images/b.png"
     widget = create(ctx)
@@ -1114,7 +1133,12 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
 
   test "releasing keeps keys a widget row's options or data schema references", ctx do
     test = self()
-    delete = fn key -> send(test, {:deleted, key}) && :ok end
+
+    delete = fn key ->
+      send(test, {:deleted, key})
+      :ok
+    end
+
     option = "widget-assets/clone-source/0123456789abcdef/images/a.png"
     data = "widget-assets/clone-source/1123456789abcdef/images/b.png"
 
