@@ -125,15 +125,18 @@ defmodule Castmill.Widgets.Packages do
       widget_data = Map.put(widget_data, "integration", integration)
 
       Repo.transaction(fn ->
+        # The network's organizations and the network first, in the global lock
+        # order (organizations, network, asset locks, rows) that network
+        # deletion and authoring writes follow: before the widget row (locked
+        # or inserted, referencing the network), the access policy written for
+        # a new widget and the asset locks.
+        :ok = NetworkAccess.lock_network(network_id)
         # Its own slug exclusively and, shared, the owners of the other widgets'
         # asset directories it references, which the `widget_asset_dir_refs`
         # trigger takes when the widget row references them: all in slug order
         # up front, so two installs referencing each other's assets don't
         # deadlock.
         widget_data |> asset_dirs() |> key_owners() |> lock_assets(share: true, exclusive: slug)
-        # Before the widget row (locked or inserted, referencing the network) and
-        # the access policy written for a new widget.
-        :ok = NetworkAccess.lock_network(network_id)
 
         with {:ok, existing} <- replaceable(network_id, slug),
              {:ok, urls, keys} <- store_assets(slug, assets, store) do

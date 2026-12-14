@@ -2116,16 +2116,22 @@ defmodule Castmill.Resources do
         from(f in Castmill.Files.File, where: f.id in ^file_ids)
         |> Repo.delete_all()
 
-        # Delete the media itself
+        # Delete the media itself, recording the deletion of its staged input
+        # in the same transaction so a crash after committing can't leave it
+        # behind with nothing tracking it.
         case Repo.delete(media) do
-          {:ok, struct} -> struct
+          {:ok, struct} -> {struct, record_staged_uploads([struct.upload_uri])}
           {:error, changeset} -> raise "Failed to delete media: #{inspect(changeset)}"
         end
       end)
-      |> tap(fn
-        {:ok, deleted} -> release_staged_uploads([deleted.upload_uri])
-        _error -> :ok
-      end)
+      |> case do
+        {:ok, {deleted, cleanups}} ->
+          Castmill.StorageCleanups.run_soon(cleanups)
+          {:ok, deleted}
+
+        error ->
+          error
+      end
     end
   end
 
