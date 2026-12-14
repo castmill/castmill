@@ -625,6 +625,23 @@ defmodule Castmill.Widgets.AuthoringTest do
   end
 
   describe "publish/4" do
+    test "stores and publishes assets of a widget with a long slug", ctx do
+      %{widget: widget} = create(ctx)
+      # A valid slug; its asset keys are longer than 255 characters.
+      Repo.update!(Ecto.Changeset.change(widget, slug: String.duplicate("s", 240)))
+
+      assert {:ok, %{draft: draft}} = put_png(ctx, widget, "logo", "a")
+      assert [key] = draft.asset_keys
+      assert String.length(key) > 255
+      assert Repo.get(Castmill.Widgets.WidgetStoredAsset, key)
+
+      assert {:ok, %{version: version}} =
+               Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, draft.revision)
+
+      assert Repo.get_by!(WidgetPackage, widget_id: widget.id, version: version).asset_keys ==
+               [key]
+    end
+
     test "a removed setting is cleared on publish, not kept from the published version", ctx do
       %{widget: widget} = create(ctx, %{"description" => "Old", "aspect_ratio" => "1:1"})
 

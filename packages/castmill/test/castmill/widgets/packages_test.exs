@@ -217,6 +217,14 @@ defmodule Castmill.Widgets.PackagesTest do
       assert is_nil(Integrations.get_integration_by_widget_and_name(installed.id, "listing"))
     end
 
+    test "installs a widget with a long slug whose icon URL is longer than 255", ctx do
+      ctx = %{ctx | slug: String.duplicate("s", 240)}
+
+      assert {:ok, %{widget: widget}} = install(ctx, zip(widget_json(ctx)))
+      assert String.length(widget.icon) > 255
+      assert Repo.get!(Castmill.Widgets.Widget, widget.id).icon == widget.icon
+    end
+
     test "a new version updates the widget and its integration and keeps its access", ctx do
       {:ok, %{widget: widget}} = install(ctx, zip(widget_json(ctx)))
       {:ok, _} = NetworkAccess.set_access(ctx.network.id, widget.id, "all")
@@ -793,6 +801,51 @@ defmodule Castmill.Widgets.PackagesTest do
 
       assert Repo.reload!(package).asset_dirs == [dir]
       assert Packages.missing_asset_dirs([dir]) == []
+    end
+
+    test "the backfill takes no asset locks, so a concurrent install can't deadlock it", ctx do
+      dir = "widget-assets/other/0123456789abcdef/"
+      json = Jason.encode!(%{"name" => "Locked", "icon" => "https://cdn.test/#{dir}logo.png"})
+      widget = widget_fixture(%{is_system: false, organization_id: ctx.organization.id})
+
+      package =
+        Repo.insert!(%Castmill.Widgets.WidgetPackage{
+          widget_id: widget.id,
+          version: 1,
+          filename: "p.json",
+          content_type: "application/json",
+          size: byte_size(json),
+          sha256: "x",
+          content: json
+        })
+
+      # A separate session (an install) holding the asset lock of the owner,
+      # until the test process (linked) exits.
+      {:ok, holder} =
+        Repo.config()
+        |> Keyword.take([:hostname, :port, :username, :password, :database])
+        |> Postgrex.start_link()
+
+      Postgrex.query!(holder, "SELECT pg_advisory_lock(hashtext('widget-package:other'))", [])
+
+      # Waiting for it would fail instead of hanging.
+      Repo.query!("SET LOCAL lock_timeout = '5s'")
+
+      advisory =
+        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()"
+
+      %{rows: [[before]]} = Repo.query!(advisory)
+
+      Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs.backfill_packages(Repo)
+
+      assert %{rows: [[^before]]} = Repo.query!(advisory)
+      assert Repo.reload!(package).asset_dirs == [dir]
+      assert Packages.missing_asset_dirs([dir]) == []
+
+      # The recreated trigger indexes later writes of `asset_dirs`.
+      other = "widget-assets/again/0123456789abcdef/"
+      Repo.update!(Ecto.Changeset.change(package, asset_dirs: [other]))
+      assert Packages.missing_asset_dirs([dir, other]) == [dir]
     end
 
     test "backfills JSON-escaped directories of JSON and ZIP packages", ctx do

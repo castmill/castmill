@@ -793,10 +793,12 @@ defmodule Castmill.Widgets.Authoring do
         fixture =
           Starters.with_defaults(fixture, draft.options_schema, &resolved_values(&1, document))
 
-        # The fixture was validated against these schemas: the ops test them,
-        # so a concurrent change of either is a conflict instead of a rebase.
+        # The fixture was validated against these schemas and the assets its
+        # placeholders resolve to: the ops test them, so a concurrent change of
+        # any (e.g. the asset's removal) is a conflict instead of a rebase.
         ops =
           schema_guard(draft) ++
+            asset_guard(document, fixture) ++
             if index,
               do: fixture_guard(index, name) ++ [replace("/fixtures/#{index}", fixture)],
               else: [%{"op" => "add", "path" => "/fixtures/-", "value" => fixture}]
@@ -838,6 +840,12 @@ defmodule Castmill.Widgets.Authoring do
 
     for section <- ~w(options_schema data_schema),
         do: %{"op" => "test", "path" => "/#{section}", "value" => document[section]}
+  end
+
+  defp asset_guard(document, value) do
+    for {category, name} <- Enum.uniq(PackageProcessor.asset_references(value)),
+        entry = asset_entry(document["assets"], category, name),
+        do: %{"op" => "test", "path" => Ops.pointer(["assets", category, name]), "value" => entry}
   end
 
   defp replace(path, value), do: %{"op" => "replace", "path" => path, "value" => value}
