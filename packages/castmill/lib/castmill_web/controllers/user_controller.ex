@@ -91,9 +91,23 @@ defmodule CastmillWeb.UserController do
   end
 
   def update(conn, %{"access" => access, "id" => user_id, "organization_id" => organization_id}) do
-    with {:ok, _} <- Organizations.update_role(organization_id, user_id, access) do
+    # A dashboard admin changes an existing member's role, checked again
+    # under the lock; the API (and `create/2`) may add the user.
+    opts = if api_request?(conn), do: [], else: [actor_id: CastmillWeb.CurrentUser.id(conn)]
+
+    with {:ok, _} <- Organizations.update_role(organization_id, user_id, access, opts) do
       send_resp(conn, :no_content, "")
     else
+      {:error, :not_found} ->
+        conn
+        |> put_status(:not_found)
+        |> json(%{error: "not_found"})
+
+      {:error, :forbidden} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{error: "forbidden"})
+
       {:error, :last_admin} ->
         conn
         |> put_status(:unprocessable_entity)

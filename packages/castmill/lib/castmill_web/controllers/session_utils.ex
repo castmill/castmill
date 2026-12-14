@@ -87,10 +87,34 @@ defmodule CastmillWeb.SessionUtils do
 
   def is_network_admin?(_user), do: false
 
+  # Network support staff are not users of the organizations they support:
+  # a support grant in a blocked organization does not lock them out.
   defp find_blocked_organization(user) do
-    Enum.find(Castmill.Organizations.list_user_organizations(user.id), fn org ->
-      Organization.blocked?(org)
-    end)
+    import Ecto.Query
+    require Castmill.Organizations.OrganizationsUsers
+    alias Castmill.Organizations.OrganizationsUsers
+
+    from(ou in OrganizationsUsers,
+      join: o in Organization,
+      on: o.id == ou.organization_id,
+      where: ou.user_id == ^user.id and is_nil(ou.support_grant_id),
+      where: OrganizationsUsers.active_membership?(ou),
+      where: not is_nil(o.blocked_at),
+      select: o,
+      limit: 1
+    )
+    |> Castmill.Repo.one()
+  end
+
+  @doc """
+  Closes the user's live connections (dashboard socket and Andromote relay
+  viewers) once their account is blocked. A dashboard socket that connects
+  again is refused (`CastmillWeb.UserSocket.connect/3`); a relay viewer
+  checks its access again and closes.
+  """
+  def disconnect_user(user_id) do
+    CastmillWeb.Endpoint.broadcast("user_socket:#{user_id}", "disconnect", %{})
+    Phoenix.PubSub.broadcast(Castmill.PubSub, "users:#{user_id}", :access_revoked)
   end
 
   @doc """

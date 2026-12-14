@@ -127,6 +127,9 @@ defmodule CastmillWeb.AndromoteRelaySocket do
 
   def handle_info(:reauthorize, state), do: reauthorize(state)
 
+  # The viewer's account was blocked (`SessionUtils.disconnect_user/1`).
+  def handle_info(:access_revoked, state), do: reauthorize(state)
+
   def handle_info({:andromote_relay, :close, frame}, state), do: close(frame, state)
 
   def handle_info({:DOWN, _, :process, pid, _}, %{handle: pid} = state) do
@@ -222,10 +225,21 @@ defmodule CastmillWeb.AndromoteRelaySocket do
           end
       end
 
-    if authorized, do: organization_deadline(org_id, user_id, checked_at), else: :expired
+    if authorized and not blocked?(user_id),
+      do: organization_deadline(org_id, user_id, checked_at),
+      else: :expired
   end
 
   defp authorized_deadline(_session, _role, _user_id, _is_root), do: :expired
+
+  # A blocked viewer (or a member of a blocked organization) loses remote
+  # access as they lose the dashboard (`SessionUtils.check_user_blocked_status/1`).
+  defp blocked?(user_id) do
+    not match?(
+      {:ok, _},
+      CastmillWeb.SessionUtils.check_user_blocked_status(Castmill.Accounts.get_user(user_id))
+    )
+  end
 
   # Access can come from a membership or a grant in the session's
   # organization, in an organization above it, or in a child of either

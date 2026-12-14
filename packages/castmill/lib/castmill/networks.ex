@@ -563,7 +563,8 @@ defmodule Castmill.Networks do
 
   Returns `{:ok, %NetworksUsers{}}` or `{:error, reason}`: `:invalid_role`,
   `:network_not_found`, `:actor_not_admin`, `:user_not_found`,
-  `:user_not_in_network`, `:self`, `:last_admin` or `:not_admin`.
+  `:user_not_in_network`, `:self`, `:last_admin`, `:not_admin` or
+  `:blocked` (a blocked user cannot become staff).
   """
   def set_network_role(user_id, network_id, role, actor_id \\ nil, opts \\ [])
 
@@ -584,6 +585,10 @@ defmodule Castmill.Networks do
 
       only_from = Keyword.get(opts, :only_from)
       if only_from && membership.role != only_from, do: Repo.rollback(:not_admin)
+
+      # Read under the lock `block_user/4` takes, so a block and a promotion
+      # never both commit.
+      if role != :member and user_blocked?(user_id), do: Repo.rollback(:blocked)
 
       updated =
         cond do
@@ -618,6 +623,38 @@ defmodule Castmill.Networks do
 
   def set_network_role(_user_id, _network_id, _role, _actor_id, _opts),
     do: {:error, :invalid_role}
+
+  @doc """
+  Blocks a user of the network. Network staff (admins and managers) cannot
+  be blocked: change their role to `:member` first, which ends their support
+  access. The user's networks_users row is locked (`FOR UPDATE`, as role
+  changes lock it) and the actor's role checked under that lock, so a
+  concurrent promotion either waits and is refused (`:blocked`) or commits
+  first and the block is refused (`:staff`).
+
+  Returns `{:ok, %User{}}` or `{:error, reason}`: `:actor_not_admin`,
+  `:user_not_in_network`, `:staff` or a changeset.
+  """
+  def block_user(user_id, network_id, actor_id, reason) do
+    Repo.transaction(fn ->
+      membership =
+        lock_role_change(user_id, network_id, actor_id) || Repo.rollback(:user_not_in_network)
+
+      if membership.role != :member, do: Repo.rollback(:staff)
+
+      User
+      |> Repo.get!(user_id)
+      |> User.block_changeset(%{blocked_at: DateTime.utc_now(), blocked_reason: reason})
+      |> Repo.update()
+      |> case do
+        {:ok, user} -> user
+        {:error, changeset} -> Repo.rollback(changeset)
+      end
+    end)
+  end
+
+  defp user_blocked?(user_id),
+    do: Repo.exists?(from(u in User, where: u.id == ^user_id and not is_nil(u.blocked_at)))
 
   # Locks the user's membership (`FOR UPDATE`) and the actor's
   # (`FOR SHARE`, `lock_network_role/2`) in row id order, so it forms no

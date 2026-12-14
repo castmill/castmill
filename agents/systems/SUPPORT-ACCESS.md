@@ -99,6 +99,29 @@ Other rules:
 - A support member's role cannot be changed (`update_role` returns
   `{:error, :support_member}`); "Make permanent" (`convert/4`) is the way
   to give them another role (admin included). It needs room in the quota.
+- The dashboard's member role change (`PUT /dashboard/users/:id` with
+  `access`) passes `actor_id:` to `Organizations.update_role/4`: under the
+  members lock it locks the actor's membership row and requires them to
+  still be an admin (`:forbidden`), and it only changes an active
+  membership (`:not_found`), so a member removed or expired meanwhile is
+  not added back. Without `actor_id` (API, trusted callers) it still adds
+  the user. The members page disables a row's role dropdown while its
+  change is in flight.
+- Blocking: organization blocking ignores support memberships
+  (`SessionUtils.check_user_blocked_status/1` looks only at memberships
+  without `support_grant_id`), so staff supporting a blocked organization
+  keep the dashboard and can still join, help and leave it. Network staff
+  (admins and managers) cannot be blocked: they are demoted to member
+  first, which ends their grants. `Networks.block_user/4` locks the user's
+  networks_users row (`FOR UPDATE`, as role changes do) and refuses
+  (`:staff`) unless they are a member; `set_network_role/5` re-reads
+  `blocked_at` under the same lock (`:blocked`), so a concurrent block and
+  promotion never both commit. After a block the controller calls
+  `SessionUtils.disconnect_user/1`: it disconnects `user_socket:<id>` and
+  sends `:access_revoked` on `users:<id>`, which open Andromote viewer
+  relays answer by re-authorizing (blocked users are refused there and at
+  relay connect). `UserSocket.connect/3` refuses blocked users and members
+  of blocked organizations, whose dashboard token is still valid.
 
 ## How expiry is guaranteed
 
@@ -446,8 +469,19 @@ Code lives in `packages/dashboard/src`:
   `SupportGrantsModal`.
 - **Live updates.** The notification bell's channel handles
   `membership_ended` (drop the organization; `ProtectedRoute` then leaves its
-  URL) and `membership_started` (reload the organizations), through
-  `utils/organization-membership.ts`.
+  URL), `membership_started` (reload the organizations) and
+  `membership_changed` (a role or expiry change: `refreshOrganizationAccess`),
+  through `utils/organization-membership.ts`. `NotificationsChannel` pushes
+  `membership_changed` for the `{:membership_changed, org_id}` broadcasts of
+  `update_role`, `extend/4` and `convert/4`. Events sent while the socket is
+  disconnected are lost, so every rejoin of the channel (Phoenix re-runs the
+  join's `ok` hook) calls `refreshOrganizationAccess()` without an
+  organization: it reloads the organizations and the selected
+  organization's permissions. The server side needs no resync: a rejoin is
+  a new channel process that subscribes to the user's active organizations.
+- **Network → Users (role dialog).** The role dialog uses
+  `useDialogSession`, so a late response does not close a dialog opened
+  since; Block is hidden for network staff.
 - i18n: `organization.supportAccess.*`, `network.organizations.joinTemporary*`
   / `joinPermanent*`, `network.users.roles.*`, `network.users.changeRole*`.
 

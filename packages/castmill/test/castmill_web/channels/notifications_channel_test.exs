@@ -502,5 +502,58 @@ defmodule CastmillWeb.NotificationsChannelTest do
       other_id = other.id
       assert_push "membership_started", %{organization_id: ^other_id}
     end
+
+    test "tells the dashboard when the user's role changes", %{user: user, organization: org} do
+      {:ok, _, _socket} =
+        CastmillWeb.UserSocket
+        |> socket(user.id, %{user: user})
+        |> subscribe_and_join(CastmillWeb.NotificationsChannel, "notifications:#{user.id}")
+
+      member = user_fixture(%{network_id: org.network_id})
+      {:ok, _} = Organizations.add_user(org.id, member.id, :admin)
+      {:ok, _} = Organizations.update_role(org.id, user.id, :editor)
+
+      org_id = org.id
+      assert_push "membership_changed", %{organization_id: ^org_id}
+    end
+  end
+
+  describe "blocked users" do
+    defp connect_with_token(user) do
+      token =
+        Phoenix.Token.sign(
+          CastmillWeb.Endpoint,
+          CastmillWeb.Secrets.get_dashboard_user_token_salt(),
+          user.id
+        )
+
+      connect(CastmillWeb.UserSocket, %{"token" => token})
+    end
+
+    test "cannot connect with a token issued before the block", %{
+      user: user,
+      organization: org
+    } do
+      assert {:ok, _socket} = connect_with_token(user)
+
+      {:ok, blocked} =
+        user
+        |> Castmill.Accounts.User.block_changeset(%{blocked_at: DateTime.utc_now()})
+        |> Repo.update()
+
+      assert {:error, %{reason: "user_blocked"}} = connect_with_token(blocked)
+
+      {:ok, _} =
+        blocked
+        |> Castmill.Accounts.User.block_changeset(%{blocked_at: nil})
+        |> Repo.update()
+
+      {:ok, _} =
+        org
+        |> Castmill.Organizations.Organization.block_changeset(%{blocked_at: DateTime.utc_now()})
+        |> Repo.update()
+
+      assert {:error, %{reason: "organization_blocked"}} = connect_with_token(user)
+    end
   end
 end

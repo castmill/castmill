@@ -82,6 +82,20 @@ defmodule CastmillWeb.NotificationsChannel do
     {:noreply, socket}
   end
 
+  # The user's role or expiry in an organization changed (role update,
+  # support access extended or made permanent): the dashboard refreshes its
+  # access to it.
+  @impl true
+  def handle_info({:membership_changed, organization_id}, socket) do
+    push(socket, "membership_changed", %{organization_id: organization_id})
+    {:noreply, socket}
+  end
+
+  # The account was blocked: `SessionUtils.disconnect_user/1` closes this
+  # socket as well.
+  @impl true
+  def handle_info(:access_revoked, socket), do: {:noreply, socket}
+
   # Notifications deleted for this user, e.g. invitations whose link was replaced
   @impl true
   def handle_info({:notifications_deleted, notification_ids, unread_count}, socket) do

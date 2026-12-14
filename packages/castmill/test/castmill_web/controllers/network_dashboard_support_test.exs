@@ -339,4 +339,88 @@ defmodule CastmillWeb.NetworkDashboardSupportTest do
     assert roles[admin.id] == "admin" and roles[m.id] == "manager" and
              roles[member.id] == "manager"
   end
+
+  # Through the dashboard's token check, which runs the blocked-status check.
+  defp with_token(conn, user, network) do
+    token =
+      Phoenix.Token.sign(
+        CastmillWeb.Endpoint,
+        CastmillWeb.Secrets.get_dashboard_user_token_salt(),
+        user.id
+      )
+
+    conn
+    |> put_req_header("authorization", "Bearer #{token}")
+    |> put_req_header("accept", "application/json")
+    |> put_req_header("origin", network.domain)
+  end
+
+  test "support access to a blocked organization does not lock the manager out", %{
+    network: network,
+    organization: org,
+    manager: manager
+  } do
+    customer = user_fixture(%{network_id: network.id})
+    {:ok, _} = Organizations.add_user(org.id, customer.id, :admin)
+    {:ok, grant} = SupportAccess.grant(org, manager, actor_id: manager.id)
+
+    {:ok, _} =
+      org
+      |> Organizations.Organization.block_changeset(%{blocked_at: DateTime.utc_now()})
+      |> Castmill.Repo.update()
+
+    # The organization's own members are locked out...
+    assert %{"code" => "organization_blocked"} =
+             build_conn()
+             |> with_token(customer, network)
+             |> get("/dashboard/network/organizations")
+             |> json_response(403)
+
+    # ...but the support manager still reaches the network dashboard and can
+    # leave the organization.
+    assert build_conn()
+           |> with_token(manager, network)
+           |> get("/dashboard/network/organizations")
+           |> json_response(200)
+
+    assert %{"data" => %{"status" => "ended"}} =
+             build_conn()
+             |> with_token(manager, network)
+             |> delete("/dashboard/organizations/#{org.id}/support-access/grants/#{grant.id}")
+             |> json_response(200)
+  end
+
+  test "network staff cannot be blocked; blocking a member closes their connections", %{
+    conn: conn,
+    network: network,
+    admin: admin,
+    manager: manager
+  } do
+    assert %{"error" => "Cannot block network staff" <> _} =
+             conn
+             |> as(admin, network)
+             |> post("/dashboard/network/users/#{manager.id}/block", %{reason: "Spam"})
+             |> json_response(403)
+
+    assert is_nil(Castmill.Accounts.get_user(manager.id).blocked_at)
+
+    member = user_fixture(%{network_id: network.id})
+    CastmillWeb.Endpoint.subscribe("user_socket:#{member.id}")
+    Phoenix.PubSub.subscribe(Castmill.PubSub, "users:#{member.id}")
+
+    assert %{"success" => true} =
+             build_conn()
+             |> as(admin, network)
+             |> post("/dashboard/network/users/#{member.id}/block", %{reason: "Spam"})
+             |> json_response(200)
+
+    assert_receive %Phoenix.Socket.Broadcast{event: "disconnect"}
+    assert_receive :access_revoked
+
+    # A blocked user cannot become staff.
+    assert build_conn()
+           |> as(admin, network)
+           |> put("/dashboard/network/users/#{member.id}/role", %{role: "manager"})
+           |> json_response(409)
+  end
 end

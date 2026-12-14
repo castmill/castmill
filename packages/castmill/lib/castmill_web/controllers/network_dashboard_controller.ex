@@ -834,7 +834,6 @@ defmodule CastmillWeb.NetworkDashboardController do
 
     with {:ok, network_id} <- get_admin_network_id(conn),
          {:ok, target} <- fetch_network_user(network_id, user_id),
-         :ok <- if(target.blocked_at, do: {:error, :blocked}, else: :ok),
          {:ok, _} <- Networks.promote_to_network_admin(target.id, network_id, current_user.id) do
       json(conn, %{success: true, user: user_to_json(target, :admin)})
     else
@@ -873,7 +872,6 @@ defmodule CastmillWeb.NetworkDashboardController do
          {:ok, role} <- parse_network_role(role),
          {:ok, target} <- fetch_network_user(network_id, user_id),
          :ok <- if(target.id == current_user.id, do: {:error, :self}, else: :ok),
-         :ok <- if(target.blocked_at && role != :member, do: {:error, :blocked}, else: :ok),
          {:ok, _} <- Networks.set_network_role(target.id, network_id, role, current_user.id) do
       json(conn, %{success: true, user: user_to_json(target, role)})
     else
@@ -933,9 +931,9 @@ defmodule CastmillWeb.NetworkDashboardController do
   end
 
   @doc """
-  Block a user in the network.
+  Block a user in the network and close their live connections.
   Only accessible to network admins.
-  Network admins cannot be blocked.
+  Network staff (admins and managers) cannot be blocked.
   """
   def block_user(conn, %{"user_id" => user_id} = params) do
     user = conn.assigns[:current_user]
@@ -948,8 +946,9 @@ defmodule CastmillWeb.NetworkDashboardController do
          true <- Networks.is_network_member?(target_user.id, network_id),
          false <- other_network_user(target_user.id, network_id),
          false <- target_user.id == user.id,
-         false <- Networks.is_network_admin?(target_user.id, network_id),
-         {:ok, updated_user} <- block_user_in_db(target_user, reason) do
+         {:ok, updated_user} <- Networks.block_user(target_user.id, network_id, user.id, reason) do
+      CastmillWeb.SessionUtils.disconnect_user(updated_user.id)
+
       conn
       |> put_status(:ok)
       |> json(%{
@@ -969,20 +968,31 @@ defmodule CastmillWeb.NetworkDashboardController do
         |> json(%{error: "Cannot block yourself or user from another network"})
 
       true ->
-        # This catches both "target_user.id == user.id" and "is_network_admin?" returning true
         conn
         |> put_status(:forbidden)
-        |> json(%{error: "Cannot block network administrators"})
+        |> json(%{error: "Cannot block yourself"})
+
+      {:error, :staff} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{
+          error: "Cannot block network staff. Change their network role to member first."
+        })
+
+      {:error, reason} when reason in [:not_admin, :actor_not_admin] ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{error: "You must be a network admin to block users"})
+
+      {:error, :user_not_in_network} ->
+        conn
+        |> put_status(:not_found)
+        |> json(%{error: "User not found"})
 
       {:error, :other_network} ->
         conn
         |> put_status(:forbidden)
         |> json(%{error: "Cannot block a user who also belongs to another network"})
-
-      {:error, :not_admin} ->
-        conn
-        |> put_status(:forbidden)
-        |> json(%{error: "You must be a network admin to block users"})
 
       {:error, changeset} ->
         conn
@@ -1508,12 +1518,6 @@ defmodule CastmillWeb.NetworkDashboardController do
   end
 
   # Block/unblock helpers
-  defp block_user_in_db(user, reason) do
-    user
-    |> User.block_changeset(%{blocked_at: DateTime.utc_now(), blocked_reason: reason})
-    |> Repo.update()
-  end
-
   defp unblock_user_in_db(user) do
     user
     |> User.block_changeset(%{blocked_at: nil, blocked_reason: nil})

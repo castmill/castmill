@@ -1950,6 +1950,13 @@ defmodule Castmill.Organizations do
     commits. A caller that runs it inside its own transaction passes
     `broadcast: false` and calls `broadcast_membership_changed/2` after that
     transaction commits.
+
+    Without options it adds the user when they have no active membership.
+    With `actor_id: id` (a member changing another member's role) it only
+    changes an active membership (`{:error, :not_found}` otherwise, so a
+    member removed or expired meanwhile is not added back) and, under the
+    members lock and the actor's membership row lock, requires the actor to
+    still be an admin (`{:error, :forbidden}`).
   """
   def update_role(organization_id, user_id, role, opts \\ [])
 
@@ -1960,10 +1967,18 @@ defmodule Castmill.Organizations do
   end
 
   def update_role(organization_id, user_id, role, opts) when is_atom(role) do
+    actor_id = Keyword.get(opts, :actor_id)
+
     Repo.transaction(fn ->
       lock_members(organization_id)
 
+      if actor_id do
+        lock_membership(organization_id, actor_id)
+        unless is_admin?(organization_id, actor_id), do: Repo.rollback(:forbidden)
+      end
+
       existing = get_organizations_user(organization_id, user_id)
+      if actor_id && is_nil(existing), do: Repo.rollback(:not_found)
 
       # A support member keeps the role of their grant; making them a
       # permanent member is how they get another role (SupportAccess.convert/4).

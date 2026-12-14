@@ -146,6 +146,26 @@ defmodule CastmillWeb.UserAuthorizationTest do
     assert Organizations.is_admin?(organization.id, member.id)
   end
 
+  test "an organization admin changes only existing members' roles", %{
+    conn: conn,
+    network: network,
+    actor: actor
+  } do
+    organization = organization_fixture(%{network_id: network.id})
+    outsider = user_fixture(%{network_id: network.id})
+    {:ok, _} = Organizations.add_user(organization.id, actor.id, :admin)
+
+    # A member removed (or expired) since the page loaded is not added back.
+    conn =
+      put(conn, "/dashboard/users/#{outsider.id}", %{
+        "access" => "editor",
+        "organization_id" => organization.id
+      })
+
+    assert json_response(conn, 404) == %{"error" => "not_found"}
+    refute Organizations.get_user_role(organization.id, outsider.id)
+  end
+
   test "an organization admin cannot change another user's profile with role parameters", %{
     conn: conn,
     network: network,

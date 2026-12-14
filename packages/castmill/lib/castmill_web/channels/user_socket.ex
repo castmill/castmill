@@ -22,9 +22,16 @@ defmodule CastmillWeb.UserSocket do
              max_age: 86_400
            ),
          true <- is_binary(user_id) and user_id != "",
-         %{} = user <- Castmill.Accounts.get_user(user_id) do
+         %{} = user <- Castmill.Accounts.get_user(user_id),
+         # The token outlives a block: a blocked user (or a member of a
+         # blocked organization) connects no more, as their HTTP requests.
+         {:ok, user} <- CastmillWeb.SessionUtils.check_user_blocked_status(user) do
       {:ok, assign(socket, :user, user)}
     else
+      {:error, {reason, _message}} when reason in [:user_blocked, :organization_blocked] ->
+        Logger.info("UserSocket connect rejected: #{reason}")
+        {:error, %{reason: Atom.to_string(reason)}}
+
       {:error, :expired} ->
         Logger.info("UserSocket connect rejected: token expired")
         {:error, %{reason: "token_expired"}}

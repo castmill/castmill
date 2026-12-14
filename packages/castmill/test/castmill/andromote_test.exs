@@ -587,6 +587,37 @@ defmodule Castmill.AndromoteTest do
                CastmillWeb.AndromoteRelaySocket.handle_info(message, state)
     end
 
+    test "blocking the viewer's account closes the viewer relay", %{
+      device: device,
+      user: user,
+      organization: org
+    } do
+      {:ok, _} = Castmill.Organizations.add_user(org.id, user.id, :manager)
+      {:ok, session} = Andromote.create_session(device.id, user.id)
+      state = init_viewer!(session, user)
+
+      user
+      |> Castmill.Accounts.User.block_changeset(%{blocked_at: DateTime.utc_now()})
+      |> Repo.update!()
+
+      CastmillWeb.SessionUtils.disconnect_user(user.id)
+      assert_receive :access_revoked = message
+
+      assert {:push, {:binary, frame}, _} =
+               CastmillWeb.AndromoteRelaySocket.handle_info(message, state)
+
+      assert IO.iodata_to_binary(frame) =~ ~s("reason":"revoked")
+
+      # A relay token issued before the block connects no more.
+      token = Andromote.sign_relay_token(session.id, "viewer", user.id)
+
+      assert :error =
+               CastmillWeb.AndromoteRelaySocket.connect(%{
+                 params: %{"token" => token},
+                 connect_info: %{}
+               })
+    end
+
     test "changing a member's role to one without remote access closes the viewer relay", %{
       device: device,
       user: user,

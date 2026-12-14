@@ -1170,6 +1170,119 @@ defmodule Castmill.SupportAccessLockingTest do
     assert Castmill.Networks.network_role(manager.id, network.id) == :manager
   end
 
+  # The dashboard's member role change re-checks the actor and the target's
+  # membership under the members lock, which these writers hold.
+  test "a member role change by an organization admin demoted meanwhile is refused",
+       %{organization: org, customer: customer, co_admin: co_admin, staff_admin: member} do
+    {:ok, _} = Organizations.add_user(org.id, co_admin.id, :admin)
+    {:ok, _} = Organizations.add_user(org.id, member.id, :member)
+
+    assert_role_change_refused(org, member, customer, :forbidden, fn ->
+      Organizations.update_role(org.id, customer.id, :editor, broadcast: false)
+    end)
+  end
+
+  test "a member role change for a member removed meanwhile does not add them back",
+       %{organization: org, network: network, customer: customer, staff_admin: member} do
+    {:ok, _} = Organizations.add_user(org.id, member.id, :member)
+    # Not their last organization, which they could not be removed from.
+    other = organization_fixture(%{network: network, name: "Other #{System.unique_integer()}"})
+    {:ok, _} = Organizations.add_user(other.id, member.id, :member)
+
+    assert_role_change_refused(org, member, customer, :not_found, fn ->
+      Organizations.remove_user(org.id, member.id)
+    end)
+
+    refute Organizations.get_user_role(org.id, member.id)
+  end
+
+  defp assert_role_change_refused(org, member, actor, reason, change) do
+    parent = self()
+
+    changing =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          {:ok, _} = change.()
+          send(parent, :changed)
+          receive do: (:commit -> :ok)
+        end)
+      end)
+
+    assert_receive :changed, 5_000
+    role_before = Organizations.get_user_role(org.id, member.id)
+
+    updating =
+      in_own_session(fn ->
+        Organizations.update_role(org.id, member.id, :editor, actor_id: actor.id)
+      end)
+
+    await_blocked_or_done(updating)
+    send(changing.pid, :commit)
+
+    assert {:ok, :ok} = Task.await(changing, 5_000)
+    assert {:error, ^reason} = Task.await(updating, 5_000)
+    refute Organizations.get_user_role(org.id, member.id) == :editor
+    assert role_before == :member
+  end
+
+  # A blocked user cannot be network staff: a block and a promotion of the
+  # same user serialize on their networks_users row.
+  test "promoting a user who is blocked meanwhile is refused",
+       %{network: network, co_admin: user, staff_admin: actor} do
+    parent = self()
+
+    blocking =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          {:ok, _} = Castmill.Networks.block_user(user.id, network.id, actor.id, "Spam")
+          send(parent, :blocked)
+          receive do: (:commit -> :ok)
+        end)
+      end)
+
+    assert_receive :blocked, 5_000
+
+    promotion =
+      in_own_session(fn ->
+        Castmill.Networks.set_network_role(user.id, network.id, :manager, actor.id)
+      end)
+
+    await_lock_waiters(1)
+    send(blocking.pid, :commit)
+
+    assert {:ok, :ok} = Task.await(blocking, 5_000)
+    assert {:error, :blocked} = Task.await(promotion, 5_000)
+    assert Castmill.Networks.network_role(user.id, network.id) == :member
+  end
+
+  test "blocking a user who is promoted meanwhile is refused",
+       %{network: network, co_admin: user, staff_admin: actor} do
+    parent = self()
+
+    promoting =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          {:ok, _} = Castmill.Networks.set_network_role(user.id, network.id, :manager, actor.id)
+          send(parent, :promoted)
+          receive do: (:commit -> :ok)
+        end)
+      end)
+
+    assert_receive :promoted, 5_000
+
+    blocking =
+      in_own_session(fn ->
+        Castmill.Networks.block_user(user.id, network.id, actor.id, "Spam")
+      end)
+
+    await_lock_waiters(1)
+    send(promoting.pid, :commit)
+
+    assert {:ok, :ok} = Task.await(promoting, 5_000)
+    assert {:error, :staff} = Task.await(blocking, 5_000)
+    assert is_nil(Repo.get!(Castmill.Accounts.User, user.id).blocked_at)
+  end
+
   defp membership_id(user, network) do
     Repo.one!(
       from(nu in Castmill.Networks.NetworksUsers,
