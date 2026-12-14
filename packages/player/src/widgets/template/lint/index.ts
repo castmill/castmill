@@ -73,6 +73,15 @@ interface ComponentSpec {
    */
   optShadows?: Record<string, string[]>;
   /**
+   * Opts whose entries' style (the key) another entry key (`by`, a layout
+   * container's rect) overrides, when it is an object, with its `always`
+   * properties and its rendered properties that hold a literal but null.
+   */
+  optOverrides?: Record<
+    string,
+    Record<string, { by: string; always: string[] }>
+  >;
+  /**
    * Node keys (`keyEntries`) and opts (`optEntries`) the player does not
    * resolve as a whole, only the listed entries inside them (a text's
    * `editable`, its `autofit`), so only those hold bindings.
@@ -128,12 +137,18 @@ export const TEMPLATE_LINT_RULES = rulesTable as unknown as RuleTable;
 const RULES = TEMPLATE_LINT_RULES;
 
 // A css property name ending in `*` matches every property with that prefix.
-const matchesProperty = (names: string[], prop: string) =>
-  names.some((name) =>
-    name.charAt(name.length - 1) === '*'
-      ? prop.indexOf(name.slice(0, -1)) === 0
-      : name === prop
+// The player sets each style key as a property name (`setProperty`), ASCII
+// case-insensitive and never tokenized, so a key with a comment or any other
+// character no property name has is no property.
+const matchesProperty = (names: string[], prop: string) => {
+  const name = lowerAscii(prop);
+  return names.some((each) =>
+    each.charAt(each.length - 1) === '*'
+      ? name.indexOf(each.slice(0, -1)) === 0 &&
+        /^[a-z0-9-]*$/.test(name.slice(each.length - 1))
+      : each === name
   );
+};
 
 const CSS_RULES = Object.keys(RULES.css)
   .sort()
@@ -872,6 +887,7 @@ const optStyleMaps = (
   const maps: [string, Json, boolean][] = [];
   const optStyles = spec.optStyles || {};
   for (const opt of sortedKeys(optStyles)) {
+    const overrides = (spec.optOverrides || {})[opt] || {};
     const entries = optItemEntries(node, spec, opt, path);
     const unread = new Set(
       entries.length === 0
@@ -884,15 +900,45 @@ const optStyleMaps = (
       for (const key of sortedKeys(optStyles[opt])) {
         const style = entry[key];
         if (!isObject(style)) continue;
-        const rendered = optStyles[opt][key];
+        const over = overridden(entry, optStyles[opt], overrides[key]);
         maps.push([
           join(at, key),
-          rendered === true ? style : pick(style, rendered),
+          pick(
+            renderedStyle(style, optStyles[opt][key]),
+            Object.keys(style).filter((p) => !over.has(lowerAscii(p)))
+          ),
           !unread.has(at),
         ]);
       }
   }
   return maps;
+};
+
+const renderedStyle = (
+  style: Record<string, Json>,
+  rendered: true | string[]
+) => (rendered === true ? style : pick(style, rendered));
+
+/**
+ * The properties an entry's style never renders, as another of its keys sets
+ * them after it (`optOverrides`; a container's rect, `rectToStyle`).
+ */
+const overridden = (
+  entry: Record<string, Json>,
+  optStyles: Record<string, true | string[]>,
+  override: { by: string; always: string[] } | undefined
+) => {
+  const over = new Set<string>();
+  const by = override && entry[override.by];
+  if (!override || !isObject(by)) return over;
+  override.always.forEach((prop) => over.add(prop));
+  const sides = renderedStyle(by, optStyles[override.by] || true);
+  for (const prop of Object.keys(sides)) {
+    const value = sides[prop];
+    if (value !== null && !(isObject(value) && bindingKind(value)))
+      over.add(lowerAscii(prop));
+  }
+  return over;
 };
 
 /** A value only known on the player: css patterns never read it as a token. */
@@ -1421,9 +1467,7 @@ const rendered = (value: Json, at: Assignment): string[] => {
   if (has(value, 'switch'))
     return isObject(sw) && isObject(sw.cases) ? switchRenderings(sw, at) : [];
   if (has(value, 'cond'))
-    return isObject(cond)
-      ? union(thenApplies(cond) ? [cond.then, cond.else] : [cond.else], at)
-      : [];
+    return isObject(cond) ? union(condBranches(cond, at), at) : [];
   if (Array.isArray(concat))
     return printed(
       joinings(
@@ -1467,11 +1511,67 @@ const firstRenderings = (entries: Json[], at: Assignment) => {
 /**
  * Whether a cond's `then` can apply (`resolveConditionalBinding`): a numeric
  * comparison may hold, else only the first of `eq`/`neq` is tested, and a
- * null value takes `else`, so `eq: null` never holds.
+ * null value takes `else`, so `eq: null` never holds, nor does an `eq` object
+ * or array (`===` never holds between two JSON values that are not scalars).
  */
 const thenApplies = (cond: Record<string, Json>) =>
   ['gte', 'gt', 'lte', 'lt'].some((op) => has(cond, op)) ||
-  (has(cond, 'eq') ? cond.eq !== null : has(cond, 'neq'));
+  (has(cond, 'eq') ? cond.eq !== null && isScalar(cond.eq) : has(cond, 'neq'));
+
+const COMPARISONS: [string, (a: number, b: number) => boolean][] = [
+  ['gte', (a, b) => a >= b],
+  ['gt', (a, b) => a > b],
+  ['lte', (a, b) => a <= b],
+  ['lt', (a, b) => a < b],
+];
+
+/** A number both implementations read alike. */
+const exactNumber = (value: Json): value is number =>
+  typeof value === 'number' && Math.abs(value) < RULES.limits.exactNumbers;
+
+/**
+ * Whether a cond holds for a known literal value (`resolveConditionalBinding`),
+ * or undefined when that is not known in both implementations: a missing or
+ * null value takes `else`; a number meets the first numeric comparison set,
+ * anything else the first of `eq`/`neq` (`===`, never between non-scalars).
+ */
+const condHolds = (
+  cond: Record<string, Json>,
+  value: Json
+): boolean | undefined => {
+  if (value === null) return false;
+  if (!isScalar(value)) return undefined;
+  if (typeof value === 'number') {
+    for (const [op, compare] of COMPARISONS)
+      if (has(cond, op))
+        return exactNumber(value) && exactNumber(cond[op])
+          ? compare(value, cond[op])
+          : undefined;
+  }
+  const op = has(cond, 'eq') ? 'eq' : has(cond, 'neq') ? 'neq' : undefined;
+  if (op === undefined) return false;
+  const operand = cond[op];
+  if (
+    typeof value === 'number' &&
+    typeof operand === 'number' &&
+    !(exactNumber(value) && exactNumber(operand))
+  )
+    return undefined;
+  return (value === operand) === (op === 'eq');
+};
+
+/**
+ * The cond branches that can apply: the one its key's literal picks, else
+ * `then` (when it can apply) and `else`.
+ */
+const condBranches = (cond: Record<string, Json>, at: Assignment) => {
+  const literal = literalValue(cond.key, at);
+  const holds = literal
+    ? condHolds(cond, literal === MISSING ? null : literal.value)
+    : undefined;
+  if (holds !== undefined) return [holds ? cond.then : cond.else];
+  return thenApplies(cond) ? [cond.then, cond.else] : [cond.else];
+};
 
 /**
  * A list renders its results joined (`resolveListBinding`; an array prints

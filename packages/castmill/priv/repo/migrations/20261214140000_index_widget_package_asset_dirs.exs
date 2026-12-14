@@ -14,9 +14,6 @@ defmodule Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs do
       add(:asset_dirs, {:array, :text}, null: false, default: [])
     end
 
-    execute("DROP TRIGGER widget_asset_dir_refs_sync ON widget_packages")
-    create_trigger(~w(asset_keys asset_dirs))
-
     flush()
     backfill_packages(repo())
   end
@@ -33,8 +30,16 @@ defmodule Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs do
   @max_widget_json 10 * 1024 * 1024
   @overlap 64 * 1024
 
+  # Backfills `asset_dirs` and indexes those directories itself, with the
+  # trigger dropped meanwhile: the trigger takes the asset advisory locks of the
+  # directories a write newly references, which installs take before locking
+  # `widget_packages`, so taking them while the migration holds that table's
+  # lock (`ALTER TABLE`) could deadlock with a concurrent install. No write can
+  # interleave, the table lock is held until the migration commits.
+  # The trigger is then recreated to also watch `asset_dirs`.
   @doc false
   def backfill_packages(repo) do
+    repo.query!("DROP TRIGGER widget_asset_dir_refs_sync ON widget_packages")
     %{rows: ids} = repo.query!("SELECT id FROM widget_packages")
 
     # One package's content in memory at a time.
@@ -44,9 +49,19 @@ defmodule Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs do
 
       with [_ | _] = dirs <- package_dirs(content) do
         repo.query!("UPDATE widget_packages SET asset_dirs = $2 WHERE id = $1", [id, dirs])
+
+        repo.query!(
+          """
+          INSERT INTO widget_asset_dir_refs (dir, source, row_id)
+          SELECT d, 'widget_packages', $1::text FROM unnest($2::text[]) AS d
+          ON CONFLICT DO NOTHING
+          """,
+          [to_string(id), dirs]
+        )
       end
     end
 
+    repo.query!(trigger_sql(~w(asset_keys asset_dirs)))
     :ok
   end
 
@@ -206,11 +221,13 @@ defmodule Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs do
     """)
   end
 
-  defp create_trigger(fields) do
-    execute("""
+  defp create_trigger(fields), do: execute(trigger_sql(fields))
+
+  defp trigger_sql(fields) do
+    """
     CREATE TRIGGER widget_asset_dir_refs_sync
     AFTER INSERT OR DELETE OR UPDATE OF #{Enum.join(fields, ", ")} ON widget_packages
     FOR EACH ROW EXECUTE FUNCTION widget_asset_dir_refs_sync(#{Enum.map_join(fields, ", ", &"'#{&1}'")})
-    """)
+    """
   end
 end

@@ -1347,6 +1347,51 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     refute Enum.any?(current.fixtures, &(&1["name"] == "Flags"))
   end
 
+  test "a fixture validated before a concurrent removal of its asset conflicts", %{
+    organization: organization
+  } do
+    org_id = organization.id
+    test_pid = self()
+
+    {:ok, %{widget: widget}} =
+      Authoring.create_widget(org_id, nil, %{"name" => "Pictured", "starter" => "announcement"})
+
+    {:ok, _} = Authoring.put_asset(org_id, nil, widget.id, "images", "logo", "logo.png", @png)
+
+    # The asset's removal held open, so the fixture write reads the draft before it.
+    removal =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+
+        Repo.transaction(fn ->
+          {:ok, _} = Authoring.delete_asset(org_id, nil, widget.id, "images", "logo")
+          send(test_pid, :removed)
+          receive do: (:finish -> :ok)
+        end)
+      end)
+
+    assert_receive :removed, 5_000
+
+    fixture =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        send(test_pid, {:session, session()})
+
+        Authoring.put_fixture(org_id, nil, widget.id, "Pictured", %{
+          "options" => %{"title" => "{{asset:images.logo}}"}
+        })
+      end)
+
+    assert_receive {:session, fixture_session}, 5_000
+    await_waiting([fixture_session])
+    send(removal.pid, :finish)
+    assert {:ok, :ok} = Task.await(removal)
+
+    assert {:error, :conflict, current} = Task.await(fixture, 10_000)
+    assert current.assets["images"] == %{}
+    refute Enum.any?(current.fixtures, &(&1["name"] == "Pictured"))
+  end
+
   describe "an organization losing its widget while an operation waits for its lock" do
     setup %{organization: organization} do
       {:ok, %{widget: widget, draft: draft}} =
