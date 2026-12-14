@@ -839,18 +839,24 @@ defmodule Castmill.Widgets.Authoring.Ops do
   def strip_ids(value), do: value
 
   @doc """
-  The `$id` of the deepest node (of `nodes/1`) containing a JSON pointer, or nil.
+  The `$id`s of the nodes of `nodes/1` by path, for `node_id_at/2`.
   """
-  def node_id_at(nodes, "/template" <> _ = pointer) do
+  def node_index(nodes), do: Map.new(nodes, fn {segs, node} -> {segs, node["$id"]} end)
+
+  @doc """
+  The `$id` of the deepest node (of `node_index/1`) containing a JSON pointer, or nil:
+  one lookup per depth of the pointer, however many nodes there are.
+  """
+  def node_id_at(index, "/template" <> _ = pointer) when is_map(index) do
     {:ok, segs} = parse_pointer(pointer)
 
-    case deepest(nodes, segs) do
-      {_segs, node} -> node["$id"]
-      nil -> nil
-    end
+    length(segs)..1//-1
+    |> Enum.map(&Enum.take(segs, &1))
+    |> Enum.find(&Map.has_key?(index, &1))
+    |> then(&index[&1])
   end
 
-  def node_id_at(_nodes, _pointer), do: nil
+  def node_id_at(_index, _pointer), do: nil
 
   defp deepest(nodes, segs) do
     nodes

@@ -690,5 +690,69 @@ defmodule Castmill.Widgets.PackagesTest do
       assert Repo.reload!(package).asset_dirs == [dir]
       assert Packages.missing_asset_dirs([dir]) == []
     end
+
+    test "backfills JSON-escaped directories of JSON and ZIP packages", ctx do
+      alias Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs, as: Migration
+
+      dir = "widget-assets/other/0123456789abcdef/"
+      # Valid JSON escaping every slash, as some encoders do.
+      json =
+        ~s({"name":"Escaped","icon":"https:\\/\\/cdn.test\\/#{String.replace(dir, "/", "\\/")}logo.png"})
+
+      assert Jason.decode!(json)["icon"] == "https://cdn.test/#{dir}logo.png"
+
+      {:ok, {_name, zip}} = :zip.create(~c"package.zip", [{~c"widget.json", json}], [:memory])
+      widget = widget_fixture(%{is_system: false, organization_id: ctx.organization.id})
+
+      packages =
+        for {{content, type}, version} <-
+              Enum.with_index([{json, "application/json"}, {zip, "application/zip"}], 1) do
+          Repo.insert!(%Castmill.Widgets.WidgetPackage{
+            widget_id: widget.id,
+            version: version,
+            filename: "p",
+            content_type: type,
+            size: byte_size(content),
+            sha256: "x",
+            content: content
+          })
+        end
+
+      Migration.backfill_packages(Repo)
+
+      assert Enum.map(packages, &Repo.reload!(&1).asset_dirs) == [[dir], [dir]]
+    end
+
+    test "inflates only a ZIP's widget.json, within the size limit" do
+      alias Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs, as: Migration
+
+      dir = "widget-assets/other/0123456789abcdef/"
+      json = Jason.encode!(%{"icon" => "https://cdn.test/#{dir}logo.png"})
+      # Unrelated entries, one referencing a directory: neither is read.
+      big = :binary.copy("widget-assets/x/fedcba9876543210/ ", 100_000)
+
+      {:ok, {_name, zip}} =
+        :zip.create(
+          ~c"package.zip",
+          [{~c"big.bin", big}, {~c"w/widget.json", json}, {~c"other/widget.json", "{}"}],
+          [:memory]
+        )
+
+      counting = fn get_bin ->
+        bin = get_bin.()
+        send(self(), {:inflated, byte_size(bin)})
+        bin
+      end
+
+      assert Migration.package_dirs(zip, counting) == [dir]
+      assert_received {:inflated, size} when size == byte_size(json)
+      refute_received {:inflated, _}
+
+      # A widget.json larger than the limit is not inflated.
+      huge = :binary.copy(" ", 10 * 1024 * 1024 + 1)
+      {:ok, {_name, zip}} = :zip.create(~c"package.zip", [{~c"widget.json", huge}], [:memory])
+      assert Migration.package_dirs(zip, counting) == []
+      refute_received {:inflated, _}
+    end
   end
 end
