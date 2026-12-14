@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { store, setStore } from '../store/store';
 import { OrganizationsService } from '../services/organizations.service';
 import { loadPermissions } from '../hooks/usePermissions';
+import { startAuthSession } from '../components/auth-session';
 import {
   dropOrganization,
   refreshOrganizationAccess,
@@ -148,6 +149,55 @@ describe('organization membership sync', () => {
     await reload;
     expect(store.organizations.data.map((o) => o.id)).toEqual(['a', 'b']);
     expect(store.organizations.selectedId).toBe('b');
+  });
+
+  it('ignores a reload answered after the same user signed in again', async () => {
+    const pending = deferred<ReturnType<typeof org>[]>();
+    vi.mocked(OrganizationsService.getAll).mockReturnValueOnce(pending.promise);
+    const reload = reloadOrganizations('c');
+    startAuthSession();
+    pending.resolve([org('a'), org('b'), org('c')]);
+    await expect(reload).resolves.toBeUndefined();
+    expect(store.organizations.data.map((o) => o.id)).toEqual(['a', 'b']);
+
+    // The selection asked for in the old session is not applied later.
+    vi.mocked(OrganizationsService.getAll).mockResolvedValue([
+      org('a'),
+      org('b'),
+      org('c'),
+    ]);
+    await reloadOrganizations();
+    expect(store.organizations.selectedId).toBe('b');
+  });
+
+  it('resolves a superseded reload with the list the newer one applied', async () => {
+    const older = deferred<any>();
+    const newer = deferred<any>();
+    vi.mocked(OrganizationsService.getAll)
+      .mockReturnValueOnce(older.promise)
+      .mockReturnValueOnce(newer.promise);
+
+    const first = reloadOrganizations();
+    const second = reloadOrganizations();
+    older.resolve([org('a'), org('b'), org('c')]);
+    newer.resolve([org('a')]);
+
+    await expect(first).resolves.toEqual([org('a')]);
+    await expect(second).resolves.toEqual([org('a')]);
+  });
+
+  it('selects with a function of the applied organizations', async () => {
+    vi.mocked(OrganizationsService.getAll).mockResolvedValue([
+      org('a'),
+      org('b'),
+      org('c'),
+    ]);
+    const select = vi.fn(
+      (organizations: { id: string }[]) => organizations.at(-1)?.id
+    );
+    await reloadOrganizations(select);
+    expect(select).toHaveBeenCalledWith([org('a'), org('b'), org('c')]);
+    expect(store.organizations.selectedId).toBe('c');
   });
 
   it('refreshes the permissions of the selected organization', async () => {

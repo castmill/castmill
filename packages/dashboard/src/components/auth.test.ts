@@ -44,4 +44,22 @@ describe('auth', () => {
     expect(new Set([initial, first, signedOut, getAuthSession()]).size).toBe(4);
     resetSession();
   });
+
+  it('clears the organizations on sign-out', async () => {
+    vi.resetModules();
+    const { resetSession } = await import('./auth');
+    const { store, setStore } = await import('../store');
+    setStore('organizations', {
+      data: [{ id: 'org-a', name: 'A' } as any],
+      loaded: true,
+      selectedId: 'org-a',
+      selectedName: 'A',
+    });
+
+    resetSession();
+
+    expect(store.organizations.data).toEqual([]);
+    expect(store.organizations.loaded).toBe(false);
+    expect(store.organizations.selectedId).toBeNull();
+  });
 });

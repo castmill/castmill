@@ -5,15 +5,26 @@
  * organization URL that is no longer in the list.
  */
 import { getUser } from '../components/auth';
+import { getAuthSession } from '../components/auth-session';
 import { OrganizationsService } from '../services/organizations.service';
 import { loadPermissions } from '../hooks/usePermissions';
 import { store, setStore } from '../store/store';
 import type { Organization } from '../interfaces/organization';
 
+/**
+ * The organization a reload should select: its ID, or a function that picks
+ * one from the organizations the reload applies.
+ */
+export type OrganizationSelection =
+  | string
+  | ((organizations: Organization[]) => string | null | undefined);
+
 const applyOrganizations = (
   organizations: Organization[],
-  preferredId?: string | null
+  selection?: OrganizationSelection | null
 ) => {
+  const preferredId =
+    typeof selection === 'function' ? selection(organizations) : selection;
   const selected =
     organizations.find((org) => org.id === preferredId) ||
     organizations.find((org) => org.id === store.organizations.selectedId) ||
@@ -31,33 +42,63 @@ const applyOrganizations = (
 // The latest reload wins: an older response must not restore an
 // organization that a newer change removed.
 let reloadRequest = 0;
+let latestReload: Promise<Organization[] | undefined> =
+  Promise.resolve(undefined);
 // Bumped whenever an organization is dropped locally, so a response that was
 // requested before the drop is refetched instead of applied.
 let membershipRevision = 0;
 // The selection a reload asked for, kept until a reload applies it so a
 // newer reload that supersedes it still selects that organization.
-let pendingSelectId: string | null | undefined;
+let pendingSelection: OrganizationSelection | undefined;
 
 /**
- * Reloads the user's organizations, selecting `selectId` when given (and
- * still listed), else keeping the current selection when possible.
+ * Reloads the user's organizations, selecting `selection` when given (and
+ * still listed), else keeping the current selection when possible. Every
+ * write of the fetched organization list must go through here.
+ *
+ * Resolves with the list that was applied, also when a newer reload
+ * superseded this one (then with the newer reload's list), or `undefined`
+ * when the session ended before the list arrived.
  */
-export const reloadOrganizations = async (selectId?: string | null) => {
+export const reloadOrganizations = (
+  selection?: OrganizationSelection | null
+): Promise<Organization[] | undefined> => {
   const user = getUser();
-  if (!user?.id) return;
-  if (selectId) pendingSelectId = selectId;
+  if (!user?.id) return Promise.resolve(undefined);
+  const userId = user.id;
+  const session = getAuthSession();
+  if (selection) pendingSelection = selection;
   const request = ++reloadRequest;
-  for (;;) {
-    const revision = membershipRevision;
-    const organizations = await OrganizationsService.getAll(user.id);
-    // Superseded, or answered for a user who has since signed out.
-    if (request !== reloadRequest || getUser()?.id !== user.id) return;
-    if (revision === membershipRevision) {
-      applyOrganizations(organizations, pendingSelectId);
-      pendingSelectId = undefined;
-      return;
+  const sessionEnded = () => {
+    if (getAuthSession() === session && getUser()?.id === userId) return false;
+    if (request === reloadRequest) pendingSelection = undefined;
+    return true;
+  };
+
+  const reload = (async () => {
+    for (;;) {
+      const revision = membershipRevision;
+      let organizations: Organization[];
+      try {
+        organizations = await OrganizationsService.getAll(userId);
+      } catch (error) {
+        if (sessionEnded()) return undefined;
+        if (request !== reloadRequest) return latestReload;
+        throw error;
+      }
+      // Answered for a session that has since ended.
+      if (sessionEnded()) return undefined;
+      // Superseded: the newer reload applies its own list.
+      if (request !== reloadRequest) return latestReload;
+      if (revision === membershipRevision) {
+        applyOrganizations(organizations, pendingSelection);
+        pendingSelection = undefined;
+        return organizations;
+      }
     }
-  }
+  })();
+  latestReload = reload;
+  return reload;
 };
 
 /** Removes an organization the user no longer belongs to. */

@@ -178,6 +178,14 @@ export function resetSession() {
     startAuthSession();
     setIsAuthenticated(false);
     setUser({});
+    // The next session loads its own organizations.
+    setStore('organizations', {
+      data: [],
+      loaded: false,
+      loading: false,
+      selectedId: null,
+      selectedName: '',
+    });
   });
   authToken = null;
   localStorage.removeItem(AUTH_TOKEN_KEY);

@@ -28,7 +28,14 @@ import {
   memberCard,
   memberDisplayName,
 } from '../../components/entity-cards/member-card';
-import { createEffect, createMemo, createSignal, Show } from 'solid-js';
+import {
+  createComputed,
+  createEffect,
+  createMemo,
+  createSignal,
+  on,
+  Show,
+} from 'solid-js';
 import { User } from '../../interfaces/user.interface';
 import { OrganizationsService } from '../../services/organizations.service';
 import { OrganizationInviteForm } from './organization-invite-form';
@@ -49,6 +56,10 @@ import { SupportExtendForm } from '../../components/support-access/support-exten
 import supportStyles from '../../components/support-access/support-access.module.scss';
 import { supportAccessErrorMessage } from '../../utils/support-access';
 import { useDialogSession } from '../../hooks/useDialogSession';
+import {
+  dropOrganization,
+  reloadOrganizations,
+} from '../../utils/organization-membership';
 import {
   type OrganizationConfirmationTarget,
   useOrganizationConfirmation,
@@ -190,12 +201,30 @@ export const OrganizationMembersView = (props: {
     action: keyof SupportAccessOverview['permissions']
   ) => !!grantFor(item) && !!support()?.permissions[action];
 
+  // Each loader keeps only its latest response for the organization shown:
+  // the view stays mounted when the user switches organizations.
+  // Returns a `begin()` whose check turns false once a newer request starts,
+  // the organization changes or the view unmounts.
+  const latestRequests = () => {
+    const requests = useDialogSession(() => props.organizationId);
+    return () => {
+      requests.end();
+      return requests.begin();
+    };
+  };
+  const beginSupportRequest = latestRequests();
+  const beginUsersQuotaRequest = latestRequests();
+  const beginMembersRequest = latestRequests();
+
   const loadSupport = async () => {
+    const isCurrent = beginSupportRequest();
+    let overview: SupportAccessOverview | null;
     try {
-      setSupport(await SupportAccessService.get(props.organizationId));
+      overview = await SupportAccessService.get(props.organizationId);
     } catch {
-      setSupport(null);
+      overview = null;
     }
+    if (isCurrent()) setSupport(overview);
   };
 
   // Runs a support grant change, then reloads the members.
@@ -426,11 +455,12 @@ export const OrganizationMembersView = (props: {
   ];
 
   const fetchData = async (opts: FetchDataOptions) => {
+    const isCurrent = beginMembersRequest();
     const result = await OrganizationsService.fetchMembers(
       props.organizationId,
       opts
     );
-    setData(result.data);
+    if (isCurrent()) setData(result.data);
     return result;
   };
 
@@ -448,13 +478,29 @@ export const OrganizationMembersView = (props: {
   };
 
   const loadUsersQuota = async () => {
+    const isCurrent = beginUsersQuotaRequest();
+    let quota: ResourceQuota | null;
     try {
       const usage = await QuotasService.getQuotaUsage(props.organizationId);
-      setUsersQuota(usage?.users || null);
+      quota = usage?.users || null;
     } catch {
-      setUsersQuota(null);
+      quota = null;
     }
+    if (isCurrent()) setUsersQuota(quota);
   };
+
+  // Never show the previous organization's members, quota or grants.
+  createComputed(
+    on(
+      () => props.organizationId,
+      () => {
+        setData([]);
+        setUsersQuota(null);
+        setSupport(null);
+      },
+      { defer: true }
+    )
+  );
 
   const refreshData = () => {
     if (tableViewRef) {
@@ -563,16 +609,11 @@ export const OrganizationMembersView = (props: {
         return;
       }
 
-      const updatedOrganizations = await OrganizationsService.getAll(user.id);
-
-      // Update store with new organizations list
-      setStore('organizations', {
-        data: updatedOrganizations,
-        loaded: true,
-        loading: false,
-        selectedId: null,
-        selectedName: '',
-      });
+      // Drop it first so a list fetched before the leave cannot restore it.
+      dropOrganization(organization.id);
+      const updatedOrganizations =
+        (await reloadOrganizations().catch(() => undefined)) ??
+        store.organizations.data;
 
       // Navigate to another organization or login page
       if (updatedOrganizations.length > 0) {

@@ -14,6 +14,14 @@ import { getUser } from '../../components/auth';
 import { QuotasService } from '../../services/quotas.service';
 import { createSignal } from 'solid-js';
 import type { AddonRole } from '../../utils/addon-access';
+import { setStore } from '../../store/store';
+import { dropOrganization } from '../../utils/organization-membership';
+
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => (resolve = res));
+  return { promise, resolve };
+};
 
 // The permissions load asynchronously, so tests can change them after render.
 const [permissions, setPermissions] = createSignal<{
@@ -283,6 +291,63 @@ describe('OrganizationMembersView - leave organization', () => {
     await waitFor(() => {
       expect(mockNavigate).toHaveBeenCalledWith('/login', { replace: true });
     });
+  });
+
+  it('does not restore an organization dropped while leaving', async () => {
+    mockStore.organizations.data = [
+      { id: 'org-1', name: 'Test Organization' },
+      { id: 'org-2', name: 'Other Org' },
+      { id: 'org-3', name: 'Support Org' },
+    ] as any;
+    vi.mocked(OrganizationsService.fetchMembers).mockResolvedValue({
+      count: 2,
+      data: [
+        {
+          user: { id: 'user-1', name: 'Alice', email: 'member@example.com' },
+          user_id: 'user-1',
+          role: 'member',
+        },
+        {
+          user: { id: 'user-2', name: 'Bob', email: 'admin@example.com' },
+          user_id: 'user-2',
+          role: 'admin',
+        },
+      ],
+    });
+    const stale = deferred<any[]>();
+    vi.mocked(OrganizationsService.getAll)
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce([{ id: 'org-2', name: 'Other Org' }] as any);
+
+    renderComponent();
+    fireEvent.click(
+      await screen.findByRole('button', { name: /leave organization/i })
+    );
+    await waitFor(() =>
+      expect(OrganizationsService.getAll).toHaveBeenCalledTimes(1)
+    );
+
+    // Access to org-3 ends before the list fetched earlier arrives.
+    dropOrganization('org-3');
+    stale.resolve([
+      { id: 'org-2', name: 'Other Org' },
+      { id: 'org-3', name: 'Support Org' },
+    ]);
+
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith('/org/org-2', {
+        replace: true,
+      })
+    );
+    const applied = vi
+      .mocked(setStore)
+      .mock.calls.filter(
+        ([key, value]: any[]) => key === 'organizations' && value?.data
+      )
+      .map(([, value]: any[]) => value.data.map((o: any) => o.id));
+    // The list fetched before the drop was refetched, not applied.
+    expect(OrganizationsService.getAll).toHaveBeenCalledTimes(2);
+    expect(applied.at(-1)).toEqual(['org-2']);
   });
 
   it('allows an admin to leave when another admin exists', async () => {
@@ -910,6 +975,79 @@ describe('OrganizationMembersView - support access', () => {
         )
       );
     });
+  });
+
+  it('shows the current organization’s quota and grants when an earlier organization answers late', async () => {
+    const grant2 = {
+      ...grant,
+      id: 'grant-2',
+      organization_id: 'org-2',
+      user_id: 'support-2',
+    };
+    const members2 = [
+      members[0],
+      {
+        ...members[1],
+        user: { id: 'support-2', name: 'Pat Support', email: 'pat@n.com' },
+        user_id: 'support-2',
+        support_grant_id: 'grant-2',
+      },
+    ];
+    const late = {
+      support: deferred<any>(),
+      quota: deferred<any>(),
+      members: deferred<any>(),
+    };
+    supportService.get.mockImplementation((orgId: string) =>
+      orgId === 'org-1'
+        ? late.support.promise
+        : Promise.resolve({ ...overview(), active: [grant2] })
+    );
+    vi.mocked(QuotasService.getQuotaUsage).mockImplementation((orgId: string) =>
+      orgId === 'org-1'
+        ? late.quota.promise
+        : Promise.resolve({ users: { used: 2, total: 2 } } as any)
+    );
+    vi.mocked(OrganizationsService.fetchMembers).mockImplementation(
+      (orgId: string) =>
+        orgId === 'org-1'
+          ? late.members.promise
+          : Promise.resolve({ count: 2, data: members2 })
+    );
+
+    const [organizationId, setOrganizationId] = createSignal('org-1');
+    render(() => (
+      <I18nProvider>
+        <OrganizationMembersView
+          organizationId={organizationId()}
+          organizationName="Org"
+          onRemove={vi.fn()}
+        />
+      </I18nProvider>
+    ));
+    await waitFor(() =>
+      expect(supportService.get).toHaveBeenCalledWith('org-1')
+    );
+    setOrganizationId('org-2');
+
+    expect(await screen.findByText('Pat Support')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: 'Extend' })
+    ).toBeInTheDocument();
+
+    // org-1 answers after org-2.
+    late.support.resolve(overview());
+    late.quota.resolve({ users: { used: 0, total: 5 } });
+    late.members.resolve({ count: 2, data: members });
+    await late.members.promise;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(screen.getByRole('button', { name: 'Extend' })).toBeInTheDocument();
+    const invite = screen
+      .getAllByRole('button', { name: /invite member/i })
+      .at(-1)!;
+    expect(invite).toBeDisabled();
+    vi.mocked(QuotasService.getQuotaUsage).mockResolvedValue({} as any);
   });
 
   it('shows the support badge on phone cards', async () => {

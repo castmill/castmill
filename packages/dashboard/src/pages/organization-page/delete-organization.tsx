@@ -8,9 +8,12 @@ import {
   useToast,
 } from '@castmill/ui-common';
 
-import { getUser } from '../../components/auth';
 import { OrganizationsService } from '../../services/organizations.service';
-import { setStore } from '../../store';
+import { store } from '../../store';
+import {
+  dropOrganization,
+  reloadOrganizations,
+} from '../../utils/organization-membership';
 import { useI18n } from '../../i18n';
 import { Organization } from '../../interfaces/organization';
 import styles from './delete-organization.module.scss';
@@ -53,36 +56,19 @@ export const DeleteOrganization: Component<DeleteOrganizationProps> = (
     }
   };
 
-  // After the organization is gone: reload the user's organizations and
-  // leave its pages. If reloading fails, still drop the deleted organization.
+  // After the organization is gone: drop it, reload the user's
+  // organizations and leave its pages. If reloading fails, the deleted
+  // organization stays dropped.
   const leaveDeletedOrganization = async () => {
-    const user = getUser();
-    let organizations: Organization[] | null = null;
+    dropOrganization(props.organizationId);
+    let organizations: Organization[] | undefined;
     try {
-      organizations = user?.id
-        ? await OrganizationsService.getAll(user.id)
-        : [];
+      organizations = await reloadOrganizations();
     } catch {
-      organizations = null;
+      organizations = undefined;
     }
 
-    if (organizations) {
-      setStore('organizations', 'data', organizations);
-    } else {
-      // Could not reload: at least drop the deleted organization.
-      setStore('organizations', 'data', (data) =>
-        data.filter((organization) => organization.id !== props.organizationId)
-      );
-    }
-
-    setStore('organizations', {
-      loaded: true,
-      loading: false,
-      selectedId: null,
-      selectedName: '',
-    });
-
-    const next = organizations?.[0];
+    const next = (organizations ?? store.organizations.data)[0];
     navigate(next ? `/org/${next.id}` : '/', { replace: true });
   };
 

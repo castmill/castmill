@@ -509,6 +509,18 @@ Code lives in `packages/dashboard/src`:
   organization: it reloads the organizations and the selected
   organization's permissions. The server side needs no resync: a rejoin is
   a new channel process that subscribes to the user's active organizations.
+- **Organization list writes.** Every write of a fetched organization list
+  goes through `reloadOrganizations()` (ProtectedRoute's initial load, which
+  passes a selection function; leave and delete, which call
+  `dropOrganization()` first). It applies only the newest reload, refetches
+  when an organization was dropped meanwhile, and ignores answers for a
+  sign-in session that has ended (`getAuthSession()`); a superseded call
+  resolves with the newer call's list. `resetSession()` clears
+  `store.organizations`.
+- **Members page loads.** The page stays mounted when the organization
+  changes, so the members, users quota and support loaders each keep only
+  their latest response for the current organization (`useDialogSession`
+  keyed on the organization id) and reset when it changes.
 - **Network → Users (role dialog).** The role dialog uses
   `useDialogSession`, so a late response does not close a dialog opened
   since; Block is hidden for network staff.

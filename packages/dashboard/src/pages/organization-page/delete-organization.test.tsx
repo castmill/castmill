@@ -2,14 +2,15 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@solidjs/testing-library';
 import { DeleteOrganization } from './delete-organization';
 import { OrganizationsService } from '../../services/organizations.service';
-import { setStore } from '../../store';
+import { store, setStore } from '../../store';
+import { dropOrganization } from '../../utils/organization-membership';
 
 const navigate = vi.fn();
 
 vi.mock('@solidjs/router', () => ({ useNavigate: () => navigate }));
 vi.mock('../../services/organizations.service');
 vi.mock('../../components/auth', () => ({ getUser: () => ({ id: 'user-1' }) }));
-vi.mock('../../store', () => ({ store: {}, setStore: vi.fn() }));
+vi.mock('../../hooks/usePermissions', () => ({ loadPermissions: vi.fn() }));
 vi.mock('../../i18n', () => ({
   useI18n: () => ({
     t: (key: string, params?: Record<string, string>) =>
@@ -23,6 +24,16 @@ vi.mock('@castmill/ui-common', async () => {
   const actual = await vi.importActual('@castmill/ui-common');
   return { ...actual, useToast: () => mockToast };
 });
+
+const org = (id: string) => ({ id, name: `Org ${id}` }) as any;
+
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => (resolve = res));
+  return { promise, resolve };
+};
+
+const organizationIds = () => store.organizations.data.map((o) => o.id);
 
 const openDialog = () => {
   render(() => (
@@ -39,6 +50,13 @@ const openDialog = () => {
 describe('DeleteOrganization', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    setStore('organizations', {
+      data: [org('org-1'), org('org-2'), org('org-3')],
+      loaded: true,
+      loading: false,
+      selectedId: 'org-1',
+      selectedName: 'Org org-1',
+    });
   });
 
   it('only enables deletion once the exact name is typed', () => {
@@ -71,10 +89,8 @@ describe('DeleteOrganization', () => {
       'org-1',
       'Corner Shop'
     );
-    expect(setStore).toHaveBeenCalledWith(
-      'organizations',
-      expect.objectContaining({ selectedId: null })
-    );
+    expect(organizationIds()).toEqual(['org-2']);
+    expect(store.organizations.selectedId).toBe('org-2');
     expect(mockToast.success).toHaveBeenCalled();
   });
 
@@ -106,13 +122,37 @@ describe('DeleteOrganization', () => {
     fireEvent.click(confirm());
 
     await waitFor(() =>
-      expect(navigate).toHaveBeenCalledWith('/', { replace: true })
+      expect(navigate).toHaveBeenCalledWith('/org/org-2', { replace: true })
     );
-    expect(setStore).toHaveBeenCalledWith(
-      'organizations',
-      expect.objectContaining({ selectedId: null })
-    );
+    expect(organizationIds()).toEqual(['org-2', 'org-3']);
+    expect(store.organizations.selectedId).toBe('org-2');
     expect(mockToast.error).not.toHaveBeenCalled();
+  });
+
+  it('does not restore an organization dropped while reloading', async () => {
+    vi.mocked(OrganizationsService.deleteOrganization).mockResolvedValue(
+      undefined
+    );
+    const stale = deferred<any[]>();
+    vi.mocked(OrganizationsService.getAll)
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce([org('org-2')]);
+
+    const { input, confirm } = openDialog();
+    fireEvent.input(input, { target: { value: 'Corner Shop' } });
+    fireEvent.click(confirm());
+    await waitFor(() =>
+      expect(OrganizationsService.getAll).toHaveBeenCalledTimes(1)
+    );
+
+    // Access to org-3 ends before the list fetched earlier arrives.
+    dropOrganization('org-3');
+    stale.resolve([org('org-2'), org('org-3')]);
+
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith('/org/org-2', { replace: true })
+    );
+    expect(organizationIds()).toEqual(['org-2']);
   });
 
   it('cannot be dismissed while deleting', async () => {
