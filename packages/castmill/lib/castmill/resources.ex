@@ -2016,19 +2016,27 @@ defmodule Castmill.Resources do
     end)
     |> case do
       {:ok, cleanups} ->
-        Phoenix.PubSub.broadcast(Castmill.PubSub, "resource:media:#{media_id}", %{
-          status: :failed,
-          status_message: message,
-          files: nil,
-          size: nil
-        })
-
+        broadcast_media_failed(media_id, message)
         Castmill.StorageCleanups.run_soon(cleanups)
         :ok
 
       error ->
         error
     end
+  end
+
+  @doc """
+  Broadcasts on `"resource:media:<id>"` that a media failed with `message`,
+  once that is committed. Only its status fields: internal ones, such as the
+  staged input, are never sent to clients.
+  """
+  def broadcast_media_failed(media_id, message) do
+    Phoenix.PubSub.broadcast(Castmill.PubSub, "resource:media:#{media_id}", %{
+      status: :failed,
+      status_message: message,
+      files: nil,
+      size: nil
+    })
   end
 
   defp put_missing_upload_uri(query, nil), do: query

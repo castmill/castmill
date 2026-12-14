@@ -1,7 +1,7 @@
 import {
   Component,
   createMemo,
-  For,
+  Index,
   JSX,
   mergeProps,
   onCleanup,
@@ -276,10 +276,10 @@ interface LayoutProps extends BaseComponentProps {
 export const Layout: Component<LayoutProps> = (props) => {
   const timeline = new Timeline('layout', { loop: true });
   const containers = createMemo(() => props.opts.containers);
-  const readyContainers = new Set<LayoutContainer>();
-  const onContainerReady = (container: LayoutContainer) => {
-    readyContainers.add(container);
-    if (containers().every((item) => readyContainers.has(item))) {
+  const readyContainers = new Set<number>();
+  const onContainerReady = (index: number) => {
+    readyContainers.add(index);
+    if (containers().every((_, i) => readyContainers.has(i))) {
       props.onReady();
     }
   };
@@ -329,19 +329,38 @@ export const Layout: Component<LayoutProps> = (props) => {
 
   return (
     <div style={merged()}>
-      <For each={containers()}>
-        {(container) => (
-          <LayoutContainer
-            container={container}
-            style={container.style}
-            timeline={timeline}
-            resourceManager={props.resourceManager}
-            globals={props.globals}
-            component={props.component}
-            onReady={() => onContainerReady(container)}
-          />
-        )}
-      </For>
+      {/* Options re-resolve when a reactive binding changes (e.g. "@shape" or
+          "@now" in a style or rect), giving new container objects. Containers
+          are kept by position and only remount when their playlist changes,
+          so restyling or resizing a zone never restarts its media. */}
+      <Index each={containers()}>
+        {(container, index) => {
+          const playlist = createMemo(() => container().playlist);
+          const view = createMemo(() => {
+            const json = playlist();
+            // Readiness belongs to this slot's current playlist: forget it
+            // when the playlist is replaced or the slot is removed, and
+            // ignore late callbacks from a replaced container.
+            let current = true;
+            onCleanup(() => {
+              current = false;
+              readyContainers.delete(index);
+            });
+            return (
+              <LayoutContainer
+                playlist={json}
+                style={container().style}
+                timeline={timeline}
+                resourceManager={props.resourceManager}
+                globals={props.globals}
+                component={props.component}
+                onReady={() => current && onContainerReady(index)}
+              />
+            );
+          });
+          return <>{view()}</>;
+        }}
+      </Index>
     </div>
   );
 };
@@ -384,7 +403,7 @@ const LayoutContainerPlaceholder: Component<{
 };
 
 const LayoutContainer: Component<{
-  container: LayoutContainer;
+  playlist: JsonPlaylist;
   resourceManager: ResourceManager;
   globals: PlayerGlobals;
   style: JSX.CSSProperties;
@@ -393,11 +412,8 @@ const LayoutContainer: Component<{
   onReady: () => void;
 }> = (props) => {
   // If no playlist is selected or playlist has no items, render a placeholder
-  if (
-    !props.container.playlist ||
-    !props.container.playlist.items ||
-    props.container.playlist.items.length === 0
-  ) {
+  const json = props.playlist;
+  if (!json || !json.items || json.items.length === 0) {
     onMount(() => props.onReady());
     return (
       <LayoutContainerPlaceholder
@@ -419,7 +435,7 @@ const LayoutContainer: Component<{
   let unsubscribePlaying: (() => void) | undefined;
 
   const playlist = Playlist.fromJSON(
-    props.container.playlist,
+    json,
     props.resourceManager,
     props.globals
   );

@@ -125,7 +125,7 @@ defmodule Castmill.Widgets.TemplateLint do
       font_scale: font_scale,
       root: true,
       css: css_rules(),
-      css_tokens: Regex.compile!(@table["cssTokens"], [:unicode])
+      css_tokens: css_tokens()
     }
 
     Process.put(@render_budget, @rendered_bytes)
@@ -1659,7 +1659,7 @@ defmodule Castmill.Widgets.TemplateLint do
   # ")" is blanked whatever follows, so it stays one character.
   defp settle(text, settled) do
     text =
-      case last_match(String.downcase(text, :ascii), "url(") do
+      case open_url(text) do
         nil ->
           text
 
@@ -1683,6 +1683,24 @@ defmodule Castmill.Widgets.TemplateLint do
          {binary_part(text, cut, byte_size(text) - cut),
           MapSet.put(settled, binary_part(text, 0, cut + 1))}
   end
+
+  # Where a url( that `cssTokens` reads as still open at the end of text starts, if any:
+  # a url( in a comment or a string, or one closed before the end, is not one.
+  defp open_url(text) do
+    lower = String.downcase(text, :ascii)
+
+    with {_, _} <- :binary.match(lower, "url("),
+         [{start, length}, _content, {_, 0}] when start + length == byte_size(text) <-
+           List.last(Regex.scan(css_tokens(), lower, return: :index)),
+         "url(" <- binary_part(lower, start, 4) do
+      start
+    else
+      _ -> nil
+    end
+  end
+
+  # Regexes cannot be module attributes; this one is compiled where it is used.
+  defp css_tokens, do: Regex.compile!(@table["cssTokens"], [:unicode])
 
   defp last_match(text, pattern) do
     case :binary.matches(text, pattern) do

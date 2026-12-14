@@ -1410,9 +1410,15 @@ defmodule Castmill.Widgets.Authoring do
   defp lock_draft(%WidgetDraft{id: id}),
     do: Repo.one!(from(d in WidgetDraft, where: d.id == ^id, lock: "FOR UPDATE"))
 
-  # Saves a new revision and logs the write, keeping the last @kept_ops.
+  # Saves a new revision and logs the write, keeping the last @kept_ops. Asset
+  # keys the write drops from the draft (`asset_keys:` in `changes`) are
+  # deferred with it (`Packages.track_assets/2`), so if the caller's
+  # `Packages.release_assets/3` after commit never runs (a crash), the daily
+  # `Packages.release_deferred_assets/0` still deletes them and frees their
+  # storage.
   defp write(draft, document, ops, touched, actor_id, changes \\ []) do
     revision = draft.revision + 1
+    defer_dropped_keys(draft.asset_keys -- Keyword.get(changes, :asset_keys, draft.asset_keys))
 
     with {:ok, draft} <-
            draft
@@ -1435,6 +1441,14 @@ defmodule Castmill.Widgets.Authoring do
 
       {:ok, draft}
     end
+  end
+
+  # Deferred under the slugs owning them (`Packages.key_owner/1`): a draft may
+  # hold keys inherited from another widget (clones share keys).
+  defp defer_dropped_keys(keys) do
+    keys
+    |> Enum.group_by(&Packages.key_owner/1)
+    |> Enum.each(fn {owner, keys} -> if owner, do: Packages.track_assets(owner, keys) end)
   end
 
   defp document_changes(document),

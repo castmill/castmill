@@ -43,6 +43,17 @@ defmodule Castmill.Widgets.SafeSvgTest do
         assert SafeSvg.safe?(body), body
       end
     end
+
+    test "plain-text attributes with quotes and url( in their text" do
+      for body <- [
+            svg("", ~s| aria-label="Today's logo" role="img"|),
+            svg(~s|<g aria-description='The "best" logo' title="It's url(x"/>|),
+            svg(~s|<rect id="Today's" class='a "b"' data-note="url(https://example.com/a"/>|),
+            svg(~s|<use xlink:title="Today's logo" href="#a"/>|)
+          ] do
+        assert SafeSvg.safe?(body), body
+      end
+    end
   end
 
   describe "refuses active content" do
@@ -74,6 +85,12 @@ defmodule Castmill.Widgets.SafeSvgTest do
     test "event handlers and links that leave the document, after decoding" do
       for body <- [
             svg("", ~s| onload="x()"|),
+            svg("", ~s| aria-label="a" onclick="x()"|),
+            svg(~s|<rect style="background:url(javascript:x())"/>|),
+            svg(~s|<rect fill="url(http://example.com/a)"/>|),
+            svg(~s|<rect fill="url('#a"/>|),
+            svg(~s|<rect marker-end="url(//example.com/a#m)"/>|),
+            svg(~s|<rect cursor="url(//example.com/a.cur)"/>|),
             svg(~s|<use href="other.svg#a"/>|),
             svg(~s|<use xlink:href="&#x6a;avascript:x()"/>|),
             svg(~s|<image href="data:image/svg+xml,&lt;svg/&gt;"/>|),

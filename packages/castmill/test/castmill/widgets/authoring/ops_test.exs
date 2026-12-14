@@ -25,6 +25,11 @@ defmodule Castmill.Widgets.Authoring.OpsTest do
     end
   end
 
+  defp at!(document, pointer) do
+    {:ok, value} = at(document, pointer)
+    value
+  end
+
   defp ids(template), do: for({_segs, node} <- Ops.nodes(template), do: node["$id"])
 
   # What `fun` returns, as `{:done, result}`, run in a process that is killed
@@ -461,6 +466,61 @@ defmodule Castmill.Widgets.Authoring.OpsTest do
       assert byte_size(Jason.encode!(copied_doc)) + pad > 8_000_000
     end
 
+    test "copied nodes count only the bytes their new $ids add", %{document: document} do
+      # A copy's JSON already holds its `$id`: the new one replaces it, so an
+      # eight-character one adds nothing and "c" seven bytes, and a node without
+      # one gets the whole member. Charging 18 bytes per new $id rejected copies
+      # that fit exactly.
+      document =
+        document
+        |> put_in(["template", "components", Access.at(0), "$id"], "abcdefgh")
+        |> update_in(["template", "components"], &(&1 ++ [%{"type" => "text"}]))
+
+      for {from, grows} <- [
+            {"/template/components/0", 0},
+            {"/template/components/1/components/0", 7},
+            {"/template/components/2", 17}
+          ] do
+        copied = byte_size(Jason.encode!(at!(document, from))) + 1 + grows
+        empty = put_in(document, ["translations"], %{"p" => ""})
+        pad = 8_000_000 - copied - byte_size(Jason.encode!(empty))
+        copy = %{"op" => "copy", "from" => from, "path" => "/template/components/-"}
+
+        fits = put_in(document, ["translations"], %{"p" => String.duplicate("x", pad)})
+
+        assert {:ok, %{document: copied_doc, assigned_ids: [_]}} =
+                 Ops.apply_ops(fits, [copy]),
+               from
+
+        assert byte_size(Jason.encode!(copied_doc)) == 8_000_000
+
+        over = put_in(document, ["translations"], %{"p" => String.duplicate("x", pad + 1)})
+
+        assert {:error, {:invalid_op, 0, "the draft would exceed " <> _}} =
+                 Ops.apply_ops(over, [copy]),
+               from
+      end
+    end
+
+    test "a new draft counts only the bytes the $ids it gets add", %{document: document} do
+      # Two nodes need a new $id: one without, which gets the member, and one
+      # with a taken (duplicate) id, whose value grows from "a" to 8 characters.
+      document =
+        update_in(document, ["template", "components"], &(&1 ++ [%{"type" => "text"}, hd(&1)]))
+
+      empty = put_in(document, ["translations"], %{"p" => ""})
+      pad = 8_000_000 - 17 - 7 - byte_size(Jason.encode!(empty))
+
+      fits = put_in(document, ["translations"], %{"p" => String.duplicate("x", pad)})
+      assert Ops.check_budget(fits) == :ok
+
+      {template, [_, _]} = Ops.assign_ids(fits["template"])
+      assert byte_size(Jason.encode!(%{fits | "template" => template})) == 8_000_000
+
+      over = put_in(document, ["translations"], %{"p" => String.duplicate("x", pad + 1)})
+      assert {:error, "the draft would exceed " <> _} = Ops.check_budget(over)
+    end
+
     test "template nodes nest at most templateDepth levels deep", %{document: document} do
       chain = fn levels ->
         Enum.reduce(2..levels//1, %{"type" => "group"}, fn _, node ->
@@ -575,8 +635,133 @@ defmodule Castmill.Widgets.Authoring.OpsTest do
       after_ - before
     end
 
-    small = max(work.(500), 1)
-    assert work.(4_000) / small < 10
+    small = max(work.(60), 1)
+    assert work.(480) / small < 10
+  end
+
+  describe "batches" do
+    @max_ops Castmill.Widgets.TemplateLint.table()["limits"]["opsPerBatch"]
+
+    test "take at most limits.opsPerBatch ops" do
+      document = @fixture["document"]
+      op = %{"op" => "test", "path" => "/settings", "value" => document["settings"]}
+
+      assert {:ok, _} = Ops.apply_ops(document, List.duplicate(op, @max_ops))
+
+      assert {:error, {:invalid_op, nil, message}} =
+               Ops.apply_ops(document, List.duplicate(op, @max_ops + 1))
+
+      assert message =~ "#{@max_ops}"
+    end
+
+    # The template nodes `fun` visits: every call of the template walk, traced
+    # in a process of its own (a process can't trace itself).
+    defp node_visits(fun) do
+      test = self()
+      {pid, ref} = spawn_monitor(fn -> receive(do: (:go -> send(test, {:done, fun.()}))) end)
+      :erlang.trace_pattern({Ops, :walk, 3}, true, [:local])
+      on_exit(fn -> :erlang.trace_pattern({Ops, :walk, 3}, false, [:local]) end)
+      :erlang.trace(pid, true, [:call])
+      send(pid, :go)
+      assert_receive {:done, _result}, 10_000
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
+      delivered = :erlang.trace_delivered(pid)
+      assert_receive {:trace_delivered, ^pid, ^delivered}
+      count_visits(pid, 0)
+    end
+
+    defp count_visits(pid, count) do
+      receive do
+        {:trace, ^pid, :call, {Ops, :walk, _args}} -> count_visits(pid, count + 1)
+      after
+        0 -> count
+      end
+    end
+
+    test "scan the template once for ops that leave its nodes where they are" do
+      # Scanning the template for every op made a batch's work its length
+      # times the template's size, while the draft is locked.
+      children = for i <- 1..200, do: %{"$id" => "n#{i}", "type" => "text", "style" => %{}}
+      document = put_in(@fixture["document"], ["template", "components"], children)
+
+      ops =
+        for i <- 1..100 do
+          node = "node:n#{rem(i, 200) + 1}"
+
+          Enum.at(
+            [
+              %{"op" => "test", "path" => node <> "/type", "value" => "text"},
+              %{"op" => "add", "path" => node <> "/style/color", "value" => "red"},
+              %{"op" => "replace", "path" => node <> "/type", "value" => "text"},
+              %{"op" => "copy", "from" => node <> "/type", "path" => node <> "/style/kind"},
+              %{"op" => "add", "path" => "/settings/n#{i}", "value" => i}
+            ],
+            rem(i, 5)
+          )
+        end ++
+          [
+            %{"op" => "move", "from" => "node:n1/style", "path" => "node:n2/opts"},
+            %{"op" => "remove", "path" => "node:n2/opts"}
+          ]
+
+      visits = node_visits(fn -> {:ok, _} = Ops.apply_ops(document, ops) end)
+      # The template's 201 nodes, walked once (the walk also visits the
+      # children that are not nodes: none here).
+      assert visits <= 201 * 2
+    end
+
+    @max_scans Castmill.Widgets.TemplateLint.table()["limits"]["nodeScansPerBatch"]
+
+    test "scan at most limits.nodeScansPerBatch template nodes" do
+      # Each op that adds, moves or removes nodes scans the template, so on a
+      # large template a batch of them could hold the draft lock for seconds.
+      size = 2_000
+      children = for i <- 1..size, do: %{"$id" => "n#{i}", "type" => "text"}
+      large = put_in(@fixture["document"], ["template", "components"], children)
+      fresh = %{"type" => "text"}
+
+      adds =
+        List.duplicate(
+          %{"op" => "add", "path" => "/template/components/-", "value" => fresh},
+          300
+        )
+
+      assert {:error, {:invalid_op, index, message}} = Ops.apply_ops(large, adds)
+      assert message =~ "split it"
+      # It stops at the op that goes over: each scans the template's nodes
+      # (here twice: before and after it gives the new node its $id).
+      assert index in div(@max_scans, 2 * (size + 300))..div(@max_scans, size)
+
+      # Ops that leave the nodes where they are scan it once.
+      tests = List.duplicate(%{"op" => "test", "path" => "node:n1/type", "value" => "text"}, 300)
+      assert {:ok, _} = Ops.apply_ops(large, tests)
+
+      # And a small template takes a full batch of node changes.
+      assert {:ok, _} = Ops.apply_ops(@fixture["document"], adds)
+    end
+
+    test "scan the template again after ops that add, move or remove nodes" do
+      fresh = %{"$id" => "fresh", "type" => "text", "opts" => %{"text" => "F"}}
+
+      ops = [
+        # Shifts node a to /template/components/1.
+        %{"op" => "add", "path" => "/template/components/0", "value" => fresh},
+        %{"op" => "replace", "path" => "node:a/opts/text", "value" => "A2"},
+        %{"op" => "test", "path" => "node:fresh/opts/text", "value" => "F"},
+        # Moves node c (and its index) out of b, then removes fresh.
+        %{"op" => "move", "from" => "node:c", "path" => "/template/components/-"},
+        %{"op" => "replace", "path" => "node:c/opts/text", "value" => "C2"},
+        %{"op" => "remove", "path" => "node:fresh"}
+      ]
+
+      assert {:ok, %{document: document}} = Ops.apply_ops(@fixture["document"], ops)
+      assert at(document, "/template/components/0/opts/text") == {:ok, "A2"}
+      assert at(document, "/template/components/2/opts/text") == {:ok, "C2"}
+      assert ids(document["template"]) == ["root", "a", "b", "c"]
+
+      assert {:error, {:invalid_op, 6, "no node with $id fresh"}} =
+               Ops.apply_ops(@fixture["document"], ops ++ [Enum.at(ops, 2)])
+    end
   end
 
   test "overlap?/2 compares pointers by prefix" do

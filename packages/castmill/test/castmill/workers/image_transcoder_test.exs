@@ -118,6 +118,59 @@ defmodule Castmill.Workers.ImageTranscoderTest do
     refute File.exists?(thumbnail)
   end
 
+  test "an output is tracked before it is written, so a failed write leaves none behind", %{
+    organization: organization,
+    media: media
+  } do
+    path = Path.join(System.tmp_dir!(), "image_transcoder_#{media.id}.png")
+    Image.new!(64, 64, color: :red) |> Image.write!(path)
+    on_exit(fn -> File.rm(path) end)
+    dir = Path.join([Helpers.static_dir(), "medias", organization.id, "#{media.id}"])
+    # Writing the preview fails, as a stored S3 upload whose size can't be
+    # read back would.
+    File.mkdir_p!(Path.join(dir, "preview.png"))
+
+    capture_log(fn ->
+      assert {:error, _} = ImageTranscoder.process(job(media, "file://" <> path, attempts: 3))
+    end)
+
+    tracked =
+      for %{kind: "file", data: %{"media_id" => id, "uri" => uri}} <-
+            Repo.all(Castmill.StorageCleanups.StorageCleanup),
+          id == media.id,
+          do: uri
+
+    assert tracked |> Enum.uniq() |> Enum.sort() ==
+             Enum.sort(
+               for name <- ["thumbnail.png", "preview.png"],
+                   do: Helpers.output_uri(organization.id, media.id, name)
+             )
+  end
+
+  test "an output stays tracked when a cleanup runs while it is being written", %{
+    organization: organization,
+    media: media
+  } do
+    # The media stopped transcoding (here: failed), so its outputs are deleted.
+    Repo.update_all(from(m in Media, where: m.id == ^media.id), set: [status: :failed])
+    dir = Path.join([Helpers.static_dir(), "medias", organization.id, "#{media.id}"])
+    file = Path.join(dir, "late.png")
+
+    {uri, 3} =
+      Helpers.store_output(media.id, organization.id, "late.png", fn ->
+        # A cleanup runs before the object exists, finds nothing to delete,
+        # and drops the row recorded before the write.
+        Castmill.StorageCleanups.run()
+        File.mkdir_p!(dir)
+        File.write!(file, "png")
+        3
+      end)
+
+    assert uri == Helpers.output_uri(organization.id, media.id, "late.png")
+    Castmill.StorageCleanups.run()
+    refute File.exists?(file)
+  end
+
   test "a job for a media that is no longer transcoding leaves it alone", %{
     organization: organization,
     media: media
