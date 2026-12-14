@@ -8,7 +8,10 @@ import {
   reloadOrganizations,
 } from './organization-membership';
 
-vi.mock('../components/auth', () => ({ getUser: () => ({ id: 'user-1' }) }));
+const auth = vi.hoisted(() => ({
+  user: { id: 'user-1' } as { id: string } | null,
+}));
+vi.mock('../components/auth', () => ({ getUser: () => auth.user }));
 vi.mock('../services/organizations.service', () => ({
   OrganizationsService: { getAll: vi.fn() },
 }));
@@ -32,6 +35,7 @@ const org = (id: string) => ({
 describe('organization membership sync', () => {
   beforeEach(() => {
     vi.mocked(OrganizationsService.getAll).mockReset();
+    auth.user = { id: 'user-1' };
     vi.mocked(loadPermissions).mockClear();
     setStore('organizations', {
       data: [org('a'), org('b')],
@@ -133,6 +137,17 @@ describe('organization membership sync', () => {
     expect(OrganizationsService.getAll).toHaveBeenCalledTimes(2);
     expect(store.organizations.data.map((o) => o.id)).toEqual(['a']);
     expect(store.organizations.selectedId).toBe('a');
+  });
+
+  it('ignores a reload answered after the user signed out', async () => {
+    const pending = deferred<ReturnType<typeof org>[]>();
+    vi.mocked(OrganizationsService.getAll).mockReturnValueOnce(pending.promise);
+    const reload = reloadOrganizations('c');
+    auth.user = { id: 'user-2' };
+    pending.resolve([org('a'), org('b'), org('c')]);
+    await reload;
+    expect(store.organizations.data.map((o) => o.id)).toEqual(['a', 'b']);
+    expect(store.organizations.selectedId).toBe('b');
   });
 
   it('refreshes the permissions of the selected organization', async () => {

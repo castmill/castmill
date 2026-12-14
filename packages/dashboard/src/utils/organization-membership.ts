@@ -50,7 +50,8 @@ export const reloadOrganizations = async (selectId?: string | null) => {
   for (;;) {
     const revision = membershipRevision;
     const organizations = await OrganizationsService.getAll(user.id);
-    if (request !== reloadRequest) return;
+    // Superseded, or answered for a user who has since signed out.
+    if (request !== reloadRequest || getUser()?.id !== user.id) return;
     if (revision === membershipRevision) {
       applyOrganizations(organizations, pendingSelectId);
       pendingSelectId = undefined;
