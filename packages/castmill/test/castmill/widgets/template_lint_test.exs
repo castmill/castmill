@@ -113,6 +113,29 @@ defmodule Castmill.Widgets.TemplateLintTest do
     assert big_work < 20 * small_work
   end
 
+  # A layout whose containers are `levels` nested single-entry `first` bindings.
+  defp nested_first_layout(levels) do
+    containers =
+      Enum.reduce(1..levels, [%{"playlist" => %{"key" => "options.p"}}], fn _, inner ->
+        %{"first" => [inner]}
+      end)
+
+    %{"type" => "layout", "name" => "root", "opts" => %{"containers" => containers}}
+  end
+
+  test "checks nested first bindings with work linear in their depth" do
+    {small_work, small_findings} =
+      work(fn -> TemplateLint.check(%{"template" => nested_first_layout(10)}) end)
+
+    {big_work, big_findings} =
+      work(fn -> TemplateLint.check(%{"template" => nested_first_layout(20)}) end)
+
+    assert small_findings == []
+    assert big_findings == []
+    # Twice the nesting costs at most a few times the work, never twice it per level.
+    assert big_work < 6 * small_work
+  end
+
   describe "nesting depth (same report as lintTemplate)" do
     @limit TemplateLint.table()["limits"]["templateDepth"]
 

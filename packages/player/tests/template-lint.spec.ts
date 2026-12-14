@@ -83,6 +83,36 @@ describe('template lint', () => {
     ]);
   });
 
+  it('checks nested first bindings with work linear in their depth', () => {
+    // Work is every read of the `first` bindings: deterministic, unlike time.
+    let reads = 0;
+    const counted = (value: object) =>
+      new Proxy(value, {
+        get: (target, key, receiver) => {
+          reads++;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+    // A layout whose containers are `levels` nested single-entry firsts.
+    const lint = (levels: number) => {
+      let containers: any = [{ playlist: { key: 'options.p' } }];
+      for (let i = 0; i < levels; i++)
+        containers = counted({ first: [containers] });
+      reads = 0;
+      const findings = lintTemplate({
+        template: { type: 'layout', name: 'root', opts: { containers } },
+      });
+      return { findings, reads };
+    };
+    const small = lint(10);
+    const big = lint(20);
+    expect(small.findings).to.deep.equal([]);
+    expect(big.findings).to.deep.equal([]);
+    // Twice the nesting costs at most a few times the work, never twice it
+    // per level.
+    expect(big.reads).to.be.below(6 * small.reads);
+  });
+
   describe('nesting depth (same report as Castmill.Widgets.TemplateLint)', () => {
     const limit = TEMPLATE_LINT_RULES.limits.templateDepth;
     const nest = (levels: number, wrap: (v: any) => any, inner: any) => {

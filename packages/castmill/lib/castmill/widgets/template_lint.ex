@@ -489,36 +489,40 @@ defmodule Castmill.Widgets.TemplateLint do
         [
           {:unknown, path, walked}
           | for(
-              {segments, child, true} <- resolved_children(value, elements),
-              found <- outcomes(child, join(path, segments), walked, elements),
-              do: found
+              {_at, _child, found} <- resolved_children(value, path, walked, elements),
+              outcome <- found,
+              do: outcome
             )
         ]
     end
   end
 
-  # The children a binding resolves to as they are (`child_bindings`); of a `first`, only
-  # the entries up to one that cannot be empty, as `resolveFirstBinding` never reads past
-  # it.
-  defp resolved_children(value, elements \\ nil) do
-    children = for {_segments, _child, true} = found <- child_bindings(value), do: found
+  # The children a binding resolves to as they are (`child_bindings`), with their paths and
+  # what each can resolve to (`outcomes`); of a `first`, only the entries up to one that
+  # cannot be empty, as `resolveFirstBinding` never reads past it. Each child's outcomes
+  # are enumerated once and also tell whether it can be empty, so nested bindings cost
+  # work linear in their size.
+  defp resolved_children(value, path, walked, elements \\ nil) do
+    first = binding_kind(value) == "first"
 
-    if binding_kind(value) == "first" do
-      {head, tail} =
-        Enum.split_while(children, fn {_s, child, _r} -> may_be_empty?(child, elements) end)
+    value
+    |> child_bindings()
+    |> Enum.reduce_while([], fn
+      {segments, child, true}, acc ->
+        at = join(path, segments)
+        found = outcomes(child, at, walked, elements)
+        next = if first and not may_be_empty?(found), do: :halt, else: :cont
+        {next, [{at, child, found} | acc]}
 
-      head ++ Enum.take(tail, 1)
-    else
-      children
-    end
-  end
-
-  # Whether a value can resolve to an empty one (`isEmptyValue`).
-  defp may_be_empty?(value, elements) do
-    Enum.any?(outcomes(value, "", false, elements), fn {v, _at, _w} ->
-      v in [:unknown, nil, "", []]
+      _unresolved, acc ->
+        {:cont, acc}
     end)
+    |> Enum.reverse()
   end
+
+  # Whether any of a value's outcomes is empty (`isEmptyValue`).
+  defp may_be_empty?(outcomes),
+    do: Enum.any?(outcomes, fn {v, _at, _w} -> v in [:unknown, nil, "", []] end)
 
   # What a key binding resolves to (`resolveBinding`): when its key reads data, :unknown
   # and its `default`; else (a `$` key in a list item) what it reads from each list
@@ -621,8 +625,8 @@ defmodule Castmill.Widgets.TemplateLint do
         list_entries(value["list"], join(path, "list"))
 
       _kind ->
-        for {segments, child, true} <- resolved_children(value),
-            found <- reachable_entries(child, join(path, segments)),
+        for {at, child, _found} <- resolved_children(value, path, false),
+            found <- reachable_entries(child, at),
             do: found
     end
   end
