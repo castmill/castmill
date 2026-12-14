@@ -6,6 +6,7 @@ import {
   waitFor,
   within,
 } from '@solidjs/testing-library';
+import { createSignal, Show } from 'solid-js';
 import { HttpError } from '@castmill/ui-common';
 import { I18nProvider } from '../../i18n';
 import { SupportGrantsModal } from './support-grants-modal';
@@ -124,5 +125,118 @@ describe('SupportGrantsModal', () => {
     expect(toastSpies.error).toHaveBeenCalledWith(
       "You don't have permission to change this support access."
     );
+  });
+
+  it('ignores a late failure from a modal closed since', async () => {
+    let failFirst: (error: unknown) => void = () => {};
+    service.get
+      .mockReturnValueOnce(
+        new Promise((_, reject) => {
+          failFirst = reject;
+        })
+      )
+      .mockResolvedValue(overview({ extend: true, end: true }));
+    const [org, setOrg] = createSignal<{ id: string; name: string } | null>({
+      id: 'org-1',
+      name: 'Acme',
+    });
+    const onClose = vi.fn(() => setOrg(null));
+    render(() => (
+      <I18nProvider>
+        <Show when={org()}>
+          {(current) => (
+            <SupportGrantsModal organization={current()} onClose={onClose} />
+          )}
+        </Show>
+      </I18nProvider>
+    ));
+
+    // Dismiss the first modal while it loads, then open another one.
+    setOrg(null);
+    setOrg({ id: 'org-2', name: 'Beta' });
+    expect(await screen.findAllByText('sam@example.com')).not.toHaveLength(0);
+    failFirst(new HttpError('forbidden', 403));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(toastSpies.error).not.toHaveBeenCalled();
+    expect(screen.getByText('Support access to Beta')).toBeInTheDocument();
+  });
+
+  it('keeps another grant open when an earlier extend finishes', async () => {
+    const other = { ...grant, id: 'grant-2', user_name: 'Kim Support' };
+    service.get.mockResolvedValue({
+      ...overview({ extend: true, end: true }),
+      active: [grant, other],
+    });
+    let finishFirst: (value: unknown) => void = () => {};
+    service.extend.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishFirst = resolve;
+      })
+    );
+    renderModal();
+
+    await screen.findAllByText('Kim Support');
+    fireEvent.click(screen.getAllByLabelText('Extend')[0]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Extend' }));
+    await waitFor(() => expect(service.extend).toHaveBeenCalled());
+    // Cancel while it saves, and open the form for another grant.
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    const extendActions = await screen.findAllByLabelText('Extend');
+    fireEvent.click(extendActions[extendActions.length - 1]);
+    await screen.findByLabelText('Extend by');
+
+    finishFirst(grant);
+    await waitFor(() => expect(toastSpies.success).toHaveBeenCalled());
+    expect(screen.getByLabelText('Extend by')).toBeInTheDocument();
+  });
+
+  it('does not reload or close a modal opened since when an extend finishes', async () => {
+    service.get
+      .mockResolvedValueOnce(overview({ extend: true, end: true }))
+      .mockResolvedValueOnce(overview({ extend: true, end: true }))
+      .mockRejectedValue(new HttpError('forbidden', 403));
+    let finishExtend: (value: unknown) => void = () => {};
+    service.extend.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishExtend = resolve;
+      })
+    );
+    const [org, setOrg] = createSignal<{ id: string; name: string } | null>({
+      id: 'org-1',
+      name: 'Acme',
+    });
+    const onClose = vi.fn(() => setOrg(null));
+    render(() => (
+      <I18nProvider>
+        <Show when={org()}>
+          {(current) => (
+            <SupportGrantsModal organization={current()} onClose={onClose} />
+          )}
+        </Show>
+      </I18nProvider>
+    ));
+
+    expect(await screen.findAllByText('sam@example.com')).not.toHaveLength(0);
+    fireEvent.click(screen.getAllByLabelText('Extend')[0]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Extend' }));
+    await waitFor(() => expect(service.extend).toHaveBeenCalled());
+    // Dismiss the modal while the extend saves, then open another one.
+    setOrg(null);
+    setOrg({ id: 'org-2', name: 'Beta' });
+    expect(await screen.findAllByText('sam@example.com')).not.toHaveLength(0);
+
+    finishExtend(grant);
+    await waitFor(() => expect(toastSpies.success).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(service.get.mock.calls.map(([id]) => id)).toEqual([
+      'org-1',
+      'org-2',
+    ]);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(toastSpies.error).not.toHaveBeenCalled();
+    expect(screen.getByText('Support access to Beta')).toBeInTheDocument();
   });
 });

@@ -16,6 +16,7 @@ import {
   SupportGrant,
 } from '../../services/support-access.service';
 import { supportAccessErrorMessage } from '../../utils/support-access';
+import { useDialogSession } from '../../hooks/useDialogSession';
 import { SupportBadge } from './support-badge';
 import { SupportExtendForm } from './support-extend-form';
 import styles from './support-access.module.scss';
@@ -41,11 +42,20 @@ export const SupportGrantsModal: Component<{
   );
   const [grantToEnd, setGrantToEnd] = createSignal<SupportGrant | null>(null);
   const [saving, setSaving] = createSignal(false);
+  // Ends when this modal closes: a late failure must not close the modal
+  // opened since for another organization.
+  const modal = useDialogSession();
+  // Ends when the extend form or the end confirmation closes or switches
+  // to another grant.
+  const grantDialog = useDialogSession(() => [grantToExtend(), grantToEnd()]);
 
   const load = async () => {
+    const isCurrent = modal.begin();
     try {
-      setOverview(await SupportAccessService.get(props.organization.id));
+      const result = await SupportAccessService.get(props.organization.id);
+      if (isCurrent()) setOverview(result);
     } catch (error) {
+      if (!isCurrent()) return;
       toast.error(supportAccessErrorMessage(t, error));
       props.onClose();
     }
@@ -58,13 +68,18 @@ export const SupportGrantsModal: Component<{
     successKey: string,
     grant: SupportGrant
   ) => {
+    const isCurrent = grantDialog.begin();
+    const isOpen = modal.begin();
     setSaving(true);
     try {
       await change();
       toast.success(t(successKey, { name: grant.user_name ?? '' }));
-      setGrantToExtend(null);
-      setGrantToEnd(null);
-      await load();
+      if (isCurrent()) {
+        setGrantToExtend(null);
+        setGrantToEnd(null);
+      }
+      // A closed modal has nothing to reload.
+      if (isOpen()) await load();
       props.onChange?.();
     } catch (error) {
       toast.error(supportAccessErrorMessage(t, error));

@@ -48,6 +48,7 @@ import { SupportBadge } from '../../components/support-access/support-badge';
 import { SupportExtendForm } from '../../components/support-access/support-extend-form';
 import supportStyles from '../../components/support-access/support-access.module.scss';
 import { supportAccessErrorMessage } from '../../utils/support-access';
+import { useDialogSession } from '../../hooks/useDialogSession';
 
 type MemberRow = {
   user: User;
@@ -166,6 +167,12 @@ export const OrganizationMembersView = (props: {
   const [convertRole, setConvertRole] = createSignal('member');
   const [grantToEnd, setGrantToEnd] = createSignal<SupportGrant | null>(null);
   const [savingGrant, setSavingGrant] = createSignal(false);
+  // A grant dialog's session ends when it closes or shows another grant.
+  const grantDialog = useDialogSession(() => [
+    grantToExtend(),
+    grantToConvert(),
+    grantToEnd(),
+  ]);
 
   const grantFor = (item: MemberRow) =>
     item.support
@@ -190,13 +197,17 @@ export const OrganizationMembersView = (props: {
     successKey: string,
     grant: SupportGrant
   ) => {
+    const isCurrent = grantDialog.begin();
     setSavingGrant(true);
     try {
       await change();
       toast.success(t(successKey, { name: grant.user_name ?? '' }));
-      setGrantToExtend(null);
-      setGrantToConvert(null);
-      setGrantToEnd(null);
+      // Leave a dialog opened since then (and its input) alone.
+      if (isCurrent()) {
+        setGrantToExtend(null);
+        setGrantToConvert(null);
+        setGrantToEnd(null);
+      }
       refreshData();
     } catch (error) {
       toast.error(supportAccessErrorMessage(t, error));

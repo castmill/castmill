@@ -13,6 +13,7 @@ import {
   useToast,
 } from '@castmill/ui-common';
 import { NetworkService, Organization } from '../../services/network.service';
+import { useDialogSession } from '../../hooks/useDialogSession';
 import { store } from '../../store/store';
 import { useI18n } from '../../i18n';
 import { organizationRoleItems } from '../../utils/organization-roles';
@@ -35,6 +36,9 @@ export const NetworkInviteModal: Component<{
   const [role, setRole] = createSignal('admin');
   const [inviting, setInviting] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
+  // Ends when this modal closes, so a late response cannot close the modal
+  // opened since.
+  const modal = useDialogSession();
   // Network staff may belong to no organization, so the addon roles come
   // from the network, not from the selected organization's permissions.
   const [roleCatalog] = createResource(async () => {
@@ -75,13 +79,14 @@ export const NetworkInviteModal: Component<{
       return;
     }
 
+    const isCurrent = modal.begin();
     setInviting(true);
     setError(null);
     try {
       await NetworkService.inviteUserToOrganization(org.id, email(), role());
       toast.success(t('network.users.inviteSuccess'));
       props.onInvited?.();
-      props.onClose();
+      if (isCurrent()) props.onClose();
     } catch (err) {
       console.error('Failed to invite user:', err);
       const message =

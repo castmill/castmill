@@ -6,6 +6,7 @@ import {
   waitFor,
   within,
 } from '@solidjs/testing-library';
+import { createSignal, Show } from 'solid-js';
 import { I18nProvider } from '../../i18n';
 import { NetworkInviteModal } from './network-invite-modal';
 import { NetworkService } from '../../services/network.service';
@@ -185,5 +186,54 @@ describe('NetworkInviteModal', () => {
     const view = await modal();
     fireEvent.click(view.getByRole('button', { name: 'Cancel' }));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('leaves the modal opened since alone when an earlier invite finishes', async () => {
+    let finishFirst: (value: {
+      success: boolean;
+      message: string;
+    }) => void = () => {};
+    vi.mocked(NetworkService.inviteUserToOrganization).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishFirst = resolve;
+      })
+    );
+    const [org, setOrg] = createSignal<typeof organization | null>(
+      organization
+    );
+    const onClose = vi.fn(() => setOrg(null));
+    render(() => (
+      <I18nProvider>
+        <Show when={org()}>
+          {(current) => (
+            <NetworkInviteModal organization={current()} onClose={onClose} />
+          )}
+        </Show>
+      </I18nProvider>
+    ));
+
+    let view = await modal();
+    fireEvent.input(view.getByLabelText('Email Address'), {
+      target: { value: 'owner@customer.com' },
+    });
+    fireEvent.click(view.getByRole('button', { name: 'Send Invitation' }));
+    await waitFor(() =>
+      expect(NetworkService.inviteUserToOrganization).toHaveBeenCalled()
+    );
+
+    // Dismiss while it sends, then invite to another organization.
+    setOrg(null);
+    setOrg({ ...organization, id: 'org-2', name: 'Beta' });
+    view = await modal();
+    fireEvent.input(view.getByLabelText('Email Address'), {
+      target: { value: 'second@customer.com' },
+    });
+
+    finishFirst({ success: true, message: 'ok' });
+    await waitFor(() => expect(toastSpies.success).toHaveBeenCalled());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(
+      (screen.getByLabelText('Email Address') as HTMLInputElement).value
+    ).toBe('second@customer.com');
   });
 });

@@ -655,6 +655,40 @@ describe('OrganizationMembersView - support access', () => {
     );
   });
 
+  it('keeps a dialog opened since when an earlier change finishes', async () => {
+    let finishExtend: (value: unknown) => void = () => {};
+    supportService.extend.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishExtend = resolve;
+      })
+    );
+    renderView();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Extend' }));
+    let modal = await findModal();
+    fireEvent.click(within(modal).getByRole('button', { name: 'Extend' }));
+    await waitFor(() => expect(supportService.extend).toHaveBeenCalled());
+    // Dismiss while it saves, and start making the member permanent.
+    fireEvent.click(within(modal).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Make permanent' })
+    );
+    modal = await findModal();
+    fireEvent.change(within(modal).getByLabelText('Role'), {
+      target: { value: 'admin' },
+    });
+
+    finishExtend(grant);
+    await waitFor(() =>
+      expect(toastSpies.success).toHaveBeenCalledWith(
+        'Support access of Sam Support extended'
+      )
+    );
+    const role = screen.getByLabelText('Role') as HTMLSelectElement;
+    expect(role).toBeInTheDocument();
+    expect(role.value).toBe('admin');
+  });
+
   it('ends support access after confirming and explains failures', async () => {
     supportService.end.mockRejectedValue(new HttpError('not_active', 409));
     renderView();
