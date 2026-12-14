@@ -64,7 +64,8 @@ Lock order: `lock_storage/1` first takes the organization row lock
 (`Castmill.Organizations.lock_organization/1`, `FOR SHARE`), which must come
 before any lock on, or insert of, a row of the organization (media, files,
 widgets, widget asset locks). Deleting an organization locks it and then its
-rows, so a writer that locks a child row first can deadlock with it. Writers
+rows (deleting a network locks its organizations, then the network), so a
+writer that locks a child row first can deadlock with it. Writers
 that need child-row locks before the storage check take
 `Organizations.lock_organization/1` explicitly at the start of the transaction
 (as `Castmill.Widgets.Authoring` does). Feed locks are the only exception and
