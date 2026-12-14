@@ -344,6 +344,27 @@ defmodule CastmillWeb.NetworkDashboardControllerTest do
       assert "Org 2" in org_names
     end
 
+    test "includes the blocking state so blocked organizations stay blocked after reload", %{
+      conn: conn,
+      network: network,
+      org1: org1,
+      org2: org2
+    } do
+      {:ok, _} = Organizations.block_organization(org1, "Unpaid invoices")
+      admin = create_network_admin(network)
+      conn = authenticate_conn(conn, admin, network)
+
+      conn = get(conn, "/dashboard/network/organizations")
+
+      orgs = Map.new(json_response(conn, 200)["data"], &{&1["id"], &1})
+
+      assert is_binary(orgs[org1.id]["blocked_at"])
+      assert orgs[org1.id]["blocked_reason"] == "Unpaid invoices"
+      assert Map.has_key?(orgs[org2.id], "blocked_at")
+      assert orgs[org2.id]["blocked_at"] == nil
+      assert orgs[org2.id]["blocked_reason"] == nil
+    end
+
     test "returns 403 for non-admin user", %{conn: conn, network: network, org1: org1} do
       user = create_regular_user(network, org1)
       conn = authenticate_conn(conn, user, network)

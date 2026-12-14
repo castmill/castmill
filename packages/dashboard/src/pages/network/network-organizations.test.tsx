@@ -216,6 +216,67 @@ describe('NetworkOrganizations', () => {
     expect(actions!.querySelectorAll('button')).toHaveLength(2);
   });
 
+  it('keeps a blocked organization blocked after the list reloads', async () => {
+    const blockedAt = '2024-02-01T00:00:00Z';
+    vi.mocked(NetworkService.blockOrganization).mockResolvedValue({
+      success: true,
+      message: 'Organization blocked',
+      organization: {
+        id: 'org-1',
+        name: 'Organization 1',
+        blocked_at: blockedAt,
+        blocked_reason: 'Unpaid',
+      },
+    });
+
+    const { unmount } = renderOrganizations();
+    await waitFor(() => screen.getByText('Organization 1'));
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Block Organization 1' })
+    );
+    const modal = await findModal();
+    fireEvent.click(within(modal).getByRole('button', { name: 'Block' }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Unblock Organization 1' })
+      ).toBeInTheDocument()
+    );
+
+    // The list endpoint returns the blocking state, so a reload (here a
+    // fresh page load) still shows the organization as blocked.
+    vi.mocked(NetworkService.listOrganizations).mockResolvedValue({
+      ...mockOrganizations,
+      data: [
+        {
+          ...mockOrganizations.data[0],
+          blocked_at: blockedAt,
+          blocked_reason: 'Unpaid',
+        },
+        {
+          ...mockOrganizations.data[1],
+          blocked_at: null,
+          blocked_reason: null,
+        },
+      ],
+    });
+    unmount();
+    renderOrganizations();
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Unblock Organization 1' })
+      ).toBeInTheDocument()
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Block Organization 1' })
+    ).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Block Organization 2' })
+    ).toBeInTheDocument();
+    expect(screen.getAllByText('Blocked')).toHaveLength(1);
+  });
+
   const typeName = (name: string) =>
     fireEvent.input(screen.getByPlaceholderText(/enter organization name/i), {
       target: { value: name },

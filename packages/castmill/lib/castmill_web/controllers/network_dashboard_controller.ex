@@ -1119,7 +1119,7 @@ defmodule CastmillWeb.NetworkDashboardController do
       |> json(%{
         success: true,
         message: "Organization blocked successfully",
-        organization: organization_to_json_with_blocked(updated_org)
+        organization: organization_to_json(updated_org)
       })
     else
       nil ->
@@ -1160,7 +1160,7 @@ defmodule CastmillWeb.NetworkDashboardController do
       |> json(%{
         success: true,
         message: "Organization unblocked successfully",
-        organization: organization_to_json_with_blocked(updated_org)
+        organization: organization_to_json(updated_org)
       })
     else
       nil ->
@@ -1454,16 +1454,9 @@ defmodule CastmillWeb.NetworkDashboardController do
     }
   end
 
+  # Single serializer for every network organization response, so list,
+  # show, create, block and unblock all expose the same blocking state.
   defp organization_to_json(org) do
-    %{
-      id: org.id,
-      name: org.name,
-      inserted_at: org.inserted_at,
-      updated_at: org.updated_at
-    }
-  end
-
-  defp organization_to_json_with_blocked(org) do
     %{
       id: org.id,
       name: org.name,
