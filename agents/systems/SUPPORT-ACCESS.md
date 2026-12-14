@@ -157,10 +157,18 @@ LiveView) revoke without the check. Grants also end when:
 `Organizations.delete_membership/3` is the shared helper that deletes a
 membership with its team memberships and explicit access grants. Ending a
 grant passes `revoke_team_invitations_sent: {starts_at, min(expires_at,
-ended_at)}` (and `remove_user/3` passes `{nil, now}`), so it also deletes the
-pending team invitations of the organization addressed to the user (by
-email, case-insensitive) that were sent while they had access; invitations
-sent before the grant or after it expired are kept. Organization
+ended_at)}`; every other removal (`remove_user/3`, the sweeper, and a grant
+or an invitation replacing an expired membership) passes `:membership`, the
+window from the membership's `inserted_at` until it expired (or now). It
+then also deletes the pending team invitations of the organization
+addressed to the user (by email, case-insensitive) that were sent while
+they had access; invitations sent before the access started or after it
+expired are kept. Team invitations can be accepted without an organization
+membership (team-only access), which is why they are revoked rather than
+gated on one. With a revoke window the helper locks the membership row
+before the invitations, the order the sweeper uses (it locks expired
+memberships first), so concurrent removals of one membership cannot
+deadlock. Organization
 invitations are never touched: a member cannot be invited to the
 organization, and accepting one locks the invitation before the membership,
 the opposite of ending a grant. Team invitations go before the team

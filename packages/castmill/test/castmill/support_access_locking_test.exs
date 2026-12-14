@@ -359,4 +359,71 @@ defmodule Castmill.SupportAccessLockingTest do
       assert Organizations.get_organizations_user(org.id, manager.id) == nil
     end
   end
+
+  # The sweeper locks an expired membership and then revokes the team
+  # invitations; removing the member must take the membership first too.
+  test "removing an expired member while the sweeper deletes the membership does not deadlock",
+       %{organization: org, manager: member, network: network} do
+    other = organization_fixture(%{network: network, name: "Other #{System.unique_integer()}"})
+    {:ok, _} = Organizations.add_user(org.id, member.id, :manager)
+    {:ok, _} = Organizations.add_user(other.id, member.id, :member)
+
+    membership =
+      from(ou in OrganizationsUsers,
+        where: ou.organization_id == ^org.id and ou.user_id == ^member.id
+      )
+
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    Repo.update_all(membership,
+      set: [
+        expires_at: DateTime.add(now, -60),
+        inserted_at: now |> DateTime.add(-3600) |> DateTime.to_naive()
+      ]
+    )
+
+    team = team_fixture(%{organization_id: org.id, name: "Ops"})
+    {:ok, token} = Teams.add_invitation_to_team(org.id, team.id, member.email)
+
+    from(i in Teams.Invitation, where: i.token == ^token)
+    |> Repo.update_all(set: [inserted_at: now |> DateTime.add(-120) |> DateTime.to_naive()])
+
+    parent = self()
+
+    sweeper =
+      in_own_session(fn ->
+        rescue_db_error(fn ->
+          Repo.transaction(fn ->
+            membership |> lock("FOR UPDATE SKIP LOCKED") |> Repo.one!()
+            send(parent, :locked)
+            receive do: (:go -> :ok)
+
+            Organizations.delete_membership(org.id, member.id,
+              revoke_team_invitations_sent: :membership
+            )
+          end)
+        end)
+      end)
+
+    assert_receive :locked, 5_000
+
+    removal =
+      in_own_session(fn ->
+        rescue_db_error(fn -> Organizations.remove_user(org.id, member.id) end)
+      end)
+
+    await_lock_waiters(1)
+    send(sweeper.pid, :go)
+
+    assert {:ok, 1} = Task.await(sweeper, 10_000)
+    assert {:ok, _} = Task.await(removal, 10_000)
+    refute Repo.exists?(membership)
+    assert {:error, "Invalid token"} = Teams.accept_invitation(token, member.id)
+  end
+
+  defp rescue_db_error(fun) do
+    fun.()
+  rescue
+    error in Postgrex.Error -> {:error, error.postgres.code}
+  end
 end

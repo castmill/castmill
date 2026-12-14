@@ -1877,7 +1877,8 @@ defmodule Castmill.Organizations do
     if existing do
       if get_organizations_user(organization_id, user_id), do: Repo.rollback(:already_member)
 
-      delete_membership(organization_id, user_id)
+      # The expired membership's access is taken away, not carried over.
+      delete_membership(organization_id, user_id, revoke_team_invitations_sent: :membership)
     end
 
     expires_at =
@@ -1904,27 +1905,37 @@ defmodule Castmill.Organizations do
   membership may go (see `remove_user/3` and `Castmill.SupportAccess`) and,
   once committed, call `broadcast_membership_ended/2`.
 
-  With `revoke_team_invitations_sent: {from, until}` (access taken away,
-  not replaced), the pending invitations to the organization's teams
-  addressed to the user and sent in that window (`from` may be `nil`) are
-  deleted first, so none can give access back. They go before the team
-  memberships: a team invitation being accepted meanwhile either is deleted
-  before it is accepted or its team membership is deleted after.
+  With `revoke_team_invitations_sent: {from, until}` (access taken away),
+  the pending invitations to the organization's teams addressed to the user
+  and sent in that window (`from` may be `nil`) are deleted first, so none
+  can give access back; `:membership` is the window the membership gave
+  access in (from when it started until it expired, or now). They go before
+  the team memberships: a team invitation being accepted meanwhile either is
+  deleted before it is accepted or its team membership is deleted after.
+  The membership row is locked before the invitations, the order the
+  sweeper uses, so concurrent removals of one membership cannot deadlock.
   Organization invitations are left alone (the user cannot be invited to an
   organization they are a member of).
 
   Returns the number of memberships deleted (0 or 1).
   """
   def delete_membership(organization_id, user_id, opts \\ []) do
-    if window = opts[:revoke_team_invitations_sent],
-      do: delete_pending_team_invitations(organization_id, user_id, window)
-
     # membership-scope: all (expired memberships are deleted too)
-    {count, _} =
+    membership =
       from(ou in OrganizationsUsers,
         where: ou.organization_id == ^organization_id and ou.user_id == ^user_id
       )
-      |> Repo.delete_all()
+
+    if window = opts[:revoke_team_invitations_sent] do
+      locked = membership |> lock("FOR UPDATE") |> Repo.one()
+
+      case membership_window(window, locked) do
+        nil -> :ok
+        window -> delete_pending_team_invitations(organization_id, user_id, window)
+      end
+    end
+
+    {count, _} = Repo.delete_all(membership)
 
     delete_member_grants(organization_id, user_id)
     count
@@ -1951,6 +1962,18 @@ defmodule Castmill.Organizations do
       {:membership_started, organization_id}
     )
   end
+
+  defp membership_window(:membership, nil), do: nil
+
+  defp membership_window(:membership, %OrganizationsUsers{} = membership) do
+    now = DateTime.truncate(DateTime.utc_now(), :second)
+    expires_at = membership.expires_at
+
+    {membership.inserted_at,
+     if(expires_at && DateTime.compare(expires_at, now) == :lt, do: expires_at, else: now)}
+  end
+
+  defp membership_window({_from, _until} = window, _membership), do: window
 
   defp delete_pending_team_invitations(organization_id, user_id, {since, until}) do
     email = Repo.one(from(u in User, where: u.id == ^user_id, select: u.email))
@@ -2109,9 +2132,7 @@ defmodule Castmill.Organizations do
            ),
          :ok <- ensure_additional_org_admins(organization_id, org_user),
          :ok <- ensure_user_has_other_organizations(user_id, organization_id) do
-      delete_membership(organization_id, user_id,
-        revoke_team_invitations_sent: {nil, DateTime.truncate(DateTime.utc_now(), :second)}
-      )
+      delete_membership(organization_id, user_id, revoke_team_invitations_sent: :membership)
 
       {:ok, "User successfully removed."}
     else

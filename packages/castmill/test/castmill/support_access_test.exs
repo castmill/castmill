@@ -422,6 +422,86 @@ defmodule Castmill.SupportAccessTest do
       assert Teams.user_in_team?(team.id, manager.email)
     end
 
+    # Moves a time-limited membership to the past: it started `started_ago`
+    # seconds ago and expired a minute ago. Returns when it expired.
+    defp expire_membership!(org, user, started_ago) do
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+      past = DateTime.add(now, -60)
+
+      from(ou in OrganizationsUsers,
+        where: ou.organization_id == ^org.id and ou.user_id == ^user.id
+      )
+      |> Repo.update_all(
+        set: [
+          expires_at: past,
+          inserted_at: now |> DateTime.add(-started_ago) |> DateTime.to_naive()
+        ]
+      )
+
+      past
+    end
+
+    defp invite_to_new_team!(org, user, sent_at) do
+      team =
+        team_fixture(%{organization_id: org.id, name: "T#{System.unique_integer([:positive])}"})
+
+      {:ok, token} = Teams.add_invitation_to_team(org.id, team.id, user.email)
+
+      from(i in Teams.Invitation, where: i.token == ^token)
+      |> Repo.update_all(set: [inserted_at: DateTime.to_naive(sent_at)])
+
+      {team, token}
+    end
+
+    test "sent while a time-limited membership lasted are revoked by the sweeper", %{
+      organization: org
+    } do
+      member = user_fixture(%{network_id: org.network_id})
+      {:ok, _} = Organizations.add_user(org.id, member.id, :manager)
+      expired = expire_membership!(org, member, 3600)
+
+      {_, earlier} = invite_to_new_team!(org, member, DateTime.add(expired, -7200))
+      {during_team, during} = invite_to_new_team!(org, member, DateTime.add(expired, -60))
+      {_, later} = invite_to_new_team!(org, member, DateTime.add(expired, 30))
+
+      assert %{memberships: 1} = SupportAccess.expire_due()
+      assert {:error, "Invalid token"} = Teams.accept_invitation(during, member.id)
+      refute Teams.user_in_team?(during_team.id, member.email)
+      # Sent before the membership started or after it expired: kept.
+      assert {:ok, _} = Teams.accept_invitation(earlier, member.id)
+      assert {:ok, _} = Teams.accept_invitation(later, member.id)
+    end
+
+    test "of an expired membership are revoked when a grant replaces it", %{
+      organization: org,
+      manager: manager
+    } do
+      {:ok, _} = Organizations.add_user(org.id, manager.id, :manager)
+      expired = expire_membership!(org, manager, 3600)
+      {team, token} = invite_to_new_team!(org, manager, DateTime.add(expired, -60))
+
+      grant = grant!(org, manager)
+      assert {:ok, _} = SupportAccess.end_grant(grant, :revoked, nil)
+
+      assert {:error, "Invalid token"} = Teams.accept_invitation(token, manager.id)
+      refute Teams.user_in_team?(team.id, manager.email)
+    end
+
+    test "of an expired membership are revoked when an invitation replaces it", %{
+      organization: org
+    } do
+      member = user_fixture(%{network_id: org.network_id})
+      {:ok, _} = Organizations.add_user(org.id, member.id, :manager)
+      expired = expire_membership!(org, member, 3600)
+      {team, token} = invite_to_new_team!(org, member, DateTime.add(expired, -60))
+
+      {:ok, org_token} = Organizations.invite_user(org.id, member.email, :editor)
+      assert {:ok, _} = Organizations.accept_invitation(org_token, member.id)
+
+      assert {:error, "Invalid token"} = Teams.accept_invitation(token, member.id)
+      refute Teams.user_in_team?(team.id, member.email)
+    end
+
     test "of a removed member are revoked", %{organization: org, customer: customer, team: team} do
       member = user_fixture(%{network_id: org.network_id})
       other = organization_fixture(%{network_id: org.network_id})

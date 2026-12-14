@@ -345,7 +345,9 @@ defmodule Castmill.SupportAccess do
       |> Enum.map(&close!(&1, :expired, nil))
 
     # An expired membership left by an earlier invitation goes.
-    Organizations.delete_membership(organization.id, user.id)
+    Organizations.delete_membership(organization.id, user.id,
+      revoke_team_invitations_sent: :membership
+    )
 
     days = clamp_days(Keyword.get(opts, :days), organization.network_id)
     now = db_now()
@@ -582,6 +584,8 @@ defmodule Castmill.SupportAccess do
   was deleted), skipping grants another transaction holds, and deletes up
   to `limit` expired memberships of time-limited invitations. Run by the
   sweeper; safe to run concurrently. Returns how many it ended and deleted.
+  Ending either revokes the pending team invitations sent to the user while
+  they had access.
   """
   def expire_due(limit \\ @sweep_batch) do
     {:ok, grants} =
@@ -615,7 +619,10 @@ defmodule Castmill.SupportAccess do
         )
         |> Repo.all()
         |> Enum.map(fn {organization_id, user_id} = membership ->
-          Organizations.delete_membership(organization_id, user_id)
+          Organizations.delete_membership(organization_id, user_id,
+            revoke_team_invitations_sent: :membership
+          )
+
           membership
         end)
       end)
