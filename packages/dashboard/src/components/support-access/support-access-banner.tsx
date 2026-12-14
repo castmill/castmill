@@ -5,6 +5,7 @@ import { BsLifePreserver } from 'solid-icons/bs';
 import { store } from '../../store/store';
 import { useI18n } from '../../i18n';
 import { SupportAccessService } from '../../services/support-access.service';
+import { useOrganizationConfirmation } from '../../hooks/useOrganizationConfirmation';
 import { dropOrganization } from '../../utils/organization-membership';
 import { supportAccessErrorMessage } from '../../utils/support-access';
 import styles from './support-access-banner.module.scss';
@@ -17,7 +18,12 @@ export const SupportAccessBanner: Component = () => {
   const { t, formatDate } = useI18n();
   const toast = useToast();
   const params = useParams();
-  const [confirmLeave, setConfirmLeave] = createSignal(false);
+  // Pins the organization and grant: the selection can change while the
+  // confirmation is open.
+  const confirmLeave = useOrganizationConfirmation<string>(() => ({
+    id: store.organizations.selectedId ?? '',
+    name: store.organizations.selectedName,
+  }));
   const [leaving, setLeaving] = createSignal(false);
 
   const access = () =>
@@ -28,21 +34,21 @@ export const SupportAccessBanner: Component = () => {
       : null;
 
   const leave = async () => {
-    const organizationId = params.orgId;
-    const grant = access();
-    if (!grant || !organizationId) return;
+    const target = confirmLeave.target();
+    if (!target) return;
+    const { organization, item: grantId } = target;
     setLeaving(true);
     try {
-      await SupportAccessService.end(organizationId, grant.grant_id);
-      setConfirmLeave(false);
+      await SupportAccessService.end(organization.id, grantId);
+      confirmLeave.close();
       toast.success(
         t('organization.messages.leftOrganization', {
-          name: store.organizations.selectedName,
+          name: organization.name,
         })
       );
       // Leaving the current organization redirects to another one, or to
       // the network's organizations when none is left.
-      dropOrganization(organizationId);
+      dropOrganization(organization.id);
     } catch (error) {
       toast.error(supportAccessErrorMessage(t, error));
     } finally {
@@ -70,21 +76,21 @@ export const SupportAccessBanner: Component = () => {
               <Button
                 label={t('organization.supportAccess.leave')}
                 color="secondary"
-                onClick={() => setConfirmLeave(true)}
+                onClick={() => confirmLeave.open(grant().grant_id)}
                 disabled={leaving()}
               />
             </div>
           </Notice>
           <ConfirmDialog
-            show={confirmLeave()}
+            show={!!confirmLeave.target()}
             title={t('organization.supportAccess.leaveTitle')}
             message={t('organization.supportAccess.leaveConfirmation', {
-              name: store.organizations.selectedName,
+              name: confirmLeave.target()?.organization.name ?? '',
             })}
             confirmLabel={t('organization.supportAccess.leave')}
             cancelLabel={t('common.cancel')}
             onConfirm={() => !leaving() && leave()}
-            onClose={() => setConfirmLeave(false)}
+            onClose={confirmLeave.close}
           />
         </>
       )}

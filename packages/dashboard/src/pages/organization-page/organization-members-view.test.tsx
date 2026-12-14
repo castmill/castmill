@@ -798,6 +798,120 @@ describe('OrganizationMembersView - support access', () => {
     );
   });
 
+  describe('when the selected organization changes while a confirmation is open', () => {
+    // A membership notification or reconnect refresh selects another
+    // organization, which the page passes down as new props.
+    const renderSwitchable = () => {
+      const [organization, setOrganization] = createSignal({
+        id: 'org-1',
+        name: 'Test Organization',
+      });
+      render(() => (
+        <I18nProvider>
+          <OrganizationMembersView
+            organizationId={organization().id}
+            organizationName={organization().name}
+            onRemove={vi.fn()}
+          />
+        </I18nProvider>
+      ));
+      return () => setOrganization({ id: 'org-2', name: 'Other Org' });
+    };
+
+    beforeEach(() => {
+      mockStore.organizations.data = [
+        { id: 'org-1', name: 'Test Organization' },
+        { id: 'org-2', name: 'Other Org' },
+      ] as any;
+      vi.mocked(
+        OrganizationsService.removeMemberFromOrganization
+      ).mockResolvedValue(undefined);
+    });
+
+    afterEach(() => {
+      mockStore.organizations.data = [
+        { id: 'org-1', name: 'Test Organization' },
+      ] as any;
+    });
+
+    it('removes the member from the organization it was opened for', async () => {
+      mockStore.network = { isAdmin: false, role: undefined };
+      const switchOrganization = renderSwitchable();
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+      const modal = await findModal();
+      switchOrganization();
+      fireEvent.click(within(modal).getByLabelText(/confirm/i));
+
+      await waitFor(() =>
+        expect(
+          OrganizationsService.removeMemberFromOrganization
+        ).toHaveBeenCalledWith('org-1', 'user-1')
+      );
+      expect(
+        OrganizationsService.removeMemberFromOrganization
+      ).toHaveBeenCalledTimes(1);
+    });
+
+    it('ends the grant in the organization it was opened for', async () => {
+      supportService.end.mockResolvedValue({});
+      const switchOrganization = renderSwitchable();
+
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'End access' })
+      );
+      const modal = await findModal();
+      switchOrganization();
+      fireEvent.click(
+        within(modal).getByRole('button', { name: 'End access' })
+      );
+
+      await waitFor(() =>
+        expect(supportService.end).toHaveBeenCalledWith('org-1', 'grant-1')
+      );
+    });
+
+    it('leaves the organization the warning was opened for', async () => {
+      mockStore.organizations.data = [
+        { id: 'org-1', name: 'Test Organization' },
+      ] as any;
+      vi.mocked(OrganizationsService.getAll).mockResolvedValue([]);
+      vi.mocked(OrganizationsService.fetchMembers).mockResolvedValue({
+        count: 2,
+        data: [
+          members[0],
+          {
+            user: { id: 'user-2', name: 'Bob', email: 'bob@example.com' },
+            user_id: 'user-2',
+            role: 'admin',
+          },
+        ],
+      });
+      const switchOrganization = renderSwitchable();
+
+      // Bob, a permanent admin, lets Alice leave.
+      await screen.findByText('Bob');
+      fireEvent.click(
+        screen.getByRole('button', { name: /leave organization/i })
+      );
+      const modal = await findModal();
+      expect(modal).toHaveTextContent(/leave your last organization/i);
+      switchOrganization();
+      fireEvent.click(within(modal).getByLabelText(/confirm/i));
+
+      await waitFor(() =>
+        expect(
+          OrganizationsService.removeMemberFromOrganization
+        ).toHaveBeenCalledWith('org-1', 'user-1')
+      );
+      await waitFor(() =>
+        expect(toastSpies.success).toHaveBeenCalledWith(
+          expect.stringContaining('Test Organization')
+        )
+      );
+    });
+  });
+
   it('shows the support badge on phone cards', async () => {
     const OriginalResizeObserver = globalThis.ResizeObserver;
     const originalRect = Element.prototype.getBoundingClientRect;

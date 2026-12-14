@@ -49,6 +49,10 @@ import { SupportExtendForm } from '../../components/support-access/support-exten
 import supportStyles from '../../components/support-access/support-access.module.scss';
 import { supportAccessErrorMessage } from '../../utils/support-access';
 import { useDialogSession } from '../../hooks/useDialogSession';
+import {
+  type OrganizationConfirmationTarget,
+  useOrganizationConfirmation,
+} from '../../hooks/useOrganizationConfirmation';
 
 type MemberRow = {
   user: User;
@@ -64,16 +68,7 @@ const [data, setData] = createSignal<MemberRow[]>([], {
   equals: false,
 });
 
-const [currentMember, setCurrentMember] = createSignal<{
-  user: User;
-  role: string;
-}>();
 const [showAddMemberDialog, setShowAddMemberDialog] = createSignal(false);
-const [showConfirmDialogMultiple, setShowConfirmDialogMultiple] =
-  createSignal(false);
-
-const [showConfirmDialog, setShowConfirmDialog] = createSignal(false);
-const [showLeaveWarningDialog, setShowLeaveWarningDialog] = createSignal(false);
 
 const [selectedMembers, setSelectedMembers] = createSignal(new Set<string>());
 const [selectedMembersMap, setSelectedMembersMap] = createSignal(
@@ -153,6 +148,19 @@ export const OrganizationMembersView = (props: {
 
   const currentUser = getUser();
 
+  // Confirmations pin the organization they were opened for: the selected
+  // organization (and so these props) can change while they are open.
+  const organization = () => ({
+    id: props.organizationId,
+    name: props.organizationName,
+  });
+  const memberRemoval = useOrganizationConfirmation<User>(organization);
+  const membersRemoval =
+    useOrganizationConfirmation<{ id: string; name: string }[]>(organization);
+  const grantEnd = useOrganizationConfirmation<SupportGrant>(organization);
+  // The leaving member's id.
+  const leaveWarning = useOrganizationConfirmation<string>(organization);
+
   // Support access of network staff: active grants and what the user may
   // do with them (extend, end, make permanent).
   const [support, setSupport] = createSignal<SupportAccessOverview | null>(
@@ -165,13 +173,12 @@ export const OrganizationMembersView = (props: {
     null
   );
   const [convertRole, setConvertRole] = createSignal('member');
-  const [grantToEnd, setGrantToEnd] = createSignal<SupportGrant | null>(null);
   const [savingGrant, setSavingGrant] = createSignal(false);
   // A grant dialog's session ends when it closes or shows another grant.
   const grantDialog = useDialogSession(() => [
     grantToExtend(),
     grantToConvert(),
-    grantToEnd(),
+    grantEnd.target(),
   ]);
 
   const grantFor = (item: MemberRow) =>
@@ -206,7 +213,7 @@ export const OrganizationMembersView = (props: {
       if (isCurrent()) {
         setGrantToExtend(null);
         setGrantToConvert(null);
-        setGrantToEnd(null);
+        grantEnd.close();
       }
       refreshData();
     } catch (error) {
@@ -398,7 +405,7 @@ export const OrganizationMembersView = (props: {
       hidden: (item: any) =>
         // The support person leaves with "Leave organization" below.
         item.user_id === currentUser?.id || !supportAllows(item, 'end'),
-      handler: (item: any) => setGrantToEnd(grantFor(item)!),
+      handler: (item: any) => grantEnd.open(grantFor(item)!),
     },
     {
       icon: AiOutlineDelete,
@@ -412,8 +419,7 @@ export const OrganizationMembersView = (props: {
           );
           return;
         }
-        setCurrentMember(item);
-        setShowConfirmDialog(true);
+        memberRemoval.open(item.user);
       },
       label: t('common.remove'),
     },
@@ -462,14 +468,16 @@ export const OrganizationMembersView = (props: {
     refreshData();
   });
 
-  const confirmRemoveMemberFromOrganization = async (member?: User) => {
-    if (!member) {
+  const confirmRemoveMemberFromOrganization = async () => {
+    const target = memberRemoval.target();
+    if (!target) {
       return;
     }
+    const { organization, item: member } = target;
 
     try {
       await OrganizationsService.removeMemberFromOrganization(
-        props.organizationId,
+        organization.id,
         member.id
       );
 
@@ -477,7 +485,7 @@ export const OrganizationMembersView = (props: {
       toast.success(
         t('organization.messages.memberRemoved', { name: member.name })
       );
-      setShowConfirmDialog(false);
+      memberRemoval.close();
     } catch (error) {
       const errorMessage = resolveRemoveMemberError(error);
       toast.error(errorMessage);
@@ -485,19 +493,24 @@ export const OrganizationMembersView = (props: {
   };
 
   const confirmRemoveMultipleMembersFromOrganization = async () => {
+    const target = membersRemoval.target();
+    if (!target) {
+      return;
+    }
+
     try {
       await Promise.all(
-        Array.from(selectedMembers()).map((memberId) =>
+        target.item.map((member) =>
           OrganizationsService.removeMemberFromOrganization(
-            props.organizationId,
-            memberId
+            target.organization.id,
+            member.id
           )
         )
       );
 
       refreshData();
       toast.success(t('organization.messages.membersRemoved'));
-      setShowConfirmDialogMultiple(false);
+      membersRemoval.close();
       setSelectedMembersMap(new Map());
     } catch (error) {
       const errorMessage = resolveRemoveMemberError(error);
@@ -506,34 +519,39 @@ export const OrganizationMembersView = (props: {
   };
 
   const handleLeaveOrganizationClick = () => {
-    // Check if this is the user's last organization
-    const totalOrganizations = store.organizations.data.length;
-
-    // Ending support access never deletes the account.
-    if (totalOrganizations <= 1 && !currentMembership()?.support) {
-      // Show warning dialog - this will effectively delete the account
-      setShowLeaveWarningDialog(true);
-    } else {
-      // Safe to leave - user has other organizations
-      leaveOrganization();
-    }
-  };
-
-  const leaveOrganization = async () => {
     const membership = currentMembership();
     if (!membership) {
       return;
     }
+    // Check if this is the user's last organization
+    const totalOrganizations = store.organizations.data.length;
 
+    // Ending support access never deletes the account.
+    if (totalOrganizations <= 1 && !membership.support) {
+      // Show warning dialog - this will effectively delete the account
+      leaveWarning.open(membership.user_id);
+    } else {
+      // Safe to leave - user has other organizations
+      leaveOrganization({
+        organization: organization(),
+        item: membership.user_id,
+      });
+    }
+  };
+
+  const leaveOrganization = async ({
+    organization,
+    item: userId,
+  }: OrganizationConfirmationTarget<string>) => {
     try {
       await OrganizationsService.removeMemberFromOrganization(
-        props.organizationId,
-        membership.user_id
+        organization.id,
+        userId
       );
 
       toast.success(
         t('organization.messages.leftOrganization', {
-          name: props.organizationName,
+          name: organization.name,
         })
       );
 
@@ -622,28 +640,28 @@ export const OrganizationMembersView = (props: {
       </Show>
 
       <ConfirmDialog
-        show={showConfirmDialog()}
+        show={!!memberRemoval.target()}
         title={t('organization.dialogs.removeMemberTitle')}
         message={t('organization.dialogs.removeMemberMessage', {
-          name: currentMember()?.user?.name || '',
+          name: memberRemoval.target()?.item.name || '',
         })}
-        onClose={() => setShowConfirmDialog(false)}
-        onConfirm={() =>
-          confirmRemoveMemberFromOrganization(currentMember()?.user)
-        }
+        onClose={memberRemoval.close}
+        onConfirm={confirmRemoveMemberFromOrganization}
       />
 
       <ConfirmDialog
-        show={showConfirmDialogMultiple()}
+        show={!!membersRemoval.target()}
         title={t('organization.dialogs.removeMembersTitle')}
         message={t('organization.dialogs.removeMembersMessage')}
-        onClose={() => setShowConfirmDialogMultiple(false)}
-        onConfirm={() => confirmRemoveMultipleMembersFromOrganization()}
+        onClose={membersRemoval.close}
+        onConfirm={confirmRemoveMultipleMembersFromOrganization}
       >
         <div style="margin: 1.5em; line-height: 1.5em;">
-          {Array.from(selectedMembersMap().values()).map((member) => {
-            return <div>{`- ${member.user.name}`}</div>;
-          })}
+          {(membersRemoval.target()?.item ?? [])
+            .filter((member) => member.name)
+            .map((member) => {
+              return <div>{`- ${member.name}`}</div>;
+            })}
         </div>
       </ConfirmDialog>
 
@@ -689,7 +707,14 @@ export const OrganizationMembersView = (props: {
           <button
             class="selection-action-btn danger"
             disabled={!canPerformAction('organizations', 'delete')}
-            onClick={() => setShowConfirmDialogMultiple(true)}
+            onClick={() =>
+              membersRemoval.open(
+                Array.from(selectedMembers()).map((id) => ({
+                  id,
+                  name: selectedMembersMap().get(id)?.user.name ?? '',
+                }))
+              )
+            }
           >
             <AiOutlineDelete />
             {t('common.remove')}
@@ -817,33 +842,38 @@ export const OrganizationMembersView = (props: {
       </Show>
 
       <ConfirmDialog
-        show={!!grantToEnd()}
+        show={!!grantEnd.target()}
         title={t('organization.supportAccess.endTitle')}
         message={t('organization.supportAccess.endConfirmation', {
-          name: grantToEnd()?.user_name ?? '',
+          name: grantEnd.target()?.item.user_name ?? '',
         })}
         confirmLabel={t('organization.supportAccess.end')}
         cancelLabel={t('common.cancel')}
-        onClose={() => setGrantToEnd(null)}
+        onClose={grantEnd.close}
         onConfirm={() => {
-          const grant = grantToEnd();
-          if (grant && !savingGrant())
+          const target = grantEnd.target();
+          if (target && !savingGrant())
             updateGrant(
-              () => SupportAccessService.end(props.organizationId, grant.id),
+              () =>
+                SupportAccessService.end(
+                  target.organization.id,
+                  target.item.id
+                ),
               'organization.supportAccess.endSuccess',
-              grant
+              target.item
             );
         }}
       />
 
       <ConfirmDialog
-        show={showLeaveWarningDialog()}
+        show={!!leaveWarning.target()}
         title={t('organization.leaveLastOrganizationWarningTitle')}
         message={t('organization.leaveLastOrganizationWarningMessage')}
-        onClose={() => setShowLeaveWarningDialog(false)}
+        onClose={leaveWarning.close}
         onConfirm={() => {
-          setShowLeaveWarningDialog(false);
-          leaveOrganization();
+          const target = leaveWarning.target();
+          leaveWarning.close();
+          if (target) leaveOrganization(target);
         }}
       />
     </>

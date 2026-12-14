@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library';
+import { batch } from 'solid-js';
 import { I18nProvider } from '../../i18n';
 import { SupportAccessBanner } from './support-access-banner';
 
@@ -51,7 +52,15 @@ describe('SupportAccessBanner', () => {
   beforeEach(() => {
     params.orgId = 'org-1';
     setStore('permissions', { loaded: true, supportAccess: access });
-    setStore('organizations', { selectedId: 'org-1', selectedName: 'Acme' });
+    setStore('organizations', {
+      loaded: true,
+      data: [
+        { id: 'org-1', name: 'Acme' },
+        { id: 'org-2', name: 'Beta' },
+      ],
+      selectedId: 'org-1',
+      selectedName: 'Acme',
+    });
   });
 
   afterEach(() => {
@@ -114,5 +123,62 @@ describe('SupportAccessBanner', () => {
       )
     );
     expect(dropOrganization).not.toHaveBeenCalled();
+  });
+
+  describe('when a membership change selects another organization', () => {
+    const openConfirmation = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+      const overlays = await screen.findAllByTestId('modal-overlay');
+      await waitFor(() => expect(overlays[0].className).toMatch(/active/));
+      return overlays[0];
+    };
+    // A membership notification or reconnect refresh switches to Beta,
+    // where the user also has support access.
+    const selectBeta = (data?: { id: string; name: string }[]) =>
+      batch(() => {
+        params.orgId = 'org-2';
+        setStore('permissions', {
+          supportAccess: { ...access, grant_id: 'grant-2' },
+        });
+        setStore('organizations', {
+          ...(data ? { data } : {}),
+          selectedId: 'org-2',
+          selectedName: 'Beta',
+        });
+      });
+
+    it('keeps naming and leaving the organization it was opened for', async () => {
+      end.mockResolvedValue({});
+      renderBanner();
+      const dialog = await openConfirmation();
+
+      selectBeta();
+
+      expect(dialog).toHaveTextContent(/Acme/);
+      expect(dialog).not.toHaveTextContent(/Beta/);
+      fireEvent.click(
+        Array.from(dialog.querySelectorAll('button')).find(
+          (button) => button.textContent === 'Leave'
+        )!
+      );
+
+      await waitFor(() => expect(end).toHaveBeenCalledWith('org-1', 'grant-1'));
+      await waitFor(() =>
+        expect(dropOrganization).toHaveBeenCalledWith('org-1')
+      );
+      expect(toastSpies.success).toHaveBeenCalledWith(
+        expect.stringContaining('Acme')
+      );
+    });
+
+    it('closes when the organization it was opened for is gone', async () => {
+      renderBanner();
+      const dialog = await openConfirmation();
+
+      selectBeta([{ id: 'org-2', name: 'Beta' }]);
+
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      expect(end).not.toHaveBeenCalled();
+    });
   });
 });

@@ -507,6 +507,11 @@ Code lives in `packages/dashboard/src`:
 - **Network → Users (role dialog).** The role dialog uses
   `useDialogSession`, so a late response does not close a dialog opened
   since; Block is hidden for network staff.
+- **Access-removal confirmations** (banner Leave, member Remove, End
+  access, leave warning) use `useOrganizationConfirmation`: opening pins
+  the organization (id + name), so a membership notification or reconnect
+  refresh that changes the selection cannot retarget the message or the
+  request. The dialog closes if that organization leaves the user's list.
 - i18n: `organization.supportAccess.*`, `network.organizations.joinTemporary*`
   / `joinPermanent*`, `network.users.roles.*`, `network.users.changeRole*`.
 
