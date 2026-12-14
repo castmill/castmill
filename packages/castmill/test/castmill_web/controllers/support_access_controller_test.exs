@@ -268,4 +268,97 @@ defmodule CastmillWeb.SupportAccessControllerTest do
     # Network role changes still go through the network
     assert Networks.network_role(manager.id, network.id) == :manager
   end
+
+  describe "credentials that outlive time-limited access" do
+    setup %{organization: org} do
+      {:ok, feed} = Castmill.Feeds.create_feed(org.id, %{"name" => "Posts"})
+      %{feed: feed}
+    end
+
+    defp tokens_path(org, feed), do: "/dashboard/organizations/#{org.id}/feeds/#{feed.id}/tokens"
+
+    test "support staff cannot create feed tokens; permanent members can", %{
+      conn: conn,
+      network: network,
+      organization: org,
+      manager: manager,
+      customer: customer,
+      feed: feed
+    } do
+      # Support staff still manage the feed and see its tokens.
+      assert %{"data" => []} =
+               conn |> as(manager, network) |> get(tokens_path(org, feed)) |> json_response(200)
+
+      assert build_conn()
+             |> as(manager, network)
+             |> post(tokens_path(org, feed), %{"name" => "Make"})
+             |> json_response(403)
+
+      assert Castmill.Feeds.list_tokens(feed) == []
+
+      assert %{"secret" => "cmfeed_" <> _} =
+               build_conn()
+               |> as(customer, network)
+               |> post(tokens_path(org, feed), %{"name" => "Make"})
+               |> json_response(201)
+    end
+
+    test "support access in a parent organization cannot create feed tokens in its children", %{
+      conn: conn,
+      network: network,
+      organization: org,
+      manager: manager
+    } do
+      child =
+        organization_fixture(%{network_id: network.id, organization_id: org.id, name: "Child"})
+
+      {:ok, feed} = Castmill.Feeds.create_feed(child.id, %{"name" => "Child posts"})
+
+      assert conn
+             |> as(manager, network)
+             |> post(tokens_path(child, feed), %{"name" => "Make"})
+             |> json_response(403)
+    end
+
+    test "time-limited admins cannot create agents or rotate their credentials", %{
+      conn: conn,
+      network: network,
+      organization: org,
+      customer: customer
+    } do
+      temporary_admin = user_fixture(%{network_id: network.id})
+      {:ok, _} = Organizations.add_user(org.id, temporary_admin.id, :admin)
+
+      Castmill.Repo.update_all(
+        from(ou in Castmill.Organizations.OrganizationsUsers,
+          where: ou.user_id == ^temporary_admin.id
+        ),
+        set: [expires_at: DateTime.add(DateTime.utc_now(), 3600)]
+      )
+
+      agents_path = "/dashboard/organizations/#{org.id}/agents"
+
+      assert conn
+             |> as(temporary_admin, network)
+             |> post(agents_path, %{"agent" => %{"name" => "Menu bot"}})
+             |> json_response(403)
+
+      assert %{"data" => %{"id" => agent_id}} =
+               build_conn()
+               |> as(customer, network)
+               |> post(agents_path, %{"agent" => %{"name" => "Menu bot"}})
+               |> json_response(201)
+
+      # It still manages the agents it may see.
+      assert build_conn()
+             |> as(temporary_admin, network)
+             |> get(agents_path)
+             |> json_response(200)
+
+      assert build_conn()
+             |> as(temporary_admin, network)
+             |> post("#{agents_path}/#{agent_id}/credentials")
+             |> json_response(403)
+    end
+  end
 end

@@ -74,6 +74,40 @@ defmodule Castmill.TemporaryMembershipTest do
     assert expires_at == membership.expires_at
   end
 
+  # Open dashboards and relays (which install its expiry) learn of it.
+  test "accepting an invitation announces the membership", %{organization: org, user: user} do
+    {:ok, token} = Organizations.invite_user(org.id, user.email, :member, 3600)
+    Phoenix.PubSub.subscribe(Castmill.PubSub, "users:#{user.id}")
+    assert {:ok, _} = Organizations.accept_invitation(token, user.id)
+    org_id = org.id
+    assert_receive {:membership_started, ^org_id}
+
+    # Accepting it again adds nothing and announces nothing.
+    assert {:ok, _} = Organizations.accept_invitation(token, user.id)
+    refute_receive {:membership_started, _}, 50
+  end
+
+  test "time-limited members cannot create credentials that outlive them", %{
+    organization: org,
+    admin: admin,
+    user: user
+  } do
+    {:ok, token} = Organizations.invite_user(org.id, user.email, :admin, 3600)
+    {:ok, _} = Organizations.accept_invitation(token, user.id)
+    assert Organizations.temporary_access?(org.id, user.id)
+    refute Organizations.temporary_access?(org.id, admin.id)
+
+    child =
+      organization_fixture(%{network_id: org.network_id, organization_id: org.id, name: "Child"})
+
+    assert Organizations.temporary_access?(child.id, user.id)
+    refute Organizations.temporary_access?(child.id, admin.id)
+
+    # A permanent membership of the child itself decides there.
+    {:ok, _} = Organizations.add_user(child.id, user.id, :member)
+    refute Organizations.temporary_access?(child.id, user.id)
+  end
+
   test "expired membership loses access and can rejoin without old grants", %{
     organization: org,
     user: user

@@ -686,6 +686,26 @@ defmodule Castmill.AndromoteTest do
                CastmillWeb.AndromoteRelaySocket.handle_info(message, state)
     end
 
+    test "support access granted to a viewer with an explicit grant limits the viewer relay",
+         %{device: device, organization: org} do
+      manager = user_fixture(%{network_id: org.network_id, network_role: :manager})
+      Castmill.Organizations.give_access(org.id, manager.id, "devices", "remote_access")
+      {:ok, session} = Andromote.create_session(device.id, manager.id)
+      state = init_viewer!(session, manager)
+      assert is_nil(state.membership_expires_at)
+
+      {:ok, grant} = Castmill.SupportAccess.grant(org, manager, actor_id: manager.id)
+
+      org_id = org.id
+      assert_receive {:membership_started, ^org_id} = message
+      expires_at = grant.expires_at
+
+      assert {:ok, %{membership_expires_at: ^expires_at, membership_deadline: deadline}} =
+               CastmillWeb.AndromoteRelaySocket.handle_info(message, state)
+
+      assert is_integer(deadline)
+    end
+
     test "blocking the viewer's account closes the viewer relay", %{
       device: device,
       user: user,

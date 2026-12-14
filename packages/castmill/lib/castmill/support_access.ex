@@ -35,8 +35,10 @@ defmodule Castmill.SupportAccess do
   Lock order: network row, networks_users row, members lock, grants,
   organizations_users rows (account deletion takes the user's networks_users
   rows first too, `Networks.lock_user_networks/1`). Organization deletion
-  locks the organization's grants before its row, because grant writers
-  reference the organization (audit events) while holding a grant.
+  and moves to another network lock the organization's grants before its
+  row, because grant writers reference the organization (audit events)
+  while holding a grant; grant creation re-reads the organization's network
+  under its row lock, so it never grants after a move.
   """
 
   import Ecto.Query, warn: false
@@ -248,7 +250,12 @@ defmodule Castmill.SupportAccess do
       before_lock: fn -> Networks.lock_network_role(user_id, network_id) end,
       authorize: fn invitation ->
         organization = %Organization{id: invitation.organization_id, network_id: network_id}
-        lock_can_onboard?(user_id, organization, Repo.db_now(), role)
+
+        # Both writers hold the organization's row lock already (the
+        # invitation's foreign key, `lock_organization_key/1`), so its
+        # network cannot change before they commit.
+        Organizations.locked_network_id(organization.id) == network_id and
+          lock_can_onboard?(user_id, organization, Repo.db_now(), role)
       end
     ]
   end
@@ -442,6 +449,12 @@ defmodule Castmill.SupportAccess do
 
       with {:ok, organization} <- organization,
            {:ok, granted} <- staff_join_as(join, organization, user) do
+        # The organization may have moved to another network since the
+        # caller loaded it; its row lock is held now (the membership or
+        # grant written references it), so the network read here stays.
+        if Organizations.locked_network_id(organization.id) != network_id,
+          do: Repo.rollback(:not_staff)
+
         {organization, granted}
       else
         {:error, reason} -> Repo.rollback(reason)
@@ -509,7 +522,16 @@ defmodule Castmill.SupportAccess do
     # before the memberships below: a deletion either commits first or
     # waits for this grant (and then starts again, see
     # `Organizations.remove_organization/1`).
-    Organizations.lock_organization_key(organization.id) || Repo.rollback(:not_found)
+    # The row lock also blocks a move to another network
+    # (`Organizations.update_organization/2` locks it `FOR UPDATE`), so the
+    # network read here stays the organization's until this commits: the
+    # caller's struct may predate a move, and then the user (checked as
+    # staff of the former network) is refused.
+    case Organizations.locked_network_id(organization.id) do
+      nil -> Repo.rollback(:not_found)
+      network_id when network_id == organization.network_id -> :ok
+      _other -> Repo.rollback(:not_staff)
+    end
 
     ended = Enum.map(expired, &close!(&1, :expired, nil))
 
@@ -769,9 +791,12 @@ defmodule Castmill.SupportAccess do
   end
 
   @doc false
-  # Ends the locked grants of an organization being deleted, inside the
-  # caller's transaction. The grants stay as the audit record.
-  def end_organization_grants(grants), do: Enum.map(grants, &close!(&1, :cancelled, nil))
+  # Ends the locked grants of an organization being deleted (`:cancelled`)
+  # or moved to another network (`:network_changed`, see
+  # `Organizations.update_organization/2`), inside the caller's transaction.
+  # The grants stay as the audit record.
+  def end_organization_grants(grants, reason \\ :cancelled),
+    do: Enum.map(grants, &close!(&1, reason, nil))
 
   @doc """
   Ends up to `limit` active grants whose time is up (or whose organization

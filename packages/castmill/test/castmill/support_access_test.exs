@@ -1155,6 +1155,112 @@ defmodule Castmill.SupportAccessTest do
     assert events(grant) == ["activated", "cancelled"]
   end
 
+  test "moving an organization to another network ends the former network's grants", %{
+    organization: org,
+    manager: manager,
+    customer: customer
+  } do
+    grant = grant!(org, manager)
+    other = network_fixture()
+    Phoenix.PubSub.subscribe(Castmill.PubSub, "users:#{manager.id}")
+
+    # A rename keeps them.
+    assert {:ok, _} = Organizations.update_organization(org, %{name: "Customer Inc"})
+    assert %{status: "active"} = Repo.get!(SupportGrant, grant.id)
+
+    assert {:ok, %{network_id: network_id}} =
+             Organizations.update_organization(org, %{network_id: other.id})
+
+    assert network_id == other.id
+
+    assert %{status: "ended", end_reason: "network_changed", organization_id: org_id} =
+             Repo.get!(SupportGrant, grant.id)
+
+    assert org_id == org.id
+    assert events(grant) == ["activated", "network_changed"]
+    assert Organizations.get_user_role(org.id, manager.id) == nil
+    assert Organizations.get_user_role(org.id, customer.id) == :admin
+    assert_receive {:membership_ended, ^org_id}
+
+    # Granting with the organization as loaded before the move (staff of the
+    # former network) is refused.
+    other_manager = user_fixture(%{network_id: org.network_id, network_role: :manager})
+    assert {:error, :not_staff} = SupportAccess.grant(org, other_manager)
+    assert Organizations.get_user_role(org.id, other_manager.id) == nil
+  end
+
+  test "staff of the former network cannot join or invite after a move", %{
+    organization: org,
+    network_admin: network_admin
+  } do
+    other = network_fixture()
+    {:ok, _} = Organizations.update_organization(org, %{network_id: other.id})
+
+    # `org` is the organization as loaded before the move.
+    assert {:error, :not_staff} =
+             SupportAccess.staff_join(org, network_admin, org.network_id, :admin, :permanent)
+
+    assert Organizations.get_user_role(org.id, network_admin.id) == nil
+
+    assert {:error, :unauthorized} =
+             Organizations.invite_user(
+               org.id,
+               "moved@example.com",
+               :admin,
+               nil,
+               SupportAccess.onboard_invite_opts(network_admin.id, org, :admin)
+             )
+
+    # Before the move both are allowed.
+    fresh = organization_fixture(%{network_id: org.network_id, name: "Fresh"})
+
+    assert {:ok, _, nil} =
+             SupportAccess.staff_join(fresh, network_admin, fresh.network_id, :admin, :permanent)
+
+    assert {:ok, _} =
+             Organizations.invite_user(
+               fresh.id,
+               "fresh@example.com",
+               :admin,
+               nil,
+               SupportAccess.onboard_invite_opts(network_admin.id, fresh, :admin)
+             )
+  end
+
+  test "an organization stays in its parent's network", %{
+    network: network,
+    organization: parent,
+    manager: manager
+  } do
+    child =
+      organization_fixture(%{network_id: network.id, name: "Child", organization_id: parent.id})
+
+    grant!(parent, manager)
+    other = network_fixture()
+
+    # Support access to the parent reaches the child: neither may leave the
+    # network on its own.
+    assert {:error, %Ecto.Changeset{errors: [organization_id: _]}} =
+             Organizations.update_organization(child, %{network_id: other.id})
+
+    assert {:error, %Ecto.Changeset{errors: [network_id: _]}} =
+             Organizations.update_organization(parent, %{network_id: other.id})
+
+    assert Organizations.has_access(child.id, manager.id, "devices", :create)
+
+    # Nor may an organization get a parent in another network.
+    elsewhere = organization_fixture(%{network_id: other.id, name: "Elsewhere"})
+
+    assert {:error, %Ecto.Changeset{errors: [organization_id: _]}} =
+             Organizations.update_organization(elsewhere, %{organization_id: parent.id})
+
+    # Detached, it moves.
+    assert {:ok, _} = Organizations.update_organization(child, %{organization_id: nil})
+    assert {:ok, moved} = Organizations.update_organization(child, %{network_id: other.id})
+    assert moved.network_id == other.id
+    refute Organizations.has_access(child.id, manager.id, "devices", :create)
+  end
+
   test "list_for_org/1 splits active grants and history", %{
     organization: org,
     manager: manager,

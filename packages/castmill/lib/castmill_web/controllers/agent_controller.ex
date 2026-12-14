@@ -18,6 +18,11 @@ defmodule CastmillWeb.AgentController do
 
   @read_actions [:index, :show, :list_actions]
 
+  # Agent secrets authenticate without their creator and outlive their
+  # access: time-limited admins may not create them
+  # (agents/systems/SUPPORT-ACCESS.md).
+  @credential_actions [:create, :rotate_credentials]
+
   @impl CastmillWeb.AccessActorBehaviour
   def check_access(actor_id, action, %{"organization_id" => organization_id}) do
     cond do
@@ -26,6 +31,11 @@ defmodule CastmillWeb.AgentController do
 
       action in @read_actions ->
         {:ok, Organizations.has_any_role?(organization_id, actor_id, [:admin, :manager])}
+
+      action in @credential_actions ->
+        {:ok,
+         Organizations.is_admin?(organization_id, actor_id) and
+           not Organizations.temporary_access?(organization_id, actor_id)}
 
       true ->
         {:ok, Organizations.is_admin?(organization_id, actor_id)}

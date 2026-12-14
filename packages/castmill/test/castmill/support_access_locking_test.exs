@@ -222,6 +222,102 @@ defmodule Castmill.SupportAccessLockingTest do
     refute Repo.get(SupportGrant, grant.id)
   end
 
+  # A network the test moves the organization to, deleted (with what moved
+  # into it) before the setup's cleanup runs.
+  defp other_network! do
+    other = network_fixture()
+
+    on_exit(fn ->
+      :ok = Sandbox.checkout(Repo, sandbox: false)
+
+      Repo.delete_all(
+        from(o in Castmill.Organizations.Organization, where: o.network_id == ^other.id)
+      )
+
+      Repo.update_all(from(n in Castmill.Networks.Network, where: n.id == ^other.id),
+        set: [default_plan_id: nil]
+      )
+
+      Repo.delete_all(from(p in Castmill.Quotas.Plan, where: p.network_id == ^other.id))
+      Repo.delete_all(from(n in Castmill.Networks.Network, where: n.id == ^other.id))
+      Sandbox.checkin(Repo)
+    end)
+
+    other
+  end
+
+  # Moving the organization locks its grants before its row, as deletion
+  # does, so it waits for a grant writer instead of deadlocking with it, and
+  # ends the grant once the writer commits.
+  test "moving the organization while a grant writer holds a grant does not deadlock",
+       %{organization: org, manager: manager} do
+    {:ok, grant} = SupportAccess.grant(org, manager, actor_id: manager.id)
+    other = other_network!()
+    parent = self()
+
+    writing =
+      session_async(fn ->
+        Repo.transaction(fn ->
+          Repo.one!(from(g in SupportGrant, where: g.id == ^grant.id, lock: "FOR UPDATE"))
+          send(parent, :held)
+          receive do: (:continue -> :ok)
+
+          %SupportGrantEvent{}
+          |> SupportGrantEvent.changeset(%{
+            grant_id: grant.id,
+            organization_id: org.id,
+            actor_type: "system",
+            event: "extended"
+          })
+          |> Repo.insert!()
+        end)
+      end)
+
+    assert_receive :held, 5_000
+
+    moving =
+      session_async(fn -> Organizations.update_organization(org, %{network_id: other.id}) end)
+
+    await_waiting(moving)
+    send(writing.pid, :continue)
+
+    assert {:ok, _} = Task.await(writing, 5_000)
+    assert {:ok, %{network_id: network_id}} = Task.await(moving, 5_000)
+    assert network_id == other.id
+
+    assert %{status: "ended", end_reason: "network_changed"} = Repo.get!(SupportGrant, grant.id)
+    assert Organizations.get_user_role(org.id, manager.id) == nil
+  end
+
+  # Grant creation reads the organization's network under its row lock,
+  # which a move holds until it commits: a grant from the organization as
+  # loaded before the move (the former network's staff) is refused.
+  test "a grant made while the organization moves to another network is refused",
+       %{organization: org, manager: manager} do
+    other = other_network!()
+    parent = self()
+
+    moving =
+      session_async(fn ->
+        Repo.transaction(fn ->
+          {:ok, _} = Organizations.update_organization(org, %{network_id: other.id})
+          send(parent, :moved)
+          receive do: (:commit -> :ok)
+        end)
+      end)
+
+    assert_receive :moved, 5_000
+
+    granting = session_async(fn -> SupportAccess.grant(org, manager, actor_id: manager.id) end)
+    await_waiting(granting)
+    send(moving.pid, :commit)
+
+    assert {:ok, _} = Task.await(moving, 5_000)
+    assert {:error, :not_staff} = Task.await(granting, 5_000)
+    refute Repo.exists?(from(g in SupportGrant, where: g.organization_id == ^org.id))
+    assert Organizations.get_user_role(org.id, manager.id) == nil
+  end
+
   # Ending access deletes the user's pending team invitations before their
   # team memberships: an acceptance in flight either finds its invitation
   # gone or has its team membership deleted after it commits.

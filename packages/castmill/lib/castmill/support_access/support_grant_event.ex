@@ -9,7 +9,7 @@ defmodule Castmill.SupportAccess.SupportGrantEvent do
   @primary_key {:id, :binary_id, autogenerate: true}
   @foreign_key_type :binary_id
 
-  @events ~w(requested claimed activated extended consented declined left revoked expired converted cancelled staff_removed account_deleted consent_timeout)
+  @events ~w(requested claimed activated extended consented declined left revoked expired converted cancelled network_changed staff_removed account_deleted consent_timeout)
 
   @derive {Jason.Encoder,
            only: [

@@ -11,7 +11,7 @@ request button and a request queue; PR 3 adds reminders and exports.
 | Table | Purpose |
 | --- | --- |
 | `support_grants` | The audited, time-boxed grant. `status` is `requested` (PR 2), `active` or `ended`. Keeps snapshots (`organization_name`, `user_name`, `user_email`) so it survives deletion of the organization (FK nilified) or the user. |
-| `support_grant_events` | Append-only audit log (`activated`, `extended`, `expired`, `left`, `revoked`, `converted`, `staff_removed`, `account_deleted`, `cancelled`, ...). A trigger rejects `UPDATE`/`DELETE`; foreign key actions (cascades, nilify) are allowed. |
+| `support_grant_events` | Append-only audit log (`activated`, `extended`, `expired`, `left`, `revoked`, `converted`, `staff_removed`, `account_deleted`, `cancelled`, `network_changed`, ...). A trigger rejects `UPDATE`/`DELETE`; foreign key actions (cascades, nilify) are allowed. |
 | `organizations_users.support_grant_id` | While a grant is active it is materialized as a normal membership row with `support_grant_id` and a mandatory `expires_at` (CHECK constraint). Deleting the grant deletes the row. |
 
 Constraints on `support_grants`: one active grant per (organization, user)
@@ -172,8 +172,9 @@ Other rules:
    `{:membership_ended, org_id}` on `users:<user_id>`. `NotificationsChannel`
    unsubscribes from `organization:<org_id>` and pushes `membership_ended`
    (`%{organization_id}`) unless the user has an active membership again
-   (a late broadcast after a rejoin is ignored); a grant pushes
-   `membership_started`. Ending a
+   (a late broadcast after a rejoin is ignored); a grant and an accepted
+   invitation broadcast `{:membership_started, org_id}` (pushed as
+   `membership_started`). Ending a
    grant broadcasts only when the user has no active membership left (they
    may have accepted an invitation after the grant expired and before the
    sweep, which replaced the support row).
@@ -255,7 +256,11 @@ write waits for its locks cannot still convert, extend or end the grant.
 support member.
 `extend/4` and `convert/4` call
 `Organizations.broadcast_membership_changed/2` after commit, as role updates
-do, so open Andromote relays check access and deadline again. The relay
+do, so open Andromote relays check access and deadline again. Relays check
+them again on `membership_started` too (a grant, an accepted time-limited
+invitation): a viewer connected through access without an expiry (e.g. an
+explicit `devices:remote_access` grant) who then gets a temporary
+membership is limited by its expiry from then on, as `has_access/4` is. The relay
 (`CastmillWeb.AndromoteRelaySocket`) reads the deadline together with the
 database clock and keeps the remaining time as a deadline on the node's
 monotonic clock, which both its expiry timer and its per-frame check use,
@@ -281,7 +286,9 @@ actor's `FOR SHARE` and re-checks it is an admin, and the target's
 team creation with `authorize: true`) → grant rows →
 organization row (`FOR KEY SHARE`, `Organizations.lock_organization_key/1`,
 for grant creation, permanent joins and invitation acceptance and
-deletion; `FOR UPDATE` for deletion) →
+deletion; `FOR UPDATE` for deletion and updates, including moves to
+another network, which lock the organization's grants first; an update
+that moves or re-parents it then takes its parent's row `FOR KEY SHARE`) →
 organizations_invitations and organizations_users rows (the actor's and the
 member's, the actor's first, as in `update_role/4`; checks of a row come
 after its lock; the sweeper takes no members lock: its expired-membership
@@ -350,6 +357,34 @@ A grant or feed created meanwhile makes the deletion start again
 (`:contents_changed`, retried) instead of waiting for it while holding the
 organization.
 
+Moving an organization to another network
+(`Organizations.update_organization/2` with `network_id`) ends the former
+network's grants in the same transaction (`network_changed`): it locks the
+organization's active grants (`SupportAccess.lock_organization_grants/1`)
+before the organization row (`FOR UPDATE`), as deletion does, starts again
+(`:contents_changed`, retried) when a grant was created before the row lock,
+and ends the locked grants after the update (their organizations_users rows
+come after the organization row, as in the global order); notifications and
+`membership_ended` follow the commit. Grant creation
+(`grant_in_transaction/3`) re-reads the organization's network under its
+`FOR KEY SHARE` row lock, which conflicts with the move's `FOR UPDATE`, and
+refuses (`:not_staff`) when it is no longer the network whose staff role it
+locked: a caller's organization struct loaded before the move cannot grant
+the former network's staff access afterwards. Permanent staff joins
+(`staff_join/5`) and network-staff onboarding invitations
+(`onboard_invite_opts/3`, `onboard_opts/3`) make the same check
+(`Organizations.locked_network_id/1`) once the row lock is held (the
+membership or invitation written references the organization). So only the
+new network's staff and admins see and manage the organization's support
+access. Access held in a parent organization reaches its sub-organizations,
+so an organization stays in its parent's network: a move whose new network
+differs from the parent's, a new parent in another network, and a move of
+an organization that has sub-organizations are refused with a changeset
+error (detach and move sub-organizations on their own). The parent's row is
+read `FOR KEY SHARE` after the organization's own row, as the foreign key
+check of a new parent takes it. When grants keep being created during all
+three attempts, the move returns a changeset error on `network_id`.
+
 Network deletion (`Networks.delete_network/1`) cascades to the network's
 memberships, grants and organizations, and fits both this order and the
 widget/quota order (agents/systems/QUOTAS.md, WIDGET-AUTHORING.md): it takes
@@ -381,7 +416,8 @@ LiveView) revoke without the check. Grants also end when:
   `staff_removed`, in the same transaction as the change;
 - the user's account is deleted: `account_deleted`;
 - the organization is deleted: `cancelled` (the grant is kept with its
-  snapshots, `organization_id` becomes NULL).
+  snapshots, `organization_id` becomes NULL);
+- the organization moves to another network: `network_changed`.
 
 `Organizations.delete_membership/3` is the shared helper that deletes a
 membership with its team memberships and explicit access grants. Ending a
@@ -418,6 +454,33 @@ team membership deleted afterwards. A team invitation is accepted once only.
 
 A *permanent admin* is an admin membership with no `expires_at` and no
 `support_grant_id` (`Organizations.permanent_admin?/2`).
+
+### Credentials that outlive access
+
+Time-limited access (a support grant or a time-limited invitation) may not
+create credentials that authenticate without the user and would outlive
+their access: `Organizations.temporary_access?/2` (the membership the access
+comes from, in the organization or the closest organization above it, has
+an expiry) refuses them with 403 in the controller's access check. This
+covers feed tokens (`FeedController.create_token`) and agent credentials
+(`AgentController.create` and `rotate_credentials`; agents are admin-only,
+so this applies to time-limited admins). Support staff keep managing
+feeds, listing and revoking tokens, and agents they may see; a permanent
+member creates the credential. Nothing is revoked when access ends, as no
+such credential can be created under it. Other things support staff create
+are organization resources the customer sees and manages, not personal
+credentials: widget integration settings and organization invitations
+(onboarding, see above). Registered devices are an accepted exception:
+registering devices is a core onboarding task, so support staff with
+`devices:create` may register any player they control, including one they
+run themselves, and that player keeps its device token (and the content it
+is sent) after the grant ends. The device is listed in the organization's
+devices, so organization admins should review the devices registered during
+support access and remove any they do not recognise; removing a device
+ends its token. User access tokens, Andromote relay
+tokens and dashboard sessions check the user's membership on every use.
+Any new credential that authenticates without its creator must apply the
+same check.
 
 Durations: default 14 days, max 30 (`SupportAccess.limits/1`), never above
 90. Requested days are clamped. An extension adds days to the current end,

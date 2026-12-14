@@ -50,10 +50,11 @@ defmodule CastmillWeb.AndromoteRelaySocket do
     schedule_expiry(state.membership_expires_at, state.membership_deadline)
 
     # A viewer's access ends with a membership or support grant before its
-    # expiry too (removal, revocation), or changes with its role or expiry:
-    # `Organizations.broadcast_membership_ended/2` and
-    # `broadcast_membership_changed/2` tell this process, which checks the
-    # access again. The check is repeated
+    # expiry too (removal, revocation), or changes with its role or expiry,
+    # or with a membership that starts:
+    # `Organizations.broadcast_membership_ended/2`,
+    # `broadcast_membership_changed/2` and `broadcast_membership_started/2`
+    # tell this process, which checks the access again. The check is repeated
     # once here, so a membership that ended since `connect/1` is not missed.
     if watch_memberships?(state) do
       Phoenix.PubSub.subscribe(Castmill.PubSub, "users:#{state.user_id}")
@@ -119,11 +120,14 @@ defmodule CastmillWeb.AndromoteRelaySocket do
 
   def handle_info({:membership_expired, _stale}, state), do: {:ok, state}
 
-  # A membership ended, or its role or expiry changed (support access
-  # extended or converted, role updated): the access and deadline are checked
-  # again.
+  # A membership started (support access granted, an invitation accepted),
+  # ended, or its role or expiry changed (support access extended or
+  # converted, role updated): the access and deadline are checked again. A
+  # viewer authorized without an expiry (e.g. an explicit grant) who then
+  # gets a temporary membership is limited by it from then on, as
+  # `Organizations.has_access/4` is.
   def handle_info({event, _organization_id}, state)
-      when event in [:membership_ended, :membership_changed],
+      when event in [:membership_started, :membership_ended, :membership_changed],
       do: reauthorize(state)
 
   def handle_info(:reauthorize, state), do: reauthorize(state)

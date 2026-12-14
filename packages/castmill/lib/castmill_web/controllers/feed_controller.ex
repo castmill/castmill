@@ -31,11 +31,19 @@ defmodule CastmillWeb.FeedController do
     delete: :delete
   }
 
+  # Feed tokens authenticate without their creator and outlive their access:
+  # time-limited access (support staff, temporary members) may not create
+  # them (agents/systems/SUPPORT-ACCESS.md).
+  @credential_actions [:create_token]
+
   @impl CastmillWeb.AccessActorBehaviour
   def check_access(actor_id, action, %{"organization_id" => organization_id}) do
     case Map.fetch(@permissions, action) do
       {:ok, permission} ->
-        {:ok, Organizations.has_access(organization_id, actor_id, "feeds", permission)}
+        {:ok,
+         Organizations.has_access(organization_id, actor_id, "feeds", permission) and
+           (action not in @credential_actions or
+              not Organizations.temporary_access?(organization_id, actor_id))}
 
       :error ->
         {:ok, false}
