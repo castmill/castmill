@@ -82,7 +82,11 @@ in the path.
   `agent_actions`. Values of argument keys that look like secrets (`credentials`,
   `password`, `token`, `api_key`, ...) are stored as `[REDACTED]`. URLs in
   logged arguments and errors lose their userinfo, and their query string and
-  fragment become `[REDACTED]`. Logged arguments are capped at 8 KB.
+  fragment become `[REDACTED]`. In free text a URL's userinfo is taken
+  conservatively, in one linear scan (`url_spans/2` in `mcp/server.ex`):
+  everything up to the last `@` before the next `//` (line breaks included), with
+  control characters (and their JSON escapes) ignored; over-redaction is
+  preferred to a leak. Logged arguments are capped at 8 KB.
 - Tool results are capped at 100 KB and are always valid JSON: an oversized
   structured result is fitted before it is encoded (`encode_text/1`: the
   largest values first, lists keep the items that fit plus a note, strings a

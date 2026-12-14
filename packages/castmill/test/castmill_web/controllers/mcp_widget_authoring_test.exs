@@ -457,6 +457,77 @@ defmodule CastmillWeb.MCPWidgetAuthoringTest do
       end
     end
 
+    # Logs the URL as a rejected patch path and value; returns the logged
+    # action and the texts each redaction path makes of it.
+    defp log_rejected_path(ctx, id, url) do
+      ctx.secret
+      |> call_tool("patch_widget_draft", %{
+        "widget_id" => id,
+        "base_revision" => 0,
+        "ops" => [%{"op" => "replace", "path" => "x" <> url, "value" => %{"u" => url}}]
+      })
+      |> error_text()
+
+      assert %{data: [action | _]} =
+               Agents.list_actions(ctx.organization.id, %{"agent_id" => ctx.agent.id})
+
+      [
+        action.error,
+        Jason.encode!(action.arguments),
+        URI.decode(action.path || ""),
+        CastmillWeb.MCP.Server.redact_text([], "bad " <> url),
+        CastmillWeb.MCP.Server.redact_text([], Jason.encode!(url)),
+        Jason.encode!(CastmillWeb.MCP.Server.loggable_arguments(%{"v" => "x " <> url}))
+      ]
+    end
+
+    test "userinfo with a long run before its @ keeps no password, even when clipped", ctx do
+      %{"widget" => %{"id" => id}} = create(ctx.secret)
+      url = "https://user:pa55 TOPSECRET" <> String.duplicate("a", 150_000) <> "@f.example/x.png"
+
+      for text <- log_rejected_path(ctx, id, url),
+          part <- ["pa55", "TOPSECRET"],
+          do: refute(text =~ part, String.slice(text, 0, 300))
+    end
+
+    test "userinfo with control characters keeps no password", ctx do
+      %{"widget" => %{"id" => id}} = create(ctx.secret)
+
+      for control <- ["\f", "\0", "\v", "\e"] do
+        url = "https://user:pa55" <> control <> "TOPSECRET@files.example.com/x.png"
+
+        for text <- log_rejected_path(ctx, id, url),
+            part <- ["pa55", "TOPSECRET"],
+            do: refute(text =~ part, inspect({control, text}))
+      end
+    end
+
+    test "userinfo with a space before a line break keeps no password", ctx do
+      %{"widget" => %{"id" => id}} = create(ctx.secret)
+
+      for break <- ["\n", "\r\n", ~S"\n", ~S"\r\n"] do
+        url = "https://user:pa55 TOP" <> break <> "SECRET@files.example.com/x.png"
+
+        for text <- log_rejected_path(ctx, id, url),
+            part <- ["pa55", "TOP", "SECRET"],
+            do: refute(text =~ part, inspect({break, text}))
+      end
+    end
+
+    test "redacting a long adversarial line takes linear work" do
+      cost = fn size ->
+        line = String.duplicate("https://u:p " <> String.duplicate("a", 20), div(size, 32))
+        {:reductions, before} = Process.info(self(), :reductions)
+        CastmillWeb.MCP.Server.redact_text([], line)
+        {:reductions, after_redact} = Process.info(self(), :reductions)
+        after_redact - before
+      end
+
+      # Quadratic work (each URL scanning the rest of the line) would cost
+      # a hundred times more for ten times the input.
+      assert cost.(200_000) < 30 * cost.(20_000)
+    end
+
     test "URLs clipped inside their userinfo keep no part of it" do
       for clipped <- ["https://user:pa5", "x https://user:pa5\n[truncated]"] do
         refute CastmillWeb.MCP.Server.redact_url_parts(clipped) =~ "pa5"
