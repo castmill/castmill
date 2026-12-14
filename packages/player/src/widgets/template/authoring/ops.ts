@@ -299,7 +299,7 @@ function change(
     if ((op.op === 'add' || op.op === 'replace') && has(op, 'value')) {
       const { segs } = locate(doc, op.path);
       return {
-        added: [[segs, op.value, keyBytes(doc, segs)]],
+        added: [[segs, op.value, keyBytes(doc, segs, op.op === 'add')]],
         removed: replaced(doc, segs, op.op === 'add'),
       };
     }
@@ -318,7 +318,7 @@ function change(
       const moved = op.op === 'move' ? [removal(doc, fromSegs, value)] : [];
       const { segs } = locate(base, op.path);
       return {
-        added: [[segs, value, keyBytes(base, segs)]],
+        added: [[segs, value, keyBytes(base, segs, true)]],
         removed: [...moved, ...replaced(base, segs, true)],
       };
     }
@@ -341,13 +341,13 @@ function replaced(doc: Json, segs: Segs, inserts: boolean): Removal[] {
 }
 
 /**
- * The JSON bytes (with its key and separators, as `keyBytes` counts them for
+ * The JSON bytes (with its key and separator, as `keyBytes` counts them for
  * what is added) and template nodes of `doc` that removing `value` at `segs`
  * takes away.
  */
 function removal(doc: Json, segs: Segs, value: Json): Removal {
   return [
-    jsonBytes(value) + keyBytes(doc, segs),
+    jsonBytes(value) + keyBytes(doc, segs, false),
     templateNodes(doc.template).filter((entry) => prefix(segs, entry.segs))
       .length,
   ];
@@ -362,17 +362,28 @@ function extraBytes(segs: Segs, value: Json): number {
 }
 
 /**
- * What the value at `segs` of `doc` takes besides its JSON: an array element
- * its comma, an object member its key as JSON (quoted and escaped), colon and
- * comma. Adds and removals count the same, so the estimate can't drift below
- * the real size.
+ * What the value at `segs` of `doc` takes besides its JSON: an object member
+ * its key as JSON (quoted and escaped) and colon, and either a comma when its
+ * container holds other members (written there, or removed from there, when
+ * an array element `inserts`). A container of n members has n - 1 commas, so
+ * the only member of one has none: adds, replacements and removals count the
+ * size exactly and the estimate can't drift from the real size.
  */
-function keyBytes(doc: Json, segs: Segs): number {
+function keyBytes(doc: Json, segs: Segs, inserts: boolean): number {
+  const last = segs[segs.length - 1];
   const parent = fetch(doc, segs.slice(0, -1));
-  return parent.ok && Array.isArray(parent.value)
-    ? 1
-    : jsonBytes(segs[segs.length - 1]) + 2;
+  if (parent.ok && Array.isArray(parent.value)) {
+    return separator(parent.value.length - (inserts ? 0 : 1));
+  }
+  if (parent.ok && isMap(parent.value)) {
+    const others =
+      Object.keys(parent.value).length - (has(parent.value, last) ? 1 : 0);
+    return jsonBytes(last) + 1 + separator(others);
+  }
+  return jsonBytes(last) + 2;
 }
+
+const separator = (others: number): number => (others > 0 ? 1 : 0);
 
 /** The nodes in a value written to the template: a node or a list of them. */
 function nodeCount(value: Json): number {
