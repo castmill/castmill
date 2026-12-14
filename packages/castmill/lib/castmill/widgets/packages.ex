@@ -492,6 +492,13 @@ defmodule Castmill.Widgets.Packages do
   writers take an asset lock after the name lock, against the lock order.)
   """
   def delete_local_assets(slug) do
+    if AssetStorage.valid_slug?(slug), do: do_delete_local_assets(slug)
+    :ok
+  end
+
+  # Slugs that cannot be directory names (`AssetStorage.valid_slug?/1`, e.g.
+  # nil) never have a local assets directory.
+  defp do_delete_local_assets(slug) do
     {:ok, :ok} =
       Repo.transaction(fn ->
         Widget.lock_names()
