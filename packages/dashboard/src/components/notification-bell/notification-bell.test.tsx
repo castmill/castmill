@@ -199,4 +199,50 @@ describe('NotificationBell Component', () => {
     });
     expect(membership.refreshOrganizationAccess).toHaveBeenCalledTimes(2);
   });
+
+  it('refreshes the organization access when a membership changes', async () => {
+    const handlers: Record<string, (payload: any) => void> = {};
+    const push = { receive: () => push };
+    mockStore.socket = {
+      channel: () => ({
+        join: () => push,
+        on: (event: string, handler: (payload: any) => void) => {
+          handlers[event] = handler;
+        },
+        leave: vi.fn(),
+      }),
+    };
+
+    renderWithI18n(() => <NotificationBell />);
+    await waitFor(() => expect(handlers.membership_changed).toBeDefined());
+
+    handlers.membership_changed({ organization_id: 'org-1' });
+    expect(membership.refreshOrganizationAccess).toHaveBeenCalledWith('org-1');
+  });
+
+  it('reloads organizations and permissions when the channel rejoins', async () => {
+    // Phoenix calls the join hooks again on every rejoin after a reconnect.
+    let onJoined: (resp: any) => void = () => {};
+    const push = {
+      receive: (status: string, callback: (resp: any) => void) => {
+        if (status === 'ok') onJoined = callback;
+        return push;
+      },
+    };
+    mockStore.socket = {
+      channel: () => ({ join: () => push, on: vi.fn(), leave: vi.fn() }),
+    };
+
+    renderWithI18n(() => <NotificationBell />);
+    await waitFor(() => expect(mockStore.socket).toBeDefined());
+
+    onJoined({ unread_count: 0 });
+    expect(membership.refreshOrganizationAccess).not.toHaveBeenCalled();
+
+    onJoined({ unread_count: 0 });
+    expect(membership.refreshOrganizationAccess).toHaveBeenCalledTimes(1);
+    expect(membership.refreshOrganizationAccess).toHaveBeenCalledWith(
+      undefined
+    );
+  });
 });

@@ -162,5 +162,9 @@ describe('organization membership sync', () => {
     vi.mocked(loadPermissions).mockClear();
     await refreshOrganizationAccess('a');
     expect(loadPermissions).not.toHaveBeenCalled();
+
+    // Without an organization (after a reconnect), the selected one's.
+    await refreshOrganizationAccess();
+    expect(loadPermissions).toHaveBeenCalledWith('b', { keepCurrent: true });
   });
 });

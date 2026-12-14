@@ -222,12 +222,25 @@ export const OrganizationMembersView = (props: {
     organizationRoleItems(t, store.permissions?.addonRoles)
   );
 
+  // Members whose role change is in flight: their dropdown is disabled, so
+  // two unordered requests cannot leave a role other than the one shown.
+  const [savingRoles, setSavingRoles] = createSignal<ReadonlySet<string>>(
+    new Set()
+  );
+  const setSavingRole = (memberId: string, saving: boolean) =>
+    setSavingRoles((current) => {
+      const next = new Set(current);
+      if (saving) next.add(memberId);
+      else next.delete(memberId);
+      return next;
+    });
+
   const handleRoleChange = async (
     memberId: string,
     memberName: string,
     newRole: string | null
   ) => {
-    if (!newRole) return;
+    if (!newRole || savingRoles().has(memberId)) return;
 
     if (!canPerformAction('organizations', 'update')) {
       toast.error(
@@ -237,6 +250,7 @@ export const OrganizationMembersView = (props: {
       return;
     }
 
+    setSavingRole(memberId, true);
     try {
       await OrganizationsService.updateMemberRole(
         props.organizationId,
@@ -254,6 +268,8 @@ export const OrganizationMembersView = (props: {
           ? error.message
           : t('organization.errors.updateRoleFailed');
       toast.error(errorMessage);
+    } finally {
+      setSavingRole(memberId, false);
     }
   };
 
@@ -316,6 +332,7 @@ export const OrganizationMembersView = (props: {
         value={item.role}
         id={`member-role-${item.user_id}`}
         name="member_role"
+        disabled={savingRoles().has(item.user_id)}
         onSelectChange={(value: string | null) =>
           handleRoleChange(item.user_id, item.user.name, value)
         }

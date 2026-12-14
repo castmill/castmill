@@ -34,6 +34,7 @@ vi.mock('../../services/organizations.service', () => ({
     removeMemberFromOrganization: vi.fn(),
     inviteUser: vi.fn(),
     getAll: vi.fn(),
+    updateMemberRole: vi.fn(),
   },
 }));
 
@@ -494,6 +495,51 @@ describe('OrganizationMembersView - addon roles', () => {
     setPermissions({ addonRoles: [{ id: 'reviewer', name: 'Reviewer' }] });
 
     expect(await screen.findByText('Reviewer')).toBeInTheDocument();
+  });
+
+  it('disables a member’s role while its change is saved', async () => {
+    vi.mocked(OrganizationsService.fetchMembers).mockResolvedValue({
+      count: 2,
+      data: [
+        {
+          user: { id: 'user-1', name: 'Alice', email: 'alice@example.com' },
+          user_id: 'user-1',
+          role: 'admin',
+        },
+        {
+          user: { id: 'user-2', name: 'Bob', email: 'bob@example.com' },
+          user_id: 'user-2',
+          role: 'member',
+        },
+      ],
+    });
+    let respond: () => void = () => {};
+    vi.mocked(OrganizationsService.updateMemberRole).mockReturnValueOnce(
+      new Promise<void>((resolve) => (respond = resolve)) as any
+    );
+    render(() => (
+      <I18nProvider>
+        <OrganizationMembersView
+          organizationId="org-1"
+          organizationName="Test Organization"
+          onRemove={vi.fn()}
+        />
+      </I18nProvider>
+    ));
+
+    await waitFor(() =>
+      expect(document.getElementById('member-role-user-2')).not.toBeNull()
+    );
+    const select = () =>
+      document.getElementById('member-role-user-2') as HTMLSelectElement;
+    fireEvent.change(select(), { target: { value: 'editor' } });
+    await waitFor(() => expect(select()).toBeDisabled());
+    // A second change cannot race the first one.
+    fireEvent.change(select(), { target: { value: 'guest' } });
+    expect(OrganizationsService.updateMemberRole).toHaveBeenCalledTimes(1);
+
+    respond();
+    await waitFor(() => expect(select()).not.toBeDisabled());
   });
 });
 

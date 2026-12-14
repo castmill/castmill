@@ -73,13 +73,16 @@ export const dropOrganization = (organizationId: string) => {
 
 /**
  * Refreshes the user's access after their membership in `organizationId`
- * changed without starting or ending (support access extended or converted
- * to a regular role): reloads the organizations and, while it stays
- * selected, its permissions.
+ * changed without starting or ending (a role change, support access extended
+ * or converted to a regular role): reloads the organizations and, while it
+ * stays selected, its permissions. Without `organizationId` (memberships may
+ * have changed in any organization, e.g. while the socket was disconnected),
+ * the selected organization's permissions are reloaded.
  */
-export const refreshOrganizationAccess = async (organizationId: string) => {
+export const refreshOrganizationAccess = async (organizationId?: string) => {
   await reloadOrganizations();
-  if (store.organizations.selectedId === organizationId) {
-    await loadPermissions(organizationId, { keepCurrent: true });
+  const selectedId = store.organizations.selectedId;
+  if (selectedId && (!organizationId || selectedId === organizationId)) {
+    await loadPermissions(selectedId, { keepCurrent: true });
   }
 };

@@ -45,6 +45,11 @@ const NotificationBell: Component<NotificationBellProps> = () => {
     }
   });
 
+  const refreshAccess = (organizationId?: string) =>
+    refreshOrganizationAccess(organizationId).catch((error) =>
+      console.error('Failed to refresh organization access:', error)
+    );
+
   // Setup WebSocket connection - wait for both socket and user to be ready
   createEffect(() => {
     const existingSocket = store.socket;
@@ -61,11 +66,17 @@ const NotificationBell: Component<NotificationBellProps> = () => {
       {}
     );
 
+    // Phoenix rejoins after a reconnect and calls this again. Membership
+    // events sent while disconnected are lost, so a rejoin reloads the
+    // organizations and permissions.
+    let joined = false;
     notifChannel
       .join()
       .receive('ok', (resp: any) => {
         console.log('Joined notifications channel', resp);
         updateUnreadCount(resp.unread_count);
+        if (joined) refreshAccess();
+        joined = true;
       })
       .receive('error', (resp: any) => {
         console.error('Failed to join notifications channel', resp);
@@ -84,9 +95,7 @@ const NotificationBell: Component<NotificationBellProps> = () => {
         organizationId &&
         String(notification?.type ?? '').startsWith('support_access_')
       ) {
-        refreshOrganizationAccess(organizationId).catch((error) =>
-          console.error('Failed to refresh organization access:', error)
-        );
+        refreshAccess(organizationId);
       }
     });
 
@@ -106,6 +115,10 @@ const NotificationBell: Component<NotificationBellProps> = () => {
       reloadOrganizations().catch((error) =>
         console.error('Failed to reload organizations:', error)
       );
+    });
+    // A role or expiry changed (e.g. a member's role was updated).
+    notifChannel.on('membership_changed', (payload: any) => {
+      if (payload?.organization_id) refreshAccess(payload.organization_id);
     });
 
     setChannel(notifChannel);

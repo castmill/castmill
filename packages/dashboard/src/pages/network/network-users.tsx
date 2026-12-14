@@ -38,6 +38,7 @@ import { NetworkInviteModal } from './network-invite-modal';
 import { invitationCard as pendingInvitationCard } from '../../components/entity-cards/invitation-card';
 import styles from './network.module.scss';
 import { networkEntityCardParts } from '../../components/entity-cards/network-entity-card';
+import { useDialogSession } from '../../hooks/useDialogSession';
 
 const NetworkUsers: Component = () => {
   const { t, locale } = useI18n();
@@ -68,11 +69,16 @@ const NetworkUsers: Component = () => {
   const [userForRole, setUserForRole] = createSignal<NetworkUser | null>(null);
   const [newRole, setNewRole] = createSignal<NetworkRole>('member');
   const [savingRole, setSavingRole] = createSignal(false);
+  // A late response must not close a role dialog opened since.
+  const roleDialog = useDialogSession(() => userForRole());
 
-  // Network admins and yourself cannot be blocked or deleted, and you cannot
-  // change your own role, so a network always keeps an admin.
+  // Network admins and yourself cannot be deleted, network staff (admins and
+  // managers) cannot be blocked, and you cannot change your own role, so a
+  // network always keeps an admin.
   const isSelf = (user: NetworkUser) => user.id === getUser()?.id;
   const isNetworkAdmin = (user: NetworkUser) => user.role === 'admin';
+  const isNetworkStaff = (user: NetworkUser) =>
+    user.role === 'admin' || user.role === 'manager';
   const networkRoleLabel = (role?: NetworkRole) =>
     t(`network.users.roles.${role ?? 'member'}`);
   const networkRoleItems = (user: NetworkUser | null) =>
@@ -142,6 +148,7 @@ const NetworkUsers: Component = () => {
     const user = userForRole();
     if (!user) return;
     const role = newRole();
+    const isCurrent = roleDialog.begin();
     setSavingRole(true);
     try {
       await NetworkService.setNetworkRole(user.id, role);
@@ -154,7 +161,7 @@ const NetworkUsers: Component = () => {
           role: networkRoleLabel(role),
         })
       );
-      setUserForRole(null);
+      if (isCurrent()) setUserForRole(null);
     } catch (err) {
       console.error('Failed to change network role:', err);
       toast.error(
@@ -343,7 +350,7 @@ const NetworkUsers: Component = () => {
       icon: BsSlashCircle,
       label: () => t('network.users.block'),
       hidden: (user) =>
-        !!user.blocked_at || isNetworkAdmin(user) || isSelf(user),
+        !!user.blocked_at || isNetworkStaff(user) || isSelf(user),
       handler: (user) => setUserToBlock(user),
     },
     {

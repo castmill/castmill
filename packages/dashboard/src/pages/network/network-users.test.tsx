@@ -229,6 +229,13 @@ describe('NetworkUsers', () => {
         other.queryByRole('button', { name: 'Delete Other Admin' })
       ).toBeNull();
 
+      // Managers are staff too: demote them before blocking.
+      expect(
+        within(row('Support Manager')).queryByRole('button', {
+          name: 'Block Support Manager',
+        })
+      ).toBeNull();
+
       const member = within(row('Plain Member'));
       expect(
         member.getByRole('button', { name: 'Change network role Plain Member' })
@@ -294,6 +301,49 @@ describe('NetworkUsers', () => {
       expect(
         within(row('Plain Member')).getByText('Network manager')
       ).toBeInTheDocument();
+    });
+
+    it('a late role change does not close a role dialog opened since', async () => {
+      let respond: (value: any) => void = () => {};
+      vi.mocked(NetworkService.setNetworkRole).mockReturnValueOnce(
+        new Promise((resolve) => (respond = resolve))
+      );
+      renderUsers();
+      await waitFor(() => screen.getByText('Plain Member'));
+
+      let dialog = await openRoleModal('Plain Member');
+      fireEvent.change(within(dialog).getByRole('combobox'), {
+        target: { value: 'manager' },
+      });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() =>
+        expect(screen.queryByTestId('modal-overlay')).toBeNull()
+      );
+
+      dialog = await openRoleModal('Other Admin');
+      fireEvent.change(within(dialog).getByRole('combobox'), {
+        target: { value: 'manager' },
+      });
+
+      respond({ success: true, user: { ...roleUsers[3], role: 'manager' } });
+      await waitFor(() =>
+        expect(toastSpies.success).toHaveBeenCalledWith(
+          'Plain Member is now Network manager'
+        )
+      );
+      expect(
+        within(row('Plain Member')).getByText('Network manager')
+      ).toBeInTheDocument();
+
+      // The other user's dialog stays open with its selection.
+      const open = within(await findModal());
+      expect(
+        open.getByText('Choose the network role of "Other Admin".')
+      ).toBeInTheDocument();
+      expect((open.getByRole('combobox') as HTMLSelectElement).value).toBe(
+        'manager'
+      );
     });
 
     it('only offers the member role to blocked users', async () => {
