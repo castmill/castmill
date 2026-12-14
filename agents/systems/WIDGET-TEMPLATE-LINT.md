@@ -206,8 +206,8 @@ Notes on the choices:
   data (the player returns it as is), not a binding. `number` keeps a known
   non-blank string (with no or 0-20 whole decimals), so it is not empty. For the whole style value
   (no text around it), a text that is still being built only keeps what a
-  later part can change: the text up to its last `cssBreak` outside quotes
-  and `url(` is final, so it is checked on its own and the text goes on from
+  later part can change: the text up to its last `cssBreak` outside quotes,
+  comments and `url(` is final, so it is checked on its own and the text goes on from
   there, and the content of an open `url(` with no quote or `)` yet is one
   character (it is blanked whatever follows). So a configurable gradient,
   shadow list or static map URL with many option keys renders a handful of
@@ -249,9 +249,14 @@ Notes on the choices:
   boundary: `{concat: ["#abcd", {fmt: "{x | default:'ef'}"}]}` may become `#abcdef`,
   so it is not flagged, while `{concat: ["#abcd", {key}]}` is (an unset key renders
   `#abcd`) and `{fmt: "{size}px"}` is a px unit.
-- Before matching, the text is ASCII-lowercased and `url(...)` (closed or
-  not) and quoted strings are blanked, so URLs, data URIs and font names
-  never look like `#rrggbbaa`, `var()` or `min()`. A backslash escapes the
+- Before matching, the text is ASCII-lowercased and quoted strings,
+  comments (read as a space) and `url(...)` (closed or not) are blanked, so
+  URLs, data URIs, font names and comments never look like `#rrggbbaa`,
+  `var()` or `min()`. One shared scanner (`cssTokens` in `rules.json`)
+  reads them left to right, so whichever starts first wins:
+  `display: /* grid */ flex` is not grid, while the `url(` in
+  `font-family: "url(", var(--font)` is part of a string and `var()` is
+  still flagged. A backslash escapes the
   next character, as in CSS: `"Foo\" min("` is one string and `url(a\)b)`
   one URL, and a string still open at the end of the value runs to the
   end (`"Foo min(` is one string). Patterns spell out ASCII
@@ -283,7 +288,10 @@ Notes on the choices:
   present `then` and an absent `else`, need the same key to equal different
   scalar values, only the worst value counts (for each such key, and the
   key that shows fewest wins). Anything else, such as other bindings or
-  comparisons, is summed. Siblings share their group's context, while list
+  comparisons, is summed. A node's videos also need what every child with
+  videos needs of the template config or globals (not of the context, `$`),
+  so three groups that each hold one video filtered on a different
+  `options.mode` count as one video. Siblings share their group's context, while list
   and scroller copies each have their own item, so copies are still
   multiplied.
   Scrollers and lists mount many copies, except a single-page list
