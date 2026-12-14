@@ -1009,7 +1009,7 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     refute Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
   end
 
-  test "republishing without a deleted widget's asset URL releases the asset", ctx do
+  test "a deleted widget's asset URL is kept while a version using it is kept", ctx do
     {widget, _url, key} = referenced_deleted_asset(ctx)
     assert {:ok, _} = Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, 1)
 
@@ -1018,7 +1018,32 @@ defmodule Castmill.Widgets.AuthoringAssetsTest do
     # The published widget row still references it.
     assert Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
 
+    # Version 1 is kept (it can be restored) and still uses it.
+    for _ <- 2..10,
+        do: {:ok, _} = Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, 2)
+
+    assert Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+
+    # Version 11 drops version 1.
+    assert {:ok, %{version: 11}} =
+             Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, 2)
+
+    refute Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+  end
+
+  test "deleting a widget releases a deleted widget's asset only its kept versions used",
+       ctx do
+    {widget, _url, key} = referenced_deleted_asset(ctx)
+    assert {:ok, _} = Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, 1)
+
+    remove = %{"op" => "remove", "path" => "/template/style/background-image"}
+    {:ok, _} = Authoring.apply_ops(ctx.organization.id, ctx.user.id, widget.id, 1, [remove])
     assert {:ok, _} = Authoring.publish(ctx.organization.id, ctx.user.id, widget.id, 2)
+    # Only version 1 still uses it.
+    assert Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
+
+    {:ok, keys} = Packages.delete_organization_widget(ctx.organization.id, widget)
+    Packages.release_assets(widget.slug, keys)
     refute Map.has_key?(Castmill.PublicStorage.Fake.files(), key)
   end
 

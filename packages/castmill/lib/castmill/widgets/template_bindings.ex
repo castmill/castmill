@@ -45,6 +45,17 @@ defmodule Castmill.Widgets.TemplateBindings do
   reports it (`template-depth`), and saving rejects it.
   """
   def check(template) do
+    {errors, warnings} = locate(template)
+    drop_pointer = fn {path, message, _pointer} -> {path, message} end
+    {Enum.map(errors, drop_pointer), Enum.map(warnings, drop_pointer)}
+  end
+
+  @doc """
+  Like `check/1`, with entries `{path, message, pointer}`: `pointer` is the JSON
+  pointer, relative to the template, of the value with the problem (`""` for the
+  template itself).
+  """
+  def locate(template) do
     if Castmill.Widgets.TemplateLint.too_deep?(template) do
       {[], []}
     else
@@ -88,9 +99,9 @@ defmodule Castmill.Widgets.TemplateBindings do
   defp walk(%{"list" => list} = map, path, acc) do
     acc =
       if is_map(list) do
-        walk_list(list, ["list" | path], acc)
+        walk_list(list, [seg("list") | path], acc)
       else
-        error(acc, ["list" | path], "list must be an object")
+        error(acc, [seg("list") | path], "list must be an object")
       end
 
     map |> Map.delete("list") |> walk(path, acc)
@@ -102,7 +113,7 @@ defmodule Castmill.Widgets.TemplateBindings do
         first
         |> Enum.with_index()
         |> Enum.reduce(acc, fn {value, index}, acc ->
-          walk(value, ["first[#{index}]" | path], acc)
+          walk(value, [{"first[#{index}]", ["first", "#{index}"]} | path], acc)
         end)
       else
         error(acc, path, "first must be a non-empty list")
@@ -116,20 +127,23 @@ defmodule Castmill.Widgets.TemplateBindings do
     acc =
       switch
       |> Map.delete("cases")
-      |> walk(["switch" | path], acc)
+      |> walk([seg("switch") | path], acc)
 
     acc =
       cases
       |> Enum.sort_by(fn {label, _value} -> to_string(label) end)
       |> Enum.reduce(acc, fn {label, value}, acc ->
-        walk(value, [to_string(label), "cases", "switch" | path], acc)
+        walk(value, [seg(to_string(label)), seg("cases"), seg("switch") | path], acc)
       end)
 
     map |> Map.delete("switch") |> walk(path, acc)
   end
 
   defp walk(map, path, acc) when is_map(map) do
-    segment = fn key -> if is_binary(map["name"]), do: "#{map["name"]}.#{key}", else: key end
+    segment = fn key ->
+      {if(is_binary(map["name"]), do: "#{map["name"]}.#{key}", else: key), [key]}
+    end
+
     acc = check_editable(map, path, segment, acc)
 
     map
@@ -142,7 +156,7 @@ defmodule Castmill.Widgets.TemplateBindings do
   defp walk(list, path, acc) when is_list(list) do
     list
     |> Enum.with_index()
-    |> Enum.reduce(acc, fn {value, index}, acc -> walk(value, ["[#{index}]" | path], acc) end)
+    |> Enum.reduce(acc, fn {value, index}, acc -> walk(value, [index_seg(index) | path], acc) end)
   end
 
   defp walk(string, path, acc) when is_binary(string) do
@@ -274,7 +288,7 @@ defmodule Castmill.Widgets.TemplateBindings do
           acc
 
         is_list(list["items"]) and not Map.has_key?(list, "key") ->
-          walk(list["items"], ["items" | path], acc)
+          walk(list["items"], [seg("items") | path], acc)
 
         true ->
           error(acc, path, "list needs either a key (string) or items (list)")
@@ -283,11 +297,12 @@ defmodule Castmill.Widgets.TemplateBindings do
     acc =
       case list["where"] do
         nil -> acc
-        where when is_list(where) -> check_conditions(where, ["where" | path], acc)
+        where when is_list(where) -> check_conditions(where, [seg("where") | path], acc)
         _ -> error(acc, path, "where must be a list of conditions")
       end
 
-    acc = if Map.has_key?(list, "item"), do: walk(list["item"], ["item" | path], acc), else: acc
+    acc =
+      if Map.has_key?(list, "item"), do: walk(list["item"], [seg("item") | path], acc), else: acc
 
     acc
     |> check_type(list, "sort", path, &is_binary/1, "a key path")
@@ -301,7 +316,7 @@ defmodule Castmill.Widgets.TemplateBindings do
     conditions
     |> Enum.with_index()
     |> Enum.reduce(acc, fn {condition, index}, acc ->
-      condition_path = ["[#{index}]" | path]
+      condition_path = [index_seg(index) | path]
 
       with true <- is_map(condition) || :not_map,
            true <- is_binary(condition["key"]) || :no_key,
@@ -341,12 +356,27 @@ defmodule Castmill.Widgets.TemplateBindings do
       else: acc
   end
 
+  # A path segment: its label (shown) and the JSON keys it stands for.
+  defp seg(key), do: {key, [key]}
+  defp index_seg(index), do: {"[#{index}]", ["#{index}"]}
+
   # Paths are built in reverse (prepending is linear in the depth) and read in order here.
   defp error({errors, warnings}, path, message),
-    do: {[{Enum.reverse(path), message} | errors], warnings}
+    do: {[entry(path, message) | errors], warnings}
 
   defp warning({errors, warnings}, path, message),
-    do: {errors, [{Enum.reverse(path), message} | warnings]}
+    do: {errors, [entry(path, message) | warnings]}
+
+  defp entry(path, message) do
+    path = Enum.reverse(path)
+
+    pointer =
+      for {_label, keys} <- path, key <- keys, into: "" do
+        "/" <> (key |> String.replace("~", "~0") |> String.replace("/", "~1"))
+      end
+
+    {Enum.map(path, &elem(&1, 0)), message, pointer}
+  end
 
   # --- fmt grammar ---------------------------------------------------------------
 

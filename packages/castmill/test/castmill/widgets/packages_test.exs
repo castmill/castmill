@@ -654,4 +654,41 @@ defmodule Castmill.Widgets.PackagesTest do
                )
     end
   end
+
+  describe "IndexWidgetPackageAssetDirs migration" do
+    unless Code.ensure_loaded?(Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs) do
+      Code.require_file(
+        "../../../priv/repo/migrations/20261214140000_index_widget_package_asset_dirs.exs",
+        __DIR__
+      )
+    end
+
+    test "backfills the directories ZIP packages recorded before reference", ctx do
+      dir = "widget-assets/other/0123456789abcdef/"
+      json = Jason.encode!(%{"name" => "Zip", "icon" => "https://cdn.test/#{dir}logo.png"})
+
+      {:ok, {_name, zip}} =
+        :zip.create(~c"package.zip", [{~c"widget.json", json}, {~c"a.txt", "plain"}], [:memory])
+
+      widget = widget_fixture(%{is_system: false, organization_id: ctx.organization.id})
+
+      package =
+        Repo.insert!(%Castmill.Widgets.WidgetPackage{
+          widget_id: widget.id,
+          version: 1,
+          filename: "zip.zip",
+          content_type: "application/zip",
+          size: byte_size(zip),
+          sha256: "x",
+          content: zip
+        })
+
+      assert Packages.missing_asset_dirs([dir]) == [dir]
+
+      Castmill.Repo.Migrations.IndexWidgetPackageAssetDirs.backfill_packages(Repo)
+
+      assert Repo.reload!(package).asset_dirs == [dir]
+      assert Packages.missing_asset_dirs([dir]) == []
+    end
+  end
 end

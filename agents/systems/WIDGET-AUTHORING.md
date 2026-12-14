@@ -107,8 +107,10 @@ Rules (`Ops`):
 - Every write runs `Validation.report/2` on the compiled draft, with the active
   fixture's data and options as sample values (`data` and `options` errors,
   validated like `put_fixture/5`, missing ones as empty), and returns it. Template findings get a
-  `node_id`. An unresolvable placeholder is an `asset` error. Drafts with errors
-  are saved; they can't be published.
+  `node_id` (`bindings` findings carry the JSON pointer of the value, so it is
+  the component containing it). An unresolvable placeholder is an `asset`
+  error, built and budgeted like the other findings (clipped params, report
+  byte and count limits). Drafts with errors are saved; they can't be published.
 - Every write is broadcast on PubSub `widget_designer:<widget_id>` as
   `{:widget_draft, %{widget_id, revision, ops, actor_id, actor_name}}`. `ops`
   is nil for discard, publish (which also adds `published_version`) and
@@ -176,8 +178,13 @@ options) and the draft lock, in that order. Then it:
    (`Packages.incompatible_items/2`, `{:incompatible, items}`);
 5. saves the widget (`Widget.changeset`, `published: true`) and records a
    package version (`Packages.record_version/3`). The version's content is the
-   draft as a `widget.json` with placeholders and manifest, plus `asset_keys`;
-6. after commit, releases the assets of pruned versions and notifies the
+   draft as a `widget.json` with placeholders and manifest, plus `asset_keys`
+   and `asset_dirs` (the stored-asset directories the saved widget row
+   references, e.g. another widget's assets used by URL, indexed in
+   `widget_asset_dir_refs` so they stay while the version is kept; deleting the
+   widget releases them right away, and versions recorded before the column
+   existed, JSON and ZIP, were backfilled from their content);
+6. after commit, releases the assets and directories of pruned versions and notifies the
    playlists using the widget (`Packages.notify_playlists/1`, the same path as
    network package updates).
 

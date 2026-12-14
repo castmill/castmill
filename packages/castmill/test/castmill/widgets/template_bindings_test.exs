@@ -244,4 +244,26 @@ defmodule Castmill.Widgets.TemplateBindingsTest do
       assert message =~ ~s(unknown formatter "nope")
     end
   end
+
+  describe "locate/1" do
+    test "gives the JSON pointer of each problem" do
+      template = %{
+        "type" => "group",
+        "components" => [
+          %{"type" => "text", "name" => "a/b", "opts" => %{"text" => %{"fmt" => "{"}}},
+          %{"type" => "list", "list" => %{"items" => [], "where" => [%{"key" => "k"}]}},
+          %{"first" => [%{"fmt" => 1}]}
+        ]
+      }
+
+      assert {[
+                {["components", "[0]", "a/b.opts", "text"], "invalid fmt" <> _,
+                 "/components/0/opts/text"},
+                {["components", "[1]", "list", "where", "[0]"], "a condition needs one of" <> _,
+                 "/components/1/list/where/0"},
+                {["components", "[2]", "first[0]"], "fmt must be a string",
+                 "/components/2/first/0"}
+              ], []} = TemplateBindings.locate(template)
+    end
+  end
 end
