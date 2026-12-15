@@ -720,9 +720,51 @@ const TALL_SLOT_BOTTOM = {
   width: '100%',
   height: '20%',
 };
-const slotOf = (p) => ['lead', 'top', 'bottom'][(p - 1) % FRONT_PAGE_SIZE];
-const IS_LEAD = byPosition((p) => slotOf(p) === 'lead', true);
-const IS_SIDE = byPosition((p) => slotOf(p) !== 'lead', false);
+// Each page's lead is its first story with a photo (or its first story).
+// A story sees its page through `data.items[i]`: positions are 1-based and
+// run in item order, and a short last page lacks the later items.
+const sameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const photoAt = (q, p, yes, no) => {
+  if (sameValue(yes, no)) return yes;
+  const has = sw(
+    q === p ? '$.image' : `data.items[${q - 1}].image`,
+    { '': no },
+    yes,
+  );
+  return q > p ? sw(`data.items[${q - 1}].position`, { [q]: has }, no) : has;
+};
+const SLOTS = ['lead', 'top', 'bottom'];
+/** Story p's slot: the lead, then the others in order. */
+const slotOf = (p, lead) => {
+  const start = p - ((p - 1) % FRONT_PAGE_SIZE);
+  if (p === lead) return 'lead';
+  return SLOTS[
+    1 +
+      range(start, start + 2)
+        .filter((q) => q !== lead)
+        .indexOf(p)
+  ];
+};
+const IN_SLOT = (slot) =>
+  byPosition((p) => {
+    const start = p - ((p - 1) % FRONT_PAGE_SIZE);
+    const is = (lead) => slotOf(p, lead) === slot;
+    return sw(
+      'options.show_image',
+      { false: is(start) },
+      photoAt(
+        start,
+        p,
+        is(start),
+        photoAt(
+          start + 1,
+          p,
+          is(start + 1),
+          photoAt(start + 2, p, is(start + 2), is(start)),
+        ),
+      ),
+    );
+  }, slot === 'lead');
 
 const frontLead = () =>
   group(
@@ -812,74 +854,73 @@ const frontSide = () =>
     ],
   );
 
-const frontStory = () =>
+// The page's stories come in one after another. A story fills one slot;
+// the animations stay outside the `when` so they play from the page's start.
+const frontSlot = (slot, style, tallStyle, children, delay) =>
   group(
-    'front-story',
-    { position: 'absolute', left: '0', top: '0', width: '58%', height: '100%' },
+    `front-slot-${slot}`,
+    Object.assign({ position: 'absolute' }, style),
     [
-      group(
-        'front-progress-box',
-        { position: 'absolute', left: '0', top: '0', width: '172.4%' },
-        [
-          progress(
-            'front-progress',
-            MAX_FRONT_SEGMENTS,
-            FRONT_PAGE_SIZE,
-            INK,
-            FAINT,
-          ),
-        ],
-        {
-          when: IS_LEAD,
-          $styles: tall({ width: '100%' }),
-        },
-      ),
-      group('front-lead-wrap', FILL, [frontLead()], {
-        when: IS_LEAD,
+      group(`front-slot-${slot}-content`, FILL, children, {
+        when: IN_SLOT(slot),
       }),
-      group('front-side-wrap', FILL, [frontSide()], {
-        when: IS_SIDE,
-      }),
-      group(
-        'front-divider',
-        {
+    ],
+    {
+      animations: [entrance({ autoAlpha: 0, delay })],
+      $styles: tall(tallStyle),
+    },
+  );
+
+const frontStory = () =>
+  group('front-story', FILL, [
+    frontSlot(
+      'lead',
+      { left: '0', top: '0', width: '58%', height: '100%' },
+      TALL_SLOT_LEAD,
+      [
+        group(
+          'front-progress-box',
+          { position: 'absolute', left: '0', top: '0', width: '172.4%' },
+          [
+            progress(
+              'front-progress',
+              MAX_FRONT_SEGMENTS,
+              FRONT_PAGE_SIZE,
+              INK,
+              FAINT,
+            ),
+          ],
+          { $styles: tall({ width: '100%' }) },
+        ),
+        group('front-lead-wrap', FILL, [frontLead()]),
+      ],
+      0.3,
+    ),
+    frontSlot(
+      'top',
+      SLOT_TOP,
+      TALL_SLOT_TOP,
+      [group('front-side-wrap', FILL, [frontSide()])],
+      0.6,
+    ),
+    frontSlot(
+      'bottom',
+      SLOT_BOTTOM,
+      TALL_SLOT_BOTTOM,
+      [
+        group('front-side-wrap', FILL, [frontSide()]),
+        group('front-divider', {
           position: 'absolute',
           left: '0',
           right: '0',
           top: '0',
           height: '0.16em',
           'background-color': FAINT,
-        },
-        null,
-        { when: byPosition((p) => slotOf(p) === 'bottom', false) },
-      ),
-    ],
-    {
-      animations: [entrance({ autoAlpha: 0, delay: 0.3 })],
-      // The lead draws the page's progress bar; the side stories sit in the
-      // right column.
-      // Tall widgets stack them under the lead.
-      $styles: range(1, MAX_ITEMS)
-        .filter((p) => slotOf(p) !== 'lead')
-        .map((p) => ({
-          filter: { '$.position': p },
-          style: slotOf(p) === 'top' ? SLOT_TOP : SLOT_BOTTOM,
-        }))
-        .concat(tall(TALL_SLOT_LEAD))
-        .concat(
-          ...range(1, MAX_ITEMS)
-            .filter((p) => slotOf(p) !== 'lead')
-            .map((p) =>
-              tall(slotOf(p) === 'top' ? TALL_SLOT_TOP : TALL_SLOT_BOTTOM).map(
-                (entry) => ({
-                  filter: Object.assign({ '$.position': p }, entry.filter),
-                  style: entry.style,
-                }),
-              ),
-            ),
-        ),
-    },
-  );
+        }),
+      ],
+      0.9,
+    ),
+  ]);
 
 const frontpage = () =>
   group(

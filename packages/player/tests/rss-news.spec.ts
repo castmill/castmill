@@ -239,6 +239,43 @@ describe('RSS News template', function () {
     });
   });
 
+  it('leads each page with its first story with a photo', async () => {
+    await withDom(async (root) => {
+      const photoThird = {
+        ...data,
+        items: [story(1), story(2), story(3, 'https://example.com/3.jpg')],
+      };
+      await show(root, { feed_url: FEED, layout: 'frontpage' }, photoThird);
+      await settle();
+
+      expect(texts(root, 'front-lead-headline')).to.deep.equal(['Headline 3']);
+      const sides = elements(root, 'front-side-headline');
+      expect(
+        sides.map((el) =>
+          el.closest('[data-name$="-content"]')?.getAttribute('data-name')
+        )
+      ).to.deep.equal(['front-slot-top-content', 'front-slot-bottom-content']);
+      expect(sides.map((el) => el.textContent?.trim())).to.deep.equal([
+        'Headline 1',
+        'Headline 2',
+      ]);
+    });
+  });
+
+  it('keeps the story order without photos', async () => {
+    await withDom(async (root) => {
+      await show(
+        root,
+        { feed_url: FEED, layout: 'frontpage', show_image: false },
+        { ...data, items: [story(1), story(2, 'https://example.com/2.jpg')] }
+      );
+      await settle();
+
+      expect(texts(root, 'front-lead-headline')).to.deep.equal(['Headline 1']);
+      expect(texts(root, 'front-side-headline')).to.deep.equal(['Headline 2']);
+    });
+  });
+
   it('falls back to the spotlight for payloads without positions', async () => {
     await withDom(async (root) => {
       await show(root, { feed_url: FEED, layout: 'frontpage' }, oldData);

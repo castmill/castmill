@@ -25,7 +25,11 @@ out in base-font `em` (`fontScale: true`, root `font-size: 1em`) and adapt to
   motion under a scrim, a kicker (category, time), the headline and the
   description. Without a photo, it becomes a typographic page.
 - **Front page:** a newspaper page of three stories, a lead story with a
-  photo and two side stories, paged through the feed by `position`.
+  photo and two side stories, paged through the feed by `position`. The lead
+  is the page's first story with a photo (or its first story); the others
+  keep their order, and the three slots fade in one after another. Each story
+  finds its page's photos through `data.items[i]`, so this costs about 75 KB
+  of template JSON but needs no player feature.
 - **River:** a masthead rail (clock, date, feed) and a slow vertical scroll of
   every story. On portrait and square screens the rail is a fixed-height
   header with only the feed title and the clock.
