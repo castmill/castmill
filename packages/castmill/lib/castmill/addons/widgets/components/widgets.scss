@@ -1,6 +1,12 @@
 .widgets-page {
   margin: var(--cm-page-gutter, 2em);
 
+  &__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5em;
+  }
+
   .widget-icon {
     display: flex;
     justify-content: center;

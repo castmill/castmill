@@ -50,6 +50,10 @@
     "prepare": "npm run build",
     "lint": "oxlint ."
   },
+  "dependencies": {
+    "@atlaskit/pragmatic-drag-and-drop": "^1.1.12",
+    "@atlaskit/pragmatic-drag-and-drop-hitbox": "^1.0.3"
+  },
   "devDependencies": {
     "@babel/core": "^7.13.10",
     "@babel/plugin-transform-arrow-functions": "^7.13.0",

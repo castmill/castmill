@@ -1,0 +1,129 @@
+.tree {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0.25em 0;
+}
+
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.25em;
+  min-width: 0;
+  min-height: 2em;
+  padding-block: 0.1em;
+  padding-inline: calc(var(--cm-tree-depth, 0) * 1.25em + 0.25em) 0.5em;
+  border-radius: 0.3em;
+  color: var(--cm-text-primary);
+  cursor: default;
+  user-select: none;
+
+  &:hover {
+    background: var(--cm-bg-hover);
+  }
+
+  &[data-selected] {
+    background: rgba(var(--cm-primary-rgb), 0.15);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--cm-focus-ring);
+    outline-offset: -2px;
+  }
+
+  &[data-dragging] {
+    opacity: 0.5;
+  }
+
+  // Drop indicators: a line above or below, or the row outlined.
+  &[data-drop='reorder-above']::before,
+  &[data-drop='reorder-below']::after {
+    content: '';
+    position: absolute;
+    inset-inline: calc(var(--cm-tree-depth, 0) * 1.25em) 0;
+    height: 2px;
+    background: var(--cm-primary);
+  }
+
+  &[data-drop='reorder-above']::before {
+    top: -1px;
+  }
+
+  &[data-drop='reorder-below']::after {
+    bottom: -1px;
+  }
+
+  &[data-drop='make-child'] {
+    box-shadow: inset 0 0 0 2px var(--cm-primary);
+  }
+
+  // Touch targets.
+  @media (pointer: coarse) {
+    min-height: 2.75em;
+  }
+}
+
+.toggle {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 1.25em;
+  height: 1.25em;
+  color: var(--cm-text-secondary);
+  font-size: 0.75em;
+  cursor: pointer;
+  transition: transform 0.15s;
+
+  &[data-expanded] {
+    transform: rotate(90deg);
+  }
+
+  // The caret points to the start in right-to-left text.
+  :global([dir='rtl']) &:not([data-expanded]) {
+    transform: rotate(180deg);
+  }
+
+  @media (pointer: coarse) {
+    width: 2.75em;
+    height: 2.75em;
+    margin-inline: -0.75em -0.5em;
+  }
+}
+
+.content {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 0.4em;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.steppers {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.25em;
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75em;
+  height: 2.75em;
+  padding: 0;
+  border: 1px solid var(--cm-border-color);
+  border-radius: 0.3em;
+  background: var(--cm-bg-elevated);
+  color: var(--cm-text-primary);
+  cursor: pointer;
+
+  &:disabled {
+    color: var(--cm-text-disabled);
+    cursor: not-allowed;
+  }
+}

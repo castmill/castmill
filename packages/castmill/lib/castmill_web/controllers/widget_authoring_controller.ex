@@ -52,7 +52,9 @@ defmodule CastmillWeb.WidgetAuthoringController do
 
   def check_access(_actor_id, _action, _params), do: {:ok, false}
 
-  def starters(conn, _params), do: json(conn, %{data: Starters.list()})
+  # `preview=true` adds what the "New widget" dialog's live thumbnails render.
+  def starters(conn, params),
+    do: json(conn, %{data: Starters.list(preview: params["preview"] in ["true", true])})
 
   # Also reached from `POST /widgets` without a package file (see
   # `CastmillWeb.OrganizationController.create_widget/2`).

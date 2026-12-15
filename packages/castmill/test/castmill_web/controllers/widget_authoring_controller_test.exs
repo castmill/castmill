@@ -139,6 +139,13 @@ defmodule CastmillWeb.WidgetAuthoringControllerTest do
       conn = as(ctx.conn, ctx.users.admin)
       starters = json_response(get(conn, "#{ctx.base}/starters"), 200)["data"]
       assert "announcement" in Enum.map(starters, & &1["id"])
+      refute Enum.any?(starters, &Map.has_key?(&1, "preview"))
+
+      previews = json_response(get(conn, "#{ctx.base}/starters?preview=true"), 200)["data"]
+      clock = Enum.find(previews, &(&1["id"] == "clock"))
+      assert clock["preview"]["template"]["type"] == "group"
+      assert clock["preview"]["fixture"]["name"] == "Default"
+      assert is_map(clock["preview"]["options_schema"])
 
       %{"widget" => widget, "draft" => draft, "report" => report} =
         create(ctx, :admin, %{"name" => "Lobby", "starter" => "announcement"})

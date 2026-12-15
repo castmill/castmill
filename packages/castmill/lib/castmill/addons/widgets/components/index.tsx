@@ -2,8 +2,11 @@ import {
   BsBraces,
   BsDatabase,
   BsEye,
+  BsFiles,
   BsImages,
+  BsPencilSquare,
   BsPlug,
+  BsPlusLg,
   BsSliders,
   BsTranslate,
   BsTrash,
@@ -52,6 +55,14 @@ import { JsonHighlight } from './json-highlight';
 import { AssetsList } from './assets-list';
 import { WidgetDetailsView } from './widget-details-view';
 import { IntegrationsList } from '../../common/components/integrations-list';
+import {
+  parseWidgetsRoute,
+  widgetsPath,
+  WidgetsRoute,
+} from './designer/routes';
+import { DesignerPage } from './designer/shell/designer-page';
+import { NewWidgetDialog } from './designer/new-widget/new-widget-dialog';
+import { createAuthoringApi } from './designer/services/authoring.service';
 
 import { DEFAULT_WIDGET_ICON } from '../../common/constants';
 import './widgets.scss';
@@ -124,6 +135,7 @@ const WidgetsPage: Component<{
 
   const [showUploadModal, setShowUploadModal] = createSignal(false);
   let uploadModalRef: ModalRef | undefined = undefined;
+  const [showNewWidget, setShowNewWidget] = createSignal(false);
 
   const [tableRef, setRef] = createSignal<TableViewRef<number, WidgetWithId>>();
 
@@ -337,21 +349,19 @@ const WidgetsPage: Component<{
     // Check if this is a widgets path
     if (!path.includes('/content/widgets')) return;
 
-    const match = path.match(/\/content\/widgets\/(\d+)/);
+    const route = parseWidgetsRoute(path);
+    setShowNewWidget(route.kind === 'new');
 
-    if (match) {
-      const widgetId = parseInt(match[1], 10);
-      if (!isNaN(widgetId)) {
-        // Get tab from query params
-        const urlParams = new URLSearchParams(search);
-        const tab = urlParams.get('tab') || undefined;
-        lastProcessedUrl = fullUrl;
-        openWidgetDrawerById(widgetId, tab);
-      }
+    if (route.kind === 'details') {
+      // Get tab from query params
+      const urlParams = new URLSearchParams(search);
+      const tab = urlParams.get('tab') || undefined;
+      lastProcessedUrl = fullUrl;
+      openWidgetDrawerById(route.id, tab);
     } else {
       // No widget ID in URL - close drawer if open
+      lastProcessedUrl = fullUrl;
       if (showDrawer()) {
-        lastProcessedUrl = fullUrl;
         setShowDrawer(false);
         setCurrentWidget(undefined);
         setInitialTabIndex(0);
@@ -382,7 +392,7 @@ const WidgetsPage: Component<{
         'generic-create',
         () => {
           if (canPerformAction('widgets', 'create')) {
-            openUploadModal();
+            openNewWidget();
           }
         },
         () => window.location.pathname.includes('/widgets')
@@ -403,6 +413,34 @@ const WidgetsPage: Component<{
 
   const openUploadModal = () => {
     setShowUploadModal(true);
+  };
+
+  const goTo = (route: WidgetsRoute, replace = false) =>
+    navigateTo(widgetsPath(props.store.organizations.selectedId, route), {
+      replace,
+    });
+
+  // Like the details drawer: Back closes the dialog instead of leaving the list.
+  const openNewWidget = () =>
+    navigateTo(
+      widgetsPath(props.store.organizations.selectedId, { kind: 'new' }),
+      detailUrlOptions(window.location.pathname !== widgetsUrl())
+    );
+
+  const openDesigner = (widget: WidgetWithId) =>
+    goTo({ kind: 'design', id: widget.id });
+
+  const cloneWidget = async (widget: WidgetWithId) => {
+    try {
+      const api = createAuthoringApi(
+        props.store.env.baseUrl,
+        props.store.organizations.selectedId
+      );
+      const created = await api.clone(widget.id);
+      goTo({ kind: 'design', id: created.widget.id });
+    } catch {
+      toast.error(t('widgets.designer.notices.cloneFailed'));
+    }
   };
 
   // Delete handlers
@@ -608,6 +646,26 @@ const WidgetsPage: Component<{
       icon: BsEye,
       handler: (widget: WidgetWithId) => openWidgetDrawer(widget),
     },
+    ...(canPerformAction('widgets', 'update')
+      ? [
+          {
+            label: t('widgets.designer.design'),
+            icon: BsPencilSquare,
+            handler: openDesigner,
+            // Only the organization's own widgets have drafts.
+            hidden: (widget: WidgetWithId) => !widget.can_manage,
+          },
+        ]
+      : []),
+    ...(canPerformAction('widgets', 'create')
+      ? [
+          {
+            label: t('widgets.designer.clone'),
+            icon: BsFiles,
+            handler: cloneWidget,
+          },
+        ]
+      : []),
     // Only include delete action if user has delete permission
     ...(canPerformAction('widgets', 'delete')
       ? [
@@ -685,6 +743,17 @@ const WidgetsPage: Component<{
         </Modal>
       </Show>
 
+      <Show when={showNewWidget()}>
+        <NewWidgetDialog
+          store={props.store}
+          onClose={() => {
+            setShowNewWidget(false);
+            closeDetailUrl(() => goTo({ kind: 'list' }, true));
+          }}
+          onCreated={(id) => goTo({ kind: 'design', id }, true)}
+        />
+      </Show>
+
       <Show when={showDrawer()}>
         <Drawer
           title={getWidgetName(currentWidget()!)}
@@ -716,13 +785,22 @@ const WidgetsPage: Component<{
           filtersLabel: filtersLabel(t),
           searchPlaceholder: t('common.search'),
           mainAction: (
-            <Button
-              label={t('widgets.uploadWidget')}
-              onClick={openUploadModal}
-              icon={AiOutlineUpload}
-              color="primary"
-              disabled={!canPerformAction('widgets', 'create')}
-            />
+            <div class="widgets-page__actions">
+              <Button
+                label={t('widgets.uploadWidget')}
+                onClick={openUploadModal}
+                icon={AiOutlineUpload}
+                color="secondary"
+                disabled={!canPerformAction('widgets', 'create')}
+              />
+              <Button
+                label={t('widgets.designer.new.title')}
+                onClick={openNewWidget}
+                icon={BsPlusLg}
+                color="success"
+                disabled={!canPerformAction('widgets', 'create')}
+              />
+            </div>
           ),
         }}
         table={{
@@ -743,8 +821,61 @@ const WidgetsPage: Component<{
   );
 };
 
-export default (props: { store: AddonStore; params: any }) => (
+/**
+ * The widgets addon: the list (with the details drawer and the "New widget"
+ * dialog) or, at `/:id/design`, the widget designer.
+ */
+const WidgetsRoot: Component<{
+  store: AddonStore;
+  params: any;
+  location?: { pathname: string; search: string };
+}> = (props) => {
+  const [fallbackPath, setFallbackPath] = createSignal(
+    window.location.pathname
+  );
+  onMount(() => {
+    const update = () => setFallbackPath(window.location.pathname);
+    window.addEventListener('popstate', update);
+    onCleanup(() => window.removeEventListener('popstate', update));
+  });
+  const route = createMemo(() =>
+    parseWidgetsRoute(props.location?.pathname ?? fallbackPath())
+  );
+  const designId = createMemo(() => {
+    const current = route();
+    return current.kind === 'design' ? current.id : null;
+  });
+  const go = (path: string) => {
+    if (props.store.router?.navigate) props.store.router.navigate(path);
+    else {
+      window.history.pushState(null, '', path);
+      setFallbackPath(path);
+    }
+  };
+  const orgId = () => props.store.organizations.selectedId;
+
+  return (
+    <Show when={designId()} keyed fallback={<WidgetsPage {...props} />}>
+      {(id) => (
+        <DesignerPage
+          store={props.store}
+          widgetId={id}
+          onExit={() => go(widgetsPath(orgId(), { kind: 'list' }))}
+          onOpen={(next) =>
+            go(widgetsPath(orgId(), { kind: 'design', id: next }))
+          }
+        />
+      )}
+    </Show>
+  );
+};
+
+export default (props: {
+  store: AddonStore;
+  params: any;
+  location?: { pathname: string; search: string };
+}) => (
   <ToastProvider>
-    <WidgetsPage {...props} />
+    <WidgetsRoot {...props} />
   </ToastProvider>
 );

@@ -1,0 +1,99 @@
+// Field styles of SchemaForm (widget options forms).
+.schema-form {
+  .error {
+    font-size: 0.8em;
+    color: var(--cm-error);
+  }
+
+  // Enum fields: a native select styled like FormItem.
+  .form-item-wrapper {
+    margin: 0.75em 0;
+
+    .form-item1 {
+      border: 1px solid var(--cm-border-strong);
+      border-radius: 0.3em;
+      margin-bottom: 0.3em;
+      padding: 0.5em 1.1em;
+      background-color: var(--cm-bg-primary);
+
+      label {
+        font-size: 0.8em;
+        color: var(--cm-link);
+        text-transform: capitalize;
+        text-align: start;
+        display: block;
+      }
+
+      &:hover {
+        border-color: var(--cm-text-secondary);
+      }
+
+      &:focus-within {
+        border-color: var(--cm-primary);
+      }
+
+      .styled-select {
+        width: 100%;
+        padding: 0.5em 0;
+        font-size: 1em;
+        color: var(--cm-text-primary);
+        background-color: transparent;
+        border: none;
+        outline: none;
+        cursor: pointer;
+
+        option {
+          background-color: var(--cm-bg-primary);
+          color: var(--cm-text-primary);
+        }
+      }
+
+      .error {
+        color: var(--cm-error);
+        font-size: 0.85em;
+        margin-top: 0.3em;
+      }
+    }
+
+    .description {
+      padding-top: 0.2em;
+      margin-bottom: 0.75em;
+      color: var(--cm-text-secondary);
+      font-size: 0.8em;
+    }
+  }
+
+  .playlist-item {
+    display: flex;
+    flex-direction: row;
+    justify-content: flex-start;
+    align-items: center;
+    padding: 0.3em;
+    width: 100%;
+  }
+}
+
+// Media picker items (the picker list may render outside the form).
+.media-item {
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-start;
+  align-items: center;
+  width: 100%;
+  gap: 1em;
+  padding: 0.2em;
+
+  .thumbnail {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 3em;
+    height: 3em;
+    overflow: hidden;
+    border-radius: 0.4em;
+    background-color: var(--cm-bg-sunken);
+    background-position: center;
+    background-size: cover;
+  }
+}

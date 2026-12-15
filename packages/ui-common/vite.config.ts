@@ -42,7 +42,8 @@ export default defineConfig({
     rollupOptions: {
       // make sure to externalize deps that shouldn't be bundled
       // into your library
-      external: ['solid-js'],
+      // Drag and drop resolves to the app's copy (one drag monitor per page).
+      external: ['solid-js', /^@atlaskit\//],
       output: {
         // Provide global variables to use in the UMD build
         // for externalized deps
