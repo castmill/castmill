@@ -225,7 +225,7 @@ Each PR ships alone and keeps every deployed player and Castmill OS release work
 8. **Dashboard:** each device's key (alg, storage, history), "Revoke key", "Needs attention", conflicts, recovery that binds a new key and shows a downgrade.
 9. **Policy:** organization minimum level with its impact count, `maintain` after `required_by`. Later, each on its own: attestation, ML-DSA and hybrids, Castmill OS TPM keys.
 
-**Turning it on.** After PR 2 and 3 are deployed and past their rollback window, and any rolling deploy has finished, the operator turns on `device_keys.enabled` and then `device_keys.upgrade_bearer`. From then on, rolling the server back below PR 2 is unsupported: upgraded devices have no token.
+**Turning it on.** Keep both flags off until PR 1, PR 2, PR 3 and PR 8 are deployed, the keyed recovery controls (including selecting an existing device and approving a browser's new pincode) are available, PR 2 and 3 are past their rollback window, and any rolling deploy has finished. The operator then turns on `device_keys.enabled` and only afterwards `device_keys.upgrade_bearer`. Both new keyed registrations and upgrades need the recovery controls: a browser that loses site data needs them to regain its existing record. From then on, rolling the server back below PR 2 is unsupported: upgraded devices have no token.
 
 castmill-os ships its ADR-0016 work in parallel; its bridge methods are unused until PR 4.
 
