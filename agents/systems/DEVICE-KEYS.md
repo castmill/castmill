@@ -167,7 +167,7 @@ A Pi that only lost its output key, with an intact root, uses the next derivatio
 
 **Existing sessions follow policy and key changes.** A session names its key (`key_id`) and scope, and every use (`verify_device_token`, each channel join) re-reads the key's status and the organization's current minimum, so a scope granted before a policy change is narrowed (`full` to `maintain`) or refused on the next use rather than lasting until expiry. Raising the minimum, passing `required_by`, forbidding an algorithm or revoking a key also broadcasts on the affected credentials' topics after commit, so open channels stop and rejoin with the scope that applies now.
 
-**Castmill OS extras** (ADR-0016): the per-PC enroll (`purpose=enroll`, from a claimed record with that `pc_id`, same organization), sent only when the agent reports `auth_upgrade_ready` (both slots resolve port keys), host pinning, a `duplicate` answer to an enroll from another host key once a `pc_id`'s host key is pinned (nothing changes on the pinned records) and to a bearer login whose token matches the retired-token fingerprint of a record under a pinned `pc_id` (which also sets `key_conflict`), `persist` and `otp_allowed` in the login answer, a host lookup, `GET /device-auth/hosts/<host kid>` → `{pc_id}` from a claimed record or tombstone that pins that host key, 404 otherwise (never from pending registrations), rate-limited per IP like the challenge. A Pi that lost its disk copy uses it to get back a legacy `pc_id`, which OTP doesn't hold. Also `min_os_release` per key and per enrolled PC, with OS targets below either refused, and `maintain` sessions for a key `retired(rotated)` with storage `os_root`, unless the device has had a `tpm` key.
+**Castmill OS extras** (ADR-0016): the per-PC enroll (`purpose=enroll`, from a claimed record with that `pc_id`, same organization), sent only when the agent reports `auth_upgrade_ready` (both slots resolve port keys), host pinning, a `duplicate` answer to an enroll from another host key once a `pc_id`'s host key is pinned (nothing changes on the pinned records) and to a bearer login whose token matches the retired-token fingerprint of a record under a pinned `pc_id` (which also sets `key_conflict`), `persist` and `otp_allowed` in the login answer, a host lookup, `GET /device-auth/hosts/<host kid>` → `{pc_id}` from a claimed record or tombstone that pins that host key, 404 otherwise (never from pending registrations), rate-limited per IP like the challenge. A Pi that lost its disk copy uses it to get back a legacy `pc_id`, which OTP doesn't hold. Also `min_os_release` per key and per enrolled PC, with OS targets below either refused. There is no login with a retired key, not even a `maintain` one: a device rolled back to an older release whose installer can only derive the retired key gets 401 `key_retired`, shows "waiting for owner", and returns through the owner recovery window (pincode), which binds a key the current release derives. The `min_os_release` floor keeps the server from offering such a rollback in the first place.
 
 ## Platforms
 
@@ -228,6 +228,7 @@ castmill-os ships its ADR-0016 work in parallel; its bridge methods are unused u
 
 - **Attestation storage and an ML-DSA verifier in v1** were dropped: nothing produces or checks them yet, and rotation adds them later without a protocol change.
 - **Refusing a pending upgrade "from a different connection"** was replaced by the conflict rule: connections are not an identity.
+- **A `maintain` session for a retired Castmill OS key** (ADR-0016 decision 6) was dropped: older installers can't select such a key, and a retired key that can still log in is a standing risk. Rolled-back devices go through the owner recovery window instead.
 
 ## Device tests still needed
 
@@ -238,7 +239,6 @@ castmill-os ships its ADR-0016 work in parallel; its bridge methods are unused u
 ## Open questions for the product owner
 
 1. **RS256 as level 1** for webOS 3.x (Chromium 38) and Android API 22 when ECDSA fails the probe, or do those stay on bearer?
-2. **`maintain` for a retired Castmill OS key** (ADR-0016 decision 6): accept, or owner window only?
-3. **Session lifetime of 1 hour,** and the organization minimum level: in the dashboard with the policy PR, or config until attestation exists?
-4. **Rotation or recovery to a lower level or storage** only with an explicit owner confirmation?
-5. **Who turns on `upgrade_bearer`** on castmill.com, and how long the rollback window is before it goes on.
+2. **Session lifetime of 1 hour,** and the organization minimum level: in the dashboard with the policy PR, or config until attestation exists?
+3. **Rotation or recovery to a lower level or storage** only with an explicit owner confirmation?
+4. **Who turns on `upgrade_bearer`** on castmill.com, and how long the rollback window is before it goes on.
