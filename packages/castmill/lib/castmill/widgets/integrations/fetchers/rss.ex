@@ -814,8 +814,9 @@ defmodule Castmill.Widgets.Integrations.Fetchers.Rss do
   @doc """
   The initials of a feed title: an acronym that starts it ("BBC News" is
   "BBC"), else the first letters of its first two words, after a leading
-  article ("The Northern Courier" is "NC"). Titles without spaces, such as
-  Chinese or Japanese ones, give their first character.
+  article ("The Northern Courier" is "NC"). A domain is named by its first
+  label ("hd.se" is "HD", "DN.se - Dagens Nyheter" is "DN"). Titles without
+  spaces, such as Chinese or Japanese ones, give their first character.
   """
   def initials(title) when is_binary(title) do
     words = Regex.scan(~r/[\p{L}\p{N}][\p{L}\p{N}'’.&-]*/u, title) |> List.flatten()
@@ -834,14 +835,29 @@ defmodule Castmill.Widgets.Integrations.Fetchers.Rss do
         ""
 
       [first | rest] ->
-        acronym = String.replace(first, ~r/[^\p{L}\p{N}]/u, "")
+        # A domain ("hd.se", "www.DN.se") is named by the label before its TLD.
+        domain = Regex.run(~r/^(?:www\.)?([\p{L}\p{N}-]+)\.\p{L}{2,6}$/iu, first)
 
-        if acronym =~ ~r/^\p{Lu}{2,3}$/u do
-          acronym
-        else
-          [first | Enum.take(rest, 1)]
-          |> Enum.map_join(&String.first/1)
-          |> String.upcase()
+        acronym =
+          case domain do
+            [_, name] -> name
+            _ -> String.replace(first, ~r/[^\p{L}\p{N}]/u, "")
+          end
+
+        cond do
+          acronym =~ ~r/^\p{Lu}{2,3}$/u ->
+            acronym
+
+          domain && String.length(acronym) in 2..3 ->
+            String.upcase(acronym)
+
+          domain && rest == [] ->
+            String.upcase(String.first(acronym))
+
+          true ->
+            [first | Enum.take(rest, 1)]
+            |> Enum.map_join(&String.first/1)
+            |> String.upcase()
         end
     end
   end
