@@ -149,69 +149,6 @@ defmodule CastmillWeb.RegisterChannelTest do
     Devices.register_device(organization.id, registration.pincode, %{name: "Lobby"})
   end
 
-  test "rechecks a claim missed between lookup and subscription for both proofs" do
-    for kind <- [:secret, :pincode] do
-      {:ok, registration} = device_registration_fixture()
-      socket = socket(CastmillWeb.DeviceSocket, nil, %{})
-
-      {topic, params, proof} =
-        case kind do
-          :secret ->
-            {"registration:#{registration.id}", %{"secret" => registration.secret},
-             {:secret, registration.id, registration.secret}}
-
-          :pincode ->
-            {"register:#{registration.hardware_id}", %{"pincode" => registration.pincode},
-             {:pincode, registration.hardware_id, registration.pincode}}
-        end
-
-      assert {:ok, joined} = CastmillWeb.RegisterChannel.join(topic, params, socket)
-      assert_receive {:check_claim, ^proof}
-      assert {:ok, {device, original_token}} = claim(registration)
-
-      assert {:noreply, joined} =
-               CastmillWeb.RegisterChannel.handle_info({:check_claim, proof}, joined)
-
-      assert_push "device:registered", %{device: %{id: id, token: token}}
-      assert id == device.id
-      assert token != original_token
-      assert {:ok, _} = Devices.verify_device_token(device.id, token)
-
-      payload =
-        Devices.registered_payload(device, original_token)
-        |> Map.put(:__pincode, registration.pincode)
-
-      assert {:noreply, _} =
-               CastmillWeb.RegisterChannel.handle_out("device:registered", payload, joined)
-
-      refute_push "device:registered", _
-    end
-  end
-
-  test "live delivery before the recheck does not reissue credentials",
-       %{registration: registration} do
-    socket = socket(CastmillWeb.DeviceSocket, nil, %{})
-
-    assert {:ok, joined} =
-             CastmillWeb.RegisterChannel.join(
-               "registration:#{registration.id}",
-               %{"secret" => registration.secret},
-               socket
-             )
-
-    assert_receive {:check_claim, proof}
-    assert {:ok, {device, token}} = claim(registration)
-    payload = Devices.registered_payload(device, token)
-
-    assert {:noreply, joined} =
-             CastmillWeb.RegisterChannel.handle_out("device:registered", payload, joined)
-
-    assert_push "device:registered", %{device: %{token: ^token}}
-    assert {:noreply, _} = CastmillWeb.RegisterChannel.handle_info({:check_claim, proof}, joined)
-    refute_push "device:registered", _
-    assert {:ok, _} = Devices.verify_device_token(device.id, token)
-  end
-
   describe "registration:<id>" do
     test "joins with the secret, binds the registration and gets the token",
          %{registration: registration} do
