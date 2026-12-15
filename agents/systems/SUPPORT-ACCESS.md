@@ -661,6 +661,18 @@ Code lives in `packages/dashboard/src`:
 - i18n: `organization.supportAccess.*`, `network.organizations.joinTemporary*`
   / `joinPermanent*`, `network.users.roles.*`, `network.users.changeRole*`.
 
+- **Network organizations list.** `NetworkDashboardController` serializes every organization through one `organization_to_json/1`, which always includes `blocked_at` and `blocked_reason`, so list, show, create, block and unblock return the same shape and a reload never shows a blocked organization as active.
+
+## Verification
+
+How this feature is checked, so review questions are answered here rather than in PR comments:
+
+- **Concurrency.** The global lock order above is the contract; every change to a locking path updates it. Locking tests open real, separate database sessions through `Castmill.LockingHelpers` (`session_async/1`, `await_waiting/1`), wait for their own sessions' backend pids to block, and fail with a deadlock if two paths take locks in opposite orders: `support_access_locking_test.exs`, `invitation_user_locking_test.exs`, `organizations_invitation_locking_test.exs`, `organization_deletion_locking_test.exs`, `organization_hierarchy_locking_test.exs`, `network_deletion_locking_test.exs`.
+- **Expiry.** Time checks after a lock use the database clock (`Repo.db_now/0`, `Repo.expired?/1`); tests expire memberships by that clock, including while a request waits for a lock.
+- **Membership reads.** `organizations_users_scope_test.exs` parses `lib/` and fails on any read of the membership table that doesn't use the expiry-aware scope or carry a `membership-scope: all` marker.
+- **Migrations** (`20261214100100` to `20261214100600`) were rolled back and migrated again on the test database with no errors. The `organizations_users` constraint and index are created without `CONCURRENTLY`, which is acceptable at current table sizes; a large installation should apply them in a maintenance window.
+- **Reviews** are done by adversarial review agents (security, locking, migrations), not by a manual sign-off; their findings become fixes and tests.
+
 ## Addons and castmill-saas
 
 Code outside this repository that reads `organizations_users` directly is
