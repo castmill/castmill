@@ -2364,6 +2364,14 @@ const unboundDataKeys = (
 const conditionedNode = (node: Record<string, Json>) =>
   has(node, 'when') || has(node, 'filter');
 
+/**
+ * The pages of an activeOnly list mount with their own timelines, so their
+ * one-shot animations play from each page's start even when the list itself
+ * mounted late.
+ */
+const pageLocal = (node: Record<string, Json>, spec: ComponentSpec) =>
+  spec.list === true && isObject(node.opts) && node.opts.activeOnly === true;
+
 const validKeyframe = (frame: Json) =>
   isObject(frame) &&
   ['from', 'to', 'set'].some((kind) => isObject(frame[kind]));
@@ -2502,8 +2510,8 @@ const mountedCopies = (spec: ComponentSpec, opts: Json) => {
     activePageSize(opts.pageSize) !== 1
   )
     return MANY;
-  return ownBudgetTexts(opts.transition).some((text) =>
-    renders(text, 'slide-left')
+  return ownBudgetTexts(opts.transition).some(
+    (text) => renders(text, 'slide-left') || renders(text, 'fade')
   )
     ? 2
     : 1;
@@ -2717,7 +2725,8 @@ const children = (
   const childCtx: Ctx = {
     ...ctx,
     root: false,
-    conditioned: ctx.conditioned || conditionedNode(node),
+    conditioned:
+      !pageLocal(node, spec) && (ctx.conditioned || conditionedNode(node)),
     // Every ancestor counts: a single-page list inside a scroller is repeated,
     // and the whole template shares the decoders.
     videoRule:

@@ -610,7 +610,9 @@ Active-only lists can opt into `transition: "slide-left"`. The next page is
 mounted hidden 3 s before it is due and both pages stay mounted until the slide
 ends, so a list of videos briefly needs two decoders; keep cuts (the default)
 for video posts on WebOS/old Android unless validated on hardware. The slide
-animates gsap `xPercent` transforms, which Chrome 38 supports. `pageDuration:
+animates gsap `xPercent` transforms, which Chrome 38 supports. `transition:
+"fade"` mounts pages the same way and animates `opacity`; players older than
+it cut. `pageDuration:
 "auto"` reads each page's timeline duration and `resume` keeps the position in
 memory only (a restart begins at the first page).
 

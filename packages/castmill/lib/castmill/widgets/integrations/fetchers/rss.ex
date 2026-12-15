@@ -52,6 +52,7 @@ defmodule Castmill.Widgets.Integrations.Fetchers.Rss do
         "feedLanguage" => "en",
         "feedFormat" => "rss" | "rdf" | "atom" | "json",
         "lastUpdated" => 1735732800,
+        "imageCount" => 1,
         "items" => [
           %{
             "id" => "https://example.com/story",
@@ -64,12 +65,15 @@ defmodule Castmill.Widgets.Integrations.Fetchers.Rss do
             "categories" => ["World"],
             "source" => "Example News",
             "pubDate" => "2025-01-01T12:00:00Z",
-            "pubDateFormatted" => "Jan 1, 2025"
+            "pubDateFormatted" => "Jan 1, 2025",
+            "position" => 1
           }
         ]
       }
 
-  String fields are always present (empty when unknown).
+  String fields are always present (empty when unknown). `position` is the
+  item's 1-based place in the list and `imageCount` the number of items with
+  an image (of the cached items, before `max_items` is applied).
   """
   @behaviour Castmill.Widgets.Integrations.Fetcher
 
@@ -790,9 +794,12 @@ defmodule Castmill.Widgets.Integrations.Fetchers.Rss do
       end)
       |> deduplicate_items()
       |> Enum.take(ctx.max_items)
-      |> Enum.map(fn {item, _datetime} -> item end)
+      |> Enum.with_index(1)
+      |> Enum.map(fn {{item, _datetime}, position} -> Map.put(item, "position", position) end)
 
-    {:ok, Map.put(feed, "items", items)}
+    image_count = Enum.count(items, &(&1["image"] not in [nil, ""]))
+
+    {:ok, feed |> Map.put("items", items) |> Map.put("imageCount", image_count)}
   end
 
   defp deduplicate_items(items) do

@@ -2389,6 +2389,13 @@ defmodule Castmill.Widgets.TemplateLint do
 
   defp conditioned?(node), do: Map.has_key?(node, "when") or Map.has_key?(node, "filter")
 
+  # The pages of an activeOnly list mount with their own timelines, so their one-shot
+  # animations play from each page's start even when the list itself mounted late.
+  defp page_local?(node, %{"list" => true}),
+    do: match?(%{"opts" => %{"activeOnly" => true}}, node)
+
+  defp page_local?(_node, _spec), do: false
+
   # --- media and children ---------------------------------------------------------
 
   defp video(acc, node, %{"video" => true}, path, %{video_rule: rule}) when is_binary(rule),
@@ -2410,13 +2417,16 @@ defmodule Castmill.Widgets.TemplateLint do
   defp mounted_copies(%{"list" => true}, %{"activeOnly" => true} = opts) do
     cond do
       active_page_size(opts["pageSize"]) != 1 -> @many_videos
-      opts["transition"] |> own_budget_texts() |> Enum.any?(&renders?(&1, "slide-left")) -> 2
+      opts["transition"] |> own_budget_texts() |> Enum.any?(&two_page_transition?/1) -> 2
       true -> 1
     end
   end
 
   defp mounted_copies(%{"list" => true}, _opts), do: @many_videos
   defp mounted_copies(_spec, _opts), do: 1
+
+  # Slides and fades mount the next page while it enters.
+  defp two_page_transition?(text), do: renders?(text, "slide-left") or renders?(text, "fade")
 
   # The items per page of an activeOnly list with a literal `pageSize`, as the player
   # pages them (`active-pages.tsx`): unset (JavaScript falsy) uses the default; nil for a
@@ -2607,7 +2617,7 @@ defmodule Castmill.Widgets.TemplateLint do
     child_ctx = %{
       ctx
       | root: false,
-        conditioned: ctx.conditioned or conditioned?(node),
+        conditioned: not page_local?(node, spec) and (ctx.conditioned or conditioned?(node)),
         # Every ancestor counts: a single-page list inside a scroller is still repeated,
         # and the whole template shares the decoders.
         video_rule:

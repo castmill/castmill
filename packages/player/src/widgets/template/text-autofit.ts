@@ -11,6 +11,21 @@ export interface AutoFitOpts {
   minSize?: number;
 }
 
+export interface AutoScrollOpts {
+  /** Smallest size (in em) the text shrinks to before it scrolls. */
+  minSize?: number;
+  /** Scroll speed in em of the text per second (default 1). */
+  speed?: number;
+  /** Seconds before the scroll starts (default 2). */
+  delay?: number;
+  /** Seconds the end stays visible (default 2). */
+  hold?: number;
+  /** Seconds the text is shown: the scroll speeds up to end in time. */
+  duration?: number;
+  /** Size of the faded edges, in em of the text (default 1.5). */
+  fade?: number;
+}
+
 const limits = {
   max: 10,
 };

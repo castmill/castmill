@@ -1,0 +1,83 @@
+# RSS News widget
+
+The system `rss-news` widget shows the stories of an RSS, Atom or JSON feed.
+Data comes from the `rss` pull integration (every 10 minutes, and on demand).
+The template is generated, frozen in a migration and rendered by every player,
+including the Chrome 38 legacy Android player and old WebOS players.
+
+| Piece | Location |
+|---|---|
+| Migration (in-place replacement) | `packages/castmill/priv/repo/migrations/20261215090000_redesign_rss_news_widget.exs` |
+| Frozen template / previous row | `priv/repo/migrations/data/20261215090000_rss_news_{template,previous}.json` |
+| Template generator | `packages/castmill/scripts/build-rss-news-template.cjs` (`yarn build:rss-news-template`) |
+| Fetcher | `packages/castmill/lib/castmill/widgets/integrations/fetchers/rss.ex` |
+| Font | `packages/castmill/priv/static/widgets/rss-news/fonts/castmill-news-serif.woff2` (+ `OFL.txt`) |
+| Server tests | `test/castmill/widgets/rss_news_widget_test.exs`, `test/castmill/widgets/integrations/fetchers/rss_test.exs` |
+| Player tests | `packages/player/tests/rss-news.spec.ts` (+ `fixtures/rss-news-template.json`), `text-autoscroll.spec.ts` |
+
+## Layouts
+
+`options.layout` picks one of five editorial layouts. All of them are laid
+out in base-font `em` (`fontScale: true`, root `font-size: 1em`) and adapt to
+`@shape` (portrait, square, landscape, wide, ultrawide).
+
+- **Spotlight:** one story per page, a full-bleed photo with a slow Ken Burns
+  motion under a scrim, a kicker (category, time), the headline and the
+  description. Without a photo, it becomes a typographic page.
+- **Front page:** a newspaper page of three stories, a lead story with a
+  photo and two side stories, paged through the feed by `position`.
+- **River:** a masthead rail (clock, date, feed) and a slow vertical scroll of
+  every story.
+- **Poster:** one story per page, set in large type, no photos.
+- **Ticker:** a horizontal crawl of headlines; a full bar on wide and
+  ultrawide screens and a lower third on other shapes.
+
+`auto` (the default, and any unknown value) shows the ticker on wide and
+ultrawide screens, the poster when `show_image` is off or the feed has no
+images (`imageCount == 0`), and the spotlight otherwise.
+
+## Options
+
+`feed_url`, `max_items` (1–100, default 10), `layout`, `theme` (`night`,
+`poster` labelled "Paper", `brand`), `accent` (colour, only for the brand
+theme), `motion` (`full`, `calm`, `still`), `page_duration` (3–60 s, default
+12) and `show_image`. The redesign dropped the old options; saved values for
+them are ignored, because `Schema.validate_data` only reads the schema's keys.
+
+`motion: still` turns off Ken Burns and cuts between pages instead of fading.
+
+## Making text fit
+
+Headlines autofit within fixed boxes. Descriptions autofit down to a readable
+`autoscroll.minSize`; longer ones stay at that size and glide upwards with
+faded edges, ending before the page changes (`autoscroll.duration` is the
+page duration). Labels (clock, date, time, category) have fixed sizes and end
+in an ellipsis. The river and ticker scroll at `emSpeed`, so they keep the same
+pace on every screen size.
+
+## Data contract
+
+The fetcher emits `feedTitle`, `feedLanguage`, `imageCount` (the number of
+cached items with an image) and `items`, each with `position` (1-based),
+`title`, `description`, `image`, `categories`, `pubDate` and
+`pubDateFormatted`. Right-to-left `feedLanguage`s (Arabic, Persian, Hebrew,
+Urdu) mirror the layout. The front page needs `position`: payloads cached before
+the fetcher emitted it show the spotlight instead, until the next fetch.
+
+## Old players
+
+- Old players ignore `autoscroll` and shrink long descriptions until they fit,
+  so the full text is still shown, only smaller.
+- Players without `emSpeed` use `speed` (px/s), which is always set as well.
+- Players without the `fade` transition cut between pages.
+- Players without `paginated-list.activeOnly` render the classic list.
+- The CSS avoids grid, `gap`, `var()`, `clamp()`, filters and `#rrggbbaa`,
+  and only transforms and opacity are animated.
+- The font is optional: players that can't load it use the system serif.
+
+## Changing the template
+
+Edit the script, run `yarn build:rss-news-template`, review the screenshots of
+every layout and shape, and ship a new migration with a new frozen JSON file.
+A migration must never read the script at run time. CI and reviewers can run
+the script with `--check`.

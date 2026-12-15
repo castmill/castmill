@@ -1081,6 +1081,68 @@ describe('TemplateWidget.show', () => {
     }
   });
 
+  it('scrolls at an em speed that follows the scroller font size', async () => {
+    const observed: Array<{
+      target: Element;
+      callback: ResizeObserverCallback;
+    }> = [];
+    globals.ResizeObserver = class {
+      constructor(private callback: ResizeObserverCallback) {}
+
+      observe(target: Element) {
+        observed.push({ target, callback: this.callback });
+      }
+
+      unobserve() {}
+
+      disconnect() {}
+    };
+
+    const widget = new TemplateWidget(
+      { getMedia: async (url: string) => url } as any,
+      {
+        widget: {
+          name: 'ticker',
+          template: {
+            type: 'scroller',
+            name: 'ticker',
+            // Players without emSpeed use speed (1000 px/s here).
+            opts: { items: [{ label: 'first' }], speed: 1000, emSpeed: 5 },
+            style: { 'font-size': '20px' },
+            component: {
+              type: 'text',
+              name: 'ticker-item',
+              opts: { text: { key: '$.label' } },
+            },
+          },
+        } as any,
+        config: { options: {}, data: {} } as any,
+        globals: { target: 'poster' },
+      }
+    );
+    const el = dom.window.document.getElementById('root');
+
+    try {
+      await firstValueFrom(widget.show(el, 0));
+
+      const content = await stubScrollerLayout(el, () => 300);
+      const observer = observed.find(({ target }) => target === content);
+      // 5em/s at 20px is 100 px/s: a 300 px loop takes 3 seconds.
+      observer?.callback([], {} as ResizeObserver);
+      expect(widget.duration()).to.equal(3000);
+
+      // The widget grows, and so do its font and its speed (150 px/s).
+      const scroller = el.querySelector(
+        '[data-component="scroller"]'
+      ) as HTMLElement;
+      scroller.style.fontSize = '30px';
+      observer?.callback([], {} as ResizeObserver);
+      expect(widget.duration()).to.equal(2000);
+    } finally {
+      await widget.unload();
+    }
+  });
+
   it('resolves a vertical percentage gap against the container height', async () => {
     const observed: Array<{
       target: Element;

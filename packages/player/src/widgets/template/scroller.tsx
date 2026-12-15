@@ -48,6 +48,13 @@ export interface ScrollerComponentOptions {
   speed?: number;
 
   /**
+   * Scroll speed in em (of the scroller's font size) per second, so the
+   * speed follows the widget's size. Overrides `speed`; players without it
+   * use `speed`.
+   */
+  emSpeed?: number;
+
+  /**
    * Gap between items, any CSS length. A percentage is relative to the
    * container's content size in the scroll axis (width for left/right, height
    * for up/down, zero for an auto height), as with CSS column-gap/row-gap.
@@ -143,6 +150,7 @@ export class ScrollerComponent implements TemplateComponent {
       direction:
         resolveOption(opts.direction, config, context, globals) || 'left',
       speed: resolveOption(opts.speed, config, context, globals) ?? 100,
+      emSpeed: resolveOption(opts.emSpeed, config, context, globals),
       gap: resolveOption(opts.gap, config, context, globals) || '2em',
       delay: resolveOption(opts.delay, config, context, globals) || 0,
     };
@@ -371,6 +379,15 @@ export const Scroller: Component<ScrollerProps> = (props) => {
       : Math.abs(duplicate.offsetTop - first.offsetTop);
   };
 
+  const pixelsPerSecond = () => {
+    const emSpeed = props.opts.emSpeed;
+    if (typeof emSpeed === 'number' && emSpeed > 0 && containerRef) {
+      const fontSize = parseFloat(getComputedStyle(containerRef).fontSize);
+      if (fontSize > 0) return emSpeed * fontSize;
+    }
+    return props.opts.speed || 100;
+  };
+
   const initializeScroll = () => {
     if (disposed) return;
     if (!containerRef || !contentRef) {
@@ -384,11 +401,11 @@ export const Scroller: Component<ScrollerProps> = (props) => {
     measureAxis();
     const oneSetSize = measureScrollDistance();
 
-    const pixelsPerSecond = props.opts.speed || 100;
+    const speed = pixelsPerSecond();
 
     // Create scroll animation
     scrollAnimation = new ScrollAnimation(contentRef, {
-      speed: pixelsPerSecond,
+      speed,
       scrollDistance: oneSetSize,
       isHorizontal,
       isReverse,
@@ -396,7 +413,7 @@ export const Scroller: Component<ScrollerProps> = (props) => {
 
     // Loop duration = time to scroll one complete set of items
     // This is when the animation resets (seamlessly due to duplication)
-    const loopDuration = oneSetSize / pixelsPerSecond;
+    const loopDuration = oneSetSize / speed;
 
     // Create a timeline-compatible child object
     // Note: duration() must return milliseconds for non-GSAP children
@@ -432,6 +449,15 @@ export const Scroller: Component<ScrollerProps> = (props) => {
     if (!scrollAnimation || !timelineItem) return;
     const distance = measureScrollDistance();
     if (distance <= 0) return;
+    if (props.opts.emSpeed) {
+      // The font size follows the widget's size, and so does an em speed.
+      const direction = props.opts.direction || 'left';
+      scrollAnimation.updateOptions(
+        pixelsPerSecond(),
+        direction === 'left' || direction === 'right',
+        direction === 'right' || direction === 'down'
+      );
+    }
     scrollAnimation.resize(distance);
     timelineItem.duration = scrollAnimation.duration * 1000;
   };
@@ -562,7 +588,9 @@ export const Scroller: Component<ScrollerProps> = (props) => {
 
   createEffect(() => {
     const direction = props.opts.direction || 'left';
-    const speed = props.opts.speed || 100;
+    void props.opts.speed;
+    void props.opts.emSpeed;
+    const speed = pixelsPerSecond();
     const horizontal = direction === 'left' || direction === 'right';
     const reverse = direction === 'right' || direction === 'down';
     // Track the gap: changing it resizes the items' spacing.

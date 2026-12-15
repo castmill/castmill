@@ -17,15 +17,17 @@ defmodule Castmill.Widgets.TemplateBaseFontTest do
     do: Repo.get_by!(Widget, slug: slug).template["style"]["font-size"]
 
   test "system widgets keep their full HD sizes with the 10px base" do
-    for slug <- ~w(location-display-demo qr-code rss-news spotify-now-playing stock-ticker) do
+    for slug <- ~w(location-display-demo qr-code spotify-now-playing stock-ticker) do
       assert root_font_size(slug) == "1.6em", slug
       assert Repo.get_by!(Widget, slug: slug).template["fontScale"] == true, slug
     end
 
-    # The redesigned weather template (RedesignWeatherWidget) is laid out
-    # directly in base-font em units.
-    assert root_font_size("weather") == "1em"
-    assert Repo.get_by!(Widget, slug: "weather").template["fontScale"] == true
+    # The redesigned weather and RSS News templates (RedesignWeatherWidget,
+    # RedesignRssNewsWidget) are laid out directly in base-font em units.
+    for slug <- ~w(weather rss-news) do
+      assert root_font_size(slug) == "1em", slug
+      assert Repo.get_by!(Widget, slug: slug).template["fontScale"] == true, slug
+    end
   end
 
   test "stock ticker height scales with its layout zone" do
@@ -45,11 +47,11 @@ defmodule Castmill.Widgets.TemplateBaseFontTest do
   end
 
   test "repair enables scaling only for converted system widgets missing the flag" do
-    rss = Repo.get_by!(Widget, slug: "rss-news")
+    stock = Repo.get_by!(Widget, slug: "stock-ticker")
     weather = Repo.get_by!(Widget, slug: "weather")
     qr = Repo.get_by!(Widget, slug: "qr-code")
 
-    Repo.update!(Ecto.Changeset.change(rss, template: Map.delete(rss.template, "fontScale")))
+    Repo.update!(Ecto.Changeset.change(stock, template: Map.delete(stock.template, "fontScale")))
 
     Repo.update!(
       Ecto.Changeset.change(weather, template: Map.put(weather.template, "fontScale", false))
@@ -75,8 +77,8 @@ defmodule Castmill.Widgets.TemplateBaseFontTest do
       )
     end
 
-    repaired = Repo.get!(Widget, rss.id).template
-    assert repaired == Map.put(rss.template, "fontScale", true)
+    repaired = Repo.get!(Widget, stock.id).template
+    assert repaired == Map.put(stock.template, "fontScale", true)
     assert Repo.get!(Widget, weather.id).template["fontScale"] == false
     assert Repo.get!(Widget, qr.id).template == custom_qr
   end

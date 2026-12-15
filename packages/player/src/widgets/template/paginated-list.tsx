@@ -56,8 +56,11 @@ export interface PaginatedListComponentOptions {
    */
   resume?: boolean;
 
-  /** With `activeOnly`: how pages change. Defaults to "none" (a cut). */
-  transition?: 'none' | 'slide-left';
+  /**
+   * With `activeOnly`: how pages change. Defaults to "none" (a cut). "fade"
+   * fades the next page in over the current one.
+   */
+  transition?: 'none' | 'slide-left' | 'fade';
 
   /** Transition duration in seconds. Defaults to 1. */
   transitionDuration?: number;

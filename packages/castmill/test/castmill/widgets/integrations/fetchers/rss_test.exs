@@ -138,8 +138,13 @@ defmodule Castmill.Widgets.Integrations.Fetchers.RssTest do
                "categories" => ["World", "Politics"],
                "source" => "Example & News",
                "pubDate" => "2025-01-01T12:00:00Z",
-               "pubDateFormatted" => "Jan 1, 2025"
+               "pubDateFormatted" => "Jan 1, 2025",
+               "position" => 1
              }
+
+      # Positions follow the sorted list; four of the five items have images.
+      assert Enum.map(data["items"], & &1["position"]) == [1, 2, 3, 4, 5]
+      assert data["imageCount"] == 4
 
       assert content_only["description"] == "Body text only in content"
       assert content_only["image"] == "https://news.example.com/articles/images/photo.jpg"

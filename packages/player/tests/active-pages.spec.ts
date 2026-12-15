@@ -652,6 +652,27 @@ describe('active-only paginated lists', () => {
     expect(pages()[1].style.transform).to.contain('translate');
   });
 
+  it('fades the next page in over the current one', async () => {
+    const current = await show(notes.slice(0, 2), {
+      transition: 'fade',
+      transitionDuration: 30,
+    });
+    clock = useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    current.play(NEVER);
+    await clock.tickAsync(2500);
+    expect(pages().length).to.equal(2);
+    expect(pages()[1].style.visibility).to.equal('hidden');
+    await clock.tickAsync(2600);
+    expect(pages().length).to.equal(2);
+    expect(pages()[1].style.visibility).to.equal('');
+    const opacity = Number(pages()[1].style.opacity);
+    expect(opacity).to.be.within(0, 0.99);
+    // Nothing moves: the current page stays in place under the new one.
+    expect(pages()[0].style.transform || '').to.not.contain('translate');
+    expect(pages()[1].style.transform || '').to.not.contain('translate');
+    expect(pages()[0].style.opacity).to.equal('');
+  });
+
   it('cuts to the preloaded page without a transition duration', async () => {
     const current = await show(notes.slice(0, 2), {
       transition: 'slide-left',

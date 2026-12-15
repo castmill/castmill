@@ -121,7 +121,9 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
       ? Math.max(100, seconds * 1000)
       : FALLBACK_PAGE_MS;
   };
-  const sliding = () => props.opts.transition === 'slide-left' && count() > 1;
+  const fading = () => props.opts.transition === 'fade';
+  const sliding = () =>
+    (props.opts.transition === 'slide-left' || fading()) && count() > 1;
   const transitionSeconds = () => {
     const seconds = props.opts.transitionDuration;
     return typeof seconds === 'number' && seconds >= 0
@@ -255,7 +257,7 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
   const reveal = (page: MountedPage) => {
     page.hidden = false;
     if (!page.el) return;
-    gsap.set(page.el, { clearProps: 'transform' });
+    gsap.set(page.el, { clearProps: 'transform,opacity' });
     page.el.style.visibility = '';
   };
 
@@ -285,8 +287,18 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
       },
     });
     const vars = { duration: seconds, ease: 'power2.inOut' };
-    tween.fromTo(active.to.el, { xPercent: 100 }, { ...vars, xPercent: 0 }, 0);
-    if (active.from?.el) {
+    if (fading()) {
+      // The next page fades in over the current one, which stays opaque.
+      tween.fromTo(active.to.el, { opacity: 0 }, { ...vars, opacity: 1 }, 0);
+    } else {
+      tween.fromTo(
+        active.to.el,
+        { xPercent: 100 },
+        { ...vars, xPercent: 0 },
+        0
+      );
+    }
+    if (active.from?.el && !fading()) {
       tween.fromTo(
         active.from.el,
         { xPercent: 0 },

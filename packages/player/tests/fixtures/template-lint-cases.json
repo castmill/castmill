@@ -1105,6 +1105,49 @@
       ]
     },
     {
+      "name": "the pages of an activeOnly list play their one-shot animations",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "paginated-list",
+              "name": "pages",
+              "when": { "key": "options.show" },
+              "opts": { "items": { "key": "data.items" }, "activeOnly": true, "pageSize": 1 },
+              "component": {
+                "type": "group",
+                "name": "page",
+                "animations": [{ "keyframes": [{ "from": { "autoAlpha": 0 } }] }]
+              }
+            },
+            {
+              "type": "paginated-list",
+              "name": "classic",
+              "when": { "key": "options.show" },
+              "opts": { "items": { "key": "data.items" }, "pageSize": 1 },
+              "component": {
+                "type": "group",
+                "name": "item",
+                "animations": [{ "keyframes": [{ "from": { "autoAlpha": 0 } }] }]
+              }
+            }
+          ]
+        }
+      },
+      "data": { "items": [] },
+      "expected": [
+        {
+          "severity": "warning",
+          "rule": "one-shot-conditioned",
+          "path": "/template/components/1/component/animations/0",
+          "node_name": "item",
+          "params": {}
+        }
+      ]
+    },
+    {
       "name": "videos in lists need one active page",
       "widget": {
         "template": {
@@ -3598,7 +3641,7 @@
                 "items": [],
                 "activeOnly": true,
                 "pageSize": 1,
-                "transition": "fade"
+                "transition": "dissolve"
               },
               "component": {
                 "type": "video",
@@ -3628,6 +3671,80 @@
         }
       },
       "expected": []
+    },
+    {
+      "name": "a fade transition mounts two pages, like slide-left",
+      "widget": {
+        "template": {
+          "type": "group",
+          "name": "root",
+          "components": [
+            {
+              "type": "video",
+              "name": "bg",
+              "opts": {
+                "url": "a.mp4"
+              }
+            },
+            {
+              "type": "paginated-list",
+              "name": "cut",
+              "opts": {
+                "items": [],
+                "activeOnly": true,
+                "pageSize": 1,
+                "transition": "fade"
+              },
+              "component": {
+                "type": "video",
+                "name": "v1",
+                "opts": {
+                  "url": "a.mp4"
+                }
+              }
+            },
+            {
+              "type": "group",
+              "name": "none",
+              "opts": {
+                "limit": 0
+              },
+              "components": [
+                {
+                  "type": "video",
+                  "name": "v2",
+                  "opts": {
+                    "url": "a.mp4"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "severity": "error",
+          "rule": "too-many-videos",
+          "path": "/template/components/0",
+          "node_name": "bg",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "too-many-videos",
+          "path": "/template/components/1/component",
+          "node_name": "v1",
+          "params": {}
+        },
+        {
+          "severity": "error",
+          "rule": "too-many-videos",
+          "path": "/template/components/2/components/0",
+          "node_name": "v2",
+          "params": {}
+        }
+      ]
     },
     {
       "name": "an overflowing list is reported alone, not with the whole template",
@@ -8843,7 +8960,7 @@
                 },
                 "pageSize": 1,
                 "activeOnly": true,
-                "transition": "fade"
+                "transition": "dissolve"
               },
               "component": {
                 "type": "group",

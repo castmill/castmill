@@ -36,6 +36,7 @@ agents/
 | AI Agents & MCP Server               | `agents/systems/AI-AGENTS-MCP.md`       |
 | Automations (event-driven actions)   | `agents/systems/AUTOMATIONS.md`         |
 | Weather widget (Thermochrome)        | `agents/systems/WEATHER-WIDGET.md`      |
+| RSS News widget                      | `agents/systems/RSS-NEWS-WIDGET.md`     |
 | White-label email branding           | `agents/systems/EMAIL-BRANDING.md`      |
 | Add-on UI mount points               | `agents/systems/ADDON-UI.md`            |
 | Castmill OS platform (Linux OS)      | `agents/systems/CASTMILL-OS.md`         |

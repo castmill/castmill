@@ -307,8 +307,8 @@ Notes on the choices:
   rounds down to 1, or none, which pages `activePageSize` items as the
   player's `ACTIVE_PAGE_SIZE` does; a bound `pageSize` counts as many), which
   mounts one page, or two while a
-  `slide-left` transition slides the next page in (any transition text that
-  can become `slide-left` once its unknown parts are filled, such as
+  `slide-left` or `fade` transition brings the next page in (any transition
+  text that can become either once its unknown parts are filled, such as
   `slide-{options.dir}`, matched as a glob, not a regex). Every
   ancestor counts: a single-page list inside a scroller is still repeated.
 - `too-many-videos` applies the same count to every node, so the whole
