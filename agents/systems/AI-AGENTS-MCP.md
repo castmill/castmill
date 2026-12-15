@@ -69,6 +69,10 @@ DELETE /dashboard/organizations/:org/agents/:id/credentials   # admin: revoke
 GET    /dashboard/organizations/:org/agent-actions            # admin, manager (agent_id, status, page, page_size)
 ```
 
+Creating an agent and rotating its credentials are refused to time-limited
+admins (a membership with an expiry), as the secret outlives their access
+(see `agents/systems/SUPPORT-ACCESS.md`).
+
 Agent users are always denied on the agent management API. The `api_request`
 tool only resolves paths inside the agent's own organization (plus
 `/devices/...` and `/widget-configs/...`, which have their own access checks).

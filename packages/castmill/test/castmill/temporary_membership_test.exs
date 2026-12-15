@@ -74,6 +74,150 @@ defmodule Castmill.TemporaryMembershipTest do
     assert expires_at == membership.expires_at
   end
 
+  # Open dashboards and relays (which install its expiry) learn of it.
+  test "accepting an invitation announces the membership", %{organization: org, user: user} do
+    {:ok, token} = Organizations.invite_user(org.id, user.email, :member, 3600)
+    Phoenix.PubSub.subscribe(Castmill.PubSub, "users:#{user.id}")
+    assert {:ok, _} = Organizations.accept_invitation(token, user.id)
+    org_id = org.id
+    assert_receive {:membership_started, ^org_id}
+
+    # Accepting it again adds nothing and announces nothing.
+    assert {:ok, _} = Organizations.accept_invitation(token, user.id)
+    refute_receive {:membership_started, _}, 50
+  end
+
+  defp admin_in(org_id, user_id), do: fn -> Organizations.is_admin?(org_id, user_id) end
+
+  defp access_duration(org_id, user_id),
+    do: Organizations.access_duration(org_id, user_id, admin_in(org_id, user_id))
+
+  # Expires the user's membership of the organization by the database clock.
+  defp expire!(org_id, user_id) do
+    from(ou in OrganizationsUsers,
+      where: ou.organization_id == ^org_id and ou.user_id == ^user_id
+    )
+    |> Repo.update_all(set: [expires_at: DateTime.add(Repo.db_now(), -1)])
+  end
+
+  test "time-limited members cannot create credentials that outlive them", %{
+    organization: org,
+    admin: admin,
+    user: user
+  } do
+    {:ok, token} = Organizations.invite_user(org.id, user.email, :admin, 3600)
+    {:ok, _} = Organizations.accept_invitation(token, user.id)
+    assert access_duration(org.id, user.id) == :temporary
+    assert access_duration(org.id, admin.id) == :permanent
+
+    child =
+      organization_fixture(%{network_id: org.network_id, organization_id: org.id, name: "Child"})
+
+    has_access = &fn -> Organizations.has_access(child.id, &1, "feeds", :update) end
+    assert Organizations.access_duration(child.id, user.id, has_access.(user.id)) == :temporary
+    assert Organizations.access_duration(child.id, admin.id, has_access.(admin.id)) == :permanent
+
+    # A permanent membership of the child itself decides there.
+    {:ok, _} = Organizations.add_user(child.id, user.id, :admin)
+    assert access_duration(child.id, user.id) == :permanent
+
+    # Without access there is nothing to last.
+    stranger = user_fixture(%{network_id: org.network_id})
+    assert access_duration(org.id, stranger.id) == :none
+  end
+
+  # `has_access/4` accepts an explicit grant held in a sub-organization for
+  # its parent; a time-limited membership carrying it is temporary access.
+  test "explicit grants held through a time-limited sub-organization membership are temporary",
+       %{organization: org, user: user} do
+    child =
+      organization_fixture(%{network_id: org.network_id, organization_id: org.id, name: "Child"})
+
+    {:ok, token} = Organizations.invite_user(child.id, user.email, :member, 3600)
+    {:ok, _} = Organizations.accept_invitation(token, user.id)
+    Organizations.give_access(child.id, user.id, "feeds", :update)
+
+    feeds_update = fn -> Organizations.has_access(org.id, user.id, "feeds", :update) end
+    assert feeds_update.()
+    assert Organizations.access_duration(org.id, user.id, feeds_update) == :temporary
+
+    # A permanent membership carrying the grant lasts.
+    from(ou in OrganizationsUsers,
+      where: ou.organization_id == ^child.id and ou.user_id == ^user.id
+    )
+    |> Repo.update_all(set: [expires_at: nil])
+
+    assert Organizations.access_duration(org.id, user.id, feeds_update) == :permanent
+  end
+
+  test "a membership that expires during the access check is not taken for permanent access", %{
+    organization: org,
+    user: user
+  } do
+    {:ok, token} = Organizations.invite_user(org.id, user.email, :admin, 3600)
+    {:ok, _} = Organizations.accept_invitation(token, user.id)
+
+    # Authorized, then the membership expires (and is even swept) before
+    # its duration is read: a missing or expired membership of a top-level
+    # organization is never permanent.
+    for sweep? <- [false, true] do
+      authorized? = fn ->
+        authorized = Organizations.is_admin?(org.id, user.id)
+        expire!(org.id, user.id)
+
+        if sweep?,
+          do: Repo.delete_all(from(ou in OrganizationsUsers, where: ou.user_id == ^user.id))
+
+        authorized
+      end
+
+      assert Organizations.access_duration(org.id, user.id, authorized?) == :none
+
+      Repo.delete_all(from(ou in OrganizationsUsers, where: ou.user_id == ^user.id))
+      {:ok, _} = Organizations.add_user(org.id, user.id, :admin)
+    end
+  end
+
+  test "credentials are created only while the creator's access is permanent", %{
+    organization: org,
+    admin: admin
+  } do
+    {:ok, feed} = Castmill.Feeds.create_feed(org.id, %{"name" => "Posts"})
+    {:ok, agent, _secret} = Castmill.Agents.create_agent(org.id, %{"name" => "Bot"}, admin.id)
+    authorized? = admin_in(org.id, admin.id)
+
+    for create <- [
+          fn -> Castmill.Feeds.create_token(feed, %{"name" => "T"}, admin.id) end,
+          fn -> Castmill.Agents.create_agent(org.id, %{"name" => "Menu bot"}, admin.id) end,
+          fn -> Castmill.Agents.rotate_credentials(agent) end
+        ] do
+      # The access ends between the controller's check and the write: the
+      # write is rolled back (with the expiry, so the admin stays permanent).
+      expiring = fn ->
+        expire!(org.id, admin.id)
+        create.()
+      end
+
+      tokens = Castmill.Feeds.list_tokens(feed)
+      agents = Castmill.Agents.list_agents(org.id)
+
+      assert {:error, :forbidden} =
+               Organizations.create_credential(org.id, admin, authorized?, expiring)
+
+      assert Castmill.Feeds.list_tokens(feed) == tokens
+      assert Castmill.Agents.list_agents(org.id) == agents
+
+      assert {:ok, _credential, "" <> _secret} =
+               Organizations.create_credential(org.id, admin, authorized?, create)
+    end
+
+    # Errors of the write are returned as they are.
+    assert {:error, :quota_exceeded} =
+             Organizations.create_credential(org.id, admin, authorized?, fn ->
+               {:error, :quota_exceeded}
+             end)
+  end
+
   test "expired membership loses access and can rejoin without old grants", %{
     organization: org,
     user: user

@@ -8,6 +8,7 @@
 import { baseUrl } from '../env';
 
 import { authFetch } from '../components/auth';
+import type { SupportAccessInfo } from './support-access.service';
 import type { AddonRole } from '../utils/addon-access';
 import type { OrganizationRole } from '../types/organization-role.type';
 // One of Castmill's organization roles, or a role an addon adds.
@@ -42,6 +43,8 @@ export interface PermissionsResponse {
   resources: ResourceType[];
   /** Roles that addons add, which members can be given. */
   addon_roles?: AddonRole[];
+  /** The user's time-limited support access to the organization, if any. */
+  support_access?: SupportAccessInfo | null;
 }
 
 /**

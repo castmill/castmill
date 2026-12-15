@@ -4,6 +4,7 @@
 import { Component, Show, createSignal, onMount } from 'solid-js';
 import {
   Button,
+  Dropdown,
   FormItem,
   useToast,
   ToolBar,
@@ -18,9 +19,7 @@ import {
   EntityCardIcon,
 } from '@castmill/ui-common';
 import { NetworkService, Organization } from '../../services/network.service';
-import { OrganizationsService } from '../../services/organizations.service';
-import { getUser } from '../../components/auth';
-import { store, setStore } from '../../store/store';
+import { store } from '../../store/store';
 import { useI18n } from '../../i18n';
 import {
   BsPlusLg,
@@ -30,14 +29,29 @@ import {
   BsSliders,
   BsBoxArrowInRight,
   BsBuilding,
+  BsShieldCheck,
+  BsPersonPlus,
+  BsLifePreserver,
 } from 'solid-icons/bs';
+import { reloadOrganizations } from '../../utils/organization-membership';
+import {
+  DEFAULT_SUPPORT_DAYS,
+  supportDayItems,
+} from '../../utils/support-access';
+import { SupportBadge } from '../../components/support-access/support-badge';
+import { SupportGrantsModal } from '../../components/support-access/support-grants-modal';
+import { NetworkInviteModal } from './network-invite-modal';
 import { OrganizationIntegrationSettings } from './organization-integration-settings';
 import { useNetworkContext } from './network-context';
 import styles from './network.module.scss';
 import { networkEntityCardParts } from '../../components/entity-cards/network-entity-card';
 
+// The creator's access to a new organization: support access for a number
+// of days, or (network admins) none or permanent administrator.
+type CreateAccess = 'none' | 'permanent' | `${number}`;
+
 const NetworkOrganizations: Component = () => {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const toast = useToast();
   const cardLabels = tableCardLabels(t);
   const { stats, setStats } = useNetworkContext();
@@ -68,28 +82,50 @@ const NetworkOrganizations: Component = () => {
   // New organization form
   const [newOrgName, setNewOrgName] = createSignal('');
   const [creatingOrg, setCreatingOrg] = createSignal(false);
-  const [joinNewOrg, setJoinNewOrg] = createSignal(true);
+  const [createAccess, setCreateAccess] = createSignal<CreateAccess>(
+    `${DEFAULT_SUPPORT_DAYS}`
+  );
+  const [confirmPermanentCreate, setConfirmPermanentCreate] =
+    createSignal(false);
   const [joiningOrgId, setJoiningOrgId] = createSignal<string | null>(null);
+  const [orgToJoin, setOrgToJoin] = createSignal<Organization | null>(null);
+  const [joinDays, setJoinDays] = createSignal(DEFAULT_SUPPORT_DAYS);
+  const [orgToJoinPermanently, setOrgToJoinPermanently] =
+    createSignal<Organization | null>(null);
+  const [orgToInvite, setOrgToInvite] = createSignal<Organization | null>(null);
+  // Network admins manage everyone's support access, member or not.
+  const [orgForSupport, setOrgForSupport] = createSignal<Organization | null>(
+    null
+  );
 
-  // Network admins only work in organizations they belong to.
+  // Network managers only see the organizations and work in them with
+  // time-limited support access; the other actions are for admins.
+  const isAdmin = () => store.network.isAdmin;
+
+  // Network staff only work in organizations they belong to.
   const isMember = (orgId: string) =>
     store.organizations.data.some((org) => org.id === orgId);
 
-  // Reloads the user's organizations and selects `selected`, so the sidebar
-  // and organization pages are available right away.
-  const showMyOrganization = async (selected: { id: string; name: string }) => {
-    const user = getUser();
-    if (!user?.id) return;
+  const createAccessItems = () => [
+    ...supportDayItems(tp).map((item) => ({
+      ...item,
+      name: t('network.organizations.supportFor', { duration: item.name }),
+    })),
+    ...(isAdmin()
+      ? [
+          { name: t('network.organizations.accessNone'), value: 'none' },
+          {
+            name: t('network.organizations.accessPermanent'),
+            value: 'permanent',
+          },
+        ]
+      : []),
+  ];
 
-    const organizations = await OrganizationsService.getAll(user.id);
-    setStore('organizations', {
-      data: organizations,
-      loaded: true,
-      loading: false,
-      selectedId: selected.id,
-      selectedName: selected.name,
-    });
-  };
+  // Selects the organization the user just joined, so the sidebar and
+  // organization pages are available right away.
+  const showMyOrganization = (selected: { id: string }) =>
+    reloadOrganizations(selected.id);
 
   onMount(async () => {
     await loadOrganizations();
@@ -132,11 +168,20 @@ const NetworkOrganizations: Component = () => {
       return;
     }
 
+    const access = createAccess();
+    if (access === 'permanent' && !confirmPermanentCreate()) {
+      setConfirmPermanentCreate(true);
+      return;
+    }
+    setConfirmPermanentCreate(false);
+
     setCreatingOrg(true);
     try {
-      const join = joinNewOrg();
+      const join = access !== 'none';
       const organization = await NetworkService.createOrganization(orgName, {
-        join,
+        join: access === 'permanent',
+        supportDays:
+          join && access !== 'permanent' ? Number(access) : undefined,
       });
       setNewOrgName('');
       const currentStats = stats();
@@ -161,12 +206,23 @@ const NetworkOrganizations: Component = () => {
     }
   };
 
-  const handleJoinOrganization = async (org: Organization) => {
+  // Joins with support access for `days`, or (admins) permanently.
+  const handleJoinOrganization = async (org: Organization, days?: number) => {
+    setOrgToJoin(null);
+    setOrgToJoinPermanently(null);
     setJoiningOrgId(org.id);
     try {
-      await NetworkService.joinOrganization(org.id);
+      await NetworkService.joinOrganization(org.id, days);
       await showMyOrganization(org);
-      toast.success(t('network.organizations.joinSuccess', { name: org.name }));
+      await loadOrganizations();
+      toast.success(
+        days
+          ? t('network.organizations.joinTemporarySuccess', {
+              name: org.name,
+              duration: tp('organization.supportAccess.days', days),
+            })
+          : t('network.organizations.joinSuccess', { name: org.name })
+      );
     } catch (err) {
       console.error('Failed to join organization:', err);
       toast.error(
@@ -283,7 +339,12 @@ const NetworkOrganizations: Component = () => {
     return {
       visual: <EntityCardIcon icon={BsBuilding} />,
       busy: joiningOrgId() === org.id,
-      meta: [...network.meta],
+      meta: [
+        org.support_access && (
+          <SupportBadge expiresAt={org.support_access.expires_at} />
+        ),
+        ...network.meta,
+      ],
       footer: network.footer,
     };
   };
@@ -312,6 +373,18 @@ const NetworkOrganizations: Component = () => {
       ),
     },
     {
+      key: 'support_access',
+      title: () => t('network.organizations.yourAccess'),
+      render: (org) => (
+        <Show
+          when={org.support_access}
+          fallback={isMember(org.id) ? t('network.organizations.member') : ''}
+        >
+          {(access) => <SupportBadge expiresAt={access().expires_at} />}
+        </Show>
+      ),
+    },
+    {
       key: 'inserted_at',
       title: () => t('common.created'),
       render: (org) => new Date(org.inserted_at).toLocaleDateString(),
@@ -321,31 +394,55 @@ const NetworkOrganizations: Component = () => {
   const orgActions = (): TableAction<Organization>[] => [
     {
       icon: BsBoxArrowInRight,
-      label: () => t('network.organizations.join'),
+      label: () => t('network.organizations.joinTemporary'),
       hidden: (org) => isMember(org.id),
       disabled: () => joiningOrgId() !== null,
-      handler: handleJoinOrganization,
+      handler: (org) => {
+        setJoinDays(DEFAULT_SUPPORT_DAYS);
+        setOrgToJoin(org);
+      },
+    },
+    {
+      icon: BsShieldCheck,
+      label: () => t('network.organizations.joinPermanent'),
+      hidden: (org) => !isAdmin() || isMember(org.id),
+      disabled: () => joiningOrgId() !== null,
+      handler: (org) => setOrgToJoinPermanently(org),
+    },
+    {
+      icon: BsPersonPlus,
+      label: () => t('network.users.inviteButton'),
+      hidden: (org) => !(isAdmin() || org.can_onboard),
+      handler: (org) => setOrgToInvite(org),
+    },
+    {
+      icon: BsLifePreserver,
+      label: () => t('organization.supportAccess.manage'),
+      hidden: () => !isAdmin(),
+      handler: (org) => setOrgForSupport(org),
     },
     {
       icon: BsSliders,
       label: () => t('network.organizations.integrationSettings.action'),
+      hidden: () => !isAdmin(),
       handler: (org) => setOrgForSettings(org),
     },
     {
       icon: BsSlashCircle,
       label: () => t('network.organizations.block'),
-      hidden: (org) => !!org.blocked_at,
+      hidden: (org) => !isAdmin() || !!org.blocked_at,
       handler: (org) => setOrgToBlock(org),
     },
     {
       icon: BsUnlock,
       label: () => t('network.organizations.unblock'),
-      hidden: (org) => !org.blocked_at,
+      hidden: (org) => !isAdmin() || !org.blocked_at,
       handler: (org) => setOrgToUnblock(org),
     },
     {
       icon: BsTrash,
       label: () => t('common.delete'),
+      hidden: () => !isAdmin(),
       handler: (org) => setOrgToDelete(org),
     },
   ];
@@ -382,14 +479,18 @@ const NetworkOrganizations: Component = () => {
             color="primary"
           />
         </div>
-        <label class={styles['join-option']}>
-          <input
-            type="checkbox"
-            checked={joinNewOrg()}
-            onChange={(event) => setJoinNewOrg(event.currentTarget.checked)}
+        <div class={styles['create-org-access']}>
+          <Dropdown
+            id="new-org-access"
+            name="new_org_access"
+            label={t('network.organizations.myAccess')}
+            items={createAccessItems()}
+            value={createAccess()}
+            onSelectChange={(value: string | null) => {
+              if (value) setCreateAccess(value as CreateAccess);
+            }}
           />
-          {t('network.organizations.addMeAsAdmin')}
-        </label>
+        </div>
       </div>
 
       {/* Organizations List */}
@@ -503,6 +604,88 @@ const NetworkOrganizations: Component = () => {
           <OrganizationIntegrationSettings
             organization={organization()}
             onClose={() => setOrgForSettings(null)}
+          />
+        )}
+      </Show>
+
+      {/* Join temporarily: pick the duration of the support access */}
+      <Show when={orgToJoin()}>
+        {(org) => (
+          <Modal
+            title={t('network.organizations.joinTemporaryTitle')}
+            description={t('network.organizations.joinTemporaryDescription', {
+              name: org().name,
+            })}
+            onClose={() => setOrgToJoin(null)}
+          >
+            <div class={styles['block-form']}>
+              <Dropdown
+                id="join-days"
+                name="join_days"
+                label={t('organization.supportAccess.duration')}
+                items={supportDayItems(tp)}
+                value={String(joinDays())}
+                onSelectChange={(value: string | null) => {
+                  if (value) setJoinDays(Number(value));
+                }}
+              />
+              <div class={styles['modal-actions']} data-modal-actions>
+                <Button
+                  label={t('network.organizations.join')}
+                  onClick={() => handleJoinOrganization(org(), joinDays())}
+                  disabled={joiningOrgId() !== null}
+                  color="success"
+                />
+                <Button
+                  label={t('common.cancel')}
+                  onClick={() => setOrgToJoin(null)}
+                  color="secondary"
+                />
+              </div>
+            </div>
+          </Modal>
+        )}
+      </Show>
+
+      {/* Permanent administrator: network admins only, after a confirm */}
+      <ConfirmDialog
+        show={!!orgToJoinPermanently()}
+        title={t('network.organizations.joinPermanentTitle')}
+        message={t('network.organizations.joinPermanentConfirmation', {
+          name: orgToJoinPermanently()?.name || '',
+        })}
+        confirmLabel={t('network.organizations.joinPermanent')}
+        cancelLabel={t('common.cancel')}
+        onConfirm={() => handleJoinOrganization(orgToJoinPermanently()!)}
+        onClose={() => setOrgToJoinPermanently(null)}
+      />
+      <ConfirmDialog
+        show={confirmPermanentCreate()}
+        title={t('network.organizations.joinPermanentTitle')}
+        message={t('network.organizations.joinPermanentConfirmation', {
+          name: newOrgName().trim(),
+        })}
+        confirmLabel={t('network.organizations.joinPermanent')}
+        cancelLabel={t('common.cancel')}
+        onConfirm={handleCreateOrganization}
+        onClose={() => setConfirmPermanentCreate(false)}
+      />
+
+      <Show when={orgToInvite()}>
+        {(org) => (
+          <NetworkInviteModal
+            organization={org()}
+            onClose={() => setOrgToInvite(null)}
+          />
+        )}
+      </Show>
+
+      <Show when={orgForSupport()}>
+        {(org) => (
+          <SupportGrantsModal
+            organization={org()}
+            onClose={() => setOrgForSupport(null)}
+            onChange={loadOrganizations}
           />
         )}
       </Show>

@@ -2,6 +2,7 @@ defmodule Castmill.Organizations.AddonRolesTest do
   use CastmillWeb.ConnCase, async: false
 
   import Castmill.NetworksFixtures
+  import Castmill.OrganizationsFixtures
 
   alias Castmill.Accounts
   alias Castmill.Authorization.Permissions
@@ -103,6 +104,33 @@ defmodule Castmill.Organizations.AddonRolesTest do
                %{"id" => "team_lead", "name" => "Team lead"}
              ]
            } = body
+  end
+
+  test "network staff get the role catalog without an organization membership", %{conn: conn} do
+    network = network_fixture()
+    manager = user_fixture(%{network_id: network.id, network_role: :manager})
+    customer = user_fixture(%{network_id: network.id})
+
+    staff_conn = fn user ->
+      conn
+      |> recycle()
+      |> Plug.Test.init_test_session(user_id: user.id)
+      |> assign(:current_user, user)
+      |> put_req_header("accept", "application/json")
+      |> put_req_header("origin", network.domain)
+    end
+
+    assert %{"core_roles" => core_roles, "addon_roles" => addon_roles} =
+             staff_conn.(manager) |> get("/dashboard/network/roles") |> json_response(200)
+
+    assert "admin" in core_roles and "guest" in core_roles
+
+    assert addon_roles == [
+             %{"id" => "reviewer", "name" => "Reviewer", "name_key" => "roles.reviewer"},
+             %{"id" => "team_lead", "name" => "Team lead", "name_key" => nil}
+           ]
+
+    assert staff_conn.(customer) |> get("/dashboard/network/roles") |> json_response(403)
   end
 
   test "role checks treat an addon role as its core role", %{

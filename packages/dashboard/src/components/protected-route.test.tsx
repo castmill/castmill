@@ -4,6 +4,9 @@ import { buildRedirectUrl } from './protected-route';
 import ProtectedRoute from './protected-route';
 import { store, setStore } from '../store/store';
 import { OrganizationsService } from '../services/organizations.service';
+import { NetworkService } from '../services/network.service';
+import { dropOrganization } from '../utils/organization-membership';
+import { startAuthSession } from './auth-session';
 
 // ----- module mocks -----
 
@@ -278,5 +281,113 @@ describe('ProtectedRoute organization selection', () => {
     localStorage.setItem('castmill_last_organization_id', 'org-9');
 
     expect(await selectedOrganization()).toBe('org-1');
+  });
+});
+
+describe('ProtectedRoute network role', () => {
+  const networkUpdate = async () => {
+    render(() => ProtectedRoute({ children: (_addons) => <></> }));
+    let update: any;
+    await waitFor(() => {
+      const call = vi
+        .mocked(setStore)
+        .mock.calls.find(
+          ([key, value]: any[]) => key === 'network' && value?.loaded === true
+        );
+      expect(call).toBeDefined();
+      update = call![1];
+    });
+    return update;
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockCheckAuth.mockReturnValue(true);
+    mockGetUser.mockReturnValue({ id: 'user-1' });
+    vi.mocked(OrganizationsService.getAll).mockResolvedValue([]);
+    store.network.loaded = false;
+    store.network.loading = false;
+  });
+
+  afterEach(() => cleanup());
+
+  it.each([
+    [{ is_admin: true, network_id: 'n', role: 'admin' }, 'admin', true],
+    [{ is_admin: false, network_id: 'n', role: 'manager' }, 'manager', false],
+    // Servers without the role field: admins only.
+    [{ is_admin: true, network_id: 'n' }, 'admin', true],
+    [{ is_admin: false, network_id: null }, undefined, false],
+  ])('stores the role from %o', async (status, role, isAdmin) => {
+    vi.mocked(NetworkService.checkAdminStatus).mockResolvedValue(status as any);
+
+    const update = await networkUpdate();
+    expect(update.role).toBe(role);
+    expect(update.isAdmin).toBe(isAdmin);
+  });
+});
+
+describe('ProtectedRoute organization loading', () => {
+  const deferred = <T,>() => {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((res) => (resolve = res));
+    return { promise, resolve };
+  };
+  const org = (id: string) => ({ id, name: `Org ${id}` }) as any;
+  const appliedLists = () =>
+    vi
+      .mocked(setStore)
+      .mock.calls.filter(
+        ([key, value]: any[]) =>
+          key === 'organizations' && value?.loaded === true
+      )
+      .map(([, value]: any[]) => value.data.map((o: any) => o.id));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockCheckAuth.mockReturnValue(true);
+    mockGetUser.mockReturnValue({ id: 'user-1' });
+    mockParams.orgId = 'org-1';
+    mockLocation.pathname = '/org/org-1/devices';
+  });
+
+  afterEach(() => cleanup());
+
+  it('does not restore an organization dropped while loading', async () => {
+    const stale = deferred<any[]>();
+    vi.mocked(OrganizationsService.getAll)
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce([org('org-1')]);
+
+    render(() => ProtectedRoute({ children: (_addons) => <></> }));
+    await waitFor(() =>
+      expect(OrganizationsService.getAll).toHaveBeenCalledTimes(1)
+    );
+
+    // Access to org-c ends before the list fetched earlier arrives.
+    dropOrganization('org-c');
+    stale.resolve([org('org-1'), org('org-c')]);
+
+    await waitFor(() =>
+      expect(OrganizationsService.getAll).toHaveBeenCalledTimes(2)
+    );
+    await waitFor(() => expect(appliedLists()).toEqual([['org-1']]));
+  });
+
+  it('does not apply organizations answered after the session ended', async () => {
+    const pending = deferred<any[]>();
+    vi.mocked(OrganizationsService.getAll).mockReturnValueOnce(pending.promise);
+
+    render(() => ProtectedRoute({ children: (_addons) => <></> }));
+    await waitFor(() =>
+      expect(OrganizationsService.getAll).toHaveBeenCalledTimes(1)
+    );
+
+    startAuthSession();
+    pending.resolve([org('org-1')]);
+    await pending.promise;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(appliedLists()).toEqual([]);
+    expect(NetworkService.checkAdminStatus).not.toHaveBeenCalled();
   });
 });

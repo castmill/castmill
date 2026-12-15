@@ -1,0 +1,18 @@
+// Slim notice above organization pages while the user has support access.
+.banner {
+  margin-block-start: 1em;
+  margin-inline: var(--cm-page-gutter, 2em);
+  text-align: start;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5em 1em;
+}
+
+.text {
+  min-width: 0;
+}

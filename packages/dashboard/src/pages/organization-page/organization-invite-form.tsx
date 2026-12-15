@@ -3,7 +3,7 @@ import { OrganizationRole } from '../../types/organization-role.type';
 import { Button, Dropdown, FormItem } from '@castmill/ui-common';
 import { useI18n } from '../../i18n';
 import { store } from '../../store/store';
-import { addonRoleItems } from '../../utils/addon-access';
+import { organizationRoleItems } from '../../utils/organization-roles';
 import { MEMBERSHIP_DURATIONS } from '../../utils/membership-duration';
 
 import style from './organization-invite-form.module.scss';
@@ -72,37 +72,7 @@ export const OrganizationInviteForm = (props: {
           id="invite-role"
           name="role"
           label={t('organization.role')}
-          items={[
-            {
-              name: t('organization.roleAdmin'),
-              value: 'admin',
-            },
-            {
-              name: t('organization.roleManager'),
-              value: 'manager',
-            },
-            {
-              name: t('organization.roleEditor'),
-              value: 'editor',
-            },
-            {
-              name: t('organization.rolePublisher'),
-              value: 'publisher',
-            },
-            {
-              name: t('organization.roleDeviceManager'),
-              value: 'device_manager',
-            },
-            {
-              name: t('organization.roleMember'),
-              value: 'member',
-            },
-            {
-              name: t('organization.roleGuest'),
-              value: 'guest',
-            },
-            ...addonRoleItems(store.permissions?.addonRoles, t),
-          ]}
+          items={organizationRoleItems(t, store.permissions?.addonRoles)}
           defaultValue={role()}
           onSelectChange={(value: string | null) => {
             if (!value) {

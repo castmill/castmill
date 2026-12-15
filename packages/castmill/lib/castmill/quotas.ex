@@ -3,6 +3,7 @@ defmodule Castmill.Quotas do
   The Quotas context.
   """
   import Ecto.Query, warn: false
+  require Castmill.Organizations.OrganizationsUsers
   alias Castmill.Repo
   alias Castmill.Quotas.Plan
   alias Castmill.Quotas.PlansQuotas
@@ -497,14 +498,14 @@ defmodule Castmill.Quotas do
 
   def get_quota_used_for_organization(organization_id, Castmill.Organizations.OrganizationsUsers) do
     # Count the people in the organization. AI agents are users too, but they
-    # have their own quota (:agents).
+    # have their own quota (:agents). Network support staff with a support
+    # grant are free: they count once made permanent members.
     from(ou in Castmill.Organizations.OrganizationsUsers,
       join: u in Castmill.Accounts.User,
       on: u.id == ou.user_id,
       where: ou.organization_id == ^organization_id and not u.is_agent,
-      where:
-        is_nil(ou.expires_at) or
-          ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')"),
+      where: is_nil(ou.support_grant_id),
+      where: Castmill.Organizations.OrganizationsUsers.active_membership?(ou),
       select: count(ou.user_id)
     )
     |> Repo.one()

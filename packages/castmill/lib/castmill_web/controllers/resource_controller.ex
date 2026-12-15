@@ -751,8 +751,12 @@ defmodule CastmillWeb.ResourceController do
         "team" => team
       }) do
     create_attrs = Map.merge(team, %{"organization_id" => organization_id})
+    creator = conn.assigns[:current_user]
 
-    case Teams.create_team(create_attrs, conn.assigns[:current_user]) do
+    # The creator's access is checked again as the team is written.
+    case Teams.create_team(create_attrs, creator,
+           authorize: not Map.get(creator || %{}, :is_root, false)
+         ) do
       {:ok, %Team{} = team} ->
         conn
         |> put_status(:created)
@@ -766,6 +770,11 @@ defmodule CastmillWeb.ResourceController do
         conn
         |> put_status(:forbidden)
         |> Phoenix.Controller.json(%{errors: %{quota: ["Team quota exceeded"]}})
+
+      {:error, :forbidden} ->
+        conn
+        |> put_status(:forbidden)
+        |> Phoenix.Controller.json(%{errors: %{detail: "Forbidden"}})
 
       {:error, changeset} ->
         {:error, changeset}

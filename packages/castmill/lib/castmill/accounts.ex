@@ -43,9 +43,89 @@ defmodule Castmill.Accounts do
   end
 
   def update_user(%User{} = user, attrs) do
-    user
-    |> User.changeset(attrs)
-    |> Repo.update()
+    Ecto.Multi.new()
+    |> update_user_multi(user.id, attrs)
+    |> Repo.transaction()
+    |> case do
+      {:ok, %{user: user}} -> {:ok, user}
+      {:error, :locked, :not_found, _changes} -> {:error, :not_found}
+      {:error, :user, changeset, _changes} -> {:error, changeset}
+    end
+  end
+
+  # Updates the user. An invitation is accepted only by the account with the
+  # email it was sent to (`invitation_email?/2`), so a changed email takes the
+  # pending organization and team invitations sent to the old one with it:
+  # they cannot be accepted after the user's access was taken away by
+  # changing the email back. The changeset is built from the user's row
+  # locked first (`lock_user/1`), not from a struct read earlier: two email
+  # changes run one after the other, and each deletes the invitations of the
+  # email it actually replaces. `check` sees the locked user and may refuse
+  # the update (`{:error, reason}`) before anything is written.
+  defp update_user_multi(multi, user_id, attrs, check \\ fn _user -> :ok end) do
+    multi
+    |> Ecto.Multi.run(:locked, fn _repo, _changes ->
+      with %User{} = user <- lock_user(user_id),
+           :ok <- check.(user) do
+        {:ok, user}
+      else
+        nil -> {:error, :not_found}
+        {:error, reason} -> {:error, reason}
+      end
+    end)
+    |> Ecto.Multi.update(:user, fn %{locked: user} -> User.changeset(user, attrs) end)
+    |> Ecto.Multi.run(:invitations, fn repo, %{locked: %User{email: old_email}, user: user} ->
+      if invitation_email?(old_email, user.email) do
+        {:ok, 0}
+      else
+        {org_count, _} =
+          repo.delete_all(
+            pending_invitations(Castmill.Organizations.OrganizationsInvitation, old_email)
+          )
+
+        {team_count, _} =
+          repo.delete_all(pending_invitations(Castmill.Teams.Invitation, old_email))
+
+        {:ok, org_count + team_count}
+      end
+    end)
+  end
+
+  defp pending_invitations(schema, email) do
+    from(i in schema,
+      where: i.status == "invited" and fragment("lower(?)", i.email) == ^String.downcase(email)
+    )
+  end
+
+  @doc """
+  Whether an invitation sent to `invitation_email` is for the account whose
+  email is `email` (case-insensitive).
+  """
+  def invitation_email?(invitation_email, email)
+      when is_binary(invitation_email) and is_binary(email),
+      do: String.downcase(invitation_email) == String.downcase(email)
+
+  def invitation_email?(_invitation_email, _email), do: false
+
+  @doc """
+  The user's email (nil: no such user), with their row locked `FOR SHARE`
+  until the transaction commits, so it cannot change meanwhile. Accepting an
+  invitation locks it before the invitation row, the order an email change
+  (`update_user/2`) takes them in.
+  """
+  def lock_user_email(user_id) do
+    Repo.one(from(u in User, where: u.id == ^user_id, select: u.email, lock: "FOR SHARE"))
+  end
+
+  @doc """
+  The user (nil: no such user), with their row locked `FOR NO KEY UPDATE`
+  until the transaction commits. Blocking and deleting a user take it
+  before their networks_users rows, the order invitation acceptance
+  (`lock_user_email/1`, then `Networks.lock_network_role/2`) takes them in.
+  Foreign keys to the user (`KEY SHARE`) do not wait for it.
+  """
+  def lock_user(user_id) do
+    Repo.one(from(u in User, where: u.id == ^user_id, lock: "FOR NO KEY UPDATE"))
   end
 
   @doc """
@@ -265,11 +345,20 @@ defmodule Castmill.Accounts do
       if Repo.exists?(from(t in AccessToken, where: t.user_id == ^user_id and t.is_root)),
         do: Repo.rollback(:root_admin)
 
+      # Lock order (see agents/systems/SUPPORT-ACCESS.md): the user row
+      # (as invitation acceptance takes it), the user's network memberships,
+      # then the organizations' members locks, then the grants. A
+      # concurrent demotion or removal from a network holds the membership
+      # row while it ends the user's grants.
+      lock_user(user_id)
+      Castmill.Networks.lock_user_networks(user_id)
+
       if network_name = last_admin_network(user_id),
         do: Repo.rollback({:last_network_admin, network_name})
 
       # Lock every organization the user is in, then read the memberships:
       # one that changed while waiting for a lock is seen as it is now.
+      # membership-scope: all (locks every organization, expired or not)
       from(ou in OrganizationsUsers,
         where: ou.user_id == ^user_id,
         order_by: ou.organization_id,
@@ -278,14 +367,18 @@ defmodule Castmill.Accounts do
       |> Repo.all()
       |> Enum.each(&Castmill.Organizations.lock_members/1)
 
+      # A support person's grants end with their account (keeping the
+      # grants as the audit record); their support memberships go with them.
+      ended_grants = Castmill.SupportAccess.close_user_grants(user_id, :account_deleted)
+
       # A temporary membership can expire at any moment, so every check
       # below judges all memberships at this one instant.
-      %{rows: [[now]]} = Repo.query!("SELECT statement_timestamp()")
-      now = DateTime.truncate(now, :second)
+      now = Repo.db_now()
 
+      # membership-scope: all (active at `now`, the one DB instant above)
       user_orgs =
         from(ou in OrganizationsUsers,
-          where: ou.user_id == ^user_id,
+          where: ou.user_id == ^user_id and is_nil(ou.support_grant_id),
           where: is_nil(ou.expires_at) or ou.expires_at > ^now,
           order_by: ou.organization_id,
           select: %{org_id: ou.organization_id, role: ou.role, expires_at: ou.expires_at}
@@ -298,14 +391,16 @@ defmodule Castmill.Accounts do
         Enum.flat_map(user_orgs, fn %{org_id: org_id, role: role, expires_at: expires_at} ->
           # The other people in this organization. AI agent members do not
           # count: an organization left with only agents is deleted together
-          # with its last human member.
+          # with its last human member, and so is one left with only network
+          # support staff.
+          # membership-scope: all (active at `now`)
           other_users =
             from(ou in OrganizationsUsers,
               join: u in Castmill.Accounts.User,
               on: u.id == ou.user_id,
               where:
                 ou.organization_id == ^org_id and ou.user_id != ^user_id and
-                  u.is_agent == false,
+                  u.is_agent == false and is_nil(ou.support_grant_id),
               where: is_nil(ou.expires_at) or ou.expires_at > ^now,
               select: count(ou.user_id)
             )
@@ -327,6 +422,7 @@ defmodule Castmill.Accounts do
 
             # If user is sole admin but there are other users, prevent deletion
             role == :admin ->
+              # membership-scope: all (active at `now`)
               admins =
                 from(ou in OrganizationsUsers,
                   join: u in Castmill.Accounts.User,
@@ -371,14 +467,16 @@ defmodule Castmill.Accounts do
              )
            ) do
         {1, nil} ->
-          removed
+          {removed, ended_grants}
 
         _ ->
           Repo.rollback(:not_found)
       end
     end)
     |> case do
-      {:ok, removed} ->
+      {:ok, {removed, ended_grants}} ->
+        Castmill.SupportAccess.after_grants_ended(ended_grants)
+
         # The deleted user is not told about their own organizations.
         Enum.each(removed, fn {org, removal} ->
           Castmill.Organizations.after_organization_removed(
@@ -389,7 +487,7 @@ defmodule Castmill.Accounts do
 
         {:ok, "User successfully deleted."}
 
-      {:error, :feeds_changed} when attempts > 1 ->
+      {:error, :contents_changed} when attempts > 1 ->
         delete_user(user_id, attempts - 1)
 
       {:error, :not_found} ->
@@ -874,28 +972,39 @@ defmodule Castmill.Accounts do
   Send email verification when email is updated
   """
   def send_email_verification(%User{} = user, new_email) do
-    {encoded_token, user_token} = UserToken.build_email_token(user, "email_verification")
+    {encoded_token, user_token} = UserToken.build_email_change_token(user, new_email)
     Repo.insert!(user_token)
 
-    # Store the new email in token context for verification
     UserNotifier.deliver_email_verification_instructions(user, new_email, encoded_token)
   end
 
   @doc """
-  Verify email with token and update user email
+  Changes the user's email to the address an email change token
+  (`send_email_verification/2`) was sent to. `new_email`, when given, must
+  be that address. The token is only valid while the account still has the email it
+  was issued for, checked under the user's row lock: of two links used at
+  once, the second finds the email already changed and is refused. A change
+  ends the user's other pending email change tokens.
   """
-  def verify_email_token(token, new_email) do
-    with {:ok, query} <- UserToken.verify_email_token_query(token, "email_verification"),
-         %UserToken{user_id: user_id} = user_token <- Repo.one(query),
-         %User{} = user <- Repo.get(User, user_id) do
-      # Update user email and delete the token
+  def verify_email_token(token, new_email \\ nil) do
+    with {:ok, query} <- UserToken.verify_email_change_token_query(token),
+         %UserToken{user_id: user_id, sent_to: sent_to} = user_token <- Repo.one(query),
+         true <- is_nil(new_email) or invitation_email?(sent_to, new_email) do
       Ecto.Multi.new()
-      |> Ecto.Multi.update(:user, User.changeset(user, %{email: new_email}))
-      |> Ecto.Multi.delete(:token, user_token)
+      |> update_user_multi(user_id, %{email: sent_to}, fn user ->
+        if user_token.context == "change:" <> user.email,
+          do: :ok,
+          else: {:error, :invalid_token}
+      end)
+      |> Ecto.Multi.delete_all(
+        :tokens,
+        from(t in UserToken, where: t.user_id == ^user_id and like(t.context, "change:%"))
+      )
       |> Repo.transaction()
       |> case do
         {:ok, %{user: user}} -> {:ok, user}
-        {:error, changeset} -> {:error, changeset}
+        {:error, :user, changeset, _changes} -> {:error, changeset}
+        {:error, _operation, _reason, _changes} -> {:error, :invalid_token}
       end
     else
       _ -> {:error, :invalid_token}

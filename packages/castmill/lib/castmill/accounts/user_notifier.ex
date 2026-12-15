@@ -151,7 +151,7 @@ defmodule Castmill.Accounts.UserNotifier do
   defp verification_url(token) do
     # This would be configured based on your frontend URL
     dashboard_url = System.get_env("DASHBOARD_URL") || "http://localhost:3000"
-    "#{dashboard_url}/verify-email?token=#{token}"
+    "#{dashboard_url}/settings/verify-email?token=#{token}"
   end
 
   @doc """

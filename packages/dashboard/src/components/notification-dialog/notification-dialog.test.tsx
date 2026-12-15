@@ -158,6 +158,41 @@ describe('NotificationDialog Component', () => {
     });
   });
 
+  it('shows support access end dates in the user’s locale', async () => {
+    (notificationsService.getNotifications as any).mockResolvedValue({
+      data: [
+        {
+          id: 'support-1',
+          title_key:
+            'organizations.notifications.types.supportAccessGranted.title',
+          description_key:
+            'organizations.notifications.types.supportAccessGranted.description',
+          type: 'support_access_granted',
+          read: false,
+          metadata: {
+            user_name: 'Sam',
+            organization_name: 'Acme',
+            expires_at: '2030-01-15T10:00:00Z',
+          },
+          inserted_at: '2024-01-01T10:00:00Z',
+          updated_at: '2024-01-01T10:00:00Z',
+        },
+      ],
+      unread_count: 1,
+    });
+
+    renderWithI18n(() => (
+      <NotificationDialog onClose={vi.fn()} onNotificationRead={vi.fn()} />
+    ));
+
+    await waitFor(() => {
+      const description = document.querySelector('.notification-description');
+      expect(description?.textContent).toMatch(
+        /^Sam has support access to Acme until Jan 15, 2030/
+      );
+    });
+  });
+
   describe('notificationActorName', () => {
     const base = mockNotifications[0];
 

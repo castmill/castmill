@@ -48,6 +48,76 @@ defmodule Castmill.OrganizationsTest do
       assert organization.name == "some updated name"
     end
 
+    test "update_organization/2 never changes the organization's network" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      other = network_fixture()
+
+      assert {:error, %Ecto.Changeset{errors: [network_id: {"cannot be changed", _}]}} =
+               Organizations.update_organization(organization, %{"network_id" => other.id})
+
+      assert {:error, %Ecto.Changeset{errors: [network_id: _]}} =
+               Organizations.update_organization(organization, %{"network_id" => nil})
+
+      assert Organizations.get_organization!(organization.id).network_id == network.id
+
+      # Setting the same network is no change.
+      assert {:ok, %Organization{}} =
+               Organizations.update_organization(organization, %{network_id: network.id})
+    end
+
+    test "an organization cannot be its own parent or its descendant's child" do
+      network = network_fixture()
+      top = organization_fixture(%{network_id: network.id, name: "Top"})
+      middle = organization_fixture(%{network_id: network.id, name: "Middle"})
+      leaf = organization_fixture(%{network_id: network.id, name: "Leaf"})
+
+      assert {:ok, middle} = Organizations.update_organization(middle, %{organization_id: top.id})
+      assert {:ok, _leaf} = Organizations.update_organization(leaf, %{organization_id: middle.id})
+
+      loop = "cannot be the organization itself or one of its sub-organizations"
+
+      assert {:error, %Ecto.Changeset{errors: [organization_id: {^loop, _}]}} =
+               Organizations.update_organization(top, %{organization_id: top.id})
+
+      assert {:error, %Ecto.Changeset{errors: [organization_id: {^loop, _}]}} =
+               Organizations.update_organization(top, %{"organization_id" => leaf.id})
+
+      assert Organizations.get_organization!(top.id).organization_id == nil
+    end
+
+    test "an organization's parent is in its network" do
+      network = network_fixture()
+      parent = organization_fixture(%{network_id: network.id, name: "Parent"})
+      other = network_fixture()
+      elsewhere = organization_fixture(%{network_id: other.id, name: "Elsewhere"})
+
+      assert {:error, %Ecto.Changeset{errors: [organization_id: _]}} =
+               Organizations.update_organization(elsewhere, %{organization_id: parent.id})
+
+      assert {:error, %Ecto.Changeset{errors: [organization_id: _]}} =
+               Organizations.create_organization(%{
+                 name: "Child",
+                 network_id: other.id,
+                 organization_id: parent.id
+               })
+
+      refute Organizations.get_organization!(elsewhere.id).organization_id
+
+      assert {:ok, %Organization{network_id: network_id, organization_id: parent_id}} =
+               Organizations.create_organization(%{
+                 name: "Child",
+                 network_id: network.id,
+                 organization_id: parent.id
+               })
+
+      assert {network_id, parent_id} == {network.id, parent.id}
+      sibling = organization_fixture(%{network_id: network.id, name: "Sibling"})
+
+      assert {:ok, %Organization{organization_id: ^parent_id}} =
+               Organizations.update_organization(sibling, %{organization_id: parent.id})
+    end
+
     test "update_organization/2 with invalid data returns error changeset" do
       network = network_fixture()
       organization = organization_fixture(%{network_id: network.id})

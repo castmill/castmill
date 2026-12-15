@@ -1342,3 +1342,18 @@ The system was migrated from UUID primary keys to auto-incrementing integers for
 - [ ] Add push notifications for mobile apps
 - [ ] Add notification templates for easier creation
 - [ ] Add notification analytics dashboard
+
+## Membership changes and support access
+
+- `NotificationsChannel` subscribes to `organization:<id>` for the user's
+  active memberships only (`Organizations.list_user_organizations/2`).
+  When a membership ends (removal, expiry swept, support grant ended,
+  organization deleted) `Organizations.broadcast_membership_ended/2` sends
+  `{:membership_ended, org_id}` on `users:<id>`; unless the user has an
+  active membership again (a late broadcast after a rejoin), the channel
+  unsubscribes and pushes `membership_ended` (`%{organization_id}`). A new support grant
+  sends `membership_started`, and the channel subscribes and pushes it.
+- `support_access_granted`, `support_access_extended` and
+  `support_access_ended` are `:security` notifications, emailed to the
+  organization's admins; the support person gets their own in-app
+  notification and email instead (excluded from the organization one). See `agents/systems/SUPPORT-ACCESS.md`.

@@ -15,6 +15,7 @@ defmodule Castmill.Networks.PasskeyDomains do
   """
 
   import Ecto.Query, only: [from: 2]
+  require Castmill.Organizations.OrganizationsUsers
 
   alias Castmill.Accounts
   alias Castmill.Networks
@@ -101,6 +102,7 @@ defmodule Castmill.Networks.PasskeyDomains do
         join: o in Castmill.Organizations.Organization,
         on: o.id == ou.organization_id,
         where: o.network_id == ^network_id,
+        where: Castmill.Organizations.OrganizationsUsers.active_membership?(ou),
         select: ou.user_id
       )
 

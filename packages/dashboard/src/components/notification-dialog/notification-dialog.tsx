@@ -348,6 +348,13 @@ export const NotificationDialog: Component<NotificationDialogProps> = (
     }
   };
 
+  // Dates in the metadata (e.g. when support access ends) are shown in the
+  // user's locale.
+  const notificationParams = (metadata?: Record<string, any>) =>
+    metadata?.expires_at
+      ? { ...metadata, expires_at: formatDate(metadata.expires_at, 'PPp') }
+      : metadata;
+
   const getNotificationIcon = (type: string) => {
     // Return appropriate icon based on notification type
     switch (type) {
@@ -366,6 +373,10 @@ export const NotificationDialog: Component<NotificationDialogProps> = (
         return '✅';
       case 'member_removed':
         return '👋';
+      case 'support_access_granted':
+      case 'support_access_extended':
+      case 'support_access_ended':
+        return '🛟';
       case 'device_offline_alert':
         return '⚠️';
       case 'device_online_alert':
@@ -417,12 +428,10 @@ export const NotificationDialog: Component<NotificationDialogProps> = (
               <For each={notifications()}>
                 {(notification) => {
                   // Translate using translation keys
-                  const title = t(
-                    notification.title_key,
-                    notification.metadata
-                  );
+                  const params = notificationParams(notification.metadata);
+                  const title = t(notification.title_key, params);
                   const description = notification.description_key
-                    ? t(notification.description_key, notification.metadata)
+                    ? t(notification.description_key, params)
                     : undefined;
                   const actorName = notificationActorName(notification);
 

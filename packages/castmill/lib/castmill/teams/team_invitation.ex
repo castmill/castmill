@@ -13,6 +13,12 @@ defmodule Castmill.Teams.Invitation do
     field :role, Ecto.Enum, values: [:admin, :member, :installer], default: :member
 
     belongs_to :team, Castmill.Teams.Team
+    # Who sent it (nil for older invitations): they may not accept it.
+    field :invited_by_id, Ecto.UUID
+    # Network staff of the organization's network may not accept it (set
+    # when a support member or network staff sends it, see
+    # `Teams.add_invitation_to_team/5`).
+    field :excludes_staff, :boolean, default: false
 
     timestamps()
   end

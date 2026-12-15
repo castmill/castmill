@@ -23,11 +23,14 @@ defmodule CastmillWeb.PermissionsController do
       "organizations": ["list", "show"]
     },
     "resources": ["playlists", "medias", "channels", "devices", "teams", "widgets", "organizations"],
-    "addon_roles": [{"id": "reviewer", "name": "Reviewer", "name_key": "roles.reviewer"}]
+    "addon_roles": [{"id": "reviewer", "name": "Reviewer", "name_key": "roles.reviewer"}],
+    "support_access": {"grant_id": "...", "expires_at": "2026-12-28T10:00:00Z", "origin": "onboarding"}
   }
 
   `addon_roles` lists the roles that addons add, which can be given to
-  members besides Castmill's own.
+  members besides Castmill's own. `support_access` is set when the user is
+  network support staff with time-limited access (`Castmill.SupportAccess`),
+  otherwise nil.
   """
   def show(conn, %{"organization_id" => organization_id}) do
     current_user = conn.assigns[:current_user] || conn.assigns[:current_actor]
@@ -55,13 +58,17 @@ defmodule CastmillWeb.PermissionsController do
           role: role,
           permissions: permissions_map,
           resources: accessible_resources,
-          addon_roles:
-            Enum.map(
-              Castmill.Organizations.Role.addon_roles(),
-              &Map.take(&1, [:id, :name, :name_key])
-            )
+          addon_roles: Castmill.Organizations.Role.catalog().addon_roles,
+          support_access: support_access(organization_id, current_user.id)
         })
       end
+    end
+  end
+
+  defp support_access(organization_id, user_id) do
+    case Castmill.SupportAccess.active_grant(organization_id, user_id) do
+      nil -> nil
+      grant -> %{grant_id: grant.id, expires_at: grant.expires_at, origin: grant.origin}
     end
   end
 

@@ -138,6 +138,8 @@ Writers send `Authorization: Bearer <token>`, using either:
 
 1. **A feed token** (`cmfeed_…`): created in the feed's page, shown once, stored as a SHA-256 hash, and
    revocable (create a new one to rotate). It can only read and write that feed. This is the simplest option for one Make scenario per feed.
+   Members with time-limited access (support staff, time-limited invitations) cannot create feed tokens, as they
+   outlive that access (see `agents/systems/SUPPORT-ACCESS.md`).
 2. **A member token:** an organization member's access token or an AI agent token (`cmagt_…`, #498),
    with the `feeds` permission (`update` to write, `show` to read). Blocked users are rejected. It can write to every feed it has access to, and
    it's needed for the multi-feed call.

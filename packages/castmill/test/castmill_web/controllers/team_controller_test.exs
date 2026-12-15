@@ -4,6 +4,7 @@ defmodule CastmillWeb.TeamControllerTest do
 
   alias Castmill.Teams
   alias Castmill.Organizations
+  import Ecto.Query, only: [from: 2]
 
   import Castmill.AccountsFixtures
   import Castmill.NetworksFixtures
@@ -461,6 +462,26 @@ defmodule CastmillWeb.TeamControllerTest do
       assert invitation.status == "accepted"
       # user should now be in the team
       assert Teams.user_in_team?(team.id, user.email)
+    end
+
+    test "refuses network staff an invitation that excludes them", %{
+      conn: conn,
+      organization: organization,
+      team: team,
+      user: user
+    } do
+      {:ok, _} = Castmill.Networks.add_user_to_network(user.id, organization.network_id, :manager)
+      {:ok, token} = create_invitation_for_user_email(team, user.email)
+
+      Castmill.Repo.update_all(
+        from(i in Teams.Invitation, where: i.token == ^token),
+        set: [excludes_staff: true]
+      )
+
+      conn = post(conn, Routes.team_invitation_path(conn, :accept_invitation, token))
+
+      assert json_response(conn, 403) == %{"error" => "staff_invitee"}
+      refute Teams.user_in_team?(team.id, user.email)
     end
   end
 

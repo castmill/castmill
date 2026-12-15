@@ -18,6 +18,11 @@ defmodule CastmillWeb.AgentController do
 
   @read_actions [:index, :show, :list_actions]
 
+  # Agent secrets authenticate without their creator and outlive their
+  # access: time-limited admins may not create them
+  # (agents/systems/SUPPORT-ACCESS.md).
+  @credential_actions [:create, :rotate_credentials]
+
   @impl CastmillWeb.AccessActorBehaviour
   def check_access(actor_id, action, %{"organization_id" => organization_id}) do
     cond do
@@ -27,12 +32,36 @@ defmodule CastmillWeb.AgentController do
       action in @read_actions ->
         {:ok, Organizations.has_any_role?(organization_id, actor_id, [:admin, :manager])}
 
+      action in @credential_actions ->
+        {:ok,
+         Organizations.access_duration(
+           organization_id,
+           actor_id,
+           admin?(organization_id, actor_id)
+         ) == :permanent}
+
       true ->
         {:ok, Organizations.is_admin?(organization_id, actor_id)}
     end
   end
 
   def check_access(_actor_id, _action, _params), do: {:ok, false}
+
+  defp admin?(organization_id, actor_id),
+    do: fn -> Organizations.is_admin?(organization_id, actor_id) end
+
+  # The credential is kept only if the actor is still a permanent admin once
+  # it is written.
+  defp create_credential(conn, organization_id, create) do
+    %{id: actor_id} = actor = conn.assigns[:current_actor] || conn.assigns[:current_user]
+
+    Organizations.create_credential(
+      organization_id,
+      actor,
+      admin?(organization_id, actor_id),
+      create
+    )
+  end
 
   plug(AuthorizeDash)
 
@@ -50,7 +79,9 @@ defmodule CastmillWeb.AgentController do
     attrs = Map.get(params, "agent", params)
     created_by_id = conn.assigns[:current_user] && conn.assigns[:current_user].id
 
-    case Agents.create_agent(organization_id, attrs, created_by_id) do
+    case create_credential(conn, organization_id, fn ->
+           Agents.create_agent(organization_id, attrs, created_by_id)
+         end) do
       {:ok, agent, secret} ->
         conn
         |> put_status(:created)
@@ -90,7 +121,8 @@ defmodule CastmillWeb.AgentController do
 
   def rotate_credentials(conn, %{"organization_id" => organization_id, "agent_id" => id}) do
     with {:ok, agent} <- fetch_agent(organization_id, id),
-         {:ok, agent, secret} <- Agents.rotate_credentials(agent) do
+         {:ok, agent, secret} <-
+           create_credential(conn, organization_id, fn -> Agents.rotate_credentials(agent) end) do
       json(conn, %{data: agent, secret: secret})
     end
   end

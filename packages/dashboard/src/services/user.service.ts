@@ -277,13 +277,13 @@ export const UserService = {
   /**
    * Verify email with token
    */
-  async verifyEmail(token: string, newEmail: string) {
+  async verifyEmail(token: string) {
     const response = await authFetch(`${baseUrl}/dashboard/verify-email`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ token, email: newEmail }),
+      body: JSON.stringify({ token }),
     });
 
     return handleResponse<{ status: string; user: User }>(response, {

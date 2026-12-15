@@ -34,6 +34,8 @@ defmodule Castmill.OrganizationsUsersTest do
           },
           role: :admin,
           expires_at: nil,
+          support: false,
+          support_grant_id: nil,
           inserted_at: List.first(result).inserted_at
         }
       ]
@@ -97,6 +99,14 @@ defmodule Castmill.OrganizationsUsersTest do
       # User should still be in organization_two
       org_two_users = Organizations.list_users(%{organization_id: organization_two.id})
       assert length(org_two_users) == 1
+    end
+
+    test "remove_user/3 with an actor reports a missing organization as not found" do
+      actor = user_fixture()
+      user = user_fixture()
+
+      assert {:error, :not_found} =
+               Organizations.remove_user(Ecto.UUID.generate(), user.id, actor_id: actor.id)
     end
 
     test "remove_user/2 prevents removing the last admin even with other members" do

@@ -106,6 +106,37 @@ defmodule Castmill.Accounts.UserToken do
     build_hashed_token(user, context, user.email)
   end
 
+  @doc """
+  Builds a token to change the user's email to `new_email`. It is sent to
+  `new_email`, records it as `sent_to`, and its context names the current
+  email (`"change:" <> email`), so it is only valid while the account still
+  has that email (`verify_email_change_token_query/1`).
+  """
+  def build_email_change_token(user, new_email) do
+    build_hashed_token(user, "change:" <> user.email, new_email)
+  end
+
+  @doc """
+  The query for an unexpired email change token (`build_email_change_token/2`),
+  whatever email it was issued for.
+  """
+  def verify_email_change_token_query(token) do
+    case Base.url_decode64(token, padding: false) do
+      {:ok, decoded_token} ->
+        hashed_token = :crypto.hash(@hash_algorithm, decoded_token)
+
+        {:ok,
+         from(t in UserToken,
+           where:
+             t.token == ^hashed_token and like(t.context, "change:%") and
+               t.inserted_at > ago(@change_email_validity_in_days, "day")
+         )}
+
+      :error ->
+        :error
+    end
+  end
+
   defp build_hashed_token(user, context, sent_to) do
     token = :crypto.strong_rand_bytes(@rand_size)
     hashed_token = :crypto.hash(@hash_algorithm, token)

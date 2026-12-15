@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRoot } from 'solid-js';
-import { usePermissions } from './usePermissions';
+import { loadPermissions, usePermissions } from './usePermissions';
 import { store, setStore } from '../store';
 import {
   fetchPermissions,
@@ -157,5 +157,47 @@ describe('organization permission request ordering', () => {
     expect(permissions.hasAnyRole(['admin'])).toBe(false);
     await permissions.loadPermissions('');
     expect(fetchPermissions).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the current permissions while refreshing them', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const request = deferred();
+    vi.mocked(fetchPermissions)
+      .mockReturnValueOnce(request.promise)
+      .mockRejectedValueOnce(new Error('Refresh failed'));
+    const refreshing = loadPermissions('org-1', { keepCurrent: true });
+    expect(store.permissions).toMatchObject({ loaded: true, role: 'admin' });
+    request.resolve({
+      ...response('manager'),
+      support_access: {
+        grant_id: 'g1',
+        expires_at: '2026-12-28T10:00:00Z',
+        origin: 'onboarding',
+      },
+    } as PermissionsResponse);
+    await refreshing;
+    expect(store.permissions.role).toBe('manager');
+    expect(store.permissions.supportAccess?.expires_at).toBe(
+      '2026-12-28T10:00:00Z'
+    );
+
+    // A failed refresh keeps what it would have replaced.
+    await loadPermissions('org-1', { keepCurrent: true });
+    expect(store.permissions).toMatchObject({ loaded: true, role: 'manager' });
+  });
+
+  it('writes a failed refresh that superseded a load still in progress', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const load = deferred();
+    vi.mocked(fetchPermissions)
+      .mockReturnValueOnce(load.promise)
+      .mockRejectedValueOnce(new Error('Refresh failed'));
+    const loading = loadPermissions('org-1');
+    expect(store.permissions.loading).toBe(true);
+    await loadPermissions('org-1', { keepCurrent: true });
+    load.resolve(response('admin'));
+    await loading;
+    expect(store.permissions).toMatchObject({ loaded: false, loading: false });
+    expect(store.permissions.role).toBeUndefined();
   });
 });

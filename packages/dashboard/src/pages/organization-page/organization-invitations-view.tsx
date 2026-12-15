@@ -19,6 +19,7 @@ import { invitationCard } from '../../components/entity-cards/invitation-card';
 import { createSignal } from 'solid-js';
 import { OrganizationsService } from '../../services/organizations.service';
 import { useI18n } from '../../i18n';
+import { useOrganizationConfirmation } from '../../hooks/useOrganizationConfirmation';
 import { membershipDurationLabel } from '../../utils/membership-duration';
 
 interface Invitation {
@@ -39,12 +40,12 @@ export const OrganizationInvitationsView = (props: {
   const toast = useToast();
 
   const [data, setData] = createSignal<Invitation[]>([], { equals: false });
-  const [currentInvitation, setCurrentInvitation] = createSignal<Invitation>();
-  const [showConfirmDialog, setShowConfirmDialog] = createSignal(false);
-  const [showConfirmDialogMultiple, setShowConfirmDialogMultiple] =
-    createSignal(false);
-  const [invitationToResend, setInvitationToResend] =
-    createSignal<Invitation>();
+  // Every dialog pins the organization it was opened for: the selected
+  // organization (and so props.organizationId) can change while it is open.
+  const organization = () => ({ id: props.organizationId, name: '' });
+  const removal = useOrganizationConfirmation<Invitation>(organization);
+  const bulkRemoval = useOrganizationConfirmation<Invitation[]>(organization);
+  const resend = useOrganizationConfirmation<Invitation>(organization);
   const [resending, setResending] = createSignal(false);
   const [selectedInvitations, setSelectedInvitations] = createSignal(
     new Set<number>()
@@ -99,16 +100,13 @@ export const OrganizationInvitationsView = (props: {
   const actions = [
     {
       icon: AiOutlineSend,
-      handler: (item: Invitation) => setInvitationToResend(item),
+      handler: (item: Invitation) => resend.open(item),
       label: t('organization.resendInvitation'),
       hidden: (item: Invitation) => item.status === 'accepted',
     },
     {
       icon: AiOutlineDelete,
-      handler: (item: Invitation) => {
-        setCurrentInvitation(item);
-        setShowConfirmDialog(true);
-      },
+      handler: (item: Invitation) => removal.open(item),
       label: t('common.remove'),
     },
   ];
@@ -165,15 +163,16 @@ export const OrganizationInvitationsView = (props: {
   };
 
   const confirmResendInvitation = async () => {
-    const invitation = invitationToResend();
-    if (!invitation || resending()) {
+    const target = resend.target();
+    if (!target || resending()) {
       return;
     }
+    const invitation = target.item;
 
     setResending(true);
     try {
       await OrganizationsService.resendInvitation(
-        props.organizationId,
+        target.organization.id,
         invitation.id
       );
       toast.success(
@@ -181,7 +180,7 @@ export const OrganizationInvitationsView = (props: {
           email: invitation.email,
         })
       );
-      setInvitationToResend(undefined);
+      resend.close();
       refreshData();
     } catch (error) {
       toast.error(resendErrorMessage(error, invitation.email));
@@ -190,7 +189,7 @@ export const OrganizationInvitationsView = (props: {
         error instanceof HttpError &&
         error.message === 'invitation_email_not_sent'
       ) {
-        setInvitationToResend(undefined);
+        resend.close();
         refreshData();
       }
     } finally {
@@ -198,16 +197,16 @@ export const OrganizationInvitationsView = (props: {
     }
   };
 
-  const confirmRemoveInvitationFromOrganization = async (
-    invitation?: Invitation
-  ) => {
-    if (!invitation) {
+  const confirmRemoveInvitationFromOrganization = async () => {
+    const target = removal.target();
+    if (!target) {
       return;
     }
+    const invitation = target.item;
 
     try {
       await OrganizationsService.removeInvitationFromOrganization(
-        props.organizationId,
+        target.organization.id,
         invitation.id
       );
 
@@ -218,19 +217,22 @@ export const OrganizationInvitationsView = (props: {
           email: invitation.email,
         })
       );
-      setShowConfirmDialog(false);
+      removal.close();
     } catch (error) {
       toast.error(t('organization.errors.removeInvitationFailed'));
     }
   };
 
   const confirmRemoveMultipleInvitationsFromOrganization = async () => {
-    const invitationIds = Array.from(selectedInvitations());
+    const target = bulkRemoval.target();
+    if (!target) {
+      return;
+    }
     const results = await Promise.allSettled(
-      invitationIds.map((invitationId) =>
+      target.item.map((invitation) =>
         OrganizationsService.removeInvitationFromOrganization(
-          props.organizationId,
-          invitationId
+          target.organization.id,
+          invitation.id
         )
       )
     );
@@ -246,11 +248,11 @@ export const OrganizationInvitationsView = (props: {
 
     if (failedCount === 0) {
       toast.success(t('organization.messages.invitationsRemoved'));
-      setShowConfirmDialogMultiple(false);
+      bulkRemoval.close();
     } else {
       toast.error(t('organization.errors.removeInvitationFailed'));
       if (succeededCount > 0) {
-        setShowConfirmDialogMultiple(false);
+        bulkRemoval.close();
       }
     }
   };
@@ -258,45 +260,42 @@ export const OrganizationInvitationsView = (props: {
   return (
     <>
       <ConfirmDialog
-        show={!!invitationToResend()}
+        show={!!resend.target()}
         title={t('organization.dialogs.resendInvitationTitle')}
         message={t('organization.dialogs.resendInvitationMessage', {
-          email: invitationToResend()?.email ?? '',
+          email: resend.target()?.item.email ?? '',
         })}
         confirmLabel={t('organization.resend')}
         cancelLabel={t('common.cancel')}
-        onClose={() => setInvitationToResend(undefined)}
+        onClose={resend.close}
         onConfirm={confirmResendInvitation}
       />
 
       <ConfirmDialog
-        show={showConfirmDialog()}
+        show={!!removal.target()}
         title={t('organization.dialogs.removeInvitationTitle')}
         message={t('organization.dialogs.removeInvitationMessage', {
-          email: currentInvitation()?.email ?? '',
+          email: removal.target()?.item.email ?? '',
         })}
         confirmLabel={t('common.remove')}
         cancelLabel={t('common.cancel')}
-        onClose={() => setShowConfirmDialog(false)}
-        onConfirm={() =>
-          confirmRemoveInvitationFromOrganization(currentInvitation())
-        }
+        onClose={removal.close}
+        onConfirm={confirmRemoveInvitationFromOrganization}
       />
 
       <ConfirmDialog
-        show={showConfirmDialogMultiple()}
+        show={!!bulkRemoval.target()}
         title={t('organization.dialogs.removeInvitationsTitle')}
         message={t('organization.dialogs.removeInvitationsMessage')}
         confirmLabel={t('common.remove')}
         cancelLabel={t('common.cancel')}
-        onClose={() => setShowConfirmDialogMultiple(false)}
-        onConfirm={() => confirmRemoveMultipleInvitationsFromOrganization()}
+        onClose={bulkRemoval.close}
+        onConfirm={confirmRemoveMultipleInvitationsFromOrganization}
       >
         <div style="margin: 1.5em; line-height: 1.5em;">
-          {Array.from(selectedInvitations()).map((invitationId) => {
-            const invitation = selectedInvitationDetails().get(invitationId);
-            return <div>{`- ${invitation?.email ?? ''}`}</div>;
-          })}
+          {(bulkRemoval.target()?.item ?? []).map((invitation) => (
+            <div>{`- ${invitation.email}`}</div>
+          ))}
         </div>
       </ConfirmDialog>
 
@@ -315,7 +314,18 @@ export const OrganizationInvitationsView = (props: {
           return (
             <button
               class="selection-action-btn danger"
-              onClick={() => setShowConfirmDialogMultiple(true)}
+              onClick={() =>
+                bulkRemoval.open(
+                  Array.from(selectedInvitations()).map(
+                    (id) =>
+                      selectedInvitationDetails().get(id) ?? {
+                        id,
+                        email: '',
+                        status: '',
+                      }
+                  )
+                )
+              }
             >
               <AiOutlineDelete />
               {t('common.remove')}

@@ -28,6 +28,7 @@ import {
 import { AddOnTree } from '../../classes/addon-tree';
 import { AddOnNode } from '../../interfaces/addon-node.interface';
 import { store, setStore } from '../../store/store';
+import { isNetworkStaff } from '../../utils/network-staff';
 import { baseUrl } from '../../env';
 import { TbChartHistogram, TbRobot, TbRss, TbBolt } from 'solid-icons/tb';
 import { AiOutlineTeam, AiOutlineTags } from 'solid-icons/ai';
@@ -452,46 +453,51 @@ const SidePanel: Component<{ addons: AddOnTree }> = (props) => {
             />
           </Show>
 
-          {/* Network Admin Section - only visible to network admins */}
-          <Show when={store.network.isAdmin}>
+          {/* Network section: admins see every page; for managers the
+              Network link opens Organizations, their only page. */}
+          <Show when={isNetworkStaff()}>
             <div class="network-admin-section">
               <div class="section-divider"></div>
               <PanelItem
-                to="/network"
+                to={
+                  store.network.isAdmin ? '/network' : '/network/organizations'
+                }
                 text={t('sidebar.network')}
                 level={0}
                 icon={BsBuilding}
               />
-              <PanelItem
-                to="/network/settings"
-                text={t('sidebar.networkSettings')}
-                level={1}
-                icon={IoSettingsOutline}
-              />
-              <PanelItem
-                to="/network/organizations"
-                text={t('sidebar.networkOrganizations')}
-                level={1}
-                icon={RiEditorOrganizationChart}
-              />
-              <PanelItem
-                to="/network/users"
-                text={t('sidebar.networkUsers')}
-                level={1}
-                icon={IoPersonOutline}
-              />
-              <PanelItem
-                to="/network/widgets"
-                text={t('sidebar.networkWidgets')}
-                level={1}
-                icon={FiGrid}
-              />
-              <Show when={addonsNetworkTree}>
-                <SidePanelTree
-                  node={addonsNetworkTree!}
-                  level={0}
-                  basePath="/network"
+              <Show when={store.network.isAdmin}>
+                <PanelItem
+                  to="/network/settings"
+                  text={t('sidebar.networkSettings')}
+                  level={1}
+                  icon={IoSettingsOutline}
                 />
+                <PanelItem
+                  to="/network/organizations"
+                  text={t('sidebar.networkOrganizations')}
+                  level={1}
+                  icon={RiEditorOrganizationChart}
+                />
+                <PanelItem
+                  to="/network/users"
+                  text={t('sidebar.networkUsers')}
+                  level={1}
+                  icon={IoPersonOutline}
+                />
+                <PanelItem
+                  to="/network/widgets"
+                  text={t('sidebar.networkWidgets')}
+                  level={1}
+                  icon={FiGrid}
+                />
+                <Show when={addonsNetworkTree}>
+                  <SidePanelTree
+                    node={addonsNetworkTree!}
+                    level={0}
+                    basePath="/network"
+                  />
+                </Show>
               </Show>
             </div>
           </Show>
