@@ -111,6 +111,7 @@ defmodule Castmill.Widgets.Integrations.Fetchers.RssTest do
       assert data["feedLink"] == "https://news.example.com/"
       assert data["feedImage"] == "https://news.example.com/logo.png"
       assert data["feedLanguage"] == "en-us"
+      assert data["feedDirection"] == "ltr"
       assert data["feedFormat"] == "rss"
       assert is_integer(data["lastUpdated"])
 
@@ -256,6 +257,18 @@ defmodule Castmill.Widgets.Integrations.Fetchers.RssTest do
       assert Rss.initials("新浪新闻") == "新"
       assert Rss.initials("") == ""
       assert Rss.initials(nil) == ""
+    end
+  end
+
+  describe "direction/1" do
+    test "is rtl for right-to-left languages in any case or region" do
+      for tag <- ~w(ar AR ar-SA AR-sa fa-IR fa_IR he-IL iw ur-PK) do
+        assert Rss.direction(tag) == "rtl", tag
+      end
+
+      for tag <- ["en-us", "sv", "arn", "", nil] do
+        assert Rss.direction(tag) == "ltr", inspect(tag)
+      end
     end
   end
 

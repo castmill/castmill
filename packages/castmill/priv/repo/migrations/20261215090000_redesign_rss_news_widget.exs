@@ -135,6 +135,8 @@ defmodule Castmill.Repo.Migrations.RedesignRssNewsWidget do
     "feedFormat" => "string",
     "lastUpdated" => "number",
     "imageCount" => "number",
+    "feedInitials" => "string",
+    "feedDirection" => "string",
     "items" => %{
       "type" => "list",
       "items" => %{"type" => "map", "schema" => @item_schema}

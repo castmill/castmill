@@ -339,6 +339,23 @@ describe('RSS News template', function () {
     expect(tried).to.deep.equal([broken]);
   });
 
+  it('shows the stories while a photo is still loading', async () => {
+    const stalled = class {
+      complete = false;
+      naturalWidth = 0;
+      onload = null;
+      onerror = null;
+      src = '';
+    };
+    await withDom(async (root) => {
+      (globalThis as any).Image = stalled;
+      const started = Date.now();
+      await show(root, { feed_url: FEED });
+      expect(Date.now() - started).to.be.below(5000);
+      expect(texts(root, 'spotlight-headline')).to.deep.equal(['Headline 1']);
+    });
+  });
+
   it('falls back to the spotlight for payloads without positions', async () => {
     await withDom(async (root) => {
       await show(root, { feed_url: FEED, layout: 'frontpage' }, oldData);

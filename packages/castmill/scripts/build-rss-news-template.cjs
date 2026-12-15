@@ -196,13 +196,25 @@ const RTL_LANGUAGES = [
   'ur',
   'ur-pk',
 ];
+// The fetcher sets feedDirection from the language tag; payloads cached
+// before it did are matched on the tag in its usual spellings.
+const RTL_TAGS = {};
+RTL_LANGUAGES.forEach((tag) => {
+  const [lang, region] = tag.split('-');
+  const variants = region
+    ? [
+        `${lang}-${region}`,
+        `${lang}-${region.toUpperCase()}`,
+        `${lang}_${region.toUpperCase()}`,
+        `${lang.toUpperCase()}-${region.toUpperCase()}`,
+      ]
+    : [lang, lang.toUpperCase()];
+  variants.forEach((variant) => (RTL_TAGS[variant] = 'rtl'));
+});
 const DIRECTION = sw(
-  'data.feedLanguage',
-  RTL_LANGUAGES.reduce((acc, l) => {
-    acc[l] = 'rtl';
-    return acc;
-  }, {}),
-  'ltr',
+  'data.feedDirection',
+  { rtl: 'rtl', ltr: 'ltr' },
+  sw('data.feedLanguage', RTL_TAGS, 'ltr'),
 );
 
 // ---------------------------------------------------------------------------
@@ -1466,6 +1478,10 @@ const river = () =>
 // ---------------------------------------------------------------------------
 // 4. Poster: typographic, for feeds without photos
 
+// A square (108em × 108em) has no room for the tall stack: the number is
+// smaller, with the meta beside it, and the description shorter.
+const square = (style) => ({ filter: { '@shape': 'square' }, style });
+
 const posterStory = () =>
   group('poster-story', Object.assign({}, FILL, { overflow: 'hidden' }), [
     group(
@@ -1483,7 +1499,12 @@ const posterStory = () =>
           color: ACCENT,
         }),
       ],
-      { $styles: tall({ left: '9em', top: '6em' }) },
+      {
+        $styles: tall({ left: '9em', top: '6em' }).concat(
+          // Its own font size scales the number and its offsets.
+          square({ left: '15em', top: '11em', 'font-size': '0.6em' }),
+        ),
+      },
     ),
     group(
       'poster-meta',
@@ -1521,7 +1542,7 @@ const posterStory = () =>
           top: '56em',
           width: 'auto',
           right: '9em',
-        }),
+        }).concat(square({ left: '46em', top: '12em' })),
       },
     ),
     group(
@@ -1558,12 +1579,17 @@ const posterStory = () =>
           'poster-description-box',
           { 'flex-shrink': '0', height: '30em', overflow: 'hidden' },
           [description('poster-description', 3.5, 2.8, MUTED)],
-          { when: key('$.description') },
+          {
+            when: key('$.description'),
+            $styles: [square({ height: '15em' })],
+          },
         ),
       ],
       {
         animations: [entrance({ autoAlpha: 0, y: '4em', delay: 0.3 })],
-        $styles: tall({ left: '9em', right: '9em', top: '68em' }),
+        $styles: tall({ left: '9em', right: '9em', top: '68em' }).concat(
+          square({ top: '40em', bottom: '19em' }),
+        ),
       },
     ),
     group(
@@ -1645,6 +1671,7 @@ const tickerStory = () =>
         { when: key('$.pubDate') },
       ),
       text('ticker-headline', key('$.title', ''), {
+        direction: DIRECTION,
         height: 'auto',
         width: 'auto',
         'font-size': '34em',
@@ -1665,10 +1692,13 @@ const tickerStory = () =>
     ],
   );
 
+// The bar's label, fades and scrolling track are laid out left to right in
+// any language (an RTL track would place its stories out of view); only the
+// texts follow the feed's direction.
 const ticker = () =>
   group(
     'ticker',
-    Object.assign({}, ROW, FILL),
+    Object.assign({}, ROW, FILL, { direction: 'ltr' }),
     [
       group(
         'ticker-label',
@@ -1685,6 +1715,7 @@ const ticker = () =>
         [
           clock('ticker-clock', 40, ON_ACCENT),
           text('ticker-feed', key('data.feedTitle', ''), {
+            direction: DIRECTION,
             height: 'auto',
             width: 'auto',
             'max-width': '14em',

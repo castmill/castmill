@@ -54,6 +54,7 @@ defmodule Castmill.Widgets.Integrations.Fetchers.Rss do
         "lastUpdated" => 1735732800,
         "imageCount" => 1,
         "feedInitials" => "EN",
+        "feedDirection" => "ltr" | "rtl",
         "items" => [
           %{
             "id" => "https://example.com/story",
@@ -76,7 +77,8 @@ defmodule Castmill.Widgets.Integrations.Fetchers.Rss do
   item's 1-based place in the list and `imageCount` the number of items with
   an image (of the cached items, before `max_items` is applied).
   `feedInitials` abbreviates `feedTitle` (up to three letters, empty without
-  a title) for templates to brand image placeholders.
+  a title) for templates to brand image placeholders. `feedDirection` is the
+  writing direction of `feedLanguage` (any case or region, e.g. "ar-SA").
   """
   @behaviour Castmill.Widgets.Integrations.Fetcher
 
@@ -806,8 +808,29 @@ defmodule Castmill.Widgets.Integrations.Fetchers.Rss do
      feed
      |> Map.put("items", items)
      |> Map.put("imageCount", image_count)
-     |> Map.put("feedInitials", initials(feed["feedTitle"]))}
+     |> Map.put("feedInitials", initials(feed["feedTitle"]))
+     |> Map.put("feedDirection", direction(feed["feedLanguage"]))}
   end
+
+  @rtl_languages ~w(ar arc ckb dv fa he iw ps sd ug ur yi)
+
+  @doc """
+  The writing direction of a language tag: "rtl" for right-to-left languages
+  in any case and with any region or script subtag ("ar-SA", "FA_IR"), else
+  "ltr".
+  """
+  def direction(language) when is_binary(language) do
+    primary =
+      language
+      |> String.trim()
+      |> String.downcase()
+      |> String.split(["-", "_"], parts: 2)
+      |> hd()
+
+    if primary in @rtl_languages, do: "rtl", else: "ltr"
+  end
+
+  def direction(_language), do: "ltr"
 
   @leading_articles ~w(the a an le la les el los las der die das de het il lo)
 
