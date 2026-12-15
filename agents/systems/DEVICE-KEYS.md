@@ -88,6 +88,7 @@ extra=<purpose-specific, else empty>
 
 - **`meta` binds the key's policy fields.** `register`, `upgrade` and `rotate-new` carry the new key's `storage`, `derivation` and `min_os_release` (each `[a-z0-9._/-]*`, empty when absent), and `rotate-old` repeats them in `extra`, so the signing keys endorse them. The server stores exactly the signed values and rejects a request whose fields differ. Trusted signers (the Castmill OS identity service, the Android plugin, the Electron main process) fill these values themselves; a renderer or web view only carries the signed result.
 - **A host signature during registration** has no `device_id` yet: it signs over the output's `hardware_id`, like the registration signature. After the claim, `host` proofs use the `device_id`.
+- **The subject of a Castmill OS rotation or enroll.** For `rotate-old`, `rotate-new` and `enroll`, a Castmill OS device app passes its `device_id` to the identity service as the subject. The server rebuilds the message with the `device_id` of the session (or of the bearer token for `enroll`), so a different subject fails verification.
 
 - **The server rebuilds these bytes** from its own state: the stored `alg` and `kid`, an origin from its configured list, and the nonce it issued.
 - **The client signs the origin of the server URL it was configured or provisioned with**, normalized as lowercase `scheme://host[:port]` with the default port omitted. It never takes it from a server response, a redirect or `location.origin` (webOS `file://`, Android `https://localhost` and electron `loadFile` have no useful origin). Test vectors cover the normalization.
@@ -97,7 +98,7 @@ extra=<purpose-specific, else empty>
 
 ## Flows
 
-**Challenge.** `POST /device-auth/challenge {purpose, subject}` → `{versions: [1], nonce, accept}`, plus `active_kid` and `pending_kid` only for subjects in the Castmill OS `hardware_id` format (the only clients that choose between derivations, and their IDs aren't guessable). The shape is the same whether or not the subject exists. Rate-limited per IP with `Castmill.RateLimiter`. A 404 tells a newer player that the server is older: it stays on bearer.
+**Challenge.** `POST /device-auth/challenge {purpose, subject}` → `{versions: [1], nonce, accept}`, plus `active_kid`, `pending_kid` and `host_kid` (the pinned host key of that `pc_id`) only for subjects in the Castmill OS `hardware_id` format (the only clients that choose between derivations, and their IDs aren't guessable). The shape is the same whether or not the subject exists. Rate-limited per IP with `Castmill.RateLimiter`. A 404 tells a newer player that the server is older: it stays on bearer.
 
 **Registration (pairing).**
 
@@ -134,6 +135,8 @@ extra=<purpose-specific, else empty>
 
 Until the commit the device keeps both keys, so a lost response can't strand it.
 
+**A Castmill OS host key** rotates over a session of any record under that `pc_id` (subject = that record's `device_id`). Both keys are derived by the identity service, so it commits in the rotation transaction: the old host key becomes `retired(rotated)` and the pin of every record and tombstone under that `pc_id` moves to the new key. The once-a-day limit applies per host. Later challenges name it as `host_kid`.
+
 **Cascades.** Revoking a key, opening or completing a recovery, forbidding an algorithm or deleting the device revokes every `pending` key of that device in the same transaction.
 
 **Recovery, for keys that died with app data.** PR 1 makes the window owner-opened, single use, at most 24 hours per device or 7 days in bulk, admin or manager only, and audited. With keys:
@@ -164,7 +167,7 @@ A Pi that only lost its output key, with an intact root, uses the next derivatio
 
 **Existing sessions follow policy and key changes.** A session names its key (`key_id`) and scope, and every use (`verify_device_token`, each channel join) re-reads the key's status and the organization's current minimum, so a scope granted before a policy change is narrowed (`full` to `maintain`) or refused on the next use rather than lasting until expiry. Raising the minimum, passing `required_by`, forbidding an algorithm or revoking a key also broadcasts on the affected credentials' topics after commit, so open channels stop and rejoin with the scope that applies now.
 
-**Castmill OS extras** (ADR-0016): the per-PC enroll (`purpose=enroll`, from a claimed record with that `pc_id`, same organization), host pinning, `persist` and `otp_allowed` in the login answer, a host lookup that returns the `pc_id` bound to a host key, `min_os_release` per key with OS targets below the active key's refused, and `maintain` sessions for a key `retired(rotated)` with storage `os_root`, unless the device has had a `tpm` key.
+**Castmill OS extras** (ADR-0016): the per-PC enroll (`purpose=enroll`, from a claimed record with that `pc_id`, same organization), sent only when the agent reports `auth_upgrade_ready` (both slots resolve port keys), host pinning, a `duplicate` answer to an enroll from another host key once a `pc_id`'s host key is pinned (nothing changes on the pinned records) and to a bearer login whose token matches the retired-token fingerprint of a record under a pinned `pc_id` (which also sets `key_conflict`), `persist` and `otp_allowed` in the login answer, a host lookup, `GET /device-auth/hosts/<host kid>` → `{pc_id}` from a claimed record or tombstone that pins that host key, 404 otherwise (never from pending registrations), rate-limited per IP like the challenge. A Pi that lost its disk copy uses it to get back a legacy `pc_id`, which OTP doesn't hold. Also `min_os_release` per key and per enrolled PC, with OS targets below either refused, and `maintain` sessions for a key `retired(rotated)` with storage `os_root`, unless the device has had a `tpm` key.
 
 ## Platforms
 
@@ -181,7 +184,7 @@ Every web-based client picks an algorithm by calling `generateKey` and a test si
 | Legacy adapter on Crosswalk 23 (Chromium 53) | ESP256 if the probe passes, else bearer | `webcrypto_nx` | no reinstall: the adapter JS comes from the server |
 | webOS 3.x (Chromium 38), WebKit webOS, no secure context | bearer | | RS256 after a probe (decision 1) |
 
-- **Castmill OS:** the bridge exposes `auth_keys`, `auth_sign` (register, login, upgrade only), `auth_rotate`, `auth_enroll` and `auth_persist`. The agent's identity service picks keys and builds messages; the renderer only carries them.
+- **Castmill OS:** the bridge exposes `auth_keys`, `auth_sign` (register, login, upgrade only), `auth_rotate`, `auth_enroll` and `auth_persist`; `auth_rotate` and `auth_enroll` take the subject. `auth_sign` carries the challenge's `kid` and `host_kid` to the identity service, which signs with that derivation or refuses. The agent's identity service picks keys and builds messages; the renderer only carries them.
 - **Electron:** the key is software everywhere. On Linux and macOS the file is 0600; on Windows `chmod` does nothing, so it relies on the profile's ACL plus `safeStorage` (DPAPI), which protects only against other Windows users. Signing stays in the main process behind `signAuth`.
 - **Android:** new methods on `CastmillPlugin` (`getKeyCapabilities`, `generateKey`, `signAuth`, `hasKey`, `deleteKey`), Java, no dependencies, on a background thread. Aliases are versioned (`castmill-device-key-v1`). A recorded alias whose key is missing counts as no key. Set `android:allowBackup="false"`. Ed25519 is not used: StrongBox doesn't support it.
 - **Andromote** reads the player's bearer token from `CapacitorStorage.xml` to enroll. The server PR ships a single-use enroll ticket endpoint (1 hour, requested over a session). The Android player upgrades to a key only when the server lists the ticket endpoint and andromote, if installed, advertises ticket support. Andromote's `enrollment_secret` moves to a key in a later PR.
