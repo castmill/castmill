@@ -145,6 +145,7 @@ defmodule Castmill.Widgets.Integrations.Fetchers.RssTest do
       # Positions follow the sorted list; four of the five items have images.
       assert Enum.map(data["items"], & &1["position"]) == [1, 2, 3, 4, 5]
       assert data["imageCount"] == 4
+      assert data["feedInitials"] == "EN"
 
       assert content_only["description"] == "Body text only in content"
       assert content_only["image"] == "https://news.example.com/articles/images/photo.jpg"
@@ -240,6 +241,18 @@ defmodule Castmill.Widgets.Integrations.Fetchers.RssTest do
         assert {:error, :blocked_host, %{}} =
                  Rss.fetch(%{}, %{"feed_url" => "http://169.254.169.254/latest/meta-data"})
       end)
+    end
+  end
+
+  describe "initials/1" do
+    test "abbreviates feed titles for image placeholders" do
+      assert Rss.initials("The Northern Courier") == "NC"
+      assert Rss.initials("BBC News") == "BBC"
+      assert Rss.initials("U.S. News") == "US"
+      assert Rss.initials("Aftonbladet") == "A"
+      assert Rss.initials("新浪新闻") == "新"
+      assert Rss.initials("") == ""
+      assert Rss.initials(nil) == ""
     end
   end
 

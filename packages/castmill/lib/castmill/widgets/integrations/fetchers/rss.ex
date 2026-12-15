@@ -53,6 +53,7 @@ defmodule Castmill.Widgets.Integrations.Fetchers.Rss do
         "feedFormat" => "rss" | "rdf" | "atom" | "json",
         "lastUpdated" => 1735732800,
         "imageCount" => 1,
+        "feedInitials" => "EN",
         "items" => [
           %{
             "id" => "https://example.com/story",
@@ -74,6 +75,8 @@ defmodule Castmill.Widgets.Integrations.Fetchers.Rss do
   String fields are always present (empty when unknown). `position` is the
   item's 1-based place in the list and `imageCount` the number of items with
   an image (of the cached items, before `max_items` is applied).
+  `feedInitials` abbreviates `feedTitle` (up to three letters, empty without
+  a title) for templates to brand image placeholders.
   """
   @behaviour Castmill.Widgets.Integrations.Fetcher
 
@@ -799,8 +802,51 @@ defmodule Castmill.Widgets.Integrations.Fetchers.Rss do
 
     image_count = Enum.count(items, &(&1["image"] not in [nil, ""]))
 
-    {:ok, feed |> Map.put("items", items) |> Map.put("imageCount", image_count)}
+    {:ok,
+     feed
+     |> Map.put("items", items)
+     |> Map.put("imageCount", image_count)
+     |> Map.put("feedInitials", initials(feed["feedTitle"]))}
   end
+
+  @leading_articles ~w(the a an le la les el los las der die das de het il lo)
+
+  @doc """
+  The initials of a feed title: an acronym that starts it ("BBC News" is
+  "BBC"), else the first letters of its first two words, after a leading
+  article ("The Northern Courier" is "NC"). Titles without spaces, such as
+  Chinese or Japanese ones, give their first character.
+  """
+  def initials(title) when is_binary(title) do
+    words = Regex.scan(~r/[\p{L}\p{N}][\p{L}\p{N}'’.&-]*/u, title) |> List.flatten()
+
+    words =
+      case words do
+        [first, _ | _] = all ->
+          if String.downcase(first) in @leading_articles, do: tl(all), else: all
+
+        all ->
+          all
+      end
+
+    case words do
+      [] ->
+        ""
+
+      [first | rest] ->
+        acronym = String.replace(first, ~r/[^\p{L}\p{N}]/u, "")
+
+        if acronym =~ ~r/^\p{Lu}{2,3}$/u do
+          acronym
+        else
+          [first | Enum.take(rest, 1)]
+          |> Enum.map_join(&String.first/1)
+          |> String.upcase()
+        end
+    end
+  end
+
+  def initials(_title), do: ""
 
   defp deduplicate_items(items) do
     {items, _seen} =

@@ -296,6 +296,49 @@ describe('RSS News template', function () {
     });
   });
 
+  it('shows the feed initials for a photo that fails, without retrying it', async () => {
+    const broken = 'https://example.com/broken.jpg';
+    const payload = {
+      ...data,
+      feedInitials: 'EN',
+      items: [story(1, broken), story(2), story(3)],
+    };
+    const tried: string[] = [];
+    const failingImage = class {
+      complete = false;
+      naturalWidth = 0;
+      onload = null;
+      onerror: ((event?: unknown) => void) | null = null;
+      private url = '';
+      get src() {
+        return this.url;
+      }
+      set src(url: string) {
+        this.url = url;
+        if (!url) return;
+        tried.push(url);
+        setTimeout(() => this.onerror?.(), 0);
+      }
+    };
+    const showBroken = () =>
+      withDom(async (root) => {
+        (globalThis as any).Image = failingImage;
+        // Resolves only once every image reported ready.
+        await show(root, { feed_url: FEED }, payload);
+        await settle();
+
+        const photo = elements(root, 'spotlight-photo')[0] as HTMLElement;
+        expect(photo.style.backgroundImage).to.equal('');
+        expect(photo.style.backgroundColor).to.equal('transparent');
+        expect(texts(root, 'spotlight-photo-initials')).to.deep.equal(['EN']);
+      });
+
+    await showBroken();
+    expect(tried).to.deep.equal([broken]);
+    await showBroken();
+    expect(tried).to.deep.equal([broken]);
+  });
+
   it('falls back to the spotlight for payloads without positions', async () => {
     await withDom(async (root) => {
       await show(root, { feed_url: FEED, layout: 'frontpage' }, oldData);

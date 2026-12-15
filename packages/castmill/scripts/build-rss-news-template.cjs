@@ -267,16 +267,101 @@ const lineText = (name, value, style, size, extra) =>
     ),
     { opts: { text: value, autofit: { baseSize: size, maxSize: size } } },
   );
+/**
+ * A story photo. It is `optional`: players that can't load it (e.g. an
+ * untrusted certificate on an old device) turn it transparent instead of
+ * holding the page, which shows the `photoPlaceholder` behind it. While it
+ * loads, it is drawn on the page background, hiding the placeholder.
+ */
 const image = (name, url, style, extra) =>
   Object.assign(
     {
       type: 'image',
       name,
-      opts: { url, size: 'cover', motion: MOTION, duration: PAGE_MS },
-      style: Object.assign({ overflow: 'hidden' }, style),
+      opts: {
+        url,
+        size: 'cover',
+        motion: MOTION,
+        duration: PAGE_MS,
+        optional: true,
+      },
+      style: Object.assign(
+        { overflow: 'hidden', 'background-color': BG },
+        style,
+      ),
     },
     extra,
   );
+/** Still photos: a crawl has no pages. */
+const stillImage = (name, url, style) =>
+  Object.assign(image(name, url, style), {
+    opts: { url, size: 'cover', optional: true },
+  });
+/**
+ * Shown where a photo failed to load: the accent with the feed's initials,
+ * `size` sets the badge's size and `place` its position.
+ */
+// A `wash` below 1 lays the accent thinly over the page background, for
+// full-bleed photos where a solid accent would shout. `badgeStyles` moves the
+// badge on some screen shapes.
+const photoPlaceholder = (name, size, place, wash = 1, badgeStyles) =>
+  group(
+    `${name}-placeholder`,
+    Object.assign({}, FILL, {
+      'background-color': wash < 1 ? BG : ACCENT,
+      'background-image':
+        'linear-gradient(135deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0) 50%, rgba(0,0,0,0.18) 100%)',
+      'font-size': `${size}em`,
+    }),
+    [
+      ...(wash < 1
+        ? [
+            group(
+              `${name}-wash`,
+              Object.assign({}, FILL, {
+                'background-color': ACCENT,
+                opacity: String(wash),
+              }),
+              [],
+            ),
+          ]
+        : []),
+      group(
+        `${name}-badge`,
+        Object.assign(
+          {},
+          ROW,
+          {
+            position: 'absolute',
+            'justify-content': 'center',
+            'min-width': '2.4em',
+            height: '2.4em',
+            padding: '0 0.5em',
+            'box-sizing': 'border-box',
+            'border-radius': '0.45em',
+            'background-color': ON_ACCENT,
+          },
+          place,
+        ),
+        [
+          text(`${name}-initials`, key('data.feedInitials', ''), {
+            color: ACCENT,
+            'font-family': SANS,
+            'font-size': '0.95em',
+            'font-weight': '800',
+            'letter-spacing': '-0.02em',
+            'line-height': '1',
+            'white-space': 'nowrap',
+          }),
+        ],
+        Object.assign(
+          { when: key('data.feedInitials') },
+          badgeStyles ? { $styles: badgeStyles } : {},
+        ),
+      ),
+    ],
+  );
+const BOTTOM_LEFT = { left: '0.6em', bottom: '0.6em' };
 
 const FILL = {
   position: 'absolute',
@@ -626,7 +711,21 @@ const spotlightStory = () =>
     group(
       'spotlight-photo-box',
       FILL,
-      [image('spotlight-photo', key('$.image', ''), FILL)],
+      [
+        photoPlaceholder(
+          'spotlight-photo',
+          3,
+          { right: '1.4em', top: '1.4em' },
+          0.22,
+          tall({
+            right: 'auto',
+            top: '50%',
+            left: '50%',
+            transform: 'translate(-50%, -50%)',
+          }),
+        ),
+        image('spotlight-photo', key('$.image', ''), FILL),
+      ],
       { when: HAS_PHOTO, $styles: tall({ height: '58%' }) },
     ),
     group(
@@ -880,7 +979,10 @@ const frontLead = () =>
           overflow: 'hidden',
           'margin-bottom': '3.2em',
         },
-        [image('front-lead-photo', key('$.image', ''), FILL)],
+        [
+          photoPlaceholder('front-lead-photo', 2.4, BOTTOM_LEFT),
+          image('front-lead-photo', key('$.image', ''), FILL),
+        ],
         { when: HAS_PHOTO },
       ),
       kicker('front-lead-kicker', 2, ACCENT, MUTED),
@@ -924,7 +1026,10 @@ const frontSide = () =>
           'margin-right': '3.6em',
           'margin-left': '0',
         },
-        [image('front-side-photo', key('$.image', ''), FILL)],
+        [
+          photoPlaceholder('front-side-photo', 2.2, BOTTOM_LEFT),
+          image('front-side-photo', key('$.image', ''), FILL),
+        ],
         { when: HAS_PHOTO },
       ),
       group(
@@ -1157,11 +1262,8 @@ const riverStory = () =>
           overflow: 'hidden',
         },
         [
-          Object.assign(
-            image('river-photo', key('$.image', ''), FILL),
-            // A crawl has no pages: the photos stay still.
-            { opts: { url: key('$.image', ''), size: 'cover' } },
-          ),
+          photoPlaceholder('river-photo', 2.2, BOTTOM_LEFT),
+          stillImage('river-photo', key('$.image', ''), FILL),
         ],
         { when: HAS_PHOTO, $styles: tall({ width: '24em', height: '24em' }) },
       ),
@@ -1495,9 +1597,12 @@ const tickerStory = () =>
           'margin-left': '0',
         },
         [
-          Object.assign(image('ticker-photo', key('$.image', ''), FILL), {
-            opts: { url: key('$.image', ''), size: 'cover' },
+          photoPlaceholder('ticker-photo', 11, {
+            left: '50%',
+            top: '50%',
+            transform: 'translate(-50%,-50%)',
           }),
+          stillImage('ticker-photo', key('$.image', ''), FILL),
         ],
         { when: HAS_PHOTO },
       ),

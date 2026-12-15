@@ -41,7 +41,8 @@
         "size",
         "autozoom",
         "duration",
-        "motion"
+        "motion",
+        "optional"
       ],
       "requiresOpts": true,
       "animations": true

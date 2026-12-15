@@ -35,11 +35,20 @@ export interface ImageComponentOptions {
   fallbackUrl?: string;
   /** Slow zoom/pan during the display time. See motion.ts. */
   motion?: MotionOptions;
+  /**
+   * An optional image never blocks playback. If it can't be loaded, the
+   * component becomes transparent (showing what the template draws behind
+   * it, e.g. a placeholder) and the URL is not tried again this session.
+   */
+  optional?: boolean;
 }
 
 const DEFAULT_IMAGE_DURATION = 10000;
 const IMAGE_RETRY_MS = 5000;
 const IMAGE_RETRY_MAX_MS = 60000;
+
+// Optional images that failed to load; skipped until the player reloads.
+const failedOptionalImages = new Set<string>();
 
 export const getImageBackgroundSize = (opts: ImageComponentOptions) =>
   opts.autozoom === true || opts.autozoom === 'true'
@@ -96,6 +105,9 @@ export class ImageComponent implements TemplateComponent {
       motion: resolveMotion(opts.motion, (option) =>
         resolveOption(option, config, context, globals)
       ),
+      optional:
+        String(resolveOption(opts.optional, config, context, globals)) ===
+        'true',
     };
   }
 }
@@ -125,6 +137,7 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
   // With motion, the image is drawn on a layer that moves inside this
   // element, which clips it.
   const [motionLayer, setMotionLayer] = createSignal<HTMLDivElement>();
+  const [failed, setFailed] = createSignal(false);
 
   const stopObserving = props.globals.observeWidgetPlayback?.(() => {
     if (!pending) return;
@@ -152,7 +165,9 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
   });
 
   const frameStyle = createMemo((): JSX.CSSProperties => {
-    const style = merged();
+    const style = failed()
+      ? { ...merged(), 'background-color': 'transparent' }
+      : merged();
     return motion()
       ? { ...style, overflow: 'hidden', position: style.position || 'relative' }
       : style;
@@ -217,6 +232,7 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
     preparation = undefined;
     pending = undefined;
     props.globals.setPlaybackBlocked?.(loadBlock);
+    setFailed(false);
     if (!target) return;
     // Only the layer shows the image while there is motion.
     if (layer?.parentElement) layer.parentElement.style.backgroundImage = '';
@@ -227,6 +243,23 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
         hasReportedReady = true;
         props.onReady();
       }
+      return;
+    }
+
+    const reportReady = () => {
+      if (!hasReportedReady) {
+        hasReportedReady = true;
+        props.onReady();
+      }
+    };
+    const giveUp = () => {
+      target.style.backgroundImage = '';
+      setFailed(true);
+      reportReady();
+    };
+    const optional = !!props.opts.optional;
+    if (optional && failedOptionalImages.has(sourceUrl)) {
+      giveUp();
       return;
     }
 
@@ -274,10 +307,7 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
           loading.release();
           preparation = undefined;
           if (retries) props.globals.setPlaybackBlocked?.(loadBlock);
-          if (!hasReportedReady) {
-            hasReportedReady = true;
-            props.onReady();
-          }
+          reportReady();
         })
         .catch((error) => {
           if (currentLoad !== loadId) return;
@@ -287,6 +317,11 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
           if (!retries) {
             console.warn('Image could not be loaded', error);
             props.globals.reportError?.({ category: 'media-load', error });
+          }
+          if (optional) {
+            failedOptionalImages.add(sourceUrl);
+            giveUp();
+            return;
           }
           props.globals.setPlaybackBlocked?.(loadBlock, {
             category: 'media-load',

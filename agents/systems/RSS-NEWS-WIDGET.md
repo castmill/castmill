@@ -70,12 +70,23 @@ pace on every screen size.
 
 ## Data contract
 
-The fetcher emits `feedTitle`, `feedLanguage`, `imageCount` (the number of
+The fetcher emits `feedTitle`, `feedInitials` (one to three letters from the
+feed title, for photo placeholders), `feedLanguage`, `imageCount` (the number of
 cached items with an image) and `items`, each with `position` (1-based),
 `title`, `description`, `image`, `categories`, `pubDate` and
 `pubDateFormatted`. Right-to-left `feedLanguage`s (Arabic, Persian, Hebrew,
 Urdu) mirror the layout. The front page needs `position`: payloads cached before
 the fetcher emitted it show the spotlight instead, until the next fetch.
+
+## Photos that fail
+
+Photos are `optional` images over a placeholder: the accent colour with the
+feed initials in a badge (on the spotlight, a faint accent wash, with the
+badge centred on tall screens). A photo that fails to load (for example a
+certificate an old Android player doesn't trust) shows the placeholder and
+doesn't hold the page; the player doesn't try that URL again until it
+restarts. Payloads cached before `feedInitials` show the placeholder without
+the badge.
 
 ## Old players
 
@@ -89,6 +100,8 @@ the fetcher emitted it show the spotlight instead, until the next fetch.
 - The CSS avoids grid, `gap`, `var()`, `clamp()`, filters and `#rrggbbaa`,
   and only transforms and opacity are animated.
 - The font is optional: players that can't load it use the system serif.
+- Players without optional images keep retrying a photo that fails and hold
+  the page meanwhile, as before.
 - Chrome 83 WebViews (Android 11 players) paint an animated GPU layer (a Ken
   Burns photo or a scroller) over later siblings in a rotated (portrait)
   player. The overlays therefore have `transform: translateZ(0)` (`LAYER` in
