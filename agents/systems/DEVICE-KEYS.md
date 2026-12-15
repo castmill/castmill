@@ -91,7 +91,7 @@ extra=<purpose-specific, else empty>
 
 - **The server rebuilds these bytes** from its own state: the stored `alg` and `kid`, an origin from its configured list, and the nonce it issued.
 - **The client signs the origin of the server URL it was configured or provisioned with**, normalized as lowercase `scheme://host[:port]` with the default port omitted. It never takes it from a server response, a redirect or `location.origin` (webOS `file://`, Android `https://localhost` and electron `loadFile` have no useful origin). Test vectors cover the normalization.
-- **Nonces** are 32 random bytes, single use, valid for 120 seconds, bound to `(purpose, subject)`.
+- **Nonces** are 32 random bytes, single use, valid for 120 seconds, bound to `(purpose, subject)`. A request that carries two signatures (rotation: `sig_old` and `sig_new`) signs both over the same nonce; their `purpose` lines differ (`rotate-old`, `rotate-new`), so neither signature can stand in for the other. The server verifies both and only then consumes the nonce once, in the same transaction as the write, so a failed or partial request leaves nothing reusable and a replay finds the nonce gone.
 - **No timestamps.** Signage clocks are often wrong before NTP.
 - **Shared test vectors** in `packages/castmill/test/fixtures/device_auth_vectors.json`, copied into the TypeScript, Go and Java tests.
 
@@ -152,9 +152,11 @@ An old key is never brought back, and a record that had a key never gets a beare
 - a revoked or retired key is used after the change;
 - a key that was idle for weeks logs in from a network the device never used.
 
-The alert offers "Revoke key". On Castmill OS, revoking an output key whose root is intact is followed by an owner-approved recovery that binds a key with the next derivation label (ADR-0016 decision 4): whoever holds only the old key can't derive the new one. A stolen root (someone booted their own media) needs a new root, also through the owner window.
+The alert offers "Revoke key". On Castmill OS, revoking an output key whose root is intact is followed by an owner-approved recovery that binds a key with the next derivation label (ADR-0016 decision 4): whoever holds only the old key can't derive the new one. A stolen root (someone booted their own media, or a PC without a TPM whose root sits on its boot media, such as a Raspberry Pi) needs a new root: the device is reflashed, which generates one, and the owner approves its key through the recovery window by entering the pincode that screen shows. Recovery revokes every key derived from the old root, so the thief's derivations stop working however many labels they derive; until attestation exists, such PCs are treated as `os_root` without hardware protection and the dashboard says so.
 
 **Raising a minimum.** The organization minimum level comes with the policy PR. Before `required_by`, logins carry `upgrade` and `auth_attention = below_policy`. After it, sessions are `maintain`, so a device can still receive the app or OS update that lets it rotate. Devices that offer nothing better stay in "Needs attention".
+
+**Existing sessions follow policy and key changes.** A session names its key (`key_id`) and scope, and every use (`verify_device_token`, each channel join) re-reads the key's status and the organization's current minimum, so a scope granted before a policy change is narrowed (`full` to `maintain`) or refused on the next use rather than lasting until expiry. Raising the minimum, passing `required_by`, forbidding an algorithm or revoking a key also broadcasts on the affected credentials' topics after commit, so open channels stop and rejoin with the scope that applies now.
 
 **Castmill OS extras** (ADR-0016): the per-PC enroll (`purpose=enroll`, from a claimed record with that `pc_id`, same organization), host pinning, `persist` and `otp_allowed` in the login answer, a host lookup that returns the `pc_id` bound to a host key, `min_os_release` per key with OS targets below the active key's refused, and `maintain` sessions for a key `retired(rotated)` with storage `os_root`, unless the device has had a `tpm` key.
 
