@@ -310,6 +310,8 @@ yarn test i18n-context.test
 
 Translations are produced with machine assistance and checked automatically: `check-translations` (complete, no untranslated strings), matching `{{placeholders}}`, and the tests above. There is no separate native-speaker review before shipping a language; wrong or awkward strings are fixed as users report them. Keep terms consistent with the other languages (one word per concept: playlist, channel, device, widget, cache) and leave product and protocol names in Latin script (Castmill OS, Andromote, OAuth, CSS, API, and the HTTP keyword `Bearer`).
 
+Safety-critical strings get a second check against the English before a language ships: deletion and permanence warnings ("cannot be undone", "permanently"), revocation, passkeys, secrets and tokens, and the authentication instructions (`Authorization` header, `Bearer`). For Hebrew all 60 such strings were compared with the English when the language was added, and "token" is always טוקן.
+
 ## RTL (Right-to-Left) Support
 
 Arabic and Hebrew are the RTL languages. The system automatically:
