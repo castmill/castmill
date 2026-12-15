@@ -51,6 +51,14 @@ them are ignored, because `Schema.validate_data` only reads the schema's keys.
 
 `motion: still` turns off Ken Burns and cuts between pages instead of fading.
 
+The spotlight, front page and poster show a progress bar, one segment per
+page (up to 20, 12 on the front page; hidden for longer feeds). Earlier
+segments are full and the current one fills during the page, even with
+`motion: still`, because it tells the time left. Animations have fixed
+durations, so the fill moves over 60 s (the longest page) and is
+`calc(6000% / page_duration)` wide: it is full when the page ends. Faint
+segments are the ink at a lower opacity, so the bar binds its colours once.
+
 ## Making text fit
 
 Headlines autofit within fixed boxes. Descriptions autofit down to a readable
@@ -76,6 +84,8 @@ the fetcher emitted it show the spotlight instead, until the next fetch.
 - Players without `emSpeed` use `speed` (px/s), which is always set as well.
 - Players without the `fade` transition cut between pages.
 - Players without `paginated-list.activeOnly` render the classic list.
+- The progress fill's width uses `concat` (as old as `cond`) and `calc()`,
+  never `fmt`.
 - The CSS avoids grid, `gap`, `var()`, `clamp()`, filters and `#rrggbbaa`,
   and only transforms and opacity are animated.
 - The font is optional: players that can't load it use the system serif.

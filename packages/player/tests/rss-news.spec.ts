@@ -276,6 +276,26 @@ describe('RSS News template', function () {
     });
   });
 
+  it('fills the current progress segment over the page duration', async () => {
+    await withDom(async (root) => {
+      await show(root, { feed_url: FEED, page_duration: 15 });
+      await settle();
+
+      const segments = elements(root, 'spotlight-progress-track').flatMap(
+        (track) => Array.from(track.children).filter(shown)
+      );
+      expect(segments.length).to.equal(data.items.length);
+      const bars = Array.from(
+        root.querySelectorAll('[data-name$="-bar"]')
+      ).filter(shown) as HTMLElement[];
+      expect(bars.map((el) => el.getAttribute('data-name'))).to.deep.equal([
+        'spotlight-progress-fill-1-bar',
+      ]);
+      // A 60 s animation over a bar 4 times as wide as its segment.
+      expect(bars[0].style.width).to.equal('calc(400%)');
+    });
+  });
+
   it('falls back to the spotlight for payloads without positions', async () => {
     await withDom(async (root) => {
       await show(root, { feed_url: FEED, layout: 'frontpage' }, oldData);

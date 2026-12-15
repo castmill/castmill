@@ -473,41 +473,130 @@ const clock = (name, size, color, extra) =>
   );
 
 /**
- * Progress: one segment per story (or front page), up to `count`, filled up
- * to the current one. Static, so it is right on every player. Hidden when
+ * Progress: one segment per story (or front page), up to `count`. Earlier
+ * segments are full and the current one fills during the page. Hidden when
  * the feed has more stories than segments.
+ *
+ * Two rows of segments draw the bar's color: a faint track and, over it,
+ * the reached segments. The faint colors are the ink at these opacities, so
+ * the bar's color and opacity are bound once, not in every segment.
+ *
+ * Animations have fixed durations, so the fill moves over the longest page
+ * and is `MAX_PAGE_SECONDS / page_duration` times as wide as its segment:
+ * it is full when the page ends. It moves even with `motion: still`: it
+ * tells the time left.
  */
-const progress = (name, count, step, on, off, style) =>
-  group(
-    name,
-    Object.assign({}, ROW, { 'flex-shrink': '0', height: '0.44em' }, style),
+// `concat` is as old as `cond`; old players' engines support `calc`.
+const PROGRESS_FILL_WIDTH = {
+  concat: [`calc(${MAX_PAGE_SECONDS * 100}% / `, PAGE_SECONDS, ')'],
+};
+const FAINT_OPACITY = THEME(0.16, 0.14, 0.22);
+const PHOTO_FAINT_OPACITY = SHOWS_PHOTO(0.24, FAINT_OPACITY);
+const progress = (name, count, step, on, faint, style) => {
+  const row = Object.assign({}, ROW, FILL);
+  const segments = (part, segment) =>
     range(0, count - 1).map((k) =>
-      group(
-        `${name}-${k + 1}`,
-        {
-          flex: '1',
-          height: '100%',
-          'margin-left': k ? '0.9em' : '0',
-          'border-radius': '0.22em',
-          'background-color': cond(
-            '$.position',
-            { gte: k * step + 1 },
-            on,
-            off,
-          ),
-        },
-        null,
-        k ? { when: key(`data.items[${k * step}]`) } : undefined,
-      ),
-    ),
-    {
-      when: sw(
+      segment(k, `${name}-${part}-${k + 1}`, {
+        flex: '1',
+        height: '100%',
+        'margin-left': k ? '0.9em' : '0',
+        'border-radius': '0.22em',
+        // Segments past the feed's end stay out of the row (no `when`:
+        // the fills' animations must mount with the page).
+        display: k
+          ? sw(
+              `data.items[${k * step}].position`,
+              { [k * step + 1]: 'block' },
+              'none',
+            )
+          : 'block',
+      }),
+    );
+  return group(
+    name,
+    Object.assign({}, ROW, { 'flex-shrink': '0', height: '0.44em' }, style, {
+      position: 'relative',
+      color: on,
+      display: sw(
         `data.items[${count * step}].position`,
-        { [count * step + 1]: false },
-        true,
+        { [count * step + 1]: 'none' },
+        'flex',
       ),
-    },
+    }),
+    [
+      group(
+        `${name}-track`,
+        Object.assign({}, row, { opacity: faint }),
+        segments('track', (k, n, segment) =>
+          group(
+            n,
+            Object.assign(segment, { 'background-color': 'currentColor' }),
+          ),
+        ),
+      ),
+      group(
+        `${name}-fills`,
+        row,
+        segments('fill', (k, n, segment) => {
+          const current = range(k * step + 1, (k + 1) * step).reduce(
+            (acc, p) => {
+              acc[p] = 'block';
+              return acc;
+            },
+            {},
+          );
+          return group(
+            n,
+            Object.assign(segment, {
+              position: 'relative',
+              overflow: 'hidden',
+              'background-color': cond(
+                '$.position',
+                { gte: (k + 1) * step + 1 },
+                'currentColor',
+                'transparent',
+              ),
+            }),
+            [
+              group(
+                `${n}-bar`,
+                {
+                  position: 'absolute',
+                  left: '0',
+                  top: '0',
+                  width: PROGRESS_FILL_WIDTH,
+                  height: '100%',
+                  'border-radius': '0.22em',
+                  'background-color': 'currentColor',
+                  display: sw('$.position', current, 'none'),
+                },
+                null,
+                {
+                  animations: [
+                    {
+                      decorative: true,
+                      // Stays full while the page transitions out.
+                      coast: true,
+                      keyframes: [
+                        {
+                          from: {
+                            xPercent: -100,
+                            duration: MAX_PAGE_SECONDS,
+                            ease: 'none',
+                          },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ),
+            ],
+          );
+        }),
+      ),
+    ],
   );
+};
 
 /** A paginated list of the stories with page-local timelines (R2). */
 const stories = (name, pageSize, component, style, extra) =>
@@ -628,7 +717,13 @@ const spotlightStory = () =>
         width: '44%',
       }),
       [
-        progress('spotlight-progress', MAX_SEGMENTS, 1, PHOTO_INK, PHOTO_FAINT),
+        progress(
+          'spotlight-progress',
+          MAX_SEGMENTS,
+          1,
+          PHOTO_INK,
+          PHOTO_FAINT_OPACITY,
+        ),
         group(
           'spotlight-body',
           Object.assign({}, COLUMN, {
@@ -856,15 +951,15 @@ const frontSide = () =>
 
 // The page's stories come in one after another. A story fills one slot;
 // the animations stay outside the `when` so they play from the page's start.
-const frontSlot = (slot, style, tallStyle, children, delay) =>
+const frontSlot = (slot, style, tallStyle, children, delay, outside) =>
   group(
     `front-slot-${slot}`,
     Object.assign({ position: 'absolute' }, style),
-    [
+    (outside || []).concat([
       group(`front-slot-${slot}-content`, FILL, children, {
         when: IN_SLOT(slot),
       }),
-    ],
+    ]),
     {
       animations: [entrance({ autoAlpha: 0, delay })],
       $styles: tall(tallStyle),
@@ -877,24 +972,35 @@ const frontStory = () =>
       'lead',
       { left: '0', top: '0', width: '58%', height: '100%' },
       TALL_SLOT_LEAD,
+      [group('front-lead-wrap', FILL, [frontLead()])],
+      0.3,
       [
+        // Every story of the page has a lead slot; the page's first story
+        // draws the bar (outside the `when`, see progress).
         group(
           'front-progress-box',
-          { position: 'absolute', left: '0', top: '0', width: '172.4%' },
+          {
+            position: 'absolute',
+            left: '0',
+            top: '0',
+            width: '172.4%',
+            display: byPosition(
+              (p) => ((p - 1) % FRONT_PAGE_SIZE ? 'none' : 'block'),
+              'block',
+            ),
+          },
           [
             progress(
               'front-progress',
               MAX_FRONT_SEGMENTS,
               FRONT_PAGE_SIZE,
               INK,
-              FAINT,
+              FAINT_OPACITY,
             ),
           ],
           { $styles: tall({ width: '100%' }) },
         ),
-        group('front-lead-wrap', FILL, [frontLead()]),
       ],
-      0.3,
     ),
     frontSlot(
       'top',
@@ -1355,7 +1461,7 @@ const posterStory = () =>
             'margin-right': '4em',
           }),
         }),
-        progress('poster-progress', MAX_SEGMENTS, 1, INK, FAINT, {
+        progress('poster-progress', MAX_SEGMENTS, 1, INK, FAINT_OPACITY, {
           width: '30%',
         }),
       ],
