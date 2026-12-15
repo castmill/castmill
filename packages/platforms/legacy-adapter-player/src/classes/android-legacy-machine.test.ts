@@ -27,6 +27,7 @@ import {
   sendPlayerReady,
 } from '../android-legacy-api';
 vi.mock('../build-info', () => ({ BUILD_COMMIT: 'abcd1234' }));
+import { Logger } from '../utils';
 
 describe('AndroidLegacyMachine', () => {
   let machine: AndroidLegacyMachine;
@@ -139,7 +140,56 @@ describe('AndroidLegacyMachine', () => {
       hardware: 'mocked_model',
       chromiumVersion: undefined, // No user agent mocking in test environment
       userAgent: navigator.userAgent,
+      cryptoSubtle: expect.any(Boolean),
+      indexedDB: expect.any(Boolean),
+      secureContext: expect.any(Boolean),
     });
+  });
+
+  it('reports whether crypto.subtle and IndexedDB exist', async () => {
+    vi.stubGlobal('crypto', {});
+    const indexedDB = Object.getOwnPropertyDescriptor(window, 'indexedDB');
+    Object.defineProperty(window, 'indexedDB', {
+      configurable: true,
+      get() {
+        throw new Error('SecurityError');
+      },
+    });
+    try {
+      const info = await machine.getDeviceInfo();
+      expect(info.cryptoSubtle).toBe(false);
+      expect(info.indexedDB).toBe(false);
+    } finally {
+      if (indexedDB) Object.defineProperty(window, 'indexedDB', indexedDB);
+      else delete (window as any).indexedDB;
+    }
+
+    vi.stubGlobal('crypto', { subtle: {} });
+    (window as any).indexedDB = {};
+    try {
+      const info = await machine.getDeviceInfo();
+      expect(info.cryptoSubtle).toBe(true);
+      expect(info.indexedDB).toBe(true);
+    } finally {
+      delete (window as any).indexedDB;
+    }
+  });
+
+  it('never logs credentials, setting values or the hardware id', async () => {
+    const log = vi.spyOn(Logger.prototype, 'log');
+    try {
+      await machine.storeCredentials('{"device":{"token":"secret-token"}}');
+      await machine.getSetting('BASE_URL' as any);
+      await machine.getMachineGUID();
+      await machine.getDeviceInfo();
+
+      const logged = JSON.stringify(log.mock.calls);
+      expect(logged).not.toContain('secret-token');
+      expect(logged).not.toContain('mocked_value');
+      expect(logged).not.toContain('mocked_uuid');
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it('requests a native restart and schedules a browser reload fallback', async () => {

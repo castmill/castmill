@@ -262,6 +262,7 @@ defmodule Castmill.Workers.BullMQHelper do
       {"email", _} -> Castmill.Workers.EmailWorker
       {"feed_media", _} -> Castmill.Workers.FeedMediaDownloader
       {"maintenance", "feed_media_cleanup"} -> Castmill.Workers.FeedMediaCleanup
+      {"maintenance", "recovery_window_sweep"} -> Castmill.Workers.RecoveryWindowSweep
       _ -> raise "Unknown queue/job combination: queue=#{queue_str}, job_name=#{job_name}"
     end
   end

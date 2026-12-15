@@ -60,7 +60,13 @@ defmodule Castmill.Devices.Device do
     field(:token_hash, :string)
     field(:mode, :string, default: "normal")
     field(:schedule, :map)
-    field(:autorecover_until, :utc_datetime, default: ~U[9999-12-31 23:59:59Z])
+    # Until when a player that lost its credentials may recover this device
+    # (POST /registrations with its hardware id). Nil: recovery is closed.
+    # Only set by Castmill.Devices.open_recovery_window/3, for at most 24 hours.
+    field(:autorecover_until, :utc_datetime)
+    # When a recovery last gave the device a token; cleared, with the window,
+    # when the player joins with it (Castmill.Devices.complete_recovery/1).
+    field(:recovery_issued_at, :utc_datetime)
     # Castmill OS updates (Castmill.OsUpdates): the device's override of the
     # organization policy, and the last update status the device reported.
     field(:os_update, :map)
@@ -106,8 +112,7 @@ defmodule Castmill.Devices.Device do
       :volume,
       :info,
       :hardware_id,
-      :organization_id,
-      :autorecover_until
+      :organization_id
     ])
     |> validate_orientation(attrs)
     |> put_pass_hash()
@@ -146,7 +151,6 @@ defmodule Castmill.Devices.Device do
       :description,
       :orientation,
       :last_ip,
-      :token,
       :meta,
       :online,
       :last_online,
@@ -161,12 +165,16 @@ defmodule Castmill.Devices.Device do
       :info,
       :hardware_id,
       :organization_id,
-      :schedule,
-      :autorecover_until
+      :schedule
     ])
     |> validate_location()
     |> clear_stale_location_address(attrs)
     |> validate_orientation(attrs)
+  end
+
+  def credential_changeset(device, token) when is_binary(token) do
+    device
+    |> change(token: token)
     |> put_pass_hash()
   end
 

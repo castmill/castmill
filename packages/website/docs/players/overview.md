@@ -52,7 +52,7 @@ Each player identifies its hardware with a stable ID:
 - Android players use the device identifier reported by Android.
 - The browser player generates a random ID and stores it in the browser's local storage.
 
-If a registered player loses its stored credentials, for example after its application data is cleared, it requests a pincode again. The server recognizes the hardware ID and restores the existing registration automatically when the request comes from the device's last known IP address, or when **Recover lost settings** is enabled on the device's **Maintenance** tab. Otherwise the screen shows **Automatic recovery is blocked** until you enable recovery in the dashboard.
+If a registered player loses its stored credentials, for example after its application data is cleared, it requests a pincode again. Hardware IDs can be guessed on some platforms, so the server restores the existing registration only while an organization admin or device manager allows recovery on the device's **Maintenance** tab (for at most 24 hours, and once). Otherwise the screen shows **Automatic recovery is blocked** until recovery is allowed.
 
 When you delete a device in the dashboard, an online player shows **Device removed, resetting**, clears its credentials and cache, and returns to the registration screen.
 

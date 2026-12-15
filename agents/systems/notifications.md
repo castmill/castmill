@@ -159,6 +159,8 @@ Helper functions for common notification events:| GET | `/notifications/unread_c
 
 - `notify_device_registration/4` - Notify organization about new device (with optional role filter)
 
+- `notify_device_recovered/3` - Notify admins and device managers that a player that lost its credentials recovered a screen during its recovery window (type `device_recovered`, level `:security`: emailed to admins; 🔑 in the dashboard)
+
 - `notify_device_removal/2` - Notify organization about device removal**Query Parameters** (for GET /notifications):
 
 - `notify_media_transcoded/4` - Notify user when media transcoding completes- `page` (default: 1): Page number
@@ -654,6 +656,8 @@ Castmill.Notifications.Events.notify_invitation_accepted(})
 - `device_registration` - New device registered
 
 For custom events, use the context functions directly:- `device_removal` - Device removed
+
+- `device_recovered` - A screen was recovered during its recovery window
 
 - `media_transcoded` - Media transcoding completed
 

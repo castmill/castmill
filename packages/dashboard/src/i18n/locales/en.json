@@ -1541,16 +1541,16 @@
       "upToDate": "Up to date ({{version}})",
       "actionNotSupported": "Not supported.",
       "offlineMessage": "Device is offline, so no commands can be sent to it",
-      "autorecoveryUpdated": "Autorecovery has been updated",
-      "autorecoveryUpdateFailed": "Failed to update autorecovery",
+      "autorecoveryUpdated": "Recovery setting updated",
+      "autorecoveryUpdateFailed": "Could not update the recovery setting",
       "edit": "Edit",
-      "enableForOneHour": "Enable for one hour",
-      "enableForever": "Enable forever",
-      "disable": "Disable",
-      "recoverLostSettingsLabel": "Recover lost settings",
-      "disabled": "Disabled",
-      "enabledMinutesRemaining": "Enabled ({{minutes}} minutes remaining)",
-      "enabledForever": "Enabled forever",
+      "enableForOneHour": "Allow for 1 hour",
+      "enableForOneDay": "Allow for 24 hours",
+      "disable": "Close",
+      "recoverLostSettingsLabel": "Allow recovery",
+      "disabled": "Not allowed",
+      "enabledMinutesRemaining": "Allowed ({{minutes}} minutes remaining)",
+      "enabledHoursRemaining": "Allowed ({{hours}} hours remaining)",
       "run": "Run",
       "commandSent": "Command sent to the device",
       "commandFailed": "Could not send the command: {{error}}",
@@ -1558,7 +1558,8 @@
       "contentGroupDescription": "Recover playback without restarting the hardware.",
       "systemGroup": "System",
       "systemGroupDescription": "Updates and restarts. The screen may be blank for a while.",
-      "recoverLostSettingsDescription": "Allows this player to reconnect from a different IP address if it loses its credentials."
+      "recoverLostSettingsDescription": "Lets this screen reconnect if its player lost its stored credentials, e.g. after the app was reinstalled. It closes after the first recovery or when the time runs out.",
+      "recoveryNotPermitted": "Only organization admins and device managers can allow recovery."
     },
     "cache": {
       "title": "Device Cache",
@@ -1996,6 +1997,10 @@
         "deviceRemoval": {
           "title": "Device Removed",
           "description": "Device '{{device_name}}' has been removed"
+        },
+        "deviceRecovered": {
+          "title": "Screen recovered",
+          "description": "Screen '{{device_name}}' was recovered by a player that had lost its credentials"
         },
         "mediaTranscoded": {
           "title": "Media Transcoding Complete",

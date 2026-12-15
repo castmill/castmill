@@ -43,6 +43,14 @@ defmodule Castmill.Authorization.PermissionsTest do
           do: refute(Permissions.can?(role, :devices, :remote_access))
     end
 
+    test "only admins and device managers may allow a device's recovery" do
+      for role <- [:admin, :device_manager],
+          do: assert(Permissions.can?(role, :devices, :recover))
+
+      for role <- [:manager, :member, :editor, :publisher, :guest],
+          do: refute(Permissions.can?(role, :devices, :recover))
+    end
+
     test "member has limited access to channels and devices" do
       assert Permissions.can?(:member, :channels, :list)
       assert Permissions.can?(:member, :channels, :show)

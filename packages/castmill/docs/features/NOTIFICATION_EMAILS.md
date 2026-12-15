@@ -8,7 +8,7 @@ Every notification type has a level:
 
 | Level | Emailed to | Types |
 |---|---|---|
-| Security | the organization's admins | `device_registration`, `device_removal`, `invitation_accepted`, `member_removed` |
+| Security | the organization's admins | `device_registration`, `device_removal`, `device_recovered`, `invitation_accepted`, `member_removed` |
 | Alert | the notification's roles (admins and device managers by default) | `device_offline_alert` |
 | Info | nobody: dashboard only | everything else |
 

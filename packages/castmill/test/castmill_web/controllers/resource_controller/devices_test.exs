@@ -424,7 +424,7 @@ defmodule CastmillWeb.ResourceController.DevicesTest do
              } = response
     end
 
-    test "returns forbidden when auto recovery is blocked by IP mismatch", %{
+    test "returns forbidden while recovery is not allowed", %{
       conn: conn,
       organization: organization
     } do
@@ -456,10 +456,8 @@ defmodule CastmillWeb.ResourceController.DevicesTest do
       conn = post(conn, "/api/organizations/#{organization.id}/devices", device_params)
       %{"data" => %{"id" => device_id}} = json_response(conn, 201)
 
-      device = Castmill.Devices.get_device(device_id)
-
-      {:ok, _} =
-        Castmill.Devices.update_device(device, %{last_ip: "10.0.0.10", autorecover_until: nil})
+      # Recovery is closed by default, also from the device's own address.
+      assert Castmill.Devices.get_device(device_id).autorecover_until == nil
 
       conn =
         conn
@@ -602,7 +600,7 @@ defmodule CastmillWeb.ResourceController.DevicesTest do
   end
 
   describe "update device" do
-    test "updates autorecover_until and persists null when disabling", %{
+    test "refuses autorecover_until: recovery windows have their own endpoint", %{
       conn: conn,
       organization: organization
     } do
@@ -612,32 +610,20 @@ defmodule CastmillWeb.ResourceController.DevicesTest do
       create_conn = post(conn, "/api/organizations/#{organization.id}/devices", device_params)
       %{"data" => %{"id" => device_id}} = json_response(create_conn, 201)
 
-      future_time =
-        DateTime.utc_now() |> DateTime.add(3600, :second) |> DateTime.truncate(:second)
+      for value <- ["9999-12-31T23:59:59Z", nil] do
+        conn =
+          patch(
+            conn,
+            "/api/organizations/#{organization.id}/devices/#{device_id}",
+            %{"update" => %{"autorecover_until" => value, "name" => "renamed"}}
+          )
 
-      conn =
-        patch(
-          conn,
-          "/api/organizations/#{organization.id}/devices/#{device_id}",
-          %{"update" => %{"autorecover_until" => future_time}}
-        )
+        assert %{"errors" => %{"autorecover_until" => [_]}} = json_response(conn, 422)
+      end
 
-      assert json_response(conn, 200)
-
-      assert %Castmill.Devices.Device{autorecover_until: %DateTime{}} =
-               Castmill.Devices.get_device(device_id)
-
-      conn =
-        patch(
-          conn,
-          "/api/organizations/#{organization.id}/devices/#{device_id}",
-          %{"update" => %{"autorecover_until" => nil}}
-        )
-
-      assert json_response(conn, 200)
-
-      assert %Castmill.Devices.Device{autorecover_until: nil} =
-               Castmill.Devices.get_device(device_id)
+      device = Castmill.Devices.get_device(device_id)
+      assert device.autorecover_until == nil
+      assert device.name == "device-update-1"
     end
   end
 

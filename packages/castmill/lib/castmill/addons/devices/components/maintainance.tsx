@@ -4,6 +4,7 @@ import {
   createResource,
   createSignal,
   For,
+  onCleanup,
   Show,
 } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
@@ -45,10 +46,14 @@ export const Maintainance: Component<{
   andromote?: AndromoteController;
   /** Opens the Remote tab. */
   onManageRemote?: () => void;
+  /**
+   * Whether the user may allow recovery (devices `recover`: organization
+   * admins and device managers).
+   */
+  canRecover?: boolean;
 }> = (props) => {
   const t = props.t || ((key: string) => key);
   const toast = useToast();
-  const foreverAutoRecoverUntil = '9999-12-31T23:59:59Z';
 
   const [handlingRequest, setHandlingRequest] = createSignal(false);
   const [autorecoverUntil, setAutorecoverUntil] = createSignal<string | null>(
@@ -58,6 +63,13 @@ export const Maintainance: Component<{
   createEffect(() => {
     setAutorecoverUntil(props.device.autorecover_until || null);
   });
+
+  // The window's status follows the clock: it shows as closed once it ended,
+  // without a reload. (A recovery or the server's sweep also send
+  // autorecover_until: null through the device's updates.)
+  const [now, setNow] = createSignal(Date.now());
+  const clock = setInterval(() => setNow(Date.now()), 30 * 1000);
+  onCleanup(() => clearInterval(clock));
 
   const getAutoRecoverDate = () => {
     if (!autorecoverUntil()) {
@@ -72,22 +84,14 @@ export const Maintainance: Component<{
     return parsed;
   };
 
-  const autoRecoverIsForever = () => {
-    return autorecoverUntil() === foreverAutoRecoverUntil;
-  };
-
   const autoRecoverIsActive = () => {
     const date = getAutoRecoverDate();
-    return !!date && date.getTime() > Date.now();
+    return !!date && date.getTime() > now();
   };
 
   const autoRecoverStatusText = () => {
     if (!autoRecoverIsActive()) {
       return t('devices.maintenance.disabled');
-    }
-
-    if (autoRecoverIsForever()) {
-      return t('devices.maintenance.enabledForever');
     }
 
     const date = getAutoRecoverDate();
@@ -97,11 +101,18 @@ export const Maintainance: Component<{
 
     const minutesRemaining = Math.max(
       1,
-      Math.ceil((date.getTime() - Date.now()) / (60 * 1000))
+      Math.ceil((date.getTime() - now()) / (60 * 1000))
     );
 
-    return t('devices.maintenance.enabledMinutesRemaining', {
-      minutes: minutesRemaining,
+    // Minutes for the last two hours, hours before.
+    if (minutesRemaining < 120) {
+      return t('devices.maintenance.enabledMinutesRemaining', {
+        minutes: minutesRemaining,
+      });
+    }
+
+    return t('devices.maintenance.enabledHoursRemaining', {
+      hours: Math.ceil(minutesRemaining / 60),
     });
   };
 
@@ -121,19 +132,24 @@ export const Maintainance: Component<{
     }
   };
 
-  const setAutorecovery = async (until: string | null) => {
+  // Opens (minutes) or closes (null) the recovery window.
+  const setRecoveryWindow = async (minutes: number | null) => {
     setHandlingRequest(true);
 
     try {
-      await DevicesService.updateDevice(
-        props.baseUrl,
-        props.organizationId,
-        props.device.id,
-        {
-          autorecover_until: until,
-        }
-      );
+      const { autorecover_until: until } =
+        minutes === null
+          ? await DevicesService.closeRecoveryWindow(
+              props.baseUrl,
+              props.device.id
+            )
+          : await DevicesService.openRecoveryWindow(
+              props.baseUrl,
+              props.device.id,
+              minutes
+            );
 
+      setNow(Date.now());
       setAutorecoverUntil(until);
       props.onDeviceUpdated?.({ autorecover_until: until });
       toast.success(t('devices.maintenance.autorecoveryUpdated'));
@@ -144,6 +160,8 @@ export const Maintainance: Component<{
       setHandlingRequest(false);
     }
   };
+
+  const recoveryDisabled = () => handlingRequest() || !props.canRecover;
 
   const isDisabled = () => {
     return !props.device.online || handlingRequest();
@@ -202,11 +220,6 @@ export const Maintainance: Component<{
 
   const isCommandDisabled = (command: DeviceCommand) => {
     return isDisabled() || !isCommandSupported(command);
-  };
-
-  const autorecoveryMode = () => {
-    if (!autoRecoverIsActive()) return 'disabled';
-    return autoRecoverIsForever() ? 'forever' : 'timed';
   };
 
   const contentActions = (): MaintenanceAction[] => [
@@ -373,33 +386,31 @@ export const Maintainance: Component<{
         >
           <button
             type="button"
-            aria-pressed={autorecoveryMode() === 'timed'}
-            disabled={handlingRequest()}
-            onClick={() =>
-              setAutorecovery(
-                new Date(Date.now() + 60 * 60 * 1000).toISOString()
-              )
-            }
+            disabled={recoveryDisabled()}
+            onClick={() => setRecoveryWindow(60)}
           >
             {t('devices.maintenance.enableForOneHour')}
           </button>
           <button
             type="button"
-            aria-pressed={autorecoveryMode() === 'forever'}
-            disabled={handlingRequest()}
-            onClick={() => setAutorecovery(foreverAutoRecoverUntil)}
+            disabled={recoveryDisabled()}
+            onClick={() => setRecoveryWindow(24 * 60)}
           >
-            {t('devices.maintenance.enableForever')}
+            {t('devices.maintenance.enableForOneDay')}
           </button>
           <button
             type="button"
-            aria-pressed={autorecoveryMode() === 'disabled'}
-            disabled={handlingRequest()}
-            onClick={() => setAutorecovery(null)}
+            disabled={recoveryDisabled() || !autoRecoverIsActive()}
+            onClick={() => setRecoveryWindow(null)}
           >
             {t('devices.maintenance.disable')}
           </button>
         </div>
+        <Show when={!props.canRecover}>
+          <p class="maintenance-note">
+            {t('devices.maintenance.recoveryNotPermitted')}
+          </p>
+        </Show>
       </SectionCard>
     </div>
   );

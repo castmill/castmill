@@ -20,25 +20,41 @@ defmodule CastmillWeb.DevicesChannelTest do
         name: "Test Device"
       })
 
-    # Create socket with device assigns - device_ip must be a tuple
+    # The address DeviceSocket resolved at connect. verified_device_id is
+    # what a join assigns, for the tests that call the callbacks directly.
     socket =
       CastmillWeb.DeviceSocket
       |> socket("device_id", %{
-        device: %{device_id: device.id, hardware_id: "test", device_ip: {127, 0, 0, 1}}
+        device_ip: "127.0.0.1",
+        verified_device_id: device.id,
+        verified_token_hash: Castmill.Devices.get_device(device.id).token_hash
       })
 
-    %{socket: socket, device: device, token: token, organization: organization}
+    %{
+      socket: socket,
+      device: device,
+      token: token,
+      registration: devices_registration,
+      organization: organization
+    }
   end
 
   describe "join/3 - authentication" do
     test "returns unauthorized for a stale token so the player can recover", %{
       socket: socket,
-      device: device
+      device: device,
+      registration: registration
     } do
       assert {:error, :unauthorized} =
                subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{
                  "token" => "stale-token"
                })
+
+      # Failed authentication must not consume the requester's claim.
+      assert {:ok, _} =
+               Castmill.Devices.reissue_claimed_registration(
+                 {:pincode, registration.hardware_id, registration.pincode}
+               )
     end
 
     test "returns unauthorized for a malformed token", %{socket: socket, device: device} do
@@ -53,6 +69,23 @@ defmodule CastmillWeb.DevicesChannelTest do
                subscribe_and_join(socket, DevicesChannel, "devices:#{Ecto.UUID.generate()}", %{
                  "token" => token
                })
+    end
+
+    test "a successful join retires the handoff claim", %{
+      socket: socket,
+      device: device,
+      token: token,
+      registration: registration
+    } do
+      assert {:ok, _, _socket} =
+               subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{
+                 "token" => token
+               })
+
+      assert :error =
+               Castmill.Devices.reissue_claimed_registration(
+                 {:pincode, registration.hardware_id, registration.pincode}
+               )
     end
   end
 
@@ -575,9 +608,7 @@ defmodule CastmillWeb.DevicesChannelTest do
 
       socket =
         CastmillWeb.DeviceSocket
-        |> socket("device_id", %{
-          device: %{device_id: device.id, hardware_id: "test", device_ip: {127, 0, 0, 1}}
-        })
+        |> socket("device_id", %{device_ip: "127.0.0.1"})
 
       {:ok, _, socket} =
         subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{"token" => token})
@@ -643,7 +674,8 @@ defmodule CastmillWeb.DevicesChannelTest do
       socket =
         CastmillWeb.DeviceSocket
         |> socket("device_id", %{
-          device: %{device_id: victim.id, hardware_id: "test", device_ip: {127, 0, 0, 1}}
+          device: %{device_id: victim.id, hardware_id: "test"},
+          device_ip: "127.0.0.1"
         })
 
       {:ok, _, socket} =
@@ -661,6 +693,177 @@ defmodule CastmillWeb.DevicesChannelTest do
                "castmill-os-raspberrypi5"
 
       assert Castmill.Devices.get_device(victim.id).os_status == nil
+    end
+  end
+
+  describe "device identity and address" do
+    setup %{organization: organization} do
+      {:ok, registration} = device_registration_fixture(%{hardware_id: "other-hw"})
+
+      {:ok, {other, _}} =
+        Castmill.Devices.register_device(organization.id, registration.pincode, %{name: "Other"})
+
+      Castmill.Devices.mark_offline(other.id, Castmill.Devices.get_device(other.id).token_hash)
+      %{other: other}
+    end
+
+    test "acts only on the device whose token joined, whatever the connect params say", %{
+      device: device,
+      token: token,
+      other: other
+    } do
+      Castmill.Devices.mark_offline(device.id, Castmill.Devices.get_device(device.id).token_hash)
+
+      # A socket that claims another device in its connect params.
+      {:ok, _, socket} =
+        CastmillWeb.DeviceSocket
+        |> socket("device_id", %{device: %{device_id: other.id}, device_ip: "10.1.2.3"})
+        |> subscribe_and_join(DevicesChannel, "devices:#{device.id}", %{"token" => token})
+
+      assert socket.assigns.verified_device_id == device.id
+      own = Castmill.Devices.get_device(device.id)
+      assert own.online
+      assert own.last_ip == "10.1.2.3"
+
+      now = DateTime.utc_now() |> DateTime.to_iso8601()
+
+      report = %{
+        "reports" => [
+          %{
+            "report_id" => "r-1",
+            "fingerprint" => "fp",
+            "category" => "runtime",
+            "message" => "boom",
+            "count" => 1,
+            "first_occurred_at" => now,
+            "last_occurred_at" => now
+          }
+        ],
+        "dropped_count" => 0
+      }
+
+      assert_reply push(socket, "errors:report", report), :ok
+      assert_reply push(socket, "heartbeat", %{}), :ok
+
+      untouched = Castmill.Devices.get_device(other.id)
+      refute untouched.online
+      assert untouched.last_ip != "10.1.2.3"
+
+      assert Castmill.Devices.list_devices_events(%{
+               device_id: other.id,
+               page: 1,
+               page_size: 50,
+               key: "timestamp",
+               direction: "descending"
+             })
+             |> Enum.filter(&(&1.type in ["o", "e"])) == []
+    end
+
+    test "records an IPv6 address", %{device: device, token: token} do
+      {:ok, _, _socket} =
+        CastmillWeb.DeviceSocket
+        |> socket("device_id", %{device_ip: "2001:db8::1"})
+        |> subscribe_and_join(DevicesChannel, "devices:#{device.id}", %{"token" => token})
+
+      assert Castmill.Devices.get_device(device.id).last_ip == "2001:db8::1"
+    end
+
+    test "refuses a malformed device id", %{socket: socket, token: token} do
+      assert {:error, :invalid_device} =
+               subscribe_and_join(socket, DevicesChannel, "devices:not-a-uuid", %{
+                 "token" => token
+               })
+    end
+
+    test "a revoked channel cannot mark a recovered device offline", %{
+      socket: stale,
+      device: device
+    } do
+      {:ok, _} = Castmill.Devices.open_recovery_window(device, user_fixture(), 60)
+      {:ok, _} = Castmill.Devices.recover_device(device.hardware_id, ip: "1.2.3.4")
+      {:ok, _} = Castmill.Devices.mark_online(device.id, "1.2.3.4")
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "device_updates:#{device.id}")
+
+      assert {:noreply, _} = DevicesChannel.handle_info(:check_heartbeat, stale)
+      assert :ok = DevicesChannel.terminate(:normal, stale)
+      assert Castmill.Devices.get_device(device.id).online
+      refute_receive %{online: false}
+    end
+
+    test "the recovered player's join closes the window without a second notification", %{
+      socket: socket,
+      device: device,
+      organization: organization
+    } do
+      user = user_fixture()
+      {:ok, _} = Castmill.Devices.open_recovery_window(device, user, 60)
+      {:ok, recovered} = Castmill.Devices.recover_device(device.hardware_id, ip: "1.2.3.4")
+      assert Castmill.Devices.get_device(device.id).autorecover_until
+
+      {:ok, _, _socket} =
+        subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{
+          "token" => recovered.token
+        })
+
+      assert Castmill.Devices.get_device(device.id).autorecover_until == nil
+
+      assert [_] =
+               Castmill.Notifications.list_organization_notifications(organization.id)
+               |> Enum.filter(&(&1.type == "device_recovered"))
+    end
+
+    test "a socket closes when its token was replaced by a recovery", %{
+      socket: socket,
+      device: device,
+      token: token
+    } do
+      {:ok, _, socket} =
+        subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{"token" => token})
+
+      Process.unlink(socket.channel_pid)
+      ref = Process.monitor(socket.channel_pid)
+
+      # A revocation for another token generation is ignored.
+      Phoenix.PubSub.broadcast(
+        Castmill.PubSub,
+        Castmill.Devices.credentials_revocation_topic(device.id),
+        %{
+          event: "credentials_revoked",
+          token_hash: "another-generation"
+        }
+      )
+
+      refute_receive {:DOWN, ^ref, _, _, _}, 50
+
+      Phoenix.PubSub.broadcast(
+        Castmill.PubSub,
+        Castmill.Devices.credentials_revocation_topic(device.id),
+        %{
+          event: "credentials_revoked",
+          token_hash: socket.assigns.verified_token_hash
+        }
+      )
+
+      assert_receive {:DOWN, ^ref, _, _, {:shutdown, :credentials_revoked}}
+    end
+  end
+
+  describe "DeviceSocket.connect/3" do
+    # No trusted proxies are configured in tests: X-Forwarded-For is ignored.
+    test "keeps only the client's address" do
+      connect_info = %{
+        peer_data: %{address: {127, 0, 0, 1}, port: 1, ssl_cert: nil},
+        x_headers: [{"x-forwarded-for", "203.0.113.7"}]
+      }
+
+      assert {:ok, socket} =
+               CastmillWeb.DeviceSocket.connect(
+                 %{"device_id" => Ecto.UUID.generate(), "hardware_id" => "x"},
+                 %Phoenix.Socket{},
+                 connect_info
+               )
+
+      assert socket.assigns == %{device_ip: "127.0.0.1"}
     end
   end
 end

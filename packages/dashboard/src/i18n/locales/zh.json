@@ -1479,16 +1479,16 @@
       "upToDate": "已是最新（{{version}}）",
       "actionNotSupported": "不支持。",
       "offlineMessage": "设备处于离线状态,因此无法向其发送命令",
-      "autorecoveryUpdated": "自动恢复已更新",
-      "autorecoveryUpdateFailed": "自动恢复更新失败",
+      "autorecoveryUpdated": "恢复设置已更新",
+      "autorecoveryUpdateFailed": "无法更新恢复设置",
       "edit": "编辑",
-      "enableForOneHour": "启用一小时",
-      "enableForever": "永久启用",
-      "disable": "禁用",
-      "recoverLostSettingsLabel": "恢复丢失设置",
-      "disabled": "已禁用",
-      "enabledMinutesRemaining": "已启用（剩余 {{minutes}} 分钟）",
-      "enabledForever": "永久启用",
+      "enableForOneHour": "允许 1 小时",
+      "enableForOneDay": "允许 24 小时",
+      "disable": "关闭",
+      "recoverLostSettingsLabel": "允许恢复",
+      "disabled": "未允许",
+      "enabledMinutesRemaining": "已允许（剩余 {{minutes}} 分钟）",
+      "enabledHoursRemaining": "已允许（剩余 {{hours}} 小时）",
       "run": "执行",
       "commandSent": "命令已发送到设备",
       "commandFailed": "无法发送命令：{{error}}",
@@ -1496,7 +1496,8 @@
       "contentGroupDescription": "无需重启硬件即可恢复播放。",
       "systemGroup": "系统",
       "systemGroupDescription": "更新和重启。屏幕可能会暂时黑屏。",
-      "recoverLostSettingsDescription": "允许此播放器在丢失凭据时从其他 IP 地址重新连接。"
+      "recoverLostSettingsDescription": "当此屏幕的播放器丢失已保存的凭据时（例如重新安装应用后），允许其重新连接。首次恢复后或时间到期时自动关闭。",
+      "recoveryNotPermitted": "只有组织管理员和设备管理员可以允许恢复。"
     },
     "cache": {
       "title": "设备缓存",
@@ -1986,6 +1987,10 @@
         "deviceRemoval": {
           "title": "设备已移除",
           "description": "设备 '{{device_name}}' 已被移除"
+        },
+        "deviceRecovered": {
+          "title": "屏幕已恢复",
+          "description": "屏幕“{{device_name}}”已被丢失凭据的播放器恢复"
         },
         "mediaTranscoded": {
           "title": "媒体转码完成",

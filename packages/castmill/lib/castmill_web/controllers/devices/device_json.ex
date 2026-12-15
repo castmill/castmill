@@ -61,10 +61,15 @@ defmodule CastmillWeb.DeviceJSON do
     }
   end
 
+  # The id and secret only go to the player that asked for the
+  # registration: it listens on registration:<id> with the secret, and
+  # presents both to renew its pincode. Older players ignore them.
   defp data(%DevicesRegistrations{} = dr) do
     %{
       hardware_id: dr.hardware_id,
-      pincode: dr.pincode
+      pincode: dr.pincode,
+      registration_id: dr.id,
+      registration_secret: dr.secret
     }
   end
 

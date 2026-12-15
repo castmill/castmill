@@ -27,6 +27,39 @@ defmodule CastmillWeb.DeviceUpdatesChannelTest do
   end
 
   describe "join/3" do
+    test "a delayed sweep cannot clear a reopened window", %{
+      socket: socket,
+      device: device,
+      user: user
+    } do
+      assert_push "device:status", %{autorecover_until: nil}
+      {:ok, reopened} = Castmill.Devices.open_recovery_window(device, user, 60)
+      until = reopened.autorecover_until
+      assert_push "device:status", %{autorecover_until: ^until}
+
+      send(socket.channel_pid, %{autorecover_until: nil})
+      assert_push "device:status", %{autorecover_until: ^until}
+    end
+
+    test "snapshot reconciles an opened and a closed recovery window", %{
+      socket: socket,
+      device: device
+    } do
+      until = DateTime.utc_now() |> DateTime.add(600) |> DateTime.truncate(:second)
+      assert_push "device:status", %{autorecover_until: nil}
+
+      for value <- [until, nil] do
+        device.id
+        |> Castmill.Devices.get_device()
+        |> Ecto.Changeset.change(autorecover_until: value)
+        |> Castmill.Repo.update!()
+
+        assert {:noreply, _} = DeviceUpdatesChannel.handle_info(:push_status, socket)
+        assert_push "device:status", %{device_id: id, autorecover_until: ^value}
+        assert id == device.id
+      end
+    end
+
     test "forwards desired and applied orientation without changing online status", %{
       socket: socket
     } do
@@ -276,11 +309,7 @@ defmodule CastmillWeb.DeviceUpdatesChannelTest do
       {:ok, %{orientation: 270}, player_socket} =
         CastmillWeb.DeviceSocket
         |> socket(device.id, %{
-          device: %{
-            device_id: device.id,
-            hardware_id: device.hardware_id,
-            device_ip: {127, 0, 0, 1}
-          }
+          device_ip: "127.0.0.1"
         })
         |> subscribe_and_join(CastmillWeb.DevicesChannel, "devices:#{device.id}", %{
           "token" => device.token

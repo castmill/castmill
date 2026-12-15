@@ -90,6 +90,10 @@ const DeviceView: Component<{
   const canRemoteAccess = () =>
     !!props.store?.permissions?.matrix?.devices?.includes('remote_access');
 
+  // Allowing a player to recover the device: admins and device managers.
+  const canRecover = () =>
+    !!props.store?.permissions?.matrix?.devices?.includes('recover');
+
   const remoteSupported = () =>
     props.device.info?.capabilities?.remote_management === true;
 
@@ -324,6 +328,7 @@ const DeviceView: Component<{
           }}
           andromote={andromote}
           onManageRemote={() => showSection('remote')}
+          canRecover={canRecover()}
           t={t}
         />
       ),

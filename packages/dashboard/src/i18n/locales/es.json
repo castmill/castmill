@@ -1507,16 +1507,16 @@
       "upToDate": "Actualizado ({{version}})",
       "actionNotSupported": "No compatible.",
       "offlineMessage": "El dispositivo está desconectado, por lo que no se le pueden enviar comandos",
-      "autorecoveryUpdated": "La recuperación automática se actualizó",
-      "autorecoveryUpdateFailed": "No se pudo actualizar la recuperación automática",
+      "autorecoveryUpdated": "Recuperación actualizada",
+      "autorecoveryUpdateFailed": "No se pudo actualizar la recuperación",
       "edit": "Editar",
-      "enableForOneHour": "Activar por una hora",
-      "enableForever": "Activar para siempre",
-      "disable": "Desactivar",
-      "recoverLostSettingsLabel": "Recuperar configuración perdida",
-      "disabled": "Desactivado",
-      "enabledMinutesRemaining": "Activado (quedan {{minutes}} minutos)",
-      "enabledForever": "Activado para siempre",
+      "enableForOneHour": "Permitir durante 1 hora",
+      "enableForOneDay": "Permitir durante 24 horas",
+      "disable": "Cerrar",
+      "recoverLostSettingsLabel": "Permitir recuperación",
+      "disabled": "No permitida",
+      "enabledMinutesRemaining": "Permitida (quedan {{minutes}} minutos)",
+      "enabledHoursRemaining": "Permitida (quedan {{hours}} horas)",
       "run": "Ejecutar",
       "commandSent": "Comando enviado al dispositivo",
       "commandFailed": "No se pudo enviar el comando: {{error}}",
@@ -1524,7 +1524,8 @@
       "contentGroupDescription": "Recupera la reproducción sin reiniciar el hardware.",
       "systemGroup": "Sistema",
       "systemGroupDescription": "Actualizaciones y reinicios. La pantalla puede quedarse en negro durante un tiempo.",
-      "recoverLostSettingsDescription": "Permite que este reproductor se vuelva a conectar desde otra dirección IP si pierde sus credenciales."
+      "recoverLostSettingsDescription": "Permite que esta pantalla se vuelva a conectar si su reproductor perdió las credenciales guardadas, por ejemplo tras reinstalar la aplicación. Se cierra tras la primera recuperación o cuando se acaba el tiempo.",
+      "recoveryNotPermitted": "Solo los administradores de la organización y los gestores de dispositivos pueden permitir la recuperación."
     },
     "cache": {
       "title": "Caché del Dispositivo",
@@ -1987,6 +1988,10 @@
         "deviceRemoval": {
           "title": "Dispositivo Eliminado",
           "description": "El dispositivo '{{device_name}}' ha sido eliminado"
+        },
+        "deviceRecovered": {
+          "title": "Pantalla recuperada",
+          "description": "Un reproductor que había perdido sus credenciales recuperó la pantalla '{{device_name}}'"
         },
         "mediaTranscoded": {
           "title": "Transcodificación de Media Completa",

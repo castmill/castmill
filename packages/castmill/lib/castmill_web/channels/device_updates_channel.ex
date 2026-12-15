@@ -63,6 +63,7 @@ defmodule CastmillWeb.DeviceUpdatesChannel do
           device_id: device.id,
           online: device.online,
           last_online: device.last_online,
+          autorecover_until: device.autorecover_until,
           # A first report that arrived before this channel was joined.
           displays_report: device.displays_report
         })
@@ -148,6 +149,21 @@ defmodule CastmillWeb.DeviceUpdatesChannel do
       device_id: socket.assigns.device_id,
       displays_report: report
     })
+
+    {:noreply, socket}
+  end
+
+  # The recovery window opened, closed, used or ended
+  # (Castmill.Devices.broadcast_recovery_window/2).
+  defp handle_authorized_info(%{autorecover_until: _}, socket) do
+    # Broadcasts can arrive out of commit order. Read the current deadline
+    # serially in this channel so a delayed sweep cannot undo a reopen.
+    if device = Devices.get_device(socket.assigns.device_id) do
+      push(socket, "device:status", %{
+        device_id: device.id,
+        autorecover_until: device.autorecover_until
+      })
+    end
 
     {:noreply, socket}
   end
