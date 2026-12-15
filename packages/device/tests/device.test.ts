@@ -2051,6 +2051,185 @@ describe('Device - Registration Payload Normalization', () => {
   });
 });
 
+describe('Device - Registration pincode renewal', () => {
+  let device: Device;
+  let mockIntegration: any;
+  let fetchSpy: ReturnType<typeof vi.fn>;
+  let originalLocation: Location;
+
+  const created = (pincode: string) => ({
+    status: 201,
+    json: async () => ({ data: { pincode } }),
+  });
+
+  beforeEach(() => {
+    mockIntegration = {
+      getCredentials: vi.fn(),
+      getSetting: vi.fn(),
+      getMachineGUID: vi.fn().mockResolvedValue('test-hardware-id'),
+      storeCredentials: vi.fn(),
+      getLocation: vi.fn().mockResolvedValue({ latitude: 0, longitude: 0 }),
+      getTimezone: vi.fn().mockResolvedValue('UTC'),
+    };
+    device = new Device(mockIntegration, {} as any, {
+      cache: { maxItems: 100 },
+    });
+    device['baseUrl'] = 'http://localhost:4000';
+    fetchSpy = vi.fn().mockResolvedValueOnce(created('OLDCODE111'));
+    vi.stubGlobal('fetch', fetchSpy);
+    originalLocation = window.location;
+    delete (window as any).location;
+    window.location = { reload: vi.fn() } as any;
+  });
+
+  afterEach(() => {
+    window.location = originalLocation as any;
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  // Registers with OLDCODE111; the next channel the device joins is returned.
+  async function registerWithRenewal() {
+    const { mockPhoenixChannel: first, mockSocket } = installPhoenixMocks();
+    const second = createMockPhoenixChannel();
+    mockSocket.channel.mockReturnValueOnce(first).mockReturnValueOnce(second);
+    const pincodes: string[] = [];
+    device.on('pincode', (pincode) => pincodes.push(pincode));
+
+    await expect(device.register('test-hardware-id')).resolves.toBe(
+      'OLDCODE111'
+    );
+    return { first, second, mockSocket, pincodes };
+  }
+
+  const handler = (channel: any, event: string) =>
+    channel.on.mock.calls.find((call: any[]) => call[0] === event)?.[1];
+
+  it('shows a new pincode when the server refuses the old one on rejoin', async () => {
+    fetchSpy.mockResolvedValueOnce(created('NEWCODE222'));
+    const { first, second, mockSocket, pincodes } = await registerWithRenewal();
+    expect(mockSocket.channel).toHaveBeenLastCalledWith(
+      'register:test-hardware-id',
+      { pincode: 'OLDCODE111', renews: true }
+    );
+
+    first._joinPush._trigger('error', { reason: 'unauthorized' });
+    // A second refusal while renewing asks for one pincode only.
+    first._joinPush._trigger('error', { reason: 'unauthorized' });
+
+    await vi.waitFor(() => expect(pincodes).toEqual(['NEWCODE222']));
+    expect(first.leave).toHaveBeenCalledOnce();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(mockSocket.channel).toHaveBeenLastCalledWith(
+      'register:test-hardware-id',
+      { pincode: 'NEWCODE222', renews: true }
+    );
+    expect(second.join).toHaveBeenCalledOnce();
+    expect(handler(second, 'device:registered')).toBeDefined();
+  });
+
+  it('shows a new pincode when the server stops keeping the old one', async () => {
+    fetchSpy.mockResolvedValueOnce(created('NEWCODE222'));
+    const { first, mockSocket, pincodes } = await registerWithRenewal();
+
+    handler(first, 'registration:expired')({});
+
+    await vi.waitFor(() => expect(pincodes).toEqual(['NEWCODE222']));
+    expect(first.leave).toHaveBeenCalledOnce();
+    expect(mockSocket.channel).toHaveBeenLastCalledWith(
+      'register:test-hardware-id',
+      { pincode: 'NEWCODE222', renews: true }
+    );
+  });
+
+  it('spaces out renewals the server keeps refusing', async () => {
+    fetchSpy
+      .mockResolvedValueOnce(created('NEWCODE222'))
+      .mockResolvedValueOnce(created('NEWCODE333'));
+    const { first, second, mockSocket, pincodes } = await registerWithRenewal();
+    const third = createMockPhoenixChannel();
+    mockSocket.channel.mockReturnValueOnce(third);
+    const flush = async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    };
+
+    vi.useFakeTimers();
+    try {
+      // The first renewal is immediate.
+      first._joinPush._trigger('error', { reason: 'unauthorized' });
+      await flush();
+      expect(pincodes).toEqual(['NEWCODE222']);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+      // The new pincode is refused too: the next POST waits.
+      second._joinPush._trigger('error', { reason: 'unauthorized' });
+      await flush();
+      await vi.advanceTimersByTimeAsync(999);
+      await flush();
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await flush();
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(pincodes).toEqual(['NEWCODE222', 'NEWCODE333']);
+
+      // An accepted pincode resets the backoff.
+      third._joinPush._trigger('ok', {});
+      expect(device['pincodeRenewals']).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps its pincode on other join errors', async () => {
+    const { first, pincodes } = await registerWithRenewal();
+
+    first._joinPush._trigger('error', { reason: 'join crashed' });
+    await Promise.resolve();
+
+    expect(first.leave).not.toHaveBeenCalled();
+    expect(fetchSpy).toHaveBeenCalledOnce();
+    expect(pincodes).toEqual([]);
+  });
+
+  it('logs in when the pincode was claimed while it was away', async () => {
+    fetchSpy.mockResolvedValueOnce({
+      status: 200,
+      json: async () => ({
+        data: { id: 'device-1', name: 'Lobby', token: 'token-1' },
+      }),
+    });
+    const { first, pincodes } = await registerWithRenewal();
+
+    first._joinPush._trigger('error', { reason: 'unauthorized' });
+
+    await vi.waitFor(() =>
+      expect(window.location.reload).toHaveBeenCalledOnce()
+    );
+    expect(mockIntegration.storeCredentials).toHaveBeenCalledWith(
+      expect.stringContaining('"token":"token-1"')
+    );
+    expect(pincodes).toEqual([]);
+    // Ends the wait for the page reload.
+    device['closing'] = true;
+  });
+
+  it('shows the recovery blocked screen when recovery is blocked', async () => {
+    fetchSpy.mockResolvedValueOnce({
+      status: 403,
+      json: async () => ({ error_code: 'recovery_blocked' }),
+    });
+    const { first, pincodes } = await registerWithRenewal();
+
+    first._joinPush._trigger('error', { reason: 'unauthorized' });
+
+    await vi.waitFor(() =>
+      expect(window.location.reload).toHaveBeenCalledOnce()
+    );
+    expect(pincodes).toEqual([]);
+  });
+});
+
 describe('Device - loginOrRegister (non-blocking login)', () => {
   let device: Device;
   let mockIntegration: any;

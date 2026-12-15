@@ -35,7 +35,7 @@ Each variable marked **file** in the tables below can also be read from a file. 
 | `CASTMILL_HOST` | `localhost` | Public host name of the server. Generated URLs use `https://CASTMILL_HOST`. |
 | `PORT` | `4000` | Port the server listens on. |
 | `MEDIA_PUBLIC_BASE_URL` | `https://CASTMILL_HOST` | Base address of media files for browsers and players, such as `https://media.example.com`. Must be an absolute HTTP or HTTPS URL. |
-| `DASHBOARD_URL` | `http://localhost:3000` | Dashboard address used in email verification and recovery links. |
+| `DASHBOARD_URL` | `http://localhost:3000` | Dashboard address used in email verification and recovery links, and in the QR code players show to register. Without it, the QR code opens the dashboard of the server's only network; a server with more than one network must set it, or players show only the pincode. |
 
 ### Email
 

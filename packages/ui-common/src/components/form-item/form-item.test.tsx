@@ -59,4 +59,30 @@ describe('FormItem Component', () => {
     const additionalInfo = screen.getByText('Additional info');
     expect(additionalInfo).toBeInTheDocument();
   });
+
+  it('passes the transform and keyboard hints to the input', () => {
+    const onInput = vi.fn();
+    render(() => (
+      <FormItem
+        label="Pincode"
+        id="pincode"
+        value=""
+        onInput={onInput}
+        placeholder="Code"
+        transform={(v) => v.toUpperCase()}
+        autocapitalize="characters"
+        spellcheck={false}
+        inputMode="text"
+      />
+    ));
+    const input = screen.getByPlaceholderText('Code') as HTMLInputElement;
+    input.value = 'abc';
+    fireEvent.input(input);
+
+    expect(input.value).toBe('ABC');
+    expect(onInput).toHaveBeenCalledWith('ABC');
+    expect(input).toHaveAttribute('autocapitalize', 'characters');
+    expect(input).toHaveAttribute('spellcheck', 'false');
+    expect(input).toHaveAttribute('inputmode', 'text');
+  });
 });

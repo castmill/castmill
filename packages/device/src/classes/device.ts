@@ -369,6 +369,9 @@ const toChannels = (rawChannels: unknown): Channel[] | undefined => {
  */
 export class Device extends EventEmitter {
   private closing = false;
+  // Pincode renewals since the registration channel last accepted a pincode,
+  // to space them out when the server keeps refusing new ones.
+  private pincodeRenewals = 0;
   private readonly startedAt = getMonotonicNow();
   private connectedAt?: number;
   private maintenanceToastDelayMs = MAINTENANCE_TOAST_DELAY_MS;
@@ -1525,25 +1528,59 @@ export class Device extends EventEmitter {
 
     socket.connect();
 
+    this.joinRegistration(socket, hardwareId, pincode);
+
+    return pincode;
+  }
+
+  /**
+   * Listens for the device to be registered with `pincode`. The server keeps
+   * the pincode valid while the device listens; when it no longer accepts it
+   * (too old, or replaced), the device shows a new one.
+   */
+  private joinRegistration(
+    socket: Socket,
+    hardwareId: string,
+    pincode: string
+  ) {
     // Join the channel to listen for the device to be registered.
-    let channel = socket.channel(`register:${hardwareId}`, {
+    // `renews`: this player fetches a new pincode on "registration:expired",
+    // so the server may retire old ones.
+    const channel = socket.channel(`register:${hardwareId}`, {
       pincode,
+      renews: true,
     });
+
+    let renewing = false;
+    const renew = () => {
+      if (renewing || this.closing) return;
+      renewing = true;
+      // Stops rejoining with a pincode the server refuses.
+      channel.leave();
+      void this.renewPincode(socket, hardwareId);
+    };
+
     channel
       .join()
       .receive('ok', (resp) => {
+        this.pincodeRenewals = 0;
         // Do not show the pincode until this is done
         this.logger.info(`Joined successfully ${resp}`);
       })
       .receive('error', (resp) => {
-        // TODO: Show error in UI.
-        this.logger.error(`Unable to join ${resp}`);
+        this.logger.error(`Unable to join ${JSON.stringify(resp)}`);
+        // The pincode was claimed, replaced or removed while the device was
+        // away: ask for a new one (or for the credentials, if claimed).
+        if (resp?.reason === 'unauthorized') renew();
       })
       .receive('timeout', () => {
         this.logger.info(
           'Registration channel join timeout, waiting for connection...'
         );
       });
+
+    // The server stopped keeping this pincode valid.
+    channel.on('registration:expired', renew);
 
     channel.on('device:registered', async (payload) => {
       this.logger.info(`Device registered ${payload}`);
@@ -1566,9 +1603,30 @@ export class Device extends EventEmitter {
       // Refresh the page to initialize the player with the new credentials.
       window.location.reload();
     });
-
-    return pincode;
   }
+
+  private async renewPincode(socket: Socket, hardwareId: string) {
+    try {
+      // The first renewal is immediate; back-to-back ones (a new pincode
+      // refused again, e.g. two screens sharing a hardware id) back off.
+      const renewals = ++this.pincodeRenewals;
+      if (renewals > 1) {
+        const delay = getReconnectDelay(renewals - 1);
+        this.logger.info(`Renewing the pincode in ${delay / 1000}s`);
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        if (this.closing) return;
+      }
+      const pincode = await this.requestPincode(hardwareId);
+      this.logger.info('Showing a new registration pincode');
+      this.emit('pincode', pincode);
+      this.joinRegistration(socket, hardwareId, pincode);
+    } catch (error) {
+      // The reload shows the recovery blocked screen.
+      if (error instanceof RecoveryBlockedError) window.location.reload();
+      // Otherwise the device is closing.
+    }
+  }
+
   async login(credentials: Credentials, hardwareId: string) {
     if (this.closing) throw new Error('Cannot login while device is closing');
     const { device } = credentials;

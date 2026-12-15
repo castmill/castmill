@@ -7,6 +7,13 @@ import './register-device.scss';
 
 const pincodeLength = 10;
 
+/**
+ * Pincodes are uppercase letters and digits: typed or pasted codes are shown
+ * in uppercase, without the spaces or dashes people add to read them.
+ */
+export const normalizePincode = (value: string) =>
+  value.replace(/[\s-]/g, '').toUpperCase();
+
 const RegisterDevice: Component<{
   pincode?: string;
   store?: AddonStore;
@@ -25,7 +32,7 @@ const RegisterDevice: Component<{
   const [wasSuccess, setWasSuccess] = createSignal(false);
 
   if (props.pincode) {
-    setPincode(props.pincode);
+    setPincode(normalizePincode(props.pincode));
   }
 
   // Reset form when transitioning from success back to form state
@@ -108,6 +115,10 @@ const RegisterDevice: Component<{
               placeholder={t('devices.enterPincode', { length: pincodeLength })}
               disabled={!!props.pincode}
               description={t('devices.pincodeDescription')}
+              transform={normalizePincode}
+              autocapitalize="characters"
+              spellcheck={false}
+              inputMode="text"
               onInput={(value: string | number | boolean) => {
                 const text = String(value);
                 setPincode(text);

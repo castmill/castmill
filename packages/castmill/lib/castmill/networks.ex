@@ -65,6 +65,15 @@ defmodule Castmill.Networks do
     |> Repo.all()
   end
 
+  @doc "The server's network when it has exactly one, else `nil`."
+  @spec only_network() :: Network.t() | nil
+  def only_network do
+    case Network.base_query() |> limit(2) |> Repo.all() do
+      [network] -> network
+      _ -> nil
+    end
+  end
+
   def count_networks(%{search: search}) do
     Network.base_query()
     |> QueryHelpers.where_name_like(search)
