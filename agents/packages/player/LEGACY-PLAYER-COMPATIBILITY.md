@@ -83,6 +83,13 @@ loop matches the rendered spacing. A `ResizeObserver`, where available, watches
 the item wrappers because the content box fills the container and does not grow
 with them. Templates should space flex children with margins as well.
 
+Chrome 38 also leaves `height: 100%` unresolved (auto) inside a box sized only
+by flex (`flex: 1; min-height: 0`), so an autofitted text there measures its
+box as one line and shrinks to the minimum. Make such a box a column flex
+container and give the text `flex: 1 1 0em; min-height: 0` instead (the RSS
+News template's `fillBox`). Avoid a `0%` basis: Chrome 38 treats it as auto in
+a box without a definite height.
+
 Autofitted text keeps its initial synchronous fit for readiness. Coalesce later
 resize and content notifications into one animation-frame fit, using the latest
 text and container dimensions, and cancel queued work on cleanup.

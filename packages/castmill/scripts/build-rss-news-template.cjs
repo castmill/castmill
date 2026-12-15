@@ -379,6 +379,25 @@ const ROW = {
   'align-items': 'center',
 };
 const COLUMN = { display: 'flex', 'flex-direction': 'column' };
+/**
+ * A box sized by flex, filled by a fitted text. Chrome 38 (old webOS) can't
+ * resolve the text's `height: 100%` in such a box, so autofit would measure
+ * it as empty and shrink it to nothing; the text flexes in the box instead.
+ */
+const fillBox = (name, style, child, extra) =>
+  group(
+    name,
+    Object.assign({}, COLUMN, style),
+    [
+      Object.assign({}, child, {
+        style: Object.assign({}, child.style, {
+          flex: '1 1 0em',
+          'min-height': '0',
+        }),
+      }),
+    ],
+    extra,
+  );
 // Chrome 83 WebViews (Android 11 players) paint an animated GPU layer (a Ken
 // Burns photo, a scroller) over its later siblings inside a rotated (portrait)
 // player. Overlays of moving content get their own layer so they stay on top.
@@ -836,10 +855,10 @@ const spotlightStory = () =>
           }),
           [
             kicker('spotlight-kicker', 2.3, ACCENT, PHOTO_MUTED),
-            group(
+            fillBox(
               'spotlight-headline-box',
               { flex: '1', 'min-height': '0', 'margin-top': '2.2em' },
-              [headline('spotlight-headline', 8.8, { color: PHOTO_INK })],
+              headline('spotlight-headline', 8.8, { color: PHOTO_INK }),
             ),
             group(
               'spotlight-description-box',
@@ -991,12 +1010,12 @@ const frontLead = () =>
         { when: HAS_PHOTO },
       ),
       kicker('front-lead-kicker', 2, ACCENT, MUTED),
-      group(
+      fillBox(
         'front-lead-headline-box',
         { flex: '1.1', 'min-height': '0', 'margin-top': '1.4em' },
-        [headline('front-lead-headline', 6, { color: INK }, 'flex-start')],
+        headline('front-lead-headline', 6, { color: INK }, 'flex-start'),
       ),
-      group(
+      fillBox(
         'front-lead-description-box',
         {
           flex: '1',
@@ -1004,7 +1023,7 @@ const frontLead = () =>
           'margin-top': '1.6em',
           overflow: 'hidden',
         },
-        [description('front-lead-description', 2.7, 2.3, MUTED)],
+        description('front-lead-description', 2.7, 2.3, MUTED),
         { when: key('$.description') },
       ),
     ],
@@ -1043,17 +1062,10 @@ const frontSide = () =>
         Object.assign({}, COLUMN, { flex: '1', 'min-width': '0' }),
         [
           kicker('front-side-kicker', 1.9, ACCENT, MUTED),
-          group(
+          fillBox(
             'front-side-headline-box',
             { flex: '1', 'min-height': '0', 'margin-top': '1.4em' },
-            [
-              headline(
-                'front-side-headline',
-                4.6,
-                { color: INK },
-                'flex-start',
-              ),
-            ],
+            headline('front-side-headline', 4.6, { color: INK }, 'flex-start'),
           ),
         ],
       ),
@@ -1521,7 +1533,9 @@ const posterStory = () =>
         'justify-content': 'center',
       }),
       [
-        group('poster-headline-box', { flex: '1', 'min-height': '0' }, [
+        fillBox(
+          'poster-headline-box',
+          { flex: '1', 'min-height': '0' },
           headline('poster-headline', 11.2, {
             color: INK,
             'font-family': SANS,
@@ -1529,7 +1543,7 @@ const posterStory = () =>
             'line-height': '1.04',
             'letter-spacing': '-0.03em',
           }),
-        ]),
+        ),
         group('poster-rule', {
           width: '10em',
           height: '0.64em',
