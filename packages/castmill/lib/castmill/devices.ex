@@ -31,16 +31,32 @@ defmodule Castmill.Devices do
   @doc """
   Creates a device.
   """
-  def create_device(attrs \\ %{}) do
+  def create_device(attrs \\ %{}, opts \\ []) do
     organization_id = Map.get(attrs, "organization_id") || Map.get(attrs, :organization_id)
 
-    # Check quota before creating the device
-    with :ok <- check_device_quota(organization_id) do
-      %Device{}
-      |> Device.changeset(attrs)
-      |> Repo.insert()
+    insert = fn ->
+      # The network check comes first: when the network has a limit it locks
+      # the network row, which also serializes the organization count below.
+      with :ok <- check_network_device_limit(organization_id),
+           :ok <- check_device_quota(organization_id) do
+        %Device{}
+        |> Device.changeset(attrs)
+        |> Castmill.Resources.Creator.put(opts)
+        |> Repo.insert()
+      end
+    end
+
+    # The network limit check locks the network row until the device is
+    # inserted, so it needs a transaction; registration already runs in one.
+    if Repo.in_transaction?() do
+      insert.()
     else
-      {:error, :quota_exceeded} -> {:error, :quota_exceeded}
+      Repo.transaction(fn ->
+        case insert.() do
+          {:ok, device} -> device
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
     end
   end
 
@@ -160,14 +176,28 @@ defmodule Castmill.Devices do
     Mark a device as online. Sets the online field as well as the last_online field.
   """
   def mark_online(device_id, ip) do
-    fast_update_device(device_id, %{online: true, last_online: DateTime.utc_now(), last_ip: ip})
+    last_online = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    case fast_update_device(device_id, %{
+           online: true,
+           last_online: last_online,
+           last_ip: ip
+         }) do
+      {:ok, _} -> {:ok, last_online}
+      error -> error
+    end
   end
 
   @doc """
     Mark a device as offline. Sets the online field as well as the last_online field.
   """
   def mark_offline(device_id) do
-    fast_update_device(device_id, %{online: false, last_online: DateTime.utc_now()})
+    last_online = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    case fast_update_device(device_id, %{online: false, last_online: last_online}) do
+      {:ok, _} -> {:ok, last_online}
+      error -> error
+    end
   end
 
   @doc """
@@ -256,6 +286,20 @@ defmodule Castmill.Devices do
   def register_device(organization_id, pincode, attrs \\ %{}, opts \\ %{})
 
   def register_device(organization_id, pincode, attrs, opts) when is_binary(pincode) do
+    organization_id
+    |> do_register_device(pincode, attrs, opts)
+    |> tap(fn
+      # A removed device registered again: link its Andromote installation.
+      {:ok, {%Device{} = device, _token}} -> Castmill.Andromote.relink_device(device)
+      _ -> :ok
+    end)
+  end
+
+  def register_device(_organization_id, _pincode, _attrs, _opts) do
+    {:error, :invalid_pincode}
+  end
+
+  defp do_register_device(organization_id, pincode, attrs, opts) do
     Repo.transaction(fn ->
       # Make pincode comparison case-insensitive
       normalized_pincode = String.upcase(pincode)
@@ -280,10 +324,6 @@ defmodule Castmill.Devices do
     end)
   end
 
-  def register_device(_organization_id, _pincode, _attrs, _opts) do
-    {:error, :invalid_pincode}
-  end
-
   defp handle_non_expired_device(devices_registration, organization_id, opts, attrs) do
     token = generate_token()
 
@@ -299,7 +339,10 @@ defmodule Castmill.Devices do
       )
 
     with {:ok, _} <- Repo.delete(devices_registration),
-         {:ok, device} <- create_device(Map.merge(params, attrs)) do
+         {:ok, device} <-
+           create_device(Map.merge(params, attrs),
+             created_by_id: Map.get(opts, :created_by_id)
+           ) do
       add_channel_option = Map.get(opts, :add_default_channel, false)
 
       add_channel_result =
@@ -348,9 +391,9 @@ defmodule Castmill.Devices do
   # The default playlist is the playlist that is played when no other playlist is selected
   defp create_default_channel(device) do
     # Create default playlist and assign it as default playlist to the channel
-    {:ok, playlist} = create_default_playlist("#{device.name} Default", device.organization_id)
+    {:ok, playlist} = create_default_playlist(device)
 
-    %Castmill.Resources.Channel{}
+    %Castmill.Resources.Channel{created_by_id: device.created_by_id}
     |> Castmill.Resources.Channel.changeset(%{
       name: "#{device.name} Default",
       organization_id: device.organization_id,
@@ -360,11 +403,14 @@ defmodule Castmill.Devices do
     |> Castmill.Repo.insert()
   end
 
-  defp create_default_playlist(name, organization_id) do
+  # Created, like the channel, by whoever registered the device.
+  defp create_default_playlist(device) do
+    organization_id = device.organization_id
+
     {:ok, playlist} =
-      %Castmill.Resources.Playlist{}
+      %Castmill.Resources.Playlist{created_by_id: device.created_by_id}
       |> Castmill.Resources.Playlist.changeset(%{
-        name: name,
+        name: "#{device.name} Default",
         organization_id: organization_id
       })
       |> Castmill.Repo.insert()
@@ -513,30 +559,83 @@ defmodule Castmill.Devices do
   end
 
   @doc """
+  The channels of a device for the dashboard: like `list_channels/1`, with
+  the playlist each one plays now and its default playlist (see
+  `Castmill.Resources.add_channel_playlist_names/2`), and how many devices
+  use each channel (`device_count`).
+  """
+  def list_channels_with_playback(device_id, now \\ DateTime.utc_now()) do
+    channels =
+      device_id
+      |> list_channels()
+      |> Enum.sort_by(& &1.id)
+      |> Castmill.Resources.add_channel_playlist_names(now)
+
+    channel_ids = Enum.map(channels, & &1.id)
+
+    device_counts =
+      from(dc in Castmill.Devices.DevicesChannels,
+        where: dc.channel_id in ^channel_ids,
+        group_by: dc.channel_id,
+        select: {dc.channel_id, count(dc.device_id)}
+      )
+      |> Repo.all()
+      |> Map.new()
+
+    Enum.map(channels, &Map.put(&1, :device_count, Map.get(device_counts, &1.id, 0)))
+  end
+
+  @doc """
   Removes a device and all its entries.
   Notifies the device via WebSocket if it's connected.
+
+  `actor_id:` in `opts` is the user who removed it, shown in the notification.
   """
-  def delete_device(%Device{} = device) do
-    # Delete the device from the database first
-    result = Repo.delete(device)
+  def delete_device(%Device{} = device, opts \\ []) do
+    # Delete the device from the database first. An active Andromote
+    # installation is kept as unregistered so the device stays reachable.
+    result =
+      Repo.transaction(fn ->
+        # Callers may pass a struct with only the id; detaching needs the stored fields.
+        Castmill.Andromote.detach_device(Repo.get(Device, device.id) || device)
+
+        case Repo.delete(device) do
+          {:ok, deleted} -> deleted
+          {:error, error} -> Repo.rollback(error)
+        end
+      end)
 
     # After successful deletion, notify the device so it can clear its data
     # If the device is offline or the message fails, it will detect the deletion
     # on next connection attempt when credentials are rejected
     case result do
-      {:ok, deleted_device} ->
-        Phoenix.PubSub.broadcast(Castmill.PubSub, "devices:#{deleted_device.id}", %{
-          command: "device_removed"
-        })
-
-        # Notify organization users about device removal
-        Events.notify_device_removal(deleted_device.name, deleted_device.organization_id)
-
-      {:error, _} ->
-        :ok
+      {:ok, deleted_device} -> announce_removal(deleted_device, opts)
+      {:error, _} -> :ok
     end
 
     result
+  end
+
+  @doc """
+  Tells a deleted device's player to reset and notifies the organization's
+  users. Call it once the deletion is committed.
+  """
+  def announce_removal(%Device{} = device, opts \\ []) do
+    broadcast_removal(device)
+
+    Events.notify_device_removal(
+      device.name,
+      device.organization_id,
+      device.id,
+      Keyword.take(opts, [:actor_id])
+    )
+  end
+
+  @doc "Tells a removed device's player to reset."
+  def broadcast_removal(%Device{} = device) do
+    Phoenix.PubSub.broadcast(Castmill.PubSub, "devices:#{device.id}", %{
+      command: "device_removed"
+    })
   end
 
   @doc """
@@ -957,10 +1056,12 @@ defmodule Castmill.Devices do
         _ -> :timestamp
       end
 
+    # Timestamps have second precision, so ties are common; the id tie-breaker
+    # keeps offset pagination stable.
     order =
       if sort_field == :timestamp,
-        do: [{sort_dir, sort_field}],
-        else: [{sort_dir, sort_field}, {:desc, :timestamp}]
+        do: [{sort_dir, sort_field}, {sort_dir, :id}],
+        else: [{sort_dir, sort_field}, {:desc, :timestamp}, {:desc, :id}]
 
     Ecto.Query.order_by(query, ^order)
   end
@@ -1018,7 +1119,19 @@ defmodule Castmill.Devices do
   end
 
   # Quota enforcement helper functions
+  # Locks the organization row until the device is inserted, so concurrent
+  # registrations in one organization cannot exceed its quota together.
+  # Code that lowers the quota below the devices in use (for example a paid
+  # plan reducing its screens) takes the same lock before counting them.
+  # FOR NO KEY UPDATE does not block inserts that reference the organization.
   defp check_device_quota(organization_id) do
+    from(o in Organization,
+      where: o.id == ^organization_id,
+      lock: "FOR NO KEY UPDATE",
+      select: o.id
+    )
+    |> Repo.one()
+
     current_count = get_quota_used_for_organization(organization_id, Device)
     max_quota = Castmill.Quotas.get_quota_for_organization(organization_id, :devices)
 
@@ -1027,6 +1140,52 @@ defmodule Castmill.Devices do
     else
       {:error, :quota_exceeded}
     end
+  end
+
+  # A network may limit the devices of all its organizations together (for
+  # example to its licensed screens). Locks the network row so concurrent
+  # registrations in its organizations cannot exceed the limit together.
+  defp check_network_device_limit(organization_id) do
+    network =
+      from(o in Organization,
+        join: n in assoc(o, :network),
+        where: o.id == ^organization_id,
+        select: %{id: n.id, max_devices: n.max_devices}
+      )
+      |> Repo.one()
+
+    # Lock only networks that have a limit, and with FOR NO KEY UPDATE so
+    # inserts referencing the network (organizations, users) are not blocked.
+    case network do
+      %{max_devices: max} when is_integer(max) ->
+        locked_max =
+          from(n in Castmill.Networks.Network,
+            where: n.id == ^network.id,
+            lock: "FOR NO KEY UPDATE",
+            select: n.max_devices
+          )
+          |> Repo.one()
+
+        if is_integer(locked_max) and count_network_devices(network.id) >= locked_max,
+          do: {:error, :quota_exceeded},
+          else: :ok
+
+      _ ->
+        :ok
+    end
+  end
+
+  @doc """
+  Counts the devices of all organizations in a network.
+  """
+  def count_network_devices(network_id) do
+    from(d in Device,
+      join: o in Organization,
+      on: d.organization_id == o.id,
+      where: o.network_id == ^network_id,
+      select: count(d.id)
+    )
+    |> Repo.one()
   end
 
   defp get_quota_used_for_organization(organization_id, schema_module) do
@@ -1185,5 +1344,152 @@ defmodule Castmill.Devices do
       end)
 
     {on_result, off_result}
+  end
+
+  @cache_playlist_url ~r{/devices/[^/?#]+/playlists/(\d+)/?(?:[?#]|$)}
+
+  @doc """
+  Adds a human readable `"name"` to the cache entries reported by a device.
+
+  Devices only know the URLs they cached, so names are resolved from the
+  organization's resources: media files get the name of their media (or the
+  file name) and device playlist data gets the playlist name. Lookups are
+  limited to the device's organization and entries without a match are
+  returned unchanged.
+  """
+  def name_cache_entries(organization_id, entries)
+      when is_binary(organization_id) and is_list(entries) do
+    urls =
+      entries
+      |> Enum.flat_map(fn
+        %{"url" => url} when is_binary(url) -> [url]
+        _ -> []
+      end)
+      |> Enum.uniq()
+
+    names =
+      Map.merge(
+        cache_media_names(organization_id, urls),
+        cache_playlist_names(organization_id, urls)
+      )
+
+    Enum.map(entries, fn
+      %{"url" => url} = entry when is_map_key(names, url) ->
+        Map.put(entry, "name", Map.fetch!(names, url))
+
+      entry ->
+        entry
+    end)
+  end
+
+  def name_cache_entries(_organization_id, entries), do: entries
+
+  # Stored and served media URIs may use different hosts, so files are matched
+  # by the object path that follows the organization id.
+  defp cache_media_names(_organization_id, []), do: %{}
+
+  defp cache_media_names(organization_id, urls) do
+    delimiter = "/#{organization_id}/"
+
+    keys =
+      Enum.flat_map(urls, fn url ->
+        case cache_media_key(url, delimiter) do
+          nil -> []
+          key -> [{url, key}]
+        end
+      end)
+
+    suffixes = keys |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
+
+    {names_by_uri, names_by_key} =
+      from(file in Castmill.Files.File,
+        left_join: files_medias in Castmill.Files.FilesMedias,
+        on: files_medias.file_id == file.id,
+        left_join: media in Castmill.Resources.Media,
+        on: media.id == files_medias.media_id,
+        where: file.organization_id == ^organization_id,
+        where:
+          file.uri in ^urls or
+            fragment("split_part(?, ?, 2)", file.uri, ^delimiter) in ^suffixes,
+        order_by: [asc: files_medias.inserted_at],
+        select: {file.uri, coalesce(media.name, file.name)}
+      )
+      |> Repo.all()
+      |> Enum.reduce({%{}, %{}}, fn {uri, name}, {uris, keys} ->
+        uris = Map.put_new(uris, uri, name)
+
+        keys =
+          case cache_media_key(uri, delimiter) do
+            nil -> keys
+            key -> Map.put_new(keys, key, name)
+          end
+
+        {uris, keys}
+      end)
+
+    Enum.reduce(urls, %{}, fn url, names ->
+      case Map.fetch(names_by_uri, url) do
+        {:ok, name} ->
+          Map.put(names, url, name)
+
+        :error ->
+          case cache_media_key(url, delimiter) do
+            nil ->
+              names
+
+            key ->
+              case Map.fetch(names_by_key, key) do
+                {:ok, name} -> Map.put(names, url, name)
+                :error -> names
+              end
+          end
+      end
+    end)
+  end
+
+  defp cache_media_key(url, delimiter) do
+    path = URI.parse(url).path || ""
+
+    case String.split(path, delimiter, parts: 2) do
+      [_, suffix] when suffix != "" -> suffix
+      _ -> nil
+    end
+  end
+
+  defp cache_playlist_names(_organization_id, []), do: %{}
+
+  defp cache_playlist_names(organization_id, urls) do
+    ids =
+      Enum.flat_map(urls, fn url ->
+        case Regex.run(@cache_playlist_url, url) do
+          [_, id] ->
+            case Integer.parse(id) do
+              {id, ""} when id <= 9_223_372_036_854_775_807 -> [{url, id}]
+              _ -> []
+            end
+
+          _ ->
+            []
+        end
+      end)
+
+    playlist_ids = ids |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
+
+    if playlist_ids == [] do
+      %{}
+    else
+      names_by_id =
+        from(playlist in Castmill.Resources.Playlist,
+          where: playlist.organization_id == ^organization_id,
+          where: playlist.id in ^playlist_ids,
+          select: {playlist.id, playlist.name}
+        )
+        |> Repo.all()
+        |> Map.new()
+
+      for {url, id} <- ids, Map.has_key?(names_by_id, id), into: %{} do
+        {url, Map.fetch!(names_by_id, id)}
+      end
+    end
   end
 end

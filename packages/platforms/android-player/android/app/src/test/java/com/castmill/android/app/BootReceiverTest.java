@@ -61,4 +61,17 @@ public class BootReceiverTest {
         Intent startedIntent = shadowApp.getNextStartedActivity();
         assertNull(startedIntent);
     }
+
+    @Test
+    public void testOnReceive_packageReplaced_startsMainActivity() {
+        Context context = RuntimeEnvironment.getApplication();
+        new BootReceiver().onReceive(context, new Intent(Intent.ACTION_MY_PACKAGE_REPLACED));
+
+        Intent startedIntent =
+            Shadows.shadowOf(RuntimeEnvironment.getApplication()).getNextStartedActivity();
+        assertNotNull(startedIntent);
+        assertEquals(MainActivity.class.getName(), startedIntent.getComponent().getClassName());
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK,
+            startedIntent.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK);
+    }
 }

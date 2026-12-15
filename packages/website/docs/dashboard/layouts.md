@@ -61,6 +61,8 @@ Castmill includes the system layout **Portrait 3 Zones**: three zones of equal h
 
 When the item plays, every zone plays its playlist independently. The item's duration decides how long the whole layout stays on screen.
 
+On webOS displays, the number of videos playing across all zones affects playback and transitions. See [Video playback limitations](../players/webos.md#video-playback-limitations) before assigning playlists to zones.
+
 <Screenshot src="layouts-widget" alt="The Layout Widget settings with a playlist assigned to each zone and a preview that plays all three zones" />
 
 :::tip

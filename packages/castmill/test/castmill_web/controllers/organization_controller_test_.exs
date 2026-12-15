@@ -99,7 +99,7 @@ defmodule CastmillWeb.OrganizationControllerTest do
       member_token =
         access_token_fixture(%{
           user_id: member_user.id,
-          secret: "member:self",
+          secret: "member:self:#{System.unique_integer([:positive])}",
           is_root: false
         })
 

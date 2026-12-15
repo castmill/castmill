@@ -4,7 +4,10 @@ const native = vi.hoisted(() => ({
   getNetworkInfo: vi.fn(),
   setNetworkInfo: vi.fn(),
   setPowerSaveMode: vi.fn(),
+  applyBootLogo: vi.fn(),
 }));
+
+vi.mock('./boot-logo', () => ({ applyBootLogo: native.applyBootLogo }));
 
 vi.mock('../native', () => ({
   deviceInfo: {
@@ -34,6 +37,7 @@ const networkInfo = (online: boolean) => ({
 beforeEach(() => {
   vi.useFakeTimers();
   native.setPowerSaveMode.mockResolvedValue(undefined);
+  native.applyBootLogo.mockResolvedValue(true);
   native.setNetworkInfo.mockResolvedValue(undefined);
   native.getNetworkInfo.mockResolvedValue(networkInfo(true));
   vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -172,6 +176,7 @@ describe('startDisplayMaintenance', () => {
     const stop = vi.spyOn(watchdog, 'stop');
     const cleanup = startDisplayMaintenance(watchdog);
     expect(native.setPowerSaveMode).toHaveBeenCalledOnce();
+    expect(native.applyBootLogo).toHaveBeenCalledOnce();
     expect(start).toHaveBeenCalledOnce();
     cleanup();
     expect(stop).toHaveBeenCalledOnce();
@@ -183,6 +188,17 @@ describe('startDisplayMaintenance', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(console.error).toHaveBeenCalledWith(
       'Failed to disable WebOS automatic standby',
+      expect.any(Error)
+    );
+    cleanup();
+  });
+
+  it('keeps running when the boot logo cannot be set', async () => {
+    native.applyBootLogo.mockRejectedValue(new Error('unsupported'));
+    const cleanup = startDisplayMaintenance();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(console.error).toHaveBeenCalledWith(
+      'Failed to set WebOS boot logo',
       expect.any(Error)
     );
     cleanup();

@@ -70,6 +70,15 @@ describe('Device automations', () => {
     ]);
   });
 
+  it('reports remote management only when the machine supports it', () => {
+    expect(create().getCapabilities().remote_management).toBe(false);
+    const device = new Device(
+      { supportsRemoteManagement: () => true } as unknown as Machine,
+      {} as StorageIntegration
+    );
+    expect(device.getCapabilities().remote_management).toBe(true);
+  });
+
   it('loads the payload, refreshes it daily and runs rules on request', async () => {
     vi.useFakeTimers();
     const device = create();

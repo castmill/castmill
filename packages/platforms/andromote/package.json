@@ -1,0 +1,18 @@
+{
+  "name": "@castmill/andromote",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Castmill Andromote: unattended remote management agent for rooted Android players",
+  "license": "AGPL-3.0-or-later",
+  "author": "Castmill AB",
+  "scripts": {
+    "build": "cd android && ./gradlew assembleDebug",
+    "build:release": "cd android && ./gradlew assembleRelease",
+    "test": "cd android && ./gradlew testDebugUnitTest",
+    "lint": "cd android && ./gradlew lintDebug",
+    "install:debug": "adb install -r android/app/build/outputs/apk/debug/app-debug.apk",
+    "selftest": "bash scripts/selftest-adb.sh",
+    "agent:adb": "bash scripts/run-agent-adb.sh",
+    "mock-server": "node scripts/mock-server.cjs"
+  }
+}

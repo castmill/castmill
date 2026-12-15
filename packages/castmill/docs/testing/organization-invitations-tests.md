@@ -2,6 +2,15 @@
 
 This directory contains comprehensive tests for the organization invitation system.
 
+Temporary invitations use `membership_duration_seconds` (null, 3600, 10800,
+86400, or 604800). This is separate from the invitation link's `expires_at`:
+the membership's `expires_at` is calculated when the invitation is accepted.
+Resending preserves the duration. Expired members lose organization and team
+access immediately, do not consume a member quota slot, and may be invited
+again without recovering their old team or explicit resource grants. Temporary
+administrators do not replace the last permanent administrator for removal or
+demotion safeguards.
+
 ## Test Coverage
 
 ### Backend Tests (Elixir/Phoenix)
@@ -106,6 +115,15 @@ This directory contains comprehensive tests for the organization invitation syst
 # Run all organization invitation tests
 cd packages/castmill
 mix test test/castmill_web/controllers/organization_invitation_test.exs
+
+# Temporary memberships, access, re-invitation, and live channel expiry
+mix test test/castmill/temporary_membership_test.exs \
+  test/castmill/organizations_users_test.exs \
+  test/castmill_web/controllers/organization_invitation_test.exs \
+  test/castmill_web/channels/device_updates_channel_test.exs \
+  test/castmill_web/channels/resource_updates_channel_test.exs \
+  test/castmill_web/channels/notifications_channel_test.exs \
+  test/castmill/andromote_test.exs
 
 # Run signup challenge tests
 mix test test/castmill_web/controllers/signup_controller_test.exs

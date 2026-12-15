@@ -22,6 +22,8 @@ defmodule Castmill.Resources.Playlist do
       type: Ecto.UUID
     )
 
+    belongs_to(:created_by, Castmill.Accounts.User, type: Ecto.UUID)
+
     many_to_many(
       :items,
       Castmill.Widgets.WidgetConfig,
@@ -38,6 +40,19 @@ defmodule Castmill.Resources.Playlist do
     |> cast(attrs, [:name, :settings, :organization_id])
     |> validate_required([:name, :organization_id])
     |> validate_aspect_ratio()
+    |> validate_transition()
+  end
+
+  # Validates settings.transition, which players play between items:
+  # %{"type" => "crossfade", "duration" => "medium"}. nil removes it.
+  defp validate_transition(changeset) do
+    with settings when is_map(settings) <- get_field(changeset, :settings),
+         {:ok, transition} <- fetch_either(settings, "transition", :transition),
+         {:error, message} <- Castmill.Resources.PlaylistTransition.validate(transition) do
+      add_error(changeset, :settings, message)
+    else
+      _ -> changeset
+    end
   end
 
   # Validates the aspect_ratio in settings if present
@@ -92,6 +107,14 @@ defmodule Castmill.Resources.Playlist do
       :settings,
       "aspect_ratio must be a map with width and height fields"
     )
+  end
+
+  # Settings use string keys from the API and atom keys from internal callers.
+  defp fetch_either(map, string_key, atom_key) do
+    case Map.fetch(map, string_key) do
+      :error -> Map.fetch(map, atom_key)
+      found -> found
+    end
   end
 
   @doc """
@@ -154,6 +177,7 @@ defimpl Jason.Encoder, for: Castmill.Resources.Playlist do
     }
 
     map = if playlist.locale, do: Map.put(map, :locale, playlist.locale), else: map
+    map = Castmill.Resources.Creator.put_json(map, playlist.created_by)
 
     Jason.Encode.map(map, opts)
   end

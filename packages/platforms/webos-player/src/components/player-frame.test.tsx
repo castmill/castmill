@@ -99,6 +99,23 @@ describe('Native WebOS startup', () => {
     expect(mocks.scheduleRetry).not.toHaveBeenCalled();
   });
 
+  it('names each startup step below the progress bar', async () => {
+    let settings!: () => void;
+    let cache!: () => void;
+    mocks.init.mockReturnValue(new Promise<void>((r) => (settings = r)));
+    mocks.cacheInit.mockReturnValue(new Promise<void>((r) => (cache = r)));
+    render(() => <PlayerFrame />);
+    const startup = screen.getByRole('status');
+    await waitFor(() => expect(startup.textContent).toBe('Loading settings'));
+    settings();
+    await waitFor(() =>
+      expect(startup.textContent).toBe('Preparing media cache')
+    );
+    cache();
+    await waitFor(() => expect(mountDevice).toHaveBeenCalledOnce());
+    expect(startup.style.display).toBe('none');
+  });
+
   it('runs display maintenance for the lifetime of the player', async () => {
     render(() => <PlayerFrame />);
     expect(mocks.startMaintenance).toHaveBeenCalledOnce();

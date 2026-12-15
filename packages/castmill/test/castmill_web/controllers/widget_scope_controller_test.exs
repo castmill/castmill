@@ -136,6 +136,20 @@ defmodule CastmillWeb.WidgetScopeControllerTest do
       assert {widget.is_system, widget.organization_id} == {false, ctx.org_a.id}
     end
 
+    test "a new description is also written to the widget's draft", ctx do
+      {:ok, _draft} = Castmill.Widgets.Authoring.get_draft(ctx.org_a.id, ctx.org_a_widget.id)
+
+      conn =
+        patch(ctx.conn, widgets_path(ctx.org_a, "/#{ctx.org_a_widget.id}"), %{
+          "description" => "Lobby screens"
+        })
+
+      assert %{"description" => "Lobby screens"} = json_response(conn, 200)
+
+      assert {:ok, %{settings: %{"description" => "Lobby screens"}}} =
+               Castmill.Widgets.Authoring.get_draft(ctx.org_a.id, ctx.org_a_widget.id)
+    end
+
     test "invalid updates are reported, not crashed on", ctx do
       conn = patch(ctx.conn, widgets_path(ctx.org_a, "/#{ctx.org_a_widget.id}"), %{"name" => ""})
       assert %{"errors" => %{"name" => _}} = json_response(conn, 422)
@@ -168,7 +182,7 @@ defmodule CastmillWeb.WidgetScopeControllerTest do
         upload(ctx.conn, ctx.org_a, %{
           "name" => "FB landscape",
           "slug" => "fb-landscape-#{System.unique_integer([:positive])}",
-          "template" => %{"type" => "text"},
+          "template" => %{"type" => "text", "opts" => %{"text" => ""}},
           "is_system" => true
         })
 
@@ -185,14 +199,19 @@ defmodule CastmillWeb.WidgetScopeControllerTest do
         upload(ctx.conn, ctx.org_a, %{
           "name" => "Impostor",
           "slug" => ctx.system.slug,
-          "template" => %{}
+          "template" => %{"type" => "group"}
         })
 
       assert %{"errors" => %{"slug" => ["has already been taken"]}} = json_response(conn, 422)
       assert Repo.get!(Widget, ctx.system.id).name == ctx.system.name
     end
 
-    defp upload_zip(conn, org, widget_json, files) do
+    defp upload_zip(conn, org, widget_json, files),
+      do: post_zip(conn, org, zip_file(widget_json, files))
+
+    # Builds the package in the test process (`on_exit/1`); `post_zip/3` may
+    # run in another.
+    defp zip_file(widget_json, files) do
       path = Path.join(System.tmp_dir!(), "widget-#{System.unique_integer([:positive])}.zip")
 
       entries =
@@ -201,7 +220,10 @@ defmodule CastmillWeb.WidgetScopeControllerTest do
 
       {:ok, _} = :zip.create(String.to_charlist(path), entries)
       on_exit(fn -> File.rm(path) end)
+      path
+    end
 
+    defp post_zip(conn, org, path) do
       post(conn, widgets_path(org), %{
         "widget" => %Plug.Upload{
           path: path,
@@ -226,7 +248,7 @@ defmodule CastmillWeb.WidgetScopeControllerTest do
           %{
             "name" => "FB assets",
             "slug" => slug,
-            "template" => %{},
+            "template" => %{"type" => "group"},
             "icon" => "assets/icon.svg"
           },
           [{"assets/icon.svg", "<svg>original</svg>"}]
@@ -240,7 +262,7 @@ defmodule CastmillWeb.WidgetScopeControllerTest do
         upload_zip(
           ctx.conn,
           ctx.org_a,
-          %{"name" => "Impostor", "slug" => slug, "template" => %{}},
+          %{"name" => "Impostor", "slug" => slug, "template" => %{"type" => "group"}},
           [{"assets/icon.svg", "<svg>impostor</svg>"}]
         )
 
@@ -251,12 +273,60 @@ defmodule CastmillWeb.WidgetScopeControllerTest do
       refute File.exists?(icon_file)
     end
 
+    test "a ZIP upload takes no asset lock after the name lock", ctx do
+      alias Castmill.Widgets.AssetStorage
+
+      slug = "fb-lock-order-#{System.unique_integer([:positive])}"
+      on_exit(fn -> AssetStorage.delete_assets(slug) end)
+
+      # Another session holds the slug's asset lock and may wait for the name
+      # lock next (a clone of a widget referencing a deleted widget's keys under
+      # the slug): waiting for it holding the name lock would deadlock.
+      {:ok, holder} =
+        Repo.config()
+        |> Keyword.take([:hostname, :port, :username, :password, :database])
+        |> Postgrex.start_link()
+
+      Postgrex.query!(holder, "BEGIN", [])
+
+      Postgrex.query!(holder, "SELECT pg_advisory_xact_lock(hashtext($1))", [
+        "widget-package:#{slug}"
+      ])
+
+      zip =
+        zip_file(
+          %{
+            "name" => "FB lock order",
+            "slug" => slug,
+            "template" => %{"type" => "group"},
+            "icon" => "assets/icon.svg"
+          },
+          [{"assets/icon.svg", "<svg/>"}]
+        )
+
+      test_pid = self()
+
+      upload =
+        Task.async(fn ->
+          Ecto.Adapters.SQL.Sandbox.allow(Repo, test_pid, self())
+          post_zip(ctx.conn, ctx.org_a, zip)
+        end)
+
+      # It finishes without waiting for that lock.
+      result = Task.yield(upload, 5_000)
+      Postgrex.query!(holder, "COMMIT", [])
+      unless result, do: Task.await(upload, 10_000)
+
+      assert {:ok, conn} = result
+      assert json_response(conn, 201)
+    end
+
     test "slugs that could escape the assets directory are rejected", ctx do
       conn =
         upload(ctx.conn, ctx.org_a, %{
           "name" => "Traversal",
           "slug" => "../../x",
-          "template" => %{}
+          "template" => %{"type" => "group"}
         })
 
       assert %{"errors" => %{"slug" => ["has invalid format"]}} = json_response(conn, 422)
@@ -331,7 +401,7 @@ defmodule CastmillWeb.WidgetScopeControllerTest do
           upload_zip(
             ctx.conn,
             ctx.org_a,
-            %{"name" => "Rejected", "slug" => slug, "template" => %{}},
+            %{"name" => "Rejected", "slug" => slug, "template" => %{"type" => "group"}},
             [{"assets/icon.svg", "<svg>rejected</svg>"}]
           )
 

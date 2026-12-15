@@ -22,7 +22,11 @@ defmodule CastmillWeb.ResourceController.PlaylistsTest do
     {:ok, _result} = Teams.add_user_to_team(team.id, user.id, :member)
 
     access_token =
-      access_token_fixture(%{secret: "testuser:testpass", user_id: user.id, is_root: true})
+      access_token_fixture(%{
+        secret: "testuser:testpass:#{System.unique_integer([:positive])}",
+        user_id: user.id,
+        is_root: true
+      })
 
     conn =
       conn
@@ -403,6 +407,51 @@ defmodule CastmillWeb.ResourceController.PlaylistsTest do
   end
 
   describe "update playlist items" do
+    test "overrides the transition into an item and resets it with null", %{
+      conn: conn,
+      organization: organization,
+      user: user
+    } do
+      {:ok, _} = Castmill.Organizations.set_user_role(organization.id, user.id, :manager)
+      conn = assign(conn, :current_user, user)
+      playlist = playlist_fixture(%{organization_id: organization.id})
+      widget = widget_fixture()
+
+      {:ok, item} =
+        Castmill.Resources.insert_item_into_playlist(playlist.id, nil, widget.id, 0, 10_000)
+
+      path =
+        "/dashboard/organizations/#{organization.id}/playlists/#{playlist.id}/items/#{item.id}"
+
+      transition = %{"type" => "flip", "duration" => "long"}
+
+      response =
+        conn
+        |> patch(path, %{"options" => %{"transition" => transition}})
+        |> json_response(200)
+
+      assert response["data"]["transition"] == transition
+      assert response["data"]["duration"] == 10_000
+      assert [%{transition: ^transition}] = Castmill.Resources.get_playlist(playlist.id).items
+
+      conn
+      |> patch(path, %{"options" => %{"duration" => 5_000}})
+      |> json_response(200)
+
+      assert Castmill.Resources.get_playlist_item(playlist.id, item.id).transition == transition
+
+      response =
+        conn
+        |> patch(path, %{"options" => %{"transition" => nil}})
+        |> json_response(200)
+
+      assert response["data"]["transition"] == nil
+
+      conn = patch(conn, path, %{"options" => %{"transition" => %{"type" => "zoom"}}})
+      assert json_response(conn, 422)
+      assert Castmill.Resources.get_playlist_item(playlist.id, item.id).transition == nil
+    end
+
     test "notifies assigned devices when an item is deleted", %{
       conn: conn,
       organization: organization
@@ -451,6 +500,41 @@ defmodule CastmillWeb.ResourceController.PlaylistsTest do
                      1000
 
       assert playlist_id == playlist.id
+    end
+
+    test "notifies assigned devices when playlist settings change, not on rename", %{
+      conn: conn,
+      organization: organization
+    } do
+      playlist = playlist_fixture(%{organization_id: organization.id})
+
+      channel =
+        channel_fixture(%{
+          organization_id: organization.id,
+          timezone: "UTC",
+          default_playlist_id: playlist.id
+        })
+
+      {:ok, registration} = device_registration_fixture()
+
+      {:ok, {device, _token}} =
+        Castmill.Devices.register_device(organization.id, registration.pincode, %{
+          name: "Playing Device"
+        })
+
+      {:ok, _} = Castmill.Devices.add_channel(device.id, channel.id)
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{device.id}")
+      path = "/api/organizations/#{organization.id}/playlists/#{playlist.id}"
+
+      conn = patch(conn, path, %{"update" => %{"name" => "Renamed"}})
+      assert json_response(conn, 200)["name"] == "Renamed"
+      refute_receive %{event: "playlist_updated"}, 100
+
+      settings = %{"transition" => %{"type" => "crossfade", "duration" => "short"}}
+      conn = patch(conn, path, %{"update" => %{"settings" => settings}})
+      assert json_response(conn, 200)["settings"] == settings
+      playlist_id = playlist.id
+      assert_receive %{event: "playlist_updated", playlist_id: ^playlist_id}, 1000
     end
   end
 
@@ -1082,7 +1166,7 @@ defmodule CastmillWeb.ResourceController.PlaylistsTest do
         Castmill.PlaylistsFixtures.widget_fixture(%{
           name: "Regular Widget Test",
           slug: "regular-widget-test",
-          template: %{"type" => "simple"},
+          template: %{"type" => "group"},
           options_schema: %{"playlist_1" => %{"type" => "ref", "collection" => "playlists"}}
         })
 
@@ -1486,7 +1570,7 @@ defmodule CastmillWeb.ResourceController.PlaylistsTest do
           name: "Spotify Test Widget #{System.unique_integer([:positive])}",
           slug: "spotify-test-#{System.unique_integer([:positive])}",
           is_system: true,
-          template: %{"html" => "<div>Spotify Test</div>"}
+          template: %{"type" => "group"}
         })
 
       # Create an integration with credential_schema that requires auth
@@ -1581,7 +1665,7 @@ defmodule CastmillWeb.ResourceController.PlaylistsTest do
           name: "Simple Widget #{System.unique_integer([:positive])}",
           slug: "simple-#{System.unique_integer([:positive])}",
           is_system: true,
-          template: %{"html" => "<div>Simple</div>"}
+          template: %{"type" => "group"}
         })
 
       # Create a new playlist

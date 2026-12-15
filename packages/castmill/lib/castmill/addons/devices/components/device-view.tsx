@@ -1,4 +1,11 @@
-import { Component, For, JSX, createSignal, onCleanup } from 'solid-js';
+import {
+  Component,
+  For,
+  JSX,
+  createMemo,
+  createSignal,
+  onCleanup,
+} from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import type { IconTypes } from 'solid-icons';
 import {
@@ -10,7 +17,10 @@ import {
   BsHddStack,
   BsLightningCharge,
   BsListUl,
+  BsPhone,
   BsTools,
+  BsCloudArrowDown,
+  BsDisplay,
 } from 'solid-icons/bs';
 import {
   DetailsSummary,
@@ -22,15 +32,22 @@ import {
 } from '@castmill/ui-common';
 import { Device } from '../interfaces/device.interface';
 import { Channels } from './channels';
+import { DeviceNowPlaying } from './device-now-playing';
 import { Maintainance } from './maintainance';
+import { AndromotePanel } from './andromote-panel';
+import { createAndromoteController } from './andromote-controller';
 import { DeviceLogs } from './device-events';
 import { DeviceDetails, DeviceUpdate } from './device-details';
 import { DevicesService } from '../services/devices.service';
 import { DeviceCache } from './device-cache';
 import { DevicePreview } from './device-preview';
 import { DeviceTelemetry } from './device-telemetry';
+import { DeviceOsUpdate } from './device-os-update';
+import { DeviceDisplays } from './device-displays';
 import { DeviceSchedule } from './device-schedule';
 import { DeviceInfo } from './device-info';
+import { DeviceLocation } from './device-location';
+import { DeviceHealth } from './device-health';
 import { DeviceAutomations } from './device-automations';
 import { AddonStore } from '../../common/interfaces/addon-store';
 import './device-view.scss';
@@ -40,6 +57,8 @@ interface DeviceSection {
   title: () => string;
   icon: IconTypes;
   content: () => JSX.Element;
+  /** Shown only while this is true (default: always). */
+  visible?: () => boolean;
 }
 
 const LAST_SEEN_REFRESH_MS = 30_000;
@@ -56,13 +75,45 @@ const DeviceView: Component<{
 
   const toast = useToast();
   const [loading, setLoading] = createSignal(false);
-  const [activeIndex, setActiveIndex] = createSignal(0);
+  const [activeId, setActiveId] = createSignal('overview');
   const [now, setNow] = createSignal(Date.now());
   const lastSeenTimer = setInterval(
     () => setNow(Date.now()),
     LAST_SEEN_REFRESH_MS
   );
   onCleanup(() => clearInterval(lastSeenTimer));
+
+  const canEdit = () =>
+    !props.store?.permissions ||
+    props.store.permissions.matrix.devices.includes('update');
+
+  const canRemoteAccess = () =>
+    !!props.store?.permissions?.matrix?.devices?.includes('remote_access');
+
+  const remoteSupported = () =>
+    props.device.info?.capabilities?.remote_management === true;
+
+  // Shared by the Maintenance shortcut and the Remote tab; polls only while
+  // one of them is shown.
+  const andromote = createAndromoteController({
+    get baseUrl() {
+      return props.baseUrl;
+    },
+    get organizationId() {
+      return props.organization_id;
+    },
+    get deviceId() {
+      return props.device.id;
+    },
+    get canRemoteAccess() {
+      return canRemoteAccess();
+    },
+    get socket() {
+      return props.store?.socket as any;
+    },
+    poll: () => activeId() === 'maintenance' || activeId() === 'remote',
+    t,
+  });
 
   const updateDevice = async (device: DeviceUpdate) => {
     setLoading(true);
@@ -116,13 +167,21 @@ const DeviceView: Component<{
         : undefined,
     ].filter(Boolean) as string[];
 
-  const sections: DeviceSection[] = [
+  const allSections: DeviceSection[] = [
     {
       id: 'overview',
       title: () => t('devices.details.overview'),
       icon: BsGrid1x2,
       content: () => (
         <div class="device-overview">
+          <DeviceNowPlaying
+            baseUrl={props.baseUrl}
+            organizationId={props.organization_id}
+            device={props.device}
+            store={props.store}
+            t={t}
+          />
+          <DeviceHealth baseUrl={props.baseUrl} device={props.device} t={t} />
           <DeviceDetails
             device={props.device}
             store={props.store}
@@ -130,6 +189,12 @@ const DeviceView: Component<{
             t={t}
           />
           <DeviceInfo device={props.device} t={t} />
+          <DeviceLocation
+            device={props.device}
+            canEdit={canEdit()}
+            onSubmit={updateDevice}
+            t={t}
+          />
         </div>
       ),
     },
@@ -153,6 +218,48 @@ const DeviceView: Component<{
       icon: BsCalendar3,
       content: () => (
         <DeviceSchedule baseUrl={props.baseUrl} device={props.device} t={t} />
+      ),
+    },
+    // Castmill OS devices: OS updates (castmill-os ADR-0010). Appears as
+    // soon as the device's first report arrives.
+    {
+      id: 'os-update',
+      title: () => t('devices.osUpdate.title'),
+      icon: BsCloudArrowDown,
+      visible: () =>
+        !!props.device.os_status ||
+        props.device.info?.appType === 'Castmill OS',
+      content: () => (
+        <DeviceOsUpdate
+          baseUrl={props.baseUrl}
+          organizationId={props.organization_id}
+          device={props.device}
+          onChange={(update) =>
+            props.onChange?.({ ...props.device, ...update })
+          }
+          t={t}
+        />
+      ),
+    },
+    // Castmill OS devices: the screens of the PC and its video walls
+    // (castmill-os ADR-0013). Appears once the device has reported them.
+    {
+      id: 'displays',
+      title: () => t('devices.displays.title'),
+      icon: BsDisplay,
+      // Every Castmill OS device has the tab: without a report it says what
+      // is missing, where an absent tab would say nothing.
+      visible: () =>
+        !!props.device.displays_report ||
+        !!props.device.os_status ||
+        props.device.info?.appType === 'Castmill OS',
+      content: () => (
+        <DeviceDisplays
+          baseUrl={props.baseUrl}
+          device={props.device}
+          canEdit={canEdit()}
+          t={t}
+        />
       ),
     },
     {
@@ -215,23 +322,73 @@ const DeviceView: Component<{
           onDeviceUpdated={(device) => {
             props.onChange?.({ ...props.device, ...device });
           }}
+          andromote={andromote}
+          onManageRemote={() => showSection('remote')}
           t={t}
         />
       ),
     },
+    // Andromote remote management on rooted Android players.
+    {
+      id: 'remote',
+      title: () => t('devices.andromote.tabTitle'),
+      icon: BsPhone,
+      visible: () => remoteSupported() || !!andromote.installation(),
+      content: () => (
+        <div class="device-panel-stack">
+          <AndromotePanel
+            baseUrl={props.baseUrl}
+            organizationId={props.organization_id}
+            deviceId={props.device.id}
+            canRemoteAccess={canRemoteAccess()}
+            supported={remoteSupported()}
+            controller={andromote}
+            formatDate={props.store?.i18n?.formatDate}
+            t={t}
+          />
+        </div>
+      ),
+    },
   ];
+
+  // Same array while the visible sections don't change: live status updates
+  // must not remount the open panel (unsaved edits would be lost).
+  const sections = createMemo(
+    () =>
+      allSections.filter((section) => !section.visible || section.visible()),
+    undefined,
+    {
+      equals: (a, b) =>
+        a.length === b.length && a.every((section, i) => section === b[i]),
+    }
+  );
+  // The selected section is kept by id, so it stays selected when a section
+  // appears or disappears.
+  const activeIndex = () =>
+    Math.max(
+      0,
+      sections().findIndex((section) => section.id === activeId())
+    );
+
+  const activeSection = createMemo(() => sections()[activeIndex()]);
 
   const tabId = (index: number) => `device-${props.device.id}-tab-${index}`;
   const panelId = () => `device-${props.device.id}-panel`;
-  const tabRefs: HTMLButtonElement[] = [];
+  // By section id: tabs move when a section appears.
+  const tabRefs: Record<string, HTMLButtonElement> = {};
 
   const selectSection = (index: number, focus = false) => {
-    setActiveIndex(index);
-    revealTab(tabRefs[index], focus);
+    setActiveId(sections()[index].id);
+    revealTab(tabRefs[sections()[index].id], focus);
+  };
+
+  const showSection = (id: string) => {
+    const index = sections().findIndex((section) => section.id === id);
+    if (index >= 0) selectSection(index, true);
   };
 
   const onTabKeyDown = (event: KeyboardEvent) => {
-    const next = tabKeyTarget(event, activeIndex(), sections.length);
+    const next = tabKeyTarget(event, activeIndex(), sections().length);
     if (next !== undefined) selectSection(next, true);
   };
 
@@ -265,10 +422,10 @@ const DeviceView: Component<{
           role="tablist"
           aria-label={t('devices.details.sections')}
         >
-          <For each={sections}>
+          <For each={sections()}>
             {(section, index) => (
               <button
-                ref={(el) => (tabRefs[index()] = el)}
+                ref={(el) => (tabRefs[section.id] = el)}
                 type="button"
                 role="tab"
                 id={tabId(index())}
@@ -295,7 +452,7 @@ const DeviceView: Component<{
         id={panelId()}
         aria-labelledby={tabId(activeIndex())}
       >
-        {sections[activeIndex()].content()}
+        {activeSection().content()}
       </div>
       <LoadingOverlay show={loading()} />
     </div>

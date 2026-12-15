@@ -4,6 +4,39 @@
 
 The `@castmill/player` package is the core media player logic for the Castmill Digital Signage Platform. It handles playlist playback, widget rendering, and timeline management.
 
+## Playback health and recovery
+
+The debug overlay refreshes at most once a second per playlist. Each active
+layout area owns its own summary: item/skip/restart counts over the lifetime
+of the playlist instance, seek/show/transition state and peak timings, largest
+clock tick gap, and the rendered subtree's DOM, video and image counts.
+Active-only lists and photo carousels show their current position, wait or
+transition state, and mounted/prepared counts. These are resource proxies, not
+memory figures, and include preloads where present.
+
+Device playback retries an item from its beginning in its own renderer after
+45 seconds of stalled seek/show or page readiness, or after the expected
+transition duration plus five seconds of grace. It can also retry playback
+that did not complete within five seconds of the end of its slot. A retry
+cancels the original subscriptions, but keeps the last visible layer mounted
+until the replacement is ready. If the stalled item is itself visible, the
+watchdog builds a fresh layer rather than reusing its pending widget work.
+Only the affected zone's clock waits during
+retry preparation, so a slow retry cannot consume the item's slot. There are
+at least two minutes between retries of the same live playlist, even when an
+earlier attempt never became ready. Preview playback does not retry. Existing decoder block/skip
+behavior takes precedence. A stopped JavaScript event loop cannot recover
+itself; a delayed watchdog callback is not itself treated as a stall.
+
+For a three-zone broker-widget soak on Android, enable the overlay in the
+playback frame with `castmillDebugOverlay(true)`. Record the zone and page/photo
+index when movement slows and compare the peak tick gap, preparation/transition
+time, and mounted/prepared counts with the first few cycles. Collect Android
+PSS, native heap and EGL totals periodically with `adb shell dumpsys meminfo
+<package>`, and compare with a second run with the overlay off. Rising retained
+memory across repeated cycles is more useful than a single high sample. Check
+the device Events tab for `playlist-stall-restart` and its playlist/item context.
+
 ## Key Components
 
 ### Timeline System (`src/widgets/template/timeline.ts`)
@@ -65,8 +98,13 @@ timeline items with `start: 0` to allow parallel playback rather than sequential
 
 `image-carousel` resolves its image URLs in order and assigns all backgrounds
 up front, keeping them assigned across transitions so the browser can load
-incoming images early. Cache resolution has a five-second timeout; failures are
-logged and images that cannot be cached fall back to their original URL.
+incoming images early. Both regular images and carousel photos wait up to five
+seconds for cache resolution before trying the original URL. The cache can
+finish in the background; a late result does not replace the displayed image.
+A photo that fails to load or decode (including the 30-second load timeout)
+blocks the widget, so multi-item playlists skip it, and is retried after 5
+seconds, doubling up to 60 seconds. The block clears when a retry succeeds.
+Without the retry a single-item playlist would stay blank indefinitely.
 `opts.transition` is `"slide"` (default) or `"fade"`. The playlist editor sets
 `PlayerGlobals.freezePreviewDuringLoad` to wait up to five seconds for image
 loads and keep a paused preview at its requested position. Playlist previews
@@ -74,6 +112,21 @@ use a callback so loading-time compensation resumes if playback starts.
 Device playback does
 not wait for image preloading; a very slow or failed image may therefore be
 unavailable at its scheduled transition.
+
+`motion.ts` provides generic screensaver motion (zoom, pan, Ken Burns, random)
+as a decorative GSAP timeline item (`applyMotion`): decorative items
+(`TimelineItem.decorative`) play with the content but never count towards
+`Timeline.duration()`, so motion cannot shorten or lengthen a playlist slot.
+Motion is linear and lasts 1.5x the display time; as a `coast` item it keeps
+running when playback ends (`Timeline.pause({ coast: true })` from
+`TimelineWidget`'s play teardown, or a wrap) until the next seek/play/stop, so
+it keeps moving while the layer transitions out; unload seeks and stops it. The `image` component uses it for
+`opts.motion`, animating an inner `data-motion` layer clipped by the component;
+without `motion` the image DOM is unchanged. The system Image widget exposes a
+`motion` on/off switch (`true` = random effect per item) shown only while
+`autozoom` is on (migrations `20261129100000_add_motion_to_image_widget.exs`
+and `20261202100000_make_image_motion_a_switch.exs`). Only transforms are animated
+(Chrome 38 safe). Tests: `tests/motion.spec.ts`.
 
 The playlist editor measures dynamic item durations using a separate offscreen
 playlist. Measurements are hints for uninitialized preview widgets; their actual
@@ -111,6 +164,117 @@ adapter is one such integration. Rendered hook/default-behavior tests run in
 `legacy-adapter-player/src/components/video-playback.test.tsx` using its existing
 Solid/Vitest harness; controller tests live alongside the adapter implementation.
 
+### Playlist Transitions (`src/transitions/playlist-transition.ts`)
+
+A playlist can animate between consecutive items. The setting is stored in
+`playlist.settings.transition = { type, duration }` (validated by
+`Castmill.Resources.Playlist.changeset`) with `type` `none | crossfade |
+sweep-right | side-scroll | flip | cube` and `duration` preset `short | medium | long` (500/1000/2000 ms,
+`PLAYLIST_TRANSITION_DURATION_MS`). Presets, not milliseconds, are stored so
+players can tune them. Missing or unknown values mean no transition. The
+`target` global only picks the media file variant (devices use `poster`), so
+it never disables transitions.
+
+Each item can override the transition *into* it (from the previous item; the
+first item's override applies when the playlist loops, a single item's when it
+repeats). `playlist_items.transition_opts` is exposed as the item field
+`transition` (`Castmill.Resources.PlaylistTransition` validates both
+settings), patched through `PATCH .../playlists/:id/items/:item_id` with
+`options.transition` (`null` restores the playlist default). The player maps it
+with `resolveItemTransition` to `Layer.transition`: `undefined` inherits,
+`null` (`type: "none"`) cuts. `Playlist.transitionInto(layer)` resolves the
+boundary; unlike the removed legacy layer transitions it never changes
+durations. In the dashboard, `ItemTransition` (playlists addon) renders the
+tab on each item card and its in-place popover. When a playlist update
+changes `settings`, `ResourceController.update` calls
+`PlaylistController.notify_devices_of_playlist_update`, so devices playing the
+playlist (or a layout that contains it) refetch it; renames do not notify.
+
+- **Timing**: slot and playlist durations never change. The transition runs
+  over the first `T` ms of the incoming slot while the outgoing item stays
+  frozen (videos hold their last frame). `clampTransitionDuration` limits `T`
+  to half of each slot and cuts below 100 ms. A late incoming layer starts the
+  transition part way (`elapsed`), or cuts when it would already have ended.
+- **Preloading**: `Playlist.playMonitoredItem` calls `Renderer.prepare(next)`
+  once `max(PRELOAD_LEAD_MS, 2·T)` remain in the slot. The layer is appended
+  hidden and seeked/shown without playing, and `Renderer.play` reuses it at the
+  boundary. A prepare request waits while a transition runs or another layer is
+  loading, so at most two layers (two video decoders) are mounted. A prepared
+  layer that reports `blocked$` is dropped and loaded again normally.
+  Playlists from `Playlist.fromJSON` (`preloadItems`) also preload the next
+  item with transition `none` and cut to it; the device content queue
+  (`new Playlist`, whole playlists) never preloads.
+- **Cuts without a black frame**: on a cut (`none`, or a transition that got
+  ready too late) `Renderer.cut` makes the incoming layer visible underneath
+  and keeps the outgoing layer on top, painted with the backdrop so its
+  letterbox hides the incoming one, until `whenPainted`
+  (`utils/when-painted.ts`) reports that the incoming images have loaded,
+  its videos present moving frames (`requestVideoFrameCallback`, or
+  `timeupdate` with an advancing `currentTime` on Chrome 38) and two
+  animation frames passed, capped at `PAINT_HOLD_MAX_MS` (1 s). Playing,
+  showing, clearing or blanking another layer releases the held layer first,
+  and preparing waits for it, so at most two layers are mounted. The debug
+  overlay shows the last hold as `hold <ms>`. `Renderer.show()` (seek/scrub)
+  still swaps at once.
+- **One at a time**: the renderer owns a single `activeTransition`. Playing
+  another layer, `show()`, `clear()`, `blank()` or a stall reset finishes it
+  first (counted as `forced`); a deadline of `T + TRANSITION_DEADLINE_GRACE_MS`
+  ends a transition whose animation never completes. The renderer owns the
+  subscription, so it survives the Player's loop-boundary restart.
+  `Renderer.show()` (seek/scrub) always cuts.
+- **Wrap and single items**: with `loop`, the last item transitions into the
+  first. Devices keep a single channel layer looping while the calendar still
+  points at the same playlist (`Device.isOnlyQueuedContent`), so the inner
+  playlist's last→first transition is never cut by the outer content queue
+  swapping in a second copy of the playlist. Changed content is queued behind
+  it; once playback enters the newer layer, `Device.retireFinishedProgramming`
+  removes the finished layers (`Renderer.discard` unmounts a preloaded one)
+  and restarts the player at the same position, so the queue drains back to
+  one layer. Looping `Player.play` reads offsets and the loop length live and
+  only restarts at a wrap when layers were added or removed: a restart
+  re-seeks the layers, and a layout layer's seek shows its inner playlist's
+  first item with a cut (finite playback still restarts when item durations
+  change). A single item alternates with a twin from `Layer.clone()` (the
+  `retryFactory`), so it transitions into itself every loop; `endOnWrap` ends
+  its slot when the clock wraps. Layers that can't be cloned keep looping
+  without a transition. Without a transition, a single item still loops inside
+  its widget (`loopPlaylistItem`) and nothing is preloaded.
+- **Animations** (cheapest first): `SweepRight` (the outgoing layer on top
+  moves `xPercent` 0→100 with `force3D`), `SideScroll` (push: outgoing
+  `xPercent` 0→-100, incoming 100→0), `CrossFade` (incoming fades in on top)
+  and `Flip` (3D `rotationY` with a size-relative perspective on the parent,
+  in two halves: the outgoing layer turns to 90° and is hidden, then the
+  incoming layer is shown at -90° and turns to 0°. Videos ignore an
+  ancestor's `backface-visibility`, so the layers are hidden explicitly with
+  opacity; `visibility` would make slow players paint the incoming layer at
+  the midpoint and pause edge-on), and `Cube` (both layers turn
+  `rotationX` by 90° together about a `transformOrigin` half the area's
+  height behind the screen: the outgoing layer turns up and away while the
+  incoming one rises from the bottom. Layers are drawn in stacking order,
+  not by depth, so a face is hidden with opacity while it shows its back:
+  the outgoing face becomes the top face seen from below, the incoming one
+  starts as the bottom face seen from above. `cubeFaceLimit` gives the angle,
+  `acos(h / (2·perspective + h))`, and the opacity switches sit on the
+  timeline so seeking works. Both layers are 3D at once, about as costly as
+  `Flip`). Moving
+  transitions clip the parent
+  (`clip-parent.ts`). Sweep right is not mirrored in RTL.
+- **Letterbox**: `GsapTransition.init` paints both layers with the first opaque
+  background colour behind the playlist (`findBackdrop`, default black), so an
+  item's letterbox moves or fades with it instead of uncovering the other item.
+  It is skipped when a background image is behind the playlist; then
+  `CrossFade` also fades the outgoing layer out. With a backdrop, the outgoing
+  layer stays opaque, avoiding a dip to black. `GsapTransition.reset()`
+  restores the layers' and parent's inline styles.
+- **Debug overlay**: `describeDebugTransition` returns a bold
+  `Transition <type> · <preset>` title (`Transition none · cut` without a
+  transition; and `twin`) followed by indented
+  `state` (running, preload/ready with prep time, or idle), run/cut/forced
+  counts and preload count/peak. The overlay draws them as one group with a
+  yellow left border (`data-debug-transition`) above the health lines. The overlay
+  uses a fixed 10px font and 32.8em width.
+- Tests: `tests/playlist-transitions.spec.ts`.
+
 ### Playlist Priming
 
 The `primeAllLayers` function in playlist-preview.tsx ensures all auto-duration widgets
@@ -118,6 +282,28 @@ are primed before displaying the playlist. After priming:
 1. Each layer's duration is calculated based on its actual content
 2. The controls are updated with the correct total duration
 3. Layer offsets are computed for proper sequential playback
+
+### Idle Effect (`src/idle-effect.ts`)
+
+`createIdleEffect(document, { logoUrl?, label?, still? })` returns Castmill's
+signature "nothing to play" screen: three soft brand-coloured lights
+(blue, violet, cyan) drifting over dark navy. It is plain DOM plus one shared
+`<style>` per document, so both Solid templates and the device shell can use
+it. The lights are drawn on a tiny canvas (about 1/16 of the screen, at most
+192px) that CSS scales up, redrawn at about 30 fps only while visible and
+playing; the GPU then composites one layer. Do not go back to large animated
+CSS gradient layers: they cost several full screens of blending per frame and
+dropped below a few fps without GPU compositing. Only the logo breathes (CSS
+opacity), and `setVisible` fades in and out (`IDLE_FADE_MS`) instead of
+cutting. No filters, blend modes or Grid, so it runs on Chrome 38 players.
+
+- Layout zones without a playlist render it. Previews add the English label
+  "No playlist selected"; screens (`target: 'poster'`) show no text, and
+  thumbnails show a still frame.
+- The device shows it, with the Castmill logo, at the bottom of its content
+  element while the content queue is empty. It fades out when content
+  is queued and shows again only after three empty one-second checks, to bridge
+  the gap between playlists (`Device.startIdleEffect`).
 
 ### Playback Debug Overlay (`src/debug.ts`)
 
@@ -162,7 +348,7 @@ metadata loads.
 - The overlay uses plain DOM, inline styles, `textContent`, and
   inline-block progress bars (no flexbox or grid). It reuses its elements and
   only writes values that changed, so it works on Chrome 38 (legacy WebOS).
-  The box has a fixed width (21em at 12px) so it doesn't jump as the text
+  The box has a fixed width (32.8em at 10px) so it doesn't jump as the text
   changes; long lines are truncated with an ellipsis. While disabled, ticks
   only hide the overlay.
 
@@ -195,8 +381,20 @@ device-info report. The dashboard must use the reported values rather than
 inferring support from the player type or version; missing capabilities are
 unsupported. Runtime-level `refresh` and `clear_cache` commands do not require
 an optional machine capability. `clear_cache` additionally calls the optional
-`Machine.clearCache()` hook (WebOS: SCAP `Configuration.clearCache`) after
-cleaning the content cache; failures are logged and the player still reloads.
+`Machine.clearCache()` hook (WebOS: SCAP `Configuration.clearCache`; Android:
+`WebView.clearCache(true)`) after cleaning the content cache; failures are
+logged and the player still reloads.
+
+Because capabilities come from `!!integration.method`, a player that can only
+support an action on some devices must omit the method rather than stub it.
+The Capacitor Android player (`packages/platforms/android-player`) builds its
+`AndroidMachine` with the async `AndroidMachine.create()` factory: it asks the
+native plugin for root/adb privileges and only defines `reboot`, `shutdown`,
+and `update` (the latter also needs an update host on a configured server)
+when privileged. `restart` is always present because the native side
+falls back to relaunching through a separate-process `RestartActivity`. Native
+code must not show its own toasts or delays. Android Java tests (Robolectric
+4.8) need JDK 17; see the package README.
 
 Every maintenance action shows an English on-device toast (for example
 "Rebooting") through `showDeviceToast` before it runs, whether it comes from
@@ -205,6 +403,49 @@ the device menu or a dashboard command. `Device.runMaintenanceAction` waits
 then catches failures, reports them, and shows a failure toast. Unsupported
 actions show nothing. The toast uses direct DOM updates because old WebOS can
 miss Solid updates after mount. Add new actions to `MAINTENANCE_TOASTS`.
+
+### Status menu
+
+The device menu's **Status** entry (`components/status-menu.tsx`) shows a dot:
+black while the on/off timer turns playback off, otherwise green (server
+connected, `Device.getServerConnectionStatus`), orange (network but no server)
+or red (`navigator.onLine === false`). Opened, it has a Network section and a
+Playback section with the channel and playlist from `Device.getPlaybackInfo`
+(the queued layer at the content queue's time). Connection and playback are
+polled every 2 s; timer state is read when the menu opens, because it may go
+through the platform. Texts are English only. Use margins rather than flexbox
+`gap`, which Chrome 38 and Chrome 83 WebViews lack.
+
+### Server selection
+
+All players except the legacy adapter share **Settings → Server** in the
+device menu (`packages/device/src/components/menu.component.tsx`). The options
+come from `DEFAULT_SERVERS` in `packages/device/src/classes/servers.ts`
+plus **Custom…**, which opens `ServerDialog`
+(`server-dialog.component.tsx`). Its key handler stops propagation so remote
+keys never reach BaseMenu's window listeners. `normalizeServerUrl` validates
+typed addresses with regexes (no `URL`, for Chrome 38) and `Device.setBaseUrl`
+rejects invalid ones, saves `BASE_URL`, and reloads. A saved address that is not
+in the list is treated as the custom server. Players must not add their own
+server lists. Castmill has no built-in servers: `serversFromEnv` builds
+Production and Development from the `@castmill/device` build's
+`VITE_PRODUCTION_*` and `VITE_DEV_*` variables (base, dashboard and update
+URLs), and falls back to **Local** (`http://localhost:4000`) when none is set.
+`build:release` (`scripts/check-release-env.js`) requires them. The default
+is `VITE_DEFAULT_BASE_URL` (`withDefaultServer`, falling back to the
+Development, then the Production server): a listed address becomes the
+default, and any other address is prepended as a **Default** entry. Players
+update from the update host of their server: the server picks the newest
+version and sends it as the command's `target`, and `requireUpdateTarget`
+rejects targets outside `getServerUpdateUrl` (see
+`agents/systems/PLAYER-UPDATES.md`). The
+server-hosted web player (`packages/castmill/assets/js/device.js`) adds its own
+origin the same way. Switching to another server clears the stored device
+credentials. The legacy
+adapter passes the
+`serverSelection: false` Device option (its embedding player decides the
+server), and `Device.init(baseUrl)` with an explicit URL also fixes the server;
+`canSelectServer()` then hides the Settings menu.
 
 ### Auto-Duration Widgets
 
@@ -298,8 +539,44 @@ and `test/castmill/workers/video_transcoder_test.exs`.
 | Repeat with duration | Included (one loop cycle) | Scrollers, tickers with known duration |
 | Repeat without duration | Excluded from total | Indefinite background elements |
 
+## Resource cleanup
+
+Players run for weeks without a reload, so anything that outlives a widget,
+layer or download adds up. Follow these rules in player, device and platform
+code:
+
+- **Window/DOM listeners and observers are attached lazily.** `Layer` sets up
+  its `ResizeObserver` (or the window `resize` fallback on Chrome 38 / old
+  WebOS) in `show()`, never in the constructor, and removes it in `unload()`.
+  Hidden duration-only playlists (for example the copies `LayoutComponent`
+  builds to compute zone durations) are never shown, so they must not hold
+  window listeners.
+- **Nested timelines are always stopped.** `Timeline.remove()` and
+  `Timeline.pause()` also pause a nested `Timeline` that is running but not yet
+  moved into `playing` by the parent tick. `Layout` and `LayoutContainer` clear
+  their start timers and pause their own timeline in `onCleanup`.
+- **Caches stay bounded even when deletes fail.** `MemoryCache` evicts with
+  `invalidate()` (metadata first, delete errors logged) so a file that cannot be
+  removed never lets the map grow past `maxItems`.
+- **Long-lived maps are pruned.** Do not key per-playlist or per-rule state in
+  maps that are never cleared (`AutomationEngine.load()` keeps cooldowns only
+  for loaded rules).
+- **Partial downloads are cleaned up on start.** Android and Electron storage
+  delete stale `*.tmp` files in `init`/`initStorage` (Electron skips temp files
+  of downloads still active in the main process). The Android legacy adapter
+  deletes a native download whose file map could not be persisted.
+- **Electron downloads always settle.** `downloadFile` uses `stream.pipeline`
+  (backpressure), drains and aborts non-200 responses, and aborts after an idle
+  timeout.
+- **Native registrations happen once.** WebOS `SystemMonitor.start()` reuses an
+  in-flight registration; Android installs its `BridgeWebChromeClient` once in
+  `MainActivity.onCreate`, never in `onStart`.
+
 ## Legacy Android Compatibility
 
 For JavaScript, CSS, layout, SVG, auto-fit text, build-order, and ADB verification
 requirements for the Android 5.1/Crosswalk legacy player, see
 [LEGACY-PLAYER-COMPATIBILITY.md](./LEGACY-PLAYER-COMPATIBILITY.md).
+For debugging deployed Android units (self force-stop, stalls, clock resets,
+stale cache, remote debugging over ADB), see
+[ANDROID-LEGACY-TROUBLESHOOTING.md](./ANDROID-LEGACY-TROUBLESHOOTING.md).

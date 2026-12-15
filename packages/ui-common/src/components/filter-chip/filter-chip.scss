@@ -1,0 +1,99 @@
+.castmill-filter-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375em;
+  min-height: 2.25em;
+  padding: 0 0.875em;
+  border: 0.0625em solid var(--cm-border-color);
+  border-radius: 999em;
+  background-color: var(--cm-bg-secondary);
+  color: var(--cm-text-secondary);
+  font-size: 0.9em;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+
+  &:hover {
+    border-color: var(--cm-border-strong);
+    color: var(--cm-text-primary);
+  }
+
+  &.active {
+    border-color: rgba(var(--cm-primary-rgb), 0.55);
+    background-color: rgba(var(--cm-primary-rgb), 0.14);
+    color: var(--cm-text-primary);
+
+    &:hover {
+      border-color: var(--cm-primary);
+    }
+  }
+
+  // The last active filter can't be turned off: it stays readable, only the
+  // pointer says it can't be clicked.
+  &.disabled {
+    cursor: not-allowed;
+
+    &:hover {
+      border-color: rgba(var(--cm-primary-rgb), 0.55);
+    }
+  }
+
+  &:has(.castmill-filter-chip-input:focus-visible) {
+    outline: 0.125em solid var(--cm-focus-ring, var(--cm-primary));
+    outline-offset: 0.125em;
+  }
+}
+
+.castmill-filter-chip-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.castmill-filter-chip-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 0;
+  margin-inline-end: -0.375em; // Cancel the gap while hidden.
+  overflow: hidden;
+  color: var(--cm-primary);
+  font-size: 1.1em;
+  opacity: 0;
+  transform: scale(0.6);
+  transition:
+    width 0.15s ease,
+    margin 0.15s ease,
+    opacity 0.15s ease,
+    transform 0.15s ease;
+
+  .active > & {
+    width: 1em;
+    margin-inline-end: 0;
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (pointer: coarse) {
+  .castmill-filter-chip {
+    min-height: 2.75em;
+    padding: 0 1em;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .castmill-filter-chip,
+  .castmill-filter-chip-check {
+    transition: none;
+  }
+}

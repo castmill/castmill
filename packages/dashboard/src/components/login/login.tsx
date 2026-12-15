@@ -48,9 +48,6 @@ const Login: Component = () => {
   const emailParam = urlParams.get('email') || '';
 
   const [email, setEmail] = createSignal<string>(emailParam);
-  const [disabledSignUp, setDisabledSignUp] = createSignal<boolean>(
-    emailParam ? false : true
-  );
   const [showEmailSent, setShowEmailSent] = createSignal<boolean>(false);
   const [showRecoverCredentials, setShowRecoverCredentials] =
     createSignal<boolean>(false);
@@ -217,38 +214,40 @@ const Login: Component = () => {
     }
   };
 
-  const startSignupProcess = async (): Promise<void> => {
+  const startSignupProcess = async (event: Event): Promise<void> => {
+    event.preventDefault();
+    if (!isValidEmail() || loading()) return;
+
     // Send the email to the server to start the signup process
     // The server will send a challenge to the email with a link to the SignUp component
     setLoading(true);
     setError('');
 
-    const result = await authFetch(`${baseUrl}/signups`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ email: email() }),
-    });
+    try {
+      const result = await authFetch(`${baseUrl}/signups`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ email: email() }),
+      });
 
-    if (!result.ok) {
-      const data = await result.json().catch(() => ({}));
-      setError(data.msg || t('login.errors.signupFailed'));
-    } else {
-      setShowEmailSent(true);
+      if (!result.ok) {
+        const data = await result.json().catch(() => ({}));
+        setError(data.msg || t('login.errors.signupFailed'));
+      } else {
+        setShowEmailSent(true);
+      }
+    } catch {
+      setError(t('login.errors.signupFailed'));
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   const handleEmailChange = (event: Event) => {
-    const target = event.target as HTMLInputElement; // Type assertion for target
-    setEmail(target.value); // Update the email state with the input value
-
-    if (isValidEmail()) {
-      setDisabledSignUp(false);
-    } else {
-      setDisabledSignUp(true);
-    }
+    const target = event.target as HTMLInputElement;
+    setEmail(target.value);
   };
 
   // Check email has a valid format, using a regular expression
@@ -314,19 +313,21 @@ const Login: Component = () => {
                     </div>
 
                     <h2>{t('common.signup')}</h2>
-                    <input
-                      type="text"
-                      placeholder="Email"
-                      value={email()}
-                      onChange={handleEmailChange}
-                    />
-                    <button
-                      class="login-button"
-                      onClick={startSignupProcess}
-                      disabled={disabledSignUp()}
-                    >
-                      Continue
-                    </button>
+                    <form class="signup-form" onSubmit={startSignupProcess}>
+                      <input
+                        type="text"
+                        placeholder="Email"
+                        value={email()}
+                        onInput={handleEmailChange}
+                      />
+                      <button
+                        type="submit"
+                        class="login-button"
+                        disabled={!isValidEmail() || loading()}
+                      >
+                        Continue
+                      </button>
+                    </form>
                   </Show>
 
                   <Show when={!supportsPasskeys()}>

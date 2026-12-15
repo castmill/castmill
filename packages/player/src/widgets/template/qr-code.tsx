@@ -118,7 +118,17 @@ export function generateQRModules(
     ERROR_CORRECTION_LEVELS.indexOf(errorCorrectionLevel) !== -1
       ? errorCorrectionLevel
       : 'M';
-  const { modules } = createQRCode(content, {
+  let input: Parameters<typeof createQRCode>[0] = content;
+  if (typeof TextEncoder === 'undefined') {
+    // Byte segments bypass qrcode's TextEncoder dependency on Chromium 38.
+    const encoded = unescape(encodeURIComponent(content));
+    const bytes = new Uint8Array(encoded.length);
+    for (let i = 0; i < encoded.length; i++) {
+      bytes[i] = encoded.charCodeAt(i);
+    }
+    input = [{ data: bytes, mode: 'byte' }];
+  }
+  const { modules } = createQRCode(input, {
     errorCorrectionLevel: level,
   });
   const size = modules.size;
@@ -144,14 +154,17 @@ export const QRCode: Component<QRCodeProps> = (props: QRCodeProps) => {
   let containerRef: HTMLDivElement | undefined;
   let cleanUpAnimations: () => void;
 
-  const hasValidContent = createMemo(
-    () => !!props.opts.content && props.opts.content.trim() !== ''
-  );
+  // Bindings can resolve to any value: only non-blank text is content.
+  const content = createMemo(() => {
+    const value: unknown = props.opts.content;
+    return typeof value === 'string' && value.trim() !== '' ? value : '';
+  });
+  const hasValidContent = () => content() !== '';
   const qr = createMemo((): QRCodeModules | undefined => {
-    const content = props.opts.content;
-    if (!content || content.trim() === '') return undefined;
+    const text = content();
+    if (!text) return undefined;
     try {
-      return generateQRModules(content, props.opts.errorCorrectionLevel);
+      return generateQRModules(text, props.opts.errorCorrectionLevel);
     } catch (error) {
       console.error('Failed to generate QR code:', error);
       return undefined;

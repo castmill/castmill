@@ -9,7 +9,12 @@ defmodule Castmill.MixProject do
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
       aliases: aliases(),
-      deps: deps()
+      deps: deps(),
+      # Disabled tests (`*_test_.exs`) and shared mocks are not test files.
+      test_ignore_filters: [
+        &String.ends_with?(&1, "_test_.exs"),
+        "test/castmill/addons/addons_mocks.exs"
+      ]
     ]
   end
 

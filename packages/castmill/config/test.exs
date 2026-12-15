@@ -71,3 +71,13 @@ config :castmill, :async_poll_scheduling, false
 
 # Run other background tasks inline in tests to avoid SQL sandbox disconnect noise.
 config :castmill, :async_background_tasks, false
+
+# No Castmill OS release imports from GitHub in tests.
+config :castmill, Castmill.OsUpdates, import_interval: nil
+
+# Delete stored objects of deleted records inline, in the test's sandbox.
+config :castmill, :storage_cleanups_inline, true
+
+# Andromote: no NOTIFY listener or periodic reaper in tests (tests call
+# Castmill.Andromote.reap/1 directly).
+config :castmill, Castmill.Andromote, listener: false, reaper: false

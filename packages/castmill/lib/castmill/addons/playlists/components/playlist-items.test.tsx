@@ -1,6 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@solidjs/testing-library';
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from '@solidjs/testing-library';
 import type { JsonPlaylistItem, JsonWidget } from '@castmill/player';
+import { createSignal } from 'solid-js';
 import { PlaylistItems } from './playlist-items';
 import { PlaylistsService } from '../services/playlists.service';
 
@@ -23,12 +30,16 @@ globalThis.ResizeObserver ??= class {
 } as any;
 
 vi.mock('./widget-config', () => ({
-  WidgetConfig: (props: any) => (
-    <div data-testid="widget-config">
-      <button onClick={() => props.onDirtyChange?.(true)}>make-dirty</button>
-      <button onClick={() => props.onCancel?.()}>cancel-config</button>
-    </div>
-  ),
+  WidgetConfig: (props: any) => {
+    // A widget whose settings form fails to render.
+    if (props.item.widget.slug === 'broken') throw new Error('bad schema');
+    return (
+      <div data-testid="widget-config">
+        <button onClick={() => props.onDirtyChange?.(true)}>make-dirty</button>
+        <button onClick={() => props.onCancel?.()}>cancel-config</button>
+      </div>
+    );
+  },
 }));
 
 const widget = (id: number, name: string) =>
@@ -162,6 +173,33 @@ describe('PlaylistItems', () => {
     });
   });
 
+  it('recovers when a widget settings form fails to render', async () => {
+    let add: ((w: JsonWidget, index?: number) => Promise<void>) | undefined;
+    const props = renderItems({
+      onAddWidgetReady: (fn: typeof add) => (add = fn),
+    });
+    const broken = {
+      ...widget(8, 'Broken'),
+      options_schema: { url: { type: 'url' } },
+    } as unknown as JsonWidget;
+
+    const adding = add!(broken);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('playlists.widgetConfigFailed');
+
+    // Closing settles the add, so the editor can add other widgets.
+    fireEvent.click(within(alert).getByRole('button'));
+    await adding;
+    expect(props.onInsertItem).not.toHaveBeenCalled();
+
+    await add!(widget(9, 'Clock'));
+    expect(props.onInsertItem).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'Clock' }),
+      3,
+      expect.anything()
+    );
+  });
+
   it('reports missing credentials instead of adding the widget', async () => {
     vi.mocked(PlaylistsService.checkWidgetCredentials).mockResolvedValue({
       configured: false,
@@ -264,5 +302,131 @@ describe('PlaylistItems', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('shows a transition tab on every item', () => {
+    renderItems({
+      playlistTransition: { type: 'crossfade', duration: 'medium' },
+      onChangeTransition: vi.fn(async () => true),
+    });
+    const tabs = screen.getAllByTestId('item-transition-chip');
+    expect(tabs).toHaveLength(3);
+    expect(tabs[0].title).toBe('playlists.transition.item.chipTitleFirst');
+    expect(tabs[1].title).toBe('playlists.transition.item.chipTitle');
+  });
+
+  const renderWithSaves = (
+    save: (item: JsonPlaylistItem, transition: unknown) => Promise<void>
+  ) => {
+    const [list, setList] = createSignal<JsonPlaylistItem[]>(items);
+    const onChangeTransition = vi.fn(
+      async (item: JsonPlaylistItem, transition: unknown) => {
+        // Optimistic update, like PlaylistView: replaces and remounts the item.
+        setList(
+          list().map((i) =>
+            i.id === item.id ? ({ ...i, transition } as JsonPlaylistItem) : i
+          )
+        );
+        await save(item, transition);
+        return true;
+      }
+    );
+    render(() => (
+      <PlaylistItems
+        {...({
+          store: {},
+          baseUrl: 'http://localhost:4000',
+          organizationId: 'org-1',
+          playlistId: 1,
+          onEditItem: vi.fn(),
+          onInsertItem: vi.fn(),
+          onMoveItem: vi.fn(),
+          onRemoveItem: vi.fn(),
+          onChangeDuration: vi.fn(),
+          playlistTransition: { type: 'crossfade', duration: 'medium' },
+          onChangeTransition,
+        } as any)}
+        items={list()}
+      />
+    ));
+    fireEvent.click(screen.getAllByTestId('item-transition-chip')[1]);
+    return { list, onChangeTransition };
+  };
+  const transitionRadio = (name: string) =>
+    screen.getByRole('radio', { name }) as HTMLInputElement;
+
+  it('keeps the transition popover open while saving replaces the item', async () => {
+    const { list, onChangeTransition } = renderWithSaves(async () => {});
+
+    fireEvent.click(transitionRadio('playlists.transition.types.cube'));
+    await waitFor(() =>
+      expect(list()[1].transition).toEqual({ type: 'cube', duration: 'medium' })
+    );
+    expect(screen.getByTestId('item-transition-popover')).toBeTruthy();
+
+    fireEvent.click(transitionRadio('playlists.transition.durations.long'));
+    await waitFor(() =>
+      expect(list()[1].transition).toEqual({ type: 'cube', duration: 'long' })
+    );
+    expect(onChangeTransition).toHaveBeenCalledTimes(2);
+
+    fireEvent.click(screen.getByTestId('item-transition-close'));
+    expect(screen.queryByTestId('item-transition-popover')).toBeNull();
+  });
+
+  it('builds queued transition choices on the latest pending one', async () => {
+    let finishFirst!: () => void;
+    const { list, onChangeTransition } = renderWithSaves(
+      () =>
+        new Promise<void>((resolve) => {
+          finishFirst ??= resolve;
+          if (finishFirst !== resolve) resolve();
+        })
+    );
+
+    fireEvent.click(transitionRadio('playlists.transition.types.cube'));
+    await waitFor(() => expect(onChangeTransition).toHaveBeenCalledTimes(1));
+    fireEvent.click(transitionRadio('playlists.transition.types.flip'));
+    expect(transitionRadio('playlists.transition.types.flip').checked).toBe(
+      true
+    );
+    fireEvent.click(transitionRadio('playlists.transition.durations.long'));
+
+    finishFirst();
+    await waitFor(() => expect(onChangeTransition).toHaveBeenCalledTimes(3));
+    expect(onChangeTransition.mock.calls.map(([, value]) => value)).toEqual([
+      { type: 'cube', duration: 'medium' },
+      { type: 'flip', duration: 'medium' },
+      { type: 'flip', duration: 'long' },
+    ]);
+    await waitFor(() =>
+      expect(list()[1].transition).toEqual({ type: 'flip', duration: 'long' })
+    );
+  });
+
+  it('keeps focus in the length group when saving remounts the item', async () => {
+    renderWithSaves(async () => {});
+    fireEvent.click(transitionRadio('playlists.transition.types.cube'));
+    await waitFor(() =>
+      expect(
+        transitionRadio('playlists.transition.durations.long').matches(
+          ':disabled'
+        )
+      ).toBe(false)
+    );
+
+    const long = transitionRadio('playlists.transition.durations.long');
+    long.focus();
+    fireEvent.click(long);
+    await waitFor(() => {
+      const focused = document.activeElement as HTMLInputElement;
+      expect(focused).not.toBe(long);
+      expect(focused.value).toBe('long');
+    });
+  });
+
+  it('hides transition connectors without a transition handler', () => {
+    renderItems();
+    expect(screen.queryByTestId('item-transition-chip')).toBeNull();
   });
 });

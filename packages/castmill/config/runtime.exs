@@ -39,6 +39,18 @@ case System.get_env("TRUSTED_PROXIES") do
     config :castmill, :trusted_proxies, Utils.RemoteIp.parse_trusted_proxies!(proxies)
 end
 
+# Andromote inter-node bridge (optional; see agents/systems/ANDROMOTE.md).
+case System.get_env("ANDROMOTE_BRIDGE_PORT") do
+  port when port in [nil, ""] ->
+    :ok
+
+  port ->
+    config :castmill, Castmill.Andromote.Bridge,
+      port: String.to_integer(port),
+      host: System.get_env("ANDROMOTE_BRIDGE_HOST"),
+      secret: System.get_env("ANDROMOTE_BRIDGE_SECRET")
+end
+
 case System.get_env("MEDIA_PUBLIC_BASE_URL") do
   base_url when base_url in [nil, ""] ->
     :ok
@@ -54,6 +66,40 @@ case System.get_env("MEDIA_PUBLIC_BASE_URL") do
     end
 
     config :castmill, :media_public_base_url, String.trim_trailing(base_url, "/")
+end
+
+# Android and webOS player updates (optional; see Castmill.PlayerUpdates and
+# agents/systems/PLAYER-UPDATES.md): the update host, its S3 bucket and
+# read-only S3 credentials, e.g. a Cloudflare R2 token.
+case System.get_env("PLAYER_UPDATES_URL") do
+  url when url in [nil, ""] ->
+    :ok
+
+  url ->
+    unless String.starts_with?(url, "https://") do
+      raise "PLAYER_UPDATES_URL must be an https URL"
+    end
+
+    endpoint_url = System.get_env("PLAYER_UPDATES_S3_ENDPOINT") || "https://s3.amazonaws.com"
+    endpoint = URI.parse(endpoint_url)
+
+    # R2 signs with the region "auto", AWS S3 needs a real one.
+    default_region =
+      if String.ends_with?(endpoint.host || "", ".r2.cloudflarestorage.com"),
+        do: "auto",
+        else: "us-east-1"
+
+    config :castmill, Castmill.PlayerUpdates,
+      update_url: String.trim_trailing(url, "/"),
+      bucket: System.get_env("PLAYER_UPDATES_BUCKET"),
+      s3: [
+        scheme: "#{endpoint.scheme}://",
+        host: endpoint.host,
+        port: endpoint.port,
+        region: System.get_env("PLAYER_UPDATES_S3_REGION") || default_region,
+        access_key_id: System.get_env("PLAYER_UPDATES_ACCESS_KEY_ID"),
+        secret_access_key: System.get_env("PLAYER_UPDATES_SECRET_ACCESS_KEY")
+      ]
 end
 
 if config_env() == :prod do

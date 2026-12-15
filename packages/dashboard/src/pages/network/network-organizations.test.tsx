@@ -110,6 +110,9 @@ describe('NetworkOrganizations', () => {
 
   it('displays list of organizations', async () => {
     renderOrganizations();
+    expect(
+      screen.getByText('Create and manage organizations in your network.')
+    ).toBeInTheDocument();
 
     await waitFor(() => {
       expect(screen.getByText('Organization 1')).toBeInTheDocument();

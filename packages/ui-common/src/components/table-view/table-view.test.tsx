@@ -394,6 +394,30 @@ describe('TableView Component - Sorting Functionality', () => {
     });
   });
 
+  it('toggles the initial sort column on the first click', async () => {
+    render(() => (
+      <TableView
+        {...defaultProps}
+        initialSortOptions={{ key: 'name', direction: 'ascending' }}
+      />
+    ));
+
+    await waitFor(() => {
+      expect(screen.getByText('Resource A')).toBeInTheDocument();
+    });
+
+    mockFetchData.mockClear();
+    fireEvent.click(screen.getByText('Name'));
+
+    await waitFor(() => {
+      expect(mockFetchData).toHaveBeenCalled();
+    });
+    expect(mockFetchData.mock.calls[0][0].sortOptions).toEqual({
+      key: 'name',
+      direction: 'descending',
+    });
+  });
+
   it('toggles sort direction when same column is clicked twice', async () => {
     mockFetchData.mockClear();
     render(() => <TableView {...defaultProps} />);
@@ -529,10 +553,10 @@ describe('TableView Component - Card Layout', () => {
     });
     expect(container.querySelector('table')).toBeNull();
     expect(
-      screen.getByTestId('table-card').querySelector('[class*="card-title"]')
+      screen.getByTestId('table-card').querySelector('[class*="title"]')
     ).toHaveTextContent('Image');
 
-    fireEvent.click(screen.getByText('Resource 1'));
+    fireEvent.click(screen.getByRole('button', { name: 'Image' }));
     expect(onRowClick).toHaveBeenCalled();
 
     fetchData.mockClear();

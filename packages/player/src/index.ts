@@ -12,3 +12,4 @@ export * from './player';
 export * from './playlist';
 export * from './renderer';
 export * from './utils';
+export * from './idle-effect';

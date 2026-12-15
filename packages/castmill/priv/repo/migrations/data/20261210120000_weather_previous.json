@@ -1,0 +1,437 @@
+{
+  "data_schema": {
+    "condition": {
+      "default": "—",
+      "type": "string"
+    },
+    "condition_key": {
+      "default": "partly_cloudy",
+      "type": "string"
+    },
+    "feels_like": {
+      "default": "—",
+      "type": "string"
+    },
+    "forecast": {
+      "default": [
+        {
+          "condition_key": "rain",
+          "date": "2026-08-04",
+          "day": "—",
+          "icon": "🌧️",
+          "temperature": "19°C / 12°C",
+          "weather_code": 61
+        },
+        {
+          "condition_key": "clear_sky",
+          "date": "2026-08-05",
+          "day": "—",
+          "icon": "☀️",
+          "temperature": "22°C / 13°C",
+          "weather_code": 0
+        },
+        {
+          "condition_key": "partly_cloudy",
+          "date": "2026-08-06",
+          "day": "—",
+          "icon": "🌤️",
+          "temperature": "21°C / 14°C",
+          "weather_code": 2
+        },
+        {
+          "condition_key": "overcast",
+          "date": "2026-08-07",
+          "day": "—",
+          "icon": "☁️",
+          "temperature": "20°C / 13°C",
+          "weather_code": 3
+        },
+        {
+          "condition_key": "clear_sky",
+          "date": "2026-08-08",
+          "day": "—",
+          "icon": "☀️",
+          "temperature": "23°C / 15°C",
+          "weather_code": 0
+        }
+      ],
+      "items": {
+        "schema": {
+          "condition_key": "string",
+          "date": "string",
+          "day": "string",
+          "icon": "string",
+          "temperature": "string",
+          "weather_code": "number"
+        },
+        "type": "map"
+      },
+      "type": "list"
+    },
+    "forecast_title": {
+      "default": "",
+      "type": "string"
+    },
+    "humidity": {
+      "default": "💧 72%",
+      "type": "string"
+    },
+    "icon": {
+      "default": "🌤️",
+      "type": "string"
+    },
+    "last_updated": {
+      "default": 0,
+      "type": "number"
+    },
+    "location": {
+      "default": "—",
+      "type": "string"
+    },
+    "temperature": {
+      "default": "18°C",
+      "type": "string"
+    },
+    "weather_code": {
+      "default": 2,
+      "type": "number"
+    },
+    "wind": {
+      "default": "💨 11 km/h",
+      "type": "string"
+    }
+  },
+  "description": "Displays current weather and a five-day forecast for a selected location.",
+  "options_schema": {
+    "fahrenheit": {
+      "default": false,
+      "description": "Display temperatures in Fahrenheit instead of Celsius",
+      "order": 2,
+      "type": "boolean"
+    },
+    "location": {
+      "default": {
+        "address": "London, United Kingdom",
+        "lat": 51.505,
+        "lng": -0.09
+      },
+      "defaultZoom": 10,
+      "description": "Select the location for weather information",
+      "order": 1,
+      "required": true,
+      "type": "location"
+    }
+  },
+  "template": {
+    "components": [
+      {
+        "name": "location",
+        "opts": {
+          "autofit": {
+            "baseSize": 1.35,
+            "maxSize": 1.35,
+            "minSize": 0.8
+          },
+          "text": {
+            "default": "London, United Kingdom",
+            "key": "data.location"
+          }
+        },
+        "style": {
+          "font-size": "1.35em",
+          "font-weight": "600",
+          "height": "12%",
+          "opacity": "0.9"
+        },
+        "type": "text"
+      },
+      {
+        "components": [
+          {
+            "name": "current-icon",
+            "opts": {
+              "autofit": {
+                "baseSize": 5.0,
+                "maxSize": 5.0,
+                "minSize": 2.5
+              },
+              "text": {
+                "default": "🌤️",
+                "key": "data.icon"
+              }
+            },
+            "style": {
+              "filter": "drop-shadow(0 0.2em 0.5em rgba(15, 23, 42, 0.25))",
+              "font-size": "5em",
+              "width": "24%"
+            },
+            "type": "text"
+          },
+          {
+            "components": [
+              {
+                "name": "temperature",
+                "opts": {
+                  "autofit": {
+                    "baseSize": 4.8,
+                    "maxSize": 4.8,
+                    "minSize": 2.2
+                  },
+                  "text": {
+                    "default": "18°C",
+                    "key": "data.temperature"
+                  }
+                },
+                "style": {
+                  "font-size": "4.8em",
+                  "font-weight": "300",
+                  "height": "55%",
+                  "letter-spacing": "-0.05em"
+                },
+                "type": "text"
+              },
+              {
+                "name": "condition",
+                "opts": {
+                  "autofit": {
+                    "baseSize": 1.6,
+                    "maxSize": 1.6,
+                    "minSize": 0.85
+                  },
+                  "text": {
+                    "default": "—",
+                    "key": "data.condition"
+                  }
+                },
+                "style": {
+                  "font-size": "1.6em",
+                  "font-weight": "600",
+                  "height": "25%"
+                },
+                "type": "text"
+              },
+              {
+                "name": "feels-like",
+                "opts": {
+                  "autofit": {
+                    "baseSize": 1.0,
+                    "maxSize": 1.0,
+                    "minSize": 0.75
+                  },
+                  "text": {
+                    "default": "—",
+                    "key": "data.feels_like"
+                  }
+                },
+                "style": {
+                  "font-size": "1em",
+                  "height": "20%",
+                  "opacity": "0.72"
+                },
+                "type": "text"
+              }
+            ],
+            "name": "current-details",
+            "style": {
+              "display": "flex",
+              "flex-direction": "column",
+              "justify-content": "center",
+              "width": "46%"
+            },
+            "type": "group"
+          },
+          {
+            "components": [
+              {
+                "name": "humidity",
+                "opts": {
+                  "autofit": {
+                    "baseSize": 1.1,
+                    "maxSize": 1.1,
+                    "minSize": 0.8
+                  },
+                  "text": {
+                    "default": "💧 72%",
+                    "key": "data.humidity"
+                  }
+                },
+                "style": {
+                  "font-size": "1.1em",
+                  "height": "2em"
+                },
+                "type": "text"
+              },
+              {
+                "name": "wind",
+                "opts": {
+                  "autofit": {
+                    "baseSize": 1.1,
+                    "maxSize": 1.1,
+                    "minSize": 0.8
+                  },
+                  "text": {
+                    "default": "💨 11 km/h",
+                    "key": "data.wind"
+                  }
+                },
+                "style": {
+                  "font-size": "1.1em",
+                  "height": "2em"
+                },
+                "type": "text"
+              }
+            ],
+            "name": "current-metrics",
+            "style": {
+              "background": "rgba(255, 255, 255, 0.13)",
+              "border-radius": "1.2em",
+              "display": "flex",
+              "flex-direction": "column",
+              "gap": "1em",
+              "padding": "1.5em",
+              "width": "30%"
+            },
+            "type": "group"
+          }
+        ],
+        "name": "current-weather",
+        "style": {
+          "align-items": "center",
+          "display": "flex",
+          "gap": "2em",
+          "height": "46%"
+        },
+        "type": "group"
+      },
+      {
+        "name": "forecast-title",
+        "opts": {
+          "autofit": {
+            "baseSize": 0.8,
+            "maxSize": 0.8,
+            "minSize": 0.65
+          },
+          "text": {
+            "default": "",
+            "key": "data.forecast_title"
+          }
+        },
+        "style": {
+          "font-size": "0.8em",
+          "font-weight": "700",
+          "height": "8%",
+          "letter-spacing": "0.16em",
+          "opacity": "0.7"
+        },
+        "type": "text"
+      },
+      {
+        "component": {
+          "components": [
+            {
+              "name": "day",
+              "opts": {
+                "autofit": {
+                  "baseSize": 1.0,
+                  "maxSize": 1.0,
+                  "minSize": 0.75
+                },
+                "text": {
+                  "key": "$.day"
+                }
+              },
+              "style": {
+                "font-size": "1em",
+                "font-weight": "700",
+                "height": "20%",
+                "text-align": "center"
+              },
+              "type": "text"
+            },
+            {
+              "name": "icon",
+              "opts": {
+                "autofit": {
+                  "baseSize": 2.4,
+                  "maxSize": 2.4,
+                  "minSize": 1.4
+                },
+                "text": {
+                  "key": "$.icon"
+                }
+              },
+              "style": {
+                "font-size": "2.4em",
+                "height": "45%",
+                "text-align": "center"
+              },
+              "type": "text"
+            },
+            {
+              "name": "forecast-temperature",
+              "opts": {
+                "autofit": {
+                  "baseSize": 0.95,
+                  "maxSize": 0.95,
+                  "minSize": 0.7
+                },
+                "text": {
+                  "key": "$.temperature"
+                }
+              },
+              "style": {
+                "font-size": "0.95em",
+                "font-weight": "600",
+                "height": "22%",
+                "text-align": "center"
+              },
+              "type": "text"
+            }
+          ],
+          "name": "forecast-day",
+          "style": {
+            "align-items": "center",
+            "background": "rgba(255, 255, 255, 0.12)",
+            "border-radius": "1.1em",
+            "display": "flex",
+            "flex-direction": "column",
+            "height": "100%",
+            "justify-content": "center",
+            "width": "10em"
+          },
+          "type": "group"
+        },
+        "name": "forecast",
+        "opts": {
+          "direction": "left",
+          "gap": "1em",
+          "items": {
+            "key": "data.forecast"
+          },
+          "speed": 12
+        },
+        "style": {
+          "height": "34%",
+          "width": "100%"
+        },
+        "type": "scroller"
+      }
+    ],
+    "fontScale": true,
+    "name": "weather",
+    "style": {
+      "background": "radial-gradient(circle at top right, #38bdf8 0%, #2563eb 35%, #172554 100%)",
+      "box-sizing": "border-box",
+      "color": "#f8fafc",
+      "display": "flex",
+      "flex-direction": "column",
+      "font-family": "Inter, system-ui, sans-serif",
+      "font-size": "1.944em",
+      "height": "100%",
+      "overflow": "hidden",
+      "padding": "2.5em 3em",
+      "width": "100%"
+    },
+    "type": "group"
+  }
+}

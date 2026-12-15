@@ -187,11 +187,7 @@ defmodule CastmillWeb.NetworkDashboardController do
          {:ok, result} <-
            Packages.install(network_id, upload, uploaded_by: conn.assigns[:current_user].id) do
       # Players and automation payloads using the widget refetch the new version.
-      unless result.created do
-        result.widget.id
-        |> Packages.using_playlists()
-        |> Enum.each(&CastmillWeb.PlaylistController.notify_devices_of_playlist_update/1)
-      end
+      unless result.created, do: Packages.notify_playlists(result.widget.id)
 
       conn
       |> put_status(if(result.created, do: :created, else: :ok))
@@ -697,6 +693,11 @@ defmodule CastmillWeb.NetworkDashboardController do
         |> put_status(:conflict)
         |> json(%{error: "User has already been invited to this organization"})
 
+      {:error, :quota_exceeded} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{error: "The organization has no room for more members"})
+
       {:error, :busy} ->
         conn
         |> put_status(:conflict)
@@ -751,6 +752,14 @@ defmodule CastmillWeb.NetworkDashboardController do
     end
   end
 
+  # Blocking and deleting act on the whole account, shared by all of the
+  # user's networks, so they are refused for users in other networks too.
+  defp other_network_user(user_id, network_id) do
+    if Networks.belongs_to_other_network?(user_id, network_id),
+      do: {:error, :other_network},
+      else: false
+  end
+
   defp fetch_network_user(network_id, user_id) do
     with {:ok, user_id} <- Ecto.UUID.cast(user_id),
          %Castmill.Accounts.User{} = user <- Castmill.Accounts.get_user(user_id),
@@ -793,6 +802,7 @@ defmodule CastmillWeb.NetworkDashboardController do
     with {:ok, network_id} <- get_admin_network_id(conn),
          target_user when not is_nil(target_user) <- Accounts.get_user(user_id),
          true <- Networks.is_network_member?(target_user.id, network_id),
+         false <- other_network_user(target_user.id, network_id),
          false <- target_user.id == user.id,
          false <- Networks.is_network_admin?(target_user.id, network_id),
          {:ok, updated_user} <- block_user_in_db(target_user, reason) do
@@ -820,6 +830,11 @@ defmodule CastmillWeb.NetworkDashboardController do
         |> put_status(:forbidden)
         |> json(%{error: "Cannot block network administrators"})
 
+      {:error, :other_network} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{error: "Cannot block a user who also belongs to another network"})
+
       {:error, :not_admin} ->
         conn
         |> put_status(:forbidden)
@@ -842,6 +857,7 @@ defmodule CastmillWeb.NetworkDashboardController do
     with {:ok, network_id} <- get_admin_network_id(conn),
          target_user when not is_nil(target_user) <- Accounts.get_user(user_id),
          true <- Networks.is_network_member?(target_user.id, network_id),
+         false <- other_network_user(target_user.id, network_id),
          {:ok, updated_user} <- unblock_user_in_db(target_user) do
       conn
       |> put_status(:ok)
@@ -860,6 +876,11 @@ defmodule CastmillWeb.NetworkDashboardController do
         conn
         |> put_status(:forbidden)
         |> json(%{error: "User does not belong to your network"})
+
+      {:error, :other_network} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{error: "Cannot unblock a user who also belongs to another network"})
 
       {:error, :not_admin} ->
         conn
@@ -885,6 +906,7 @@ defmodule CastmillWeb.NetworkDashboardController do
     with {:ok, network_id} <- get_admin_network_id(conn),
          target_user when not is_nil(target_user) <- Accounts.get_user(user_id),
          true <- Networks.is_network_member?(target_user.id, network_id),
+         false <- other_network_user(target_user.id, network_id),
          false <- target_user.id == user.id,
          false <- Networks.is_network_admin?(target_user.id, network_id),
          {:ok, _} <- Accounts.delete_user(target_user.id) do
@@ -907,6 +929,11 @@ defmodule CastmillWeb.NetworkDashboardController do
         conn
         |> put_status(:forbidden)
         |> json(%{error: "Cannot delete network administrators"})
+
+      {:error, :other_network} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{error: "Cannot delete a user who also belongs to another network"})
 
       {:error, :not_admin} ->
         conn
@@ -1144,8 +1171,7 @@ defmodule CastmillWeb.NetworkDashboardController do
 
     with {:ok, network_id} <- get_admin_network_id(conn),
          {:ok, organization} <- fetch_network_organization(network_id, org_id),
-         nil <- Castmill.Organizations.get_user_role(organization.id, user.id),
-         {:ok, _} <- Castmill.Organizations.add_user(organization.id, user.id, :admin) do
+         {:ok, _} <- Castmill.Organizations.join(organization.id, user.id, :admin) do
       json(conn, organization_to_json(organization))
     else
       {:error, :not_admin} ->
@@ -1158,7 +1184,7 @@ defmodule CastmillWeb.NetworkDashboardController do
         |> put_status(:not_found)
         |> json(%{error: "Organization not found"})
 
-      role when is_atom(role) ->
+      {:error, :already_member} ->
         conn
         |> put_status(:conflict)
         |> json(%{error: "You are already a member of this organization"})
@@ -1202,6 +1228,7 @@ defmodule CastmillWeb.NetworkDashboardController do
       copyright: network.copyright,
       default_locale: network.default_locale,
       privacy_policy_url: network.privacy_policy_url,
+      terms_url: network.terms_url,
       invitation_only: network.invitation_only,
       invitation_only_org_admins: network.invitation_only_org_admins,
       meta: network.meta,
@@ -1312,7 +1339,10 @@ defmodule CastmillWeb.NetworkDashboardController do
       "copyright",
       "invitation_only",
       "invitation_only_org_admins",
-      "meta"
+      "meta",
+      "default_locale",
+      "privacy_policy_url",
+      "terms_url"
     ]
 
     params

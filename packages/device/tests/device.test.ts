@@ -1,17 +1,22 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'eventemitter3';
+import { render, screen } from '@solidjs/testing-library';
+import { createComponent } from 'solid-js';
+import { DeviceComponent } from '../src/components/device.component';
 import {
   Device,
   MAINTENANCE_TOAST_DELAY_MS,
   Status,
 } from '../src/classes/device';
 import { DEVICE_TOAST_ID } from '../src/classes/device-toast';
+import { DEFAULT_SERVERS } from '../src/classes/servers';
 import { Cache, ResourceManager } from '@castmill/cache';
 import { Socket } from 'phoenix';
-import { Layer, Player } from '@castmill/player';
+import { Layer, Player, Playlist } from '@castmill/player';
 import { Channel } from '../src/classes/channel';
 import type { Channel as PhoenixChannel } from 'phoenix';
 import type { Machine } from '../src/interfaces/machine';
+import { getBrowserLocation } from '../src/integrations/browser';
 
 vi.mock('@castmill/cache', () => ({
   Cache: vi.fn().mockImplementation(() => ({
@@ -51,7 +56,11 @@ function createMockPhoenixChannel(joinPush = createMockPush()) {
   return {
     join: vi.fn().mockReturnValue(joinPush),
     on: vi.fn(),
-    push: vi.fn(),
+    push: vi.fn().mockImplementation(() => createMockPush()),
+    off: vi.fn(),
+    leave: vi.fn(),
+    onError: vi.fn(),
+    onClose: vi.fn(),
     state: 'closed' as string,
     _joinPush: joinPush,
   };
@@ -63,6 +72,16 @@ function createMockSocket(
   return {
     connect: vi.fn(),
     channel: vi.fn().mockReturnValue(mockChannel),
+    channels: [mockChannel],
+    disconnect: vi.fn((callback?: () => void) => callback?.()),
+    clearHeartbeats: vi.fn(),
+    off: vi.fn(),
+    onClose: vi.fn(),
+    onError: vi.fn(),
+    onMessage: vi.fn(),
+    makeRef: vi.fn().mockReturnValue('heartbeat-ref'),
+    push: vi.fn(),
+    isConnected: vi.fn().mockReturnValue(true),
   };
 }
 
@@ -317,6 +336,20 @@ describe('Device', () => {
     expect(listener).toHaveBeenCalledWith(failure);
   });
 
+  it('keeps the text and code of plain platform rejections', () => {
+    vi.spyOn(device['logger'], 'error').mockImplementation(() => {});
+    vi.spyOn(device['errorReporter'], 'report').mockImplementation(() => {});
+    const listener = vi.fn();
+    device.on('startup-error', listener);
+    const rejection = { errorCode: 'FILE_ERROR', errorText: 'Disk full' };
+
+    device.reportStartupError(rejection);
+
+    const failure = listener.mock.calls[0][0];
+    expect(failure.message).toBe('Disk full FILE_ERROR');
+    expect(failure.cause).toBe(rejection);
+  });
+
   it('forwards the video controller factory into scheduled playlist globals', async () => {
     vi.useFakeTimers();
     const factory = vi.fn(() => ({
@@ -389,10 +422,13 @@ describe('Device', () => {
     [true, 'connected'],
     [false, 'disconnected'],
   ] as const)(
-    'should report the current server socket state',
+    'should report acknowledged control health rather than just socket state',
     (isConnected, expectedStatus) => {
       device['socket'] = {
-        isConnected: vi.fn().mockReturnValue(isConnected),
+        isConnected: vi.fn().mockReturnValue(true),
+      } as any;
+      device['controlConnection'] = {
+        isHealthy: vi.fn().mockReturnValue(isConnected),
       } as any;
 
       expect(device.getServerConnectionStatus()).toBe(expectedStatus);
@@ -407,10 +443,42 @@ describe('Device', () => {
   });
 
   it('should initialize with an explicit base URL', async () => {
+    mockIntegration.getSetting.mockResolvedValue(null);
     await device.init('http://localhost:4000');
 
     expect(device['baseUrl']).toBe('http://localhost:4000');
-    expect(mockIntegration.getSetting).not.toHaveBeenCalledWith('BASE_URL');
+    // Saved, so the credentials registered next belong to this server.
+    expect(mockIntegration.setSetting).toHaveBeenCalledWith(
+      'BASE_URL',
+      'http://localhost:4000'
+    );
+    expect(mockIntegration.removeCredentials).not.toHaveBeenCalled();
+  });
+
+  it('removes credentials of another saved server for a fixed server', async () => {
+    mockIntegration.getSetting.mockImplementation(async (key: string) =>
+      key === 'BASE_URL' ? 'https://castmill.net' : null
+    );
+    await device.init('https://signage.example.com');
+
+    expect(mockIntegration.removeCredentials).toHaveBeenCalledOnce();
+    expect(mockIntegration.setSetting).toHaveBeenCalledWith(
+      'BASE_URL',
+      'https://signage.example.com'
+    );
+  });
+
+  it('keeps the credentials when the fixed server is the saved one', async () => {
+    mockIntegration.getSetting.mockImplementation(async (key: string) =>
+      key === 'BASE_URL' ? 'https://signage.example.com' : null
+    );
+    await device.init('https://signage.example.com/');
+
+    expect(mockIntegration.removeCredentials).not.toHaveBeenCalled();
+    expect(mockIntegration.setSetting).not.toHaveBeenCalledWith(
+      'BASE_URL',
+      expect.anything()
+    );
   });
 
   it('should refresh and persist the current device identity', async () => {
@@ -507,23 +575,104 @@ describe('Device', () => {
     }
   });
 
-  it('should default to VITE_DEFAULT_BASE_URL if getBaseUrl returns null', async () => {
-    mockIntegration.getSetting.mockResolvedValue(null);
-    vi.stubEnv('VITE_DEV_BASE_URL', 'https://api.castmill.dev');
-    vi.stubEnv('VITE_DEFAULT_BASE_URL', 'https://default.castmill.io');
-    await device.init();
-    const defaultBaseUrl = 'https://default.castmill.io';
-    expect(device['baseUrl']).toBe(defaultBaseUrl);
-  });
+  describe('server selection', () => {
+    const servers = [
+      { name: 'Production', url: 'https://castmill.net', default: true },
+      { name: 'Development', url: 'https://castmill.dev' },
+    ];
 
-  it('should default to VITE_PRODUCTION_BASE_URL if default and dev env values are unset', async () => {
-    mockIntegration.getSetting.mockResolvedValue(null);
-    vi.stubEnv('VITE_DEV_BASE_URL', '');
-    vi.stubEnv('VITE_DEFAULT_BASE_URL', '');
-    vi.stubEnv('VITE_PRODUCTION_BASE_URL', 'https://prod.castmill.io');
-    await device.init();
-    expect(device['baseUrl']).toBe('https://prod.castmill.io');
-    expect(mockIntegration.getSetting).toHaveBeenCalled();
+    it('offers the servers of the build by default', () => {
+      expect(device.getAvailableBaseUrls()).toEqual(DEFAULT_SERVERS);
+    });
+
+    it('uses the default server until another is selected', async () => {
+      mockIntegration.getSetting.mockResolvedValue(null);
+      const playerDevice = new Device(mockIntegration, mockStorageIntegration, {
+        servers: [...servers].reverse(),
+      });
+
+      expect(playerDevice.getAvailableBaseUrls()).toHaveLength(2);
+      await expect(playerDevice.getBaseUrl()).resolves.toBe(
+        'https://castmill.net'
+      );
+
+      mockIntegration.getSetting.mockResolvedValue('https://castmill.dev');
+      await expect(playerDevice.getBaseUrl()).resolves.toBe(
+        'https://castmill.dev'
+      );
+    });
+
+    it('keeps a saved custom server', async () => {
+      mockIntegration.getSetting.mockResolvedValue('http://10.0.0.5:4000');
+      await device.init();
+      expect(device['baseUrl']).toBe('http://10.0.0.5:4000');
+      expect(device.canSelectServer()).toBe(true);
+    });
+
+    it('falls back to the first server without a default', async () => {
+      mockIntegration.getSetting.mockResolvedValue(null);
+      const playerDevice = new Device(mockIntegration, mockStorageIntegration, {
+        servers: servers.map(({ name, url }) => ({ name, url })),
+      });
+
+      await expect(playerDevice.getBaseUrl()).resolves.toBe(
+        'https://castmill.net'
+      );
+    });
+
+    it('cannot select a server when the player fixes it', async () => {
+      await device.init('https://castmill.example');
+      expect(device.canSelectServer()).toBe(false);
+    });
+
+    it('cannot select a server when the player disables it', () => {
+      const legacyDevice = new Device(mockIntegration, mockStorageIntegration, {
+        serverSelection: false,
+      });
+      expect(legacyDevice.canSelectServer()).toBe(false);
+    });
+
+    describe('setBaseUrl', () => {
+      const originalLocation = window.location;
+
+      beforeEach(() => {
+        delete (window as any).location;
+        window.location = { reload: vi.fn() } as any;
+      });
+
+      afterEach(() => {
+        window.location = originalLocation;
+      });
+
+      it('saves the normalized address and reloads', async () => {
+        await device.setBaseUrl(' 192.168.1.10:4000/ ');
+        expect(mockIntegration.setSetting).toHaveBeenCalledWith(
+          'BASE_URL',
+          'https://192.168.1.10:4000'
+        );
+        expect(window.location.reload).toHaveBeenCalledOnce();
+      });
+
+      it('removes the credentials when switching servers', async () => {
+        await device.init('https://castmill.net');
+        await device.setBaseUrl('https://castmill.dev');
+        expect(mockIntegration.removeCredentials).toHaveBeenCalledOnce();
+      });
+
+      it('keeps the credentials when the server is unchanged', async () => {
+        await device.init('https://castmill.net');
+        await device.setBaseUrl('castmill.net/');
+        expect(mockIntegration.removeCredentials).not.toHaveBeenCalled();
+      });
+
+      it('rejects an invalid address without saving', async () => {
+        await expect(device.setBaseUrl('ftp://castmill.net')).rejects.toThrow(
+          'Invalid server URL'
+        );
+        expect(mockIntegration.setSetting).not.toHaveBeenCalled();
+        expect(window.location.reload).not.toHaveBeenCalled();
+      });
+    });
   });
 });
 
@@ -824,6 +973,47 @@ describe('Device - Commands', () => {
 
   const toastText = () => document.getElementById(DEVICE_TOAST_ID)?.textContent;
 
+  it('installs the target of an update command', async () => {
+    device['maintenanceToastDelayMs'] = 0;
+    mockIntegration.update = vi.fn().mockResolvedValue(undefined);
+    const mockChannel = { on: vi.fn(), push: vi.fn(), join: vi.fn() };
+    device['initListeners'](mockChannel as any);
+    const commandHandler = mockChannel.on.mock.calls.find(
+      (call) => call[0] === 'command'
+    )?.[1];
+    const target = { version: '1.3.0', url: 'https://u.example/a.json' };
+
+    await commandHandler({ command: 'update_app', target });
+    await vi.waitFor(() =>
+      expect(mockIntegration.update).toHaveBeenCalledWith(target)
+    );
+    expect(mockChannel.push).not.toHaveBeenCalled();
+  });
+
+  it('asks the server what to install when updated from the menu', async () => {
+    device['maintenanceToastDelayMs'] = 0;
+    mockIntegration.updateFirmware = vi.fn().mockResolvedValue(undefined);
+    const push = createMockPush();
+    const mockChannel = {
+      on: vi.fn(),
+      push: vi.fn().mockReturnValue(push),
+      join: vi.fn(),
+    };
+    device['initListeners'](mockChannel as any);
+    const target = { version: '03.30.85', url: 'https://u.example/f.epk' };
+
+    const updating = device.updateFirmware();
+    await vi.waitFor(() =>
+      expect(mockChannel.push).toHaveBeenCalledWith('update:target', {
+        command: 'update_firmware',
+      })
+    );
+    push._trigger('ok', { target });
+    await updating;
+
+    expect(mockIntegration.updateFirmware).toHaveBeenCalledWith(target);
+  });
+
   it.each([
     ['restart_app', 'restart', 'Restarting app'],
     ['restart_device', 'reboot', 'Rebooting'],
@@ -836,6 +1026,7 @@ describe('Device - Commands', () => {
       vi.useFakeTimers();
       device['maintenanceToastDelayMs'] = MAINTENANCE_TOAST_DELAY_MS;
       mockIntegration[method] = vi.fn().mockResolvedValue(undefined);
+      const expectExit = vi.spyOn(device['errorReporter'], 'expectExit');
       const mockChannel = { on: vi.fn(), push: vi.fn(), join: vi.fn() };
       device['initListeners'](mockChannel as any);
       const commandHandler = mockChannel.on.mock.calls.find(
@@ -846,8 +1037,10 @@ describe('Device - Commands', () => {
 
       expect(toastText()).toBe(message);
       expect(mockIntegration[method]).not.toHaveBeenCalled();
+      expect(expectExit).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(MAINTENANCE_TOAST_DELAY_MS);
       expect(mockIntegration[method]).toHaveBeenCalledOnce();
+      expect(expectExit).toHaveBeenCalledOnce();
       vi.useRealTimers();
     }
   );
@@ -876,10 +1069,12 @@ describe('Device - Commands', () => {
   it('shows a failure toast and reports instead of rejecting when an action fails', async () => {
     mockIntegration.reboot = vi.fn().mockRejectedValue(new Error('denied'));
     const report = vi.spyOn(device['errorReporter'], 'report');
+    const resumeSession = vi.spyOn(device['errorReporter'], 'resumeSession');
 
     await expect(device.reboot()).resolves.toBeUndefined();
 
     expect(toastText()).toBe('Reboot failed');
+    expect(resumeSession).toHaveBeenCalledOnce();
     expect(report).toHaveBeenCalledWith(
       expect.objectContaining({ category: 'device' })
     );
@@ -1315,6 +1510,121 @@ describe('Device - Channel Updates', () => {
   });
 });
 
+describe('Device - Programming queue', () => {
+  let device: Device;
+
+  const layer = (duration: number) =>
+    ({ duration: () => duration, unload: vi.fn() }) as unknown as Layer;
+
+  const setup = (...layers: Layer[]) => {
+    const queue = new Playlist('content-queue', {} as any);
+    layers.forEach((entry) => {
+      queue.add(entry);
+      device['programmingPlaylists'].set(entry, '{}');
+    });
+    const play = vi.fn();
+    const stop = vi.fn();
+    const discard = vi.fn();
+    device['contentQueue'] = queue;
+    device['player'] = { play, stop } as any;
+    device['renderer'] = { discard } as any;
+    return { queue, play, stop, discard };
+  };
+
+  beforeEach(() => {
+    device = new Device(
+      {
+        getCredentials: vi.fn(),
+        getMachineGUID: vi.fn(),
+        removeCredentials: vi.fn(),
+      } as any,
+      { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() } as any,
+      { cache: { maxItems: 100 } }
+    );
+  });
+
+  it('drops programming that finished its pass and keeps the position', () => {
+    const previous = layer(20000);
+    const next = layer(24000);
+    const { queue, play, stop, discard } = setup(previous, next);
+    const wake = vi.fn();
+    device['wakeProgramming'] = wake;
+    queue.time = 20500;
+
+    device['retireFinishedProgramming']();
+
+    expect(queue.layers).toEqual([next]);
+    expect(queue.time).toBe(500);
+    expect(discard).toHaveBeenCalledWith(previous);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(stop.mock.invocationCallOrder[0]).toBeLessThan(
+      play.mock.invocationCallOrder[0]
+    );
+    expect(play).toHaveBeenCalledWith({ loop: true });
+    expect(wake).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the queue while the first layer is still playing', () => {
+    const { queue, play } = setup(layer(20000), layer(24000));
+    queue.time = 19950;
+
+    device['retireFinishedProgramming']();
+
+    expect(queue.length).toBe(2);
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it('never empties a queue with a single looping layer', () => {
+    const only = layer(20000);
+    const { queue, play } = setup(only);
+    queue.time = 25000;
+
+    device['retireFinishedProgramming']();
+
+    expect(queue.layers).toEqual([only]);
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it('reports the playlist and channel at the queue position', () => {
+    const previous = layer(20000);
+    const next = layer(24000);
+    const { queue } = setup(previous, next);
+    device['playbackSources'].set(previous, {
+      playlist: 'Old',
+      channel: 'Lobby',
+    });
+    device['playbackSources'].set(next, { playlist: 'New', channel: 'Lobby' });
+
+    queue.time = 5000;
+    expect(device.getPlaybackInfo()).toEqual({
+      playlist: 'Old',
+      channel: 'Lobby',
+    });
+    queue.time = 21000;
+    expect(device.getPlaybackInfo()).toEqual({
+      playlist: 'New',
+      channel: 'Lobby',
+    });
+  });
+
+  it('reports nothing while the queue is empty', () => {
+    setup();
+    expect(device.getPlaybackInfo()).toBeUndefined();
+  });
+
+  it('leaves automation content alone', () => {
+    const interruption = layer(20000);
+    const { queue, play } = setup(layer(24000));
+    queue.add(interruption, 0);
+    queue.time = 21000;
+
+    device['retireFinishedProgramming']();
+
+    expect(queue.length).toBe(2);
+    expect(play).not.toHaveBeenCalled();
+  });
+});
+
 describe('Device - Pincode Polling', () => {
   let device: Device;
   let mockIntegration: any;
@@ -1353,6 +1663,46 @@ describe('Device - Pincode Polling', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
+
+  it.each([true, false])(
+    'registers with optional geolocation (available: %s)',
+    async (available) => {
+      vi.stubGlobal('navigator', {
+        geolocation: {
+          getCurrentPosition: vi.fn((success) => {
+            if (available) {
+              success({ coords: { latitude: 59.33, longitude: 18.07 } });
+            }
+          }),
+        },
+      });
+      mockIntegration.getLocation = getBrowserLocation;
+      fetchSpy.mockResolvedValue({
+        status: 201,
+        json: async () => ({ data: { pincode: 'ABC123' } }),
+      });
+
+      try {
+        const pincodePromise = device['requestPincode']('test-hardware-id');
+        await vi.advanceTimersByTimeAsync(5000);
+
+        await expect(pincodePromise).resolves.toBe('ABC123');
+        expect(fetchSpy).toHaveBeenCalledOnce();
+        expect(fetchSpy.mock.calls[0][0]).toBe(
+          'http://localhost:4000/registrations'
+        );
+        expect(JSON.parse(fetchSpy.mock.calls[0][1].body)).toEqual({
+          hardware_id: 'test-hardware-id',
+          timezone: 'UTC',
+          ...(available
+            ? { location: { latitude: 59.33, longitude: 18.07 } }
+            : {}),
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+  );
 
   it('should keep retrying pincode request when network is unavailable', async () => {
     // First 3 calls fail with network error, 4th succeeds
@@ -1774,7 +2124,7 @@ describe('Device - loginOrRegister (non-blocking login)', () => {
     );
   });
 
-  it('should set up listeners and heartbeat after background login succeeds', async () => {
+  it('should post device info after background login succeeds', async () => {
     const validCredentials = JSON.stringify({
       device: { id: 'device1', token: 'token123', name: 'Device 1' },
     });
@@ -1785,8 +2135,6 @@ describe('Device - loginOrRegister (non-blocking login)', () => {
     // Mock login to resolve with a mock channel
     vi.spyOn(device as any, 'login').mockResolvedValue(mockChannel);
 
-    const initListenersSpy = vi.spyOn(device as any, 'initListeners');
-    const initHeartbeatSpy = vi.spyOn(device as any, 'initHeartbeat');
     const updateDeviceInfoSpy = vi
       .spyOn(device as any, 'updateDeviceInfo')
       .mockResolvedValue(undefined);
@@ -1795,13 +2143,76 @@ describe('Device - loginOrRegister (non-blocking login)', () => {
 
     // Wait for the background .then() to execute
     await vi.waitFor(() => {
-      expect(initListenersSpy).toHaveBeenCalledWith(mockChannel);
+      expect(updateDeviceInfoSpy).toHaveBeenCalled();
     });
 
-    expect(initHeartbeatSpy).toHaveBeenCalledWith(mockChannel);
     expect(updateDeviceInfoSpy).toHaveBeenCalledWith({
       device: { id: 'device1', token: 'token123', name: 'Device 1' },
     });
+  });
+
+  it('reports the capabilities again when the machine gains actions', async () => {
+    mockIntegration.getCredentials.mockResolvedValue(
+      JSON.stringify({
+        device: { id: 'device1', token: 'token123', name: 'Device 1' },
+      })
+    );
+    let changed: (() => void) | undefined;
+    const unsubscribe = vi.fn();
+    mockIntegration.onCapabilitiesChange = vi.fn((listener) => {
+      changed = listener;
+      return unsubscribe;
+    });
+    vi.spyOn(device as any, 'login').mockResolvedValue({});
+    const updateDeviceInfoSpy = vi
+      .spyOn(device as any, 'updateDeviceInfo')
+      .mockResolvedValue(undefined);
+
+    const onCapabilities = vi.fn();
+    device.on('capabilities', onCapabilities);
+
+    await device.loginOrRegister();
+    await vi.waitFor(() => expect(updateDeviceInfoSpy).toHaveBeenCalled());
+    mockIntegration.reboot = vi.fn();
+    changed!();
+
+    expect(updateDeviceInfoSpy).toHaveBeenCalledTimes(2);
+    expect(onCapabilities).toHaveBeenCalledWith(
+      expect.objectContaining({ reboot: true })
+    );
+
+    await device.stop();
+    expect(unsubscribe).toHaveBeenCalled();
+  });
+
+  it('tells the menu about new actions before logging in', async () => {
+    mockIntegration.getCredentials.mockResolvedValue(
+      JSON.stringify({
+        device: { id: 'device1', token: 'token123', name: 'Device 1' },
+      })
+    );
+    let changed: (() => void) | undefined;
+    mockIntegration.onCapabilitiesChange = vi.fn((listener) => {
+      changed = listener;
+      return vi.fn();
+    });
+    // The server cannot be reached yet.
+    vi.spyOn(device as any, 'login').mockReturnValue(new Promise(() => {}));
+    const updateDeviceInfoSpy = vi
+      .spyOn(device as any, 'updateDeviceInfo')
+      .mockResolvedValue(undefined);
+    const onCapabilities = vi.fn();
+    device.on('capabilities', onCapabilities);
+
+    await device.loginOrRegister();
+    await device.loginOrRegister();
+    mockIntegration.reboot = vi.fn();
+    changed!();
+
+    expect(mockIntegration.onCapabilitiesChange).toHaveBeenCalledOnce();
+    expect(onCapabilities).toHaveBeenCalledOnce();
+    expect(updateDeviceInfoSpy).not.toHaveBeenCalled();
+    await device.stop();
   });
 
   it('should post device metadata after connecting', async () => {
@@ -1842,8 +2253,12 @@ describe('Device - loginOrRegister (non-blocking login)', () => {
                 update: false,
                 updateFirmware: false,
                 orientation: true,
+                remote_management: false,
                 automation_sources: ['clock'],
                 automation_actions: ['interrupt'],
+                // Detected hardware capabilities (jsdom has no WebGL, so the
+                // GPU stays unknown).
+                display_outputs: 1,
               },
             },
           }),
@@ -2031,6 +2446,7 @@ describe('Device - Login Reconnection', () => {
   });
 
   afterEach(() => {
+    device['controlConnection']?.stop();
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -2046,6 +2462,84 @@ describe('Device - Login Reconnection', () => {
     mockPhoenixChannel._joinPush._trigger('error', 'invalid_device');
 
     await expect(loginPromise).rejects.toBe('invalid_device');
+  });
+
+  it('restores listeners, reporting and assignments on a fresh socket without stopping playback', async () => {
+    const credentials = { device: { id: 'd1', token: 't1', name: 'D1' } };
+    const listeners = vi.spyOn(device as any, 'initListeners');
+    const sync = vi.spyOn(device, 'syncChannels').mockResolvedValue(undefined);
+    const automations = vi
+      .spyOn(device as any, 'refreshAutomations')
+      .mockResolvedValue(undefined);
+    const report = vi.spyOn(device['errorReporter'], 'report');
+    const player = { stop: vi.fn(), play: vi.fn() };
+    device['player'] = player as any;
+    mockPhoenixChannel.state = 'joined';
+    const initialLogin = device.login(credentials, 'hw1');
+    mockPhoenixChannel._joinPush._trigger('ok', { heartbeat_ack: true });
+    await initialLogin;
+    mockPhoenixChannel.push.mock.results[0].value._trigger('ok');
+    const socket = vi.mocked(Socket).mock.results.at(-1)!.value as ReturnType<
+      typeof createMockSocket
+    >;
+    const next = createMockPhoenixChannel();
+    socket.channel.mockImplementation(() => {
+      socket.channels = [next];
+      return next;
+    });
+    next.state = 'joined';
+
+    await vi.advanceTimersByTimeAsync(91_000);
+    next._joinPush._trigger('ok', { heartbeat_ack: true });
+    next.push.mock.results[0].value._trigger('ok');
+
+    expect(listeners).toHaveBeenCalledTimes(2);
+    expect(sync).toHaveBeenCalledTimes(2);
+    expect(automations).toHaveBeenCalledTimes(2);
+    expect(player.stop).not.toHaveBeenCalled();
+    expect(player.play).not.toHaveBeenCalled();
+    expect(device.getServerConnectionStatus()).toBe('connected');
+    expect(report).toHaveBeenCalledWith(
+      expect.objectContaining({
+        category: 'network-sync',
+        code: 'control_connection_recovered',
+        error:
+          'Control connection recovered after 91000 ms disconnected; 1 watchdog reconnect attempts',
+      })
+    );
+    expect(
+      next.on.mock.calls.filter(([event]) => event === 'command')
+    ).toHaveLength(1);
+  });
+
+  it('restarts OS status reporting on rejoin and stops it on shutdown', async () => {
+    const status = { state: 'idle' };
+    const getStatus = vi.fn().mockResolvedValue(status);
+    device['integration'].getOsUpdateStatus = getStatus;
+    vi.spyOn(device, 'syncChannels').mockResolvedValue(undefined);
+    vi.spyOn(device, 'refreshAutomations').mockResolvedValue(undefined);
+    const listeners = vi.spyOn(device, 'initListeners');
+    const login = device.login(
+      { device: { id: 'd1', token: 't1', name: 'D1' } },
+      'hw1'
+    );
+    mockPhoenixChannel._joinPush._trigger('ok', { heartbeat_ack: true });
+    await login;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(device['connectedAt']).toBeDefined();
+    expect(mockPhoenixChannel.push).toHaveBeenCalledWith(
+      'os_update:report',
+      status
+    );
+
+    mockPhoenixChannel._joinPush._trigger('ok', { heartbeat_ack: true });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(listeners).toHaveBeenCalledOnce();
+    expect(getStatus).toHaveBeenCalledTimes(3);
+
+    await device.stop();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(getStatus).toHaveBeenCalledTimes(3);
   });
 
   it('should only reject on auth errors (unauthorized)', async () => {
@@ -2082,15 +2576,16 @@ describe('Device - Login Reconnection', () => {
     expect(resolved).toBe(false);
     expect(rejected).toBe(false);
 
-    // Now simulate a successful rejoin via the polling mechanism
+    // Phoenix runs the join receive hooks again after a successful rejoin.
     mockPhoenixChannel.state = 'joined';
+    mockPhoenixChannel._joinPush._trigger('ok', { heartbeat_ack: true });
     await vi.advanceTimersByTimeAsync(1000);
 
     expect(resolved).toBe(true);
     expect(rejected).toBe(false);
   });
 
-  it('should resolve when channel state becomes joined (polling mechanism)', async () => {
+  it('should resolve when a rejoin is acknowledged after initial timeout', async () => {
     const credentials = {
       device: { id: 'd1', token: 't1', name: 'D1' },
     };
@@ -2105,15 +2600,16 @@ describe('Device - Login Reconnection', () => {
 
     // Simulate the channel successfully joining via reconnection
     mockPhoenixChannel.state = 'joined';
+    mockPhoenixChannel._joinPush._trigger('ok', { heartbeat_ack: true });
 
-    // Advance past the 1s polling interval
+    // Let asynchronous rejoin work finish.
     await vi.advanceTimersByTimeAsync(1000);
 
     const result = await loginPromise;
     expect(result).toBe(mockPhoenixChannel);
   });
 
-  it('should clean up polling interval after resolving', async () => {
+  it('should clean up the watchdog interval on stop', async () => {
     const clearIntervalSpy = vi.spyOn(global, 'clearInterval');
 
     const credentials = {
@@ -2126,30 +2622,32 @@ describe('Device - Login Reconnection', () => {
     mockPhoenixChannel._joinPush._trigger('ok');
 
     await loginPromise;
+    await device.stop();
 
     expect(clearIntervalSpy).toHaveBeenCalled();
   });
 
-  it('should not resolve twice when both ok and polling detect joined', async () => {
+  it('keeps listeners installed once across repeated successful rejoins', async () => {
     const credentials = {
       device: { id: 'd1', token: 't1', name: 'D1' },
     };
 
     let resolveCount = 0;
+    const listeners = vi.spyOn(device as any, 'initListeners');
     const loginPromise = device.login(credentials as any, 'hw1');
     loginPromise.then(() => resolveCount++);
 
     // Trigger ok callback
     mockPhoenixChannel._joinPush._trigger('ok');
 
-    // Also set state to joined
+    // Phoenix repeats the join receive hook after reconnecting.
     mockPhoenixChannel.state = 'joined';
+    mockPhoenixChannel._joinPush._trigger('ok');
 
-    // Advance past polling interval
     await vi.advanceTimersByTimeAsync(2000);
 
-    // Should only resolve once
     expect(resolveCount).toBe(1);
+    expect(listeners).toHaveBeenCalledOnce();
   });
 });
 
@@ -2292,6 +2790,51 @@ describe('Device - Progress Events', () => {
 
     window.location = originalLocation;
     vi.restoreAllMocks();
+  });
+
+  it('replaces registration progress with credential recovery instructions on a blocked response', async () => {
+    vi.useFakeTimers();
+    mockIntegration.getCredentials.mockResolvedValue(null);
+    const fetchMock = vi.fn().mockResolvedValue({
+      status: 403,
+      json: async () => ({
+        error: 'Device recovery blocked for security reasons',
+        error_code: 'recovery_blocked',
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const view = render(() => createComponent(DeviceComponent, { device }));
+
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent('lost its stored credentials');
+      expect(alert).toHaveTextContent('Castmill dashboard');
+      expect(alert).toHaveTextContent('Maintenance tab');
+      expect(alert).toHaveTextContent('enable Recover lost settings');
+      expect(
+        screen.getByRole('link', { name: 'docs.castmill.io' })
+      ).toHaveAttribute(
+        'href',
+        'https://docs.castmill.io/docs/players/troubleshooting#the-screen-shows-automatic-recovery-is-blocked'
+      );
+      expect(screen.queryByText('Initializing…')).not.toBeInTheDocument();
+      expect(
+        screen.queryByText('Connecting to server')
+      ).not.toBeInTheDocument();
+      expect(mockIntegration.storeCredentials).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledWith(
+        'http://localhost:4000/registrations',
+        expect.objectContaining({ method: 'POST' })
+      );
+    } finally {
+      view.unmount();
+      await device.stop();
+      await vi.advanceTimersByTimeAsync(5000);
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -2488,5 +3031,317 @@ describe('Device - Channel resynchronization on (re)join', () => {
     await device['syncChannels']('d1');
 
     expect(device['channels'][0].attrs.default_playlist_id).toBe('20');
+  });
+});
+
+describe('Castmill OS updates', () => {
+  const channel = () => ({ on: vi.fn(), push: vi.fn(), join: vi.fn() });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('hands the os_update target to the OS', async () => {
+    const machine = {
+      getSetting: vi.fn().mockResolvedValue(null),
+      setOsUpdate: vi.fn().mockResolvedValue(undefined),
+    };
+    const device = new Device(machine as unknown as Machine, {} as never);
+    const ch = channel();
+    device['initListeners'](ch as any);
+    const handler = ch.on.mock.calls.find(([name]) => name === 'os_update')![1];
+
+    const target = {
+      version: '0.3.0',
+      url: 'https://example.com/b.raucb',
+      activate: 'window',
+      override: false,
+    };
+    handler(target);
+    expect(machine.setOsUpdate).toHaveBeenCalledWith(target);
+  });
+
+  // A channel whose pushes are answered with the given replies, in order.
+  const replyingChannel = (replies: Array<'ok' | 'error'>) => {
+    const ch = channel();
+    ch.push.mockImplementation(() => {
+      const reply = replies.shift() ?? 'ok';
+      const push = {
+        receive: vi.fn((status: string, cb: () => void) => {
+          if (status === reply) cb();
+          return push;
+        }),
+      };
+      return push;
+    });
+    return ch;
+  };
+
+  it('hands the display layout and identify to the OS', async () => {
+    const machine = {
+      getSetting: vi.fn().mockResolvedValue(null),
+      setDisplays: vi.fn().mockResolvedValue(undefined),
+      identifyDisplays: vi.fn().mockResolvedValue(undefined),
+    };
+    const device = new Device(machine as unknown as Machine, {} as never);
+    const ch = channel();
+    device['initListeners'](ch as any);
+    const on = (event: string) =>
+      ch.on.mock.calls.find(([name]) => name === event)![1];
+
+    const layout = { host: 'ab'.repeat(16), revision: 4, walls: [] };
+    on('displays')(layout);
+    expect(machine.setDisplays).toHaveBeenCalledWith(layout);
+
+    // The OS refuses a layout: Castmill is told why, except for a revision
+    // the OS already has.
+    machine.setDisplays.mockRejectedValueOnce(
+      new Error(
+        "Error invoking remote method 'castmill:machine': Error: set_displays: wall 1 not used: different modes"
+      )
+    );
+    // Promise callbacks only: no timers, whatever clock an earlier test left.
+    const settle = async () => {
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    };
+    on('displays')({ ...layout, revision: 5 });
+    await settle();
+    expect(ch.push).toHaveBeenCalledWith('displays:error', {
+      revision: 5,
+      error: 'wall 1 not used: different modes',
+    });
+    machine.setDisplays.mockRejectedValueOnce(
+      new Error('set_displays: revision 5 is not newer than 5')
+    );
+    on('displays')({ ...layout, revision: 5 });
+    await settle();
+    expect(ch.push).toHaveBeenCalledTimes(1);
+
+    on('identify')({ outputs: { 'HDMI-A-1': 1 } });
+    expect(machine.identifyDisplays).toHaveBeenCalledWith({ 'HDMI-A-1': 1 });
+    on('identify')({});
+    expect(machine.identifyDisplays).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports the displays after login and when they change', async () => {
+    vi.useFakeTimers();
+    let displays: Record<string, unknown> = {
+      host: 'ab'.repeat(16),
+      revision: 1,
+      outputs: [],
+      walls: [],
+      errors: [],
+      trial: true,
+    };
+    const machine = {
+      getSetting: vi.fn().mockResolvedValue(null),
+      getDisplays: vi.fn(async () => displays),
+    };
+    const device = new Device(machine as unknown as Machine, {} as never);
+    const ch = replyingChannel(['ok', 'ok']);
+    device['initDisplaysReports'](ch as any);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ch.push).toHaveBeenCalledWith('displays:report', displays);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(ch.push).toHaveBeenCalledTimes(1);
+
+    // The trial ended.
+    displays = { ...displays, trial: false };
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(ch.push).toHaveBeenCalledTimes(2);
+    expect(ch.push).toHaveBeenLastCalledWith('displays:report', displays);
+    device['stopDisplaysReports']?.();
+  });
+
+  it('reports the OS update status after login and when it changes', async () => {
+    vi.useFakeTimers();
+    let status: Record<string, unknown> = {
+      compatible: 'castmill-os-genericx86-64',
+      state: 'idle',
+      current_version: '0.2.0',
+    };
+    const machine = {
+      getSetting: vi.fn().mockResolvedValue(null),
+      getOsUpdateStatus: vi.fn(async () => status),
+    };
+    const device = new Device(machine as unknown as Machine, {} as never);
+    const ch = replyingChannel(['ok', 'ok']);
+    device['initOsUpdateReports'](ch as any);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ch.push).toHaveBeenCalledWith('os_update:report', status);
+
+    // Unchanged: nothing new is sent.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(ch.push).toHaveBeenCalledTimes(1);
+
+    status = { ...status, state: 'installing', progress: 20 };
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(ch.push).toHaveBeenCalledTimes(2);
+    expect(ch.push).toHaveBeenLastCalledWith('os_update:report', status);
+  });
+
+  it('sends a report again when the server did not acknowledge it', async () => {
+    vi.useFakeTimers();
+    const status = { compatible: 'castmill-os-raspberrypi5', state: 'idle' };
+    const machine = {
+      getSetting: vi.fn().mockResolvedValue(null),
+      getOsUpdateStatus: vi.fn(async () => status),
+    };
+    const device = new Device(machine as unknown as Machine, {} as never);
+    const ch = replyingChannel(['error', 'ok']);
+    device['initOsUpdateReports'](ch as any);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ch.push).toHaveBeenCalledTimes(1);
+
+    // Failed: the same status is sent again, then acknowledged.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(ch.push).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(ch.push).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports every few seconds while an update runs and after a new target', async () => {
+    vi.useFakeTimers();
+    let status: Record<string, unknown> = {
+      compatible: 'castmill-os-genericx86-64',
+      state: 'idle',
+    };
+    const machine = {
+      getSetting: vi.fn().mockResolvedValue(null),
+      getOsUpdateStatus: vi.fn(async () => status),
+      setOsUpdate: vi.fn().mockResolvedValue(undefined),
+    };
+    const device = new Device(machine as unknown as Machine, {} as never);
+    const ch = replyingChannel([]);
+    device['initOsUpdateReports'](ch as any);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ch.push).toHaveBeenCalledTimes(1);
+
+    // A target arrives: the OS starts installing, and that is reported at
+    // once and then every 3 seconds.
+    status = { ...status, state: 'installing', progress: 0 };
+    device['setOsUpdate']({ version: '0.5.0' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ch.push).toHaveBeenCalledTimes(2);
+    for (const progress of [30, 60, 90]) {
+      status = { ...status, progress };
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(ch.push).toHaveBeenLastCalledWith('os_update:report', status);
+    }
+    expect(ch.push).toHaveBeenCalledTimes(5);
+    device['stopOsUpdateReports']?.();
+  });
+
+  it('checks every 3 seconds while installing or activating, without a new target', async () => {
+    vi.useFakeTimers();
+    let status = { compatible: 'castmill-os-genericx86-64', state: 'idle' };
+    const machine = {
+      getSetting: vi.fn().mockResolvedValue(null),
+      getOsUpdateStatus: vi.fn(async () => status),
+    };
+    const device = new Device(machine as unknown as Machine, {} as never);
+    device['initOsUpdateReports'](replyingChannel([]) as any);
+    await vi.advanceTimersByTimeAsync(0);
+    const reads = () => machine.getOsUpdateStatus.mock.calls.length;
+    expect(reads()).toBe(1);
+
+    // Idle: the next check comes after 30 seconds, not before.
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(reads()).toBe(1);
+
+    // The OS started an update on its own (its maintenance window): the
+    // check at 30 seconds sees it, and the next ones come every 3 seconds.
+    status = { ...status, state: 'installing' };
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(reads()).toBe(2);
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(reads()).toBe(5);
+    status = { ...status, state: 'activating' };
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(reads()).toBe(8);
+
+    // Done: one more fast check sees it, then every 30 seconds again.
+    status = { ...status, state: 'idle' };
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(reads()).toBe(9);
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(reads()).toBe(9);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(reads()).toBe(10);
+    device['stopOsUpdateReports']?.();
+  });
+
+  it('goes back to a check every 30 seconds two minutes after a target, if nothing is installing', async () => {
+    vi.useFakeTimers();
+    const status = { compatible: 'castmill-os-genericx86-64', state: 'idle' };
+    const machine = {
+      getSetting: vi.fn().mockResolvedValue(null),
+      getOsUpdateStatus: vi.fn(async () => status),
+      setOsUpdate: vi.fn().mockResolvedValue(undefined),
+    };
+    const device = new Device(machine as unknown as Machine, {} as never);
+    device['initOsUpdateReports'](replyingChannel([]) as any);
+    await vi.advanceTimersByTimeAsync(0);
+    const reads = () => machine.getOsUpdateStatus.mock.calls.length;
+
+    device['setOsUpdate']({ version: '0.5.0' });
+    await vi.advanceTimersByTimeAsync(0);
+    const start = reads();
+
+    // 120 seconds of checks every 3 seconds...
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(reads()).toBe(start + 40);
+    // ...then the next one only after 30 seconds.
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(reads()).toBe(start + 40);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(reads()).toBe(start + 41);
+    device['stopOsUpdateReports']?.();
+  });
+
+  it('keeps one chain of checks when a target arrives during a check', async () => {
+    vi.useFakeTimers();
+    let release: (() => void) | undefined;
+    const status = { compatible: 'castmill-os-genericx86-64', state: 'idle' };
+    const machine = {
+      getSetting: vi.fn().mockResolvedValue(null),
+      // The first read hangs until released.
+      getOsUpdateStatus: vi
+        .fn()
+        .mockImplementationOnce(
+          () => new Promise((resolve) => (release = () => resolve(status)))
+        )
+        .mockImplementation(async () => status),
+      setOsUpdate: vi.fn().mockResolvedValue(undefined),
+    };
+    const device = new Device(machine as unknown as Machine, {} as never);
+    device['initOsUpdateReports'](replyingChannel([]) as any);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(machine.getOsUpdateStatus).toHaveBeenCalledTimes(1);
+
+    // Targets arrive while that read is pending: no second read in parallel.
+    device['setOsUpdate']({ version: '0.5.0' });
+    device['setOsUpdate']({ version: '0.5.1' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(machine.getOsUpdateStatus).toHaveBeenCalledTimes(1);
+
+    // Released: one check follows at once, then one every 3 seconds.
+    release!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(machine.getOsUpdateStatus).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(machine.getOsUpdateStatus).toHaveBeenCalledTimes(5);
+    device['stopOsUpdateReports']?.();
+  });
+
+  it('sends nothing on platforms without OS updates', () => {
+    const device = new Device(
+      { getSetting: vi.fn() } as unknown as Machine,
+      {} as never
+    );
+    const ch = channel();
+    device['initOsUpdateReports'](ch as any);
+    expect(ch.push).not.toHaveBeenCalled();
   });
 });

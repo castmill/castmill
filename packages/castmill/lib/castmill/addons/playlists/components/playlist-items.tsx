@@ -6,16 +6,19 @@ import {
   JSX,
   createEffect,
   createSignal,
+  ErrorBoundary,
   onCleanup,
   Show,
 } from 'solid-js';
 import {
+  JsonMedia,
   JsonPlaylistItem,
   JsonWidget,
   JsonWidgetConfig,
   OptionsDict,
 } from '@castmill/player';
 import {
+  Button,
   ConfirmDialog,
   Modal,
   ModalRef,
@@ -23,6 +26,7 @@ import {
 } from '@castmill/ui-common';
 
 import { PlaylistItem } from './playlist-item';
+import { ItemTransitionGroup, ItemTransitionValue } from './item-transition';
 import { WidgetConfig } from './widget-config';
 import { AddonStore } from '../../common/interfaces/addon-store';
 import { PlaylistsService } from '../services/playlists.service';
@@ -41,6 +45,8 @@ export const PlaylistItems: Component<{
   baseUrl: string;
   organizationId: string;
   playlistId: number;
+  /** Width / height of the playlist's screen, for the item editor preview. */
+  aspectRatio?: number;
   items: JsonPlaylistItem[];
   dynamicDurations?: Record<number, number>;
   onEditItem: (
@@ -65,7 +71,15 @@ export const PlaylistItems: Component<{
   ) => Promise<void>;
   onRemoveItem: (item: JsonPlaylistItem) => Promise<void>;
   onChangeDuration: (item: JsonPlaylistItem, duration: number) => Promise<void>;
+  /** Playlist default transition; item overrides render when provided. */
+  playlistTransition?: ItemTransitionValue;
+  onChangeTransition?: (
+    item: JsonPlaylistItem,
+    transition: ItemTransitionValue | null
+  ) => Promise<boolean>;
   onCredentialsError?: (error: CredentialsError) => void;
+  onMediaUpload?: (media: JsonMedia) => void;
+  processedMedias?: () => ReadonlyMap<JsonMedia['id'], JsonMedia>;
   onSeekToItem?: (index: number) => void;
   /** Receives the add function used by click/tap widget adding. */
   onAddWidgetReady?: (
@@ -83,6 +97,41 @@ export const PlaylistItems: Component<{
   const locale = () => props.store.i18n?.locale() || 'en';
 
   const [showModal, setShowModal] = createSignal<JsonPlaylistItem>();
+  // Saving replaces the item and remounts its card, so the open popover and
+  // the save queue live here, keyed by item id.
+  const [openTransitionId, setOpenTransitionId] =
+    createSignal<JsonPlaylistItem['id']>();
+  let transitionFocus: ItemTransitionGroup = 'type';
+  // Choices waiting in the save queue, shown and built upon right away.
+  const [pendingTransitions, setPendingTransitions] = createSignal(
+    new Map<JsonPlaylistItem['id'], { value: ItemTransitionValue | null }>()
+  );
+  const setPendingTransition = (
+    id: JsonPlaylistItem['id'],
+    entry?: { value: ItemTransitionValue | null }
+  ) => {
+    const next = new Map(pendingTransitions());
+    if (entry) next.set(id, entry);
+    else next.delete(id);
+    setPendingTransitions(next);
+  };
+  let transitionSaves = Promise.resolve();
+  const changeTransition = (
+    item: JsonPlaylistItem,
+    transition: ItemTransitionValue | null
+  ) => {
+    const entry = { value: transition };
+    setPendingTransition(item.id, entry);
+    const result = transitionSaves.then(() =>
+      props.onChangeTransition!(item, transition)
+    );
+    transitionSaves = result.then(() => {
+      if (pendingTransitions().get(item.id) === entry) {
+        setPendingTransition(item.id);
+      }
+    });
+    return result;
+  };
   const [configDirty, setConfigDirty] = createSignal(false);
   const [confirmDiscard, setConfirmDiscard] = createSignal(false);
   const [itemToRemove, setItemToRemove] = createSignal<JsonPlaylistItem>();
@@ -395,6 +444,23 @@ export const PlaylistItems: Component<{
                 setTimeout(() => setAnimationEnabled(true), 100);
               }}
               animate={animationEnabled()}
+              transition={
+                props.playlistTransition && props.onChangeTransition
+                  ? {
+                      playlistDefault: props.playlistTransition,
+                      onChange: changeTransition,
+                      pending: pendingTransitions().get(item.id),
+                      open: openTransitionId() === item.id,
+                      onOpenChange: (open: boolean) => {
+                        transitionFocus = 'type';
+                        setOpenTransitionId(open ? item.id : undefined);
+                      },
+                      focusGroup: () => transitionFocus,
+                      onFocusGroup: (group: ItemTransitionGroup) =>
+                        (transitionFocus = group),
+                    }
+                  : undefined
+              }
             />
           )}
         </For>
@@ -427,20 +493,41 @@ export const PlaylistItems: Component<{
           ref={(ref) => (configModal = ref)}
           contentClass="widget-config-modal"
         >
-          <WidgetConfig
-            store={props.store}
-            baseUrl={props.baseUrl}
-            item={showModal()!}
-            onSubmit={async ({ config, expandedOptions }) => {
-              closeDialog({ config, expandedOptions });
+          {/* A widget whose settings can't be shown must not break the
+              editor: the dialog stays usable and closing it settles the add. */}
+          <ErrorBoundary
+            fallback={(error) => {
+              console.error('Widget settings failed to render:', error);
+              return (
+                <div class="widget-config-error" role="alert">
+                  <p>{t('playlists.widgetConfigFailed')}</p>
+                  <Button
+                    label={t('common.close')}
+                    color="secondary"
+                    onClick={() => configModal?.close()}
+                  />
+                </div>
+              );
             }}
-            onCancel={() => {
-              if (requestCloseConfig()) configModal?.close();
-            }}
-            onDirtyChange={setConfigDirty}
-            organizationId={props.organizationId}
-            playlistId={props.playlistId}
-          />
+          >
+            <WidgetConfig
+              store={props.store}
+              baseUrl={props.baseUrl}
+              item={showModal()!}
+              onSubmit={async ({ config, expandedOptions }) => {
+                closeDialog({ config, expandedOptions });
+              }}
+              onCancel={() => {
+                if (requestCloseConfig()) configModal?.close();
+              }}
+              onDirtyChange={setConfigDirty}
+              onMediaUpload={props.onMediaUpload}
+              processedMedias={props.processedMedias}
+              organizationId={props.organizationId}
+              playlistId={props.playlistId}
+              aspectRatio={props.aspectRatio}
+            />
+          </ErrorBoundary>
         </Modal>
       </Show>
       <ConfirmDialog

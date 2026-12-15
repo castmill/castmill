@@ -20,8 +20,16 @@ export interface DevicePlaybackDeps {
   playerGlobals(): PlayerGlobals;
   /** Stops the player and empties the content queue. */
   clearPlayback(): void;
-  /** Queues a playlist of normal programming and starts playback. */
-  enqueueProgramming(json: JsonPlaylist): Promise<void | boolean>;
+  /**
+   * Queues a playlist of normal programming, scheduled by `channel`, and
+   * starts playback.
+   */
+  enqueueProgramming(
+    json: JsonPlaylist,
+    channel?: string
+  ): Promise<void | boolean>;
+  /** Notifies the shell before newly queued interruption content starts playing. */
+  onContentQueued?(): void;
   /** Wakes the programming loop so it schedules content immediately. */
   wake(): void;
   /** Rewinds the scheduler for normal playlists discarded after the current one. */
@@ -30,6 +38,8 @@ export interface DevicePlaybackDeps {
 
 interface ItemPosition {
   json: JsonPlaylist;
+  /** The channel that scheduled the playlist, if any. */
+  channel?: string;
   index: number;
   count: number;
 }
@@ -58,7 +68,7 @@ export function repeatItems(json: JsonPlaylist, plays: number): JsonPlaylist {
  */
 export class DevicePlaybackHost implements PlaybackHost {
   private interruptionActive = false;
-  private resume?: { json: JsonPlaylist; nextIndex: number };
+  private resume?: { json: JsonPlaylist; channel?: string; nextIndex: number };
   private current?: ItemPosition;
   private boundaryResume?: ItemPosition;
   private boundaryListeners: Array<(atBoundary?: boolean) => void> = [];
@@ -72,15 +82,21 @@ export class DevicePlaybackHost implements PlaybackHost {
 
   /**
    * Player globals for a playlist of normal programming, reporting its item
-   * boundaries so interruptions can wait for them and resume after them.
+   * boundaries so interruptions can wait for them and resume after them
+   * (still labeled with the `channel` that scheduled it).
    */
-  programmingGlobals(json: JsonPlaylist): PlayerGlobals {
+  programmingGlobals(json: JsonPlaylist, channel?: string): PlayerGlobals {
     return {
       ...this.deps.playerGlobals(),
       onItemStart: (info: PlaylistItemStart) => {
         if (this.interruptionActive) return;
         if (String(info.playlistId) !== String(json.id)) return;
-        this.current = { json, index: info.index, count: info.count };
+        this.current = {
+          json,
+          channel,
+          index: info.index,
+          count: info.count,
+        };
         const listeners = this.boundaryListeners;
         this.boundaryListeners = [];
         listeners.forEach((listener) => listener(true));
@@ -158,6 +174,7 @@ export class DevicePlaybackHost implements PlaybackHost {
       this.resume = current
         ? {
             json: current.json,
+            channel: current.channel,
             nextIndex: resumeAtCurrent
               ? current.index
               : (current.index + 1) % current.count,
@@ -168,6 +185,7 @@ export class DevicePlaybackHost implements PlaybackHost {
 
     this.deps.clearPlayback();
     queue.add(layer);
+    this.deps.onContentQueued?.();
     queue.time = 0;
 
     await new Promise<void>((resolve) => {
@@ -199,7 +217,10 @@ export class DevicePlaybackHost implements PlaybackHost {
     this.deps.clearPlayback();
     if (resume && (resume.json.items || []).length) {
       void this.deps
-        .enqueueProgramming(rotateItems(resume.json, resume.nextIndex))
+        .enqueueProgramming(
+          rotateItems(resume.json, resume.nextIndex),
+          resume.channel
+        )
         .catch(() => this.deps.wake());
     } else {
       this.deps.wake();

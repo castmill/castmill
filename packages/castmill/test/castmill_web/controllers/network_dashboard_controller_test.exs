@@ -169,6 +169,57 @@ defmodule CastmillWeb.NetworkDashboardControllerTest do
       assert response["email"] == "updated@test.com"
     end
 
+    test "saves and clears the privacy policy and terms URLs and the default language", %{
+      conn: conn,
+      network: network
+    } do
+      admin = create_network_admin(network)
+      conn = authenticate_conn(conn, admin, network)
+
+      response =
+        conn
+        |> put("/dashboard/network/settings", %{
+          "network" => %{
+            "privacy_policy_url" => "https://example.com/privacy",
+            "terms_url" => "https://example.com/terms",
+            "default_locale" => "sv"
+          }
+        })
+        |> json_response(200)
+
+      assert %{
+               "privacy_policy_url" => "https://example.com/privacy",
+               "terms_url" => "https://example.com/terms",
+               "default_locale" => "sv"
+             } = response
+
+      response =
+        conn
+        |> put("/dashboard/network/settings", %{
+          "network" => %{"privacy_policy_url" => nil, "terms_url" => nil}
+        })
+        |> json_response(200)
+
+      assert %{"privacy_policy_url" => nil, "terms_url" => nil} = response
+    end
+
+    test "only accepts web addresses for the privacy policy and terms", %{
+      conn: conn,
+      network: network
+    } do
+      admin = create_network_admin(network)
+      conn = authenticate_conn(conn, admin, network)
+
+      for field <- ["privacy_policy_url", "terms_url"],
+          value <- ["javascript:alert(1)", "https://", "https://#terms", "ftp://example.com"] do
+        conn
+        |> put("/dashboard/network/settings", %{"network" => %{field => value}})
+        |> json_response(422)
+      end
+
+      assert %{privacy_policy_url: nil, terms_url: nil} = Networks.get_network(network.id)
+    end
+
     test "updates and clears the light mode logo", %{conn: conn, network: network} do
       admin = create_network_admin(network)
       conn = authenticate_conn(conn, admin, network)
@@ -467,6 +518,28 @@ defmodule CastmillWeb.NetworkDashboardControllerTest do
       assert Organizations.get_user_role(organization.id, admin.id) == :member
     end
 
+    test "joins again after a temporary membership expired", %{
+      conn: conn,
+      network: network,
+      organization: organization
+    } do
+      admin = create_network_admin(network)
+      {:ok, membership} = Organizations.add_user(organization.id, admin.id, :member)
+
+      membership
+      |> Ecto.Changeset.change(
+        expires_at: DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second)
+      )
+      |> Castmill.Repo.update!()
+
+      conn
+      |> authenticate_conn(admin, network)
+      |> post("/dashboard/network/organizations/#{organization.id}/join")
+      |> json_response(200)
+
+      assert Organizations.get_user_role(organization.id, admin.id) == :admin
+    end
+
     test "returns 404 for organizations of other networks and unknown ids", %{
       conn: conn,
       network: network
@@ -721,6 +794,62 @@ defmodule CastmillWeb.NetworkDashboardControllerTest do
 
       refute Networks.is_network_admin?(member.id, network.id)
       assert Networks.is_network_admin?(admin.id, network.id)
+    end
+  end
+
+  describe "blocking and deleting users in other networks" do
+    setup do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      admin = create_network_admin(network)
+
+      # E.g. a colleague with an account on the main network who joined one
+      # of this network's organizations.
+      user = create_regular_user(network, organization)
+      {:ok, _} = Networks.add_user_to_network(user.id, network_fixture().id)
+
+      {:ok, network: network, organization: organization, admin: admin, user: user}
+    end
+
+    test "cannot block, unblock or delete them", %{
+      conn: conn,
+      network: network,
+      admin: admin,
+      user: user
+    } do
+      admin_conn = authenticate_conn(conn, admin, network)
+
+      for {method, path, action} <- [
+            {:post, "/dashboard/network/users/#{user.id}/block", "block"},
+            {:delete, "/dashboard/network/users/#{user.id}/block", "unblock"},
+            {:delete, "/dashboard/network/users/#{user.id}", "delete"}
+          ] do
+        conn = dispatch(admin_conn, @endpoint, method, path, %{})
+
+        assert json_response(conn, 403)["error"] ==
+                 "Cannot #{action} a user who also belongs to another network"
+      end
+
+      user = Accounts.get_user(user.id)
+      assert user
+      assert is_nil(user.blocked_at)
+    end
+
+    test "can still delete users who belong to the network only", %{
+      conn: conn,
+      network: network,
+      organization: organization,
+      admin: admin
+    } do
+      user = create_regular_user(network, organization)
+
+      conn =
+        conn
+        |> authenticate_conn(admin, network)
+        |> delete("/dashboard/network/users/#{user.id}")
+
+      assert json_response(conn, 200)["success"]
+      refute Accounts.get_user(user.id)
     end
   end
 

@@ -1,0 +1,56 @@
+name: Build Andromote
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-andromote.yml"
+      - "packages/platforms/andromote/**"
+  pull_request:
+    branches: [main, next]
+    paths:
+      - ".github/workflows/build-andromote.yml"
+      - "packages/platforms/andromote/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Test, lint and build debug APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/platforms/andromote/android
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Unit tests, lint and debug build
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+
+      - name: Upload test and lint reports
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: andromote-reports
+          path: |
+            packages/platforms/andromote/android/app/build/reports
+            packages/platforms/andromote/android/app/build/test-results
+          if-no-files-found: ignore
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: andromote-debug-apk
+          path: packages/platforms/andromote/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

@@ -102,9 +102,40 @@
 
 .device-overview {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-  align-items: start;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1em;
+}
+
+.device-overview > .device-health,
+.device-overview > .device-now-playing {
+  grid-column: 1 / -1;
+}
+
+.device-overview > .device-location {
+  grid-column: 1 / -1;
+}
+
+.device-location-help {
+  margin: 0 0 0.75em;
+  color: var(--cm-text-secondary);
+  font-size: 0.85em;
+}
+
+.device-location-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5em;
+  margin-top: 0.75em;
+}
+
+.device-overview > .device-settings > [data-section-card] {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+
+  .device-settings-fields {
+    flex: 1 0 auto;
+  }
 }
 
 .device-panel-stack {
@@ -112,52 +143,6 @@
   flex-direction: column;
   gap: 1em;
   min-width: 0;
-}
-
-.device-notice {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.7em;
-  padding: 0.75em 1em;
-  border: 1px solid;
-  border-radius: 0.5em;
-  font-size: 0.88em;
-  line-height: 1.45;
-
-  .device-notice-icon {
-    display: flex;
-    flex-shrink: 0;
-    padding-top: 0.1em;
-    font-size: 1.1em;
-  }
-
-  .device-notice-body {
-    min-width: 0;
-    color: var(--cm-text-primary);
-
-    p {
-      margin: 0;
-    }
-  }
-
-  &.offline,
-  &.warning {
-    border-color: rgba(var(--cm-warning-rgb), 0.35);
-    background: rgba(var(--cm-warning-rgb), 0.08);
-    color: var(--cm-warning);
-  }
-
-  &.error {
-    border-color: rgba(var(--cm-error-rgb), 0.4);
-    background: rgba(var(--cm-error-rgb), 0.08);
-    color: var(--cm-error);
-  }
-
-  &.info {
-    border-color: rgba(var(--cm-primary-rgb), 0.35);
-    background: rgba(var(--cm-primary-rgb), 0.08);
-    color: var(--cm-primary);
-  }
 }
 
 .device-icon-button {
@@ -382,6 +367,10 @@
     color: var(--cm-text-tertiary);
   }
 
+  &.warning dd {
+    color: var(--cm-warning);
+  }
+
   dt {
     margin-bottom: 0.2em;
     color: var(--cm-primary);
@@ -415,11 +404,179 @@
       white-space: nowrap;
     }
   }
-
 }
 
 @media (max-width: 24em) {
   .device-info-list {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+// Castmill OS updates (device-os-update.tsx)
+.device-os-update {
+  display: grid;
+  gap: 1em;
+}
+
+.device-os-update-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 1em;
+  margin-top: 1em;
+}
+
+.device-os-update-progress {
+  display: block;
+  width: 100%;
+  max-width: 20em;
+  margin-top: 0.4em;
+  accent-color: var(--cm-primary);
+}
+
+.device-os-update-help {
+  margin: 0 0 0.5em;
+  color: var(--cm-text-secondary);
+  font-size: 0.85em;
+}
+
+.device-os-update-error {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  margin-bottom: 0.5em;
+
+  .warning {
+    margin: 0;
+    color: var(--cm-warning);
+  }
+}
+
+.device-os-update-releases {
+  margin: 1em 0 0;
+  padding-left: 1.2em;
+  color: var(--cm-text-secondary);
+  font-size: 0.85em;
+}
+
+// The screens of a Castmill OS PC and its video walls (device-displays.tsx)
+.device-displays {
+  display: grid;
+  gap: 1em;
+}
+
+.device-displays-help {
+  margin: 0 0 0.75em;
+  color: var(--cm-text-secondary);
+  font-size: 0.85em;
+
+  &.warning {
+    color: var(--cm-warning);
+  }
+}
+
+.device-displays-outputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9em, 1fr));
+  gap: 0.75em;
+  margin: 0 0 1em;
+  padding: 0;
+  list-style: none;
+}
+
+.device-displays-output > button,
+.device-displays-cell {
+  display: grid;
+  width: 100%;
+  font: inherit;
+  justify-items: center;
+  gap: 0.15em;
+  padding: 0.75em 0.5em;
+  border: 2px solid var(--cm-border-color);
+  border-radius: 0.5em;
+  background: var(--cm-bg-secondary);
+  color: var(--cm-text-primary);
+  font-size: 0.8em;
+
+  .number {
+    font-size: 2.5em;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  .mode,
+  .state {
+    color: var(--cm-text-secondary);
+  }
+}
+
+.device-displays-output {
+  &.current > button {
+    border-color: var(--cm-primary);
+  }
+
+  &.off > button {
+    opacity: 0.55;
+  }
+
+  &.draggable > button {
+    cursor: grab;
+    border-style: dashed;
+  }
+}
+
+.device-displays-controls,
+.device-displays-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 1em;
+  margin-bottom: 1em;
+}
+
+.device-displays-bezel {
+  display: grid;
+  gap: 0.25em;
+  font-size: 0.85em;
+
+  input {
+    width: 7em;
+    padding: 0.5em;
+    border: 1px solid var(--cm-border-color);
+    border-radius: 0.25em;
+    background: var(--cm-bg-input);
+    color: var(--cm-text-primary);
+  }
+}
+
+.device-displays-grid {
+  display: grid;
+  // The first place is the top left screen of the wall, also in
+  // right-to-left languages.
+  direction: ltr;
+  max-width: 36em;
+  margin-bottom: 1em;
+  padding: 0.5em;
+  border-radius: 0.5em;
+  background: var(--cm-bg-sunken);
+}
+
+.device-displays-cell {
+  aspect-ratio: 16 / 9;
+  align-content: center;
+  cursor: pointer;
+
+  &.empty {
+    border-style: dashed;
+    font-size: 1.5em;
+  }
+
+  &.picked {
+    border-color: var(--cm-primary);
+  }
+
+  &:disabled {
+    cursor: default;
+    border-color: var(--cm-primary);
   }
 }

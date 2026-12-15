@@ -8,6 +8,7 @@ import {
 describe('WebOS resource routing', () => {
   it.each([
     ['https://api.test/medias/123/movie.mp4', true],
+    ['https://api.test/widget_assets/clock/assets/logo.png', true],
     ['https://cdn.test/movie.mp4', true],
     ['https://api.test/devices/123/channel', false],
     ['https://api.test/movie.mp4', false],

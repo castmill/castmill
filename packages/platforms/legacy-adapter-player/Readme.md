@@ -10,7 +10,7 @@ The **Castmill Legacy Adapter** is a bridge designed to support legacy Castmill 
 - [Features](#features)
 - [Usage](#usage)
 - [Serving from Castmill](#serving-from-castmill)
-- [Migration rollout](#migration-rollout)
+- [Serving from another origin](#serving-from-another-origin)
 - [Configuration](#configuration)
 - [Contributing](#contributing)
 - [License](#license)
@@ -86,17 +86,52 @@ Use `yarn build` for a standalone workspace build, or `yarn build:server` to gen
 the files for the Castmill server. The server-targeted build uses `/legacy/` as its Vite
 base URL, so generated assets load from the same Castmill server.
 
+### Production (release) builds
+
+`build:server`, and therefore the Docker image and `yarn build:server` at the
+repository root, is a release build. To make a standalone release build:
+
+```bash
+yarn workspace @castmill/legacy-adapter-player build:release
+```
+
+Release builds (`vite build --mode release`) are minified with terser using
+ES5-only output for Chrome 38. They drop the `development` export condition, so
+Solid's development runtime is not bundled, and write external `.map` files,
+which the app-shell service worker does not cache. `yarn build` is a debug
+build: unminified, with inline source maps, for readable stack traces while
+developing. Validate release builds on old players before deploying.
+
 ---
 
-## Migration rollout
+## Serving from another origin
 
-During migration, the old Castmill player server proxies migrated players to `/legacy`
-on the new Castmill Phoenix server. This allows individual legacy players to use the new
-server while the old player domain continues to serve players that have not migrated.
+Another server, such as a reverse proxy on the domain that legacy players already load,
+can serve the adapter at its root. This lets players move to Castmill without changing
+the URL configured in their wrapper. That host must:
 
-After all players have migrated, point the old player domain at the new Phoenix server.
-The Phoenix server must then serve the same legacy adapter content for requests received
-through that domain as it does for `/legacy`.
+- serve Castmill's `/legacy` page at `/`;
+- forward `/legacy/*` and `/widget_assets/*` to Castmill, because the adapter's assets and
+  widget asset URLs are root-relative; and
+- serve `/legacy/sw.js` at `/sw.js` without its `Service-Worker-Allowed: /legacy` header.
+  Outside `/legacy`, the adapter registers that worker for scope `/`, and the worker then
+  serves the cached `/legacy/index.html` for `/` as well.
+
+Castmill's adapter page names the server's public URL (`CastmillWeb.Endpoint.url()`) in
+`<meta name="castmill-server-url">`, and the adapter uses it as its API URL outside
+`/legacy`. The worker ends with the same URL, so if the URL changes, players reinstall the
+adapter and cache the new page.
+
+The adapter calls that API from the host's origin. Castmill accepts any origin only for
+`/registrations` and `/legacy/log`; list additional paths that authenticate without
+cookies or serve public files in `config :castmill, :cors_any_origin_paths`: `/devices/`,
+`/widget_assets/` (widgets reference their assets by absolute Castmill URLs), and
+`/medias/` when Castmill stores the media itself. Media stored on another origin, such as
+a CDN, must allow the host's origin in its own CORS policy.
+
+Players keep their registration, cached content, and offline shell on the host's origin.
+Castmill cannot take over that domain yet: it answers `/` with the browser player and
+does not serve `/sw.js`.
 
 ---
 
@@ -127,8 +162,10 @@ failed environment requests prevent device-info reporting.
 The adapter allows you to configure a default base URL by setting the `VITE_BASE_URL` environment variable in a `.env.local` file. This ensures flexibility when running the adapter in different environments.
 
 When Phoenix serves the adapter from `/legacy`, the adapter uses the page origin
-as its API URL. `VITE_BASE_URL` is used by the standalone Vite development
-server.
+as its API URL. Elsewhere it uses `VITE_BASE_URL` (the standalone Vite
+development server) or, when that is unset, the server declared in the page's
+`castmill-server-url` meta tag (see
+[Serving from another origin](#serving-from-another-origin)).
 
 1. Create a `.env.local` file in the project root if it doesn’t already exist.
 2. Add the following line to specify the base URL:
@@ -159,9 +196,22 @@ MEDIA_PUBLIC_BASE_URL="http://192.168.1.1:4000"
 This setting applies when media is processed, so existing media with stored
 unreachable URLs must be reprocessed after changing it.
 
-The Android adapter gives every rewritten cached resource a new native filename.
-This changes its `content://` URI and prevents Crosswalk from reusing stale
-in-memory channel or playlist JSON after a refresh.
+The Android adapter downloads channel/automation/playlist JSON and widget code
+with authenticated XHR GETs (30-second timeout), without requiring HEAD,
+Content-Length, or byte ranges. It persists versioned data URLs in `FILE_MAP`
+through the wrapper's key/value API so these resources remain available offline.
+Authorization headers are sent only on the download, not saved in the map.
+Partial requests (`Range`) and partial responses (HTTP 206) are rejected because
+the cache requires complete resources.
+
+Media still uses the native downloader. Every rewrite gets a new native filename;
+text resources also get a new data URL identity, preventing Crosswalk from
+reusing stale cached content. Data URL revisions are MIME parameters, not URL
+fragments: Crosswalk 23 includes fragments in the downloaded body. The fetch
+polyfill converts previously persisted fragment revisions when reading them.
+The APK's `Storage.java` and ranged downloader are
+outside this repository; their unknown-length/range handling must be fixed in
+the legacy APK sources, separately from this server-hosted adapter.
 
 The WebOS adapter downloads public `/medias/` files and unsigned external media
 (including videos) through the legacy wrapper's native file API. It persists
@@ -420,6 +470,9 @@ Offline startup has these operational requirements:
   remain on the same HTTPS origin.
 - Reverse proxies and CDNs must preserve the
   `Service-Worker-Allowed: /legacy` response header and revalidate `sw.js`.
+  A host that serves the adapter at `/` instead serves the same worker at
+  `/sw.js` without that header (see
+  [Serving from another origin](#serving-from-another-origin)).
 - Do not move an existing player between origins without migrating or re-priming
   its state. Channel and playlist metadata and browser-backed resources are
   origin-scoped.

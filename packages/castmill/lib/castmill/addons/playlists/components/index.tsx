@@ -1,4 +1,5 @@
 import { BsCheckLg, BsEye, BsTagFill } from 'solid-icons/bs';
+import { RiMediaPlayList2Fill } from 'solid-icons/ri';
 import { AiOutlineDelete, AiOutlineEdit } from 'solid-icons/ai';
 import {
   Component,
@@ -14,6 +15,8 @@ import {
 } from 'solid-js';
 
 import {
+  createdByColumn,
+  createdByMeta,
   Button,
   IconButton,
   Modal,
@@ -40,7 +43,7 @@ import {
   TagsService,
   Tag,
   TagGroup,
-  TagBadge,
+  TagsCell,
   TagPopover,
   useViewMode,
   isQuotaExceededError,
@@ -48,6 +51,9 @@ import {
   detailUrlOptions,
   closeDetailUrl,
   tableCardLabels,
+  TableCardContent,
+  EntityCardIcon,
+  EntityCardStatus,
   filtersLabel,
   organizeByLabel,
 } from '@castmill/ui-common';
@@ -189,19 +195,17 @@ const PlaylistsPage: Component<AddonComponentProps> = (props) => {
 
   const loadTagGroups = async () => {
     if (!props.store.organizations.selectedId) return;
-    try {
-      const [groups, allTagsList] = await Promise.all([
-        tagsService.listTagGroups(props.store.organizations.selectedId, {
-          preloadTags: true,
-        }),
-        tagsService.listTags(props.store.organizations.selectedId),
-      ]);
-      batch(() => {
-        setTagGroups(groups);
-        setAllTags(allTagsList);
-      });
-    } catch (error) {
-      console.error('Failed to load tag groups:', error);
+    const { tags, tagGroups, error } = await tagsService.listTagsAndGroups(
+      props.store.organizations.selectedId
+    );
+    batch(() => {
+      setTagGroups(tagGroups);
+      setAllTags(tags);
+    });
+    // Without this the tag pickers would just look empty.
+    if (error) {
+      console.error('Failed to load tags:', error);
+      toast.error(t('tags.errors.loadFailed'));
     }
   };
 
@@ -747,6 +751,46 @@ const PlaylistsPage: Component<AddonComponentProps> = (props) => {
     }
   };
 
+  const renderTags = (item: JsonPlaylist) => (
+    <TagsCell
+      tags={resourceTagsMap().get(item.id) || []}
+      manageLabel={t('tags.manageTags')}
+      onManage={(anchorEl) => setTagPopoverTarget({ item, anchorEl })}
+    />
+  );
+
+  const aspectRatioOf = (item: JsonPlaylist) => {
+    const aspectRatio = item.settings?.aspect_ratio;
+    const ratio = aspectRatio
+      ? `${aspectRatio.width}:${aspectRatio.height}`
+      : '16:9';
+    const preset = ASPECT_RATIO_OPTIONS.find((opt) => opt.value === ratio);
+    return { ratio, label: preset ? t(preset.label) : ratio };
+  };
+
+  // Compact mobile card: aspect ratio · status · updated, tags
+  const playlistCard = (item: JsonPlaylist): TableCardContent => {
+    const { ratio, label } = aspectRatioOf(item);
+    return {
+      visual: <EntityCardIcon icon={RiMediaPlayList2Fill} />,
+      meta: [
+        <span title={label !== ratio ? label : undefined}>{ratio}</span>,
+        item.status && (
+          <EntityCardStatus
+            tone={item.status === 'live' ? 'success' : 'neutral'}
+          >
+            {item.status}
+          </EntityCardStatus>
+        ),
+        item.updated_at && (
+          <Timestamp value={item.updated_at} mode="relative" />
+        ),
+        createdByMeta(item, t('common.createdBy')),
+      ],
+      footer: renderTags(item),
+    };
+  };
+
   // Use function to make columns reactive to i18n changes
   const columns = () =>
     [
@@ -756,21 +800,13 @@ const PlaylistsPage: Component<AddonComponentProps> = (props) => {
         title: () => t('playlists.aspectRatio'),
         sortable: false,
         render: (item: JsonPlaylist) => {
-          const aspectRatio = item.settings?.aspect_ratio;
-          const currentRatio = aspectRatio
-            ? `${aspectRatio.width}:${aspectRatio.height}`
-            : '16:9';
-          const preset = ASPECT_RATIO_OPTIONS.find(
-            (opt) => opt.value === currentRatio
-          );
-          const label = preset ? t(preset.label) : currentRatio;
-
+          const { ratio, label } = aspectRatioOf(item);
           return (
             <span
-              title={label !== currentRatio ? label : undefined}
+              title={label !== ratio ? label : undefined}
               style={{ 'font-size': '0.85em', 'white-space': 'nowrap' }}
             >
-              {currentRatio}
+              {ratio}
             </span>
           );
         },
@@ -792,36 +828,12 @@ const PlaylistsPage: Component<AddonComponentProps> = (props) => {
           <Timestamp value={item.updated_at!} mode="relative" />
         ),
       },
+      createdByColumn(() => t('common.createdBy')),
       {
         key: 'tags',
         title: () => t('tags.title'),
         sortable: false,
-        render: (item: JsonPlaylist) => {
-          const itemTags = () => resourceTagsMap().get(item.id) || [];
-          return (
-            <div class="tags-cell">
-              <For each={itemTags().slice(0, 3)}>
-                {(tag) => <TagBadge tag={tag} size="small" />}
-              </For>
-              <Show when={itemTags().length > 3}>
-                <span class="tags-overflow">+{itemTags().length - 3}</span>
-              </Show>
-              <button
-                class="tag-manage-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setTagPopoverTarget({
-                    item,
-                    anchorEl: e.currentTarget as HTMLElement,
-                  });
-                }}
-                title={t('tags.manageTags')}
-              >
-                <BsTagFill />
-              </button>
-            </div>
-          );
-        },
+        render: renderTags,
       },
     ] as Column<JsonPlaylist>[];
 
@@ -1242,6 +1254,7 @@ const PlaylistsPage: Component<AddonComponentProps> = (props) => {
           fetchData={fetchData}
           ref={setRef}
           toolbar={{
+            description: () => t('pageDescriptions.playlists'),
             filtersLabel: filtersLabel(t),
             searchPlaceholder: t('common.search'),
             mainAction: (
@@ -1329,6 +1342,7 @@ const PlaylistsPage: Component<AddonComponentProps> = (props) => {
           )}
           table={{
             cardLabels: tableCardLabels(t),
+            card: playlistCard,
             columns,
             actions,
             actionsLabel: t('common.actions'),
@@ -1347,6 +1361,7 @@ const PlaylistsPage: Component<AddonComponentProps> = (props) => {
 
       <Show when={viewMode() === 'tree'}>
         <ToolBar
+          description={() => t('pageDescriptions.playlists')}
           filtersLabel={filtersLabel(t)}
           title={t('playlists.title')}
           titleActions={
@@ -1425,6 +1440,8 @@ const PlaylistsPage: Component<AddonComponentProps> = (props) => {
                 class="playlist-tree-tag-btn"
                 onClick={async (e) => {
                   e.stopPropagation();
+                  // Read now: the event has no current target after an await.
+                  const anchorEl = e.currentTarget as HTMLElement;
                   const playlist = item as unknown as JsonPlaylist;
                   const orgId = props.store.organizations.selectedId;
                   if (orgId && !resourceTagsMap().has(playlist.id)) {
@@ -1445,7 +1462,7 @@ const PlaylistsPage: Component<AddonComponentProps> = (props) => {
                   }
                   setTagPopoverTarget({
                     item: playlist,
-                    anchorEl: e.currentTarget as HTMLElement,
+                    anchorEl,
                   });
                 }}
                 title={t('tags.manageTags')}

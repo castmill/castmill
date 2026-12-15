@@ -93,16 +93,20 @@ defmodule CastmillWeb.PlaylistController do
     |> json(%{error: "Missing required fields"})
   end
 
-  # Allows updating stuff like duration, offset or transitions.
+  # Updates the duration, offset or transition of an item. A null transition
+  # removes the item's override, so the playlist transition applies.
   def update_item(conn, %{
         "playlist_id" => playlist_id,
         "item_id" => item_id,
         "options" => options_params
-      }) do
-    with %PlaylistItem{} = item <- Resources.get_playlist_item(playlist_id, item_id) do
-      {:ok, item} =
-        Resources.update_playlist_item(item, Map.take(options_params, ["duration", "offset"]))
-
+      })
+      when is_map(options_params) do
+    with %PlaylistItem{} = item <- Resources.get_playlist_item(playlist_id, item_id),
+         {:ok, item} <-
+           Resources.update_playlist_item(
+             item,
+             Map.take(options_params, ["duration", "offset", "transition"])
+           ) do
       item = Castmill.Repo.preload(item, :widget_config)
       notify_devices_of_playlist_update(playlist_id)
 

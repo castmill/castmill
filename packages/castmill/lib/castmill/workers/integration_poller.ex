@@ -177,9 +177,6 @@ defmodule Castmill.Workers.IntegrationPoller do
 
       {:error, :on_demand_refresh_failed} ->
         :ok
-
-      {:error, reason} ->
-        {:error, reason}
     end
   end
 
@@ -395,7 +392,7 @@ defmodule Castmill.Workers.IntegrationPoller do
   def cancel_polling(organization_id, integration_id, discriminator_id \\ nil) do
     if discriminator_id do
       with_scheduler_lock(integration_id, fn ->
-        sanitized_discriminator = String.replace(discriminator_id || "", ":", "_")
+        sanitized_discriminator = String.replace(discriminator_id, ":", "_")
         scheduler_id = "int_poll_#{organization_id}_#{integration_id}_#{sanitized_discriminator}"
 
         case BullMQHelper.remove_scheduler(@queue, scheduler_id) do

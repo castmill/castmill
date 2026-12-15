@@ -272,10 +272,13 @@ defmodule Castmill.Feeds.Media do
     end
   end
 
-  defp check_quota(organization_id, size) do
-    used = Quotas.get_quota_used_for_organization(organization_id, :storage)
-    limit = Quotas.get_quota_for_organization_bytes(organization_id, :storage)
-    if used + size > limit, do: {:error, :quota_exceeded}, else: :ok
+  defp check_quota(organization_id, size, opts \\ []) do
+    check = if opts[:reserve], do: &Quotas.reserve_storage/2, else: &Quotas.check_storage/2
+
+    case check.(organization_id, size) do
+      :ok -> :ok
+      {:error, _} -> {:error, :quota_exceeded}
+    end
   end
 
   @doc "The largest file copied for an organization: the configured limit or its upload limit."
@@ -305,6 +308,11 @@ defmodule Castmill.Feeds.Media do
         stored.shared and not live_key?(stored.storage_key) ->
           Repo.rollback(:shared_copy_removed)
 
+        # The check before storing runs unlocked: reserve under the quota lock.
+        not stored.shared and
+            check_quota(media.organization_id, stored.size, reserve: true) != :ok ->
+          Repo.rollback(:quota_exceeded)
+
         true ->
           current
           |> Ecto.Changeset.change(
@@ -327,6 +335,10 @@ defmodule Castmill.Feeds.Media do
       {:error, :gone} ->
         unless stored.shared, do: delete_file(stored.storage_key)
         :ok
+
+      {:error, :quota_exceeded} ->
+        delete_file(stored.storage_key)
+        fail(media, :quota_exceeded)
 
       {:error, :shared_copy_removed} when not final? ->
         {:retry, :shared_copy_removed}
@@ -528,6 +540,17 @@ defmodule Castmill.Feeds.Media do
   @doc "Bytes of feed media stored for an organization; counts towards its storage quota."
   def storage_used(organization_id),
     do: storage(dynamic([m], m.organization_id == ^organization_id))
+
+  @doc "Bytes of copied feed media stored for all organizations of a network."
+  def network_storage_used(network_id) do
+    organizations =
+      from(o in Castmill.Organizations.Organization,
+        where: o.network_id == ^network_id,
+        select: o.id
+      )
+
+    storage(dynamic([m], m.organization_id in subquery(organizations)))
+  end
 
   defp storage(condition) do
     files =

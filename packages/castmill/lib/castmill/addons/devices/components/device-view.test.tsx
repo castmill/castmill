@@ -16,8 +16,22 @@ vi.mock('@castmill/ui-common', async (importOriginal) => {
   };
 });
 vi.mock('./device-info', () => ({ DeviceInfo: () => null }));
-vi.mock('./channels', () => ({ Channels: () => <p>Channels panel</p> }));
-vi.mock('./maintainance', () => ({ Maintainance: () => null }));
+vi.mock('./device-health', () => ({ DeviceHealth: () => null }));
+const mounts = vi.hoisted(() => ({ channels: 0 }));
+vi.mock('./channels', () => ({
+  Channels: () => {
+    mounts.channels++;
+    return <p>Channels panel</p>;
+  },
+}));
+vi.mock('./maintainance', () => ({
+  Maintainance: (props: { onManageRemote?: () => void }) => (
+    <button onClick={() => props.onManageRemote?.()}>Manage remote</button>
+  ),
+}));
+vi.mock('./andromote-panel', () => ({
+  AndromotePanel: () => <p>Remote panel</p>,
+}));
 vi.mock('./device-telemetry', () => ({ DeviceTelemetry: () => null }));
 vi.mock('./device-events', () => ({ DeviceLogs: () => null }));
 vi.mock('./device-cache', () => ({ DeviceCache: () => null }));
@@ -38,8 +52,15 @@ vi.mock('./device-details', () => ({
 }));
 // The preview tab pulls in the built player bundle, which this suite does not need.
 vi.mock('./device-preview', () => ({ DevicePreview: () => null }));
+vi.mock('./device-os-update', () => ({
+  DeviceOsUpdate: () => <p>OS update panel</p>,
+}));
 vi.mock('../services/devices.service', () => ({
-  DevicesService: { updateDevice: vi.fn() },
+  DevicesService: {
+    updateDevice: vi.fn(),
+    getAndromote: vi.fn(),
+    fetchChannelByDeviceId: vi.fn().mockResolvedValue({ data: [] }),
+  },
 }));
 
 afterEach(() => {
@@ -48,6 +69,10 @@ afterEach(() => {
 });
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(DevicesService.getAndromote).mockResolvedValue({
+    installation: null,
+    session: null,
+  });
 });
 
 describe('Details save results', () => {
@@ -208,5 +233,193 @@ describe('Device view layout', () => {
     expect(
       await screen.findByText('devices.details.copied')
     ).toBeInTheDocument();
+  });
+});
+
+describe('Screens tab', () => {
+  const titles = (device: Partial<Device>) => {
+    render(() => (
+      <DeviceView
+        baseUrl="/api"
+        organization_id="org-1"
+        device={{ id: 'device-1', orientation: 0, ...device } as Device}
+      />
+    ));
+    const all = screen.getAllByRole('tab').map((tab) => tab.title);
+    cleanup();
+    return all;
+  };
+
+  it('is there for every Castmill OS device, with or without a screens report', () => {
+    for (const device of [
+      { displays_report: { revision: 0 } },
+      { os_status: { compatible: 'castmill-os-genericx86-64', state: 'idle' } },
+      { info: { appType: 'Castmill OS' } },
+    ] as Partial<Device>[]) {
+      expect(titles(device)).toContain('devices.displays.title');
+    }
+  });
+
+  it('is not there for other devices', () => {
+    expect(titles({})).not.toContain('devices.displays.title');
+    expect(
+      titles({ info: { appType: 'Android' } } as Partial<Device>)
+    ).not.toContain('devices.displays.title');
+  });
+});
+
+describe('Castmill OS tab', () => {
+  it('appears when the first report arrives and keeps the selected tab', () => {
+    const [device, setDevice] = createSignal({
+      id: 'device-1',
+      orientation: 0,
+    } as Device);
+    render(() => (
+      <DeviceView baseUrl="/api" organization_id="org-1" device={device()} />
+    ));
+    const titles = () => screen.getAllByRole('tab').map((tab) => tab.title);
+
+    expect(titles()).not.toContain('devices.osUpdate.title');
+    fireEvent.click(screen.getByRole('tab', { name: 'common.channels' }));
+
+    setDevice({
+      ...device(),
+      os_status: { compatible: 'castmill-os-genericx86-64', state: 'idle' },
+    } as Device);
+
+    expect(titles()).toContain('devices.osUpdate.title');
+    expect(
+      screen.getByRole('tab', { name: 'common.channels' })
+    ).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('Channels panel')).toBeInTheDocument();
+  });
+
+  it('keeps the open panel mounted across live status updates', () => {
+    const [device, setDevice] = createSignal({
+      id: 'device-1',
+      orientation: 0,
+      online: true,
+    } as Device);
+    render(() => (
+      <DeviceView baseUrl="/api" organization_id="org-1" device={device()} />
+    ));
+    fireEvent.click(screen.getByRole('tab', { name: 'common.channels' }));
+    const before = mounts.channels;
+
+    // A heartbeat, the first OS report (adds a tab) and a progress report.
+    setDevice({ ...device(), online: false } as Device);
+    setDevice({
+      ...device(),
+      os_status: { compatible: 'castmill-os-genericx86-64', state: 'idle' },
+    } as Device);
+    setDevice({
+      ...device(),
+      os_status: {
+        compatible: 'castmill-os-genericx86-64',
+        state: 'installing',
+        progress: 40,
+      },
+    } as Device);
+
+    expect(mounts.channels).toBe(before);
+  });
+
+  it('moves keyboard focus to the right tab after the OS tab appears', () => {
+    const [device, setDevice] = createSignal({
+      id: 'device-1',
+      orientation: 0,
+    } as Device);
+    render(() => (
+      <DeviceView baseUrl="/api" organization_id="org-1" device={device()} />
+    ));
+    const channels = screen.getByRole('tab', { name: 'common.channels' });
+    fireEvent.click(channels);
+    setDevice({
+      ...device(),
+      os_status: { compatible: 'castmill-os-genericx86-64', state: 'idle' },
+    } as Device);
+
+    fireEvent.keyDown(channels, { key: 'ArrowRight' });
+    const schedule = screen.getByRole('tab', {
+      name: 'devices.details.schedule',
+    });
+    expect(schedule).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(schedule);
+
+    fireEvent.keyDown(schedule, { key: 'ArrowRight' });
+    const os = screen.getByRole('tab', { name: 'devices.osUpdate.title' });
+    expect(os).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(os);
+
+    fireEvent.keyDown(os, { key: 'End' });
+    const tabs = screen.getAllByRole('tab');
+    expect(document.activeElement).toBe(tabs[tabs.length - 1]);
+    expect(tabs[tabs.length - 1]).toHaveAttribute('aria-selected', 'true');
+  });
+});
+
+describe('Remote tab', () => {
+  const renderView = (device: Partial<Device>) =>
+    render(() => (
+      <DeviceView
+        baseUrl="/api"
+        organization_id="org-1"
+        device={{ id: 'device-1', ...device } as Device}
+        t={(key) => key}
+      />
+    ));
+
+  it('is shown for supported devices and opened from Maintenance', async () => {
+    renderView({
+      info: { capabilities: { remote_management: true } },
+    } as Partial<Device>);
+    fireEvent.click(screen.getByRole('tab', { name: 'common.maintainance' }));
+    fireEvent.click(screen.getByText('Manage remote'));
+    const tab = screen.getByRole('tab', { name: 'devices.andromote.tabTitle' });
+    expect(tab).toHaveAttribute('aria-selected', 'true');
+    expect(tab).toHaveFocus();
+    expect(screen.getByText('Remote panel')).toBeInTheDocument();
+  });
+
+  it('appears on unsupported devices once Andromote is installed', async () => {
+    vi.mocked(DevicesService.getAndromote).mockResolvedValue({
+      installation: { status: 'active', online: true },
+      session: null,
+    } as any);
+    renderView({});
+    expect(
+      await screen.findByRole('tab', { name: 'devices.andromote.tabTitle' })
+    ).toBeInTheDocument();
+  });
+
+  it('is hidden on unsupported devices without an installation', async () => {
+    renderView({});
+    await vi.waitFor(() =>
+      expect(DevicesService.getAndromote).toHaveBeenCalledWith(
+        '/api',
+        'device-1'
+      )
+    );
+    expect(
+      screen.queryByRole('tab', { name: 'devices.andromote.tabTitle' })
+    ).toBeNull();
+  });
+
+  it('polls only while Maintenance or Remote is shown', async () => {
+    vi.useFakeTimers();
+    renderView({
+      info: { capabilities: { remote_management: true } },
+    } as Partial<Device>);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(DevicesService.getAndromote).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(DevicesService.getAndromote).toHaveBeenCalledTimes(1);
+    fireEvent.click(
+      screen.getByRole('tab', { name: 'devices.andromote.tabTitle' })
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(DevicesService.getAndromote).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(DevicesService.getAndromote).toHaveBeenCalledTimes(3);
   });
 });

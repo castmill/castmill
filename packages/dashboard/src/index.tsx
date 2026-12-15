@@ -1,37 +1,23 @@
 /* @refresh reload */
 import './index.scss';
-import { baseUrl } from './env';
 
 import { render } from 'solid-js/web';
-import {
-  Router,
-  Route,
-  RouteSectionProps,
-  useSearchParams,
-  useNavigate,
-  useParams,
-  useLocation,
-} from '@solidjs/router';
+import { Router, Route, RouteSectionProps, useParams } from '@solidjs/router';
 
-import {
-  Component,
-  For,
-  Suspense,
-  lazy,
-  ErrorBoundary,
-  onMount,
-  createEffect,
-  Show,
-} from 'solid-js';
+import { Component, For, Suspense, lazy, onMount, Show } from 'solid-js';
 import ProtectedRoute from './components/protected-route';
+import { organizationRoute } from './components/organization-route';
+import HomePage from './pages/home-page/home-page';
 import RootRedirect from './components/root-redirect';
 import Topbar from './components/topbar/topbar';
 import SettingsPage from './pages/settings-page/settings-page';
 import Footer from './components/footer/footer';
 import SearchPage from './pages/search-page/search-page';
-import { SelectSheetHost, ToastProvider, useToast } from '@castmill/ui-common';
+import { SelectSheetHost, ToastProvider } from '@castmill/ui-common';
 
 import { AddOnTree } from './classes/addon-tree';
+import { wrapLazyComponent } from './components/addon-component/addon-component';
+import { addonAllowedForRole } from './utils/addon-access';
 
 import { store, setStore } from './store/store';
 import UsagePage from './pages/usage-page/usage-page';
@@ -53,7 +39,7 @@ import {
   NetworkUsers,
   NetworkWidgets,
 } from './pages/network';
-import { I18nProvider, useI18n } from './i18n';
+import { I18nProvider, LocalePreferencesApi, useI18n } from './i18n';
 import { KeyboardShortcutsProvider, useKeyboardShortcuts } from './hooks';
 import { ThemeProvider, ThemePreferencesApi } from './theme';
 import { getUser } from './components/auth';
@@ -66,6 +52,18 @@ const CompleteRecovery = lazy(
 );
 const SetupPasskey = lazy(() => import('./components/login/setup-passkey'));
 const NotFound = lazy(() => import('./components/not-found'));
+const AndromotePage = lazy(
+  () => import('./pages/andromote-page/andromote-page')
+);
+const OrganizationAndromotePage = organizationRoute(AndromotePage);
+const UnregisteredAndromotePage = lazy(() =>
+  import('./pages/andromote-page/andromote-page').then((m) => ({
+    default: m.UnregisteredAndromotePage,
+  }))
+);
+const OrganizationUnregisteredAndromotePage = organizationRoute(
+  UnregisteredAndromotePage
+);
 
 const root = document.getElementById('root');
 
@@ -74,17 +72,16 @@ const themePreferences: ThemePreferencesApi = {
   save: (userId, theme) => UserService.updatePreferences(userId, { theme }),
 };
 
-const addOnBasePath = `${baseUrl}/assets/addons`;
+const localePreferences: LocalePreferencesApi = {
+  load: (userId) => UserService.getPreferences(userId),
+  save: (userId, locale) => UserService.updatePreferences(userId, { locale }),
+};
 
 if (import.meta.env.DEV && !(root instanceof HTMLElement)) {
   throw new Error(
     'Root element not found. Did you forget to add it to your index.html? Or maybe the id attribute got misspelled?'
   );
 }
-
-const EmptyComponent: Component = () => {
-  return <div></div>;
-};
 
 const LoadingFallback: Component = () => {
   return <div style="min-height: 10em;"></div>;
@@ -118,117 +115,6 @@ const App: Component<RouteSectionProps<unknown>> = (props) => {
   );
 };
 
-const wrapLazyComponent = (addon: { path: string; name: string }) => {
-  return (props: any) => {
-    const [searchParams, setSearchParams] = useSearchParams();
-    const routeParams = props.routeParams;
-    const i18n = useI18n();
-    const navigate = useNavigate();
-    const location = useLocation();
-
-    // Initial synchronous update of store with i18n functions
-    setStore('i18n', {
-      t: i18n.t,
-      tp: i18n.tp,
-      formatDate: i18n.formatDate,
-      formatNumber: i18n.formatNumber,
-      formatCurrency: i18n.formatCurrency,
-      locale: i18n.locale,
-      setLocale: i18n.setLocale,
-    });
-
-    // Also track locale changes to update store reactively when language changes
-    createEffect(() => {
-      // Access locale() to create reactive dependency
-      const currentLocale = i18n.locale();
-      // Update the store when locale changes
-      setStore('i18n', {
-        t: i18n.t,
-        tp: i18n.tp,
-        formatDate: i18n.formatDate,
-        formatNumber: i18n.formatNumber,
-        formatCurrency: i18n.formatCurrency,
-        locale: i18n.locale,
-        setLocale: i18n.setLocale,
-      });
-    });
-
-    // Update store with router utilities
-    setStore('router', {
-      navigate,
-    });
-
-    const toast = useToast();
-
-    const LazyComponent = lazy(async () => {
-      try {
-        return await import(`${addOnBasePath}${addon.path}`);
-      } catch (error) {
-        console.error(`Failed to load addon module: ${addon.name}`, error);
-        toast.error(
-          `Failed to load addon "${addon.name}". The module may not be available.`
-        );
-        // Return a fallback component
-        return {
-          default: () => (
-            <div class="addon-error">
-              <h2>{i18n.t('common.addonLoadingError')}</h2>
-              <p>
-                Failed to load the "{addon.name}" addon. Please contact your
-                administrator.
-              </p>
-            </div>
-          ),
-        };
-      }
-    });
-
-    // Create a wrapper component that tracks selectedOrgId and locale reactively
-    const ReactiveWrapper: Component = () => {
-      // Access selectedOrgId and locale in this component's render to create reactive dependencies
-      const orgId = () => store.organizations.selectedId;
-      const locale = () => i18n.locale();
-
-      // Create a combined key that changes when org or locale changes
-      const componentKey = () => `${orgId()}-${locale()}`;
-
-      // Use key to force remount when org or locale changes
-      return (
-        <ErrorBoundary
-          fallback={(err, reset) => {
-            console.error('Addon component error:', err);
-            toast.error(`Error in addon "${addon.name}": ${err.message}`);
-            return (
-              <div class="addon-error">
-                <h2>{i18n.t('common.addonError')}</h2>
-                <p>
-                  An error occurred while rendering the "{addon.name}" addon.
-                </p>
-                <button onClick={reset}>Retry</button>
-              </div>
-            );
-          }}
-        >
-          {/* Use For with a single-item array keyed by locale+orgId to force full remount on change */}
-          <For each={[componentKey()]}>
-            {(key) => (
-              <LazyComponent
-                {...props}
-                store={store}
-                selectedOrgId={orgId()}
-                params={[searchParams, setSearchParams]}
-                routeParams={routeParams}
-              />
-            )}
-          </For>
-        </ErrorBoundary>
-      );
-    };
-
-    return <ReactiveWrapper />;
-  };
-};
-
 // Mobile browsers can draw native select popups away from their control, so
 // every select in the dashboard and its addons opens a bottom sheet there.
 const LocalizedSelectSheetHost = () => {
@@ -245,7 +131,7 @@ render(() => {
   const Dashboard = lazy(() => import('./components/dashboard/dashboard'));
 
   return (
-    <I18nProvider>
+    <I18nProvider userId={() => getUser().id} preferences={localePreferences}>
       <ThemeProvider
         userId={() => getUser().id}
         preferences={themePreferences}
@@ -265,6 +151,32 @@ render(() => {
                 component={OrganizationsInvitationPage}
               />
               <Route path="/invite" component={TeamsInvitationPage} />
+
+              {/* Full-screen Andromote remote session (no Topbar/Footer) */}
+              <Route
+                path="/org/:orgId/devices/:deviceId/andromote"
+                component={(props: any) => (
+                  <Suspense fallback={<LoadingFallback />}>
+                    <ProtectedRoute>
+                      {() => <OrganizationAndromotePage {...props} />}
+                    </ProtectedRoute>
+                  </Suspense>
+                )}
+              />
+
+              {/* Andromote on a device removed from Castmill */}
+              <Route
+                path="/org/:orgId/andromote/unregistered/:installationId"
+                component={(props: any) => (
+                  <Suspense fallback={<LoadingFallback />}>
+                    <ProtectedRoute>
+                      {() => (
+                        <OrganizationUnregisteredAndromotePage {...props} />
+                      )}
+                    </ProtectedRoute>
+                  </Suspense>
+                )}
+              />
 
               {/* Routes with App wrapper (Topbar + Footer) */}
               <Route path="/" component={App}>
@@ -304,18 +216,48 @@ render(() => {
                     </Suspense>
                   )}
                 >
-                  <Route path="/" component={EmptyComponent} />
-                  <Route path="search" component={SearchPage} />
-                  <Route path="usage" component={UsagePage} />
-                  <Route path="teams" component={TeamsPage} />
-                  <Route path="tags" component={TagsPage} />
-                  <Route path="agents" component={AgentsPage} />
-                  <Route path="feeds" component={FeedsPage} />
-                  <Route path="feeds/:feedId" component={FeedPage} />
-                  <Route path="organization" component={OrganizationPage} />
-                  <Route path="channels" component={ChannelsPage} />
-                  <Route path="automations" component={AutomationsPage} />
-                  <Route path="invite" component={TeamsInvitationPage} />
+                  <Route path="/" component={organizationRoute(HomePage)} />
+                  <Route
+                    path="search"
+                    component={organizationRoute(SearchPage)}
+                  />
+                  <Route
+                    path="usage"
+                    component={organizationRoute(UsagePage)}
+                  />
+                  <Route
+                    path="teams"
+                    component={organizationRoute(TeamsPage)}
+                  />
+                  <Route path="tags" component={organizationRoute(TagsPage)} />
+                  <Route
+                    path="agents"
+                    component={organizationRoute(AgentsPage)}
+                  />
+                  <Route
+                    path="feeds"
+                    component={organizationRoute(FeedsPage)}
+                  />
+                  <Route
+                    path="feeds/:feedId"
+                    component={organizationRoute(FeedPage)}
+                  />
+                  <Route
+                    path="organization"
+                    component={organizationRoute(OrganizationPage)}
+                  />
+                  <Route
+                    path="channels"
+                    component={organizationRoute(ChannelsPage)}
+                  />
+                  <Route
+                    path="automations"
+                    component={organizationRoute(AutomationsPage)}
+                  />
+                  <Route
+                    path="invite"
+                    component={organizationRoute(TeamsInvitationPage)}
+                  />
 
                   {/* Dynamically generate routes for AddOns */}
                   <For each={store.addons}>
@@ -323,25 +265,27 @@ render(() => {
                       if (!addon.mount_path) {
                         return null;
                       }
-                      // Wrap component to force remount when orgId changes
-                      const KeyedComponent = (props: any) => {
+                      const KeyedComponent = organizationRoute((props) => {
                         const routeParams = useParams();
+                        const Component = wrapLazyComponent(addon);
+                        // Roles the add-on is not meant for get a not-found
+                        // page, once the member's role is known.
                         return (
-                          <Show when={routeParams.orgId} keyed>
-                            {(orgId) => {
-                              const Component = wrapLazyComponent(addon);
-                              // Pass routeParams from this context where wildcard is available
-                              return (
-                                <Component
-                                  {...props}
-                                  key={orgId}
-                                  routeParams={routeParams}
-                                />
-                              );
-                            }}
+                          <Show
+                            when={addonAllowedForRole(
+                              addon,
+                              store.permissions?.role
+                            )}
+                            fallback={
+                              <Show when={!store.permissions?.loading}>
+                                <NotFound />
+                              </Show>
+                            }
+                          >
+                            <Component {...props} routeParams={routeParams} />
                           </Show>
                         );
-                      };
+                      });
 
                       return (
                         <Route
@@ -352,7 +296,7 @@ render(() => {
                     }}
                   </For>
 
-                  <Route path="/*404" component={NotFound} />
+                  <Route path="/*404" component={organizationRoute(NotFound)} />
                 </Route>
 
                 <Route

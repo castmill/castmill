@@ -1,4 +1,12 @@
-import { Device } from '../interfaces/device.interface';
+import {
+  Device,
+  OsRelease,
+  OsUpdateOverride,
+  DisplayWall,
+  DisplaysView,
+  OsUpdatePolicy,
+  PlayerUpdates,
+} from '../interfaces/device.interface';
 import {
   SortOptions,
   FetchDataOptions,
@@ -8,6 +16,13 @@ import {
 import { authFetch } from '../../common/services/auth-fetch';
 import { DeviceCommand } from '../types/device-command.type';
 import { DeviceEvent } from '../interfaces/device-event.interface';
+import {
+  AndromoteConnection,
+  AndromoteUnregistered,
+  AndromoteEventsPage,
+  AndromoteSessionGrant,
+  AndromoteStatus,
+} from '../interfaces/andromote.interface';
 import { DeviceUpdate } from '../components/device-details';
 
 export interface DeviceAutomationRule {
@@ -69,8 +84,23 @@ export interface JsonChannel {
   name: string;
   timezone: string;
 
-  default_playlist_id: number;
+  default_playlist_id: number | null;
   entries: JsonChannelEntry[];
+
+  // Sent with a device's channels (`fetchChannelByDeviceId`).
+  default_playlist_name?: string | null;
+  /** The playlist playing now: a scheduled one, else the default. */
+  current_playlist_id?: number | null;
+  current_playlist_name?: string | null;
+  /** Whether a schedule entry, not the default playlist, plays now. */
+  scheduled?: boolean;
+  /** How many devices use the channel. */
+  device_count?: number;
+}
+
+export interface JsonPlaylistSummary {
+  id: number;
+  name: string;
 }
 
 async function handleResponse<T = any>(
@@ -543,6 +573,107 @@ export const DevicesService = {
     );
   },
 
+  /** Android and webOS: the installed and newest app and firmware. */
+  async getPlayerUpdates(baseUrl: string, deviceId: string) {
+    const response = await authFetch(
+      `${baseUrl}/dashboard/devices/${deviceId}/updates`,
+      { method: 'GET', headers: { 'Content-Type': 'application/json' } }
+    );
+    return handleResponse<PlayerUpdates>(response, { parse: true });
+  },
+
+  /** Castmill OS: the organization's OS update policy and the releases. */
+  async getOsUpdates(baseUrl: string, organizationId: string) {
+    const response = await authFetch(
+      `${baseUrl}/dashboard/organizations/${organizationId}/os-updates`,
+      { method: 'GET', headers: { 'Content-Type': 'application/json' } }
+    );
+    return handleResponse<{ policy: OsUpdatePolicy; releases: OsRelease[] }>(
+      response,
+      { parse: true }
+    );
+  },
+
+  /** Castmill OS: sets the organization's OS update policy. */
+  async setOsUpdatePolicy(
+    baseUrl: string,
+    organizationId: string,
+    policy: OsUpdatePolicy
+  ) {
+    const response = await authFetch(
+      `${baseUrl}/dashboard/organizations/${organizationId}/os-updates`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(policy),
+      }
+    );
+    return handleResponse<{ policy: OsUpdatePolicy }>(response, {
+      parse: true,
+    });
+  },
+
+  /** Castmill OS: sets a device's OS version override. */
+  async setDeviceOsUpdate(
+    baseUrl: string,
+    deviceId: string,
+    override: OsUpdateOverride
+  ) {
+    const response = await authFetch(
+      `${baseUrl}/dashboard/devices/${deviceId}/os-update`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(override),
+      }
+    );
+    return handleResponse<{ os_update: OsUpdateOverride }>(response, {
+      parse: true,
+    });
+  },
+
+  /** Castmill OS: the outputs of the device's PC and its video walls. */
+  async getDisplays(baseUrl: string, deviceId: string) {
+    const response = await authFetch(
+      `${baseUrl}/dashboard/devices/${deviceId}/displays`,
+      { method: 'GET', headers: { 'Content-Type': 'application/json' } }
+    );
+    return handleResponse<{ displays: DisplaysView | null }>(response, {
+      parse: true,
+    });
+  },
+
+  /**
+   * Castmill OS: sets the video wall the device shows (its screen is the
+   * wall's first one), or removes it with null. Other walls of the PC stay.
+   */
+  async setDisplays(
+    baseUrl: string,
+    deviceId: string,
+    wall: DisplayWall | null
+  ) {
+    const response = await authFetch(
+      `${baseUrl}/dashboard/devices/${deviceId}/displays`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ wall }),
+      }
+    );
+    return handleResponse<{ displays: DisplaysView }>(response, {
+      parse: true,
+    });
+  },
+
+  /** Castmill OS: shows each screen's number on the PC's screens. */
+  async identifyDisplays(baseUrl: string, deviceId: string) {
+    const response = await authFetch(
+      `${baseUrl}/dashboard/devices/${deviceId}/displays/identify`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' } }
+    );
+    return handleResponse(response);
+  },
+
   /**
    * Remove Device.
    */
@@ -613,6 +744,37 @@ export const DevicesService = {
   /**
    * Get the current channel of a device
    */
+  async fetchPlaylists(
+    baseUrl: string,
+    organizationId: string,
+    opts: FetchDataOptions
+  ): Promise<{ data: JsonPlaylistSummary[]; count: number }> {
+    const queryString = fetchOptionsToQueryString(opts);
+    const response = await authFetch(
+      `${baseUrl}/dashboard/organizations/${organizationId}/playlists?${queryString}`,
+      { method: 'GET' }
+    );
+    return handleResponse(response, { parse: true });
+  },
+
+  /** Sets the playlist a channel plays when nothing is scheduled. */
+  async setChannelDefaultPlaylist(
+    baseUrl: string,
+    organizationId: string,
+    channelId: number,
+    playlistId: number
+  ) {
+    const response = await authFetch(
+      `${baseUrl}/dashboard/organizations/${organizationId}/channels/${channelId}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ update: { default_playlist_id: playlistId } }),
+      }
+    );
+    return handleResponse(response);
+  },
+
   async fetchChannelByDeviceId(baseUrl: string, deviceId: string) {
     const response = await authFetch(
       `${baseUrl}/dashboard/devices/${deviceId}/channels`,
@@ -661,7 +823,167 @@ export const DevicesService = {
   ) {
     return await removeChannelFromDevice(baseUrl, deviceId, channelId);
   },
+
+  /**
+   * Andromote installation and open session of a device.
+   */
+  async getAndromote(baseUrl: string, deviceId: string) {
+    const response = await authFetch(andromoteUrl(baseUrl, deviceId), {
+      method: 'GET',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    return handleResponse<AndromoteStatus>(response, { parse: true });
+  },
+
+  /**
+   * Approves an installation that is waiting for approval.
+   */
+  async approveAndromote(baseUrl: string, deviceId: string) {
+    const response = await authFetch(
+      `${andromoteUrl(baseUrl, deviceId)}/approve`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' } }
+    );
+    await handleResponse(response);
+  },
+
+  /**
+   * Revokes the installation and ends its session.
+   */
+  async revokeAndromote(baseUrl: string, deviceId: string) {
+    const response = await authFetch(andromoteUrl(baseUrl, deviceId), {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    await handleResponse(response);
+  },
+
+  /**
+   * Asks the device's Andromote to update itself to the newest version.
+   * Rejects with an HttpError whose message is the server's error code
+   * (`session_open`, `offline`, `updating`, `up_to_date`, ...).
+   */
+  async updateAndromote(baseUrl: string, deviceId: string) {
+    const response = await authFetch(
+      `${andromoteUrl(baseUrl, deviceId)}/update`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' } }
+    );
+    if (response.status === 409) {
+      const body = await response.json().catch(() => null);
+      throw new HttpError(String(body?.error || 'conflict'), 409);
+    }
+    return handleResponse<AndromoteStatus>(response, { parse: true });
+  },
+
+  /**
+   * Opens a remote session (ending earlier ones) and returns a viewer token.
+   */
+  async createAndromoteSession(baseUrl: string, deviceId: string) {
+    const response = await authFetch(
+      `${andromoteUrl(baseUrl, deviceId)}/sessions`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' } }
+    );
+    return handleResponse<AndromoteSessionGrant>(response, { parse: true });
+  },
+
+  /**
+   * Fresh viewer token for reconnecting to a session.
+   */
+  async refreshAndromoteToken(
+    baseUrl: string,
+    deviceId: string,
+    sessionId: string
+  ) {
+    const response = await authFetch(
+      `${andromoteUrl(baseUrl, deviceId)}/sessions/${encodeURIComponent(sessionId)}/token`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' } }
+    );
+    return handleResponse<{ token: string; relay_path?: string }>(response, {
+      parse: true,
+    });
+  },
+
+  /**
+   * Ends a session.
+   */
+  async endAndromoteSession(
+    baseUrl: string,
+    deviceId: string,
+    sessionId: string
+  ) {
+    const response = await authFetch(
+      `${andromoteUrl(baseUrl, deviceId)}/sessions/${encodeURIComponent(sessionId)}`,
+      { method: 'DELETE', headers: { 'Content-Type': 'application/json' } }
+    );
+    await handleResponse(response);
+  },
+
+  /**
+   * Audit events, newest first.
+   */
+  async listAndromoteConnections(
+    baseUrl: string,
+    deviceId: string,
+    limit = 10
+  ): Promise<AndromoteConnection[]> {
+    const query = new URLSearchParams({ limit: String(limit) });
+    const response = await authFetch(
+      `${andromoteUrl(baseUrl, deviceId)}/connections?${query}`,
+      { method: 'GET', headers: { 'Content-Type': 'application/json' } }
+    );
+    const result = await handleResponse<{ data: AndromoteConnection[] }>(
+      response,
+      { parse: true }
+    );
+    return result?.data ?? [];
+  },
+
+  async listAndromoteEvents(
+    baseUrl: string,
+    deviceId: string,
+    page = 1,
+    pageSize = 20
+  ) {
+    const query = new URLSearchParams({
+      page: String(page),
+      page_size: String(pageSize),
+    });
+    const response = await authFetch(
+      `${andromoteUrl(baseUrl, deviceId)}/events?${query}`,
+      { method: 'GET', headers: { 'Content-Type': 'application/json' } }
+    );
+    const result = await handleResponse<
+      AndromoteEventsPage | AndromoteEventsPage['data']
+    >(response, { parse: true });
+    if (Array.isArray(result)) {
+      return { data: result, count: result.length };
+    }
+    const data = result?.data ?? [];
+    return { data, count: result?.count ?? data.length };
+  },
+
+  /**
+   * Andromote installations of removed devices (admins and device managers).
+   */
+  async listUnregisteredAndromote(
+    baseUrl: string,
+    organizationId: string
+  ): Promise<AndromoteUnregistered[]> {
+    const response = await authFetch(
+      `${baseUrl}/dashboard/organizations/${encodeURIComponent(
+        organizationId
+      )}/andromote/unregistered`,
+      { method: 'GET', headers: { 'Content-Type': 'application/json' } }
+    );
+    const result = await handleResponse<{ data: AndromoteUnregistered[] }>(
+      response,
+      { parse: true }
+    );
+    return result?.data ?? [];
+  },
 };
+
+const andromoteUrl = (baseUrl: string, deviceId: string) =>
+  `${baseUrl}/dashboard/devices/${encodeURIComponent(deviceId)}/andromote`;
 
 /**
  * Adds a channel to a device.

@@ -88,7 +88,10 @@ function isFileMap(value: unknown): value is Array<[string, NativeFile]> {
 /** SCAP readFile/writeFile transfer at most 10 KB per call. */
 export const SCAP_IO_CHUNK_BYTES = 10 * 1024;
 
-async function writeChunked(path: string, buffer: ArrayBuffer): Promise<void> {
+export async function writeChunked(
+  path: string,
+  buffer: ArrayBuffer
+): Promise<void> {
   for (
     let offset = 0;
     offset < buffer.byteLength;
@@ -123,7 +126,7 @@ async function readChunked(path: string, size: number): Promise<ArrayBuffer[]> {
 
 // Cordova's webOS plugin replaces window.FileReader with a readAsText-only
 // shim, so blob contents are read with XHR instead.
-function fetchArrayBuffer(url: string): Promise<ArrayBuffer> {
+export function fetchArrayBuffer(url: string): Promise<ArrayBuffer> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('GET', url);

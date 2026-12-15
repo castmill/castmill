@@ -8,8 +8,6 @@ defmodule CastmillWeb.DeviceUpdatesChannelTest do
   import Castmill.OrganizationsFixtures
   import Castmill.DevicesFixtures
 
-  require Logger
-
   setup do
     # Create a network, organization, user, and device
     network = network_fixture()
@@ -39,6 +37,17 @@ defmodule CastmillWeb.DeviceUpdatesChannelTest do
       assert_push "device:status", %{orientation_status: ^report}
     end
 
+    test "forwards a Castmill OS PC's display report from the broadcast", %{device: device} do
+      report = %{"host" => "abc", "revision" => 2, "outputs" => []}
+
+      Phoenix.PubSub.broadcast(Castmill.PubSub, "device_updates:#{device.id}", %{
+        displays_report: report
+      })
+
+      assert_push "device:status", %{displays_report: ^report, device_id: device_id}
+      assert device_id == device.id
+    end
+
     test "forwards updated player info and capabilities", %{socket: socket} do
       info = %{"capabilities" => %{"orientation" => true}}
       DeviceUpdatesChannel.handle_info(%{info: info}, socket)
@@ -61,6 +70,7 @@ defmodule CastmillWeb.DeviceUpdatesChannelTest do
       device: device,
       organization: organization
     } do
+      {:ok, _} = Organizations.add_user(organization.id, user_fixture().id, :admin)
       Organizations.update_role(organization.id, user.id, :member)
       Organizations.give_access(organization.id, user.id, "devices", "read")
 
@@ -78,6 +88,7 @@ defmodule CastmillWeb.DeviceUpdatesChannelTest do
     } do
       # device_id = "unauthorized_device_id"
 
+      {:ok, _} = Organizations.add_user(organization.id, user_fixture().id, :admin)
       Organizations.update_role(organization.id, user.id, :member)
 
       # Attempt to join the channel
@@ -96,21 +107,88 @@ defmodule CastmillWeb.DeviceUpdatesChannelTest do
     end
   end
 
+  describe "status on join" do
+    test "sends the current status to the dashboard that joins", %{socket: socket, device: device} do
+      {:ok, last_online} = Castmill.Devices.mark_online(device.id, "127.0.0.1")
+      device_id = device.id
+
+      {:ok, _, _} =
+        subscribe_and_join(socket, DeviceUpdatesChannel, "device_updates:#{device_id}")
+
+      assert_push "device:status", %{
+        device_id: ^device_id,
+        online: true,
+        last_online: ^last_online
+      }
+    end
+
+    test "reports a device without a recent heartbeat as offline", %{
+      socket: socket,
+      device: device
+    } do
+      stale = DateTime.add(DateTime.utc_now(), -300, :second) |> DateTime.truncate(:second)
+      {:ok, _} = Castmill.Devices.update_device(device, %{online: true, last_online: stale})
+      device_id = device.id
+
+      {:ok, _, _} =
+        subscribe_and_join(socket, DeviceUpdatesChannel, "device_updates:#{device_id}")
+
+      assert_push "device:status", %{device_id: ^device_id, online: false}
+    end
+  end
+
   describe "handle_info/2" do
+    test "an already joined socket stops forwarding when membership expires", %{
+      socket: socket,
+      user: user,
+      organization: org
+    } do
+      membership = Organizations.get_organizations_user(org.id, user.id)
+
+      membership
+      |> Ecto.Changeset.change(
+        expires_at: DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second)
+      )
+      |> Castmill.Repo.update!()
+
+      assert {:stop, :normal, _} =
+               DeviceUpdatesChannel.handle_info(%{orientation: 90}, socket)
+
+      refute_push "device:status", %{orientation: 90}
+    end
+
     test "broadcasts that the device is online", %{socket: socket, device: device} do
+      last_online = DateTime.utc_now()
       # Send the information to the channel
-      DeviceUpdatesChannel.handle_info(%{online: true}, socket)
+      DeviceUpdatesChannel.handle_info(
+        %{online: true, last_online: last_online},
+        socket
+      )
 
       # Directly compare device_id without invoking functions within the pattern
-      expected_payload = %{device_id: device.id, online: true}
+      expected_payload = %{
+        device_id: device.id,
+        online: true,
+        last_online: last_online
+      }
 
       assert_push("device:status", ^expected_payload)
     end
 
     test "broadcasts that the device is offline", %{socket: socket, device: device} do
-      DeviceUpdatesChannel.handle_info(%{online: false}, socket)
+      last_online = DateTime.utc_now()
 
-      expected_payload = %{device_id: device.id, online: false, orientation_status: nil}
+      DeviceUpdatesChannel.handle_info(
+        %{online: false, last_online: last_online},
+        socket
+      )
+
+      expected_payload = %{
+        device_id: device.id,
+        online: false,
+        last_online: last_online,
+        orientation_status: nil
+      }
 
       assert_push("device:status", ^expected_payload)
     end
@@ -135,6 +213,10 @@ defmodule CastmillWeb.DeviceUpdatesChannelTest do
       {:ok, _} = Castmill.Devices.mark_online(device.id, "127.0.0.1")
       {:ok, joined} = DeviceUpdatesChannel.join("device_updates:#{device.id}", %{}, socket)
 
+      # As on a real join: the current status first, then the orientation.
+      assert_receive :push_status
+      assert {:noreply, joined} = DeviceUpdatesChannel.handle_info(:push_status, joined)
+      assert joined.assigns.online
       assert_receive :sync_orientation
       assert {:noreply, _} = DeviceUpdatesChannel.handle_info(:sync_orientation, joined)
       assert_receive %{event: "orientation_updated", orientation: 90}

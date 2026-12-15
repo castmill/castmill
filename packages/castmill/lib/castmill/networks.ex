@@ -214,6 +214,47 @@ defmodule Castmill.Networks do
   end
 
   @doc """
+  The network's other domains besides `network.domain`, e.g. customers' own
+  custom domains, oldest first. They come from the
+  `:additional_domains_for_network` hook, a `{module, function}` called with
+  the network id that returns hostnames:
+
+      config :castmill, :additional_domains_for_network, {MyApp.Domains, :for_network}
+  """
+  @spec additional_domains(String.t() | nil) :: [String.t()]
+  def additional_domains(nil), do: []
+
+  def additional_domains(network_id) do
+    case Application.get_env(:castmill, :additional_domains_for_network) do
+      {mod, fun} -> safe_domains(fn -> apply(mod, fun, [network_id]) end)
+      {mod, fun, args} -> safe_domains(fn -> apply(mod, fun, [network_id | args]) end)
+      _ -> []
+    end
+  end
+
+  defp safe_domains(fun) do
+    case fun.() do
+      domains when is_list(domains) -> Enum.filter(domains, &is_binary/1)
+      _ -> []
+    end
+  rescue
+    e ->
+      Logger.warning("[Networks] additional_domains_for_network failed: #{inspect(e)}")
+      []
+  end
+
+  @doc """
+  The domain people know the network's dashboard by: its first additional
+  (custom) domain when it has one, else `network.domain`. Links in emails use
+  it. Passkey setup links keep `dashboard_url/1`, the primary domain that
+  passkeys belong to.
+  """
+  @spec public_domain(Network.t()) :: String.t() | nil
+  def public_domain(%Network{} = network) do
+    List.first(additional_domains(network.id)) || network.domain
+  end
+
+  @doc """
   The URL of the network's dashboard, e.g. `https://net-a7f3b2c1.example.com`
   (`http` for local `localhost` domains).
   """
@@ -277,7 +318,14 @@ defmodule Castmill.Networks do
   defp blank?(_value), do: false
 
   @doc """
-  Deletes a network.
+  Deletes a network with everything in it (database cascade). The stored
+  objects of its organizations (`Organizations.stored_objects/3`: media
+  files, feed media, staged uploads) and the widget assets its widgets and
+  designer uploads stored are recorded for cleanup
+  (`Castmill.StorageCleanups`) in the same transaction and released by
+  reference once it commits: assets still used elsewhere are kept. Returns
+  `{:error, :organizations_changed}` if organizations or feeds keep being
+  added to the network while it is locked.
 
   ## Examples
 
@@ -288,8 +336,105 @@ defmodule Castmill.Networks do
       {:error, %Ecto.Changeset{}}
 
   """
-  def delete_network(%Network{} = network) do
-    Repo.delete(network)
+  def delete_network(%Network{} = network), do: delete_network(network, 3)
+
+  defp delete_network(network, attempts) do
+    case Repo.transaction(fn -> remove_network(network) end) do
+      {:ok, {deleted, cleanup_ids}} ->
+        Castmill.StorageCleanups.run_soon(cleanup_ids)
+        {:ok, deleted}
+
+      {:error, :organizations_changed} when attempts > 1 ->
+        delete_network(network, attempts - 1)
+
+      error ->
+        error
+    end
+  end
+
+  @doc """
+  Locks the set of organizations of the given networks (id order) until the
+  current transaction ends: `:exclusive` while deleting a network, `:shared`
+  by writers that lock a network's organizations to reference them
+  (`Castmill.Widgets.NetworkAccess.lock_owners/2`). Take it before any row
+  lock.
+
+  Organizations can be created in a network while a writer holds their locks,
+  and the writer may then reference one it did not lock. A deletion would
+  lock that organization before reaching those the writer holds, and the two
+  would wait on each other; this lock makes the deletion wait for the writer
+  (or the writer for the deletion) before either takes a row lock.
+  """
+  def lock_organization_set(network_ids, mode) when mode in [:shared, :exclusive] do
+    function =
+      if mode == :shared, do: "pg_advisory_xact_lock_shared", else: "pg_advisory_xact_lock"
+
+    network_ids
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.each(
+      &Repo.query!("SELECT #{function}(hashtext($1))", ["network-organizations:#{&1}"])
+    )
+
+    :ok
+  end
+
+  # Takes the locks in the global order (agents/systems/QUOTAS.md): the
+  # network's organization set (`lock_organization_set/2`) first, then, like
+  # `Organizations.remove_organization/1`: the organizations' feeds, then the
+  # organizations (id order), then the network. Writers lock their feed or
+  # organization before referencing the network (e.g. a designer upload's
+  # record; widget access changes and package installs key-share lock the
+  # organizations and then the network first, `NetworkAccess.lock_network/1`),
+  # so locking the network first could deadlock with them. Rows referencing a
+  # locked organization or the network wait, so none is added after the stored
+  # objects are collected.
+  defp remove_network(network) do
+    lock_organization_set([network.id], :exclusive)
+
+    organizations =
+      from(o in Castmill.Organizations.Organization,
+        where: o.network_id == ^network.id,
+        select: o.id
+      )
+
+    feed_ids = Castmill.Organizations.lock_feeds(organizations)
+
+    organization_ids =
+      organizations |> order_by([o], o.id) |> lock("FOR UPDATE") |> Repo.all()
+
+    Repo.one(from(n in Network, where: n.id == ^network.id, lock: "FOR UPDATE", select: n.id))
+
+    # An organization that moved into the network, or a feed created, before
+    # the network was locked is not locked yet: start again, locking it first.
+    if Repo.all(order_by(organizations, [o], o.id)) != organization_ids or
+         Castmill.Organizations.feeds_changed?(organizations, feed_ids),
+       do: Repo.rollback(:organizations_changed)
+
+    widgets =
+      from(w in Castmill.Widgets.Widget,
+        where: w.network_id == ^network.id or w.organization_id in ^organization_ids
+      )
+
+    # Widget writers (package installs, access changes) hold the widget's row
+    # lock while they commit its assets: wait for them, after the network as
+    # `Widgets.NetworkAccess` does, so their keys are collected below.
+    widgets |> order_by([w], w.id) |> lock("FOR UPDATE") |> select([w], w.id) |> Repo.all()
+
+    cleanups =
+      Castmill.Organizations.stored_objects(
+        organization_ids,
+        widgets,
+        from(a in Castmill.Widgets.WidgetStoredAsset, where: a.network_id == ^network.id)
+      )
+
+    Castmill.Organizations.delete_feed_media(organization_ids)
+
+    case Repo.delete(network) do
+      {:ok, deleted} -> {deleted, Castmill.StorageCleanups.record(cleanups)}
+      {:error, changeset} -> Repo.rollback(changeset)
+    end
   end
 
   @doc """
@@ -609,6 +754,54 @@ defmodule Castmill.Networks do
   end
 
   @doc """
+  Sets the most devices the network's organizations may have together, or
+  removes the limit with `nil`. For trusted callers such as a licence
+  subscription; devices beyond a lowered limit are kept, but no new ones can
+  be registered until the network is back under it.
+  """
+  def set_device_limit(%Network{} = network, max_devices) do
+    network
+    |> Network.device_limit_changeset(max_devices)
+    |> Repo.update()
+  end
+
+  @doc """
+  Sets the most storage (in MB) the network's organizations may use
+  together, or removes the limit with `nil`. For trusted callers such as a
+  licence subscription. Existing files are kept above a lowered limit, but
+  no new files can be stored until the network is back under it.
+  """
+  def set_storage_limit(%Network{} = network, max_storage_mb) do
+    network
+    |> Network.storage_limit_changeset(max_storage_mb)
+    |> Repo.update()
+  end
+
+  @doc """
+  Adds the user to the network as a member unless they already belong to it,
+  keeping any role they have there. A user may belong to several networks.
+  """
+  def ensure_member(network_id, user_id) do
+    %NetworksUsers{}
+    |> NetworksUsers.changeset(%{network_id: network_id, user_id: user_id, role: :member})
+    |> Repo.insert(on_conflict: :nothing, conflict_target: [:network_id, :user_id])
+  end
+
+  @doc """
+  Returns true if the user also belongs to a network other than `network_id`.
+
+  Blocking and deleting act on the whole account, so a network's admins may
+  only do that to users who belong to their network alone.
+  """
+  def belongs_to_other_network?(user_id, network_id) do
+    Repo.exists?(
+      from(nu in NetworksUsers,
+        where: nu.user_id == ^user_id and nu.network_id != ^network_id
+      )
+    )
+  end
+
+  @doc """
   Removes a user from a network.
   """
   def remove_user_from_network(user_id, network_id) do
@@ -819,6 +1012,7 @@ defmodule Castmill.Networks do
     with {:ok, invitation} <- validate_network_invitation(token),
          {:ok, user} <- validate_invitation_user(invitation, user_id),
          {:ok, organization} <- create_invitation_organization(invitation),
+         {:ok, _} <- ensure_member(invitation.network_id, user.id),
          {:ok, _} <- add_user_to_organization(organization, user) do
       # Mark invitation as accepted
       case Repo.update(NetworkInvitation.changeset(invitation, %{status: "accepted"})) do

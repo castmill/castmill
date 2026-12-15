@@ -252,6 +252,15 @@ defmodule CastmillWeb.Router do
     post("/:device_id/info", DeviceController, :info)
   end
 
+  # Andromote app on Android devices: enrollment and the heartbeat/long poll.
+  scope "/andromote", CastmillWeb do
+    pipe_through(:device_api)
+
+    post("/enroll", AndromoteDeviceController, :enroll)
+    post("/poll", AndromoteDeviceController, :poll)
+    get("/ping", AndromoteDeviceController, :ping)
+  end
+
   # Allows starting a signup process for Passkeys
   pipeline :dashboard do
     plug(:put_secure_browser_headers)
@@ -260,6 +269,23 @@ defmodule CastmillWeb.Router do
     plug(CastmillWeb.Plugs.ResolveNetwork)
     plug(:accepts, ["json"])
     # Add multipart parsing for standard dashboard routes with 10MB limit
+    plug(Plug.Parsers,
+      parsers: [:multipart],
+      pass: ["*/*"],
+      length: 10_000_000
+    )
+  end
+
+  # Addon API routes: like :dashboard, but public addon routes may also serve
+  # pages to browsers and mail clients (e.g. an unsubscribe page), so HTML
+  # requests are accepted too.
+  pipeline :addon_api do
+    plug(:put_secure_browser_headers)
+    plug(:fetch_session)
+    plug(:fetch_dashboard_user)
+    plug(CastmillWeb.Plugs.ResolveNetwork)
+    plug(:accepts, ["json", "html"])
+
     plug(Plug.Parsers,
       parsers: [:multipart],
       pass: ["*/*"],
@@ -335,7 +361,7 @@ defmodule CastmillWeb.Router do
   end
 
   scope "/api/addons", CastmillWeb do
-    pipe_through(:dashboard)
+    pipe_through(:addon_api)
 
     get("/:addon_id/*path", AddonApiController, :dispatch_get)
     post("/:addon_id/*path", AddonApiController, :dispatch_post)
@@ -482,6 +508,29 @@ defmodule CastmillWeb.Router do
     # List all the widgets available for the organization
     get("/organizations/:organization_id/widgets", OrganizationController, :list_widgets)
     post("/organizations/:organization_id/widgets", OrganizationController, :create_widget)
+
+    post(
+      "/organizations/:organization_id/widgets/validate",
+      OrganizationController,
+      :validate_widget
+    )
+
+    # Widget authoring: starters, drafts, publish, clone, fixtures, assets and
+    # designer state (see agents/systems/WIDGET-AUTHORING.md). POST /widgets
+    # without a package file creates a widget with a draft.
+    scope "/organizations/:organization_id/widgets" do
+      get("/starters", WidgetAuthoringController, :starters)
+      get("/:widget_id/draft", WidgetAuthoringController, :show_draft)
+      patch("/:widget_id/draft", WidgetAuthoringController, :patch_draft)
+      post("/:widget_id/publish", WidgetAuthoringController, :publish)
+      post("/:widget_id/discard", WidgetAuthoringController, :discard)
+      post("/:widget_id/clone", WidgetAuthoringController, :clone)
+      put("/:widget_id/fixtures/:name", WidgetAuthoringController, :put_fixture)
+      delete("/:widget_id/fixtures/:name", WidgetAuthoringController, :delete_fixture)
+      post("/:widget_id/assets", WidgetAuthoringController, :upload_asset)
+      delete("/:widget_id/assets/:category/:name", WidgetAuthoringController, :delete_asset)
+      get("/:widget_id/designer", WidgetAuthoringController, :designer_state)
+    end
 
     # Get a widget by ID
     get(
@@ -705,12 +754,16 @@ defmodule CastmillWeb.Router do
     # Return Usage information for the organization
     get("/organizations/:organization_id/usage", OrganizationUsageController, :index)
 
+    # Castmill OS update policy (before the generic /:resources routes)
+    get("/organizations/:organization_id/os-updates", OsUpdateController, :show_policy)
+    put("/organizations/:organization_id/os-updates", OsUpdateController, :set_policy)
+
     # View and accept invitations
     get("/invitations/:token", TeamController, :show_invitation, as: :team_invitation)
     post("/invitations/:token/accept", TeamController, :accept_invitation, as: :team_invitation)
     post("/invitations/:token/reject", TeamController, :reject_invitation, as: :team_invitation)
 
-    resources "/organizations", OrganizationController, only: [:update] do
+    resources "/organizations", OrganizationController, only: [:update, :delete] do
       post("/complete-onboarding", OrganizationController, :complete_onboarding)
       post("/devices", OrganizationController, :register_device)
 
@@ -750,8 +803,14 @@ defmodule CastmillWeb.Router do
       get("/teams/:team_id/:resource_type", TeamController, :list_resources)
       put("/teams/:team_id/:resource_type/:resource_id", TeamController, :add_resource)
       delete("/teams/:team_id/:resource_type/:resource_id", TeamController, :remove_resource)
-      # Routes for organization quotas
-      resources "/quotas", OrganizationQuotaController, only: [:index, :show, :create, :update]
+      # Routes for organization quotas. Read-only: quotas limit what an
+      # organization may use, so they are only changed server-side (root
+      # tools, network tooling, licence subscriptions).
+      resources "/quotas", OrganizationQuotaController, only: [:index, :show]
+      # Retired writes: answered explicitly instead of by the generic routes.
+      post("/quotas", OrganizationQuotaController, :read_only)
+      put("/quotas/:id", OrganizationQuotaController, :read_only)
+      patch("/quotas/:id", OrganizationQuotaController, :read_only)
 
       # Tags - flexible resource organization
       get("/tags", TagController, :list_tags)
@@ -778,6 +837,27 @@ defmodule CastmillWeb.Router do
       post("/:resource_type/:resource_id/tags", TagController, :tag_resource)
       put("/:resource_type/:resource_id/tags", TagController, :set_resource_tags)
       delete("/:resource_type/:resource_id/tags/:tag_id", TagController, :untag_resource)
+
+      # Andromote on removed devices (organization admins and device managers only)
+      get("/andromote/unregistered", AndromoteUnregisteredController, :index)
+
+      post(
+        "/andromote/unregistered/:installation_id/sessions",
+        AndromoteUnregisteredController,
+        :create_session
+      )
+
+      post(
+        "/andromote/unregistered/:installation_id/sessions/:id/token",
+        AndromoteUnregisteredController,
+        :session_token
+      )
+
+      delete(
+        "/andromote/unregistered/:installation_id/sessions/:id",
+        AndromoteUnregisteredController,
+        :end_session
+      )
 
       # Fall back route for all other resources
       resources "/:resources", ResourceController, except: [:new, :edit] do
@@ -807,6 +887,24 @@ defmodule CastmillWeb.Router do
     )
 
     post("/devices/:device_id/commands", DeviceController, :send_command)
+
+    # Andromote remote management (see agents/systems/ANDROMOTE.md)
+    get("/devices/:device_id/andromote", AndromoteController, :show)
+    delete("/devices/:device_id/andromote", AndromoteController, :revoke)
+    post("/devices/:device_id/andromote/approve", AndromoteController, :approve)
+    post("/devices/:device_id/andromote/update", AndromoteController, :update)
+    get("/devices/:device_id/andromote/events", AndromoteController, :events)
+    get("/devices/:device_id/andromote/connections", AndromoteController, :connections)
+    post("/devices/:device_id/andromote/sessions", AndromoteController, :create_session)
+
+    post(
+      "/devices/:device_id/andromote/sessions/:id/token",
+      AndromoteController,
+      :session_token
+    )
+
+    delete("/devices/:device_id/andromote/sessions/:id", AndromoteController, :end_session)
+
     get("/devices/:device_id/events", DeviceController, :list_events)
     delete("/devices/:device_id/events", DeviceController, :delete_events)
     get("/devices/:device_id/cache", DeviceController, :get_cache)
@@ -815,10 +913,18 @@ defmodule CastmillWeb.Router do
     post("/devices/:device_id/timers", DeviceController, :set_timers)
     get("/devices/:device_id/schedule", DeviceController, :get_schedule)
     put("/devices/:device_id/schedule", DeviceController, :set_schedule)
+    put("/devices/:device_id/os-update", OsUpdateController, :set_device_override)
+    get("/devices/:device_id/updates", PlayerUpdatesController, :show)
+    get("/devices/:device_id/displays", OsDisplaysController, :show)
+    put("/devices/:device_id/displays", OsDisplaysController, :update)
+    post("/devices/:device_id/displays/identify", OsDisplaysController, :identify)
     delete("/devices/:device_id/cache", DeviceController, :delete_cache)
 
-    # Endpoint to get all channels of a device in the dashboard scope
-    get("/devices/:device_id/channels", DeviceController, :get_channels)
+    # Endpoint to get all channels of a device in the dashboard scope, with
+    # the playlists they play
+    get("/devices/:device_id/channels", DeviceController, :get_channels,
+      assigns: %{with_playback: true}
+    )
 
     # Endpoint to add a channel to a device in the dashboard scope
     post("/devices/:device_id/channels", DeviceController, :add_channel)
@@ -901,6 +1007,12 @@ defmodule CastmillWeb.Router do
     # These routes are here to avoid some warnings, but not sure they are needed.
     get("/medias/:media_id/files/:id", FileController, :show)
     get("/playlists/:playlist_id/items/:id", PlaylistController, :show_item)
+  end
+
+  # The operator's privacy policy and terms (see LegalController).
+  scope "/", CastmillWeb do
+    get("/privacy", LegalController, :privacy)
+    get("/terms", LegalController, :terms)
   end
 
   # Proxy routes for development medias

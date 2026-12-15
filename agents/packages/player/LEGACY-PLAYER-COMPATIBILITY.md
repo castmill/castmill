@@ -2,6 +2,9 @@
 
 ## Scope
 
+For debugging deployed Android units, see
+[ANDROID-LEGACY-TROUBLESHOOTING.md](./ANDROID-LEGACY-TROUBLESHOOTING.md).
+
 Legacy Android players run the legacy adapter in Crosswalk on Android 5.1. Treat them
 as an old Chromium browser even when the device itself has a newer Android WebView.
 The legacy adapter Vite build targets Chrome 38:
@@ -14,20 +17,266 @@ legacy({ targets: { chrome: '38' } });
 Modern browser validation is not sufficient. Test affected changes on a connected
 legacy Android player before considering them compatible.
 
+The shared template boundary resets `text-align: initial` so host UI centering
+cannot leak into widgets. This CSS-wide keyword works on Chrome 38 and preserves
+direction-aware defaults (left for LTR, right for RTL). Do not reset every text
+node: authored alignment on widget groups must continue to inherit to children.
+Verify default, centered and right-aligned groups inside a center-aligned host.
+
 Layout readiness waits for the initial content in every populated zone (empty
 zones are immediately ready). Keep this signal after nested media initialization:
 the dashboard uses renderer readiness to measure durations without polling a
 magic fallback value. This does not pre-load every later item in zone playlists.
+Decoder-blocked zones must still finish seeks so their playlists can run the
+blocked-item skip mechanism. Reserve newly loaded WebOS decoders across initial
+seeks until playback starts; another preload must not steal them during handoff.
 
-Paused dashboard carousel previews gate readiness only on the first image.
-Resolve later image URLs independently and update their backgrounds without
-rebuilding the timeline or delaying the first frame. Keep device playback's
-existing cache resolution and slot timing unchanged.
+Carousels gate initial readiness on the visible image loading (and decoding
+where `Image.decode` exists), then prepare only the next image. Keep at most
+the current and next photos assigned, releasing evicted backgrounds, preloader
+references and render-only Blob URLs. Remove inactive elements from layout with
+`display: none` as well; empty animated elements can retain GPU surfaces.
+Eagerly decoding a whole property gallery can exhaust legacy player memory.
+Displayed (prepared) carousel photos use `will-change: transform, opacity` so
+each stays on its own compositor layer; without it Android WebViews
+re-rasterize the full photo when it becomes visible, causing a 50–170 ms hitch
+at each transition start. Carousel playback syncs once per animation frame
+(`startFrameLoop` in `src/utils/frame-loop.ts`), not on a 16 ms interval that
+drifts against vsync and makes tweens skip or repeat frames.
+Playlist crossfades set `will-change: opacity` on the fading layers in
+`CrossFade.init` (restored on `reset`): unpromoted full-screen opacity fades
+measured ~60% janky frames on an RK3568 Android WebView versus ~20% promoted.
+Transform transitions already use `force3D` and measured ~1–3%.
+If the next photo is not ready at its
+transition, hold the fully loaded current photo and extend the slot by the wait.
+Seeks must also wait for their selected visible photos before handoff.
+Ordinary image components also wait for their selected background to load.
+Release their image preparations on source replacement and unload. Carousel
+preparation failures stay blocked until that image is evicted or rebuilt;
+successful ticks for another photo must not clear the failed photo's skip timer.
+Cache URL resolution or CSS background assignment alone is not readiness.
+Old Crosswalk uses image load events without requiring `Image.decode`.
+Image errors or a 30-second load/decode timeout report a media-load failure and
+block the item for the playlist's existing skip mechanism; never mark it ready.
+Failed image components and carousel photos retry through the cache with
+backoff (5 s doubling to 60 s), so a blocked single-item playlist recovers once
+the asset is reachable instead of staying blank. The device pre-caches each
+playlist widget's fonts and literal template image/video URLs (for example a
+widget-asset logo) with its option media, so content fetched online can
+cold-start offline before it has been shown. Data-bound URLs are only cached
+when rendered.
+All declared fonts must finish loading and join `document.fonts` before rendering
+the template. The renderer keeps the outgoing layer until the incoming layer
+emits readiness; cancellation must not commit an unfinished handoff.
+
+Playlists with multiple items set `loopPlaylistItem: false` on their widgets.
+Carousels hold the last image instead of fading back to the first, keeping the
+same slot duration. Their root timelines also stop at the end so preparing the
+next widget cannot briefly restart the outgoing one. Single-item playlists and
+standalone previews retain the loop-back transition.
+
+Chrome 38 ignores flexbox `gap`. The scroller applies its `gap` option as a
+physical margin after every item in the scroll axis (`margin-right` or
+`margin-bottom`, uniform in RTL too) and measures one loop as the layout
+offset from the first item to its duplicate (whole layout pixels), so the
+loop matches the rendered spacing. A `ResizeObserver`, where available, watches
+the item wrappers because the content box fills the container and does not grow
+with them. Templates should space flex children with margins as well.
+
+Autofitted text keeps its initial synchronous fit for readiness. Coalesce later
+resize and content notifications into one animation-frame fit, using the latest
+text and container dimensions, and cancel queued work on cleanup.
+Install the template's resize observer before applying its initial base font:
+that font update dispatches a window resize and can letterbox the layer.
+Without `ResizeObserver`, observing afterward misses the initial inline-size
+change and leaves portrait widgets with landscape-sized text.
+
+The same measurement sets the reactive `@shape` (`portrait`, `square`,
+`landscape`, `wide`, `ultrawide`) and `@size` (`compact` below a 4px base font,
+else `regular`) globals of `fontScale` templates, before the unchanged-font
+early return so a ratio change at the same base font still updates them. They
+add no browser APIs (the observer falls back to window resize plus a style
+`MutationObserver`). They are undefined on older builds and without
+`fontScale`, so templates must keep the landscape composition in unfiltered
+styles and `switch` defaults. The first value is set while the layer is still
+hidden, so the default-to-real switch is not visible.
+
+Widget fonts marked `"optional": true` never block an item: a failed load (or
+cache fetch) is logged with `console.warn` and the text uses the CSS fallback
+families. Required fonts still block. Older player builds ignore the flag, so
+keep an optional font's file small and reachable over the legacy XHR and
+`file://` paths (CORS) before relying on it.
 
 The legacy adapter player displays English-only UI on Android, WebOS, and
 Electron. Keep startup and diagnostics strings in English; do not add locale
 files or language selection to `packages/platforms/legacy-adapter-player/`.
 Dashboard localization remains separate.
+
+### Independent control-channel recovery
+
+The shared device `ControlConnection` keeps one five-second watchdog independent
+of Phoenix's reconnect timers. It sends a device heartbeat every 30 seconds and
+requires an acknowledgement; an open WebSocket alone is not healthy. After 90
+seconds without a round trip it disposes the old socket and its channels, creates
+a fresh authenticated connection, reinstalls listeners once, and resynchronizes
+assignments/automations. Cached playback is not stopped or reloaded. Failed fresh
+attempts get a 15-second connection budget plus exponential backoff (1–60 seconds).
+Reuse the Phoenix owner while replacing its native WebSocket and device channel:
+Phoenix installs anonymous page lifecycle handlers with no removal API, so
+constructing another Phoenix owner on each attempt would leak those handlers.
+Disposal also clears buffered writes and protocol heartbeat timers (even if the
+native transport never emits `close`), and guards against late pageshow reconnects.
+Online/foreground events nudge recovery; `Device.stop()` removes all watchdog
+timers and browser listeners.
+
+Servers advertise `heartbeat_ack: true` in the device join reply and acknowledge
+the existing `heartbeat` event. Old players ignore the extra reply. With older
+servers, new players explicitly fall back to correlated Phoenix protocol pongs
+while requiring an authenticated joined device channel. This compatibility mode
+proves transport health, not execution of the old one-way custom handler.
+
+On recovery the existing durable Device Events reporter records
+`control_connection_recovered` (`network-sync`) with the observed disconnect
+duration and fresh-connection attempt count (zero when Phoenix recovered itself).
+For silent failures duration starts at the last acknowledgement; it is not an
+exact measurement of when the network failed. No credentials enter the report.
+Physical tests can briefly drop only the custom heartbeat on the current
+WebSocket, keeping Phoenix pongs and cached playback running; restore the
+instrumentation afterwards. Do not modify or reinstall the Android APK.
+With old servers, also drop the immediately paired compatibility probe while
+allowing Phoenix's own protocol heartbeats to continue.
+
+### Android legacy crash recovery events
+
+The Android adapter opts into the `Device` option `reportUnexpectedExit`. A small per-device
+`castmill.device-session:*` localStorage marker checkpoints every 15 seconds.
+It does not use native settings or store media URLs, payloads, or credentials.
+After an interrupted session, the next authenticated startup queues a
+`runtime` event with code `player-unclean-exit` through the existing Device Events
+error reporter. Recovery reports are persisted immediately and retain the normal
+offline retry and server acknowledgement/deduplication behavior.
+
+The report includes the previous start/heartbeat times, bounded mounted template
+names and image counts, and a JS heap estimate when available. That estimate is
+not native/GPU/process memory and cannot establish OOM. A fatal native crash cannot
+run JavaScript: this is a **possible crash/unclean exit**, indistinguishable from
+an OS kill or power loss, reported only after restart and reconnection. It cannot
+recover crashes that happened before this adapter update or after storage loss.
+
+Normal page unloads and `Device.stop()` mark the session clean. Maintenance actions
+mark an expected exit before invoking the platform, with a 60-second grace period
+for delayed native restarts/reboots; failed actions resume tracking immediately.
+Do not silently enable this for other player types without validating their
+shutdown behavior. Regression tests cover recovery delivery, ordinary refreshes,
+maintenance, malformed markers and unavailable storage; verify process-loss
+recovery on physical Crosswalk as well.
+
+QR generation must work without `TextEncoder` (missing on Chromium 38).
+Pass UTF-8 bytes as a QR byte segment on those engines; the encoder's string
+path requires `TextEncoder`. Keep the optimized string path on modern browsers
+and preserve SVG `viewBox` sizing on both.
+Both Chrome 38 app builds must include `es.typed-array.slice`: the QR encoder's
+error-correction code uses `Uint8Array.prototype.slice`, which is not covered by
+`es.array.slice`. The bootstrap regression builds and executes both real Vite
+configurations with `TextEncoder` and typed-array `slice` absent.
+
+The legacy Android adapter and native Android app use `getBrowserLocation` from
+`@castmill/device`. Geolocation is optional: use coordinates when available, but
+continue registration without them on failure or after five seconds. Keep both
+the browser API timeout and the independent timer for unresponsive WebViews.
+
+The Android adapter must not send JSON/configuration or widget code through the
+APK's native downloader: it assumes HEAD provides a nonnegative Content-Length
+and generates byte ranges from it. `Cache` and `MemoryCache` pass the item `type`
+to storage. Android uses authenticated XHR GETs for data/code and persists
+versioned data URLs in IndexedDB for offline reads, without persisting headers.
+Put revisions in the data URL's MIME parameters, never a `#fragment`: Crosswalk
+23/Chromium 53 includes that fragment in XHR responseText, breaking JSON/code.
+The fetch polyfill upgrades older fragment-versioned cache URLs while reading
+them so existing offline data remains usable.
+Keep its 30-second timeout, HTTP failure/206 rejection, and Range-request guard.
+Some legacy boards have no working RTC or NTP and boot at their epoch (e.g.
+2014/2015). `ResourceManager.getData` therefore treats a negative cache age
+(`storedAt` in the future) as stale; otherwise playlists and channels cached
+under the correct clock would be served indefinitely after such a reboot.
+The legacy Android adapter renders public `https://broker.images.castmill.io`
+images directly using Crosswalk's HTTP cache. It bypasses both the native
+downloader (the broker omits HEAD lengths and ignores ranges) and the IndexedDB
+media cache (to avoid repeated writes and evictions). It does not guarantee
+offline copies for those images. Previous IndexedDB entries are not removed
+by the bypass and can age out through normal cache eviction.
+
+Fonts (`otf`, `ttf`, `woff`, `woff2`, `eot`) still bypass the native downloader.
+Use full authenticated binary XHR GETs and
+versioned base64 data URLs, preserving the response MIME type (or inferring it
+from a recognized extension for missing/octet-stream types). Other recognized
+images use the same fallback after a native download error, except `CacheFull`,
+which retains normal native cache eviction. Successful native media downloads,
+videos, and unrecognized media URLs keep the existing native path.
+
+Native deletion must only receive app-owned
+`content://com.optimalbits.fileprovider/cache/` file URLs. The deployed APK calls
+`ContentResolver.delete` without catching Java exceptions; sending an HTTPS
+fallback URL kills the entire app. Cache eviction/reconciliation can supply an
+original source URL without a storage mapping. Treat unowned URLs as having no
+native file, including mapped remote/data URLs and stale mapped replacements.
+Keep deleting orphaned or superseded app-owned content URLs, preserve replacement
+mappings, and propagate real native deletion failures before removing metadata.
+
+Binary persistence is capped at 2 MiB per asset and 8 MiB total raw binary
+bytes in the file cache (base64 adds about one-third). Abort oversized downloads
+using progress bytes even when the total is unknown, and check the final Blob
+size too. Reject empty, partial, non-image/font, or failed responses; never
+persist session-only blob URLs. Enforce the total budget inside serialized
+map writes and report capacity pressure through the cache's eviction path.
+Return `result.evictableUrls` with only binary fallback source URLs (excluding
+the resource being replaced). Cache must evict those entries through its normal
+deletion path so metadata and the Android file map stay synchronized, without
+deleting native videos, code, or channel data to satisfy the binary-only budget.
+Configuration/code do not count toward that binary budget. Failed downloads,
+encoding, and persistence must leave the old mapping intact.
+
+Image carousels convert cached base64 image data URLs to temporary Blob URLs
+before assigning CSS backgrounds. Megabyte-sized data URLs in animated inline
+styles stall old Crosswalk during transitions. Feature-detect the Blob URL APIs,
+preserve the MIME type and exact binary bytes, and revoke URLs after replacement
+or carousel cleanup. These URLs are render-only: cache metadata and IndexedDB
+must retain their original revisioned data URLs. This does not require storing
+Blobs in IndexedDB or changing the deployed Android APK.
+Overlapping carousels with the same resource manager share identical image
+URLs so incoming widgets do not repeat base64 decoding. Count carousel owners
+and revoke only after the last owner releases an image; do not keep an
+unbounded warm cache after all owners unload.
+
+Android's `castmill-android-files` IndexedDB database stores the complete file
+map, including data URL strings and native media references. Native `FILE_MAP`
+contains only a compact database pointer. Keeping payloads in native preferences
+causes the unchanged APK's 30-second `LAST_SEEN` commit to serialize megabytes
+of XML on the Android UI thread.
+
+On upgrade, copy the old native map in one transaction, wait for completion,
+and read it back byte-for-byte before replacing native `FILE_MAP`. Keep cached
+URLs unchanged so existing `@castmill/cache` metadata and offline content still
+match. A failed migration must surface the error and retain the native map for
+retry. Subsequent writes/deletions are atomic IndexedDB transactions and do not
+rewrite native preferences. Use cursor/request events and plain objects/strings:
+do not require `getAll`, explicit transaction `commit`, or IndexedDB Blob support.
+Test large payloads, migration, offline reads and process restarts on physical
+Crosswalk hardware. The cache is origin-bound, and adapters predating this
+migration cannot read the new native pointer; do not roll back an offline player
+to an older adapter.
+
+Large incompatible media still needs hosting that supplies accurate HEAD
+lengths and actual `206` byte-range responses. The existing Android bridge
+cannot set downloader headers or write arbitrary binary files, so adapter size
+estimates and `Accept-Encoding` options cannot repair the native downloader.
+XHR downloads require CORS permission on external hosts. Validate binary
+image/font rendering, refresh, and offline restart on physical Crosswalk
+hardware before release.
+
+Do not log configuration payloads or native URLs containing auth parameters.
+The native Java/downloader sources are not in this repository; the adapter
+does not fix their range arithmetic.
 
 The Android, WebOS, and Electron debug menus send the literal `console`
 message to the adapter. The Android, WebOS, and Electron wrappers use file origins that
@@ -163,7 +412,7 @@ signage hardware and must be preserved by compatibility changes:
 | --- | --- |
 | IndexedDB/Dexie can fail to open or report unsupported schema/key-path behavior. | Do not open IndexedDB on WebOS. Use `MemoryCache`; persist only eligible public media through the native wrapper. |
 | The player needs live channel data, code, and protected resources at startup. | Legacy adapter: start online; a service-worker app shell and native media files are not enough to start offline. Native player: data/code saved with SCAP `writeFile` allow an offline cold start. |
-| Native wrapper downloads cannot attach authorization headers and log their input URLs. | Send only unsigned public `/medias/` or unsigned external media to `fetchFile`; load protected, query-bearing, and code/data resources through authenticated XHR into session-only blob URLs. |
+| Native wrapper downloads cannot attach authorization headers and log their input URLs. | Send only unsigned public `/medias/` and `/widget_assets/` or unsigned external media to `fetchFile`; load protected, query-bearing, and code/data resources through authenticated XHR into session-only blob URLs. |
 | Video decoders can omit readiness events or stall after source/seek changes. | Use `WebosVideoPlayback` and bounded metadata/seek recovery; report a final error without taking down the containing layout. |
 | Local-wrapper `postMessage` events can use `null`, `file:`, or `file://` origins and lose parent `WindowProxy` identity. | Accept the exact `console` payload through the narrowly scoped WebOS file-origin exception only; keep network-parent validation strict. |
 | Solid may not apply DOM created or changed after player mount. | Mount essential startup/debug DOM during initial render and set its visibility directly when the wrapper invokes it. |
@@ -185,7 +434,7 @@ is unavailable on an older browser or an HTTP origin.
 bridge is initialized only on its corresponding platform, so a WebOS message
 cannot also be handled by the Android bridge.
 
-WebOS stores public `/medias/` files and unsigned external media through the wrapper's
+WebOS stores public `/medias/` and `/widget_assets/` files and unsigned external media through the wrapper's
 native `fetchFile` API, avoiding browser storage for videos. The
 source-to-local URL map is persisted without credentials; native files are
 removed through `storage_removeFile` using their local path because the
@@ -282,6 +531,20 @@ Avoid adding a large polyfill merely for a narrow use case. For example, a
 `ResizeObserver` plus a `window.resize` fallback is more reliable and keeps the
 legacy bundle smaller.
 
+### Playlist transitions
+
+Playlist transitions (crossfade, sweep right, side scroll, flip) animate only
+`opacity` and GSAP transforms with `force3D`, never `left`/`width`, so Chrome 38
+can composite them. Sweep right moves one layer and is the cheapest; side
+scroll moves two; crossfade blends one layer over an opaque one; flip needs 3D
+transforms and backface culling and is the most expensive. The next item is preloaded before its slot, which keeps at most
+two layers, and therefore two video decoders, mounted: the current item and the
+prepared next one. A prepare request waits until the running transition has
+removed the outgoing layer, and a prepared layer that reports `blocked$` is
+dropped instead of taking a decoder early. Validate video-to-video crossfades,
+sweep frame rate and a single-item video loop on old WebOS and Android 5.1
+hardware.
+
 ## CSS and Layout Rules
 
 ### Do not use unsupported layout primitives
@@ -365,6 +628,12 @@ Auto-fit text must compare the rendered text bounds with the available parent bo
 Do not use the fixed text container's own width as a proxy for text width; it remains
 the same while its content overflows, causing clipping instead of font reduction.
 
+Android WebViews clamp computed font sizes to a minimum (e.g. 8 device px), so
+very long text may never fit at any size. `autoFitText`
+(`src/widgets/template/text-autofit.ts`) then keeps the smallest size tried;
+never fall back to `0em`. A collapsed shrink-to-fit container triggers a refit at
+full size and an endless flicker loop that desktop Chrome does not reproduce.
+
 ## Build and Verify
 
 `@castmill/device` bundles `@castmill/player`. After changing player source, rebuild
@@ -380,11 +649,33 @@ The final command writes the adapter served by Phoenix to
 `packages/castmill/priv/static/legacy/`. Rebuilding only `@castmill/player` leaves
 the stale player implementation embedded in `@castmill/device/dist`.
 
+`build:server`, the webOS player's `build:release`/`package:release`, and the
+adapter's `build:release` are release builds (`vite build --mode release`):
+minified by terser with `ecma: 5` output, without the `development` export
+condition (which would bundle Solid's dev runtime), and with external source
+maps (except the webOS player's release IPK, which ships none). Plain `yarn build` stays unminified for readable device stack traces.
+Never use inline source maps: they multiply the chunk that old displays must
+parse at startup. After changing build settings, parse the output as ES5 (for
+example with `acorn`, `ecmaVersion: 5`) and test on old hardware.
+
 The legacy adapter build also generates `/legacy/sw.js` from the final Vite
 output. The worker precaches one complete, content-addressed adapter release and
 activates it only after every required file is available. It controls both
-`/legacy` and `/legacy/` without reloading the currently running page. Do not
-maintain its hashed asset list manually.
+`/legacy` and `/legacy/`, and the path of its registration scope, without
+reloading the currently running page. Do not maintain its hashed asset list
+manually.
+
+Outside `/legacy` (for example `/` on a proxy that serves the adapter on another
+origin), the adapter registers `/sw.js` for scope `/` and takes its API URL from
+`VITE_BASE_URL` or the page's `castmill-server-url` meta tag. Castmill adds that
+tag, with `Endpoint.url()`, to the adapter page it serves, and ends
+`/legacy/sw.js` with the same URL so that changing it reinstalls the shell
+(`CastmillWeb.LegacyAdapter`). The worker serves the release's cached
+`/legacy/index.html` for its scope path, never a copy of the host's own page,
+which may differ per request. The host serves the worker at `/sw.js` without the
+`/legacy` scope header and forwards `/legacy/*` and `/widget_assets/*`; Castmill
+accepts its cross-origin API and media requests only for paths listed in
+`config :castmill, :cors_any_origin_paths`.
 
 Offline cold startup requires:
 

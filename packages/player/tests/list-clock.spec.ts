@@ -6,6 +6,7 @@ import { JSDOM } from 'jsdom';
 import { firstValueFrom } from 'rxjs';
 
 import { TemplateWidget, tickClock } from '../dist/index.js';
+import { stubScrollerLayout } from './scroller-layout';
 
 let templateWindow: any;
 
@@ -42,6 +43,7 @@ const withClockWidget = async (
     'Element',
     'MutationObserver',
     'getComputedStyle',
+    'Image',
   ];
   const saved: Record<string, unknown> = {};
   globalKeys.forEach((key) => {
@@ -76,6 +78,13 @@ const withClockWidget = async (
   globals.Element = dom.window.Element;
   globals.MutationObserver = dom.window.MutationObserver;
   globals.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
+  globals.Image = class {
+    complete = true;
+    naturalWidth = 100;
+    src = '';
+    onload = null;
+    onerror = null;
+  };
   // Rendered templates are not disposed, so their pending frame callbacks may
   // run after the test: keep this shim unless another one was defined before.
   // Pending frames must not keep the test process alive either.
@@ -222,6 +231,7 @@ describe('@now list consumers', () => {
       ],
     };
     let initialDuration: number;
+    let loop = 200;
 
     await withClockWidget(
       'scroller',
@@ -243,20 +253,13 @@ describe('@now list consumers', () => {
       false,
       template,
       data,
-      (root) => {
-        const view = root.ownerDocument.defaultView!;
-        view.HTMLElement.prototype.getBoundingClientRect = () =>
-          ({
-            x: 0,
-            y: 0,
-            top: 0,
-            right: 600,
-            bottom: 200,
-            left: 0,
-            width: 600,
-            height: 200,
-            toJSON: () => ({}),
-          }) as any;
+      () => {
+        loop = 300;
+      },
+      {
+        beforeReady: async (root) => {
+          await stubScrollerLayout(root, () => loop);
+        },
       }
     );
   });
@@ -411,4 +414,54 @@ describe('@now list consumers', () => {
       true
     );
   });
+});
+
+describe('scroller gap', () => {
+  for (const [direction, margin] of [
+    ['left', 'marginRight'],
+    ['up', 'marginBottom'],
+  ] as const) {
+    it(`spaces ${direction} items with margins, not CSS gap, and loops at the duplicate`, async function () {
+      this.timeout(10000);
+      const template = {
+        type: 'scroller',
+        name: 'scroller',
+        opts: {
+          items: { key: 'data.items' },
+          direction,
+          speed: 100,
+          gap: '3em',
+        },
+        component: { type: 'text', name: 'item', opts: { text: { key: '$' } } },
+      };
+
+      await withClockWidget(
+        'scroller',
+        async (root, widget) => {
+          const content = root.querySelector('[data-component="scroller"]')!
+            .firstElementChild as HTMLElement;
+          // Legacy players (Chrome 38) ignore flexbox gap.
+          expect(content.style.getPropertyValue('gap')).to.equal('');
+          const items = Array.from(content.children) as HTMLElement[];
+          expect(items).to.have.length(4);
+          items.forEach((item) => expect(item.style[margin]).to.equal('3em'));
+
+          const loops = ((widget as any).timeline.items as any[]).filter(
+            (item) => item.repeat
+          );
+          // The duplicate of the first item is 200px away: 2 s at 100px/s.
+          expect(loops.map((item) => item.duration)).to.deep.equal([2000]);
+        },
+        false,
+        template,
+        { items: ['a', 'b'] },
+        undefined,
+        {
+          beforeReady: async (root) => {
+            await stubScrollerLayout(root, () => 200);
+          },
+        }
+      );
+    });
+  }
 });

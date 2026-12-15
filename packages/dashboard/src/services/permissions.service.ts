@@ -8,7 +8,10 @@
 import { baseUrl } from '../env';
 
 import { authFetch } from '../components/auth';
-export type Role = 'admin' | 'manager' | 'member' | 'guest';
+import type { AddonRole } from '../utils/addon-access';
+import type { OrganizationRole } from '../types/organization-role.type';
+// One of Castmill's organization roles, or a role an addon adds.
+export type Role = OrganizationRole | (string & {});
 
 export type ResourceType =
   | 'playlists'
@@ -30,12 +33,15 @@ export type Action =
   | 'update'
   | 'delete'
   | 'publish'
-  | 'manage';
+  | 'manage'
+  | 'remote_access';
 
 export interface PermissionsResponse {
   role: Role;
   permissions: Record<ResourceType, Action[]>;
   resources: ResourceType[];
+  /** Roles that addons add, which members can be given. */
+  addon_roles?: AddonRole[];
 }
 
 /**

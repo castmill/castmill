@@ -22,13 +22,24 @@ defmodule CastmillWeb.DevicesChannel do
         # Schedule the heartbeat check
         socket = schedule_heartbeat_check(self(), socket)
 
+        # The device whose token was verified (the topic's ID). The ID in the
+        # socket's connect params is client-supplied and not authenticated.
+        socket = assign(socket, :verified_device_id, device.id)
+
         # Push saved schedule timers to device after a short delay
         Process.send_after(self(), :sync_schedule, 1_000)
+        # Castmill OS devices: the OS version they should run
+        Process.send_after(self(), :sync_os_update, 2_000)
+        # Castmill OS PCs: their video walls, once the device has reported
+        Process.send_after(self(), :sync_displays, 10_000)
 
-        {:ok, %{orientation: device.orientation}, socket}
+        {:ok, %{orientation: device.orientation, heartbeat_ack: true}, socket}
 
-      {:error, reason} ->
-        {:error, reason}
+      {:error, :invalid_device} ->
+        {:error, :invalid_device}
+
+      {:error, _reason} ->
+        {:error, :unauthorized}
     end
   end
 
@@ -65,7 +76,7 @@ defmodule CastmillWeb.DevicesChannel do
 
     {:ok, _device} = mark_online(socket)
 
-    {:noreply, socket}
+    {:reply, :ok, socket}
   end
 
   @impl true
@@ -193,6 +204,55 @@ defmodule CastmillWeb.DevicesChannel do
   # Handle all messages that are not handled by the
   # `handle_in/3` callbacks above
   @impl true
+  # Castmill OS update progress (castmill-os ADR-0010). The first report
+  # tells the backend the device's hardware family, so it gets its target.
+  def handle_in("os_update:report", %{} = report, socket) do
+    device_id = socket.assigns.verified_device_id
+
+    case Castmill.OsUpdates.record_status(device_id, report) do
+      {:ok, device, compatible_changed?} ->
+        if compatible_changed?, do: Castmill.OsUpdates.push_target(device)
+        {:reply, :ok, socket}
+
+      {:error, reason} ->
+        {:reply, {:error, %{reason: inspect(reason)}}, socket}
+    end
+  end
+
+  # The outputs and video walls of a Castmill OS PC (castmill-os ADR-0013).
+  def handle_in("displays:report", %{} = report, socket) do
+    case Castmill.OsDisplays.record_report(socket.assigns.verified_device_id, report) do
+      {:ok, device} ->
+        # A layout saved while the PC was away, or before its first report.
+        Castmill.OsDisplays.sync(device.id)
+        {:reply, :ok, socket}
+
+      {:error, reason} ->
+        {:reply, {:error, %{reason: inspect(reason)}}, socket}
+    end
+  end
+
+  # The PC refused a layout (another PC's, an older revision, an invalid wall).
+  def handle_in("displays:error", %{} = report, socket) do
+    case Castmill.OsDisplays.record_error(socket.assigns.verified_device_id, report) do
+      :ok -> {:reply, :ok, socket}
+      {:error, reason} -> {:reply, {:error, %{reason: inspect(reason)}}, socket}
+    end
+  end
+
+  # The on-screen menu's Update App and Update Firmware: the version they
+  # install (see Castmill.PlayerUpdates); a null target when there is none.
+  def handle_in("update:target", %{"command" => command}, socket)
+      when command in ["update_app", "update_firmware"] do
+    target =
+      case Devices.get_device(socket.assigns.verified_device_id) do
+        nil -> nil
+        device -> Castmill.PlayerUpdates.target_for(device, command)
+      end
+
+    {:reply, {:ok, %{target: target}}, socket}
+  end
+
   def handle_in(event, payload, socket) do
     IO.puts("Unhandled event: #{inspect(event)}")
     IO.puts("Unhandled payload: #{inspect(payload)}")
@@ -273,6 +333,27 @@ defmodule CastmillWeb.DevicesChannel do
   end
 
   @impl true
+  def handle_info(%{event: "os_update", payload: target}, socket) do
+    push(socket, "os_update", target)
+    {:noreply, socket}
+  end
+
+  def handle_info(%{event: event, payload: payload}, socket)
+      when event in ["displays", "identify"] do
+    push(socket, event, payload)
+    {:noreply, socket}
+  end
+
+  def handle_info(:sync_displays, socket) do
+    Castmill.OsDisplays.sync(socket.assigns.verified_device_id)
+    {:noreply, socket}
+  end
+
+  def handle_info(:sync_os_update, socket) do
+    Castmill.OsUpdates.push_target(socket.assigns.verified_device_id)
+    {:noreply, socket}
+  end
+
   def handle_info(:sync_schedule, socket) do
     device_id = socket.assigns.device.device_id
 
@@ -315,15 +396,22 @@ defmodule CastmillWeb.DevicesChannel do
     device_id = socket.assigns.device.device_id
 
     # Mark the device as offline if no heartbeat was received
-    Devices.mark_offline(device_id)
+    case Devices.mark_offline(device_id) do
+      {:ok, last_online} ->
+        Devices.insert_event(%{
+          device_id: device_id,
+          type: "x",
+          msg: "Device went offline due to inactivity"
+        })
 
-    Devices.insert_event(%{
-      device_id: device_id,
-      type: "x",
-      msg: "Device went offline due to inactivity"
-    })
+        Phoenix.PubSub.broadcast(Castmill.PubSub, "device_updates:#{device_id}", %{
+          online: false,
+          last_online: last_online
+        })
 
-    Phoenix.PubSub.broadcast(Castmill.PubSub, "device_updates:#{device_id}", %{online: false})
+      _ ->
+        :ok
+    end
 
     {:noreply, socket}
   end
@@ -339,10 +427,13 @@ defmodule CastmillWeb.DevicesChannel do
     %{:device_id => device_id, :device_ip => _device_ip, :hardware_id => _hardware_id} =
       socket.assigns.device
 
-    Phoenix.PubSub.broadcast(Castmill.PubSub, "device_updates:#{device_id}", %{online: false})
-
     case Devices.mark_offline(device_id) do
-      {:ok, _device} ->
+      {:ok, last_online} ->
+        Phoenix.PubSub.broadcast(Castmill.PubSub, "device_updates:#{device_id}", %{
+          online: false,
+          last_online: last_online
+        })
+
         Devices.insert_event(%{device_id: device_id, type: "x", msg: "Device disconnected"})
 
       # No reason to communicate this error further as there is not a lot we can do
@@ -369,9 +460,18 @@ defmodule CastmillWeb.DevicesChannel do
     ip_string = Enum.join(Tuple.to_list(ip_address), ".")
 
     # Send a message to the devices observer channel to mark the device as online
-    Phoenix.PubSub.broadcast(Castmill.PubSub, "device_updates:#{device_id}", %{online: true})
+    case Devices.mark_online(device_id, ip_string) do
+      {:ok, last_online} = result ->
+        Phoenix.PubSub.broadcast(Castmill.PubSub, "device_updates:#{device_id}", %{
+          online: true,
+          last_online: last_online
+        })
 
-    Devices.mark_online(device_id, ip_string)
+        result
+
+      error ->
+        error
+    end
   end
 
   defp error_report_failure_reason(reason) when is_atom(reason), do: Atom.to_string(reason)

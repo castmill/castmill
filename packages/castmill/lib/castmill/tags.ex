@@ -87,6 +87,17 @@ defmodule Castmill.Tags do
   def get_tag_group(id), do: Repo.get(TagGroup, id)
 
   @doc """
+  Gets a tag group of the given organization by id, returning nil if it does
+  not exist, belongs to another organization or the id is malformed.
+  """
+  def get_tag_group(organization_id, id) do
+    case parse_integer_id(id) do
+      {:ok, id} -> Repo.get_by(TagGroup, id: id, organization_id: organization_id)
+      :error -> nil
+    end
+  end
+
+  @doc """
   Creates a tag group. Returns `{:error, :quota_exceeded}` when the
   organization's `tag_groups` quota is used up.
   """
@@ -160,6 +171,124 @@ defmodule Castmill.Tags do
   Gets a single tag by id, returning nil if not found.
   """
   def get_tag(id), do: Repo.get(Tag, id)
+
+  @doc """
+  Gets a tag of the given organization by id, returning nil if it does not
+  exist, belongs to another organization or the id is malformed.
+  """
+  def get_tag(organization_id, id) do
+    case parse_integer_id(id) do
+      {:ok, id} -> Repo.get_by(Tag, id: id, organization_id: organization_id)
+      :error -> nil
+    end
+  end
+
+  @doc """
+  Returns `{:ok, tag_ids}` (as integers) when every given tag id belongs to
+  the organization, otherwise `:error`.
+  """
+  def organization_tag_ids(organization_id, tag_ids) when is_list(tag_ids) do
+    with {:ok, ids} <- parse_integer_ids(tag_ids) do
+      unique_ids = Enum.uniq(ids)
+
+      count =
+        from(t in Tag,
+          where: t.organization_id == ^organization_id and t.id in ^unique_ids,
+          select: count(t.id)
+        )
+        |> Repo.one()
+
+      if count == length(unique_ids), do: {:ok, ids}, else: :error
+    end
+  end
+
+  def organization_tag_ids(_organization_id, _tag_ids), do: :error
+
+  @doc """
+  Returns `{:ok, resource_ids}` when every resource of the given type and ids
+  belongs to the organization, otherwise `:error`. Malformed ids, unsupported
+  types and empty lists return `:error`.
+
+  Resource ids may be given as strings or integers; devices use UUIDs, other
+  resource types integer ids. The returned ids are strings in canonical form
+  (lowercase hyphenated UUIDs, decimal integers), in the given order, which is
+  how resource tags store them.
+  """
+  def organization_resource_ids(organization_id, resource_type, resource_ids)
+      when is_list(resource_ids) and resource_ids != [] do
+    with {:ok, schema} <- resource_schema(resource_type),
+         {:ok, ids} <- cast_resource_ids_strict(resource_type, resource_ids) do
+      unique_ids = Enum.uniq(ids)
+
+      count =
+        from(r in schema,
+          where: r.organization_id == ^organization_id and r.id in ^unique_ids,
+          select: count(r.id)
+        )
+        |> Repo.one()
+
+      if count == length(unique_ids),
+        do: {:ok, Enum.map(ids, &to_string/1)},
+        else: :error
+    else
+      _ -> :error
+    end
+  end
+
+  def organization_resource_ids(_organization_id, _resource_type, _resource_ids), do: :error
+
+  defp resource_schema(:media), do: {:ok, Castmill.Resources.Media}
+  defp resource_schema(:device), do: {:ok, Castmill.Devices.Device}
+  defp resource_schema(:playlist), do: {:ok, Castmill.Resources.Playlist}
+  defp resource_schema(:channel), do: {:ok, Castmill.Resources.Channel}
+  defp resource_schema(_), do: :error
+
+  defp cast_resource_ids_strict(:device, ids) do
+    Enum.reduce_while(ids, {:ok, []}, fn id, {:ok, acc} ->
+      case cast_uuid(id) do
+        {:ok, uuid} -> {:cont, {:ok, [uuid | acc]}}
+        :error -> {:halt, :error}
+      end
+    end)
+    |> case do
+      {:ok, acc} -> {:ok, Enum.reverse(acc)}
+      :error -> :error
+    end
+  end
+
+  defp cast_resource_ids_strict(_type, ids), do: parse_integer_ids(ids)
+
+  # Only textual UUIDs; Ecto.UUID.cast/1 also accepts raw 16-byte binaries.
+  defp cast_uuid(id) when is_binary(id) and byte_size(id) > 16, do: Ecto.UUID.cast(id)
+  defp cast_uuid(_), do: :error
+
+  defp parse_integer_ids(ids) do
+    Enum.reduce_while(ids, {:ok, []}, fn id, {:ok, acc} ->
+      case parse_integer_id(id) do
+        {:ok, int} -> {:cont, {:ok, [int | acc]}}
+        :error -> {:halt, :error}
+      end
+    end)
+    |> case do
+      {:ok, acc} -> {:ok, Enum.reverse(acc)}
+      :error -> :error
+    end
+  end
+
+  # Ids are Postgres bigints; larger values cannot match a row and would make
+  # the query raise.
+  @max_bigint 9_223_372_036_854_775_807
+
+  defp parse_integer_id(id) when is_integer(id) and id > 0 and id <= @max_bigint, do: {:ok, id}
+
+  defp parse_integer_id(id) when is_binary(id) do
+    case Integer.parse(id) do
+      {int, ""} -> parse_integer_id(int)
+      _ -> :error
+    end
+  end
+
+  defp parse_integer_id(_), do: :error
 
   @doc """
   Creates a tag. Returns `{:error, :quota_exceeded}` when the organization's

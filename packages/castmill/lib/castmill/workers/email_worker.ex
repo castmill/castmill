@@ -13,14 +13,20 @@ defmodule Castmill.Workers.EmailWorker do
   same process, so `Swoosh.Adapters.Test` mailbox assertions still work.
   """
 
-  require Logger
-
   alias Castmill.EmailDelivery
 
   @doc """
   Processes the email sending job.
   Called by BullMQ worker (or inline in test mode).
   """
+  def process(%BullMQ.Job{name: "notification_email", data: data}) do
+    Castmill.Notifications.Email.process(data)
+  end
+
+  def process(%BullMQ.Job{name: "notification_email_recovery"}) do
+    Castmill.Notifications.Email.recover_pending()
+  end
+
   def process(%BullMQ.Job{data: data} = _job) do
     email = EmailDelivery.deserialize_email(data)
     context = data["context"] || "email"

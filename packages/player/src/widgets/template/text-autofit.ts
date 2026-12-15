@@ -1,3 +1,109 @@
+import { getLogicalSize } from '../../utils/logical-size';
+
+export interface AutoFitOpts {
+  // Base size of the text (in em). Used if the text fits in the container.
+  baseSize?: number;
+
+  // Maximum size the text can have (in em)
+  maxSize?: number;
+
+  // Minimum size the text can have (in em) before scroll is enabled.
+  minSize?: number;
+}
+
+const limits = {
+  max: 10,
+};
+
+const maxNumIterations = 10;
+const tolerance = 0.001;
+
+export function autoFitText(div: HTMLDivElement, options: AutoFitOpts): number {
+  if (!div || !div.textContent) {
+    return 0;
+  }
+
+  const textElement = div;
+  textElement.style.overflowWrap = 'normal';
+
+  const setSize = function (size: number) {
+    textElement.style.fontSize = `${size}em`;
+  };
+
+  const containerElement = div.parentElement;
+  if (!containerElement) {
+    const fallbackSize = options.baseSize ?? 1;
+    setSize(fallbackSize);
+    return fallbackSize;
+  }
+
+  const containerRect = getLogicalSize(containerElement);
+  const maxHeight = containerRect.height;
+  const maxWidth = containerRect.width;
+  if (maxWidth === 0 || maxHeight === 0) {
+    // Container not yet sized - use baseSize as fallback
+    if (options.baseSize) {
+      setSize(options.baseSize);
+      return options.baseSize;
+    }
+    // Default to 1em if no baseSize specified
+    setSize(1);
+    return 1;
+  }
+
+  const fits = () => {
+    const { height, width } = getLogicalSize(textElement);
+    return height <= maxHeight && width <= maxWidth;
+  };
+
+  if (options.baseSize) {
+    setSize(options.baseSize);
+    if (fits()) {
+      return options.baseSize;
+    }
+  }
+
+  let l = 0;
+  let r = options.maxSize || limits.max;
+
+  let count = 0;
+  let lastSize = 0;
+  let lastSmallerSize = 0;
+  while (r - l > tolerance && count < maxNumIterations) {
+    count++;
+    const size = (l + r) / 2;
+
+    lastSize = size;
+
+    setSize(size);
+
+    if (fits()) {
+      // Make the text larger
+      l = size;
+      lastSmallerSize = size;
+    } else {
+      // Make the text smaller
+      r = size;
+    }
+  }
+
+  // When no size fits (e.g. Android WebViews clamp tiny fonts to a minimum
+  // size), keep the smallest size tried instead of 0em. A 0em text collapses
+  // its container, which triggers a refit at full size and an endless
+  // shrink/grow flicker loop.
+  if (!fits() && lastSmallerSize > 0) {
+    lastSize = lastSmallerSize;
+    setSize(lastSmallerSize);
+  }
+
+  // If the height of the text is too small, we could enable scrolling (using GSAP for the animation)
+  if (options.minSize && lastSize < options.minSize) {
+    setSize(options.minSize);
+  }
+
+  return lastSize;
+}
+
 export function observeTextContainerResize(
   textElement: HTMLDivElement,
   onResize: () => void

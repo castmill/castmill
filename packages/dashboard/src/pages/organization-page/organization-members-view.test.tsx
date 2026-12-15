@@ -4,6 +4,14 @@ import { I18nProvider } from '../../i18n';
 import { OrganizationMembersView } from './organization-members-view';
 import { OrganizationsService } from '../../services/organizations.service';
 import { getUser } from '../../components/auth';
+import { QuotasService } from '../../services/quotas.service';
+import { createSignal } from 'solid-js';
+import type { AddonRole } from '../../utils/addon-access';
+
+// The permissions load asynchronously, so tests can change them after render.
+const [permissions, setPermissions] = createSignal<{
+  addonRoles?: AddonRole[];
+}>({});
 
 const toastSpies = {
   success: vi.fn(),
@@ -19,6 +27,12 @@ vi.mock('../../services/organizations.service', () => ({
     removeMemberFromOrganization: vi.fn(),
     inviteUser: vi.fn(),
     getAll: vi.fn(),
+  },
+}));
+
+vi.mock('../../services/quotas.service', () => ({
+  QuotasService: {
+    getQuotaUsage: vi.fn().mockResolvedValue({}),
   },
 }));
 
@@ -52,6 +66,9 @@ const mockStore = {
     loading: false,
     selectedId: 'org-1',
     selectedName: 'Test Organization',
+  },
+  get permissions() {
+    return permissions();
   },
 };
 
@@ -273,6 +290,85 @@ describe('OrganizationMembersView - leave organization', () => {
     });
 
     expect(leaveButton).not.toBeDisabled();
+    expect(await screen.findByRole('combobox', { name: 'Role' })).toBeTruthy();
+  });
+
+  it('passes temporary access from the invite dialog to the service', async () => {
+    vi.mocked(QuotasService.getQuotaUsage).mockResolvedValue({});
+    vi.mocked(OrganizationsService.fetchMembers).mockResolvedValue({
+      count: 0,
+      data: [],
+    });
+    vi.mocked(OrganizationsService.inviteUser).mockResolvedValue({ id: 1 });
+    renderComponent();
+
+    fireEvent.click(
+      (await screen.findAllByRole('button', { name: /invite member/i })).at(-1)!
+    );
+    fireEvent.input(screen.getByLabelText('Email'), {
+      target: { value: 'support@example.com' },
+    });
+    fireEvent.change(screen.getByLabelText('Access duration'), {
+      target: { value: '3600' },
+    });
+    fireEvent.click(screen.getByText('Add'));
+
+    await waitFor(() =>
+      expect(OrganizationsService.inviteUser).toHaveBeenCalledWith(
+        'org-1',
+        'support@example.com',
+        'member',
+        3600
+      )
+    );
+  });
+
+  it('does not count a temporary admin as a permanent replacement', async () => {
+    vi.mocked(OrganizationsService.fetchMembers).mockResolvedValue({
+      count: 2,
+      data: [
+        {
+          user: { id: 'user-1', name: 'Alice' },
+          user_id: 'user-1',
+          role: 'admin',
+        },
+        {
+          user: { id: 'support', name: 'Support' },
+          user_id: 'support',
+          role: 'admin',
+          expires_at: new Date(Date.now() + 3600000).toISOString(),
+        },
+      ],
+    });
+    renderComponent();
+    expect(
+      await screen.findByRole('button', { name: /leave organization/i })
+    ).toBeDisabled();
+  });
+
+  it('disables inviting when the organization has no room for more members', async () => {
+    vi.mocked(QuotasService.getQuotaUsage).mockResolvedValue({
+      users: { used: 1, total: 1 },
+    });
+    vi.mocked(OrganizationsService.fetchMembers).mockResolvedValue({
+      count: 1,
+      data: [
+        {
+          user: { id: 'user-1', name: 'Alice', email: 'admin@example.com' },
+          user_id: 'user-1',
+          role: 'admin',
+        },
+      ],
+    });
+
+    renderComponent();
+
+    await waitFor(() => {
+      const invite = screen
+        .getAllByRole('button', { name: /invite member/i })
+        .at(-1)!;
+      expect(invite).toBeDisabled();
+    });
   });
 
   it('disables the leave button when user is the last admin', async () => {
@@ -336,5 +432,49 @@ describe('OrganizationMembersView - leave organization', () => {
         screen.queryByRole('button', { name: /leave organization/i })
       ).not.toBeInTheDocument();
     });
+  });
+});
+
+describe('OrganizationMembersView - addon roles', () => {
+  beforeEach(() => {
+    setPermissions({});
+    vi.mocked(getUser).mockReturnValue({
+      id: 'user-1',
+      name: 'Alice',
+      email: 'alice@example.com',
+    });
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('labels addon roles once the permissions load', async () => {
+    vi.mocked(OrganizationsService.fetchMembers).mockResolvedValue({
+      count: 1,
+      data: [
+        {
+          user: { id: 'user-1', name: 'Alice', email: 'alice@example.com' },
+          user_id: 'user-1',
+          role: 'reviewer',
+        },
+      ],
+    });
+
+    render(() => (
+      <I18nProvider>
+        <OrganizationMembersView
+          organizationId="org-1"
+          organizationName="Test Organization"
+          onRemove={vi.fn()}
+        />
+      </I18nProvider>
+    ));
+
+    expect(await screen.findByText('reviewer')).toBeInTheDocument();
+
+    setPermissions({ addonRoles: [{ id: 'reviewer', name: 'Reviewer' }] });
+
+    expect(await screen.findByText('Reviewer')).toBeInTheDocument();
   });
 });

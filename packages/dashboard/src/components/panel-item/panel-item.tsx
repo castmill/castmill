@@ -25,6 +25,7 @@ interface PanelItemProps {
   icon?: Component;
   disabled?: boolean;
   disabledTitle?: string;
+  end?: boolean;
 }
 
 const PanelItem: Component<PanelItemProps> = (props) => {
@@ -44,7 +45,7 @@ const PanelItem: Component<PanelItemProps> = (props) => {
           </span>
         }
       >
-        <A href={props.to} end={false} title={props.text}>
+        <A href={props.to} end={props.end ?? false} title={props.text}>
           {props.icon && <props.icon></props.icon>}
           <span>{props.text}</span>
         </A>

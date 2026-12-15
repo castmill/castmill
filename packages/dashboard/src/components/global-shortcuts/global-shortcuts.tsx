@@ -3,6 +3,10 @@ import { useNavigate, useParams } from '@solidjs/router';
 import { useKeyboardShortcuts } from '../../hooks';
 import { useI18n } from '../../i18n';
 import { store } from '../../store/store';
+import { addonAllowedForRole } from '../../utils/addon-access';
+
+/** Prefix key for "go to" navigation sequences, e.g. G then C. */
+export const NAVIGATION_PREFIX = 'G';
 
 interface GlobalShortcutsProps {
   onShowShortcuts: () => void;
@@ -14,7 +18,10 @@ interface GlobalShortcutsProps {
  * Registers global keyboard shortcuts for core pages and addon navigation.
  *
  * NAVIGATION SHORTCUTS (registered here):
- * - Core pages: channels, organization, teams (always available)
+ * - Two-key sequences: press G, then the page key (G C = Channels).
+ *   They deliberately avoid Ctrl/⌘ + letter, which the browser and OS use
+ *   (⌘C copy, ⌘P print, ⌘L address bar, ⌘D bookmark…).
+ * - Core pages: channels (C), organization (O), teams (T) (always available)
  * - Addon pages: dynamically registered from addon metadata (keyboard_shortcut field)
  *
  * Navigation shortcuts are registered here because they need to be globally available
@@ -53,7 +60,7 @@ export const GlobalShortcuts: Component<GlobalShortcutsProps> = (props) => {
 
     registerShortcut('goto-channels', {
       key: 'C',
-      ctrl: true,
+      sequence: NAVIGATION_PREFIX,
       description: () => t('shortcuts.gotoChannels'),
       category: 'navigation',
       action: () => {
@@ -67,7 +74,7 @@ export const GlobalShortcuts: Component<GlobalShortcutsProps> = (props) => {
 
     registerShortcut('goto-organization', {
       key: 'O',
-      ctrl: true,
+      sequence: NAVIGATION_PREFIX,
       description: () => t('shortcuts.gotoOrganization'),
       category: 'navigation',
       action: () => {
@@ -80,8 +87,8 @@ export const GlobalShortcuts: Component<GlobalShortcutsProps> = (props) => {
     });
 
     registerShortcut('goto-teams', {
-      key: 'G',
-      ctrl: true,
+      key: 'T',
+      sequence: NAVIGATION_PREFIX,
       description: () => t('shortcuts.gotoTeams'),
       category: 'navigation',
       action: () => {
@@ -129,14 +136,17 @@ export const GlobalShortcuts: Component<GlobalShortcutsProps> = (props) => {
       registeredAddonShortcuts = [];
 
       // Register shortcuts for each addon that has keyboard shortcut metadata
+      // and that the member's role may see. Reading the role here re-runs
+      // this effect when it changes, so the legend only lists allowed pages.
+      const role = store.permissions?.role;
       store.addons.forEach((addon) => {
-        if (addon.keyboard_shortcut) {
+        if (addon.keyboard_shortcut && addonAllowedForRole(addon, role)) {
           const shortcutId = `goto-${addon.id}`;
           registeredAddonShortcuts.push(shortcutId);
 
           registerShortcut(shortcutId, {
             key: addon.keyboard_shortcut.key,
-            ctrl: true,
+            sequence: NAVIGATION_PREFIX,
             description: () => t(addon.keyboard_shortcut!.description_key),
             category: 'navigation',
             action: () => {

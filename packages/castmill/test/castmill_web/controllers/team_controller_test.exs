@@ -35,7 +35,7 @@ defmodule CastmillWeb.TeamControllerTest do
     # Create an access token for the user. If you don't need tokens, adapt.
     access_token =
       access_token_fixture(%{
-        secret: "testuser:testpass",
+        secret: "testuser:testpass:#{System.unique_integer([:positive])}",
         user_id: user.id,
         # or true if you want them to override ACL checks
         is_root: false
@@ -52,15 +52,18 @@ defmodule CastmillWeb.TeamControllerTest do
 
   defp create_access_token(username, email) do
     user = user_fixture(%{email: email})
-    access_token_fixture(%{user_id: user.id, secret: "#{username}:testpass", is_root: false})
+
+    access_token_fixture(%{
+      user_id: user.id,
+      secret: "#{username}:#{System.unique_integer([:positive])}",
+      is_root: false
+    })
   end
 
   defp create_authenticated_conn(username, email) do
     access_token = create_access_token(username, email)
 
     build_conn()
-    # needed so route helpers work
-    |> Map.put(:endpoint, CastmillWeb.Endpoint)
     |> put_req_header("accept", "application/json")
     |> put_req_header("authorization", "Bearer #{access_token.secret}")
   end
@@ -179,7 +182,7 @@ defmodule CastmillWeb.TeamControllerTest do
       outsider_token =
         access_token_fixture(%{
           user_id: outsider_user.id,
-          secret: "outsider:testpass",
+          secret: "outsider:testpass:#{System.unique_integer([:positive])}",
           is_root: false
         })
 
@@ -645,13 +648,12 @@ defmodule CastmillWeb.TeamControllerTest do
       member_token =
         access_token_fixture(%{
           user_id: member_user.id,
-          secret: "member:self",
+          secret: "member:self:#{System.unique_integer([:positive])}",
           is_root: false
         })
 
       member_conn =
         build_conn()
-        |> Map.put(:endpoint, CastmillWeb.Endpoint)
         |> put_req_header("accept", "application/json")
         |> put_req_header("authorization", "Bearer #{member_token.secret}")
 
@@ -693,7 +695,6 @@ defmodule CastmillWeb.TeamControllerTest do
 
       acting_conn =
         build_conn()
-        |> Map.put(:endpoint, CastmillWeb.Endpoint)
         |> put_req_header("accept", "application/json")
         |> put_req_header("authorization", "Bearer #{acting_token.secret}")
 

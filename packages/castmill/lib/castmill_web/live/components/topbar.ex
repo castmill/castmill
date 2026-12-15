@@ -1,6 +1,5 @@
 defmodule CastmillWeb.Live.Admin.Topbar do
   use CastmillWeb, :html
-  use Phoenix.Component
 
   attr :current_user, :any, required: true
 

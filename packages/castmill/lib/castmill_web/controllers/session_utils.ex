@@ -88,10 +88,7 @@ defmodule CastmillWeb.SessionUtils do
   def is_network_admin?(_user), do: false
 
   defp find_blocked_organization(user) do
-    # Preload organizations if not already loaded
-    user = Castmill.Repo.preload(user, :organizations)
-
-    Enum.find(user.organizations, fn org ->
+    Enum.find(Castmill.Organizations.list_user_organizations(user.id), fn org ->
       Organization.blocked?(org)
     end)
   end

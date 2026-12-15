@@ -3,7 +3,7 @@ import { baseUrl } from '../env';
 import { HttpError } from '@castmill/ui-common';
 import { handleResponse } from './util';
 
-import { authFetch } from '../components/auth';
+import { authFetch, getAuthSession } from '../components/auth';
 export class SoleAdministratorError extends Error {
   constructor(
     public organizationName?: string,
@@ -12,6 +12,44 @@ export class SoleAdministratorError extends Error {
     super(message || 'Cannot delete account - sole administrator');
     this.name = 'SoleAdministratorError';
   }
+}
+
+/** The account is the only member of an organization with child organizations. */
+export class ChildOrganizationsError extends Error {
+  constructor(public organizationName?: string) {
+    super('Cannot delete account - organization has child organizations');
+    this.name = 'ChildOrganizationsError';
+  }
+}
+
+/**
+ * The account keeps the platform or a network running: it is a root admin,
+ * or the last admin of a network (`networkName`).
+ */
+export class AccountDeletionRefusedError extends Error {
+  constructor(
+    public reason: 'root_admin' | 'last_network_admin',
+    public networkName?: string
+  ) {
+    super(`Cannot delete account - ${reason}`);
+    this.name = 'AccountDeletionRefusedError';
+  }
+}
+
+let pendingPreferences:
+  | { session: object; userId: string; promise: Promise<UserPreferences> }
+  | undefined;
+
+async function fetchPreferences(userId: string) {
+  const response = await authFetch(
+    `${baseUrl}/dashboard/users/${userId}/preferences`,
+    { method: 'GET' }
+  );
+
+  const json = await handleResponse<{ data: UserPreferences }>(response, {
+    parse: true,
+  });
+  return json.data;
 }
 
 export const UserService = {
@@ -31,18 +69,25 @@ export const UserService = {
   },
 
   /**
-   * Get the current user's dashboard UI preferences (e.g. theme)
+   * Get the current user's dashboard UI preferences (theme and language).
+   * Concurrent calls for the same user in the same sign-in session share
+   * one request, as the theme and the language both load them when the user
+   * signs in. A new session always starts a fresh request.
    */
-  async getPreferences(userId: string) {
-    const response = await authFetch(
-      `${baseUrl}/dashboard/users/${userId}/preferences`,
-      { method: 'GET' }
-    );
-
-    const json = await handleResponse<{ data: UserPreferences }>(response, {
-      parse: true,
-    });
-    return json.data;
+  getPreferences(userId: string): Promise<UserPreferences> {
+    const session = getAuthSession();
+    if (
+      pendingPreferences?.userId !== userId ||
+      pendingPreferences.session !== session
+    ) {
+      const promise = fetchPreferences(userId).finally(() => {
+        if (pendingPreferences?.promise === promise) {
+          pendingPreferences = undefined;
+        }
+      });
+      pendingPreferences = { session, userId, promise };
+    }
+    return pendingPreferences.promise;
   },
 
   /**
@@ -87,6 +132,20 @@ export const UserService = {
           );
         }
 
+        if (errorData.error === 'has_child_organizations') {
+          throw new ChildOrganizationsError(errorData.organization_name);
+        }
+
+        if (
+          errorData.error === 'root_admin' ||
+          errorData.error === 'last_network_admin'
+        ) {
+          throw new AccountDeletionRefusedError(
+            errorData.error,
+            errorData.network_name
+          );
+        }
+
         // Handle other error types
         if (errorData.error) {
           throw new HttpError(errorData.error, response.status);
@@ -100,6 +159,8 @@ export const UserService = {
         // If it's already our custom error, re-throw it
         if (
           error instanceof SoleAdministratorError ||
+          error instanceof ChildOrganizationsError ||
+          error instanceof AccountDeletionRefusedError ||
           error instanceof HttpError
         ) {
           throw error;

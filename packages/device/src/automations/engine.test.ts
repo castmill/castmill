@@ -357,6 +357,43 @@ describe('AutomationEngine', () => {
     expect(StubAction.runs).toHaveLength(3);
   });
 
+  it('keeps cooldowns only for the loaded rules', async () => {
+    const { engine, fire, scheduler, records } = setup();
+    const internals = engine as unknown as {
+      lastAccepted: Record<string, number>;
+    };
+    const a = rule('a', 0, { cooldown_seconds: 60 });
+    const b = rule('b', 1, { cooldown_seconds: 60 });
+    engine.load(payload([{ id: 1, rules: [a, b] }]));
+    fire(0);
+    StubAction.runs[0].finish();
+    await flush();
+    engine.runNow({ id: 9, name: 'Remote', rules: [] }, rule('remote', 0));
+    StubAction.runs[1].finish();
+    await flush();
+
+    // A stays loaded: its cooldown still applies after a reload.
+    scheduler.advance(10000);
+    engine.load(payload([{ id: 1, rules: [a, b] }]));
+    expect(Object.keys(internals.lastAccepted)).toEqual(['1:a']);
+    fire(2);
+    expect(records).toContain('a:dropped:cooldown');
+
+    // Only B remains: A's and the ad-hoc firing's cooldowns are dropped.
+    engine.load(payload([{ id: 1, rules: [b] }]));
+    fire(4);
+    StubAction.runs[2].finish();
+    await flush();
+    expect(Object.keys(internals.lastAccepted)).toEqual(['1:b']);
+
+    engine.load(undefined);
+    expect(internals.lastAccepted).toEqual({});
+    engine.load(payload([{ id: 1, rules: [b] }]));
+    fire(5);
+    engine.dispose();
+    expect(internals.lastAccepted).toEqual({});
+  });
+
   it('runs "Run now" for rules that are not loaded and reports unsupported actions', () => {
     const { engine, records } = setup();
     engine.runNow({ id: 9, name: 'Remote', rules: [] }, rule('remote', 0));

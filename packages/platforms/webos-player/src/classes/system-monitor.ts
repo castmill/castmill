@@ -24,8 +24,16 @@ export interface SystemMonitorData {
   fan: FanData | null;
 }
 
-class SystemMonitor {
+export class SystemMonitor {
   private isRunning = false;
+  /**
+   * Registration still waiting for SCAP. While it is pending, later calls
+   * return at once (reading the current snapshot) instead of registering
+   * again or waiting on it, so a firmware that never answers
+   * registerSystemMonitor retains neither a handler nor a waiter per
+   * telemetry request.
+   */
+  private starting?: Promise<void>;
   private latestData: SystemMonitorData = {
     temperature: null,
     fan: null,
@@ -36,6 +44,9 @@ class SystemMonitor {
    */
   async start(): Promise<void> {
     if (this.isRunning) {
+      return;
+    }
+    if (this.starting) {
       return;
     }
 
@@ -76,14 +87,22 @@ class SystemMonitor {
       eventHandler,
     };
 
-    try {
-      await signage.registerSystemMonitor(options);
-      this.isRunning = true;
-      console.log('[SystemMonitor] Successfully started');
-    } catch (error) {
-      console.error('[SystemMonitor] Failed to start:', error);
-      throw error;
-    }
+    // No timeout here: a registration that timed out could still complete
+    // later and leave a duplicate monitor registered. `.then(ok, err)` instead
+    // of `finally` keeps this Chrome 38 safe.
+    this.starting = signage.registerSystemMonitor(options).then(
+      () => {
+        this.starting = undefined;
+        this.isRunning = true;
+        console.log('[SystemMonitor] Successfully started');
+      },
+      (error: unknown) => {
+        this.starting = undefined;
+        console.error('[SystemMonitor] Failed to start:', error);
+        throw error;
+      }
+    );
+    return this.starting;
   }
 
   /**

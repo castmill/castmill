@@ -1,0 +1,26 @@
+Castmill Andromote
+Copyright Castmill AB
+
+Parts of the screen capture and input injection code (hidden API access through
+ServiceManager/SurfaceControl/InputManager reflection, virtual display setup and
+the app_process launch technique) are adapted from scrcpy:
+
+  scrcpy - https://github.com/Genymobile/scrcpy
+  Copyright (C) 2018 Genymobile
+  Copyright (C) 2018-2025 Romain Vimont
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+This product bundles the ISRG Root X1 and ISRG Root X2 certificates published
+by Internet Security Research Group (https://letsencrypt.org/certificates/).
+
+OkHttp 3.12.13 (https://square.github.io/okhttp/) and Okio are licensed under
+the Apache License, Version 2.0.

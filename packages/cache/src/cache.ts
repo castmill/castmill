@@ -17,6 +17,10 @@
 import { Dexie } from 'dexie';
 import { StorageIntegration, StoreOptions } from './storage.integration';
 
+function redactDataUrl(url: string): string {
+  return /^data:/i.test(url) ? 'data:[redacted]' : url;
+}
+
 /*
 if ("storage" in navigator && "estimate" in navigator.storage) {
   navigator.storage.estimate().then(function (estimate) {
@@ -24,6 +28,12 @@ if ("storage" in navigator && "estimate" in navigator.storage) {
   });
 }
 */
+
+/** Items of one type in the cache and their total size in bytes. */
+export interface CacheTypeUsage {
+  items: number;
+  bytes: number;
+}
 
 export enum ItemType {
   Code = 'code',
@@ -109,43 +119,58 @@ export class Cache extends Dexie {
 
   private async syncCache() {
     const files = await this.integration.listFiles();
+    const fileUrls = new Set(files.map((file) => file.url));
     const items = await this.items.toArray();
 
+    // Remove items from cache that are not in the integration
+    for (const item of items) {
+      if (fileUrls.has(item.cachedUrl)) continue;
+
+      // The integration may have moved its files (e.g. to another
+      // directory after an app upgrade); keep items found at a new URL.
+      let relocatedUrl: string | void = undefined;
+      try {
+        relocatedUrl = await this.integration.retrieveFile(item.url);
+      } catch {
+        // Treated as missing below.
+      }
+      if (relocatedUrl && fileUrls.has(relocatedUrl)) {
+        item.cachedUrl = relocatedUrl;
+        await this.items.update(item.url, { cachedUrl: relocatedUrl });
+        continue;
+      }
+
+      // A file the integration cannot inspect yet may still exist.
+      if (this.integration.canVerifyFile?.(item.cachedUrl) === false) continue;
+
+      // The integration may have lost only its index (for example a corrupt
+      // FILE_MAP) while the native file still exists. Delete by cached URL
+      // before dropping the last metadata reference.
+      try {
+        await this.integration.deleteFile(item.cachedUrl);
+      } catch (error) {
+        console.error(
+          'Cache: Failed to delete file with missing integration metadata',
+          redactDataUrl(item.cachedUrl),
+          error
+        );
+      }
+      await this.items.delete(item.url);
+    }
+
     // Remove items from integration that are not cached anymore
+    const cachedUrls = new Set(items.map((item) => item.cachedUrl));
     for (const file of files) {
-      const existsInCache = items.some((item) => item.cachedUrl === file.url);
-      if (!existsInCache) {
+      if (!cachedUrls.has(file.url)) {
         try {
           await this.integration.deleteFile(file.url);
         } catch (error) {
           console.error(
             'Cache: Failed to delete unreferenced file',
-            file.url,
+            redactDataUrl(file.url),
             error
           );
         }
-      }
-    }
-
-    // Remove items from cache that are not in the integration
-    for (const item of items) {
-      const existsInIntegration = files.some(
-        (file) => file.url === item.cachedUrl
-      );
-      if (!existsInIntegration) {
-        // The integration may have lost only its index (for example a corrupt
-        // FILE_MAP) while the native file still exists. Delete by cached URL
-        // before dropping the last metadata reference.
-        try {
-          await this.integration.deleteFile(item.cachedUrl);
-        } catch (error) {
-          console.error(
-            'Cache: Failed to delete file with missing integration metadata',
-            item.cachedUrl,
-            error
-          );
-        }
-        await this.items.delete(item.url);
       }
     }
 
@@ -186,6 +211,17 @@ export class Cache extends Dexie {
    */
   async count(type: ItemType) {
     return this.items.where('type').equals(type).count();
+  }
+
+  /** Number of items of a given type and their total size. */
+  async usage(type: ItemType): Promise<CacheTypeUsage> {
+    // Let Dexie bulk-read the metadata when supported. A cursor round trip
+    // per item can overrun the dashboard deadline on Android WebView.
+    const items = await this.items.where('type').equals(type).toArray();
+    return {
+      items: items.length,
+      bytes: items.reduce((total, item) => total + (item.size || 0), 0),
+    };
   }
 
   /**
@@ -279,7 +315,7 @@ export class Cache extends Dexie {
       })
       .catch(async (err) => {
         // TODO: we should use the device logger instead of console.error
-        console.error('Error caching file', url, err);
+        console.error('Error caching file', redactDataUrl(url), err);
 
         // Only clean up if there was no pre-existing item we want to preserve.
         // When force-refreshing stale data, the old entry should be kept as
@@ -291,7 +327,7 @@ export class Cache extends Dexie {
               await this.del(url);
             }
           } catch (err) {
-            console.error('Error deleting item', url, err);
+            console.error('Error deleting item', redactDataUrl(url), err);
           }
         }
 
@@ -311,7 +347,7 @@ export class Cache extends Dexie {
     try {
       const { result, item: storageItem } = await this.integration.storeFile(
         url,
-        opts
+        { ...opts, type }
       );
       switch (result.code) {
         case 'SUCCESS':
@@ -347,7 +383,7 @@ export class Cache extends Dexie {
               // TODO: we probably need a counter here to avoid infinite loops
               if (result.errMsg) {
                 const requiredSpace = parseInt(result.errMsg);
-                await this.freeSpace(requiredSpace);
+                await this.freeSpace(requiredSpace, result.evictableUrls);
                 return this.storeFile(url, type, mimeType, opts);
               } else {
                 throw new Error('Not enough space, and no error message');
@@ -363,7 +399,7 @@ export class Cache extends Dexie {
           throw new Error(`Unhandled result code ${result.code}`);
       }
     } catch (err) {
-      console.error('Error caching file', url, err);
+      console.error('Error caching file', redactDataUrl(url), err);
       throw err as Error;
     }
   }
@@ -372,11 +408,29 @@ export class Cache extends Dexie {
    *
    * @param size The required extra size needed to make room for the new key.
    */
-  private async freeSpace(size: number) {
+  private async freeSpace(size: number, evictableUrls?: string[]) {
     const count = await this.items.count();
 
     if (size <= 0) {
       return;
+    }
+
+    if (evictableUrls !== undefined) {
+      const urls = new Set(evictableUrls);
+      const candidates = await this.items
+        .orderBy('timestamp')
+        .filter((item) => urls.has(item.url))
+        .toArray();
+      if (candidates.reduce((bytes, item) => bytes + item.size, 0) < size) {
+        throw new Error('Not enough eligible space to free');
+      }
+      let freedSpace = 0;
+      for (const item of candidates) {
+        await this.del(item.url);
+        freedSpace += item.size;
+        if (freedSpace >= size) return;
+      }
+      throw new Error('Could not free enough eligible space');
     }
 
     // TODO: it is possible to keep a totalSize counter and
@@ -440,7 +494,11 @@ export class Cache extends Dexie {
     try {
       await this.integration.deleteFile(key);
     } catch (error) {
-      console.error('Cache: Failed to remove invalid file', key, error);
+      console.error(
+        'Cache: Failed to remove invalid file',
+        redactDataUrl(key),
+        error
+      );
     }
   }
 

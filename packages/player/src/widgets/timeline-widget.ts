@@ -35,8 +35,10 @@ export class TimelineWidget extends Widget {
           subscriber.complete();
         };
 
+        // Playback ended: decorative motion carries on while the content
+        // transitions out, until the layer is unloaded (seek) or stopped.
         return () => {
-          this.timeline?.pause();
+          this.timeline?.pause({ coast: true });
         };
       }),
       super.play(timer$)
@@ -45,6 +47,11 @@ export class TimelineWidget extends Widget {
 
   stop() {
     this.timeline.pause();
+  }
+
+  unload() {
+    super.unload();
+    this.timeline.reset();
   }
 
   seek(offset: number): Observable<[number, number]> {

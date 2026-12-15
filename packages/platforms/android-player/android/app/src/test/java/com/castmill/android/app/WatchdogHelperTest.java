@@ -1,5 +1,11 @@
 package com.castmill.android.app;
 
+import android.content.pm.PackageManager;
+import android.content.Intent;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.doThrow;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -71,5 +77,33 @@ public class WatchdogHelperTest {
 
         // Should not throw
         WatchdogHelper.disableWatchdog(mockContext);
+    }
+
+    @Test
+    public void testLaunchWatchdog_startsInstalledWatchdog() {
+        Context mockContext = mock(Context.class);
+        PackageManager pm = mock(PackageManager.class);
+        Intent launch = new Intent(Intent.ACTION_MAIN);
+        when(mockContext.getPackageManager()).thenReturn(pm);
+        when(pm.getLaunchIntentForPackage("com.castmill.android.watchdog")).thenReturn(launch);
+
+        assertTrue(WatchdogHelper.launchWatchdog(mockContext));
+
+        verify(mockContext).startActivity(launch);
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, launch.getFlags());
+    }
+
+    @Test
+    public void testLaunchWatchdog_falseWhenMissingOrFailing() {
+        Context mockContext = mock(Context.class);
+        PackageManager pm = mock(PackageManager.class);
+        when(mockContext.getPackageManager()).thenReturn(pm);
+
+        assertFalse(WatchdogHelper.launchWatchdog(mockContext));
+        verify(mockContext, never()).startActivity(any());
+
+        when(pm.getLaunchIntentForPackage(any())).thenReturn(new Intent());
+        doThrow(new SecurityException("blocked")).when(mockContext).startActivity(any());
+        assertFalse(WatchdogHelper.launchWatchdog(mockContext));
     }
 }

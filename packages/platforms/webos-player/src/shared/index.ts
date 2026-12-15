@@ -4,3 +4,4 @@ export * from './websocket';
 export * from './native-url';
 export * from './log';
 export { applyWebosOrientation } from './orientation';
+export { getWebosHardwareCapabilities } from './hardware-capabilities';

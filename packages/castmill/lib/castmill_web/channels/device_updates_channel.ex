@@ -12,6 +12,9 @@ defmodule CastmillWeb.DeviceUpdatesChannel do
     Logger.info("User #{user.id} is joining device_updates channel for device #{device_id}")
 
     if authorized?(user.id, device_id) do
+      # The dashboard's list or page was loaded before this join: send the
+      # current status so a change in between isn't lost.
+      send(self(), :push_status)
       send(self(), :sync_orientation)
       {:ok, assign(socket, :device_id, device_id)}
     else
@@ -35,16 +38,66 @@ defmodule CastmillWeb.DeviceUpdatesChannel do
 
   # Handle broadcasted messages from the device channel via PubSub
   @impl true
-  def handle_info(:sync_orientation, socket) do
+  def handle_info(message, socket) do
+    if authorized?(socket.assigns.user.id, socket.assigns.device_id) do
+      handle_authorized_info(message, socket)
+    else
+      {:stop, :normal, socket}
+    end
+  end
+
+  defp handle_authorized_info(:sync_orientation, socket) do
     {:noreply, sync_orientation(socket)}
   end
 
-  def handle_info(%{online: true}, socket) do
+  defp handle_authorized_info(:push_status, socket) do
+    case Devices.get_device(socket.assigns.device_id) do
+      nil ->
+        {:noreply, socket}
+
+      device ->
+        # Same rule as the device list: online only with a recent heartbeat.
+        [device] = Devices.set_devices_online([device])
+
+        push(socket, "device:status", %{
+          device_id: device.id,
+          online: device.online,
+          last_online: device.last_online,
+          # A first report that arrived before this channel was joined.
+          displays_report: device.displays_report
+        })
+
+        {:noreply, assign(socket, :online, device.online)}
+    end
+  end
+
+  defp handle_authorized_info(%{online: true, last_online: last_online}, socket) do
+    push(socket, "device:status", %{
+      device_id: socket.assigns.device_id,
+      online: true,
+      last_online: last_online
+    })
+
+    {:noreply, sync_orientation(assign(socket, :online, true))}
+  end
+
+  defp handle_authorized_info(%{online: false, last_online: last_online}, socket) do
+    push(socket, "device:status", %{
+      device_id: socket.assigns.device_id,
+      online: false,
+      last_online: last_online,
+      orientation_status: nil
+    })
+
+    {:noreply, assign(socket, online: false, orientation_status: nil)}
+  end
+
+  defp handle_authorized_info(%{online: true}, socket) do
     push(socket, "device:status", %{device_id: socket.assigns.device_id, online: true})
     {:noreply, sync_orientation(assign(socket, :online, true))}
   end
 
-  def handle_info(%{online: false}, socket) do
+  defp handle_authorized_info(%{online: false}, socket) do
     push(socket, "device:status", %{
       device_id: socket.assigns.device_id,
       online: false,
@@ -55,7 +108,7 @@ defmodule CastmillWeb.DeviceUpdatesChannel do
   end
 
   # We need to verify if the user is authorized to access this device.
-  def handle_info(%{orientation: orientation}, socket) do
+  defp handle_authorized_info(%{orientation: orientation}, socket) do
     push(socket, "device:status", %{
       device_id: socket.assigns.device_id,
       orientation: orientation
@@ -64,7 +117,7 @@ defmodule CastmillWeb.DeviceUpdatesChannel do
     {:noreply, assign(socket, :orientation_status, nil)}
   end
 
-  def handle_info(%{orientation_status: report}, socket) do
+  defp handle_authorized_info(%{orientation_status: report}, socket) do
     push(socket, "device:status", %{
       device_id: socket.assigns.device_id,
       orientation_status: report
@@ -73,10 +126,39 @@ defmodule CastmillWeb.DeviceUpdatesChannel do
     {:noreply, assign(socket, :orientation_status, report)}
   end
 
-  def handle_info(%{info: info}, socket) do
+  defp handle_authorized_info(%{info: info}, socket) do
     push(socket, "device:status", %{device_id: socket.assigns.device_id, info: info})
     {:noreply, sync_orientation(socket)}
   end
+
+  # Castmill OS updates: the device's last report and its override.
+  defp handle_authorized_info(%{os_status: os_status}, socket) do
+    push(socket, "device:status", %{device_id: socket.assigns.device_id, os_status: os_status})
+    {:noreply, socket}
+  end
+
+  defp handle_authorized_info(%{os_update: os_update}, socket) do
+    push(socket, "device:status", %{device_id: socket.assigns.device_id, os_update: os_update})
+    {:noreply, socket}
+  end
+
+  # Castmill OS: the outputs and video walls the device's PC reported.
+  defp handle_authorized_info(%{displays_report: report}, socket) do
+    push(socket, "device:status", %{
+      device_id: socket.assigns.device_id,
+      displays_report: report
+    })
+
+    {:noreply, socket}
+  end
+
+  # Andromote installation/session status (see Castmill.Andromote.status/1).
+  defp handle_authorized_info(%{andromote: status}, socket) do
+    push(socket, "andromote:status", status)
+    {:noreply, socket}
+  end
+
+  defp handle_authorized_info(_message, socket), do: {:noreply, socket}
 
   defp sync_orientation(socket) do
     device = Devices.get_device(socket.assigns.device_id)

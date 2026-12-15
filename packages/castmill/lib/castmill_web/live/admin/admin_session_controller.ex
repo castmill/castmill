@@ -14,7 +14,9 @@ defmodule CastmillWeb.AdminSessionController do
 
     case Accounts.get_user_by_access_token(token, ip) do
       {:ok, %{is_root: true} = user} ->
-        if AdminPasskeys.root_user?(user) && !AdminPasskeys.enrolled?(user.id) do
+        # The token lookup adds `is_root` to the user struct; check the user itself.
+        if AdminPasskeys.root_user?(Map.delete(user, :is_root)) &&
+             !AdminPasskeys.enrolled?(user.id) do
           conn
           |> put_flash(:info, "Register your first admin passkey to continue.")
           |> UserAuth.start_enrollment(user)

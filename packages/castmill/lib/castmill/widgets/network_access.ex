@@ -269,6 +269,7 @@ defmodule Castmill.Widgets.NetworkAccess do
   defp transaction(network_id, widget_id, change) do
     Repo.transaction(fn ->
       with {:ok, id} <- cast_widget_id(widget_id),
+           :ok <- lock_network(network_id),
            _ <- lock(id),
            %Widget{} = widget <- get_managed_widget(network_id, id),
            :ok <- change.(widget),
@@ -280,6 +281,56 @@ defmodule Castmill.Widgets.NetworkAccess do
         _ -> Repo.rollback(:not_found)
       end
     end)
+  end
+
+  @doc """
+  Key-share locks a network's organizations (id order), then the network, for
+  the current transaction (`lock_owners/2`).
+
+  Access policy rows and network widgets reference the network and its
+  organizations, and deleting the network (`Networks.delete_network/1`) locks
+  them in this global order before its widgets. Callers take these locks before
+  any write referencing the network or locking a widget (inserting a network
+  widget, an access change), so a concurrent deletion waits instead of
+  deadlocking.
+  """
+  def lock_network(network_id), do: lock_owners([], [network_id])
+
+  @doc """
+  Key-share locks, for the current transaction and in the global lock order,
+  the given organizations and every organization of the given networks (id
+  order), then the networks (id order), after a shared lock on the networks'
+  organization sets (`Castmill.Networks.lock_organization_set/2`). `nil` ids
+  are ignored.
+
+  Deleting an organization or a network locks it (a network: its organizations
+  first) before the widgets it owns, so a writer that locks a widget and then
+  references or moves it between owners takes these locks first.
+  """
+  def lock_owners(organization_ids, network_ids) do
+    organization_ids = Enum.reject(organization_ids, &is_nil/1)
+    network_ids = Enum.reject(network_ids, &is_nil/1)
+
+    # Organizations created in the networks after this are not locked below.
+    Castmill.Networks.lock_organization_set(network_ids, :shared)
+
+    from(o in Organization,
+      where: o.id in ^organization_ids or o.network_id in ^network_ids,
+      order_by: o.id,
+      lock: "FOR KEY SHARE",
+      select: o.id
+    )
+    |> Repo.all()
+
+    from(n in Castmill.Networks.Network,
+      where: n.id in ^network_ids,
+      order_by: n.id,
+      lock: "FOR KEY SHARE",
+      select: n.id
+    )
+    |> Repo.all()
+
+    :ok
   end
 
   defp lock(id) do

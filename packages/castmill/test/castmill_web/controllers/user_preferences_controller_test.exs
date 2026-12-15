@@ -102,5 +102,51 @@ defmodule CastmillWeb.UserPreferencesControllerTest do
       assert json_response(conn, 403)
       assert Accounts.get_user_preferences(Accounts.get_user(other.id)) == %{}
     end
+
+    test "stores the locale next to the theme", %{conn: conn, user: user} do
+      {:ok, _} = Accounts.update_user_preferences(user, %{"theme" => "light"})
+
+      conn =
+        put(conn, "/dashboard/users/#{user.id}/preferences", %{
+          "preferences" => %{"locale" => "ar"}
+        })
+
+      assert json_response(conn, 200) == %{"data" => %{"theme" => "light", "locale" => "ar"}}
+
+      conn = get(conn, "/dashboard/users/#{user.id}/preferences")
+      assert json_response(conn, 200) == %{"data" => %{"theme" => "light", "locale" => "ar"}}
+    end
+
+    test "accepts every dashboard language", %{user: user} do
+      for locale <- ~w(en es sv de fr zh ar ko ja) do
+        assert {:ok, updated} = Accounts.update_user_preferences(user, %{"locale" => locale})
+        assert Accounts.get_user_preferences(updated)["locale"] == locale
+      end
+
+      assert Accounts.supported_locales() == ~w(en es sv de fr zh ar ko ja)
+    end
+
+    test "rejects unknown locales and changes nothing", %{conn: conn, user: user} do
+      for locale <- ["pt", "EN", "en-US", "", 1, nil] do
+        conn =
+          put(conn, "/dashboard/users/#{user.id}/preferences", %{
+            "preferences" => %{"theme" => "light", "locale" => locale}
+          })
+
+        assert json_response(conn, 422)
+      end
+
+      assert Accounts.get_user_preferences(Accounts.get_user(user.id)) == %{}
+    end
+
+    test "updates the theme and the locale at once", %{conn: conn, user: user} do
+      conn =
+        put(conn, "/dashboard/users/#{user.id}/preferences", %{
+          "preferences" => %{"theme" => "light", "locale" => "sv", "unknown" => "x"}
+        })
+
+      assert json_response(conn, 200) == %{"data" => %{"theme" => "light", "locale" => "sv"}}
+      refute Map.has_key?(Accounts.get_user(user.id).meta["preferences"], "unknown")
+    end
   end
 end

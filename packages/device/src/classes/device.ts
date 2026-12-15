@@ -1,4 +1,11 @@
 import { EventEmitter } from 'eventemitter3';
+import {
+  DEFAULT_SERVERS,
+  getDefaultServer,
+  normalizeServerUrl,
+  remoteOrigin,
+  type DeviceServer,
+} from './servers';
 import { Channel as PhoenixChannel, Socket } from 'phoenix';
 import {
   Player,
@@ -11,6 +18,8 @@ import {
   PlayerGlobals,
   VideoPlaybackControllerFactory,
   isDebugOverlayEnabled,
+  createIdleEffect,
+  type IdleEffect,
 } from '@castmill/player';
 import {
   ResourceManager,
@@ -26,8 +35,21 @@ import {
   TimerEntry,
   WeekDay,
   isOrientation,
+  TelemetryData,
+  DeviceTelemetryData,
+  CacheUsage,
+  OsUpdateTarget,
+  UpdateTarget,
+  DisplaysLayout,
+  WifiStatus,
+  HardwareCapabilities,
 } from '../interfaces/machine';
 import { getCastmillIntro } from './intro';
+import {
+  detectHardwareCapabilities,
+  mergeHardwareCapabilities,
+} from './hardware-capabilities';
+import idleLogo from '../assets/castmill-logo-transparent.png';
 import { Channel, JsonChannel } from './channel';
 import { Schema } from '../interfaces';
 import { JsonMedia } from '../interfaces/json-media';
@@ -40,7 +62,9 @@ import {
 } from './logger';
 import { TimerManager } from './timer-manager';
 import { OrientationManager } from './orientation';
+import { ControlConnection, reconnectDelay } from './control-connection';
 import { showDeviceToast } from './device-toast';
+import { getWidgetTemplateMedias } from './template-medias';
 import {
   AutomationDebugOverlay,
   AutomationEngine,
@@ -53,11 +77,31 @@ import {
   type DeviceRule,
 } from '../automations';
 
-const HEARTBEAT_INTERVAL = 1000 * 30; // 30 seconds
+// Castmill OS: how often the OS update status is checked (sent when it changes).
+const OS_UPDATE_STATUS_INTERVAL = 1000 * 30;
+// While an update is being installed or activated, and for a while after
+// Castmill sent a new target: the dashboard shows the progress.
+const OS_UPDATE_BUSY_INTERVAL = 1000 * 3;
+const OS_UPDATE_WATCH_AFTER_TARGET = 1000 * 120;
+// How often a Castmill OS device checks its PC's outputs and video walls:
+// a change of layout is confirmed or undone within 90 seconds.
+const DISPLAYS_REPORT_INTERVAL = 1000 * 10;
+// Retries of an OS target the bridge rejected: 5 s doubling up to 5 min,
+// 10 attempts (about half an hour).
+const OS_UPDATE_RETRY_DELAY = 1000 * 5;
+const OS_UPDATE_RETRY_MAX_DELAY = 1000 * 60 * 5;
+const OS_UPDATE_RETRIES = 10;
 const DEFAULT_MAX_LOGS = 100;
-const MAX_RECONNECT_DELAY_MS = 60_000; // 60 seconds max delay between reconnect attempts
 const DEFAULT_FETCH_TIMEOUT_MS = 5000;
 const PROGRAMMING_LOOP_INTERVAL_MS = 5000;
+// How long queueing a playlist waits for the fixed media of its widget
+// templates (e.g. carousel photos on other hosts); the rest keeps caching.
+const TEMPLATE_MEDIA_WAIT_MS = 10000;
+// How often the idle effect checks for content, and how many checks in a row
+// must find none before it shows. The delay bridges the short gaps while one
+// playlist ends and the next one is queued.
+const IDLE_CHECK_INTERVAL_MS = 1000;
+const IDLE_EMPTY_CHECKS = 3;
 /** Automations (clock occurrences) are refreshed at least daily. */
 const AUTOMATIONS_REFRESH_MS = 24 * 60 * 60 * 1000;
 const AUTOMATIONS_DEBUG_INTERVAL_MS = 1000;
@@ -100,14 +144,33 @@ const AUTH_ERROR_UNAUTHORIZED = 'unauthorized';
 
 // Exponential backoff for socket reconnection
 // Returns delay in ms: 1s, 2s, 4s, 8s, …, capped at 60s
-const getReconnectDelay = (tries: number): number => {
-  return Math.min(
-    1000 * Math.pow(2, Math.max(tries - 1, 0)),
-    MAX_RECONNECT_DELAY_MS
-  );
-};
+const getReconnectDelay = reconnectDelay;
 
 const supportedDebugModes = ['remote', 'local', 'none'];
+
+const getMonotonicNow = () =>
+  typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+
+/** Chromium's non-standard `performance.memory`, when exposed. */
+const getHeapUsage = () => {
+  const memory =
+    typeof performance !== 'undefined'
+      ? (
+          performance as Performance & {
+            memory?: { usedJSHeapSize?: number; jsHeapSizeLimit?: number };
+          }
+        ).memory
+      : undefined;
+  const usedBytes = memory?.usedJSHeapSize;
+  const limitBytes = memory?.jsHeapSizeLimit;
+  return typeof usedBytes === 'number' &&
+    typeof limitBytes === 'number' &&
+    limitBytes > 0
+    ? { usedBytes, limitBytes }
+    : undefined;
+};
 
 export enum Status {
   Registering = 'registering',
@@ -120,6 +183,13 @@ export type ServerConnectionStatus =
   | 'connected'
   | 'disconnected';
 
+/** The playlist the device is playing, and the channel scheduling it. */
+export interface PlaybackInfo {
+  playlist: string;
+  /** Missing for automation content, which no channel schedules. */
+  channel?: string;
+}
+
 export interface DeviceIdentity {
   id: string;
   name: string;
@@ -130,6 +200,30 @@ class RecoveryBlockedError extends Error {
     super('Device recovery blocked for security reasons');
     this.name = 'RecoveryBlockedError';
   }
+}
+
+/**
+ * Wraps a rejection value in an Error. Platform APIs such as SCAP reject with
+ * plain `{ errorCode, errorText }` objects, so their text and code form the
+ * message and the original value is kept as `cause`.
+ */
+export function toError(error: unknown): Error {
+  if (error instanceof Error) return error;
+  let message = String(error);
+  if (error && typeof error === 'object') {
+    const { errorText, errorCode } = error as {
+      errorText?: unknown;
+      errorCode?: unknown;
+    };
+    const parts = [errorText, errorCode].filter(
+      (value) =>
+        (typeof value === 'string' && value !== '') || typeof value === 'number'
+    );
+    if (parts.length) message = parts.join(' ');
+  }
+  const failure = new Error(message);
+  (failure as Error & { cause?: unknown }).cause = error;
+  return failure;
 }
 
 export interface DeviceMessage {
@@ -148,6 +242,11 @@ export interface DeviceCommand {
     | 'update_firmware'
     | 'shutdown'
     | 'device_removed';
+  /**
+   * For `update_app` and `update_firmware`: the version to install, or none
+   * when the update host has none for the device (see `UpdateTarget`).
+   */
+  target?: UpdateTarget | null;
 }
 
 export interface ChannelUpdatedMessage {
@@ -270,10 +369,16 @@ const toChannels = (rawChannels: unknown): Channel[] | undefined => {
  */
 export class Device extends EventEmitter {
   private closing = false;
+  private readonly startedAt = getMonotonicNow();
+  private connectedAt?: number;
   private maintenanceToastDelayMs = MAINTENANCE_TOAST_DELAY_MS;
   private cache: CacheBackend;
   private resourceManager?: ResourceManager;
   private contentQueue?: Playlist;
+  /** Fingerprint of the JSON playlist each programming layer plays. */
+  private programmingPlaylists = new WeakMap<Layer, string>();
+  /** What each queued layer plays, for the menu's status. */
+  private playbackSources = new WeakMap<Layer, PlaybackInfo>();
   private player?: Player;
   private channels: Channel[] = [];
   private channelIndex = 0;
@@ -285,12 +390,17 @@ export class Device extends EventEmitter {
   private errorReporter: DeviceErrorReporter;
   private logDiv?: HTMLDivElement;
   private socket?: Socket;
+  private controlConnection?: ControlConnection;
+  private cancelLogin?: () => void;
   private timerManager: TimerManager;
   private playerContainer?: HTMLElement;
   private timerOffOverlay?: HTMLDivElement;
   private recoveryWatcherRunning = false;
   private orientationManager: OrientationManager;
   private renderer?: Renderer;
+  private idleEffect?: IdleEffect;
+  private idleTimer?: ReturnType<typeof setInterval>;
+  private idleEmptyChecks = 0;
   private automationRegistry: AutomationRegistry;
   private automationEngine?: AutomationEngine;
   private automationPlayback?: DevicePlaybackHost;
@@ -298,6 +408,14 @@ export class Device extends EventEmitter {
   private automationsRefresh?: ReturnType<typeof setTimeout>;
   private automationsDebug?: AutomationDebugOverlay;
   private automationsDebugTimer?: ReturnType<typeof setInterval>;
+  private osUpdateTarget?: OsUpdateTarget;
+  private osUpdateRetry?: ReturnType<typeof setTimeout>;
+  private stopOsUpdateReports?: () => void;
+  private watchOsUpdate?: () => void;
+  private stopDisplaysReports?: () => void;
+  private stopCapabilityUpdates?: () => void;
+  // The credentials whose device info was reported after logging in.
+  private reportedCredentials?: Credentials;
   private automationsLoad?: Promise<void>;
   private automationsLoadQueued = false;
   private wakeProgramming?: () => void;
@@ -306,6 +424,7 @@ export class Device extends EventEmitter {
   // hosted at the same domain as this device and accessible through a relative path.
   // Hence, the default value is an empty string.
   private baseUrl = '';
+  private fixedServer = false;
 
   public id?: string;
   public name?: string;
@@ -319,14 +438,28 @@ export class Device extends EventEmitter {
         maxItems?: number;
       };
       cacheBackend?: CacheBackend;
+      bypassMediaCache?: (url: string) => boolean;
       viewport?: Viewport;
       transport?: new (endpoint: string) => object;
       createVideoPlaybackController?: VideoPlaybackControllerFactory;
+      /** Report an interrupted player session on the next startup. */
+      reportUnexpectedExit?: boolean;
       /**
        * Automation sources and actions supported by this player. Defaults to
        * the clock source and the interrupt action.
        */
       automationRegistry?: AutomationRegistry;
+      /**
+       * Servers offered in the device menu. Defaults to `DEFAULT_SERVERS`;
+       * the server marked `default` (or the first one) is used until another
+       * is selected.
+       */
+      servers?: readonly DeviceServer[];
+      /**
+       * Set to false when the player decides the server itself (legacy
+       * adapter), so the device menu does not offer server selection.
+       */
+      serverSelection?: boolean;
     }
   ) {
     super();
@@ -334,7 +467,9 @@ export class Device extends EventEmitter {
       opts?.automationRegistry || createDefaultRegistry();
 
     this.logger.setLogger(new NullLogger());
-    this.errorReporter = new DeviceErrorReporter();
+    this.errorReporter = new DeviceErrorReporter(undefined, {
+      trackSession: opts?.reportUnexpectedExit,
+    });
     this.errorReporter.enableRuntimeCapture();
     this.orientationManager = new OrientationManager(this.integration, () => {
       if (this.opts?.viewport) this.renderer?.setViewport(this.opts.viewport);
@@ -345,6 +480,7 @@ export class Device extends EventEmitter {
         if (this.player) {
           await this.player.stop();
         }
+        this.stopIdleEffect();
         this.showTimerOffOverlay();
       },
       onTurnOn: () => {
@@ -365,7 +501,15 @@ export class Device extends EventEmitter {
     //this.contentQueue.add(intro);
   }
 
+  /**
+   * @param baseUrl - A fixed server (the legacy adapter's embedding player
+   * or the server hosting the player decides it). The menu then does not
+   * offer server selection. Credentials saved for another server are removed
+   * so they are never sent to this one.
+   */
   async init(baseUrl?: string) {
+    this.fixedServer = baseUrl !== undefined;
+    if (baseUrl !== undefined) await this.pinServer(baseUrl);
     this.baseUrl = baseUrl ?? (await this.getBaseUrl());
     try {
       await this.orientationManager.restore();
@@ -381,6 +525,8 @@ export class Device extends EventEmitter {
   getPlayerGlobals(): PlayerGlobals {
     return {
       target: 'poster',
+      baseUrl: this.baseUrl,
+      recoverStalledPlayback: true,
       reportError: (report) => this.errorReporter.report(report),
       createVideoPlaybackController: this.opts?.createVideoPlaybackController,
     };
@@ -391,7 +537,7 @@ export class Device extends EventEmitter {
       return 'not-initialized';
     }
 
-    return this.socket.isConnected() ? 'connected' : 'disconnected';
+    return this.controlConnection?.isHealthy() ? 'connected' : 'disconnected';
   }
 
   async refreshIdentity(): Promise<DeviceIdentity> {
@@ -460,11 +606,16 @@ export class Device extends EventEmitter {
     this.resourceManager = new ResourceManager(this.cache, {
       authToken: device.token,
       authOrigins: [this.baseUrl],
+      bypassMediaCache: this.opts?.bypassMediaCache,
     });
 
     await this.resourceManager.init();
 
-    this.contentQueue = new Playlist('content-queue', this.resourceManager);
+    this.contentQueue = new Playlist(
+      'content-queue',
+      this.resourceManager,
+      this.getPlayerGlobals()
+    );
 
     this.initialChannelsLoad = this.fetchChannels(device.id, 1000).then(
       (channels) => {
@@ -483,6 +634,7 @@ export class Device extends EventEmitter {
     this.playerContainer = el;
     await this.orientationManager.ready();
     const content = this.orientationManager.attach(el);
+    this.startIdleEffect(content);
     const renderer = new Renderer(content);
     this.renderer = renderer;
     this.player = new Player(
@@ -491,6 +643,18 @@ export class Device extends EventEmitter {
       this.opts?.viewport,
       this.errorReporter
     );
+
+    let retireScheduled = false;
+    this.player.on('time', () => {
+      if (retireScheduled || !this.contentQueue || this.contentQueue.length < 2)
+        return;
+      retireScheduled = true;
+      // Restart outside of the timer callback that is emitting.
+      setTimeout(() => {
+        retireScheduled = false;
+        this.retireFinishedProgramming();
+      }, 0);
+    });
 
     this.startAutomations(device.id, content);
 
@@ -531,7 +695,8 @@ export class Device extends EventEmitter {
             const jsonPlaylist: JsonPlaylist | void =
               await this.resourceManager.getData(
                 `${this.baseUrl}/devices/${device.id}/playlists/${entry.playlist}`,
-                1000
+                // A notification can arrive immediately after the last fetch.
+                0
               );
 
             // Check if channels changed while we were fetching - if so, discard this content
@@ -539,9 +704,13 @@ export class Device extends EventEmitter {
               continue;
             }
 
-            if (jsonPlaylist) {
-              const medias = this.getPlaylistMedias(jsonPlaylist);
-              await this.cacheMedias(medias);
+            if (jsonPlaylist && this.isOnlyQueuedContent(jsonPlaylist)) {
+              // The single queued layer already loops this content, so its
+              // own transitions (including last -> first) run uninterrupted.
+              // Changed content (e.g. a playlist_updated missed while offline)
+              // is queued below and plays after the current pass.
+            } else if (jsonPlaylist) {
+              await this.cachePlaylistMedias(jsonPlaylist);
 
               // Check again after caching
               if (this.channelGeneration !== currentGeneration) {
@@ -550,7 +719,8 @@ export class Device extends EventEmitter {
 
               const enqueued = await this.enqueueProgramming(
                 jsonPlaylist,
-                currentGeneration
+                currentGeneration,
+                calendar.attrs.name
               );
               if (!enqueued) continue;
             }
@@ -574,13 +744,49 @@ export class Device extends EventEmitter {
   }
 
   /**
+   * Shows Castmill's idle effect instead of a blank screen while there is no
+   * content to play: before the first playlist is ready, and when nothing is
+   * scheduled. It sits below the player's layers and hides as soon as content
+   * is queued.
+   */
+  private startIdleEffect(container: HTMLElement) {
+    this.stopIdleEffect();
+    const effect = createIdleEffect(document, { logoUrl: idleLogo });
+    container.insertBefore(effect.el, container.firstChild);
+    this.idleEffect = effect;
+    this.idleEmptyChecks = IDLE_EMPTY_CHECKS;
+    this.idleTimer = setInterval(
+      () => this.updateIdleEffect(),
+      IDLE_CHECK_INTERVAL_MS
+    );
+  }
+
+  private updateIdleEffect() {
+    if (!this.idleEffect) return;
+    if (this.contentQueue && this.contentQueue.length > 0) {
+      this.idleEmptyChecks = 0;
+    } else if (this.idleEmptyChecks < IDLE_EMPTY_CHECKS) {
+      this.idleEmptyChecks++;
+    }
+    this.idleEffect.setVisible(this.idleEmptyChecks >= IDLE_EMPTY_CHECKS);
+  }
+
+  private stopIdleEffect() {
+    clearInterval(this.idleTimer);
+    this.idleTimer = undefined;
+    this.idleEffect?.destroy();
+    this.idleEffect = undefined;
+  }
+
+  /**
    * Adds a playlist of normal programming to the content queue and plays it.
    * Content is discarded when the channels changed while it was prepared, or
    * while an automation interrupts playback.
    */
   private async enqueueProgramming(
     jsonPlaylist: JsonPlaylist,
-    generation = this.channelGeneration
+    generation = this.channelGeneration,
+    channel?: string
   ): Promise<boolean> {
     if (!this.resourceManager || !this.contentQueue || !this.player)
       return false;
@@ -588,7 +794,7 @@ export class Device extends EventEmitter {
       jsonPlaylist,
       this.resourceManager,
       this.automationPlayback
-        ? this.automationPlayback.programmingGlobals(jsonPlaylist)
+        ? this.automationPlayback.programmingGlobals(jsonPlaylist, channel)
         : this.getPlayerGlobals()
     );
 
@@ -604,16 +810,81 @@ export class Device extends EventEmitter {
     }
 
     this.contentQueue.add(layer);
+    this.programmingPlaylists.set(layer, JSON.stringify(jsonPlaylist));
+    this.playbackSources.set(layer, {
+      playlist: jsonPlaylist.name,
+      channel,
+    });
+    this.updateIdleEffect();
 
     this.player.play({ loop: true });
-
-    const onEnd = () => {
-      this.contentQueue!.remove(layer);
-      layer.off('end', onEnd);
-    };
-
-    layer.on('end', onEnd);
     return true;
+  }
+
+  /**
+   * Removes queued programming that finished its pass: once playback enters
+   * a later layer, the layers before it are dropped and playback restarts on
+   * the remaining queue at the same position. Otherwise the queue never
+   * shrinks, so the device would alternate between old and new content
+   * forever and stop fetching programming.
+   */
+  private retireFinishedProgramming() {
+    const queue = this.contentQueue;
+    const player = this.player;
+    if (
+      !queue ||
+      !player ||
+      queue.length < 2 ||
+      this.automationPlayback?.interrupted
+    ) {
+      return;
+    }
+    const time = queue.time;
+    const { index, start } = this.queuePosition(queue);
+    if (index === 0) return;
+    const retired = queue.layers.slice(0, index);
+    if (!retired.every((layer) => this.programmingPlaylists.has(layer))) {
+      return;
+    }
+    // Player.play() is ignored while playback runs, so stop first; the old
+    // timer would otherwise overwrite the rebased time.
+    player.stop();
+    retired.forEach((layer) => {
+      queue.remove(layer);
+      this.programmingPlaylists.delete(layer);
+      this.renderer?.discard(layer);
+    });
+    queue.time = Math.max(0, time - start);
+    player.play({ loop: true });
+    this.wakeProgramming?.();
+  }
+
+  /** The queued layer playing at the queue's time, and where it starts. */
+  private queuePosition(queue: Playlist): { index: number; start: number } {
+    let start = 0;
+    let index = 0;
+    for (; index < queue.length - 1; index++) {
+      const end = start + queue.layers[index].duration();
+      if (!(queue.time >= end)) break;
+      start = end;
+    }
+    return { index, start };
+  }
+
+  /** The playlist being played and its channel, if anything plays. */
+  getPlaybackInfo(): PlaybackInfo | undefined {
+    const queue = this.contentQueue;
+    if (!queue || queue.length === 0) return undefined;
+    const layer = queue.layers[this.queuePosition(queue).index];
+    return this.playbackSources.get(layer) ?? { playlist: layer.name };
+  }
+
+  /** Whether the only queued layer plays exactly this JSON playlist. */
+  private isOnlyQueuedContent(jsonPlaylist: JsonPlaylist): boolean {
+    const queue = this.contentQueue;
+    if (!queue || queue.length !== 1) return false;
+    const queued = this.programmingPlaylists.get(queue.layers[0]);
+    return queued !== undefined && queued === JSON.stringify(jsonPlaylist);
   }
 
   private startAutomations(deviceId: string, container: HTMLElement) {
@@ -621,11 +892,20 @@ export class Device extends EventEmitter {
       player: () => this.player,
       queue: () => this.contentQueue,
       loadPlaylist: (playlistId) => this.loadAutomationPlaylist(playlistId),
-      createLayer: async (json, globals) =>
-        Layer.fromPlaylist(json, this.resourceManager!, globals),
+      createLayer: async (json, globals) => {
+        const layer = await Layer.fromPlaylist(
+          json,
+          this.resourceManager!,
+          globals
+        );
+        this.playbackSources.set(layer, { playlist: json.name });
+        return layer;
+      },
       playerGlobals: () => this.getPlayerGlobals(),
       clearPlayback: () => this.clearPlayback(),
-      enqueueProgramming: (json) => this.enqueueProgramming(json),
+      enqueueProgramming: (json, channel) =>
+        this.enqueueProgramming(json, this.channelGeneration, channel),
+      onContentQueued: () => this.updateIdleEffect(),
       rewindProgramming: (pendingPlaylists) => {
         if (!this.channels.length) return;
         this.channelIndex =
@@ -739,7 +1019,7 @@ export class Device extends EventEmitter {
         1000
       );
     if (jsonPlaylist) {
-      await this.cacheMedias(this.getPlaylistMedias(jsonPlaylist));
+      await this.cachePlaylistMedias(jsonPlaylist);
     }
     return jsonPlaylist;
   }
@@ -856,7 +1136,7 @@ export class Device extends EventEmitter {
   }
 
   reportStartupError(error: unknown): void {
-    const failure = error instanceof Error ? error : new Error(String(error));
+    const failure = toError(error);
     this.logger.error(
       `Device player failed to start: ${failure.stack || failure.message}`
     );
@@ -866,6 +1146,14 @@ export class Device extends EventEmitter {
 
   async stop() {
     this.closing = true;
+    this.controlConnection?.stop();
+    this.cancelLogin?.();
+    clearTimeout(this.osUpdateRetry);
+    this.stopOsUpdateReports?.();
+    this.stopDisplaysReports?.();
+    this.stopCapabilityUpdates?.();
+    this.stopCapabilityUpdates = undefined;
+    this.reportedCredentials = undefined;
     this.stopAutomations(true);
     if (this.orientationChannel && this.orientationListenerRef !== undefined) {
       this.orientationChannel.off(
@@ -874,6 +1162,7 @@ export class Device extends EventEmitter {
       );
     }
     await this.player?.stop();
+    this.stopIdleEffect();
     await this.orientationManager.ready();
     this.orientationManager.dispose();
     this.player = undefined;
@@ -945,26 +1234,47 @@ export class Device extends EventEmitter {
       .filter((uri) => typeof uri !== 'undefined') as string[];
   }
 
-  private getPlaylistMedias(playlist: JsonPlaylist) {
-    const medias = playlist.items.reduce(
-      (acc: string[], item: JsonPlaylistItem) => {
-        const widget = item.widget;
-        const config = item.config;
+  /**
+   * Caches the media of a playlist before it is queued: the media of the item
+   * options, and for a bounded time the fixed media of the widget templates.
+   */
+  private async cachePlaylistMedias(playlist: JsonPlaylist) {
+    const options: string[] = [];
+    const templates: string[] = [];
+    const add = (list: string[], url: string) => {
+      if (options.indexOf(url) === -1 && templates.indexOf(url) === -1) {
+        list.push(url);
+      }
+    };
+    playlist.items.forEach((item: JsonPlaylistItem) => {
+      const widget = item.widget;
+      if (widget.options_schema) {
+        this.getWidgetMedias(
+          widget.options_schema,
+          item.config.options
+        ).forEach((url) => add(options, url));
+      }
+      getWidgetTemplateMedias(widget, this.baseUrl).forEach((url) =>
+        add(templates, url)
+      );
+    });
 
-        if (widget.options_schema) {
-          const widgetMedias = this.getWidgetMedias(
-            widget.options_schema,
-            config.options
-          );
-          return [...acc, ...widgetMedias];
-        } else {
-          return acc;
-        }
-      },
-      []
-    );
-
-    return medias;
+    // Template media are also cached when shown, so a slow host must not
+    // keep the playlist from starting.
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const templateMedias = Promise.race([
+      this.cacheMedias(templates).catch((error) => {
+        this.logger.error(`Unable to cache widget media: ${error}`);
+      }),
+      new Promise<void>((resolve) => {
+        timeout = setTimeout(resolve, TEMPLATE_MEDIA_WAIT_MS);
+      }),
+    ]);
+    try {
+      await Promise.all([this.cacheMedias(options), templateMedias]);
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   private cacheMedias(medias: string[]) {
@@ -1063,6 +1373,21 @@ export class Device extends EventEmitter {
     throw new Error('Pincode request cancelled: device is closing');
   }
 
+  /**
+   * Follows the machine's maintenance actions that become available after
+   * startup (e.g. once root is granted): the on-device menu is told with a
+   * "capabilities" event, and a logged-in device reports them to the server.
+   */
+  private watchCapabilities() {
+    if (this.stopCapabilityUpdates) return;
+    this.stopCapabilityUpdates = this.integration.onCapabilitiesChange?.(() => {
+      this.emit('capabilities', this.getCapabilities());
+      if (this.reportedCredentials) {
+        void this.updateDeviceInfo(this.reportedCredentials);
+      }
+    });
+  }
+
   private emitProgress(step: number, totalSteps: number, label: string) {
     const percent = Math.round((step / totalSteps) * 100);
     this.emit('progress', {
@@ -1074,6 +1399,11 @@ export class Device extends EventEmitter {
   }
 
   async loginOrRegister(): Promise<{ status: Status; pincode?: string }> {
+    // Castmill OS: the app has started, registered or not. This tells the
+    // OS that a display layout on trial works (castmill-os ADR-0013).
+    void this.integration.getDisplays?.().catch(() => undefined);
+    this.watchCapabilities();
+
     // Get the hardware id of this device.
     const hardwareId = await this.integration.getMachineGUID();
 
@@ -1091,28 +1421,11 @@ export class Device extends EventEmitter {
       // Start login in the background so the player can begin playing cached
       // content immediately, even when the device is offline.
       this.login(credentials, hardwareId)
-        .then((phoenixChannel) => {
-          this.initListeners(phoenixChannel);
-          this.initHeartbeat(phoenixChannel);
-          this.errorReporter.attach(phoenixChannel);
+        .then(() => {
+          this.reportedCredentials = credentials;
           void this.updateDeviceInfo(credentials);
         })
-        .catch(async (error) => {
-          if (
-            error === AUTH_ERROR_INVALID_DEVICE ||
-            error === AUTH_ERROR_UNAUTHORIZED
-          ) {
-            // Clean all app data and refresh the page.
-            this.closing = true;
-            await this.integration.removeCredentials();
-            await this.orientationManager.ready();
-            await this.integration.setSetting('ORIENTATION', '0');
-            window.location.reload();
-          } else {
-            this.logger.error(`Unable to login ${error}`);
-            this.errorReporter.report({ category: 'network-sync', error });
-          }
-        });
+        .catch((error) => this.handleLoginError(error));
 
       return { status: Status.Ready };
     } else {
@@ -1257,102 +1570,108 @@ export class Device extends EventEmitter {
     return pincode;
   }
   async login(credentials: Credentials, hardwareId: string) {
+    if (this.closing) throw new Error('Cannot login while device is closing');
     const { device } = credentials;
-
+    this.controlConnection?.stop();
+    this.cancelLogin?.();
     this.emitProgress(2, 5, 'Connecting to server');
 
-    const socket = (this.socket = new Socket(this.socketEndpoint, {
-      params: { device_id: device.id, hardware_id: hardwareId },
-      transport: this.opts?.transport,
-      reconnectAfterMs: getReconnectDelay,
-      rejoinAfterMs: getReconnectDelay,
-    }));
-
-    socket.connect();
-
-    // Join the channel to establish a communication channel between the server and this device.
-    const channel = socket.channel(`devices:${device.id}`, {
-      token: device.token,
-    });
-
     return new Promise<PhoenixChannel>((resolve, reject) => {
-      // Track if we've already resolved/rejected
       let settled = false;
-      let stateCheckInterval: ReturnType<typeof setInterval> | null = null;
-
-      const cleanup = () => {
-        if (stateCheckInterval) {
-          clearInterval(stateCheckInterval);
-          stateCheckInterval = null;
-        }
-      };
-
-      const safeResolve = (value: PhoenixChannel) => {
+      this.cancelLogin = () => {
         if (!settled) {
           settled = true;
-          cleanup();
-          this.emitProgress(3, 5, 'Authenticating');
-          resolve(value);
+          reject(
+            new Error(
+              'Login cancelled because device is closing or reconnecting'
+            )
+          );
         }
       };
-
-      const safeReject = (reason?: any) => {
-        if (!settled) {
-          settled = true;
-          cleanup();
-          reject(reason);
-        }
-      };
-
-      // Handle initial join attempt and rejoins after reconnection
-      channel
-        .join()
-        .receive('ok', (response: { orientation?: unknown } = {}) => {
+      this.controlConnection = new ControlConnection({
+        deviceId: device.id,
+        token: device.token,
+        createSocket: () =>
+          (this.socket = new Socket(this.socketEndpoint, {
+            params: { device_id: device.id, hardware_id: hardwareId },
+            transport: this.opts?.transport,
+            reconnectAfterMs: getReconnectDelay,
+            rejoinAfterMs: getReconnectDelay,
+          })),
+        onJoined: (channel, response, fresh) => {
           if (this.closing) return;
-          this.initOrientationListener(channel);
+          this.connectedAt = getMonotonicNow();
+          if (fresh) {
+            this.initListeners(channel);
+            if (this.debugMode === 'remote') this.setLogMode('remote');
+          }
+          this.errorReporter.attach(channel);
+          this.initOsUpdateReports(channel);
+          this.initDisplaysReports(channel);
           if (response.orientation !== undefined) {
             void this.applyOrientation(response.orientation, channel);
           }
-          // Phoenix re-runs join hooks on every rejoin, so this also catches
-          // channel changes made while the device was disconnected.
           void this.syncChannels(device.id);
           void this.refreshAutomations(device.id, true);
-          safeResolve(channel);
-        })
-        .receive('error', (resp) => {
-          // Only reject for auth errors, not connection failures
-          if (
-            resp === AUTH_ERROR_INVALID_DEVICE ||
-            resp === AUTH_ERROR_UNAUTHORIZED
-          ) {
-            safeReject(resp);
-          } else {
-            this.logger.error(
-              `Channel join error: ${resp}, will keep trying...`
-            );
+          if (!settled) {
+            settled = true;
+            this.emitProgress(3, 5, 'Authenticating');
+            resolve(channel);
           }
-        })
-        .receive('timeout', () => {
-          this.logger.info('Channel join timeout, waiting for connection...');
-        });
-
-      // Poll channel state to detect successful reconnection and rejoin
-      // This handles the case where the initial join times out but a rejoin succeeds
-      stateCheckInterval = setInterval(() => {
-        // If the device is closing while we're still trying to log in, cancel the attempt
-        if (this.closing) {
-          this.logger.info(
-            'Device is closing while waiting for login, cancelling login attempt.'
-          );
-          safeReject(new Error('Login cancelled because device is closing'));
-          return;
-        }
-
-        if (!settled && channel.state === 'joined') {
-          safeResolve(channel);
-        }
-      }, 1000);
+        },
+        onDisconnected: () => {
+          this.errorReporter.detach();
+          this.stopOsUpdateReports?.();
+          this.stopDisplaysReports?.();
+        },
+        onRecovery: (durationMs, attempts, channel) => {
+          this.errorReporter.attach(channel);
+          // onDisconnected stopped them, and a recovery without a new join
+          // doesn't start them again.
+          this.initOsUpdateReports(channel);
+          this.initDisplaysReports(channel);
+          this.errorReporter.report({
+            category: 'network-sync',
+            code: 'control_connection_recovered',
+            error: `Control connection recovered after ${durationMs} ms disconnected; ${attempts} watchdog reconnect attempts`,
+          });
+        },
+        onFatal: (reason) => {
+          this.stopOsUpdateReports?.();
+          this.stopDisplaysReports?.();
+          if (!settled) {
+            settled = true;
+            reject(reason);
+          } else {
+            void this.handleLoginError(reason).catch((error) => {
+              this.errorReporter.report({ category: 'network-sync', error });
+            });
+          }
+        },
+        onError: (error) => {
+          this.logger.error(`Unable to connect control channel: ${error}`);
+          this.errorReporter.report({ category: 'network-sync', error });
+        },
+      });
+      this.controlConnection.start();
     });
+  }
+
+  private async handleLoginError(error: unknown) {
+    if (
+      error === AUTH_ERROR_INVALID_DEVICE ||
+      error === AUTH_ERROR_UNAUTHORIZED
+    ) {
+      this.closing = true;
+      this.controlConnection?.stop();
+      await this.integration.removeCredentials();
+      await this.orientationManager.ready();
+      await this.integration.setSetting('ORIENTATION', '0');
+      window.location.reload();
+    } else {
+      this.logger.error(`Unable to login ${error}`);
+      this.errorReporter.report({ category: 'network-sync', error });
+    }
   }
 
   private resetPlaybackQueue() {
@@ -1383,6 +1702,7 @@ export class Device extends EventEmitter {
   }
 
   private initListeners(channel: PhoenixChannel) {
+    this.deviceChannel = channel;
     this.initOrientationListener(channel);
     channel.on('command', async (payload: DeviceCommand) => {
       switch (payload.command) {
@@ -1399,10 +1719,10 @@ export class Device extends EventEmitter {
           void this.reboot();
           break;
         case 'update_app':
-          void this.update();
+          void this.update(payload.target ?? null);
           break;
         case 'update_firmware':
-          void this.updateFirmware();
+          void this.updateFirmware(payload.target ?? null);
           break;
         case 'shutdown':
           void this.shutdown();
@@ -1411,6 +1731,8 @@ export class Device extends EventEmitter {
           // Device has been deleted from the dashboard
           // Clear credentials and cached data, then reload to show registration page
           this.closing = true;
+          this.controlConnection?.stop();
+          this.cancelLogin?.();
           await this.runMaintenanceAction('deviceRemoved', async () => {
             await this.integration.removeCredentials();
             await this.orientationManager.ready();
@@ -1430,7 +1752,7 @@ export class Device extends EventEmitter {
           channel.push('res:get', { page, ref: opts.ref });
           break;
         case 'telemetry':
-          const telemetry = (await this.integration.getTelemetry?.()) ?? {};
+          const telemetry = await this.getTelemetry();
           channel.push('res:get', { telemetry, ref: opts.ref });
           break;
         case 'timers':
@@ -1601,6 +1923,7 @@ export class Device extends EventEmitter {
     channel.on('playlist_updated', async (message: PlaylistUpdatedMessage) => {
       this.logger.info(`Playlist ${message.playlist_id} updated`);
       this.resetPlaybackQueue();
+      this.wakeProgramming?.();
     });
 
     channel.on('automations_updated', () => {
@@ -1611,6 +1934,143 @@ export class Device extends EventEmitter {
     channel.on('automation_run', (message: AutomationRunMessage) => {
       this.runAutomationNow(message);
     });
+
+    // Castmill OS: the OS version Castmill chose for this device.
+    channel.on('os_update', (target: OsUpdateTarget) => {
+      this.setOsUpdate(target);
+    });
+
+    // Castmill OS: the video walls of this PC, and numbers on its screens.
+    // The OS answers for a refused layout (another PC, an older revision,
+    // an invalid wall); its next report tells Castmill what runs.
+    channel.on('displays', (layout: DisplaysLayout) => {
+      this.integration.setDisplays?.(layout)?.catch((error) => {
+        this.logger.error(`Unable to set the display layout: ${error}`);
+        // A revision the OS already has is no news (it is sent again after
+        // a reconnect). Anything else is why the layout wasn't taken, for
+        // the dashboard's Screens section.
+        const reason = String(error?.message ?? error).replace(
+          /^.*set_displays: /,
+          ''
+        );
+        if (this.closing || /is not newer than/.test(reason)) return;
+        channel.push('displays:error', {
+          revision: layout.revision,
+          error: reason,
+        });
+      });
+    });
+    channel.on('identify', (message: { outputs?: Record<string, number> }) => {
+      if (!message?.outputs) return;
+      this.integration.identifyDisplays?.(message.outputs)?.catch((error) => {
+        this.logger.error(`Unable to identify the displays: ${error}`);
+      });
+    });
+  }
+
+  /**
+   * Hands the OS target to the bridge. The server only sends it again after
+   * a reconnect or a change, so a rejected handoff is retried with backoff
+   * (the agent may be restarting); a newer target replaces a pending retry.
+   */
+  private setOsUpdate(target: OsUpdateTarget, attempt = 0) {
+    clearTimeout(this.osUpdateRetry);
+    this.osUpdateRetry = undefined;
+    this.osUpdateTarget = target;
+    const pending = this.integration.setOsUpdate?.(target);
+    if (!pending) return;
+    // What the OS makes of it (installing, failed, ...) should reach the
+    // dashboard within seconds.
+    void pending.then(() => this.watchOsUpdate?.()).catch(() => undefined);
+    pending.catch((error) => {
+      this.logger.error(`Unable to set the OS update: ${error}`);
+      if (
+        this.closing ||
+        this.osUpdateTarget !== target ||
+        attempt + 1 >= OS_UPDATE_RETRIES
+      ) {
+        return;
+      }
+      const delay = Math.min(
+        OS_UPDATE_RETRY_DELAY * 2 ** attempt,
+        OS_UPDATE_RETRY_MAX_DELAY
+      );
+      this.osUpdateRetry = setTimeout(
+        () => this.setOsUpdate(target, attempt + 1),
+        delay
+      );
+    });
+  }
+
+  /**
+   * Wi-Fi of the device for the menu; undefined when the platform has no
+   * Wi-Fi support or the device has no Wi-Fi.
+   */
+  async getWifiStatus(): Promise<WifiStatus | undefined> {
+    try {
+      const status = await this.integration.getWifiStatus?.();
+      return status?.available ? status : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Joins a Wi-Fi network; rejects with the platform's reason. */
+  async connectWifi(ssid: string, psk: string, hidden = false): Promise<void> {
+    if (!this.integration.connectWifi) {
+      throw new Error('This player cannot change the Wi-Fi.');
+    }
+    await this.integration.connectWifi(ssid, psk, hidden);
+  }
+
+  /**
+   * Platform telemetry plus player and cache statistics, which are available
+   * on every platform. A failing platform reading does not hide the rest.
+   */
+  async getTelemetry(): Promise<DeviceTelemetryData> {
+    let platform: TelemetryData = {};
+    try {
+      platform = (await this.integration.getTelemetry?.()) ?? {};
+    } catch (error) {
+      this.logger.error(`Unable to read platform telemetry: ${error}`);
+    }
+
+    const now = getMonotonicNow();
+    const player: NonNullable<DeviceTelemetryData['player']> = {
+      uptimeSeconds: Math.floor((now - this.startedAt) / 1000),
+    };
+    if (this.connectedAt !== undefined) {
+      player.connectedSeconds = Math.floor((now - this.connectedAt) / 1000);
+    }
+    const heap = getHeapUsage();
+    if (heap) player.heap = heap;
+
+    const telemetry: DeviceTelemetryData = { ...platform, player };
+    try {
+      telemetry.cache = await this.getCacheUsage();
+    } catch (error) {
+      this.logger.error(`Unable to read cache usage: ${error}`);
+    }
+    return telemetry;
+  }
+
+  private async getCacheUsage(): Promise<
+    NonNullable<DeviceTelemetryData['cache']>
+  > {
+    // One aggregate per type from the cache backend: consistent totals even
+    // when items are read or reordered while telemetry is collected.
+    const usage = (type: ItemType): Promise<CacheUsage> =>
+      this.cache.usage(type);
+    const [code, data, media] = await Promise.all([
+      usage(ItemType.Code),
+      usage(ItemType.Data),
+      usage(ItemType.Media),
+    ]);
+    return {
+      items: code.items + data.items + media.items,
+      bytes: code.bytes + data.bytes + media.bytes,
+      types: { code, data, media },
+    };
   }
 
   private async getCache({ page, page_size: perPage, type }: CachePage) {
@@ -1666,10 +2126,104 @@ export class Device extends EventEmitter {
     });
   }
 
-  private initHeartbeat(channel: PhoenixChannel) {
-    setInterval(() => {
-      channel.push('heartbeat', {});
-    }, HEARTBEAT_INTERVAL);
+  /**
+   * Castmill OS: reports the OS update status right after login (it tells the
+   * backend the device's hardware family, so it sends the target version) and
+   * whenever it changes.
+   */
+  private initOsUpdateReports(channel: PhoenixChannel) {
+    this.stopOsUpdateReports?.();
+    if (!this.integration.getOsUpdateStatus) return;
+    let active = true;
+    // The last status the server acknowledged: a report that fails or times
+    // out is sent again on the next check.
+    let last = '';
+    const report = async () => {
+      try {
+        const status = await this.integration.getOsUpdateStatus?.();
+        if (!active || this.closing || !status) return;
+        busy = status.state === 'installing' || status.state === 'activating';
+        const json = JSON.stringify(status);
+        if (json === last) return;
+        channel.push('os_update:report', status).receive('ok', () => {
+          last = json;
+        });
+      } catch (error) {
+        this.logger.error(`Unable to read the OS update status: ${error}`);
+      }
+    };
+    // The next check comes sooner while an update is under way.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let watchUntil = 0;
+    let busy = false;
+    // One chain of checks only: a check asked for while another is reading
+    // the status runs right after it, on the same chain.
+    let running = false;
+    let again = false;
+    const loop = async () => {
+      if (running) {
+        again = true;
+        return;
+      }
+      running = true;
+      do {
+        again = false;
+        await report();
+      } while (again && active);
+      running = false;
+      if (!active) return;
+      clearTimeout(timer);
+      timer = setTimeout(
+        loop,
+        busy || Date.now() < watchUntil
+          ? OS_UPDATE_BUSY_INTERVAL
+          : OS_UPDATE_STATUS_INTERVAL
+      );
+    };
+    void loop();
+    this.watchOsUpdate = () => {
+      if (!active) return;
+      watchUntil = Date.now() + OS_UPDATE_WATCH_AFTER_TARGET;
+      clearTimeout(timer);
+      void loop();
+    };
+    this.stopOsUpdateReports = () => {
+      active = false;
+      clearTimeout(timer);
+      this.watchOsUpdate = undefined;
+    };
+  }
+
+  /**
+   * Castmill OS: reports the outputs and video walls of this PC to Castmill
+   * (`displays:report`) after joining and whenever they change.
+   */
+  private initDisplaysReports(channel: PhoenixChannel) {
+    this.stopDisplaysReports?.();
+    if (!this.integration.getDisplays) return;
+    let active = true;
+    // The last report the server acknowledged: one that fails or times out
+    // is sent again on the next check.
+    let last = '';
+    const report = async () => {
+      try {
+        const displays = await this.integration.getDisplays?.();
+        if (!active || this.closing || !displays) return;
+        const json = JSON.stringify(displays);
+        if (json === last) return;
+        channel.push('displays:report', displays).receive('ok', () => {
+          last = json;
+        });
+      } catch (error) {
+        this.logger.error(`Unable to read the displays: ${error}`);
+      }
+    };
+    void report();
+    const timer = setInterval(report, DISPLAYS_REPORT_INTERVAL);
+    this.stopDisplaysReports = () => {
+      active = false;
+      clearInterval(timer);
+    };
   }
 
   /*
@@ -1685,9 +2239,29 @@ export class Device extends EventEmitter {
       update: !!this.integration.update,
       updateFirmware: !!this.integration.updateFirmware,
       orientation: true,
+      remote_management: !!this.integration.supportsRemoteManagement?.(),
       automation_sources: this.automationRegistry?.sourceTypes() ?? [],
       automation_actions: this.automationRegistry?.actionTypes() ?? [],
     };
+  }
+
+  /**
+   * What the hardware can do: the platform's report, completed with what
+   * the device detects. A failing platform report falls back to detection.
+   */
+  async getHardwareCapabilities(
+    info?: Partial<DeviceInfo>
+  ): Promise<HardwareCapabilities> {
+    let reported: unknown;
+    try {
+      reported = await this.integration.getHardwareCapabilities?.();
+    } catch (error) {
+      this.logger.warn(`Unable to read hardware capabilities: ${error}`);
+    }
+    return mergeHardwareCapabilities(
+      detectHardwareCapabilities(info),
+      reported
+    );
   }
 
   private orientationChannel?: PhoenixChannel;
@@ -1741,60 +2315,85 @@ export class Device extends EventEmitter {
     }
   }
 
-  async getAvailableBaseUrls(): Promise<{ name: string; url: string }[]> {
-    // The prod and dev base urls are defined in the environment variables in the
-    // .env file
-    const productionBaseUrl = import.meta.env.VITE_PRODUCTION_BASE_URL;
-    const devBaseUrl = import.meta.env.VITE_DEV_BASE_URL;
+  /** Servers offered in the menu; any other URL is a custom server. */
+  getAvailableBaseUrls(): DeviceServer[] {
+    const servers = this.opts?.servers;
+    return [...(servers?.length ? servers : DEFAULT_SERVERS)];
+  }
 
-    // The local base url is only used for development purposes. Defined on the
-    // command line or in a .env.local file.
-    const localBaseUrl = import.meta.env.VITE_LOCAL_BASE_URL;
-
-    return [
-      ...(productionBaseUrl
-        ? [{ name: 'Production', url: productionBaseUrl }]
-        : []),
-      ...(devBaseUrl ? [{ name: 'Stage', url: devBaseUrl }] : []),
-      ...(localBaseUrl ? [{ name: 'Local', url: localBaseUrl }] : []),
-    ];
+  /**
+   * False when the player disabled server selection or passed the server to
+   * `init()`.
+   */
+  canSelectServer(): boolean {
+    return this.opts?.serverSelection !== false && !this.fixedServer;
   }
 
   //
   // APIs for the device to interact with the machine specific integration.
   //
 
+  /**
+   * Saves the server (a listed one or a custom address) and reloads the
+   * player to connect to it. Switching servers removes the device
+   * credentials so they are never sent to another host; the player then
+   * registers with the new server.
+   * @throws when the address is not an http(s) URL.
+   */
   async setBaseUrl(url: string) {
-    await this.integration.setSetting('BASE_URL', url);
+    const baseUrl = normalizeServerUrl(url);
+    if (!baseUrl) {
+      throw new Error(`Invalid server URL: ${url}`);
+    }
+    const currentBaseUrl = this.baseUrl || (await this.getBaseUrl());
+    if (normalizeServerUrl(currentBaseUrl) !== baseUrl) {
+      await this.integration.removeCredentials();
+    }
+    await this.integration.setSetting('BASE_URL', baseUrl);
     // Refresh the page to reinitialize the player with the new base url.
     location.reload();
   }
 
+  /**
+   * The dashboard that registers devices of the current server, for the
+   * registration QR code. Undefined when it is unknown, e.g. for a custom
+   * server: dashboards are served on their own domains.
+   */
+  getRegistrationDashboardUrl(): string | undefined {
+    const servers = this.getAvailableBaseUrls();
+    const current = normalizeServerUrl(this.baseUrl);
+    const server = servers.find(({ url }) => url === current);
+    if (server?.dashboardUrl) return server.dashboardUrl;
+    // The player listed its fixed server itself (e.g. the origin of a hosted
+    // player): the build's dashboard may belong to another server.
+    if (this.fixedServer && server && this.opts?.servers) return undefined;
+    // VITE_DASHBOARD_URL belongs to the server this build was made for, not to
+    // a default server chosen at runtime (e.g. the origin of a hosted player).
+    if (
+      this.fixedServer ||
+      (current === getDefaultServer(servers).url &&
+        current === getDefaultServer(DEFAULT_SERVERS).url)
+    ) {
+      return (
+        import.meta.env.VITE_DASHBOARD_URL ||
+        remoteOrigin(window.location.origin)
+      );
+    }
+    return undefined;
+  }
+
+  private async pinServer(baseUrl: string) {
+    const pinned = normalizeServerUrl(baseUrl) ?? baseUrl;
+    const saved = await this.integration.getSetting('BASE_URL');
+    if (saved && (normalizeServerUrl(saved) ?? saved) === pinned) return;
+    if (saved) await this.integration.removeCredentials();
+    await this.integration.setSetting('BASE_URL', pinned);
+  }
+
+  /** The saved server, or the default one. */
   async getBaseUrl(): Promise<string> {
-    // First we check if there is a base url set in the settings.
     const baseUrl = await this.integration.getSetting('BASE_URL');
-    if (baseUrl) {
-      return baseUrl;
-    }
-
-    // If there is no base URL set in settings, use default first, then dev,
-    // then production for backward compatibility.
-    const defaultBaseUrl =
-      import.meta.env.VITE_DEFAULT_BASE_URL ||
-      import.meta.env.VITE_DEV_BASE_URL ||
-      import.meta.env.VITE_PRODUCTION_BASE_URL;
-
-    if (defaultBaseUrl) {
-      return defaultBaseUrl;
-    }
-
-    // Otherwise, we use the first available base url, if any.
-    const availableBaseUrls = await this.getAvailableBaseUrls();
-    if (availableBaseUrls.length > 0 && availableBaseUrls[0]?.url) {
-      return availableBaseUrls[0].url;
-    }
-    // Fallback: return empty string or a sensible default
-    return '';
+    return baseUrl || getDefaultServer(this.getAvailableBaseUrls()).url;
   }
 
   getDeviceInfo() {
@@ -1803,9 +2402,13 @@ export class Device extends EventEmitter {
 
   private async updateDeviceInfo(credentials: Credentials) {
     try {
+      const deviceInfo = await this.integration.getDeviceInfo();
       const info = {
-        ...(await this.integration.getDeviceInfo()),
-        capabilities: this.getCapabilities(),
+        ...deviceInfo,
+        capabilities: {
+          ...this.getCapabilities(),
+          ...(await this.getHardwareCapabilities(deviceInfo)),
+        },
       };
       const csrfToken = document
         .querySelector("meta[name='csrf-token']")
@@ -1924,8 +2527,10 @@ export class Device extends EventEmitter {
       setTimeout(resolve, this.maintenanceToastDelayMs)
     );
     try {
+      this.errorReporter.expectExit();
       await run();
     } catch (error) {
+      this.errorReporter.resumeSession();
       this.logger.error(`Maintenance action ${action} failed: ${error}`);
       this.errorReporter.report({ category: 'device', error });
       showDeviceToast(toast.failure);
@@ -1979,20 +2584,57 @@ export class Device extends EventEmitter {
       : Promise.resolve();
   }
 
-  update() {
+  /**
+   * Updates the app to `target`, the newest version on the update host (see
+   * `UpdateTarget`). Dashboard commands carry it (null: no update); without
+   * one, e.g. from the menu, the server is asked for it.
+   */
+  update(target?: UpdateTarget | null) {
     const update = this.integration.update?.bind(this.integration);
     return update
-      ? this.runMaintenanceAction('update', update)
+      ? this.runMaintenanceAction('update', async () =>
+          update(await this.resolveUpdateTarget('update_app', target))
+        )
       : Promise.resolve();
   }
 
-  updateFirmware() {
+  /** Updates the firmware to `target`; see `update`. */
+  updateFirmware(target?: UpdateTarget | null) {
     const updateFirmware = this.integration.updateFirmware?.bind(
       this.integration
     );
     return updateFirmware
-      ? this.runMaintenanceAction('updateFirmware', updateFirmware)
+      ? this.runMaintenanceAction('updateFirmware', async () =>
+          updateFirmware(
+            await this.resolveUpdateTarget('update_firmware', target)
+          )
+        )
       : Promise.resolve();
+  }
+
+  private deviceChannel?: PhoenixChannel;
+
+  /**
+   * The given target, or the server's for `command`. Undefined when there is
+   * none or the server can't be asked (e.g. offline); players that need a
+   * target then fail with "No update is available".
+   */
+  private async resolveUpdateTarget(
+    command: 'update_app' | 'update_firmware',
+    target: UpdateTarget | null | undefined
+  ): Promise<UpdateTarget | undefined> {
+    if (target !== undefined) return target ?? undefined;
+    const channel = this.deviceChannel;
+    if (!channel) return undefined;
+    return new Promise((resolve) => {
+      channel
+        .push('update:target', { command })
+        .receive('ok', (reply: { target?: UpdateTarget | null }) =>
+          resolve(reply?.target ?? undefined)
+        )
+        .receive('error', () => resolve(undefined))
+        .receive('timeout', () => resolve(undefined));
+    });
   }
 
   /**

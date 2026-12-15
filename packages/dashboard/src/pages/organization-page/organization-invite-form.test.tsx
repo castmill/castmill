@@ -25,8 +25,34 @@ describe('OrganizationInviteForm', () => {
 
     expect(onSubmit).toHaveBeenCalledWith(
       'taylor.brooks+signage@mail.example.co.uk',
-      'member'
+      'member',
+      null
     );
+  });
+
+  it.each([
+    ['3600', 3600],
+    ['10800', 10800],
+    ['86400', 86400],
+    ['604800', 604800],
+    ['unlimited', null],
+  ])('submits the selected access duration %s', (value, seconds) => {
+    const onSubmit = renderForm();
+    typeEmail('support@example.com');
+    fireEvent.change(screen.getByLabelText('Access duration'), {
+      target: { value },
+    });
+    fireEvent.click(screen.getByText('Add'));
+    expect(onSubmit).toHaveBeenCalledWith(
+      'support@example.com',
+      'member',
+      seconds
+    );
+    expect(
+      screen.getByText(
+        'Starts when the invitation is accepted. Access is automatically revoked when the duration ends.'
+      )
+    ).toBeInTheDocument();
   });
 
   it('rejects missing and malformed addresses', () => {

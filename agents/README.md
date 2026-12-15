@@ -65,16 +65,23 @@ agents/
 - **[WIDGET-TEMPLATE-INTEGRATION.md](./systems/WIDGET-TEMPLATE-INTEGRATION.md)** - How integrations work with widget templates
 - **[WIDGET-ASSETS.md](./systems/WIDGET-ASSETS.md)** - Widget asset management architecture (icons, fonts, images)
 - **[WIDGET-SCOPES.md](./systems/WIDGET-SCOPES.md)** - Widget availability per system, network and organization
+- **[WIDGET-TEMPLATE-LINT.md](./systems/WIDGET-TEMPLATE-LINT.md)** - Shared template lint (Elixir + TypeScript) for engine and Chrome 38 rules
+- **[WIDGET-AUTHORING.md](./systems/WIDGET-AUTHORING.md)** - Organization widget drafts, ops, publish, clone and starters (designer and MCP backend)
 - **[LAYOUT-WIDGETS.md](./systems/LAYOUT-WIDGETS.md)** - Layout widgets with circular reference prevention
 - **[AUTOMATIONS.md](./systems/AUTOMATIONS.md)** - Automations: pluggable event sources and actions (clock → interrupt)
+- **[ANDROMOTE.md](./systems/ANDROMOTE.md)** - Unattended remote control, file transfer and clipboard for rooted Android players
+  - **[Android compatibility](./packages/andromote/ANDROID-COMPATIBILITY.md)** - Keeping one APK working on Android 4.4, 5.1 and 11
+- **[ADDON-UI.md](./systems/ADDON-UI.md)** - Where add-ons show in the dashboard: `sidepanel.*`, `network.*` and `settings.*` mount points
 - **[EMAIL-BRANDING.md](./systems/EMAIL-BRANDING.md)** - White-label emails: sending network emails as the network, not Castmill
 - **[DEVICE-ERROR-REPORTING.md](./systems/DEVICE-ERROR-REPORTING.md)** - Bounded offline-capable player error diagnostics
 - **[SPOTIFY-WIDGET-POC.md](./systems/SPOTIFY-WIDGET-POC.md)** - Spotify "Now Playing" widget proof of concept
+- **[WEATHER-WIDGET.md](./systems/WEATHER-WIDGET.md)** - The system weather widget: Open-Meteo data contract, responsive template rules and performance budget
 - **[TEMPLATE-VALUE-FORMATTING.md](./systems/TEMPLATE-VALUE-FORMATTING.md)** - Number, date and list formatting in widget templates (`fmt`, `list`, `first`)
 - **[IN-PLACE-TEXT-EDITING.md](./systems/IN-PLACE-TEXT-EDITING.md)** - Editable template texts and per-item text overrides
 - *Coming soon: Authentication, media pipeline, real-time synchronization*
 
 #### Infrastructure (`infrastructure/`)
+- **[ANDROID-SIGNING.md](./infrastructure/ANDROID-SIGNING.md)** - Signing the Capacitor Android player and Andromote with one release key
 - *Coming soon: Deployment, monitoring, Docker architecture*
 
 ## 🎯 Documentation Standards

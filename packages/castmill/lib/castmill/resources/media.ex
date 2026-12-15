@@ -12,12 +12,26 @@ defmodule Castmill.Resources.Media do
 
     field(:meta, :map)
 
+    # Until when its upload reserves storage, set only by the server
+    # (`Castmill.Quotas.reserving_uploads/1`).
+    field(:reserved_until, :utc_datetime)
+
+    # Where its upload's input was staged for transcoding (a `file://` or
+    # `s3://` URI), set only by the server, so job recovery
+    # (`Castmill.Workers.JobRecovery`) can transcode it again.
+    field(:upload_uri, :string)
+
     belongs_to(:organization, Castmill.Organizations.Organization,
       foreign_key: :organization_id,
       type: Ecto.UUID
     )
 
+    belongs_to(:created_by, Castmill.Accounts.User, type: Ecto.UUID)
+
     has_many(:files_medias, Castmill.Files.FilesMedias)
+
+    # Files by context, set by `Castmill.Resources.get_media/1`.
+    field(:files, :map, virtual: true)
 
     timestamps()
   end
@@ -37,10 +51,14 @@ defmodule Castmill.Resources.Media do
     |> validate_status_and_message()
   end
 
+  @doc """
+  Changeset for client edits of a media (`Castmill.Resources.update_media/2`):
+  only its name. Its status belongs to the server, which drives it through
+  the transcoders (`Castmill.Resources.update_media_transcode/2`).
+  """
   def update_changeset(media, attrs) do
     media
-    |> cast(attrs, [:name, :status, :status_message])
-    |> validate_status_and_message()
+    |> cast(attrs, [:name])
   end
 
   @doc """
@@ -120,6 +138,8 @@ defimpl Jason.Encoder, for: Castmill.Resources.Media do
       updated_at: media.updated_at,
       size: Enum.reduce(files, 0, fn {_, file}, acc -> acc + file.size end)
     }
+
+    map = Castmill.Resources.Creator.put_json(map, media.created_by)
 
     Jason.Encode.map(map, opts)
   end

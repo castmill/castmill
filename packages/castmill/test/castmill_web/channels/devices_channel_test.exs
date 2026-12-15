@@ -30,7 +30,66 @@ defmodule CastmillWeb.DevicesChannelTest do
     %{socket: socket, device: device, token: token, organization: organization}
   end
 
+  describe "join/3 - authentication" do
+    test "returns unauthorized for a stale token so the player can recover", %{
+      socket: socket,
+      device: device
+    } do
+      assert {:error, :unauthorized} =
+               subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{
+                 "token" => "stale-token"
+               })
+    end
+
+    test "returns unauthorized for a malformed token", %{socket: socket, device: device} do
+      assert {:error, :unauthorized} =
+               subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{
+                 "token" => nil
+               })
+    end
+
+    test "preserves invalid_device for a removed device", %{socket: socket, token: token} do
+      assert {:error, :invalid_device} =
+               subscribe_and_join(socket, DevicesChannel, "devices:#{Ecto.UUID.generate()}", %{
+                 "token" => token
+               })
+    end
+  end
+
   describe "handle_info/2 - channel_updated" do
+    test "advertises and acknowledges device heartbeats, restoring presence", %{
+      socket: socket,
+      device: device,
+      token: token
+    } do
+      {:ok, %{heartbeat_ack: true}, socket} =
+        subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{"token" => token})
+
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "device_updates:#{device.id}")
+      DevicesChannel.handle_info(:check_heartbeat, socket)
+      assert_receive %{online: false}
+
+      ref = push(socket, "heartbeat", %{})
+      assert_reply ref, :ok
+      assert_receive %{online: true}
+    end
+
+    test "broadcasts the server last-online timestamp on status changes", %{
+      socket: socket,
+      device: device,
+      token: token
+    } do
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "device_updates:#{device.id}")
+
+      {:ok, _, socket} =
+        subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{"token" => token})
+
+      assert_receive %{online: true, last_online: %DateTime{}}
+
+      DevicesChannel.handle_info(:check_heartbeat, socket)
+      assert_receive %{online: false, last_online: %DateTime{}}
+    end
+
     test "synchronizes orientation on join and forwards live changes", %{
       socket: socket,
       device: device,
@@ -459,6 +518,149 @@ defmodule CastmillWeb.DevicesChannelTest do
              )
 
       assert byte_size(event.msg) <= 1024
+    end
+  end
+
+  describe "Castmill OS updates" do
+    test "a status report stores the status and pushes the device its target", %{
+      socket: socket,
+      device: device,
+      token: token,
+      organization: organization
+    } do
+      {:ok, _} =
+        Castmill.OsUpdates.import_manifest(%{
+          "version" => "0.3.0",
+          "published_at" => "2026-12-01T10:00:00Z",
+          "artifacts" => %{
+            "castmill-os-genericx86-64" => %{
+              "url" =>
+                "https://github.com/castmill/castmill-os/releases/download/v0.3.0/x86.raucb",
+              "sha256" => String.duplicate("c", 64),
+              "size" => 10
+            }
+          }
+        })
+
+      {:ok, _} = Castmill.OsUpdates.set_policy(organization.id, %{"mode" => "latest"})
+
+      {:ok, _, socket} =
+        subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{"token" => token})
+
+      ref =
+        push(socket, "os_update:report", %{
+          "compatible" => "castmill-os-genericx86-64",
+          "current_version" => "0.2.0",
+          "state" => "idle"
+        })
+
+      assert_reply ref, :ok
+      assert_push "os_update", %{version: "0.3.0", activate: "window", override: false}
+      assert Castmill.Devices.get_device(device.id).os_status["current_version"] == "0.2.0"
+
+      ref = push(socket, "os_update:report", %{"state" => "idle"})
+      assert_reply ref, :error, %{reason: _}
+    end
+  end
+
+  describe "Castmill OS video walls" do
+    test "a device reports its PC's outputs and gets the layout", %{organization: organization} do
+      host = String.duplicate("9a", 16)
+
+      {:ok, registration} =
+        device_registration_fixture(%{hardware_id: "#{host}-HDMI-A-1", pincode: "wall1234"})
+
+      {:ok, {device, token}} =
+        Castmill.Devices.register_device(organization.id, registration.pincode, %{name: "Wall"})
+
+      socket =
+        CastmillWeb.DeviceSocket
+        |> socket("device_id", %{
+          device: %{device_id: device.id, hardware_id: "test", device_ip: {127, 0, 0, 1}}
+        })
+
+      {:ok, _, socket} =
+        subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{"token" => token})
+
+      report = %{
+        "host" => host,
+        "revision" => 0,
+        "outputs" => [
+          %{
+            "name" => "HDMI-A-1",
+            "connected" => true,
+            "mode" => "1920x1080@60",
+            "device" => true
+          },
+          %{"name" => "HDMI-A-2", "connected" => true, "mode" => "1920x1080@60", "device" => true}
+        ]
+      }
+
+      assert_reply push(socket, "displays:report", report), :ok
+      device = Castmill.Devices.get_device(device.id)
+      assert length(device.displays_report["outputs"]) == 2
+
+      # Another PC's ID: refused.
+      other = %{report | "host" => String.duplicate("00", 16)}
+      assert_reply push(socket, "displays:report", other), :error, %{reason: _}
+
+      wall = %{"grid" => "2x1", "outputs" => ["HDMI-A-1", "HDMI-A-2"]}
+      assert {:ok, _} = Castmill.OsDisplays.set_wall(device, wall)
+      assert_push "displays", %{host: ^host, revision: 1, walls: [%{"grid" => "2x1"}]}
+
+      # A report that still has the old revision: the layout is sent again.
+      assert_reply push(socket, "displays:report", Map.put(report, "errors", ["x"])), :ok
+      assert_push "displays", %{revision: 1}
+      # Once the PC runs it, a report gets nothing back.
+      running =
+        report |> Map.put("revision", 1) |> Map.put("walls", [Map.put(wall, "bezel", [0, 0])])
+
+      assert_reply push(socket, "displays:report", running), :ok
+      refute_push "displays", %{}, 50
+
+      # The PC refused the layout: shown in the Screens section.
+      refused = %{"revision" => 1, "error" => "wall 1 not used"}
+      assert_reply push(socket, "displays:error", refused), :ok
+      assert Castmill.OsDisplays.view(device).errors == ["wall 1 not used"]
+      assert_reply push(socket, "displays:error", %{"revision" => "x"}), :error, %{reason: _}
+
+      assert :ok = Castmill.OsDisplays.identify(device)
+      assert_push "identify", %{outputs: %{"HDMI-A-1" => 1, "HDMI-A-2" => 2}}
+    end
+  end
+
+  describe "Castmill OS updates: device identity" do
+    test "a report goes to the device whose token joined, not the one in the connect params",
+         %{device: device, token: token, organization: organization} do
+      {:ok, registration} =
+        device_registration_fixture(%{hardware_id: "victim-hw", pincode: "vict1234"})
+
+      {:ok, {victim, _}} =
+        Castmill.Devices.register_device(organization.id, registration.pincode, %{name: "Victim"})
+
+      # The attacker's socket claims the victim's ID in its connect params,
+      # but joins its own topic with its own token.
+      socket =
+        CastmillWeb.DeviceSocket
+        |> socket("device_id", %{
+          device: %{device_id: victim.id, hardware_id: "test", device_ip: {127, 0, 0, 1}}
+        })
+
+      {:ok, _, socket} =
+        subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{"token" => token})
+
+      ref =
+        push(socket, "os_update:report", %{
+          "compatible" => "castmill-os-raspberrypi5",
+          "state" => "idle"
+        })
+
+      assert_reply ref, :ok
+
+      assert Castmill.Devices.get_device(device.id).os_status["compatible"] ==
+               "castmill-os-raspberrypi5"
+
+      assert Castmill.Devices.get_device(victim.id).os_status == nil
     end
   end
 end

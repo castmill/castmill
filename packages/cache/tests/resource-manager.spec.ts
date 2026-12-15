@@ -200,6 +200,34 @@ describe('ResourceManager', () => {
       }
     });
 
+    it('treats data downloaded "in the future" as stale after the clock moves backwards', async () => {
+      const uri = 'https://example.com/clock-reset.json';
+      const filesFixture = { [uri]: '{"version":1}' };
+      const cache = new Cache(
+        new StorageMockup(filesFixture),
+        'test-data-clock-reset',
+        10
+      );
+      const manager = new ResourceManager(cache);
+      await manager.init();
+      const now = vi.spyOn(Date, 'now');
+
+      try {
+        now.mockReturnValue(1_795_905_896_916);
+        expect(await manager.getData(uri, 1000)).to.eql({ version: 1 });
+        filesFixture[uri] = '{"version":2}';
+        // The device reboots without a real-time clock and starts in 2014.
+        now.mockReturnValue(1_420_070_400_000);
+        expect(await manager.getData(uri, 1000)).to.eql({ version: 2 });
+        // The refreshed copy is fresh again under the current clock.
+        filesFixture[uri] = '{"version":3}';
+        now.mockReturnValue(1_420_070_400_500);
+        expect(await manager.getData(uri, 1000)).to.eql({ version: 2 });
+      } finally {
+        now.mockRestore();
+      }
+    });
+
     it('treats data cached before download times were tracked as stale', async () => {
       const uri = 'https://example.com/legacy.json';
       const filesFixture = { [uri]: '{"version":1}' };
@@ -462,6 +490,7 @@ describe('ResourceManager', () => {
         list: vi.fn(async () => []),
         get: vi.fn(async () => undefined),
         hasUrl: vi.fn(async () => false),
+        invalidate: vi.fn(async () => undefined),
         set,
       } as unknown as CacheBackend;
       return { cache, set };
@@ -469,6 +498,26 @@ describe('ResourceManager', () => {
 
     const headersFor = (set: Mock, url: string) =>
       set.mock.calls.find(([calledUrl]) => calledUrl === url)?.[3]?.headers;
+
+    it('uses the original URL without touching the backend for bypassed media', async () => {
+      const { cache, set } = stubCache();
+      const directUrl = 'https://images.example.com/public.jpg';
+      const cachedUrl = 'https://api.castmill.io/medias/a.jpg';
+      const manager = new ResourceManager(cache, {
+        bypassMediaCache: (url) => url === directUrl,
+      });
+
+      expect(await manager.getMedia(directUrl)).toBe(directUrl);
+      expect(await manager.refreshMedia(directUrl)).toBe(directUrl);
+      await manager.cacheMedia(directUrl);
+      expect(cache.get).not.toHaveBeenCalled();
+      expect(cache.invalidate).not.toHaveBeenCalled();
+      expect(cache.hasUrl).not.toHaveBeenCalled();
+      expect(set).not.toHaveBeenCalled();
+
+      expect(await manager.getMedia(cachedUrl)).toBe(`blob:${cachedUrl}`);
+      expect(set).toHaveBeenCalledOnce();
+    });
 
     it('sends the token only to the configured API origin', async () => {
       const { cache, set } = stubCache();

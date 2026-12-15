@@ -2,6 +2,15 @@ export interface PlayerRuntimeError {
   category: 'playback' | 'media-load' | 'runtime';
   code?: string;
   error: unknown;
+  context?: { playlistId?: string | number; layerName?: string };
+}
+
+export interface WidgetPlaybackSample {
+  label: string;
+  /** A bounded, URL-free description of unfinished work for stall reports. */
+  pending?: string;
+  /** Set only while an active operation has a known completion deadline. */
+  deadline?: number;
 }
 
 /**
@@ -36,6 +45,17 @@ export type VideoPlaybackControllerFactory = (
   }
 ) => VideoPlaybackController;
 
+/** `@shape` of a `fontScale` template, from its width / height ratio. */
+export type WidgetShape =
+  | 'portrait'
+  | 'square'
+  | 'landscape'
+  | 'wide'
+  | 'ultrawide';
+
+/** `@size` of a `fontScale` template: compact when its base font is under 4px. */
+export type WidgetSize = 'compact' | 'regular';
+
 export interface PlayerGlobals {
   target: 'thumbnail' | 'preview' | 'poster';
   /**
@@ -44,9 +64,23 @@ export interface PlayerGlobals {
    * Default: false
    */
   muted?: boolean;
+  /**
+   * Set by dashboard previews while they are paused: a template parked at the
+   * start of its item then shows its `previewTime` frame instead of the empty
+   * start of its entrance animations. Never set on devices.
+   */
+  showPreviewFrames?: boolean | (() => boolean);
   /** Keep a paused editor preview at its requested position while assets load. */
   freezePreviewDuringLoad?: boolean | (() => boolean);
+  /** Set by the owning playlist: only a sole item loops back within its slot. */
+  loopPlaylistItem?: boolean;
   reportError?: (input: PlayerRuntimeError) => void;
+  /** Enable playlist stall recovery on a signage device, not in previews. */
+  recoverStalledPlayback?: boolean;
+  /** Template-local probes. Registered components must unsubscribe on cleanup. */
+  observeWidgetPlayback?: (
+    read: () => WidgetPlaybackSample | undefined
+  ) => () => void;
   /** Optional per-element integration; omitted to use the default HTML video behavior. */
   createVideoPlaybackController?: VideoPlaybackControllerFactory;
   /**
@@ -61,6 +95,13 @@ export interface PlayerGlobals {
    */
   locale?: string;
   /**
+   * URL of the Castmill server. Root-relative widget font URLs (e.g.
+   * `/widgets/weather/fonts/numerals.woff2`) load from its origin, so they
+   * work on pages served from another origin (devices, the dashboard).
+   * Without it they load from the page's own origin.
+   */
+  baseUrl?: string;
+  /**
    * Reports nested playback readiness separately from the nearest item's
    * blocked state, so finite parent playback can wait without skipping it.
    */
@@ -74,6 +115,20 @@ export interface PlayerGlobals {
    * an automation interruption. Errors thrown by the callback are ignored.
    */
   onItemStart?: (info: PlaylistItemStart) => void;
+  /**
+   * Read by the `@shape` binding. Set by each template for its components
+   * (undefined without `fontScale`); not meant to be provided by the host.
+   */
+  shapeAccessor?: () => WidgetShape | undefined;
+  /**
+   * Real screen pixels per rendered pixel, for previews drawn smaller than the
+   * screen they stand for. `@size` then follows that screen instead of the
+   * preview's own size, so a preview shows the same design as the screen.
+   * Defaults to 1 (devices). See `previewScreenScale`.
+   */
+  screenScale?: () => number;
+  /** Read by the `@size` binding, like `shapeAccessor`. */
+  sizeAccessor?: () => WidgetSize | undefined;
 }
 
 export function isPreviewLoadFrozen(globals: PlayerGlobals): boolean {

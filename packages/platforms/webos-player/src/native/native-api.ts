@@ -98,6 +98,9 @@ export const configuration = {
   getServerProperty: promisifyNoOpt(
     scapConfig.getServerProperty.bind(scapConfig)
   ),
+  setServerProperty: promisifyNoRet(
+    scapConfig.setServerProperty.bind(scapConfig)
+  ),
   getTimeZone: promisifyNoOpt(scapConfig.getTimeZone.bind(scapConfig)),
   clearCache: () =>
     scapRequest<void>('clear cache', (resolve, reject) =>
@@ -117,6 +120,9 @@ export const storage = {
   ),
   getFirmwareUpgradeStatus: promisifyNoOpt(
     scapStorage.getFirmwareUpgradeStatus.bind(scapStorage)
+  ),
+  changeLogoImage: promisifyNoRet(
+    scapStorage.changeLogoImage.bind(scapStorage)
   ),
   writeFile: promisify(scapStorage.writeFile.bind(scapStorage)),
   readFile: promisify(scapStorage.readFile.bind(scapStorage)),

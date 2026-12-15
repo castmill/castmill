@@ -64,6 +64,26 @@ The `TableView` component is a comprehensive data table with built-in pagination
 type ItemBase<IdType = string> = Record<string, any> & { id: IdType };
 ```
 
+#### Created by column
+
+Resource lists (medias, playlists, channels, layouts, devices) return
+`created_by: { id, name } | null`, the user who created the item (`null` for
+items created before this was recorded or whose user was deleted). Show it
+with the shared column instead of a custom one:
+
+```tsx
+columns={[..., createdByColumn(t('common.createdBy')), ...]}
+```
+
+The backend sets it once on create from the signed-in user, passed to the
+`create_*` functions as the `created_by_id:` option and never read from
+params (`Castmill.Resources.Creator`). Only the resource list endpoint
+(`ResourceController.index`, also used by `/api` tokens and MCP agents)
+includes it, so it is visible to anyone who can list the organization's
+resources; device and player payloads are unchanged. Resources an AI agent
+creates record the agent's own user. Devices registered from the admin
+LiveView have no creator.
+
 **Common Issue**: If your data type has `id?: number` (optional), you must create a type alias with a required ID:
 
 ```typescript
@@ -135,7 +155,8 @@ table: {
 
 Breakpoints live in `hooks/useMediaQuery.ts`: `BREAKPOINTS_EM` (phone 36,
 tablet 48, wide 64), `PHONE_LAYOUT_QUERY`, `TABLET_LAYOUT_QUERY`,
-`WIDE_LAYOUT_QUERY`, `COARSE_POINTER_QUERY`, `useCoarsePointer()` and
+`WIDE_LAYOUT_QUERY`, `COARSE_POINTER_QUERY`, `PHONE_LANDSCAPE_QUERY`
+(touch phones held sideways, ≤ 30em high), `useCoarsePointer()` and
 `matchesMediaQuery()` for one-off checks in event handlers. Use these instead
 of query literals in TS; SCSS `@media` rules repeat the em values. For
 em-based container measurements use `elementEm(el)`/`widthInEm(el)`
@@ -147,9 +168,12 @@ components:
 
 - **ToolBar**: wraps; search, a "Filters" toggle (`filtersLabel`, also
   `TableView` `toolbar.filtersLabel`) and the primary `mainAction` stay on the
-  first row, while filter switches and `actions` move into a collapsible panel
+  first row, while filter chips and `actions` move into a collapsible panel
   (`aria-expanded`/`aria-controls`). The panel stays mounted so filter state
-  is kept. Pass `filtersLabel: filtersLabel(t)`.
+  is kept. Pass `filtersLabel: filtersLabel(t)`; it also names the chips'
+  `role="group"`. Filters render as `FilterChip` pills (a checkbox inside a
+  label, with a check mark when on). Use `FilterChip` for any other on/off
+  list filter; keep `Switch` for settings.
 - **Pagination**: page numbers collapse to a "current / total" summary; buttons
   are ≥ 2.75em on phones and coarse pointers.
 - **SelectionActionBar**: fixed to the bottom with safe-area padding; actions
@@ -168,6 +192,38 @@ components:
   and no owner (`onMount` would run before the ref is set).
   Row-action triggers (compact rows and cards) are quiet "⋯" icon buttons
   styled with `--cm-*` tokens; cards disable the mobile tap highlight.
+- **Entity cards**: every card-layout row renders through
+  `EntityListCard` (`components/entity-list-card/`), a compact horizontal
+  card: `[checkbox] [visual 4.5em] [title / subtitle / meta] [⋯ actions]`
+  plus an optional `footer`. The title is the only "open" control (a
+  `<button>` whose `::after` covers the card, calling `onRowClick`); the
+  checkbox, meta controls and the actions menu sit above it, so nothing is
+  nested inside another interactive element. Selected cards get a subtle
+  tinted border; `active` gives the same highlight without a checkbox (with
+  `aria-current`) for the current item among others, e.g. the playlist a
+  screen plays; `disabled`/`busy` dim the card or mark it `aria-busy`.
+  `EntityListCard` also works outside tables for short lists of entities.
+  Provide content per entity with the Table/TableView `card` prop, an adapter
+  `(item) => TableCardContent` (`visual`, `title`, `titleText`, `subtitle`,
+  `meta[]`, `footer`, `actions`, `disabled`, `busy`). Without it, the first
+  column is the title and the other columns become `EntityCardField`
+  label/value items. Use the helpers instead of custom markup:
+  `EntityCardIcon` (icon/glyph with a `tone`), `EntityCardThumbnail`
+  (`object-fit` cover/contain, fallback icon), `EntityCardStatus` (dot +
+  text), `EntityCardNotice` (footer warnings/errors; put the reason in
+  `detail`), `EntityCardMetaIcon` (labelled icon as a meta value) and
+  `EntityCardField` (only when a value needs a label). Shared building blocks
+  for adapters and desktop cells: `TagsCell` (tag badges, "+N" and manage
+  button), `mimeTypeIcon`/`mimeTypeLabel` (file or photo/video icons) and
+  `resolveWidgetIcon`/`getIconUrl`/`isImageIcon` (widget image or glyph).
+  Never rely on `title` tooltips for meaning: they are unreachable on touch
+  screens. Meta items that are falsy are skipped,
+  so don't render empty values or redundant "Type:"/"Size:" labels; keep it
+  to two or three short items and use `formatBytes`, `Timestamp` and
+  `formatInterval` (`15 min`) for human-readable values. Use the footer only
+  for actionable problems (offline device, failed processing) or per-item
+  tags. The overflow menu lists the table's `actions` (honouring `hidden` and
+  `disabled`); an empty `actions` list renders no actions column.
 - **ToolBar**: on phones `toolbar-right` and its wrapper `div` (e.g. quota +
   add button) wrap instead of widening the page.
 - **MenuButton**: pass `icon` for an icon-only trigger; `label` becomes its
@@ -280,6 +336,30 @@ bottom sheet (`[data-select-sheet][data-combobox-sheet]`) pinned with
 bubbling `input` and `change` events, so components keep using plain
 `<select onChange>`. `multiple`, `size > 1`, disabled selects and
 `data-native-select` (`NATIVE_SELECT_ATTRIBUTE`) are left native.
+
+### Metrics (`MetricGauge`, `StatTile`, `SegmentedBar`, `MetricGrid`)
+
+Dependency-free building blocks for health or usage dashboards (used by the
+device Overview health section). `MetricGauge` is an SVG 270° arc with
+`role="meter"`; `StatTile` shows an icon, label, value and hint;
+`SegmentedBar` is a stacked bar with a legend; `MetricGrid` is an auto-fit
+grid whose columns shrink to one on narrow containers (`minItemWidth`, em).
+Colour comes from a `tone` (`neutral | info | success | warning | error`)
+mapped to `--cm-*` tokens, so they work in light and dark themes. Use
+`metricTone(value, thresholds)` (`invert` for "higher is better" values such
+as signal strength), `usagePercent(used, total)` and `USAGE_THRESHOLDS`
+(warning 70, critical 90) instead of re-implementing thresholds. Cells use
+`--metric-cell-bg` (default `--cm-bg-elevated`) so they contrast inside a
+`SectionCard`.
+
+### Notice
+
+`Notice` (`components/notice/`) is a tinted message inside a card or form:
+`tone` `info | warning | error` picks the colour and icon (`icon` replaces
+the icon, e.g. `BsWifiOff` for an offline device). Errors use
+`role="alert"`, others `role="status"`. The root has `data-notice` for
+sibling spacing rules. Use it instead of hand-made callouts;
+`EntityCardNotice` is only for problems inside an `EntityListCard`.
 
 ### TableViewRef Interface
 
@@ -492,6 +572,14 @@ import {
   Filter,
   ToolBar,
   CircularProgress,
+
+  // Metrics
+  MetricGauge,
+  StatTile,
+  SegmentedBar,
+  MetricGrid,
+  metricTone,
+  usagePercent,
   
   // Interfaces
   SortOptions,

@@ -15,6 +15,8 @@ defmodule Castmill.TeamsTest do
     import Castmill.PlaylistsFixtures
     import Castmill.TeamsFixtures
     import Castmill.MediasFixtures
+    import Castmill.ChannelsFixtures
+    import Castmill.DevicesFixtures
 
     test "team invitation branding comes from the team's organization" do
       network = network_fixture(%{name: "Team Network", email: "team@example.com"})
@@ -195,6 +197,89 @@ defmodule Castmill.TeamsTest do
                  }
                }
              ] = playlists
+    end
+
+    test "list_resources/2 and count_resources/2 return only devices assigned to the team" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      team = team_fixture(%{organization_id: organization.id})
+      other_team = team_fixture(%{organization_id: organization.id, name: "Other Team"})
+
+      device =
+        device_fixture(%{organization_id: organization.id, name: "Assigned Device"})
+
+      other_device =
+        device_fixture(%{organization_id: organization.id, name: "Other Device"})
+
+      assert {:ok, _} = Teams.add_resource_to_team(team.id, "devices", device.id, [:read])
+
+      assert {:ok, _} =
+               Teams.add_resource_to_team(other_team.id, "devices", other_device.id, [:read])
+
+      resources = Teams.list_resources("devices", %{team_id: team.id, search: ""})
+
+      assert Enum.map(resources, & &1.device.id) == [device.id]
+      assert Teams.count_resources("devices", %{team_id: team.id, search: ""}) == 1
+    end
+
+    test "list_resources/2 and count_resources/2 return only channels assigned to the team" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      team = team_fixture(%{organization_id: organization.id})
+      other_team = team_fixture(%{organization_id: organization.id, name: "Other Team"})
+
+      channel =
+        channel_fixture(%{
+          organization_id: organization.id,
+          name: "Assigned Channel",
+          timezone: "Europe/Amsterdam"
+        })
+
+      other_channel =
+        channel_fixture(%{
+          organization_id: organization.id,
+          name: "Other Channel",
+          timezone: "Europe/Amsterdam"
+        })
+
+      assert {:ok, _} = Teams.add_resource_to_team(team.id, "channels", channel.id, [:read])
+
+      assert {:ok, _} =
+               Teams.add_resource_to_team(other_team.id, "channels", other_channel.id, [:read])
+
+      resources = Teams.list_resources("channels", %{team_id: team.id, search: ""})
+
+      assert Enum.map(resources, & &1.channel.id) == [channel.id]
+      assert Teams.count_resources("channels", %{team_id: team.id, search: ""}) == 1
+    end
+
+    test "list_resources/2 and count_resources/2 return only layouts assigned to the team" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      team = team_fixture(%{organization_id: organization.id})
+      other_team = team_fixture(%{organization_id: organization.id, name: "Other Team"})
+
+      {:ok, layout} =
+        Castmill.Resources.create_layout(%{
+          organization_id: organization.id,
+          name: "Assigned Layout"
+        })
+
+      {:ok, other_layout} =
+        Castmill.Resources.create_layout(%{
+          organization_id: organization.id,
+          name: "Other Layout"
+        })
+
+      assert {:ok, _} = Teams.add_resource_to_team(team.id, "layouts", layout.id, [:read])
+
+      assert {:ok, _} =
+               Teams.add_resource_to_team(other_team.id, "layouts", other_layout.id, [:read])
+
+      resources = Teams.list_resources("layouts", %{team_id: team.id, search: ""})
+
+      assert Enum.map(resources, & &1.layout.id) == [layout.id]
+      assert Teams.count_resources("layouts", %{team_id: team.id, search: ""}) == 1
     end
 
     test "add_resource_to_team/4 rejects automations from another organization" do

@@ -102,18 +102,12 @@ defmodule CastmillWeb.ResourceJSON do
           files
 
         _ ->
-          case media.files_medias do
-            %Ecto.Association.NotLoaded{} ->
-              %{}
-
-            files_medias ->
-              Enum.reduce(files_medias, %{}, fn files_media, acc ->
-                case Map.get(files_media, :file) do
-                  nil -> acc
-                  file -> Map.put(acc, files_media.context, file)
-                end
-              end)
-          end
+          Enum.reduce(media.files_medias, %{}, fn files_media, acc ->
+            case Map.get(files_media, :file) do
+              nil -> acc
+              file -> Map.put(acc, files_media.context, file)
+            end
+          end)
       end
 
     %{

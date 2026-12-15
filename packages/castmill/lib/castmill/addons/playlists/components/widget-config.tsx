@@ -7,6 +7,7 @@ import {
   onCleanup,
   on,
   Show,
+  untrack,
 } from 'solid-js';
 import { authFetch } from '../../common/services/auth-fetch';
 import {
@@ -71,6 +72,7 @@ import {
 } from './text-overrides';
 import { LayoutEditor } from '../../common/components/layout-editor';
 import { LayoutRefEditor } from '../../common/components/layout-ref-editor';
+import { MediaUpload } from './media-upload';
 
 /**
  * WidgetConfig
@@ -86,14 +88,55 @@ interface WidgetConfigProps {
   item: JsonPlaylistItem;
   organizationId: string;
   playlistId: number;
+  /** Width / height of the playlist's screen, for the preview. */
+  aspectRatio?: number;
   onSubmit: (value: {
     config: Partial<JsonWidgetConfig>;
     expandedOptions: OptionsDict;
   }) => Promise<void>;
+  onMediaUpload?: (media: JsonMedia) => void;
+  processedMedias?: () => ReadonlyMap<JsonMedia['id'], JsonMedia>;
   /** Shows a Cancel button; the parent decides whether to confirm discarding. */
   onCancel?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 }
+
+/** Options whose value (in seconds) sets how long a playlist item plays. */
+export const DURATION_OPTION_KEYS = ['duration', 'display_duration'];
+
+/**
+ * The value, in seconds, for a duration option that an item already in the
+ * playlist lacks (for example one added to the widget after the item was
+ * created). Saving the item recalculates its duration from this option, so it
+ * starts from the item's current duration rather than the schema default.
+ * New items and items with a dynamic duration (0) keep the default.
+ */
+export const savedDurationOption = (
+  item: JsonPlaylistItem,
+  key: string,
+  schema: unknown
+): number | undefined => {
+  if (item.id === undefined || item.id === null) return undefined;
+  if (!DURATION_OPTION_KEYS.includes(key)) return undefined;
+  const type =
+    typeof schema === 'string'
+      ? schema
+      : (schema as FieldAttributes | undefined)?.type;
+  if (type !== 'number' && type !== 'integer') return undefined;
+  if (typeof item.duration !== 'number' || !(item.duration > 0)) {
+    return undefined;
+  }
+  // The server rejects options outside the schema's range, so a duration set
+  // outside it (for example in the playlist list) takes the nearest bound.
+  const { min, max } =
+    typeof schema === 'object' && schema !== null
+      ? (schema as FieldAttributes)
+      : ({} as Partial<FieldAttributes>);
+  let seconds = item.duration / 1000;
+  if (typeof min === 'number' && seconds < min) seconds = min;
+  if (typeof max === 'number' && seconds > max) seconds = max;
+  return seconds;
+};
 
 export const resolvePlaybackLocale = (defaultLocale?: string) =>
   defaultLocale || 'en';
@@ -123,6 +166,54 @@ export type SchemaAttributeType =
   | LocationFieldAttributes
   | ListFieldAttributes;
 
+/**
+ * A JSON Schema object (`{"type": "object", "properties": {...}}`), as some
+ * widgets declare their options, in Castmill's flat schema: its properties,
+ * with `required` and `minimum`/`maximum` moved onto each field.
+ */
+const flattenJsonSchema = (schema: {
+  properties: Record<string, any>;
+  required?: unknown;
+}): Record<string, SchemaAttributeType> => {
+  const required = Array.isArray(schema.required) ? schema.required : [];
+  return Object.fromEntries(
+    Object.entries(schema.properties).map(([key, field]) => {
+      if (!field || typeof field !== 'object') return [key, field];
+      const { minimum, maximum, ...rest } = field;
+      return [
+        key,
+        {
+          ...rest,
+          ...(minimum !== undefined && rest.min === undefined
+            ? { min: minimum }
+            : {}),
+          ...(maximum !== undefined && rest.max === undefined
+            ? { max: maximum }
+            : {}),
+          ...(required.includes(key) ? { required: true } : {}),
+        },
+      ];
+    })
+  );
+};
+
+const isJsonSchemaObject = (
+  schema: unknown
+): schema is { properties: Record<string, any>; required?: unknown } =>
+  !!schema &&
+  typeof schema === 'object' &&
+  !Array.isArray(schema) &&
+  (schema as any).type === 'object' &&
+  !!(schema as any).properties &&
+  typeof (schema as any).properties === 'object';
+
+/** A field definition: a type name, or an object with a type. */
+const isFieldDefinition = (value: unknown): boolean =>
+  typeof value === 'string' ||
+  (!!value &&
+    typeof value === 'object' &&
+    typeof (value as any).type === 'string');
+
 export const normalizeSchemaEntries = (
   rawOptionsSchema: unknown
 ): [string, SchemaAttributeType][] => {
@@ -133,10 +224,18 @@ export const normalizeSchemaEntries = (
       (item: any) => [item.key, item] as [string, SchemaAttributeType]
     );
   } else {
+    const schema = isJsonSchemaObject(rawOptionsSchema)
+      ? flattenJsonSchema(rawOptionsSchema)
+      : rawOptionsSchema;
     entries = Object.entries(
-      (rawOptionsSchema || {}) as Record<string, SchemaAttributeType>
+      (schema || {}) as Record<string, SchemaAttributeType>
     ) as [string, SchemaAttributeType][];
   }
+
+  // Entries that aren't field definitions can't be rendered (or saved).
+  entries = entries.filter(
+    ([key, value]) => typeof key === 'string' && isFieldDefinition(value)
+  );
 
   return entries.sort((a, b) => {
     const orderA = (a[1] as FieldAttributes).order ?? Infinity;
@@ -537,6 +636,16 @@ export const getMediaPlaceholderText = (
       ? t('common.selectVideo')
       : t('common.selectMedia');
 
+export const getMediaUploadLabel = (
+  filters: Record<string, string | boolean>,
+  t: (key: string) => string
+): string =>
+  filters['type'] === 'image'
+    ? t('playlists.mediaUpload.uploadImage')
+    : filters['type'] === 'video'
+      ? t('playlists.mediaUpload.uploadVideo')
+      : t('playlists.mediaUpload.uploadMedia');
+
 export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
   const toast = useToast();
   const [widgetConfig, setWidgetConfig] = createSignal(props.item.config);
@@ -660,10 +769,11 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
   const setDefaultOptions = (options: Record<string, any>) => {
     const entries = schemaEntries;
     for (const [key, schema] of entries) {
-      if (
-        typeof options[key] === 'undefined' &&
-        typeof (schema as FieldAttributes).default !== 'undefined'
-      ) {
+      if (typeof options[key] !== 'undefined') continue;
+      const savedDuration = savedDurationOption(props.item, key, schema);
+      if (savedDuration !== undefined) {
+        options[key] = savedDuration;
+      } else if (typeof (schema as FieldAttributes).default !== 'undefined') {
         options[key] = (schema as FieldAttributes).default;
       }
     }
@@ -676,6 +786,33 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
 
   const [widgetOptions, setWidgetOptions] =
     createSignal<OptionsDict>(originalOptions);
+
+  createEffect(() => {
+    const processedMedias = props.processedMedias?.();
+    if (!processedMedias?.size) return;
+
+    const currentOptions = untrack(widgetOptions);
+    let updatedOptions: OptionsDict | undefined;
+    for (const [key, value] of Object.entries(currentOptions)) {
+      if (
+        !value ||
+        typeof value !== 'object' ||
+        !('id' in value) ||
+        !('mimetype' in value) ||
+        !('files' in value)
+      ) {
+        continue;
+      }
+
+      const media = processedMedias.get((value as JsonMedia).id);
+      if (!media || media === value) continue;
+
+      if (!updatedOptions) updatedOptions = { ...currentOptions };
+      updatedOptions[key] = media;
+    }
+
+    if (updatedOptions) setWidgetOptions(updatedOptions);
+  });
 
   // Integration data shown in the live preview. Unlike the playlist item view,
   // the preview must reflect the options currently being edited (e.g. toggling
@@ -924,6 +1061,10 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
     return undefined;
   };
 
+  /** Media pickers offer an in-place upload to users who can add medias. */
+  const canUploadMedias = () =>
+    !!props.store.permissions?.matrix?.medias?.includes('create');
+
   /**
    * Maps JSON Schema types to form field types.
    * Also handles special cases like enums (which render as select dropdowns).
@@ -1074,7 +1215,9 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
               setIsFormValid(checkFormValidity());
             }}
           >
-            <div class="error">{errors().get(key)}</div>
+            <Show when={errors().get(key)}>
+              {(message) => <div class="error">{message()}</div>}
+            </Show>
           </FormItem>
         );
       case 'select':
@@ -1108,7 +1251,9 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
                   </option>
                 ))}
               </select>
-              <div class="error">{errors().get(key)}</div>
+              <Show when={errors().get(key)}>
+                {(message) => <div class="error">{message()}</div>}
+              </Show>
             </div>
             <Show when={enumSchema.description}>
               <div class="description">
@@ -1125,52 +1270,86 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
 
         switch (collectionName) {
           case 'medias':
+            // Bumped after an upload so the picker lists the new media.
+            const [mediaListVersion, setMediaListVersion] = createSignal(0);
+            const selectMedia = (media: JsonMedia) => {
+              const processedMedia =
+                props.processedMedias?.().get(media.id) || media;
+              setWidgetOptions({
+                ...widgetOptions(),
+                [key]: processedMedia,
+              });
+              setIsFormModified(true);
+              setIsFormValid(checkFormValidity());
+            };
             return (
               <>
-                <ComboBox<JsonMedia>
-                  closeLabel={t('common.close')}
-                  id={key}
-                  label={translateWidgetOptionLabel(key, key)}
-                  placeholder={placeholderText}
-                  value={getReferenceValue<JsonMedia>(key)}
-                  renderItem={(item: JsonMedia) => {
-                    return (
-                      <div class="media-item">
-                        <div
-                          class="thumbnail"
-                          style={{
-                            'background-image': `url(${item.files['thumbnail']?.uri})`,
-                          }}
-                        ></div>
-                        <div>{item.name}</div>
-                      </div>
-                    );
-                  }}
-                  fetchItems={async (
-                    page: number,
-                    pageSize: number,
-                    search: string
-                  ) => {
-                    return ResourcesService.fetch<JsonMedia>(
-                      props.baseUrl,
-                      props.organizationId,
-                      collectionName,
-                      {
-                        page,
-                        page_size: pageSize,
-                        search,
-                        filters:
-                          Object.keys(filters).length > 0 ? filters : undefined,
-                      }
-                    );
-                  }}
-                  onSelect={(media: JsonMedia) => {
-                    setWidgetOptions({ ...widgetOptions(), [key]: media });
-                    setIsFormModified(true);
-                    setIsFormValid(checkFormValidity());
-                  }}
-                />
-                <div class="error">{errors().get(key)}</div>
+                <For each={[mediaListVersion()]}>
+                  {() => (
+                    <ComboBox<JsonMedia>
+                      closeLabel={t('common.close')}
+                      id={key}
+                      label={translateWidgetOptionLabel(key, key)}
+                      placeholder={placeholderText}
+                      value={getReferenceValue<JsonMedia>(key)}
+                      renderItem={(item: JsonMedia) => {
+                        return (
+                          <div class="media-item">
+                            <div
+                              class="thumbnail"
+                              style={{
+                                'background-image': `url(${item.files['thumbnail']?.uri})`,
+                              }}
+                            ></div>
+                            <div>{item.name}</div>
+                          </div>
+                        );
+                      }}
+                      fetchItems={async (
+                        page: number,
+                        pageSize: number,
+                        search: string
+                      ) => {
+                        return ResourcesService.fetch<JsonMedia>(
+                          props.baseUrl,
+                          props.organizationId,
+                          collectionName,
+                          {
+                            page,
+                            page_size: pageSize,
+                            search,
+                            filters:
+                              Object.keys(filters).length > 0
+                                ? filters
+                                : undefined,
+                          }
+                        );
+                      }}
+                      onSelect={selectMedia}
+                    />
+                  )}
+                </For>
+                <Show when={canUploadMedias()}>
+                  <MediaUpload
+                    store={props.store}
+                    baseUrl={props.baseUrl}
+                    organizationId={props.organizationId}
+                    mediaType={
+                      typeof filters['type'] === 'string'
+                        ? filters['type']
+                        : undefined
+                    }
+                    label={getMediaUploadLabel(filters, t)}
+                    onUpload={(media) => {
+                      selectMedia(media);
+                      setMediaListVersion((version) => version + 1);
+                      props.onMediaUpload?.(media);
+                    }}
+                  />
+                </Show>
+                <Show when={errors().get(key)}>
+                  {(message) => <div class="error">{message()}</div>}
+                </Show>
               </>
             );
           case 'playlists':
@@ -1240,7 +1419,9 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
                     setIsFormValid(checkFormValidity());
                   }}
                 />
-                <div class="error">{errors().get(key)}</div>
+                <Show when={errors().get(key)}>
+                  {(message) => <div class="error">{message()}</div>}
+                </Show>
               </>
             );
           default:
@@ -1354,7 +1535,9 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
               cancelLabel={t('common.cancel')}
               closeLabel={t('common.close')}
             />
-            <div class="error">{errors().get(key)}</div>
+            <Show when={errors().get(key)}>
+              {(message) => <div class="error">{message()}</div>}
+            </Show>
           </div>
         );
       case 'choices': {
@@ -1414,14 +1597,32 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
               errorMessage={(error) => choicesErrorMessage(error, t)}
               onChange={(value) => changeChoice(key, value)}
             />
-            <div class="error">{errors().get(key)}</div>
+            <Show when={errors().get(key)}>
+              {(message) => <div class="error">{message()}</div>}
+            </Show>
           </div>
         );
       }
       case 'map':
         return <div>Map type not implemented yet</div>;
-      default:
-        throw new Error(`Unknown type: ${type}`);
+      default: {
+        // A required option this form can't edit, with no value to fall back
+        // to, would keep Submit disabled with no explanation: fail, so the
+        // playlist editor shows its recovery message.
+        const field = schema as FieldAttributes;
+        if (
+          field?.required &&
+          typeof field.default === 'undefined' &&
+          typeof widgetOptions()[key] === 'undefined'
+        ) {
+          throw new Error(
+            `Widget option "${key}" is required but has an unsupported type: ${type}`
+          );
+        }
+        // Optional ones are skipped, so they don't break the whole form.
+        console.warn(`Widget option "${key}" has an unsupported type`, type);
+        return null;
+      }
     }
   }
 
@@ -1631,6 +1832,7 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
               baseUrl={props.baseUrl}
               socket={props.store.socket}
               paused={editingTexts()}
+              fallbackAspectRatio={props.aspectRatio}
             />
           </EditableTextStage>
         </div>

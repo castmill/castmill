@@ -8,6 +8,7 @@ interface InfoField {
   value?: string | null;
   optional?: boolean;
   wide?: boolean;
+  warning?: boolean;
 }
 
 export const DeviceInfo: Component<{
@@ -16,6 +17,36 @@ export const DeviceInfo: Component<{
 }> = (props) => {
   const date = (value?: Date | string | null) =>
     value ? formatTimestamp(value) : undefined;
+
+  const capabilities = () => props.device.info?.capabilities;
+
+  const acceleration = (hardware?: boolean) =>
+    hardware === undefined
+      ? undefined
+      : props.t(
+          hardware
+            ? 'devices.info.graphicsAccelerationHardware'
+            : 'devices.info.graphicsAccelerationSoftware'
+        );
+
+  // Reported by the platform, or else detected by the player.
+  const gpu = () => {
+    const reported = props.device.info?.graphicsAcceleration;
+    return reported ? reported === 'hardware' : capabilities()?.gpu;
+  };
+
+  const count = (value?: number) =>
+    typeof value === 'number' ? String(value) : undefined;
+
+  // Reported by players that check it (Castmill OS); an empty list means
+  // every format is decoded by the CPU.
+  const videoDecoding = () => {
+    const formats = props.device.info?.videoDecoding;
+    if (!Array.isArray(formats)) return undefined;
+    return formats.length
+      ? formats.join(', ')
+      : props.t('devices.info.videoDecodingNone');
+  };
 
   const fields = (): InfoField[] => [
     {
@@ -29,6 +60,12 @@ export const DeviceInfo: Component<{
       value: props.device.info?.appVersion || props.device.version,
     },
     {
+      id: 'build-commit',
+      label: props.t('devices.info.buildCommit'),
+      value: props.device.info?.appCommit,
+      optional: true,
+    },
+    {
       id: 'operating-system',
       label: props.t('devices.info.operatingSystem'),
       value: props.device.info?.os,
@@ -37,6 +74,62 @@ export const DeviceInfo: Component<{
       id: 'hardware',
       label: props.t('devices.info.hardware'),
       value: props.device.info?.hardware,
+    },
+    {
+      id: 'cpu',
+      label: props.t('devices.info.cpu'),
+      value: props.device.info?.cpu,
+      optional: true,
+    },
+    {
+      id: 'memory',
+      label: props.t('devices.info.memory'),
+      value: props.device.info?.memory,
+      optional: true,
+    },
+    {
+      id: 'gpu',
+      label: props.t('devices.info.gpu'),
+      value: props.device.info?.gpu,
+      optional: true,
+    },
+    {
+      id: 'graphics-acceleration',
+      label: props.t('devices.info.graphicsAcceleration'),
+      value: acceleration(gpu()),
+      optional: true,
+      warning: gpu() === false,
+    },
+    {
+      id: 'css-acceleration',
+      label: props.t('devices.info.cssAcceleration'),
+      value: acceleration(capabilities()?.css_hardware),
+      optional: true,
+      warning: capabilities()?.css_hardware === false,
+    },
+    {
+      id: 'video-decoding',
+      label: props.t('devices.info.videoDecoding'),
+      value: videoDecoding(),
+      optional: true,
+    },
+    {
+      id: 'display',
+      label: props.t('devices.info.display'),
+      value: props.device.info?.display,
+      optional: true,
+    },
+    {
+      id: 'display-outputs',
+      label: props.t('devices.info.displayOutputs'),
+      value: count(capabilities()?.display_outputs),
+      optional: true,
+    },
+    {
+      id: 'max-videos',
+      label: props.t('devices.info.maxVideos'),
+      value: count(capabilities()?.max_videos),
+      optional: true,
     },
     {
       id: 'timezone',
@@ -97,7 +190,11 @@ export const DeviceInfo: Component<{
           {(field) => (
             <div
               class="device-info-item"
-              classList={{ wide: field.wide, missing: !field.value }}
+              classList={{
+                wide: field.wide,
+                missing: !field.value,
+                warning: field.warning,
+              }}
               data-field={field.id}
             >
               <dt>{field.label}</dt>

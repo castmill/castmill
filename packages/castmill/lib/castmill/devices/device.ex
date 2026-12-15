@@ -8,29 +8,36 @@ defmodule Castmill.Devices.Device do
 
   @primary_key {:id, :binary_id, autogenerate: true}
 
-  @derive {Jason.Encoder,
-           only: [
-             :id,
-             :name,
-             :description,
-             :orientation,
-             :autorecover_until,
-             :last_ip,
-             :last_online,
-             :online,
-             :loc_lat,
-             :loc_long,
-             :info,
-             :meta,
-             :settings,
-             :timezone,
-             :user_agent,
-             :version,
-             :volume,
-             :schedule,
-             :inserted_at,
-             :updated_at
-           ]}
+  # JSON: these fields, and the creator where it was preloaded (see the
+  # Jason.Encoder below).
+  @json_fields [
+    :id,
+    :name,
+    :description,
+    :orientation,
+    :autorecover_until,
+    :last_ip,
+    :last_online,
+    :online,
+    :loc_lat,
+    :loc_long,
+    :loc_address,
+    :info,
+    :meta,
+    :settings,
+    :timezone,
+    :user_agent,
+    :version,
+    :volume,
+    :schedule,
+    :os_update,
+    :os_status,
+    :displays_report,
+    :inserted_at,
+    :updated_at
+  ]
+
+  def json_fields, do: @json_fields
 
   schema "devices" do
     field(:info, :map)
@@ -39,6 +46,7 @@ defmodule Castmill.Devices.Device do
     field(:online, :boolean, default: false)
     field(:loc_lat, :float)
     field(:loc_long, :float)
+    field(:loc_address, :string)
     field(:meta, :map)
     field(:name, :string)
     field(:description, :string)
@@ -52,7 +60,13 @@ defmodule Castmill.Devices.Device do
     field(:token_hash, :string)
     field(:mode, :string, default: "normal")
     field(:schedule, :map)
-    field(:autorecover_until, :utc_datetime)
+    field(:autorecover_until, :utc_datetime, default: ~U[9999-12-31 23:59:59Z])
+    # Castmill OS updates (Castmill.OsUpdates): the device's override of the
+    # organization policy, and the last update status the device reported.
+    field(:os_update, :map)
+    field(:os_status, :map)
+    # The PC's outputs and video walls, as last reported (Castmill.OsDisplays).
+    field(:displays_report, :map)
 
     field(:token, :string, virtual: true)
 
@@ -60,6 +74,8 @@ defmodule Castmill.Devices.Device do
       foreign_key: :organization_id,
       type: Ecto.UUID
     )
+
+    belongs_to(:created_by, Castmill.Accounts.User, type: Ecto.UUID)
 
     many_to_many(:channels, Castmill.Devices.DevicesChannels,
       join_through: "devices_channels",
@@ -84,6 +100,7 @@ defmodule Castmill.Devices.Device do
       :timezone,
       :loc_lat,
       :loc_long,
+      :loc_address,
       :version,
       :settings,
       :volume,
@@ -107,6 +124,21 @@ defmodule Castmill.Devices.Device do
     |> unique_constraint(:hardware_id)
   end
 
+  # Latitude and longitude are set together, within their ranges.
+  defp validate_location(changeset) do
+    changeset
+    |> validate_number(:loc_lat, greater_than_or_equal_to: -90, less_than_or_equal_to: 90)
+    |> validate_number(:loc_long, greater_than_or_equal_to: -180, less_than_or_equal_to: 180)
+    |> then(fn cs ->
+      changed? = changed?(cs, :loc_lat) or changed?(cs, :loc_long)
+      paired? = is_nil(get_field(cs, :loc_lat)) == is_nil(get_field(cs, :loc_long))
+
+      if changed? and not paired?,
+        do: add_error(cs, :loc_lat, "latitude and longitude must be set together"),
+        else: cs
+    end)
+  end
+
   def update_changeset(device, attrs) do
     device
     |> cast(attrs, [
@@ -122,6 +154,7 @@ defmodule Castmill.Devices.Device do
       :timezone,
       :loc_lat,
       :loc_long,
+      :loc_address,
       :version,
       :settings,
       :volume,
@@ -131,8 +164,22 @@ defmodule Castmill.Devices.Device do
       :schedule,
       :autorecover_until
     ])
+    |> validate_location()
+    |> clear_stale_location_address(attrs)
     |> validate_orientation(attrs)
     |> put_pass_hash()
+  end
+
+  defp clear_stale_location_address(changeset, attrs) do
+    coordinates_changed? = changed?(changeset, :loc_lat) or changed?(changeset, :loc_long)
+    address_provided? = Map.has_key?(attrs, :loc_address) or Map.has_key?(attrs, "loc_address")
+
+    if is_nil(get_field(changeset, :loc_lat)) or
+         (coordinates_changed? and not address_provided?) do
+      put_change(changeset, :loc_address, nil)
+    else
+      changeset
+    end
   end
 
   defp validate_orientation(changeset, attrs) do
@@ -161,6 +208,14 @@ defmodule Castmill.Devices.Device do
     from(device in Castmill.Devices.Device, as: :device)
   end
 
+  @doc """
+  A bare query with no named binding, used where you need a pinned query
+  or want to avoid compile-time binding conflicts.
+  """
+  def bare_query do
+    from(r in __MODULE__)
+  end
+
   defp add_hash(password, opts) do
     hash_key = opts[:hash_key] || :password_hash
     %{hash_key => Argon2.hash_pwd_salt(password, opts)}
@@ -182,5 +237,14 @@ defmodule Castmill.Devices.Device do
   def apply_filter(_) do
     # Return the query unchanged for unrecognized filters
     nil
+  end
+end
+
+defimpl Jason.Encoder, for: Castmill.Devices.Device do
+  def encode(value, opts) do
+    value
+    |> Map.take(Castmill.Devices.Device.json_fields())
+    |> Castmill.Resources.Creator.put_json(value.created_by)
+    |> Jason.Encode.map(opts)
   end
 end

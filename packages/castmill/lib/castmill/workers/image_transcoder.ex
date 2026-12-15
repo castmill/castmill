@@ -1,7 +1,6 @@
 defmodule Castmill.Workers.ImageTranscoder do
   require Logger
 
-  alias Castmill.Repo
   alias Castmill.Workers.Helpers
   alias Castmill.Workers.BullMQHelper
   alias Castmill.Notifications.Events
@@ -18,113 +17,73 @@ defmodule Castmill.Workers.ImageTranscoder do
   Processes the image transcoding job.
   This is called by BullMQ worker.
   """
-  def process(%BullMQ.Job{data: args} = _job) do
+  def process(%BullMQ.Job{data: args} = job) do
     media = args["media"]
     organization_id = media["organization_id"]
     media_id = media["id"]
 
     # Start by setting media status to transcoding
-    {:ok, _media} =
-      Castmill.Resources.update_media(%Castmill.Resources.Media{id: media_id}, %{
-        status: :transcoding,
-        status_message: "0"
-      })
+    with :ok <- Helpers.start_transcode(media_id, args["filepath"]) do
+      result =
+        try do
+          transcode(args, media_id, organization_id)
+        rescue
+          e ->
+            Logger.error(
+              "Image transcoding failed: #{Exception.format(:error, e, __STACKTRACE__)}"
+            )
 
+            {:error, Exception.message(e)}
+        end
+
+      with {:error, message} <- result do
+        Helpers.fail_transcode(job, media_id, organization_id, message)
+        result
+      end
+    else
+      :skip -> {:ok, %{"skipped" => media_id}}
+    end
+  end
+
+  defdelegate on_failed(job, reason), to: Helpers, as: :on_transcode_failed
+
+  defp transcode(args, media_id, organization_id) do
     # Can be a local file or a remote file, depending on the protocol, for example file:// or https://
     filepath = args["filepath"]
 
-    extension =
+    {extension, mimetype} =
       case args["mime_type"] do
-        "image/png" -> ".png"
-        _ -> ".jpg"
+        "image/png" -> {".png", "image/png"}
+        _ -> {".jpg", "image/jpeg"}
       end
 
-    mimetype =
-      if extension == ".png" do
-        "image/png"
-      else
-        "image/jpeg"
-      end
-
-    # For every media we need to create several files, a thumbnail, a preview, and a poster. And we need to upload every image to S3 as well
-    # We will use the Image library. We must start by creating a new file stream
+    # For every media we create several files (a thumbnail, a preview and a
+    # poster) and upload each one to the file storage.
     {:ok, stream} = Helpers.get_stream_from_uri(filepath)
 
-    # Iterate through the file sizes and names
-    result =
-      Repo.transaction(fn ->
-        {_final_progress, files_map, new_size} =
-          Enum.reduce(@file_sizes_and_contexts, {0.0, %{}, 0}, fn {size, context},
-                                                                  {acc_progress, acc_map,
-                                                                   acc_size} ->
-            {uri, size} =
-              Image.open!(stream)
-              |> Image.thumbnail!(size)
-              |> upload_image(organization_id, media_id, "#{context}#{extension}")
+    {_final_progress, files} =
+      Enum.reduce(@file_sizes_and_contexts, {0.0, %{}}, fn {size, context},
+                                                           {acc_progress, acc_files} ->
+        {uri, file_size} =
+          Image.open!(stream)
+          |> Image.thumbnail!(size)
+          |> upload_image(organization_id, media_id, "#{context}#{extension}")
 
-            {:ok, file} =
-              Castmill.Files.create_file(%{
-                media_id: media_id,
-                name: "#{media_id}-#{context}",
-                uri: uri,
-                size: size,
-                organization_id: organization_id,
-                mimetype: mimetype
-              })
+        new_progress = Float.floor(acc_progress + 100 / length(@file_sizes_and_contexts))
 
-            Castmill.Files.add_file_to_media(file.id, media_id, context)
+        # Update media progress (it stays :transcoding until its files are
+        # stored) and broadcast it
+        Helpers.report_progress(media_id, new_progress)
 
-            new_progress = Float.floor(acc_progress + 100 / length(@file_sizes_and_contexts))
+        {new_progress, Map.put(acc_files, context, {uri, file_size, mimetype})}
+      end)
 
-            # Update media status and broadcast progress
-            {:ok, _media} =
-              Castmill.Resources.update_media(%Castmill.Resources.Media{id: media_id}, %{
-                status: :transcoding,
-                status_message: "#{new_progress}"
-              })
+    new_size = files |> Map.values() |> Enum.map(&elem(&1, 1)) |> Enum.sum()
 
-            Phoenix.PubSub.broadcast(Castmill.PubSub, "resource:media:#{media_id}", %{
-              status_message: "#{new_progress}"
-            })
-
-            new_map = Map.put(acc_map, context, file)
-            new_size = size + acc_size
-
-            {new_progress, new_map, new_size}
-          end)
-
-        # Finalize by setting media status to ready
-        {:ok, _media} =
-          Castmill.Resources.update_media(%Castmill.Resources.Media{id: media_id}, %{
-            status: :ready,
-            status_message: "100"
-          })
-
-        # Get the full media record to access organization_id and name
-        media = Castmill.Resources.get_media(media_id)
-
-        # Only send notification for image files (not videos - video transcoder handles those)
-        if media.mimetype && String.starts_with?(media.mimetype, "image/") do
-          Logger.info(
-            "Sending media upload notification for image: #{media.id}, org: #{media.organization_id}, name: #{media.name}"
-          )
-
-          # Send organization-wide notification (Media doesn't track user_id)
-          result =
-            Events.notify_media_uploaded(
-              media.id,
-              media.name,
-              media.mimetype,
-              # org-wide notification (no user_id in Media schema)
-              nil,
-              media.organization_id,
-              # no role filter - all users in org will see it
-              []
-            )
-
-          Logger.info("Notification result: #{inspect(result)}")
-        end
-
+    # Stores the files and sets the media :ready together, releasing its
+    # storage reservation.
+    case Castmill.Resources.complete_media_transcode(media_id, organization_id, files) do
+      {:ok, files_map} ->
         # Send a message to the medias observer channel to notify the user about the media progress
         Phoenix.PubSub.broadcast(Castmill.PubSub, "resource:media:#{media_id}", %{
           status: :ready,
@@ -133,14 +92,12 @@ defmodule Castmill.Workers.ImageTranscoder do
           size: new_size
         })
 
-        {files_map, new_size}
-      end)
+        # After the commit, so recipients' unread counts include it.
+        notify_uploaded(media_id, args["actor_id"])
 
-    # Return a structured result carrying the notification payload so a
-    # QueueEvents completion listener (on a separate web node) can broadcast the
-    # update without a secondary database lookup.
-    case result do
-      {:ok, {files_map, new_size}} ->
+        # Return a structured result carrying the notification payload so a
+        # QueueEvents completion listener (on a separate web node) can
+        # broadcast the update without a secondary database lookup.
         {:ok,
          %{
            "media_id" => media_id,
@@ -151,14 +108,41 @@ defmodule Castmill.Workers.ImageTranscoder do
          }}
 
       {:error, reason} ->
-        {:error, reason}
+        {:error, "Could not store the transcoded image: #{inspect(reason)}"}
+    end
+  end
+
+  # Tells the organization that the image is ready, naming the uploader if
+  # known. Only for images: the video transcoder notifies for videos.
+  defp notify_uploaded(media_id, actor_id) do
+    media = Castmill.Resources.get_media(media_id)
+
+    if media && media.mimetype && String.starts_with?(media.mimetype, "image/") do
+      Logger.info(
+        "Sending media upload notification for image: #{media.id}, org: #{media.organization_id}, name: #{media.name}"
+      )
+
+      result =
+        Events.notify_media_uploaded(
+          media.id,
+          media.name,
+          media.mimetype,
+          nil,
+          media.organization_id,
+          # no role filter - all users in org will see it
+          [],
+          actor_id: actor_id
+        )
+
+      Logger.info("Notification result: #{inspect(result)}")
     end
   end
 
   @doc """
-  Schedules an image transcoding job.
+  Schedules an image transcoding job. `actor_id` is the uploader, named
+  in the "media uploaded" notification.
   """
-  def schedule(media, filepath, mime_type) do
+  def schedule(media, filepath, mime_type, actor_id \\ nil) do
     # Convert Ecto struct to plain map with string keys for BullMQ serialization
     media_map = media_to_map(media)
 
@@ -168,7 +152,8 @@ defmodule Castmill.Workers.ImageTranscoder do
       %{
         "media" => media_map,
         "filepath" => filepath,
-        "mime_type" => mime_type
+        "mime_type" => mime_type,
+        "actor_id" => actor_id
       },
       job_id: "image_transcode:#{media_map["id"]}"
     )
@@ -186,10 +171,17 @@ defmodule Castmill.Workers.ImageTranscoder do
 
   defp media_to_map(media) when is_map(media), do: media
 
-  # Upload to local directory or S3 depending on the configuration
+  # Upload to local directory or S3 depending on the configuration.
   defp upload_image(image, organization_id, media_id, filename) do
     dst_path = "#{organization_id}/#{media_id}"
 
+    Helpers.store_output(media_id, organization_id, filename, fn ->
+      write_image(image, dst_path, filename)
+    end)
+  end
+
+  # Writes `image` and returns its stored size.
+  defp write_image(image, dst_path, filename) do
     case Application.get_env(:castmill, :file_storage) do
       :local ->
         dest_dir = Path.join([Helpers.static_dir(), "medias", dst_path])
@@ -201,8 +193,7 @@ defmodule Castmill.Workers.ImageTranscoder do
         |> Image.write!(dst_file)
 
         %{size: size} = File.stat!(dst_file)
-
-        {"#{Helpers.get_endpoint_url()}/#{Path.join(["medias", dst_path, filename])}", size}
+        size
 
       :s3 ->
         bucket = System.get_env("AWS_S3_BUCKET")
@@ -221,18 +212,13 @@ defmodule Castmill.Workers.ImageTranscoder do
           |> ExAws.request()
 
         # headers is a list of tuples, we need to convert it to a map
-        size =
-          response
-          |> Map.get(:headers)
-          |> Enum.find(fn {key, _value} -> key == "Content-Length" end)
-          |> case do
-            nil -> {:error, "Content-Length header not found"}
-            {"Content-Length", value} -> String.to_integer(value)
-          end
-
-        uri = Helpers.get_s3_uri(bucket, filepath)
-
-        {uri, size}
+        response
+        |> Map.get(:headers)
+        |> Enum.find(fn {key, _value} -> key == "Content-Length" end)
+        |> case do
+          nil -> {:error, "Content-Length header not found"}
+          {"Content-Length", value} -> String.to_integer(value)
+        end
     end
   end
 end

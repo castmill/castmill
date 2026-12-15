@@ -13,7 +13,8 @@ displays running webOS Signage. It combines:
 
 This package targets **webOS Signage**, not the consumer LG webOS TV platform.
 The application ID is `com.lg.app.signage`, the launcher title is
-**Castmill Player**, and the current application version is `2.0.0`.
+**Castmill Player**, and the current application version is `1.0.0`. webOS
+only accepts numeric `major.minor.patch` app versions in `appinfo.json`.
 
 ## Project layout
 
@@ -144,30 +145,61 @@ versions in release packages when supporting both display generations.
 
 ### Castmill server URLs
 
-The server options and default server are compiled into `@castmill/device`,
-which this app consumes from its prebuilt `dist/`. Setting
-`VITE_*_BASE_URL` in this package has no effect. Configure them for the device
-package instead, then rebuild it before building this player:
+Castmill has no built-in servers: each installation builds its players with
+its own. They are set when building `@castmill/device`, in the environment or
+`packages/device/.env.local`, then the player is rebuilt:
+
+| Variable                        | Meaning                                       |
+| ------------------------------- | --------------------------------------------- |
+| `VITE_PRODUCTION_BASE_URL`      | **Production** server in the menu             |
+| `VITE_PRODUCTION_DASHBOARD_URL` | Optional: its dashboard, for the QR code      |
+| `VITE_PRODUCTION_UPDATE_URL`    | Its update host (see [Updates](#update-host)) |
+| `VITE_DEV_BASE_URL`             | **Development** server in the menu            |
+| `VITE_DEV_DASHBOARD_URL`        | Optional: its dashboard                       |
+| `VITE_DEV_UPDATE_URL`           | Its update host                               |
+| `VITE_DEFAULT_BASE_URL`         | Server used until another one is selected     |
 
 ```dotenv
 # packages/device/.env.local
-VITE_PRODUCTION_BASE_URL=https://api.example.com
-VITE_DEV_BASE_URL=https://api.stage.example.com
-VITE_LOCAL_BASE_URL=http://192.168.1.10:4000
-VITE_DEFAULT_BASE_URL=https://api.example.com
+VITE_DEFAULT_BASE_URL=http://192.168.1.10:4000
 ```
 
-```bash
-yarn workspace @castmill/device build
-yarn workspace @castmill/webos-player build
-```
+The player offers the configured servers in its menu under **Settings →
+Server**, plus **Custom…**, which opens a dialog for any other http(s) server
+(`https://` is added when no scheme is typed). Selecting a server saves it and
+reloads the player. When `VITE_DEFAULT_BASE_URL` is not a listed server, it is
+added as a **Default** entry at the top of the list. Without
+`VITE_DEFAULT_BASE_URL` the Development server, then the Production server, is
+the default; a build without any server offers **Local**
+(`http://localhost:4000`). The list and the dialog are shared by all players
+through `@castmill/device` (`DEFAULT_SERVERS`).
 
-| Variable (in `packages/device`) | Purpose                                                              |
-| ------------------------------- | -------------------------------------------------------------------- |
-| `VITE_PRODUCTION_BASE_URL`      | Adds a **Production** server option to the player                    |
-| `VITE_DEV_BASE_URL`             | Adds a **Stage** server option to the player                         |
-| `VITE_LOCAL_BASE_URL`           | Adds a **Local** server option for development                       |
-| `VITE_DEFAULT_BASE_URL`         | Server used initially when the display has no saved server selection |
+Release builds (`yarn workspace @castmill/device build:release`, run by the
+player's release build) fail unless `VITE_PRODUCTION_BASE_URL` and its update
+URL (and those of `VITE_DEV_BASE_URL` when set) are https URLs and
+`VITE_DEFAULT_BASE_URL` is one of the servers, with the same host and port.
+The check reads them with the player's own code. Dashboard URLs, including
+`VITE_DASHBOARD_URL`, are optional (https when set): leave them out when a server has several dashboards, for
+example networks on their own domains, and the player shows only the pincode.
+
+#### Update host
+
+A player updates from the update host of the server it is connected to, so a
+player switched to Development also gets Development builds. Installations
+publish their builds there:
+
+| File                     | Path                                         |
+| ------------------------ | -------------------------------------------- |
+| Android player (release) | `/android/app/{version}/manifest.json` + APK |
+| Andromote (release)      | `/android/andromote/{version}/...`           |
+| webOS player (release)   | `/webos/app/{version}/manifest.json` + IPK   |
+| webOS firmware           | `/webos/firmware/{series}/{version}.epk`     |
+
+The Castmill server lists the update host and tells the dashboard, and the
+update commands, which version is the newest (see
+`agents/systems/PLAYER-UPDATES.md`). There are no `latest` files.
+
+Custom servers have no update host.
 
 This player's own build settings go in `.env.local`, created from the tracked
 template (files ending in `.local` are ignored by Git):
@@ -187,18 +219,9 @@ the Castmill backend returns URLs containing `localhost`: on the display,
 `localhost` means the display itself, so use the hostname or LAN IP address of
 the development computer instead.
 
-The effective Castmill server URL is selected in this order:
-
-1. The server previously selected in the player's settings
-2. `VITE_DEFAULT_BASE_URL`
-3. `VITE_DEV_BASE_URL`
-4. `VITE_PRODUCTION_BASE_URL`
-5. The first configured server option
-
 The player persists its selected server in
-`file://internal/castmill-BASE_URL.txt`. Changing a build-time default does not
-replace an existing selection. Remove that internal file or clear the
-application's data when a test display must return to the build default. This
+`file://internal/castmill-BASE_URL.txt`. Remove that internal file or clear the
+application's data when a test display must return to the default server. This
 also requires the display to be registered with Castmill again if all
 application data is cleared.
 
@@ -212,6 +235,12 @@ application data is cleared.
   order and exposes `window.castmillScapReady`. `src/index.tsx` only imports
   the app chunk (which constructs SCAP objects) after that promise resolves,
   with a 30 s timeout.
+- **Startup screen:** until `@castmill/device` shows its own progress, the
+  boot placeholder in `index.html` and `PlayerFrame` share one indeterminate
+  progress bar (styled in `index.html`, Chrome 38 compatible) whose English
+  label names the current step: "Loading system libraries", "Loading player",
+  "Loading settings", and "Preparing media cache". The player menu becomes
+  available when the device UI mounts.
 - **Startup retry:** when SCAP loading or player initialization fails, the
   error is shown and the app reloads after a back-off of one minute per
   consecutive failure, up to nine minutes. The counter resets after a
@@ -219,6 +248,14 @@ application data is cleared.
 - **Power saving:** every start disables automatic standby, DPM and 15-minute
   off, which would otherwise turn the display off (for example after four
   hours without remote-control input).
+- **Boot logo:** at startup the player sets the display's power-on logo to
+  `public/boot-logo.jpg` (Castmill logo on black, 1920×1080 JPEG; LG requires
+  a JPEG of at most 1 MB and the panel resolution). SCAP's `changeLogoImage`
+  rejects app `file:///` paths, so the image is read with XHR, written to
+  `file://internal/castmill-boot-logo.jpg`, and applied from there. Its SHA-256
+  is stored in `localStorage` (`castmill-webos-boot-logo`), so the logo is only
+  rewritten when the image changes; replace the file to change the logo.
+  Failures are logged and retried at the next start without affecting playback.
 - **Network watchdog:** every 10 minutes the player checks SCAP's
   `isInternetConnectionAvailable`. After two consecutive failed checks it
   disables the wired and Wi-Fi adapters, waits 10 s, and re-enables them.
@@ -254,20 +291,24 @@ application data is cleared.
 
 ### Firmware updates
 
-The dashboard's firmware update command downloads an LG firmware image (EPK)
-from a fixed URL derived from the display's model, using the same convention as
-the old WebOS wrapper:
+The dashboard's **Update Firmware** command downloads the newest LG firmware
+image (EPK) for the display's model from the [update host](#update-host) of the
+server the player is connected to:
 
 ```text
-https://update.castmill.io/webos/firmware/{manufacturer}-{modelName}.epk
+{update host}/webos/firmware/{series}/{firmwareVersion}.epk
 ```
 
-`manufacturer` and `modelName` are the values reported by SCAP
-`DeviceInfo.getPlatformInfo`, unchanged. For example, an LG 55XS2E-BH requests
-`https://update.castmill.io/webos/firmware/LG-55XS2E-BH.epk`. To support a model,
-publish its EPK under exactly that name (case-sensitive). The URL is not
-configurable at build time and is independent of the display's application
-update server.
+LG firmware is per model series. `series` is the SCAP
+`DeviceInfo.getPlatformInfo` `modelName` (the device info `hardware`) without
+the leading screen size and the design suffix after the dash: `43SM3C-BF` and
+`55SM3C-B` are both `SM3C` (not case-sensitive). `firmwareVersion` is the
+format SCAP reports (the device info `environmentVersion`). For example,
+publish firmware 04.74.90 for SM3C displays as
+`webos/firmware/SM3C/04.74.90.epk`. The
+Castmill server picks the highest version and the dashboard shows when it is
+newer than the installed one. The update fails on a server without an update
+host.
 
 The update:
 
@@ -280,9 +321,7 @@ The update:
 4. calls `Storage.upgradeFirmware`. The display installs the image and
    reboots.
 
-Failures are returned to the dashboard as a failed command. Because images are
-published per exact model name, sizes such as 49XS2E and 55XS2E need separate
-files even when they share firmware.
+Failures are returned to the dashboard as a failed command.
 
 ### Playback debug overlay
 
@@ -353,19 +392,21 @@ older LG hardware before release.
 
 ### Application updates
 
-The dashboard's update command and the device menu's **Update App** ask SCAP
-to download an IPK from the update server already configured on the display,
-install it to local storage, and reboot. The player never changes that
-setting. Configure it on the display (installer menu, SuperSign, or
-`Configuration.setServerProperty`), for example with FQDN mode pointing to:
+The dashboard's **Update App** command and the device menu's **Update App**
+ask SCAP to download an IPK, install it to local storage, and reboot. The
+Castmill server picks the newest version on the [update host](#update-host) of
+the server the player is connected to (the dashboard shows when it is newer),
+and the player sets the display's update server (SCAP
+`Configuration.setServerProperty`, FQDN mode) to its URL:
 
 ```text
-https://update.castmill.io/webos/player.ipk
+{update host}/webos/app/{version}/castmill-player-{version}.ipk
 ```
 
-For development, point it at `node server.js` (see
-[Package an IPK](#package-an-ipk)); use a non-secure connection setting for
-plain HTTP.
+The update fails on a server without an update host.
+
+Release builds take the version from `package.json` and `public/appinfo.json`;
+set both to the release version before `yarn package:release`.
 
 ### Application metadata
 
@@ -374,7 +415,7 @@ plain HTTP.
 | Field                 | Current value        |
 | --------------------- | -------------------- |
 | `id`                  | `com.lg.app.signage` |
-| `version`             | `2.0.0`              |
+| `version`             | `1.0.0`              |
 | `vendor`              | `Castmill AB`        |
 | `type`                | `web`                |
 | `main`                | `index.html`         |
@@ -414,6 +455,10 @@ native behavior must be tested on a Signage display or compatible emulator.
 The Vite build targets Chrome 38 and emits legacy polyfills because older webOS
 Signage generations use old Chromium versions. Do not remove this compatibility
 configuration without testing every supported display generation.
+Debug builds emit source maps as separate `.map` files; release builds have
+none. Do not make them inline: an inline map made the app chunk about 12 MB,
+which old displays need many seconds to parse at startup. `yarn build` is unminified so device error stacks
+remain readable; use the release build below for production.
 
 ## Build the web application
 
@@ -449,10 +494,21 @@ For development installs through SCAP application update, `node server.js
 `http://<host>:3232/application/com.lg.app.signage.ipk` (set `PORT` to change
 the port).
 
+To test IPKs published by CI, download them into a directory and pass that
+directory instead. The server serves the IPK with the highest version in its
+filename and rescans on every request, so newer downloads are picked up
+without restarting:
+
+```bash
+mkdir -p ~/castmill-ipks && cd ~/castmill-ipks
+curl -O https://update.castmill.net/webos/app/1.44.2/castmill-player-1.44.2.ipk
+node /path/to/webos-player/server.js ~/castmill-ipks
+```
+
 With the current metadata, the output is:
 
 ```text
-build/com.lg.app.signage_2.0.0_all.ipk
+build/com.lg.app.signage_1.0.0_all.ipk
 ```
 
 The complete unsigned build flow is:
@@ -461,6 +517,32 @@ The complete unsigned build flow is:
 yarn build
 yarn package
 ```
+
+## Production (release) build
+
+Build and package the IPK that is deployed to displays with:
+
+```bash
+yarn package:release
+```
+
+This runs `yarn build:release` (`@castmill/device`'s `build:release`, which
+needs the installation's servers, see
+[Castmill server URLs](#castmill-server-urls), then
+`vite build --mode release`) and then `yarn package`. A release build:
+
+- is minified with terser and emits only ES5 syntax, for Chrome 38;
+- leaves out the `development` export condition, so Solid's development runtime
+  is not bundled;
+- has no source maps, which keeps the IPK under 1 MB of compressed app code
+  (the maps were about 2.3 MB of it). Debug a display with a `yarn build`
+  IPK when you need readable stacks.
+
+The app chunk is about 1.3 MB instead of 2.6 MB, so old displays start faster.
+`yarn build` stays an unminified debug build for development. `ares-package`
+still runs with `--no-minify`, because its own minifier must not process the
+Vite output again. Validate release IPKs on old Signage hardware before
+deploying them.
 
 ## Configure a target display
 
@@ -503,7 +585,7 @@ Install the generated IPK:
 
 ```bash
 ares-install \
-  build/com.lg.app.signage_2.0.0_all.ipk \
+  build/com.lg.app.signage_1.0.0_all.ipk \
   --device castmill-display
 ```
 
@@ -578,8 +660,8 @@ Responses over 5 MiB, protected media, and widget data that was never fetched
 online stay session-only. Unreadable files are dropped on startup; a refresh
 replaces the previous file. Clearing the cache removes them all.
 
-`FileStorage` routes unsigned public `/medias/` media on the configured API
-origin, and unsigned external HTTP(S) media, through SCAP `copyFile` without
+`FileStorage` routes unsigned public `/medias/` media and `/widget_assets/`
+files on the configured API origin, and unsigned external HTTP(S) media, through SCAP `copyFile` without
 authorization headers. Same-origin non-public media, query-bearing or
 credential-bearing URLs, code, and data use authenticated XHR into blob URLs
 with a 30 s deadline. Blob URLs are released on deletion or close.
@@ -758,14 +840,17 @@ Developer Mode key with `ares-novacom --getkey` when that mode is in use.
 
 Use the development computer's LAN address rather than `localhost`, ensure the
 server listens on a non-loopback interface, and allow the port through the host
-firewall. Configure `VITE_LOCAL_BASE_URL` and, when returned media URLs contain
-`localhost`, `VITE_FILE_HOST`.
+firewall. Enter that address with **Settings → Server → Custom…** and, when
+returned media URLs contain `localhost`, configure `VITE_FILE_HOST`.
 
 ### A changed Castmill server URL is not being used
 
-Vite variables are embedded at build time, so rebuild, repackage, and reinstall
-the IPK. If the display previously selected another server, remove its saved
-setting or clear the application's internal data.
+The server is chosen on the display: select it again in
+**Settings → Server**, or remove the saved setting or clear the application's
+internal data to return to the default server. Vite variables such as
+`VITE_FILE_HOST` and `@castmill/device`'s `VITE_DEFAULT_BASE_URL` are embedded
+at build time, so rebuild, repackage, and reinstall the IPK after changing
+them.
 
 ### An update downloads the wrong package
 

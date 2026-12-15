@@ -11,7 +11,7 @@ import {
 } from 'solid-js';
 import './sidepanel.scss';
 import PanelItem from '../panel-item/panel-item';
-import { Dropdown, useMediaQuery } from '@castmill/ui-common';
+import { ComboBox, useMediaQuery } from '@castmill/ui-common';
 import {
   NAV_COLLAPSED_QUERY,
   NAV_DRAWER_ID,
@@ -33,12 +33,18 @@ import { TbChartHistogram, TbRobot, TbRss, TbBolt } from 'solid-icons/tb';
 import { AiOutlineTeam, AiOutlineTags } from 'solid-icons/ai';
 import { RiEditorOrganizationChart } from 'solid-icons/ri';
 import { BsCalendarWeek, BsBuilding } from 'solid-icons/bs';
-import { FiGrid } from 'solid-icons/fi';
+import { FiGrid, FiHome } from 'solid-icons/fi';
 import { useI18n } from '../../i18n';
 import { useNavigate, useLocation } from '@solidjs/router';
 import { canPerformAction } from '../../services/permissions.service';
+import { addonAllowedForRole } from '../../utils/addon-access';
 
 const addOnBasePath = `${baseUrl}/assets/addons`;
+
+interface OrganizationOption {
+  id: string;
+  name: string;
+}
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -75,7 +81,15 @@ const SidePanelTree: Component<{
 
   return (
     <>
-      <Show when={addon}>
+      {/* Organization roles only govern the organization tree: the network
+          tree (with a basePath) is governed by network-admin access. */}
+      <Show
+        when={
+          addon &&
+          (props.basePath !== undefined ||
+            addonAllowedForRole(addon, store.permissions?.role))
+        }
+      >
         <Suspense fallback={<div style="height: 2.5em;"></div>}>
           <PanelItem
             to={`${getBasePath()}${getLinkPath()}`}
@@ -115,6 +129,32 @@ const SidePanel: Component<{ addons: AddOnTree }> = (props) => {
   const { t } = useI18n();
   const navigate = useNavigate();
   const location = useLocation();
+
+  const selectedOrganization = (): OrganizationOption | undefined => {
+    const org = store.organizations.data.find(
+      (o) => o.id === store.organizations.selectedId
+    );
+    return org ? { id: org.id, name: org.name } : undefined;
+  };
+
+  const organizationsKey = () =>
+    store.organizations.data.map((org) => `${org.id}:${org.name}`).join('|');
+
+  const fetchOrganizations = async (
+    page: number,
+    pageSize: number,
+    searchQuery: string
+  ) => {
+    const query = searchQuery.trim().toLocaleLowerCase();
+    const matches = store.organizations.data
+      .filter((org) => org.name.toLocaleLowerCase().includes(query))
+      .map((org) => ({ id: org.id, name: org.name }));
+    const start = (page - 1) * pageSize;
+    return {
+      count: matches.length,
+      data: matches.slice(start, start + pageSize),
+    };
+  };
 
   /*
   Addons include a "mount_point" property that is a period separated string that 
@@ -170,7 +210,13 @@ const SidePanel: Component<{ addons: AddOnTree }> = (props) => {
       return;
     }
     if (event.key !== 'Tab') return;
-    if (document.querySelector('[data-modal-overlay]')) return;
+    // Modals and the picker sheet trap focus themselves.
+    if (
+      document.querySelector('[data-modal-overlay]') ||
+      document.querySelector('[data-combobox-sheet]')
+    ) {
+      return;
+    }
 
     // Keep focus inside the open drawer.
     const items = focusables();
@@ -250,35 +296,40 @@ const SidePanel: Component<{ addons: AddOnTree }> = (props) => {
           </div>
         </Show>
         <div class="top">
-          <Show when={store.organizations.data.length > 0}>
-            <Dropdown
+          {/* Keyed so the list reloads when organizations are added or removed. */}
+          <Show
+            when={store.organizations.data.length > 0 && organizationsKey()}
+            keyed
+          >
+            <ComboBox<OrganizationOption>
               id="organization-selector"
-              name="organization"
               label={t('sidebar.organization')}
-              items={store.organizations.data.map((org) => ({
-                name: org.name,
-                value: org.id,
-              }))}
-              defaultValue={store.organizations.selectedId ?? undefined}
-              onSelectChange={(value, name) => {
+              placeholder={t('sidebar.searchOrganizations')}
+              closeLabel={t('common.close')}
+              value={selectedOrganization()}
+              fetchItems={fetchOrganizations}
+              renderItem={(org) => (
+                <span class="organization-option">{org.name}</span>
+              )}
+              onSelect={(org) => {
+                const value = org.id;
+                const name = org.name;
                 if (!value) {
                   return;
                 }
 
-                // Update store
-                setStore('organizations', {
-                  selectedId: value,
-                  selectedName: name,
-                });
-
                 if (location.pathname.startsWith('/org/')) {
-                  // Preserve current sub-path within the new organization
+                  // Let ProtectedRoute sync the store from the new URL, not
+                  // from the previous route while navigation is still pending.
                   const currentPath =
                     location.pathname.replace(/^\/org\/[^/]+/, '') || '/';
                   navigate(`/org/${value}${currentPath}`);
                 } else if (location.pathname === '/settings') {
                   // Settings is a global route and should not be org-prefixed
-                  return;
+                  setStore('organizations', {
+                    selectedId: value,
+                    selectedName: name,
+                  });
                 } else {
                   // On non-org routes (e.g., network admin), navigate to the new org's home
                   navigate(`/org/${value}`);
@@ -288,6 +339,15 @@ const SidePanel: Component<{ addons: AddOnTree }> = (props) => {
           </Show>
         </div>
         <div class="links">
+          <PanelItem
+            to={`/org/${store.organizations.selectedId}`}
+            text={t('dashboard.home.title')}
+            level={0}
+            icon={FiHome}
+            end
+            disabled={noOrganization()}
+            disabledTitle={requiresOrganization()}
+          />
           <PanelItem
             to={`/org/${store.organizations.selectedId}/organization`}
             text={t('sidebar.organization')}

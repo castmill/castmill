@@ -23,7 +23,7 @@ defmodule Castmill.Widgets.IntegrationsTest do
         Widgets.create_widget(%{
           name: "Weather Widget #{System.unique_integer([:positive])}",
           slug: "weather-#{System.unique_integer([:positive])}",
-          template: %{"html" => "<div>Weather</div>"}
+          template: %{"type" => "group"}
         })
 
       %{widget: widget, organization: organization}
@@ -103,7 +103,7 @@ defmodule Castmill.Widgets.IntegrationsTest do
         Widgets.create_widget(%{
           name: "Weather Widget Creds #{System.unique_integer([:positive])}",
           slug: "weather-creds-#{System.unique_integer([:positive])}",
-          template: %{"html" => "<div>Weather</div>"}
+          template: %{"type" => "group"}
         })
 
       {:ok, integration} =
@@ -161,7 +161,7 @@ defmodule Castmill.Widgets.IntegrationsTest do
         Widgets.create_widget(%{
           name: "OAuth Widget #{System.unique_integer([:positive])}",
           slug: "oauth-widget-#{System.unique_integer([:positive])}",
-          template: %{"html" => "<div>OAuth</div>"},
+          template: %{"type" => "group"},
           is_system: true
         })
 
@@ -396,7 +396,7 @@ defmodule Castmill.Widgets.IntegrationsTest do
         Widgets.create_widget(%{
           name: "Auth-free Widget #{System.unique_integer([:positive])}",
           slug: "authfree-#{System.unique_integer([:positive])}",
-          template: %{"html" => "<div>Weather</div>"},
+          template: %{"type" => "group"},
           is_system: true
         })
 
@@ -448,7 +448,7 @@ defmodule Castmill.Widgets.IntegrationsTest do
         Widgets.create_widget(%{
           name: "Test Widget #{System.unique_integer([:positive])}",
           slug: "test-#{System.unique_integer([:positive])}",
-          template: %{"html" => "<div>Test</div>"},
+          template: %{"type" => "group"},
           is_system: false
         })
 
@@ -795,14 +795,14 @@ defmodule Castmill.Widgets.IntegrationsTest do
         Widgets.create_widget(%{
           name: "Spotify Widget #{System.unique_integer([:positive])}",
           slug: "spotify-#{System.unique_integer([:positive])}",
-          template: %{"html" => "<div>Spotify</div>"}
+          template: %{"type" => "group"}
         })
 
       {:ok, widget_without_integration} =
         Widgets.create_widget(%{
           name: "Simple Widget #{System.unique_integer([:positive])}",
           slug: "simple-#{System.unique_integer([:positive])}",
-          template: %{"html" => "<div>Simple</div>"}
+          template: %{"type" => "group"}
         })
 
       # Create integration with credentials required (has auth_type in credential_schema)

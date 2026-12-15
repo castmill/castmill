@@ -16,9 +16,12 @@ import {
 import { of, Observable } from 'rxjs';
 import { catchError, last, map, tap, takeUntil } from 'rxjs/operators';
 import { JsonLayer, JsonPlaylist } from './interfaces';
-import { Transition, fromJSON } from './transitions';
 import { applyCss, parseAspectRatio } from './utils';
 import { getLogicalSize } from './utils/logical-size';
+import {
+  PlaylistTransition,
+  resolveItemTransition,
+} from './transitions/playlist-transition';
 import {
   PlayerGlobals,
   PlayerRuntimeError,
@@ -78,8 +81,12 @@ export class Layer extends EventEmitter {
   el: HTMLElement;
   debugInfo: LayerDebugInfo = {};
   offset = 0;
-  transition?: Transition;
   slack: number = 0;
+  /**
+   * Transition into this layer when it plays in a playlist, overriding the
+   * playlist transition: `undefined` keeps it, `null` cuts.
+   */
+  transition?: PlaylistTransition | null;
 
   private widget?: Widget;
   private _duration = 0;
@@ -87,6 +94,7 @@ export class Layer extends EventEmitter {
   private resizeObserver: ResizeObserver | null = null;
   private resizeListener: (() => void) | null = null;
   private globals?: PlayerGlobals;
+  private retryFactory?: () => Layer;
 
   /**
    * Gets the effective aspect ratio for a widget.
@@ -144,7 +152,6 @@ export class Layer extends EventEmitter {
     const layer = new Layer(json.name, {
       duration: json.duration,
       slack: json.slack,
-      transition: json.transition && fromJSON(json.transition),
       style: widgetStyle,
       widget,
       widgetAspectRatio: effectiveAspectRatio,
@@ -154,7 +161,9 @@ export class Layer extends EventEmitter {
       type: json.widget.template?.type,
       media: findMediaName(json.config?.options),
     };
+    layer.transition = resolveItemTransition(json.transition);
     layer.forwardErrors(globals);
+    layer.retryFactory = () => Layer.fromJSON(json, resourceManager, globals);
 
     return layer;
   }
@@ -237,7 +246,6 @@ export class Layer extends EventEmitter {
       duration?: number;
       slack?: number; // Some extra slack over the widget duration.
       widget?: Widget;
-      transition?: Transition;
       style?: JSX.CSSProperties;
       widgetAspectRatio?: string;
     }
@@ -247,7 +255,9 @@ export class Layer extends EventEmitter {
     this._duration = opts?.duration || 0;
     this.slack = opts?.slack || 0;
     this.widget = opts?.widget;
-    this.transition = opts?.transition;
+    if (this._duration && this.widget instanceof TemplateWidget) {
+      this.widget.setItemDuration(this._duration);
+    }
     this.widgetAspectRatio = parseAspectRatio(opts?.widgetAspectRatio);
 
     this.el = document.createElement('div');
@@ -267,10 +277,9 @@ export class Layer extends EventEmitter {
 
     dataset['layer'] = this.name;
 
-    // Set up ResizeObserver for dynamic aspect ratio adjustment
-    if (this.widgetAspectRatio !== null) {
-      this.setupResizeObserver();
-    }
+    // The aspect-ratio observer (or window resize listener) is set up lazily
+    // in show(): hidden layers that are never shown (e.g. a layout's
+    // duration-only playlists) must not leave listeners on window.
   }
 
   private forwardErrors(globals: PlayerGlobals): void {
@@ -345,8 +354,33 @@ export class Layer extends EventEmitter {
     return this.widget ? this.widget.readiness$() : of(undefined);
   }
 
+  samplePlayback() {
+    return this.widget instanceof TemplateWidget
+      ? this.widget.samplePlayback()
+      : [];
+  }
+
   reportError(input: PlayerRuntimeError): void {
     this.globals?.reportError?.(input);
+  }
+
+  createRetryLayer(): Layer | undefined {
+    const layer = this.retryFactory?.();
+    layer?.setDurationHint(this.duration());
+    return layer;
+  }
+
+  /** Whether `clone` can create an independent copy of this layer. */
+  canClone(): boolean {
+    return !!this.retryFactory;
+  }
+
+  /**
+   * Creates an independent copy of this layer, e.g. so that a playlist with
+   * a single item can transition from the item to itself.
+   */
+  clone(): Layer | undefined {
+    return this.createRetryLayer();
   }
 
   public unload() {
@@ -376,7 +410,28 @@ export class Layer extends EventEmitter {
       map(() => 'end')
     );
 
-    return this.widget.play(timer$).pipe(takeUntil(end$));
+    const widget = this.widget;
+    return new Observable((subscriber) => {
+      let completed = false;
+      const subscription = widget
+        .play(timer$)
+        .pipe(takeUntil(end$))
+        .subscribe({
+          next: (value) => subscriber.next(value),
+          error: (error) => subscriber.error(error),
+          complete: () => {
+            completed = true;
+            subscriber.complete();
+          },
+        });
+
+      return () => {
+        subscription.unsubscribe();
+        if (!completed) {
+          widget.stop();
+        }
+      };
+    });
   }
 
   public async stop(): Promise<any> {
@@ -391,7 +446,7 @@ export class Layer extends EventEmitter {
     return of([offset, 0]);
   }
 
-  show(offset: number) {
+  show(offset: number, retry = false) {
     if (
       this.widgetAspectRatio !== null &&
       !this.resizeObserver &&
@@ -401,7 +456,11 @@ export class Layer extends EventEmitter {
     }
 
     if (this.widget) {
-      return this.widget.show(this.el, offset).pipe(
+      const showing =
+        retry && this.widget instanceof TemplateWidget
+          ? this.widget.show(this.el, offset, true)
+          : this.widget.show(this.el, offset);
+      return showing.pipe(
         tap(() => this.updateWidgetDimensions()),
         catchError((err) => {
           // TODO: we should show more information about this error. Which widget? and which options?
@@ -422,18 +481,15 @@ export class Layer extends EventEmitter {
 
   setDurationHint(duration: number): void {
     if (!this._duration && this.widget instanceof TemplateWidget) {
-      this.widget.setDurationHint(
-        duration - this.slack - (this.transition?.duration || 0)
-      );
+      this.widget.setDurationHint(duration - this.slack);
     }
   }
 
   duration(): number {
-    const transitionDuration = this.transition?.duration || 0;
     if (this._duration) {
-      return this._duration + transitionDuration;
+      return this._duration;
     } else if (this.widget) {
-      return this.widget.duration() + this.slack + transitionDuration;
+      return this.widget.duration() + this.slack;
     } else {
       return this.slack;
     }

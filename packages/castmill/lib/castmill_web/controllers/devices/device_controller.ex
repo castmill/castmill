@@ -15,6 +15,8 @@ defmodule CastmillWeb.DeviceController do
   @device_info_keys ~w(
     appType
     appVersion
+    appCommit
+    appPlatform
     os
     hardware
     environmentVersion
@@ -22,7 +24,15 @@ defmodule CastmillWeb.DeviceController do
     v8Version
     nodeVersion
     userAgent
+    cpu
+    memory
+    gpu
+    display
   )
+  # Whether the player renders on the GPU.
+  @graphics_acceleration_values ~w(hardware software)
+  # Video formats the player decodes in hardware, e.g. ["H.264", "HEVC"].
+  @max_video_decoding_length 16
   @device_capability_keys ~w(
     restart
     quit
@@ -31,7 +41,13 @@ defmodule CastmillWeb.DeviceController do
     update
     updateFirmware
     orientation
+    remote_management
+    gpu
+    css_hardware
   )
+  # Hardware capabilities that count something, e.g. display outputs.
+  @device_capability_count_keys ~w(display_outputs max_videos)
+  @max_device_capability_count 64
   # Automation capabilities are lists of supported source/action types.
   @device_capability_list_keys ~w(automation_sources automation_actions)
   @max_device_capability_list_length 32
@@ -153,7 +169,15 @@ defmodule CastmillWeb.DeviceController do
   )
 
   def home(conn, _params) do
-    render(conn, :device, layout: false)
+    # The dashboard of this server, for the player's registration QR code.
+    render(conn, :device, layout: false, dashboard_url: dashboard_url())
+  end
+
+  defp dashboard_url do
+    case System.get_env("DASHBOARD_URL") do
+      url when url in [nil, ""] -> nil
+      url -> url
+    end
   end
 
   def show(conn, _params) do
@@ -163,43 +187,70 @@ defmodule CastmillWeb.DeviceController do
 
   def info(conn, %{"info" => info}) when is_map(info) do
     device = conn.assigns.current_actor
+    info = sanitize_device_info(info)
 
-    if valid_device_info?(info) do
-      case Devices.update_device(device, %{info: info}) do
-        {:ok, device} ->
-          # Let open dashboards refresh capabilities without a page reload.
-          Phoenix.PubSub.broadcast(Castmill.PubSub, "device_updates:#{device.id}", %{
-            info: device.info
-          })
+    case Devices.update_device(device, Map.merge(%{info: info}, reported_version(info))) do
+      {:ok, device} ->
+        # Let open dashboards refresh capabilities without a page reload.
+        Phoenix.PubSub.broadcast(Castmill.PubSub, "device_updates:#{device.id}", %{
+          info: device.info
+        })
 
-          send_resp(conn, :no_content, "")
+        send_resp(conn, :no_content, "")
 
-        {:error, changeset} ->
-          {:error, changeset}
-      end
-    else
-      send_resp(conn, :bad_request, "")
+      {:error, changeset} ->
+        {:error, changeset}
     end
   end
 
   def info(conn, _params), do: send_resp(conn, :bad_request, "")
 
-  defp valid_device_info?(info) do
-    Enum.all?(info, fn {key, value} ->
-      (key in @device_info_keys and is_binary(value) and
-         byte_size(value) <= @max_device_info_value_bytes) or
-        (key == "capabilities" and valid_device_capabilities?(value))
+  # The version column (listed and sorted in the dashboard) holds a
+  # placeholder from registration until the player reports its version.
+  @max_version_length 255
+  defp reported_version(%{"appVersion" => version})
+       when is_binary(version) and version != "" and
+              byte_size(version) <= @max_version_length,
+       do: %{version: version}
+
+  defp reported_version(_info), do: %{}
+
+  # Keeps the metadata this server knows, dropping unknown or invalid
+  # entries, so players newer than the server can still report the rest.
+  defp sanitize_device_info(info) do
+    info
+    |> Enum.flat_map(fn
+      {"capabilities", value} when is_map(value) ->
+        [{"capabilities", sanitize_device_capabilities(value)}]
+
+      {key, value} ->
+        if valid_device_info_entry?(key, value), do: [{key, value}], else: []
     end)
+    |> Map.new()
   end
 
-  defp valid_device_capabilities?(capabilities) when is_map(capabilities) do
-    Enum.all?(capabilities, fn {key, value} ->
+  defp valid_device_info_entry?(key, value) do
+    (key in @device_info_keys and is_binary(value) and
+       byte_size(value) <= @max_device_info_value_bytes) or
+      (key == "graphicsAcceleration" and value in @graphics_acceleration_values) or
+      (key == "videoDecoding" and valid_video_decoding?(value))
+  end
+
+  defp valid_video_decoding?(value) when is_list(value) do
+    length(value) <= @max_video_decoding_length and
+      Enum.all?(value, &(is_binary(&1) and byte_size(&1) <= 64))
+  end
+
+  defp valid_video_decoding?(_value), do: false
+
+  defp sanitize_device_capabilities(capabilities) do
+    Map.filter(capabilities, fn {key, value} ->
       (key in @device_capability_keys and is_boolean(value)) or
-        (key in @device_capability_list_keys and valid_capability_list?(value))
+        (key in @device_capability_list_keys and valid_capability_list?(value)) or
+        (key in @device_capability_count_keys and is_integer(value) and value >= 0 and
+           value <= @max_device_capability_count)
     end)
   end
-
-  defp valid_device_capabilities?(_capabilities), do: false
 
   defp valid_capability_list?(value) when is_list(value) do
     length(value) <= @max_device_capability_list_length and
@@ -302,7 +353,7 @@ defmodule CastmillWeb.DeviceController do
         {:device_response, data} ->
           conn
           |> put_status(:ok)
-          |> json(data)
+          |> json(name_cache_entries(device_id, data))
       after
         5_000 ->
           conn
@@ -317,6 +368,19 @@ defmodule CastmillWeb.DeviceController do
         |> halt()
     end
   end
+
+  # Devices only report cached URLs; add resource names for the dashboard.
+  defp name_cache_entries(device_id, %{"data" => entries} = page) when is_list(entries) do
+    case Devices.get_device(device_id) do
+      %{organization_id: organization_id} ->
+        %{page | "data" => Devices.name_cache_entries(organization_id, entries)}
+
+      _ ->
+        page
+    end
+  end
+
+  defp name_cache_entries(_device_id, page), do: page
 
   @delete_cache_schema %{
     device_id: [type: :string],
@@ -594,10 +658,14 @@ defmodule CastmillWeb.DeviceController do
   end
 
   @doc """
-    Returns channels associated to this player
+    Returns channels associated to this player. The dashboard also gets the
+    playlists they play (see `Devices.list_channels_with_playback/1`).
   """
   def get_channels(conn, %{"device_id" => device_id}) do
-    channels = Devices.list_channels(device_id)
+    channels =
+      if conn.assigns[:with_playback],
+        do: Devices.list_channels_with_playback(device_id),
+        else: Devices.list_channels(device_id)
 
     conn
     |> put_status(:ok)
@@ -707,7 +775,9 @@ defmodule CastmillWeb.DeviceController do
     Not used?
   """
   def create(conn, %{"name" => name, "pincode" => pincode, "organization_id" => organization_id}) do
-    case Castmill.Devices.register_device(organization_id, pincode, %{name: name}) do
+    case Castmill.Devices.register_device(organization_id, pincode, %{name: name}, %{
+           created_by_id: CastmillWeb.CurrentUser.id(conn)
+         }) do
       {:ok, {device, _token}} ->
         conn
         |> put_status(:created)
@@ -757,8 +827,18 @@ defmodule CastmillWeb.DeviceController do
 
   def send_command(conn, %{"device_id" => device_id, "command" => command})
       when command in @allowed_commands do
+    # Update commands install the newest version (see Castmill.PlayerUpdates).
+    message =
+      with true <- command in ["update_app", "update_firmware"],
+           %{} = device <- Devices.get_device(device_id),
+           %{} = target <- Castmill.PlayerUpdates.target_for(device, command) do
+        %{command: command, target: target}
+      else
+        _ -> %{command: command}
+      end
+
     # Broadcast to the Device channel. Currently we do not wait for a response.
-    Phoenix.PubSub.broadcast(Castmill.PubSub, "devices:#{device_id}", %{command: command})
+    Phoenix.PubSub.broadcast(Castmill.PubSub, "devices:#{device_id}", message)
 
     conn
     |> put_status(:ok)

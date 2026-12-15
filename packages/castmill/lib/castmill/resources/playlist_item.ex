@@ -3,7 +3,7 @@ defmodule Castmill.Resources.PlaylistItem do
   import Ecto.Changeset
 
   @derive {Jason.Encoder,
-           only: [:id, :duration, :offset, :inserted_at, :updated_at, :widget_config]}
+           only: [:id, :duration, :offset, :transition, :inserted_at, :updated_at, :widget_config]}
   schema "playlists_items" do
     field :duration, :integer
     field :offset, :integer
@@ -15,7 +15,10 @@ defmodule Castmill.Resources.PlaylistItem do
     has_one :widget_config, Castmill.Widgets.WidgetConfig
 
     belongs_to :transitions, Castmill.Widgets.Transition, foreign_key: :transition_id
-    field :transition_opts, :map
+    # Transition into this item from the previous one (from the last item for
+    # the first), overriding the playlist's settings.transition. nil keeps
+    # the playlist transition; see Castmill.Resources.PlaylistTransition.
+    field :transition, :map, source: :transition_opts
 
     timestamps()
   end
@@ -23,7 +26,8 @@ defmodule Castmill.Resources.PlaylistItem do
   @doc false
   def changeset(item, attrs) do
     item
-    |> cast(attrs, [:duration, :offset, :playlist_id, :prev_item_id, :next_item_id])
+    |> cast(attrs, [:duration, :offset, :transition, :playlist_id, :prev_item_id, :next_item_id])
     |> validate_required([:duration, :offset, :playlist_id])
+    |> Castmill.Resources.PlaylistTransition.validate_change(:transition)
   end
 end

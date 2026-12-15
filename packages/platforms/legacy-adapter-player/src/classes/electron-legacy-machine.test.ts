@@ -26,6 +26,7 @@ import {
   sendPlayerReady,
   updatePlayer,
 } from '../electron-legacy-api';
+vi.mock('../build-info', () => ({ BUILD_COMMIT: 'abcd1234' }));
 
 describe('ElectronLegacyMachine', () => {
   let machine: ElectronLegacyMachine;
@@ -45,6 +46,7 @@ describe('ElectronLegacyMachine', () => {
     expect(info).toEqual({
       appType: 'Electron legacy adapter',
       appVersion: 'mocked_version_str',
+      appCommit: 'abcd1234',
       os: 'Electron',
       hardware: 'mocked_model',
       chromiumVersion: undefined, // Since userAgent is not mocked in the test environment

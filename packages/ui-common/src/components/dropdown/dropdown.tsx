@@ -29,6 +29,7 @@ interface DropdownProps {
   variant?: 'default' | 'inline'; // Inline variant for use in table cells
   id?: string; // Optional id for the select element (for forms and accessibility)
   name?: string; // Optional name for the select element (for forms)
+  disabled?: boolean;
 }
 
 // Generate a unique ID for the dropdown if not provided
@@ -103,33 +104,72 @@ export const Dropdown: Component<DropdownProps> = (props) => {
 
   const isInlineVariant = () => props.variant === 'inline';
 
+  let selectRef: HTMLSelectElement | undefined;
+
+  // Clicks on the label or padding of the box open the list as well, not
+  // only clicks on the select itself.
+  const handleBoxClick = (event: MouseEvent) => {
+    const target = event.target as HTMLElement;
+    if (!selectRef || props.disabled) return;
+    if (target === selectRef || target.closest('button, select, option'))
+      return;
+    selectRef.focus();
+    const picker = (selectRef as { showPicker?: () => void }).showPicker;
+    if (typeof picker === 'function') {
+      try {
+        picker.call(selectRef);
+      } catch {
+        // Not allowed (for example without user activation); focus remains.
+      }
+    }
+  };
+
   return (
     <div
       class="castmill-dropdown"
-      classList={{ 'castmill-dropdown--inline': isInlineVariant() }}
+      classList={{
+        'castmill-dropdown--inline': isInlineVariant(),
+        'castmill-dropdown--disabled': !!props.disabled,
+      }}
+      onClick={handleBoxClick}
     >
       <Show when={props.label && !isInlineVariant()}>
         <span class="label">{props.label}</span>
       </Show>
       <div class="castmill-dropdown__control">
         <select
+          ref={(el) => (selectRef = el)}
           id={dropdownId}
           name={props.name || dropdownId}
           onChange={handleChange}
+          disabled={props.disabled}
           value={selectedValue() ?? ''}
           classList={{ 'is-placeholder': selectedValue() === null }}
           aria-label={props.label}
         >
           {props.placeholder && (
-            <option value="" disabled hidden>
+            <option
+              value=""
+              disabled
+              hidden
+              selected={selectedValue() === null}
+            >
               {props.placeholder}
             </option>
           )}
+          {/* Mark the selected option itself: when the items are replaced
+              (e.g. reloaded), the select would otherwise show the first
+              option while the selected value is unchanged. */}
           {props.items.map((item) => (
-            <option value={item.value}>{item.name}</option>
+            <option
+              value={item.value}
+              selected={item.value === selectedValue()}
+            >
+              {item.name}
+            </option>
           ))}
         </select>
-        <Show when={shouldShowClear()}>
+        <Show when={shouldShowClear() && !props.disabled}>
           <button
             type="button"
             class="clear-button"

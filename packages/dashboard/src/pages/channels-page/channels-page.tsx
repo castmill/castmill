@@ -1,6 +1,5 @@
 import {
   Component,
-  For,
   batch,
   createEffect,
   createSignal,
@@ -11,6 +10,8 @@ import {
 } from 'solid-js';
 
 import {
+  createdByColumn,
+  createdByMeta,
   Button,
   IconButton,
   Column,
@@ -33,7 +34,7 @@ import {
   TagsService,
   Tag,
   TagGroup,
-  TagBadge,
+  TagsCell,
   TagPopover,
   useViewMode,
   isQuotaExceededError,
@@ -42,12 +43,15 @@ import {
   closeDetailUrl,
   tableCardLabels,
   filtersLabel,
+  TableCardContent,
+  EntityCardField,
+  EntityCardIcon,
 } from '@castmill/ui-common';
 
 import { store } from '../../store/store';
 import { OnboardingStep } from '../../interfaces/onboarding-progress.interface';
 
-import { BsCheckLg, BsEye, BsTagFill } from 'solid-icons/bs';
+import { BsCalendarWeek, BsCheckLg, BsEye, BsTagFill } from 'solid-icons/bs';
 import { AiOutlineDelete } from 'solid-icons/ai';
 
 import styles from './channels-page.module.scss';
@@ -140,17 +144,16 @@ const ChannelsPage: Component = () => {
   const loadTagGroups = async () => {
     const orgId = store.organizations.selectedId;
     if (!orgId) return;
-    try {
-      const [groups, allTagsList] = await Promise.all([
-        tagsService.listTagGroups(orgId, { preloadTags: true }),
-        tagsService.listTags(orgId),
-      ]);
-      batch(() => {
-        setTagGroups(groups);
-        setAllTags(allTagsList);
-      });
-    } catch (error) {
-      console.error('Failed to load tag groups:', error);
+    const { tags, tagGroups, error } =
+      await tagsService.listTagsAndGroups(orgId);
+    batch(() => {
+      setTagGroups(tagGroups);
+      setAllTags(tags);
+    });
+    // Without this the tag pickers would just look empty.
+    if (error) {
+      console.error('Failed to load tags:', error);
+      toast.error(t('tags.errors.loadFailed'));
     }
   };
 
@@ -407,9 +410,24 @@ const ChannelsPage: Component = () => {
     getItemIdFromUrl: () => searchParams.itemId,
     isModalOpen: () => showDrawer(),
     closeModal: () => setShowDrawer(false),
-    openModal: (itemId: string) => {
-      const channel = data().find((c) => String(c.id) === String(itemId));
-      if (channel) {
+    openModal: async (itemId: string) => {
+      let channel = data().find((c) => String(c.id) === String(itemId));
+      if (!channel) {
+        const channelId = Number(itemId);
+        if (!Number.isSafeInteger(channelId) || channelId < 1) return;
+        try {
+          channel = await channelsService.getChannel(channelId);
+        } catch (error) {
+          console.error('Failed to fetch channel from URL:', error);
+          return;
+        }
+      }
+      if (searchParams.itemId !== itemId) return;
+      // While the channel was being fetched the drawer may have been opened
+      // from the list, and the channel changed in it (renamed, for one). What
+      // the drawer holds is then newer than this answer.
+      const shown = showDrawer() ? currentChannel() : undefined;
+      if (channel && String(shown?.id) !== String(channel.id)) {
         setCurrentChannel(channel);
         setShowDrawer(true);
       }
@@ -419,6 +437,35 @@ const ChannelsPage: Component = () => {
   const isQuotaReached = () => {
     const q = quota();
     return q ? q.used >= q.total : false;
+  };
+
+  const renderTags = (item: JsonChannel) => (
+    <TagsCell
+      tags={resourceTagsMap().get(item.id) || []}
+      manageLabel={t('tags.manageTags')}
+      onManage={(anchorEl) => setTagPopoverTarget({ item, anchorEl })}
+    />
+  );
+
+  // Compact mobile card: current (or default) playlist, tags
+  const channelCard = (item: JsonChannel): TableCardContent => {
+    const playlist = item.current_playlist_name || item.default_playlist_name;
+    return {
+      visual: <EntityCardIcon icon={BsCalendarWeek} />,
+      subtitle: playlist && (
+        <EntityCardField
+          label={
+            item.current_playlist_name
+              ? t('channels.currentPlaylist')
+              : t('channels.defaultPlaylist')
+          }
+        >
+          {playlist}
+        </EntityCardField>
+      ),
+      meta: [createdByMeta(item, t('common.createdBy'))],
+      footer: renderTags(item),
+    };
   };
 
   const columns = () =>
@@ -438,36 +485,12 @@ const ChannelsPage: Component = () => {
         render: (item: JsonChannel) =>
           item.current_playlist_name || t('common.notAvailable'),
       },
+      createdByColumn(t('common.createdBy')),
       {
         key: 'tags',
         title: t('tags.title'),
         sortable: false,
-        render: (item: JsonChannel) => {
-          const itemTags = () => resourceTagsMap().get(item.id) || [];
-          return (
-            <div class="tags-cell">
-              <For each={itemTags().slice(0, 3)}>
-                {(tag) => <TagBadge tag={tag} size="small" />}
-              </For>
-              <Show when={itemTags().length > 3}>
-                <span class="tags-overflow">+{itemTags().length - 3}</span>
-              </Show>
-              <button
-                class="tag-manage-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setTagPopoverTarget({
-                    item,
-                    anchorEl: e.currentTarget as HTMLElement,
-                  });
-                }}
-                title={t('tags.manageTags')}
-              >
-                <BsTagFill />
-              </button>
-            </div>
-          );
-        },
+        render: renderTags,
       },
     ] as Column<JsonChannel>[];
 
@@ -498,12 +521,16 @@ const ChannelsPage: Component = () => {
     },
   ];
 
+  // TableView ignores responses that finish out of order; the drawer lookup
+  // must do the same so it never holds older rows than the table shows.
+  let latestFetch = 0;
   const fetchData = async ({
     page,
     sortOptions,
     search,
     filters,
   }: FetchDataOptions) => {
+    const request = ++latestFetch;
     const result = await channelsService.fetchChannels({
       page,
       sortOptions,
@@ -514,7 +541,7 @@ const ChannelsPage: Component = () => {
       tag_filter_mode: tagFilterMode() as 'any' | 'all',
     });
 
-    setData(result.data);
+    if (request === latestFetch) setData(result.data);
     return result;
   };
 
@@ -722,7 +749,7 @@ const ChannelsPage: Component = () => {
     return result.count;
   };
 
-  const updateItem = (itemId: number, item: JsonChannel) => {
+  const updateItem = (itemId: number, item: Partial<JsonChannel>) => {
     if (tableViewRef) {
       tableViewRef.updateItem(itemId, item);
     }
@@ -804,11 +831,12 @@ const ChannelsPage: Component = () => {
             closeOnOutsideClick
             outsideClickIgnoreSelector="tbody tr, [data-testid='table-card'], .channel-tree-item"
           >
-            <Show when={currentChannel()} keyed>
-              {(channel) => (
+            <Show when={currentChannel()?.id} keyed>
+              {(_channelId) => (
                 <ChannelView
                   organizationId={store.organizations.selectedId!}
-                  channel={channel}
+                  channel={currentChannel()!}
+                  canEdit={canPerformAction('channels', 'update')}
                   onSubmit={async (channelUpdate: Partial<JsonChannel>) => {
                     try {
                       const browserTimezone =
@@ -829,18 +857,27 @@ const ChannelsPage: Component = () => {
                         notifyChannelContentRequirement();
                         return newChannel;
                       } else if (channelUpdate.id) {
-                        const updatedTeam =
-                          await channelsService.updateChannel(channelUpdate);
-                        updateItem(
-                          channelUpdate.id,
-                          channelUpdate as JsonChannel
+                        await channelsService.updateChannel(channelUpdate);
+                        updateItem(channelUpdate.id, channelUpdate);
+                        setData((items) =>
+                          items.map((item) =>
+                            item.id === channelUpdate.id
+                              ? { ...item, ...channelUpdate }
+                              : item
+                          )
                         );
+                        setCurrentChannel((current) =>
+                          current && current.id === channelUpdate.id
+                            ? { ...current, ...channelUpdate }
+                            : current
+                        );
+                        refreshData();
+                        bumpTree();
                         toast.success(
                           t('channels.success.updated', {
                             name: channelUpdate.name || '',
                           })
                         );
-                        return updatedTeam;
                       }
                     } catch (error) {
                       toast.error(
@@ -848,6 +885,7 @@ const ChannelsPage: Component = () => {
                           error: String(error),
                         })
                       );
+                      throw error;
                     }
                   }}
                 />
@@ -910,6 +948,7 @@ const ChannelsPage: Component = () => {
             fetchData={fetchData}
             ref={setRef}
             toolbar={{
+              description: () => t('pageDescriptions.channels'),
               filtersLabel: filtersLabel(t),
               filters: [],
               searchPlaceholder: t('common.search'),
@@ -1002,6 +1041,7 @@ const ChannelsPage: Component = () => {
             )}
             table={{
               cardLabels,
+              card: channelCard,
               columns,
               actions,
               actionsLabel: t('common.actions'),
@@ -1020,6 +1060,7 @@ const ChannelsPage: Component = () => {
 
         <Show when={viewMode() === 'tree'}>
           <ToolBar
+            description={() => t('pageDescriptions.channels')}
             filtersLabel={filtersLabel(t)}
             title={t('channels.title')}
             titleActions={
@@ -1095,6 +1136,8 @@ const ChannelsPage: Component = () => {
                   class="channel-tree-tag-btn"
                   onClick={async (e) => {
                     e.stopPropagation();
+                    // Read now: the event has no current target after an await.
+                    const anchorEl = e.currentTarget as HTMLElement;
                     const channel = item as unknown as JsonChannel;
                     const orgId = store.organizations.selectedId;
                     if (orgId && !resourceTagsMap().has(channel.id)) {
@@ -1115,7 +1158,7 @@ const ChannelsPage: Component = () => {
                     }
                     setTagPopoverTarget({
                       item: channel,
-                      anchorEl: e.currentTarget as HTMLElement,
+                      anchorEl,
                     });
                   }}
                   title={t('tags.manageTags')}

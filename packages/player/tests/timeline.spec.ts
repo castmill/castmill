@@ -741,3 +741,282 @@ describe('duration calculation', () => {
     expect(timeline.duration()).to.equal(5000);
   });
 });
+
+describe('Seeking GSAP timelines', () => {
+  it('applies zero-duration steps when seeking a fresh timeline to 0', async () => {
+    const { gsap } = await import('gsap');
+    const target = { opacity: 1, scale: 1 };
+    // A page hidden until its turn, and an entrance that starts hidden.
+    const child = gsap.timeline({ paused: true, repeat: -1 });
+    child
+      .set(target, { opacity: 0 })
+      .to(target, { opacity: 1, delay: 10, duration: 1, ease: 'none' });
+    child.from(target, { scale: 0, duration: 1 }, 0);
+
+    const timeline = new Timeline('test');
+    timeline.add({ start: 0, child: child as any });
+    timeline.seek(0);
+
+    expect(target.opacity).to.equal(0);
+    expect(target.scale).to.equal(0);
+
+    timeline.seek(10500);
+    expect(target.opacity).to.be.closeTo(0.5, 0.01);
+    expect(target.scale).to.equal(1);
+  });
+});
+
+describe('GSAP timelines added after positioning', () => {
+  let gsap: typeof import('gsap').gsap;
+  before(async () => {
+    gsap = (await import('gsap')).gsap;
+  });
+  afterEach(() => restore());
+
+  // A page hidden from 0 until its turn at 10 s. Not returned from an async
+  // function: GSAP timelines are thenables that resolve on completion.
+  const pagedChild = (target: { opacity: number }) =>
+    gsap
+      .timeline({ paused: true })
+      .set(target, { opacity: 0 })
+      .to(target, { opacity: 1, delay: 10, duration: 1, ease: 'none' });
+
+  it('shows the current frame of an item added while paused', async () => {
+    const timeline = new Timeline('test');
+    timeline.seek(10500);
+
+    const target = { opacity: 1 };
+    timeline.add({ start: 0, child: pagedChild(target) as any });
+    expect(target.opacity).to.be.closeTo(0.5, 0.01);
+
+    const early = { opacity: 1 };
+    timeline.seek(0);
+    timeline.add({ start: 0, child: pagedChild(early) as any });
+    expect(early.opacity).to.equal(0);
+  });
+
+  it('starts an item added while playing at the playback position', async () => {
+    const now = stub(Date, 'now').returns(0);
+    const clock = useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const timeline = new Timeline('test', { duration: 20000 });
+    timeline.play(0);
+    now.returns(10500);
+
+    const target = { opacity: 1 };
+    const child = pagedChild(target);
+    // Really playing would wake gsap's ticker, which then ticks on into
+    // later specs that swap the global window.
+    const play = stub(child, 'play');
+    timeline.add({ start: 0, child: child as any });
+    // Right away, not only on the next tick.
+    expect(target.opacity).to.be.closeTo(0.5, 0.01);
+
+    clock.tick(100);
+    expect(play.calledOnce).to.equal(true);
+    expect(child.time()).to.be.closeTo(10.5, 0.01);
+    timeline.pause();
+  });
+
+  it('leaves items added before the first seek or play alone', async () => {
+    const timeline = new Timeline('test');
+    const target = { opacity: 1 };
+    timeline.add({ start: 0, child: pagedChild(target) as any });
+    expect(target.opacity).to.equal(1);
+  });
+
+  it('leaves items mounted after an unload alone until positioned again', async () => {
+    // A widget shown again reuses its stopped timeline: the new mount must
+    // not show the frame where the previous show ended.
+    const timeline = new Timeline('test');
+    timeline.seek(10500);
+    const first = { start: 0, child: pagedChild({ opacity: 1 }) as any };
+    timeline.add(first);
+    timeline.reset();
+    timeline.remove(first);
+
+    const target = { opacity: 1 };
+    timeline.add({ start: 0, child: pagedChild(target) as any });
+    expect(target.opacity).to.equal(1);
+
+    timeline.seek(0);
+    expect(target.opacity).to.equal(0);
+  });
+});
+
+describe('Children added after positioning', () => {
+  afterEach(() => restore());
+
+  const plainChild = (duration = 20000) => ({
+    play: spy(),
+    seek: spy(),
+    pause: spy(),
+    duration: () => duration,
+  });
+
+  it('seeks any child added while paused, without playing it', () => {
+    // E.g. a video or a nested timeline mounted by a `when` branch.
+    const timeline = new Timeline('test');
+    timeline.seek(4000);
+
+    const child = plainChild();
+    timeline.add({ start: 0, child });
+    expect(child.seek.calledOnceWithExactly(4000)).to.equal(true);
+    expect(child.play.called).to.equal(false);
+
+    const later = plainChild();
+    timeline.add({ start: 6000, child: later });
+    expect(later.seek.called).to.equal(false);
+  });
+
+  it('keeps the position when the only child is swapped while paused', async () => {
+    // A `when` branch that toggles removes its children before adding the
+    // new ones: the timeline is empty for a moment but still positioned.
+    const { gsap } = await import('gsap');
+    const timeline = new Timeline('test');
+    timeline.seek(4000);
+    const first = { start: 0, child: plainChild() };
+    timeline.add(first);
+    timeline.remove(first);
+
+    const child = plainChild();
+    timeline.add({ start: 0, child });
+    expect(child.seek.calledOnceWithExactly(4000)).to.equal(true);
+
+    const target = { x: 0 };
+    timeline.add({
+      start: 0,
+      child: gsap
+        .timeline({ paused: true })
+        .to(target, { x: 10, duration: 10, ease: 'none' }) as any,
+    });
+    expect(target.x).to.be.closeTo(4, 0.01);
+  });
+
+  it('leaves children added before positioning or after a reset alone', () => {
+    const timeline = new Timeline('test');
+    const early = plainChild();
+    timeline.add({ start: 0, child: early });
+    expect(early.seek.called).to.equal(false);
+
+    timeline.seek(4000);
+    timeline.reset();
+    const child = plainChild();
+    timeline.add({ start: 0, child });
+    expect(child.seek.called).to.equal(false);
+  });
+
+  it('keeps the paused position in an empty nested timeline for children added later', () => {
+    // E.g. a layout registers its timeline before its containers mount.
+    const timeline = new Timeline('test');
+    timeline.seek(4000);
+    const nested = new Timeline('nested');
+    timeline.add({ start: 1000, child: nested, repeat: true });
+
+    const child = plainChild();
+    nested.add({ start: 0, child });
+    expect(child.seek.calledOnceWithExactly(3000)).to.equal(true);
+  });
+
+  it('seeks again through a seek wrapper installed after registering', async () => {
+    // E.g. a layout container wraps its seek to move its playlist.
+    const timeline = new Timeline('test');
+    timeline.seek(4000);
+    const nested = new Timeline('nested');
+    timeline.add({ start: 0, child: nested, repeat: true });
+    const wrapped = spy();
+    nested.seek = wrapped;
+
+    const unchanged = plainChild();
+    timeline.add({ start: 0, child: unchanged });
+
+    await Promise.resolve();
+    expect(wrapped.calledOnceWithExactly(4000)).to.equal(true);
+    expect(unchanged.seek.calledOnce).to.equal(true);
+  });
+
+  it('plays a child added while playing on the next tick, without seeking', () => {
+    // A video seeks itself when played, so an extra seek would only make
+    // a player controller do the work twice.
+    const now = stub(Date, 'now').returns(0);
+    const clock = useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const timeline = new Timeline('test', { duration: 20000 });
+    timeline.play(0);
+    now.returns(4000);
+
+    const child = plainChild();
+    timeline.add({ start: 0, child });
+    expect(child.seek.called).to.equal(false);
+    expect(child.play.called).to.equal(false);
+
+    clock.tick(100);
+    expect(child.play.calledOnceWithExactly(4000)).to.equal(true);
+    expect(child.seek.called).to.equal(false);
+    timeline.pause();
+  });
+
+  it('seeks a repeating child without its own duration into its cycle', () => {
+    // E.g. a layout zone: registered as repeating, timed by its playlist.
+    const timeline = new Timeline('test');
+    const zone = plainChild(3000);
+    timeline.add({ start: 0, child: zone, repeat: true });
+    timeline.seek(4000);
+    expect(zone.seek.calledOnceWithExactly(1000)).to.equal(true);
+  });
+
+  it('plays a nested timeline without a known end from the offset', () => {
+    // E.g. a layout whose zones repeat, resumed after a seek.
+    const now = stub(Date, 'now').returns(0);
+    const clock = useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const timeline = new Timeline('test', { loop: true });
+    const nested = new Timeline('nested', { loop: true });
+    timeline.add({ start: 0, child: nested, repeat: true });
+    const zone = plainChild(3000);
+    nested.add({ start: 0, child: zone, repeat: true });
+
+    timeline.play(4000);
+    expect(zone.play.calledOnceWithExactly(1000)).to.equal(true);
+    timeline.pause();
+    clock.restore();
+    now.restore();
+  });
+});
+
+describe('Nested timelines started outside the parent tick', () => {
+  let clock: SinonFakeTimers;
+
+  beforeEach(() => {
+    clock = useFakeTimers();
+  });
+
+  afterEach(() => {
+    clock.restore();
+  });
+
+  const setup = () => {
+    const parent = new Timeline('parent');
+    const child = new Timeline('child');
+    const item: TimelineItem = { start: 0, repeat: true, child };
+    parent.play(0);
+    parent.add(item);
+    // A layout mounted under a running parent starts its own timeline.
+    child.play(0);
+    return { parent, child, item };
+  };
+
+  it('stops a running child timeline that is removed before the next tick', () => {
+    const { parent, child, item } = setup();
+
+    parent.remove(item);
+
+    expect(child.isRunning()).to.equal(false);
+    parent.pause();
+  });
+
+  it('stops a running child timeline when the parent pauses before the next tick', () => {
+    const { parent, child } = setup();
+
+    parent.pause();
+
+    expect(child.isRunning()).to.equal(false);
+  });
+});

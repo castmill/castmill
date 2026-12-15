@@ -83,6 +83,26 @@ describe('OrganizationsInvitationPage', () => {
   };
 
   describe('Loading and Preview', () => {
+    it('explains temporary access before acceptance', async () => {
+      const { OrganizationsService } =
+        await import('../../services/organizations.service');
+      vi.mocked(OrganizationsService.previewInvitation).mockResolvedValue({
+        ...mockInvitation,
+        membership_duration_seconds: 10800,
+      });
+
+      renderComponent();
+
+      expect(
+        await screen.findByText('Access duration: 3 hours')
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          'Starts when the invitation is accepted. Access is automatically revoked when the duration ends.'
+        )
+      ).toBeInTheDocument();
+    });
+
     it('shows loading state initially', async () => {
       const { OrganizationsService } =
         await import('../../services/organizations.service');
@@ -185,7 +205,7 @@ describe('OrganizationsInvitationPage', () => {
   });
 
   describe('Signup Flow', () => {
-    it('initiates signup with passkey when clicking Sign Up button', async () => {
+    it('signs in and opens the organization on the current domain after signup', async () => {
       const { OrganizationsService } =
         await import('../../services/organizations.service');
       vi.mocked(OrganizationsService.previewInvitation).mockResolvedValue(
@@ -214,6 +234,8 @@ describe('OrganizationsInvitationPage', () => {
       });
 
       const { authFetch } = await import('../../components/auth');
+      const { loginUser } = await import('../../components/auth');
+      const user = { id: 'new-user', email: mockInvitation.email };
       vi.mocked(authFetch)
         .mockResolvedValueOnce({
           ok: true,
@@ -222,7 +244,7 @@ describe('OrganizationsInvitationPage', () => {
         } as Response)
         .mockResolvedValueOnce({
           ok: true,
-          json: () => Promise.resolve({ success: true }),
+          json: () => Promise.resolve({ user, token: 'session-token' }),
         } as Response);
 
       vi.mocked(OrganizationsService.acceptInvitation).mockResolvedValue({});
@@ -252,6 +274,24 @@ describe('OrganizationsInvitationPage', () => {
       await waitFor(() => {
         expect(global.navigator.credentials.create).toHaveBeenCalled();
       });
+
+      await waitFor(() => {
+        expect(authFetch).toHaveBeenCalledWith(
+          'http://localhost:4000/signups/123/users',
+          expect.objectContaining({
+            method: 'POST',
+            body: expect.stringContaining(
+              '"invitation_token":"test-token-123"'
+            ),
+          })
+        );
+        expect(loginUser).toHaveBeenCalledWith({
+          user,
+          token: 'session-token',
+        });
+        expect(mockNavigate).toHaveBeenCalledWith('/org/123/organization');
+        expect(OrganizationsService.acceptInvitation).not.toHaveBeenCalled();
+      });
     });
 
     it('shows error when signup challenge request fails', async () => {
@@ -272,7 +312,6 @@ describe('OrganizationsInvitationPage', () => {
       await waitFor(() => {
         expect(screen.getByText('Sign Up with Passkey')).toBeInTheDocument();
       });
-
       const signupButton = screen.getByText('Sign Up with Passkey');
       fireEvent.click(signupButton);
 
@@ -284,6 +323,7 @@ describe('OrganizationsInvitationPage', () => {
       await waitFor(() => {
         expect(screen.getByText('Sign Up with Passkey')).toBeInTheDocument();
       });
+      expect(mockNavigate).not.toHaveBeenCalled();
     });
 
     it('disables signup button while signing up', async () => {
@@ -408,6 +448,87 @@ describe('OrganizationsInvitationPage', () => {
       });
 
       expect(mockNavigate).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Passkey recovery', () => {
+    const setup = async () => {
+      const { OrganizationsService } =
+        await import('../../services/organizations.service');
+      vi.mocked(OrganizationsService.previewInvitation).mockResolvedValue(
+        mockExistingUserInvitation
+      );
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(() =>
+          Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ passkey_rp_id: 'localhost' }),
+          } as Response)
+        )
+      );
+      return (await import('../../components/auth')).authFetch;
+    };
+
+    it('explains a missing passkey instead of the WebAuthn error', async () => {
+      const authFetch = await setup();
+      const notAllowed = new DOMException(
+        'The operation either timed out or was not allowed.',
+        'NotAllowedError'
+      );
+      vi.stubGlobal('navigator', {
+        credentials: { get: vi.fn().mockRejectedValue(notAllowed) },
+      });
+      vi.mocked(authFetch).mockResolvedValueOnce({
+        ok: true,
+        json: () =>
+          Promise.resolve({ challenge: 'abc', challenge_token: 'tok' }),
+      } as Response);
+
+      renderComponent();
+      fireEvent.click(await screen.findByText('Login with Passkey'));
+
+      expect(
+        await screen.findByText(/No passkey was used/)
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/timed out or was not allowed/)).toBeNull();
+    });
+
+    it('emails a link to add a passkey to the invited account', async () => {
+      const authFetch = await setup();
+      vi.mocked(authFetch).mockResolvedValueOnce({
+        ok: true,
+        json: () => Promise.resolve({ status: 'ok' }),
+      } as Response);
+
+      renderComponent();
+      fireEvent.click(await screen.findByText(/Lost your passkey/));
+
+      await waitFor(() =>
+        expect(authFetch).toHaveBeenCalledWith(
+          'http://localhost:4000/credentials/recover',
+          expect.objectContaining({
+            method: 'POST',
+            body: JSON.stringify({ email: 'existing@example.com' }),
+          })
+        )
+      );
+      expect(
+        await screen.findByText(/Check your email and follow the link/)
+      ).toBeInTheDocument();
+    });
+
+    it('reports a failed recovery request', async () => {
+      const authFetch = await setup();
+      vi.mocked(authFetch).mockResolvedValueOnce({ ok: false } as Response);
+
+      renderComponent();
+      fireEvent.click(await screen.findByText(/Lost your passkey/));
+
+      expect(
+        await screen.findByText('Could not send the email. Please try again.')
+      ).toBeInTheDocument();
+      expect(screen.getByText(/Lost your passkey/)).toBeInTheDocument();
     });
   });
 

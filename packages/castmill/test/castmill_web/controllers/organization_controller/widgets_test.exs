@@ -15,7 +15,11 @@ defmodule CastmillWeb.OrganizationController.WidgetsTest do
     user = user_fixture(%{organization_id: organization.id})
 
     access_token =
-      access_token_fixture(%{secret: "testuser:testpass", user_id: user.id, is_root: true})
+      access_token_fixture(%{
+        secret: "testuser:testpass:#{System.unique_integer([:positive])}",
+        user_id: user.id,
+        is_root: true
+      })
 
     conn =
       conn
@@ -28,7 +32,7 @@ defmodule CastmillWeb.OrganizationController.WidgetsTest do
         name: "Alpha Widget",
         slug: "alpha-widget",
         description: "First test widget",
-        template: %{},
+        template: %{"type" => "group"},
         options_schema: %{},
         data_schema: %{}
       })
@@ -38,7 +42,7 @@ defmodule CastmillWeb.OrganizationController.WidgetsTest do
         name: "Beta Widget",
         slug: "beta-widget",
         description: "Second test widget",
-        template: %{},
+        template: %{"type" => "group"},
         options_schema: %{},
         data_schema: %{}
       })
@@ -48,7 +52,7 @@ defmodule CastmillWeb.OrganizationController.WidgetsTest do
         name: "Gamma Widget",
         slug: "gamma-widget",
         description: "Third test widget",
-        template: %{},
+        template: %{"type" => "group"},
         options_schema: %{},
         data_schema: %{}
       })

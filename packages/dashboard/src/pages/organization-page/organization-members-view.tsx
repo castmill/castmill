@@ -13,14 +13,21 @@ import {
   tableCardLabels,
 } from '@castmill/ui-common';
 import { store, setStore } from '../../store/store';
+import { addonRoleItems } from '../../utils/addon-access';
 import { PermissionButton } from '../../components/permission-button/permission-button';
 import { usePermissions } from '../../hooks/usePermissions';
 import { BsCheckLg } from 'solid-icons/bs';
 import { AiOutlineDelete } from 'solid-icons/ai';
+import {
+  memberCard,
+  memberDisplayName,
+} from '../../components/entity-cards/member-card';
 import { createEffect, createMemo, createSignal, Show } from 'solid-js';
 import { User } from '../../interfaces/user.interface';
 import { OrganizationsService } from '../../services/organizations.service';
 import { OrganizationInviteForm } from './organization-invite-form';
+import { QuotaIndicator } from '../../components/quota-indicator';
+import { QuotasService, ResourceQuota } from '../../services/quotas.service';
 import { OrganizationRole } from '../../types/organization-role.type';
 import { useI18n } from '../../i18n';
 import { getUser } from '../../components/auth';
@@ -28,7 +35,7 @@ import { useNavigate } from '@solidjs/router';
 import styles from './organization-page.module.scss';
 
 const [data, setData] = createSignal<
-  { user: User; user_id: string; role: string }[]
+  { user: User; user_id: string; role: string; expires_at?: string | null }[]
 >([], {
   equals: false,
 });
@@ -122,7 +129,9 @@ export const OrganizationMembersView = (props: {
 
   const currentUser = getUser();
 
-  const roleItems = [
+  // A memo: addon roles arrive with the permissions, which can load after
+  // this view mounts.
+  const roleItems = createMemo(() => [
     { name: t('organization.roleAdmin'), value: 'admin' },
     { name: t('organization.roleManager'), value: 'manager' },
     { name: t('organization.roleEditor'), value: 'editor' },
@@ -130,7 +139,8 @@ export const OrganizationMembersView = (props: {
     { name: t('organization.roleDeviceManager'), value: 'device_manager' },
     { name: t('organization.roleMember'), value: 'member' },
     { name: t('organization.roleGuest'), value: 'guest' },
-  ];
+    ...addonRoleItems(store.permissions?.addonRoles, t),
+  ]);
 
   const handleRoleChange = async (
     memberId: string,
@@ -174,10 +184,6 @@ export const OrganizationMembersView = (props: {
     return data().find((entry) => entry.user_id === currentUser.id);
   });
 
-  const adminCount = createMemo(
-    () => data().filter((entry) => entry.role === 'admin').length
-  );
-
   const canLeaveOrganization = createMemo(() => {
     const membership = currentMembership();
     if (!membership) {
@@ -189,51 +195,65 @@ export const OrganizationMembersView = (props: {
       return true;
     }
 
-    // Admins can leave only if there's another admin
-    return adminCount() > 1;
+    // Keep a permanent admin after temporary access ends.
+    return data().some(
+      (entry) =>
+        entry.user_id !== currentUser?.id &&
+        entry.role === 'admin' &&
+        !entry.expires_at
+    );
   });
+
+  const memberName = (item: any) => memberDisplayName(t, item, currentUser?.id);
+
+  const memberRole = (item: any) => {
+    const isCurrentUser = item.user_id === currentUser?.id;
+    const canUpdate = canPerformAction('organizations', 'update');
+
+    // Disable role change for current user or if no permission
+    if (isCurrentUser || !canUpdate) {
+      const roleLabel = () =>
+        roleItems().find((r) => r.value === item.role)?.name || item.role;
+      return <span>{roleLabel()}</span>;
+    }
+
+    return (
+      <Dropdown
+        label={t('common.role')}
+        variant="inline"
+        items={roleItems()}
+        value={item.role}
+        id={`member-role-${item.user_id}`}
+        name="member_role"
+        onSelectChange={(value: string | null) =>
+          handleRoleChange(item.user_id, item.user.name, value)
+        }
+      />
+    );
+  };
 
   const columns = () => [
     {
       key: 'user.name',
       title: () => t('common.name'),
       sortable: true,
-      render: (item: any) => {
-        const isCurrentUser = item.user_id === currentUser?.id;
-        return isCurrentUser
-          ? `${item.user.name} ${t('common.youIndicator')}`
-          : item.user.name;
-      },
+      render: memberName,
     },
     {
       key: 'role',
       title: () => t('common.role'),
       sortable: true,
-      render: (item: any) => {
-        const isCurrentUser = item.user_id === currentUser?.id;
-        const canUpdate = canPerformAction('organizations', 'update');
-
-        // Disable role change for current user or if no permission
-        if (isCurrentUser || !canUpdate) {
-          const roleLabel =
-            roleItems.find((r) => r.value === item.role)?.name || item.role;
-          return <span>{roleLabel}</span>;
-        }
-
-        return (
-          <Dropdown
-            label=""
-            variant="inline"
-            items={roleItems}
-            value={item.role}
-            id={`member-role-${item.user_id}`}
-            name="member_role"
-            onSelectChange={(value: string | null) =>
-              handleRoleChange(item.user_id, item.user.name, value)
-            }
-          />
-        );
-      },
+      render: memberRole,
+    },
+    {
+      key: 'expires_at',
+      title: () => t('organization.accessExpiresAt'),
+      render: (item: { expires_at?: string | null }) =>
+        item.expires_at ? (
+          <Timestamp value={item.expires_at} mode="relative" />
+        ) : (
+          t('organization.accessUnlimited')
+        ),
     },
     {
       key: 'inserted_at',
@@ -278,10 +298,27 @@ export const OrganizationMembersView = (props: {
     tableViewRef = ref;
   };
 
+  // The organization's users quota (members); invitations need room in it.
+  const [usersQuota, setUsersQuota] = createSignal<ResourceQuota | null>(null);
+  const membersFull = () => {
+    const quota = usersQuota();
+    return !!quota && quota.used >= quota.total;
+  };
+
+  const loadUsersQuota = async () => {
+    try {
+      const usage = await QuotasService.getQuotaUsage(props.organizationId);
+      setUsersQuota(usage?.users || null);
+    } catch {
+      setUsersQuota(null);
+    }
+  };
+
   const refreshData = () => {
     if (tableViewRef) {
       tableViewRef.reloadData();
     }
+    loadUsersQuota();
   };
 
   createEffect(() => {
@@ -407,12 +444,13 @@ export const OrganizationMembersView = (props: {
         >
           <OrganizationInviteForm
             organizationId={props.organizationId}
-            onSubmit={async (email: string, role: OrganizationRole) => {
+            onSubmit={async (email, role, membershipDurationSeconds) => {
               try {
                 await OrganizationsService.inviteUser(
                   store.organizations.selectedId!,
                   email,
-                  role
+                  role,
+                  membershipDurationSeconds
                 );
 
                 refreshData();
@@ -427,7 +465,9 @@ export const OrganizationMembersView = (props: {
                       ? t('organization.errors.invalidRole')
                       : error.message === 'invitation_busy'
                         ? t('organization.errors.invitationBusy', { email })
-                        : error.message;
+                        : error.message === 'quota_exceeded'
+                          ? t('organization.errors.membersQuotaExceeded')
+                          : error.message;
 
                   toast.error(normalizedMessage);
                   return;
@@ -474,14 +514,32 @@ export const OrganizationMembersView = (props: {
         toolbar={{
           searchPlaceholder: t('common.search'),
           mainAction: (
-            <PermissionButton
-              resource="organizations"
-              action="create"
-              label={() => t('organization.inviteMember')}
-              onClick={addMember}
-              icon={BsCheckLg}
-              color="primary"
-            />
+            <div class={styles['invite-action']}>
+              <Show when={usersQuota()}>
+                {(quota) => (
+                  <QuotaIndicator
+                    used={quota().used}
+                    total={quota().total}
+                    resourceName={t('usage.resources.users')}
+                    compact
+                  />
+                )}
+              </Show>
+              <PermissionButton
+                resource="organizations"
+                action="create"
+                label={() => t('organization.inviteMember')}
+                onClick={addMember}
+                icon={BsCheckLg}
+                color="primary"
+                forceDisabled={membersFull()}
+                title={
+                  membersFull()
+                    ? t('organization.errors.membersQuotaExceeded')
+                    : undefined
+                }
+              />
+            </div>
           ),
         }}
         selectionHint={t('common.selectionHint')}
@@ -503,6 +561,11 @@ export const OrganizationMembersView = (props: {
           onRowSelect,
           cardLayout: true,
           cardLabels,
+          card: memberCard({
+            t,
+            currentUserId: currentUser?.id,
+            role: memberRole,
+          }),
         }}
         pagination={{ itemsPerPage }}
         itemIdKey="user_id"

@@ -24,11 +24,7 @@ defmodule Castmill.Organizations do
       if is_nil(user) do
         {:error, "No user provided"}
       else
-        network_admin =
-          Repo.get_by(Castmill.Organizations.OrganizationsUsers,
-            organization_id: organization.id,
-            user_id: user.id
-          )
+        network_admin = Castmill.Organizations.get_organizations_user(organization.id, user.id)
 
         if network_admin !== nil do
           # TODO: check if the user has access for the action
@@ -116,6 +112,9 @@ defmodule Castmill.Organizations do
         join: o in Organization,
         on: ou.organization_id == o.id,
         where: ou.user_id == ^user_id,
+        where:
+          is_nil(ou.expires_at) or
+            ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')"),
         select: o
       )
 
@@ -213,43 +212,308 @@ defmodule Castmill.Organizations do
   """
   def update_organization(%Organization{} = organization, attrs) do
     Repo.transaction(fn ->
-      # Lock existing organizations with the same name_lower in this network (if name is being changed)
-      # This prevents race conditions when updating to a name that conflicts (case-insensitive)
-      if attrs["name"] || attrs[:name] do
-        name = attrs["name"] || attrs[:name]
-        name_lower = String.downcase(String.trim(name))
-
-        from(o in Organization,
-          where: o.network_id == ^organization.network_id and o.name_lower == ^name_lower,
-          lock: "FOR UPDATE"
-        )
-        |> Repo.all()
-      end
+      # Lock the organization and read its current network: `organization`
+      # may be stale (e.g. it moved to another network since it was loaded).
+      network_id = lock_organization_network(organization.id, attrs["name"] || attrs[:name])
 
       # Now update - if there was a conflict, the lock ensures we see it
       case organization
            |> Organization.changeset(attrs)
            |> Repo.update() do
-        {:ok, updated_organization} -> updated_organization
-        {:error, changeset} -> Repo.rollback(changeset)
+        {:ok, updated_organization} ->
+          move_stored_assets(organization.id, network_id)
+          updated_organization
+
+        {:error, changeset} ->
+          Repo.rollback(changeset)
       end
     end)
   end
 
+  # Locks the organization and, when it is being renamed, the organization
+  # holding the new name in its network, in one statement in id order: two
+  # organizations renamed to each other's names lock the same rows in the
+  # same order instead of each holding its own row and waiting for the
+  # other's (a deadlock). The unique name index still decides the conflict.
+  defp lock_organization_network(id, name) do
+    query =
+      from(o in Organization,
+        where: o.id == ^id,
+        order_by: o.id,
+        lock: "FOR UPDATE",
+        select: {o.id, o.network_id}
+      )
+
+    query =
+      if is_binary(name) do
+        name_lower = String.downcase(String.trim(name))
+        network = from(o in Organization, where: o.id == ^id, select: o.network_id)
+
+        or_where(
+          query,
+          [o],
+          o.name_lower == ^name_lower and o.network_id in subquery(network)
+        )
+      else
+        query
+      end
+
+    Enum.find_value(Repo.all(query), fn {row_id, network_id} -> row_id == id && network_id end)
+  end
+
+  # Widget designer uploads record their organization's network (they outlive
+  # the organization, counting there), so they follow it to another network.
+  # The network is read from the organization's row as just written (the
+  # updated struct keeps a stale network when the update did not set it).
+  defp move_stored_assets(id, previous_network_id) do
+    network_id = Repo.one(from(o in Organization, where: o.id == ^id, select: o.network_id))
+
+    if network_id != previous_network_id do
+      Repo.update_all(
+        from(a in Castmill.Widgets.WidgetStoredAsset, where: a.organization_id == ^id),
+        set: [network_id: network_id]
+      )
+    end
+  end
+
   @doc """
-  Deletes a organization.
+  Deletes an organization and everything in it, for good:
 
-  ## Examples
+    * its devices are removed first, and their players are told to reset
+      once the deletion is committed;
+    * its copied feed media and their stored files are deleted (files other
+      records still use are kept);
+    * the organization and all its resources are deleted (database cascade),
+      with its agents' users;
+    * once committed, its former members are notified, its media files are
+      deleted from storage and the `:organization_deleted` hook runs (e.g.
+      to cancel a subscription).
 
-      iex> delete_organization(organization)
-      {:ok, %Organization{}}
-
-      iex> delete_organization(organization)
-      {:error, %Ecto.Changeset{}}
-
+  Organizations with child organizations are refused
+  (`{:error, :has_child_organizations}`): delete the children first.
+  `opts` may give the `:actor_id` for device removal notifications.
   """
-  def delete_organization(%Organization{} = organization) do
-    Repo.delete(organization)
+  def delete_organization(%Organization{} = organization, opts \\ []),
+    do: delete_organization(organization, opts, 3)
+
+  defp delete_organization(%Organization{} = organization, opts, attempts) do
+    case Repo.transaction(fn -> remove_organization(organization) end) do
+      {:ok, removed} ->
+        {:ok, after_organization_removed(organization, removed, opts)}
+
+      {:error, :feeds_changed} when attempts > 1 ->
+        delete_organization(organization, opts, attempts - 1)
+
+      error ->
+        error
+    end
+  end
+
+  @doc false
+  # The database part of `delete_organization/2`, inside the caller's
+  # transaction (account deletion uses it too). Rolls back with
+  # `:not_found`, `:feeds_changed` (retry) or `:has_child_organizations`.
+  # Once committed, pass the result to `after_organization_removed/3`.
+  def remove_organization(%Organization{id: id} = organization) do
+    # Feed media downloads store their object and record its key under the
+    # feed's lock (`Feeds.Media`): lock the feeds so no download records a
+    # key after the stored objects are collected. A download finishing
+    # afterwards finds its media gone and deletes its own object.
+    organizations = from(o in Organization, where: o.id == ^id, select: o.id)
+    feed_ids = lock_feeds(organizations)
+
+    # Lock the organization so no child organization, file, device or feed
+    # can be added while it is checked and its contents are collected.
+    Repo.one(from(o in Organization, where: o.id == ^id, lock: "FOR UPDATE")) ||
+      Repo.rollback(:not_found)
+
+    if feeds_changed?(organizations, feed_ids), do: Repo.rollback(:feeds_changed)
+
+    if Repo.exists?(from(o in Organization, where: o.organization_id == ^id)),
+      do: Repo.rollback(:has_child_organizations)
+
+    devices = Repo.all(from(d in Castmill.Devices.Device, where: d.organization_id == ^id))
+    members = member_ids(id)
+
+    cleanups =
+      stored_objects(
+        [id],
+        from(w in Castmill.Widgets.Widget, where: w.organization_id == ^id),
+        from(a in Castmill.Widgets.WidgetStoredAsset, where: a.organization_id == ^id)
+      )
+
+    Enum.each(devices, &Repo.delete!/1)
+
+    delete_feed_media([id])
+
+    # Agent users belong to exactly one organization, remove them too
+    from(u in Castmill.Accounts.User,
+      join: a in Castmill.Agents.Agent,
+      on: a.user_id == u.id,
+      where: a.organization_id == ^id
+    )
+    |> Repo.delete_all()
+
+    case Repo.delete(organization) do
+      {:ok, deleted} ->
+        %{
+          deleted: deleted,
+          devices: devices,
+          members: members,
+          cleanup_ids: Castmill.StorageCleanups.record(cleanups)
+        }
+
+      {:error, changeset} ->
+        Repo.rollback(changeset)
+    end
+  end
+
+  @doc false
+  # What `delete_organization/2` does once the removal is committed.
+  # Returns the deleted organization.
+  def after_organization_removed(%Organization{} = organization, removed, opts \\ []) do
+    # Players reset now that their devices are gone.
+    Enum.each(removed.devices, &Castmill.Devices.broadcast_removal/1)
+
+    # Organization notifications cannot reference the deleted
+    # organization: each former member is told directly instead.
+    Enum.each(
+      removed.members,
+      &Castmill.Notifications.Events.notify_organization_deleted(
+        &1,
+        organization.name,
+        length(removed.devices),
+        Keyword.get(opts, :actor_id)
+      )
+    )
+
+    # Delete the stored objects now; anything that fails stays recorded
+    # and is retried by the daily maintenance job.
+    Castmill.StorageCleanups.run_soon(removed.cleanup_ids)
+
+    Castmill.Hooks.trigger_hook(:organization_deleted, %{
+      organization_id: organization.id,
+      network_id: organization.network_id
+    })
+
+    removed.deleted
+  end
+
+  @doc false
+  # Deleting organizations (`remove_organization/1`, `Networks.delete_network/1`)
+  # locks their feeds first, in id order, then the organizations: feed media
+  # downloads (`Feeds.Media`) hold the feed's lock before they lock the
+  # organization (storage reservation), so the reverse order could deadlock.
+  # `organizations` is a query selecting organization ids. Returns the ids of
+  # the locked feeds.
+  def lock_feeds(organizations) do
+    from(f in Castmill.Feeds.Feed,
+      where: f.organization_id in subquery(organizations),
+      order_by: f.id,
+      lock: "FOR UPDATE",
+      select: f.id
+    )
+    |> Repo.all()
+  end
+
+  @doc false
+  # Whether, once the organizations are locked, they have a feed that
+  # `lock_feeds/1` did not lock (created in between). Feed writers lock the
+  # feed and then reference the organization, so waiting for it now could
+  # deadlock: the caller starts again instead, locking it first.
+  def feeds_changed?(organizations, feed_ids) do
+    Repo.exists?(
+      from(f in Castmill.Feeds.Feed,
+        where: f.organization_id in subquery(organizations) and f.id not in ^feed_ids
+      )
+    )
+  end
+
+  # Members to notify (agents' users are deleted with the organization).
+  defp member_ids(organization_id) do
+    from(ou in OrganizationsUsers,
+      left_join: a in Castmill.Agents.Agent,
+      on: a.user_id == ou.user_id and a.organization_id == ^organization_id,
+      where: ou.organization_id == ^organization_id and is_nil(a.id),
+      select: ou.user_id
+    )
+    |> Repo.all()
+  end
+
+  @doc false
+  # The stored objects to record (`Castmill.StorageCleanups`) before deleting
+  # the organizations `organization_ids` (alone or with their network): their
+  # media files, copied feed media, the staged inputs of their unfinished
+  # media uploads (ready and failed medias' were recorded when they ended),
+  # and the widget assets of `widgets` and `stored_assets`
+  # (`widget_stored_objects/2`).
+  def stored_objects(organization_ids, widgets, stored_assets) do
+    files =
+      from(f in Castmill.Files.File,
+        where: f.organization_id in ^organization_ids,
+        select: {f.uri, f.organization_id}
+      )
+      |> Repo.all()
+      |> Enum.map(fn {uri, org_id} ->
+        {"file", %{"uri" => uri, "organization_id" => org_id}}
+      end)
+
+    feed_media =
+      from(m in Castmill.Feeds.FeedMedia,
+        where: m.organization_id in ^organization_ids and not is_nil(m.storage_key),
+        distinct: true,
+        select: m.storage_key
+      )
+      |> Repo.all()
+      |> Enum.map(&{"feed_media", %{"key" => &1}})
+
+    staged_uploads =
+      from(m in Castmill.Resources.Media,
+        where:
+          m.organization_id in ^organization_ids and m.status in [:uploading, :transcoding] and
+            not is_nil(m.upload_uri),
+        select: m.upload_uri
+      )
+      |> Repo.all()
+      |> Enum.map(&{"staged_upload", %{"uri" => &1}})
+
+    files ++ feed_media ++ widget_stored_objects(widgets, stored_assets) ++ staged_uploads
+  end
+
+  @doc false
+  # Feed media records are kept (unlinked) when their organization goes:
+  # deletes those of `organization_ids`, whose stored objects
+  # `stored_objects/3` recorded.
+  def delete_feed_media(organization_ids) do
+    Repo.delete_all(
+      from(m in Castmill.Feeds.FeedMedia, where: m.organization_id in ^organization_ids)
+    )
+  end
+
+  @doc false
+  # The stored objects to record (`Castmill.StorageCleanups`) before deleting
+  # the widgets of the query `widgets` and the widget designer uploads of the
+  # query `stored_assets` (e.g. with their organization or network): the
+  # widgets' assets, and the uploads and their version/draft assets. Those may
+  # be shared with widgets that outlive them, so they are released by
+  # reference (`Castmill.Widgets.Packages.release_assets/3`).
+  def widget_stored_objects(widgets, stored_assets) do
+    widgets = widgets |> select([w], {w.id, w.slug}) |> Repo.all()
+    widget_assets = Enum.map(widgets, fn {_id, slug} -> {"widget_assets", %{"slug" => slug}} end)
+
+    designer_assets =
+      stored_assets
+      |> select([a], a.key)
+      |> Repo.all()
+      |> Kernel.++(
+        Enum.flat_map(widgets, fn {id, _slug} -> Castmill.Widgets.Packages.asset_keys(id) end)
+      )
+      |> Enum.uniq()
+      |> Enum.group_by(&Castmill.Widgets.Packages.key_owner/1)
+      |> Enum.reject(fn {slug, _keys} -> is_nil(slug) end)
+      |> Enum.map(fn {slug, keys} -> {"widget_asset_keys", %{"slug" => slug, "keys" => keys}} end)
+
+    widget_assets ++ designer_assets
   end
 
   @doc """
@@ -328,15 +592,7 @@ defmodule Castmill.Organizations do
     Sets the role of a user in an organization.
   """
   def set_user_role(organization_id, user_id, role) do
-    %OrganizationsUsers{
-      organization_id: organization_id,
-      user_id: user_id,
-      role: role
-    }
-    |> Repo.insert(
-      on_conflict: [set: [role: role]],
-      conflict_target: [:organization_id, :user_id]
-    )
+    update_role(organization_id, user_id, role)
   end
 
   @doc """
@@ -348,8 +604,7 @@ defmodule Castmill.Organizations do
         "admin"
   """
   def get_user_role(organization_id, user_id) do
-    organization_user =
-      Repo.get_by(OrganizationsUsers, organization_id: organization_id, user_id: user_id)
+    organization_user = get_organizations_user(organization_id, user_id)
 
     if organization_user != nil do
       organization_user.role
@@ -368,26 +623,22 @@ defmodule Castmill.Organizations do
     role == :manager
   end
 
+  # An addon role also matches the core role whose permissions it has.
   def has_any_role?(organization_id, user_id, roles) do
     role = get_user_role(organization_id, user_id)
+    roles = Enum.map(roles, &normalize_role_input/1)
 
-    roles
-    |> Enum.map(&normalize_role_input/1)
-    |> Enum.member?(role)
+    role != nil and
+      (role in roles or Castmill.Organizations.Role.permissions_role(role) in roles)
   end
 
   defp normalize_role_input(nil), do: nil
 
+  # Core and addon role names; unknown names match no role.
   defp normalize_role_input(role) when is_binary(role) do
-    case role do
-      "admin" -> :admin
-      "manager" -> :manager
-      "member" -> :member
-      "editor" -> :editor
-      "publisher" -> :publisher
-      "device_manager" -> :device_manager
-      "guest" -> :guest
-      _ -> role
+    case Castmill.Organizations.Role.cast(role) do
+      {:ok, role} -> role
+      :error -> role
     end
   end
 
@@ -425,6 +676,24 @@ defmodule Castmill.Organizations do
     organization or in any of its parents organizations hierarchy
   """
   def has_access(organization_id, user_id, resource_type, action) do
+    if expired_membership?(organization_id, user_id) do
+      false
+    else
+      do_has_access(organization_id, user_id, resource_type, action)
+    end
+  end
+
+  defp expired_membership?(organization_id, user_id) do
+    from(ou in OrganizationsUsers,
+      where: ou.organization_id == ^organization_id and ou.user_id == ^user_id,
+      where:
+        not is_nil(ou.expires_at) and
+          ou.expires_at <= fragment("(statement_timestamp() AT TIME ZONE 'UTC')")
+    )
+    |> Repo.exists?()
+  end
+
+  defp do_has_access(organization_id, user_id, resource_type, action) do
     # Get user's role in the organization
     role = get_user_role(organization_id, user_id)
 
@@ -495,9 +764,13 @@ defmodule Castmill.Organizations do
             from(oua in OrganizationsUsersAccess,
               join: o in Organization,
               on: oua.organization_id == o.id,
+              left_join: ou in OrganizationsUsers,
+              on: ou.organization_id == oua.organization_id and ou.user_id == oua.user_id,
               where:
                 oua.user_id == ^user_id and oua.access == ^"#{resource_type}:#{action}" and
-                  (o.id == ^organization_id or o.organization_id == ^organization_id),
+                  (o.id == ^organization_id or o.organization_id == ^organization_id) and
+                  (is_nil(ou.user_id) or is_nil(ou.expires_at) or
+                     ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')")),
               select: oua
             )
 
@@ -560,6 +833,7 @@ defmodule Castmill.Organizations do
     users =
       OrganizationsUsers.base_query()
       |> OrganizationsUsers.where_organization_id(organization_id)
+      |> OrganizationsUsers.active()
       |> join(:inner, [ou], u in assoc(ou, :user), as: :user)
       |> exclude_agent_users()
       |> maybe_search_by_user_name(search)
@@ -569,6 +843,7 @@ defmodule Castmill.Organizations do
       |> select([organizations_users: ou, user: u], %{
         user_id: ou.user_id,
         role: ou.role,
+        expires_at: ou.expires_at,
         inserted_at: ou.inserted_at,
         user: %{
           id: u.id,
@@ -588,6 +863,7 @@ defmodule Castmill.Organizations do
       }) do
     OrganizationsUsers.base_query()
     |> OrganizationsUsers.where_organization_id(organization_id)
+    |> OrganizationsUsers.active()
     |> join(:inner, [ou], u in assoc(ou, :user), as: :user)
     |> exclude_agent_users()
     |> maybe_search_by_user_name(search)
@@ -654,7 +930,13 @@ defmodule Castmill.Organizations do
   end
 
   def get_organizations_user(organization_id, user_id) do
-    Repo.get_by(OrganizationsUsers, organization_id: organization_id, user_id: user_id)
+    OrganizationsUsers.base_query()
+    |> OrganizationsUsers.active()
+    |> where(
+      [organizations_users: ou],
+      ou.organization_id == ^organization_id and ou.user_id == ^user_id
+    )
+    |> Repo.one()
   end
 
   def create_organizations_invitation(attrs) when is_map(attrs) do
@@ -664,6 +946,9 @@ defmodule Castmill.Organizations do
     expires_at = Map.get(attrs, :expires_at) || Map.get(attrs, "expires_at")
     status = Map.get(attrs, :status) || Map.get(attrs, "status")
     token = Map.get(attrs, :token) || Map.get(attrs, "token")
+
+    membership_duration_seconds =
+      Map.get(attrs, :membership_duration_seconds, Map.get(attrs, "membership_duration_seconds"))
 
     desired_expires_at =
       case expires_at do
@@ -685,7 +970,8 @@ defmodule Castmill.Organizations do
         role: normalize_role_value(role, :member),
         token: token || generate_invitation_token(),
         expires_at: desired_expires_at,
-        status: status
+        status: status,
+        membership_duration_seconds: membership_duration_seconds
       }
       |> Enum.reject(fn {_key, value} -> is_nil(value) end)
       |> Map.new()
@@ -706,20 +992,95 @@ defmodule Castmill.Organizations do
   # Under the same lock as resend_invitation/2, so a resend right after the
   # invite cannot replace its link before it is delivered. Returns
   # `{:error, :busy}` while another invite or resend to the email is delivered.
-  def invite_user(organization_id, email, role) when is_binary(email) do
+  def invite_user(organization_id, email, role, membership_duration_seconds \\ nil)
+
+  def invite_user(organization_id, email, role, membership_duration_seconds)
+      when is_binary(email) do
     with_invitation_lock(organization_id, email, fn ->
-      do_invite_user(organization_id, email, role)
+      do_invite_user(organization_id, email, role, membership_duration_seconds)
     end)
   end
 
-  def invite_user(organization_id, email, role),
-    do: do_invite_user(organization_id, email, role)
+  def invite_user(organization_id, email, role, membership_duration_seconds),
+    do: do_invite_user(organization_id, email, role, membership_duration_seconds)
 
-  defp do_invite_user(organization_id, email, role) do
+  # Whether `extra` more people fit in the organization's `users` quota
+  # (AI agents do not count as people).
+  defp members_room?(organization_id, extra) do
+    members =
+      Castmill.Quotas.get_quota_used_for_organization(organization_id, OrganizationsUsers)
+
+    members + extra <= Castmill.Quotas.get_quota_for_organization(organization_id, :users)
+  end
+
+  @doc """
+  Locks an organization's row (`FOR SHARE`) until the current transaction
+  ends, before the transaction locks or writes rows that reference it.
+  Deleting an organization locks it and then its rows (cascade): writers
+  locking it first too are serialized with the deletion instead of
+  deadlocking with it, and they read its current network (a network move
+  waits for them). Returns `{:ok, network_id}` or `{:error, :not_found}`.
+  """
+  def lock_organization(organization_id) do
+    from(o in Organization,
+      where: o.id == ^organization_id,
+      lock: "FOR SHARE",
+      select: o.network_id
+    )
+    |> Repo.all()
+    |> case do
+      [network_id] -> {:ok, network_id}
+      [] -> {:error, :not_found}
+    end
+  end
+
+  # Invitations and acceptances check the `users` quota and then write: a
+  # transaction lock per organization, taken before counting and held until
+  # the write commits, keeps them from filling the same place together. It
+  # is taken before any invitation row lock, so they always lock in the
+  # same order.
+  @members_lock_namespace 49_202
+
+  @doc false
+  def lock_members(organization_id) do
+    {_namespace, key} = invitation_lock_key(organization_id, "")
+
+    Repo.query!("SELECT pg_advisory_xact_lock($1, hashtext($2))", [
+      @members_lock_namespace,
+      key
+    ])
+
+    :ok
+  end
+
+  defp active_invitation?(%OrganizationsInvitation{} = invitation),
+    do: invitation.status == "invited" and not OrganizationsInvitation.expired?(invitation)
+
+  defp count_pending_invitations(organization_id) do
+    now = DateTime.utc_now()
+
+    from(i in OrganizationsInvitation,
+      where:
+        i.organization_id == ^organization_id and i.status == "invited" and
+          (is_nil(i.expires_at) or i.expires_at > ^now),
+      select: count(i.id)
+    )
+    |> Repo.one()
+  end
+
+  defp do_invite_user(organization_id, email, role, membership_duration_seconds) do
     token = generate_invitation_token()
     normalized_role = normalize_role_value(role, :member)
 
     Ecto.Multi.new()
+    # 0) The organization's `users` quota counts members and pending invitations
+    |> Ecto.Multi.run(:check_quota, fn _repo, _changes ->
+      lock_members(organization_id)
+
+      if members_room?(organization_id, count_pending_invitations(organization_id) + 1),
+        do: {:ok, :room},
+        else: {:error, :quota_exceeded}
+    end)
     # 1) Check if the user is already in the organization
     |> Ecto.Multi.run(:check_membership, fn _repo, _changes ->
       if user_in_organization?(organization_id, email) do
@@ -750,7 +1111,8 @@ defmodule Castmill.Organizations do
         organization_id: organization_id,
         email: email,
         token: token,
-        role: normalized_role
+        role: normalized_role,
+        membership_duration_seconds: membership_duration_seconds
         # status defaults to "invited", unless you override it
       })
     end)
@@ -772,6 +1134,10 @@ defmodule Castmill.Organizations do
         dispatch_invitation(invitation, notification)
 
         {:ok, invitation.token}
+
+      # The organization's users quota is full (members + pending invitations)
+      {:error, :check_quota, :quota_exceeded, _changes} ->
+        {:error, :quota_exceeded}
 
       # If membership check failed:
       {:error, :check_membership, :already_member, _changes} ->
@@ -796,7 +1162,10 @@ defmodule Castmill.Organizations do
     from(ou in OrganizationsUsers,
       join: u in "users",
       on: u.id == ou.user_id,
-      where: ou.organization_id == ^organization_id and u.email == ^email
+      where: ou.organization_id == ^organization_id and u.email == ^email,
+      where:
+        is_nil(ou.expires_at) or
+          ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')")
     )
     |> Repo.exists?()
   end
@@ -932,6 +1301,8 @@ defmodule Castmill.Organizations do
   # rotates the token and replaces the invitation's notification.
   defp renew_and_replace(organization_id, id) do
     Repo.transaction(fn ->
+      lock_members(organization_id)
+
       invitation =
         Repo.one(
           from(i in OrganizationsInvitation,
@@ -942,6 +1313,7 @@ defmodule Castmill.Organizations do
 
       with %OrganizationsInvitation{} <- invitation,
            :ok <- check_resendable(invitation),
+           :ok <- check_reopen_room(invitation),
            {:ok, renewed} <- renew_invitation(invitation) do
         # By token, so the old notification is found even if its recipient has
         # changed their email address since they were invited.
@@ -1029,6 +1401,24 @@ defmodule Castmill.Organizations do
       else: :ok
   end
 
+  # Reopening an expired or declined invitation takes a place again; an
+  # active one already counts among the pending invitations.
+  defp check_reopen_room(%OrganizationsInvitation{} = invitation) do
+    cond do
+      active_invitation?(invitation) ->
+        :ok
+
+      members_room?(
+        invitation.organization_id,
+        count_pending_invitations(invitation.organization_id) + 1
+      ) ->
+        :ok
+
+      true ->
+        {:error, :quota_exceeded}
+    end
+  end
+
   defp renew_invitation(invitation) do
     invitation
     |> Ecto.Changeset.change(%{
@@ -1111,7 +1501,7 @@ defmodule Castmill.Organizations do
         network.name,
         email,
         token,
-        network.domain,
+        brand.dashboard_url || network.domain,
         brand
       )
 
@@ -1149,13 +1539,26 @@ defmodule Castmill.Organizations do
   # adding the user to the organization.
   def accept_invitation(token, user_id) do
     Repo.transaction(fn ->
-      invitation =
+      # The organization's members lock comes first (as for invites and
+      # resends), then the invitation's row lock.
+      organization_id =
         Repo.one(
           from(i in OrganizationsInvitation,
             where: i.token == ^token,
-            lock: "FOR UPDATE"
+            select: i.organization_id
           )
         )
+
+      if organization_id, do: lock_members(organization_id)
+
+      invitation =
+        organization_id &&
+          Repo.one(
+            from(i in OrganizationsInvitation,
+              where: i.token == ^token,
+              lock: "FOR UPDATE"
+            )
+          )
 
       case invitation do
         nil ->
@@ -1167,10 +1570,7 @@ defmodule Castmill.Organizations do
               Repo.rollback(:expired)
 
             invitation.status == "accepted" ->
-              case Repo.get_by(OrganizationsUsers,
-                     organization_id: invitation.organization_id,
-                     user_id: user_id
-                   ) do
+              case get_organizations_user(invitation.organization_id, user_id) do
                 nil -> Repo.rollback(:invitation_accepted_by_different_user)
                 _org_user -> {invitation, false}
               end
@@ -1178,8 +1578,25 @@ defmodule Castmill.Organizations do
             invitation.status != "invited" ->
               Repo.rollback(:invalid_status)
 
+            # The role's addon may have been removed since the invitation.
+            Castmill.Organizations.Role.cast(invitation.role) == :error ->
+              Repo.rollback(:invalid_role)
+
+            not members_room?(invitation.organization_id, 1) ->
+              Repo.rollback(:quota_exceeded)
+
             true ->
-              case add_user(invitation.organization_id, user_id, invitation.role) do
+              # The user may already have an account in another network (for
+              # example from before their company got its own network). Joining
+              # an organization also makes them a member of its network.
+              organization = Repo.get!(Organization, invitation.organization_id)
+
+              with {:error, changeset} <-
+                     Castmill.Networks.ensure_member(organization.network_id, user_id) do
+                Repo.rollback(changeset)
+              end
+
+              case accept_membership(invitation, user_id) do
                 {:ok, _} ->
                   case Repo.update_all(
                          from(i in OrganizationsInvitation,
@@ -1479,15 +1896,28 @@ defmodule Castmill.Organizations do
   end
 
   def update_role(organization_id, user_id, role) when is_atom(role) do
-    %Castmill.Organizations.OrganizationsUsers{
-      role: role,
-      user_id: user_id,
-      organization_id: organization_id
-    }
-    |> Castmill.Repo.insert(
-      on_conflict: [set: [role: role]],
-      conflict_target: [:organization_id, :user_id]
-    )
+    Repo.transaction(fn ->
+      lock_members(organization_id)
+
+      existing =
+        Repo.get_by(OrganizationsUsers, organization_id: organization_id, user_id: user_id)
+
+      if existing && role != :admin do
+        case ensure_additional_org_admins(organization_id, existing) do
+          :ok -> :ok
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end
+
+      case Repo.insert(
+             %OrganizationsUsers{role: role, user_id: user_id, organization_id: organization_id},
+             on_conflict: [set: [role: role]],
+             conflict_target: [:organization_id, :user_id]
+           ) do
+        {:ok, membership} -> membership
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
   end
 
   @doc """
@@ -1503,6 +1933,78 @@ defmodule Castmill.Organizations do
   end
 
   @doc """
+  Makes a user a permanent member of an organization with `role`. A
+  membership that expired is replaced, without the grants it had.
+
+  Returns `{:ok, membership}`, `{:error, :already_member}` or
+  `{:error, %Ecto.Changeset{}}`.
+  """
+  def join(organization_id, user_id, role) do
+    Repo.transaction(fn ->
+      lock_members(organization_id)
+
+      case accept_membership(
+             %{organization_id: organization_id, role: role, membership_duration_seconds: nil},
+             user_id
+           ) do
+        {:ok, membership} -> membership
+        {:error, changeset} -> Repo.rollback(changeset)
+      end
+    end)
+  end
+
+  # Replace only an expired membership, clearing all grants before rejoining.
+  # The organization members lock held by accept_invitation serializes this
+  # operation with invitation quota checks and other acceptances.
+  defp accept_membership(invitation, user_id) do
+    organization_id = invitation.organization_id
+    existing = Repo.get_by(OrganizationsUsers, organization_id: organization_id, user_id: user_id)
+
+    if existing do
+      if get_organizations_user(organization_id, user_id), do: Repo.rollback(:already_member)
+
+      delete_member_grants(organization_id, user_id)
+      Repo.delete!(existing)
+    end
+
+    expires_at =
+      if invitation.membership_duration_seconds do
+        DateTime.utc_now()
+        |> DateTime.add(invitation.membership_duration_seconds, :second)
+        |> DateTime.truncate(:second)
+      end
+
+    %OrganizationsUsers{}
+    |> OrganizationsUsers.changeset(%{
+      organization_id: organization_id,
+      user_id: user_id,
+      role: invitation.role,
+      expires_at: expires_at
+    })
+    |> Repo.insert()
+  end
+
+  defp delete_member_grants(organization_id, user_id) do
+    team_ids =
+      from(t in Castmill.Teams.Team,
+        where: t.organization_id == ^organization_id,
+        select: t.id
+      )
+
+    Repo.delete_all(
+      from(tu in Castmill.Teams.TeamsUsers,
+        where: tu.user_id == ^user_id and tu.team_id in subquery(team_ids)
+      )
+    )
+
+    Repo.delete_all(
+      from(a in OrganizationsUsersAccess,
+        where: a.user_id == ^user_id and a.organization_id == ^organization_id
+      )
+    )
+  end
+
+  @doc """
   Adds the user with `attrs["email"]` to `organization` with `role`. Creates
   the user when there is none (named `attrs["name"]`, or the email) and adds
   them to the organization's network when they are not in it yet.
@@ -1514,18 +2016,19 @@ defmodule Castmill.Organizations do
     email = String.trim(attrs["email"] || "")
 
     Repo.transaction(fn ->
+      lock_members(organization.id)
       user = get_or_create_member(email, attrs["name"])
 
       if get_user_role(organization.id, user.id), do: Repo.rollback(:already_member)
 
-      unless Repo.get_by(Castmill.Networks.NetworksUsers,
-               network_id: organization.network_id,
-               user_id: user.id
-             ) do
-        {:ok, _} = Castmill.Networks.add_user_to_network(user.id, organization.network_id)
-      end
+      {:ok, _} = Castmill.Networks.ensure_member(organization.network_id, user.id)
 
-      {:ok, _} = add_user(organization.id, user.id, role)
+      {:ok, _} =
+        accept_membership(
+          %{organization_id: organization.id, role: role, membership_duration_seconds: nil},
+          user.id
+        )
+
       user
     end)
   end
@@ -1544,8 +2047,37 @@ defmodule Castmill.Organizations do
   @doc """
     Remove a user from an organization.
     If this is the user's last organization, their account will be deleted automatically.
+
+    `actor_id:` in `opts` is the user who removed them, shown in the notification.
   """
-  def remove_user(organization_id, user_id) do
+  def remove_user(organization_id, user_id, opts \\ []) do
+    Repo.transaction(fn ->
+      lock_members(organization_id)
+
+      case do_remove_user(organization_id, user_id) do
+        {:ok, result} -> result
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+    |> case do
+      {:ok, result} ->
+        # Notify members only once the removal is committed.
+        if user = Castmill.Accounts.get_user(user_id) do
+          Castmill.Notifications.Events.notify_member_removed(
+            user.name,
+            organization_id,
+            Keyword.get(opts, :actor_id)
+          )
+        end
+
+        {:ok, result}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp do_remove_user(organization_id, user_id) do
     with %OrganizationsUsers{} = org_user <-
            Repo.get_by(OrganizationsUsers,
              organization_id: organization_id,
@@ -1554,13 +2086,7 @@ defmodule Castmill.Organizations do
          :ok <- ensure_additional_org_admins(organization_id, org_user),
          :ok <- ensure_user_has_other_organizations(user_id, organization_id),
          {:ok, _} <- Repo.delete(org_user) do
-      # Send notification to organization members
-      user = Castmill.Accounts.get_user(user_id)
-
-      if user do
-        Castmill.Notifications.Events.notify_member_removed(user.name, organization_id)
-      end
-
+      delete_member_grants(organization_id, user_id)
       {:ok, "User successfully removed."}
     else
       nil ->
@@ -1599,7 +2125,6 @@ defmodule Castmill.Organizations do
 
   defp normalize_role_value(role, default) do
     case normalize_role_input(role) do
-      nil -> default
       value when is_atom(value) -> value
       value when is_binary(value) -> string_to_role_atom(value, default)
       _ -> default
@@ -1843,35 +2368,62 @@ defmodule Castmill.Organizations do
        when role != :admin,
        do: :ok
 
-  defp ensure_additional_org_admins(organization_id, %OrganizationsUsers{role: :admin}) do
-    if count_org_admins(organization_id) <= 1 do
+  defp ensure_additional_org_admins(
+         organization_id,
+         %OrganizationsUsers{role: :admin} = membership
+       ) do
+    # AI agents are not counted among the admins, so one leaving the role
+    # takes no admin away.
+    agent? =
+      Repo.exists?(from(u in User, where: u.id == ^membership.user_id and u.is_agent == true))
+
+    count =
+      if is_nil(membership.expires_at) do
+        count_org_admins(organization_id, true)
+      else
+        count_org_admins(organization_id, false)
+      end
+
+    active? =
+      is_nil(membership.expires_at) or
+        DateTime.compare(membership.expires_at, DateTime.utc_now()) == :gt
+
+    if not agent? and active? and count <= 1 do
       {:error, :last_admin}
     else
       :ok
     end
   end
 
-  defp ensure_user_has_other_organizations(user_id, _current_organization_id) do
-    # Count how many organizations the user belongs to
-    org_count =
+  defp ensure_user_has_other_organizations(user_id, current_organization_id) do
+    # The membership being removed may itself have expired, so the others
+    # are counted, not all of them.
+    others? =
       OrganizationsUsers.base_query()
-      |> where([organizations_users: ou], ou.user_id == ^user_id)
-      |> Repo.aggregate(:count, :user_id)
+      |> OrganizationsUsers.active()
+      |> where(
+        [organizations_users: ou],
+        ou.user_id == ^user_id and ou.organization_id != ^current_organization_id
+      )
+      |> Repo.exists?()
 
-    # If user only belongs to 1 organization (the current one), prevent removal
-    if org_count <= 1 do
-      {:error, :last_organization}
-    else
-      :ok
-    end
+    if others?, do: :ok, else: {:error, :last_organization}
   end
 
-  defp count_org_admins(organization_id) do
-    OrganizationsUsers.base_query()
-    |> OrganizationsUsers.where_organization_id(organization_id)
-    |> where([organizations_users: ou], ou.role == :admin)
-    |> join(:inner, [ou], u in assoc(ou, :user), as: :user)
-    |> exclude_agent_users()
-    |> Repo.aggregate(:count, :user_id)
+  defp count_org_admins(organization_id, permanent_only?) do
+    query =
+      OrganizationsUsers.base_query()
+      |> OrganizationsUsers.where_organization_id(organization_id)
+      |> OrganizationsUsers.active()
+      |> where([organizations_users: ou], ou.role == :admin)
+      |> join(:inner, [ou], u in assoc(ou, :user), as: :user)
+      |> exclude_agent_users()
+
+    query =
+      if permanent_only?,
+        do: where(query, [organizations_users: ou], is_nil(ou.expires_at)),
+        else: query
+
+    Repo.aggregate(query, :count, :user_id)
   end
 end

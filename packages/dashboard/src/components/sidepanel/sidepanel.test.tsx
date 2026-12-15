@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@solidjs/testing-library';
 import { createSignal } from 'solid-js';
 import SidePanel from './sidepanel';
 import { AddOnTree } from '../../classes/addon-tree';
@@ -14,9 +20,10 @@ import {
 } from './viewport.test-utils';
 
 const [pathname, setPathname] = createSignal('/org/org-1/channels');
+const navigate = vi.hoisted(() => vi.fn());
 
 vi.mock('@solidjs/router', () => ({
-  useNavigate: () => vi.fn(),
+  useNavigate: () => navigate,
   useLocation: () => ({
     get pathname() {
       return pathname();
@@ -118,6 +125,7 @@ describe('SidePanel responsive navigation', () => {
     setStore('permissions', { role: 'admin', matrix: undefined });
     setStore('network', { isAdmin: false });
     navDrawer.close();
+    navigate.mockReset();
   });
 
   afterEach(() => {
@@ -125,6 +133,44 @@ describe('SidePanel responsive navigation', () => {
     navDrawer.close();
     window.matchMedia = originalMatchMedia;
     document.body.style.overflow = '';
+  });
+
+  it('provides an organization-scoped home link', () => {
+    mockViewport(PHONE);
+    renderPanel();
+    expect(
+      screen.getByRole('link', { name: 'dashboard.home.title', hidden: true })
+    ).toHaveAttribute('href', '/org/org-1');
+  });
+
+  it('searches and switches organizations from the selector', async () => {
+    mockViewport(DESKTOP);
+    setStore('organizations', {
+      data: [
+        { id: 'org-1', name: 'Org One' },
+        { id: 'org-2', name: 'Acme Signage' },
+        { id: 'org-3', name: 'Other Corp' },
+      ].map((org) => ({
+        ...org,
+        created_at: '2024-01-01T00:00:00Z',
+        updated_at: '2024-01-01T00:00:00Z',
+      })),
+      selectedId: 'org-1',
+      selectedName: 'Org One',
+    });
+    renderPanel();
+
+    fireEvent.click(document.getElementById('organization-selector-trigger')!);
+    await screen.findByRole('option', { name: 'Acme Signage' });
+    expect(screen.getAllByRole('option')).toHaveLength(3);
+
+    fireEvent.input(document.getElementById('organization-selector')!, {
+      target: { value: 'acme' },
+    });
+    await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole('option', { name: 'Acme Signage' }));
+    expect(navigate).toHaveBeenCalledWith('/org/org-2/channels');
   });
 
   it('maps viewport queries to layout modes', () => {
@@ -302,6 +348,31 @@ describe('SidePanel responsive navigation', () => {
     overlay.remove();
   });
 
+  it('keeps focus in the organization picker sheet inside the drawer', async () => {
+    mockViewport(PHONE);
+    renderPanel();
+    navDrawer.open();
+
+    fireEvent.click(document.getElementById('organization-selector-trigger')!);
+    const sheet = await waitFor(() => {
+      const element = document.querySelector<HTMLElement>(
+        '[data-combobox-sheet]'
+      );
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    expect(panel().contains(sheet)).toBe(false);
+
+    const search = sheet.querySelector<HTMLInputElement>(
+      '#organization-selector'
+    )!;
+    search.focus();
+    fireEvent.keyDown(search, { key: 'Tab', shiftKey: true });
+
+    expect(sheet.contains(document.activeElement)).toBe(true);
+    expect(panel().contains(document.activeElement)).toBe(false);
+  });
+
   it('preserves the original opener when the viewport changes while open', () => {
     const viewport = mockViewport(PHONE);
     renderPanel();
@@ -372,5 +443,43 @@ describe('SidePanel responsive navigation', () => {
       '/network/billing'
     );
     expect(document.querySelector('#organization-selector')).toBeNull();
+  });
+
+  it('shows role-restricted add-ons only to the roles they list', () => {
+    mockViewport(DESKTOP);
+    const invoices = {
+      ...addon('Invoices', 'sidepanel.bottom.invoices', '/invoices'),
+      organization_roles: ['admin', 'accountant'],
+    };
+    const tree = () => new AddOnTree([...addons, invoices]);
+
+    setStore('permissions', { role: 'member', matrix: undefined });
+    renderPanel(tree());
+    expect(screen.queryByText('Invoices')).toBeNull();
+    expect(screen.getByText('Help')).toBeInTheDocument();
+    cleanup();
+
+    setStore('permissions', { role: 'accountant', matrix: undefined });
+    renderPanel(tree());
+    expect(screen.getByText('Invoices').closest('a')).toHaveAttribute(
+      'href',
+      '/org/org-1/invoices'
+    );
+  });
+
+  it('does not filter network add-ons by the organization role', () => {
+    mockViewport(DESKTOP);
+    const networkBilling = {
+      ...addon('Network billing', 'network.billing', '/billing'),
+      organization_roles: ['admin'],
+    };
+    setStore('network', { isAdmin: true });
+    setStore('permissions', { role: undefined, matrix: undefined });
+    renderPanel(new AddOnTree([networkBilling]));
+
+    expect(screen.getByText('Network billing').closest('a')).toHaveAttribute(
+      'href',
+      '/network/billing'
+    );
   });
 });

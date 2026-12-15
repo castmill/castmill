@@ -1,7 +1,14 @@
-import { Component, createEffect, createSignal, For, Show } from 'solid-js';
+import {
+  Component,
+  createEffect,
+  createResource,
+  createSignal,
+  For,
+  Show,
+} from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import type { IconTypes } from 'solid-icons';
-import { useToast, SectionCard } from '@castmill/ui-common';
+import { Notice, useToast, SectionCard } from '@castmill/ui-common';
 import {
   BsArrowClockwise,
   BsArrowRepeat,
@@ -11,10 +18,12 @@ import {
   BsPower,
   BsShieldCheck,
   BsTools,
+  BsWifiOff,
 } from 'solid-icons/bs';
-import { Device } from '../interfaces/device.interface';
+import { Device, PlayerUpdateStatus } from '../interfaces/device.interface';
 import { DevicesService } from '../services/devices.service';
-import { DeviceNotice } from './device-section';
+import { AndromoteShortcut } from './andromote-shortcut';
+import type { AndromoteController } from './andromote-controller';
 
 import './maintainance.scss';
 import { DeviceCommand } from '../types/device-command.type';
@@ -32,6 +41,10 @@ export const Maintainance: Component<{
   device: Device;
   onDeviceUpdated?: (device: Partial<Device>) => void;
   t?: (key: string, params?: Record<string, any>) => string;
+  /** Andromote status shared with the Remote tab; shows a shortcut row. */
+  andromote?: AndromoteController;
+  /** Opens the Remote tab. */
+  onManageRemote?: () => void;
 }> = (props) => {
   const t = props.t || ((key: string) => key);
   const toast = useToast();
@@ -154,6 +167,39 @@ export const Maintainance: Component<{
     }
   };
 
+  // The newest app and firmware on the update host, fetched again when the
+  // device reports other installed versions.
+  const [playerUpdates] = createResource(
+    () =>
+      (isCommandSupported('update_app') ||
+        isCommandSupported('update_firmware')) &&
+      [
+        props.device.id,
+        props.device.info?.appVersion,
+        props.device.info?.environmentVersion,
+      ].join('|'),
+    async () => {
+      try {
+        return await DevicesService.getPlayerUpdates(
+          props.baseUrl,
+          props.device.id
+        );
+      } catch (error) {
+        console.error(error);
+        return undefined;
+      }
+    }
+  );
+
+  const updateStatus = (
+    command: DeviceCommand
+  ): PlayerUpdateStatus | null | undefined => {
+    if (!isCommandSupported(command)) return undefined;
+    if (command === 'update_app') return playerUpdates()?.app;
+    if (command === 'update_firmware') return playerUpdates()?.firmware;
+    return undefined;
+  };
+
   const isCommandDisabled = (command: DeviceCommand) => {
     return isDisabled() || !isCommandSupported(command);
   };
@@ -233,6 +279,25 @@ export const Maintainance: Component<{
               <span class="maintenance-action-description">
                 {action.description}
               </span>
+              <Show when={updateStatus(action.command)?.latest}>
+                {(latest) => (
+                  <span
+                    class="maintenance-update"
+                    classList={{
+                      available: updateStatus(action.command)?.available,
+                    }}
+                    data-testid={actionId(action.command, 'update')}
+                  >
+                    {updateStatus(action.command)?.available
+                      ? t('devices.maintenance.updateAvailable', {
+                          version: latest(),
+                        })
+                      : t('devices.maintenance.upToDate', {
+                          version: latest(),
+                        })}
+                  </span>
+                )}
+              </Show>
             </div>
             <button
               type="button"
@@ -253,9 +318,9 @@ export const Maintainance: Component<{
   return (
     <div class="maintainance device-panel-stack">
       <Show when={!props.device.online}>
-        <DeviceNotice tone="offline">
+        <Notice tone="warning" icon={BsWifiOff}>
           <p>{t('devices.maintenance.offlineMessage')}</p>
-        </DeviceNotice>
+        </Notice>
       </Show>
 
       <SectionCard
@@ -273,6 +338,19 @@ export const Maintainance: Component<{
       >
         <ActionList actions={systemActions()} />
       </SectionCard>
+
+      <Show when={props.andromote}>
+        {(controller) => (
+          <AndromoteShortcut
+            controller={controller()}
+            supported={
+              props.device.info?.capabilities?.remote_management === true
+            }
+            onManage={props.onManageRemote}
+            t={props.t}
+          />
+        )}
+      </Show>
 
       <SectionCard
         class="maintenance-autorecovery"

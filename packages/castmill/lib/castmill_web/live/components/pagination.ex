@@ -1,5 +1,4 @@
 defmodule CastmillWeb.Live.Admin.Pagination do
-  use Phoenix.Component
   use CastmillWeb, :html
 
   # Get the list of pages to show in the pagination. The list will never be longer than 7 items.

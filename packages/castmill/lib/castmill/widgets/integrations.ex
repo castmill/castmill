@@ -67,6 +67,7 @@ defmodule Castmill.Widgets.Integrations do
       ) do
     payload = %{
       type: "widget_config_data_update",
+      organization_id: organization_id,
       widget_id: widget_id,
       integration_id: integration_id,
       discriminator_id: discriminator_id,

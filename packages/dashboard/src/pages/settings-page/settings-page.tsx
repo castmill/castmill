@@ -3,14 +3,24 @@ import {
   createSignal,
   createMemo,
   onMount,
+  onCleanup,
   Show,
   For,
+  Suspense,
 } from 'solid-js';
-import { Button, FormItem, Timestamp, useToast } from '@castmill/ui-common';
+import {
+  Button,
+  FormItem,
+  SectionCard,
+  Timestamp,
+  useToast,
+} from '@castmill/ui-common';
 import { getUser, updateUser } from '../../components/auth';
 import {
   UserService,
   SoleAdministratorError,
+  ChildOrganizationsError,
+  AccountDeletionRefusedError,
 } from '../../services/user.service';
 import { OnboardingService } from '../../services/onboarding.service';
 import { User } from '../../interfaces/user.interface';
@@ -21,7 +31,39 @@ import {
 import './settings-page.scss';
 import { useI18n, SUPPORTED_LOCALES } from '../../i18n';
 import { getPasskeyRpId } from '../../services/passkey-rp-id';
-import { setStore } from '../../store/store';
+import { setStore, store } from '../../store/store';
+import { AddOn } from '../../interfaces/addon.interface';
+import { wrapLazyComponent } from '../../components/addon-component/addon-component';
+
+/** Add-ons with a `settings.*` mount point add a section to this page. */
+export const SETTINGS_MOUNT_POINT = 'settings.';
+
+export const settingsAddons = (addons: AddOn[] = []) =>
+  addons.filter((addon) => addon.mount_point?.startsWith(SETTINGS_MOUNT_POINT));
+
+/** A section of the page rendered by an add-on, titled with its name. */
+const SettingsAddonSection: Component<{ addon: AddOn }> = (props) => {
+  const { t } = useI18n();
+  const AddonComponent = wrapLazyComponent(props.addon);
+  const titleId = `settings-addon-${props.addon.id}`;
+  const title = () => {
+    const key = props.addon.name_key;
+    const label = key ? t(key) : undefined;
+    return label && label !== key ? label : props.addon.name;
+  };
+
+  return (
+    <SectionCard class="settings-section" aria-labelledby={titleId}>
+      <h2 id={titleId}>{title()}</h2>
+      <div class="settings-content">
+        {/* Each add-on loads on its own; the rest of the page stays visible. */}
+        <Suspense>
+          <AddonComponent />
+        </Suspense>
+      </div>
+    </SectionCard>
+  );
+};
 
 const SettingsPage: Component = () => {
   const { t, locale, setLocale } = useI18n();
@@ -35,6 +77,20 @@ const SettingsPage: Component = () => {
   const [showResetTourConfirm, setShowResetTourConfirm] = createSignal(false);
   const [resettingTour, setResettingTour] = createSignal(false);
   const dismissNoticeKey = 'castmill.onboarding.dismissedNoticeShown';
+  // A deleted account must always end on the login page, even if the user
+  // leaves this page while the deletion runs or during the redirect delay.
+  let disposed = false;
+  let redirectTimeout: ReturnType<typeof setTimeout> | undefined;
+  const redirectToLogin = () => {
+    clearTimeout(redirectTimeout);
+    redirectTimeout = undefined;
+    window.location.href = '/login';
+  };
+
+  onCleanup(() => {
+    disposed = true;
+    if (redirectTimeout !== undefined) redirectToLogin();
+  });
 
   // Track if form has unsaved changes
   const isDirty = createMemo(() => {
@@ -210,12 +266,14 @@ const SettingsPage: Component = () => {
 
       // Delete account from server (this also deletes credentials in database)
       await UserService.deleteAccount(currentUser.id);
+      if (disposed) {
+        redirectToLogin();
+        return;
+      }
 
       toast.success(t('settings.deleteAccountSuccess'));
       // Redirect to login after brief delay
-      setTimeout(() => {
-        window.location.href = '/login';
-      }, 1500);
+      redirectTimeout = setTimeout(redirectToLogin, 1500);
     } catch (err) {
       // Handle structured errors
       let errorMessage = t('settings.deleteAccountError');
@@ -229,6 +287,17 @@ const SettingsPage: Component = () => {
         } else {
           errorMessage = t('settings.soleAdministratorErrorGeneric');
         }
+      } else if (err instanceof AccountDeletionRefusedError) {
+        errorMessage =
+          err.reason === 'root_admin'
+            ? t('settings.rootAdminDeletionError')
+            : t('settings.lastNetworkAdminError', {
+                networkName: err.networkName ?? '',
+              });
+      } else if (err instanceof ChildOrganizationsError) {
+        errorMessage = t('settings.childOrganizationsError', {
+          orgName: err.organizationName ?? '',
+        });
       } else if (err instanceof Error) {
         errorMessage = err.message || t('settings.deleteAccountError');
       }
@@ -706,6 +775,10 @@ const SettingsPage: Component = () => {
             </Show>
           </div>
         </section>
+
+        <For each={settingsAddons(store.addons)}>
+          {(addon) => <SettingsAddonSection addon={addon} />}
+        </For>
 
         {/* Account Management */}
         <section class="settings-section danger-zone">

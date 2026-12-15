@@ -27,6 +27,55 @@ defmodule Castmill.Workers.VideoTranscoderTest do
     end
   end
 
+  describe "notify_media_progress/2" do
+    test "keeps the media transcoding even at 100% until its files are stored" do
+      organization = organization_fixture(%{network_id: network_fixture().id})
+
+      # An upload, which reserves storage until it is transcoded.
+      {:ok, media} =
+        Castmill.Resources.create_media(
+          %{
+            name: "video.mp4",
+            mimetype: "video/mp4",
+            organization_id: organization.id,
+            status: :uploading
+          },
+          reserve_storage: 0
+        )
+
+      VideoTranscoder.notify_media_progress(media.id, 100.0)
+
+      assert Repo.get!(Media, media.id).status == :transcoding
+    end
+
+    test "does not announce progress of a media that is no longer transcoding" do
+      organization = organization_fixture(%{network_id: network_fixture().id})
+
+      {:ok, media} =
+        Castmill.Resources.create_media(
+          %{
+            name: "video.mp4",
+            mimetype: "video/mp4",
+            organization_id: organization.id,
+            status: :uploading
+          },
+          reserve_storage: 0
+        )
+
+      assert Castmill.Resources.fail_media_transcode(media.id, organization.id, "lost") == :ok
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "resource:media:#{media.id}")
+
+      assert VideoTranscoder.notify_media_progress(media.id, 50.0) == {:error, :not_transcoding}
+
+      assert Castmill.Workers.Helpers.report_progress(media.id, 60.0) ==
+               {:error, :not_transcoding}
+
+      refute_received %{status: :transcoding}
+      refute_received %{status_message: _}
+      assert %{status: :failed, status_message: "lost"} = Repo.get!(Media, media.id)
+    end
+  end
+
   describe "extract_thumbnail/2" do
     setup do
       # Create a temporary directory for test outputs
@@ -267,15 +316,17 @@ defmodule Castmill.Workers.VideoTranscoderTest do
       network = network_fixture()
       organization = organization_fixture(%{network_id: network.id})
 
+      # An upload, which reserves storage until it is transcoded.
       {:ok, media} =
-        %Media{}
-        |> Media.changeset(%{
-          name: "broken-video.mp4",
-          mimetype: "video/mp4",
-          organization_id: organization.id,
-          status: :uploading
-        })
-        |> Repo.insert()
+        Castmill.Resources.create_media(
+          %{
+            name: "broken-video.mp4",
+            mimetype: "video/mp4",
+            organization_id: organization.id,
+            status: :uploading
+          },
+          reserve_storage: 0
+        )
 
       Phoenix.PubSub.subscribe(Castmill.PubSub, "resource:media:#{media.id}")
 
@@ -331,7 +382,77 @@ defmodule Castmill.Workers.VideoTranscoderTest do
 
       assert {:error, _reason} = VideoTranscoder.process(job)
 
-      assert Repo.get!(Media, media.id).meta == %{"duration" => 12_346}
+      assert Repo.get!(Media, media.id).meta["duration"] == 12_346
+    end
+
+    test "keeps a locally staged input for a retry and deletes it once the job fails for good",
+         %{media: media} do
+      stub(SystemCmdMock, :cmd, fn "ffprobe", _args, _opts -> {"invalid data", 1} end)
+
+      path = Path.join(System.tmp_dir!(), "staged_#{media.id}.mp4")
+      File.write!(path, "video")
+      on_exit(fn -> File.rm(path) end)
+      media |> Ecto.Changeset.change(upload_uri: "file://" <> path) |> Repo.update!()
+
+      job = fn attempts_made ->
+        "video_transcoder"
+        |> BullMQ.Job.new(
+          "video_transcode",
+          %{
+            "media" => %{"id" => media.id, "organization_id" => media.organization_id},
+            "filepath" => "file://" <> path
+          },
+          attempts: 2
+        )
+        |> Map.put(:attempts_made, attempts_made)
+      end
+
+      assert {:error, _} = VideoTranscoder.process(job.(0))
+      assert File.exists?(path)
+      assert Repo.get!(Media, media.id).status == :transcoding
+
+      assert {:error, _} = VideoTranscoder.process(job.(1))
+      refute File.exists?(path)
+      assert Repo.get!(Media, media.id).status == :failed
+    end
+
+    test "deletes the staged input of an upload queued without a recorded one",
+         %{media: media} do
+      stub(SystemCmdMock, :cmd, fn "ffprobe", _args, _opts -> {"invalid data", 1} end)
+
+      # Queued before media recorded their staged input (`upload_uri`).
+      assert Repo.get!(Media, media.id).upload_uri == nil
+      path = Path.join(System.tmp_dir!(), "legacy_staged_#{media.id}.mp4")
+      File.write!(path, "video")
+      on_exit(fn -> File.rm(path) end)
+
+      job =
+        BullMQ.Job.new("video_transcoder", "video_transcode", %{
+          "media" => %{"id" => media.id, "organization_id" => media.organization_id},
+          "filepath" => "file://" <> path
+        })
+
+      assert {:error, _} = VideoTranscoder.process(job)
+      assert Repo.get!(Media, media.id).status == :failed
+      refute File.exists?(path)
+    end
+
+    test "deletes the unrecorded staged input of a job whose media was deleted",
+         %{media: media} do
+      # Queued before media recorded their staged input (`upload_uri`).
+      path = Path.join(System.tmp_dir!(), "deleted_staged_#{media.id}.mp4")
+      File.write!(path, "video")
+      on_exit(fn -> File.rm(path) end)
+      assert {:ok, _} = Castmill.Resources.delete_media(media)
+
+      job =
+        BullMQ.Job.new("video_transcoder", "video_transcode", %{
+          "media" => %{"id" => media.id, "organization_id" => media.organization_id},
+          "filepath" => "file://" <> path
+        })
+
+      capture_log(fn -> assert {:ok, %{"skipped" => _}} = VideoTranscoder.process(job) end)
+      refute File.exists?(path)
     end
 
     test "marks media as failed when ffprobe command crashes", %{media: media} do

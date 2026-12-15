@@ -40,7 +40,13 @@ export type StoreError =
   | 'NOT_ENOUGH_SPACE';
 
 export interface StoreFileReturnValue {
-  result: { code: StoreResult; error?: StoreError; errMsg?: string };
+  result: {
+    code: StoreResult;
+    error?: StoreError;
+    errMsg?: string;
+    /** Restrict capacity eviction to these source URLs; omitted means all items. */
+    evictableUrls?: string[];
+  };
   item?: StorageItem;
 }
 
@@ -77,6 +83,14 @@ export interface StorageIntegration {
    * @param url
    */
   retrieveFile(url: string): Promise<string | void>;
+
+  /**
+   * Whether the integration can currently tell if the file of a cached URL
+   * exists. When it returns false (e.g. a directory it has no permission to
+   * read yet), the cache keeps the item instead of treating it as missing.
+   * Defaults to true when not implemented.
+   */
+  canVerifyFile?(cachedUrl: string): boolean;
 
   /**
    * Deletes a file from the storage.

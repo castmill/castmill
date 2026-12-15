@@ -5,6 +5,7 @@ defmodule CastmillWeb.ResourceController do
   alias Castmill.Organizations
   alias Castmill.Plug.AuthorizeDash
 
+  alias Castmill.Resources.Creator
   alias Castmill.Resources.Media
   alias Castmill.Resources.Channel
   alias Castmill.Resources.Playlist
@@ -268,7 +269,11 @@ defmodule CastmillWeb.ResourceController do
   def index(conn, %{"resources" => "devices"} = params) do
     with {:ok, params} <- Tarams.cast(params, @index_params_schema) do
       response = %{
-        data: Devices.set_devices_online(Organizations.list_devices(params)),
+        data:
+          params
+          |> Organizations.list_devices()
+          |> Devices.set_devices_online()
+          |> Creator.preload(),
         count: Organizations.count_devices(params)
       }
 
@@ -287,7 +292,7 @@ defmodule CastmillWeb.ResourceController do
   def index(conn, params) do
     with {:ok, params} <- Tarams.cast(params, @index_params_schema) do
       response = %{
-        data: Organizations.list_resources(params),
+        data: params |> Organizations.list_resources() |> Creator.preload(),
         count: Organizations.count_resources(params)
       }
 
@@ -315,6 +320,11 @@ defmodule CastmillWeb.ResourceController do
     id: [type: :string, required: true],
     update: :map
   }
+
+  # What dashboard users and API clients may change on a device. Identity
+  # and state fields (token, organization, hardware id, online, version,
+  # reported info, ...) are only set by the server and the device itself.
+  @editable_device_fields ~w(name description orientation timezone loc_lat loc_long loc_address volume settings autorecover_until)
 
   @update_playlist_params_schema %{
     organization_id: [type: :string, required: true],
@@ -360,7 +370,9 @@ defmodule CastmillWeb.ResourceController do
           else
             previous_orientation = device.orientation
 
-            Devices.update_device(device, params.update)
+            update = Map.take(params.update || %{}, @editable_device_fields)
+
+            Devices.update_device(device, update)
             |> case do
               {:ok, device} ->
                 if device.orientation != previous_orientation do
@@ -374,8 +386,7 @@ defmodule CastmillWeb.ResourceController do
                   })
                 end
 
-                if Map.has_key?(params.update, "autorecover_until") ||
-                     Map.has_key?(params.update, :autorecover_until) do
+                if Map.has_key?(update, "autorecover_until") do
                   Phoenix.PubSub.broadcast(
                     Castmill.PubSub,
                     "devices:#{device.id}",
@@ -460,10 +471,15 @@ defmodule CastmillWeb.ResourceController do
 
       Castmill.Resources.update(playlist, params.update)
       |> case do
-        {:ok, playlist} ->
+        {:ok, updated} ->
+          # Settings (e.g. transitions) change playback; renames do not.
+          if updated.settings != playlist.settings do
+            CastmillWeb.PlaylistController.notify_devices_of_playlist_update(updated.id)
+          end
+
           conn
           |> put_status(:ok)
-          |> json(playlist)
+          |> json(updated)
 
         {:error, errors} ->
           conn
@@ -600,9 +616,12 @@ defmodule CastmillWeb.ResourceController do
         "organization_id" => organization_id,
         "media" => media
       }) do
-    create_attrs = Map.merge(media, %{"organization_id" => organization_id})
+    create_attrs =
+      Map.merge(media, %{
+        "organization_id" => organization_id
+      })
 
-    case Castmill.Resources.create_media(create_attrs) do
+    case Castmill.Resources.create_media(create_attrs, creator(conn)) do
       {:ok, %Media{} = media} ->
         conn
         |> put_status(:created)
@@ -634,9 +653,11 @@ defmodule CastmillWeb.ResourceController do
     create_attrs =
       playlist_params
       |> Map.delete("team_id")
-      |> Map.merge(%{"organization_id" => organization_id})
+      |> Map.merge(%{
+        "organization_id" => organization_id
+      })
 
-    case Castmill.Resources.create_playlist(create_attrs) do
+    case Castmill.Resources.create_playlist(create_attrs, creator(conn)) do
       {:ok, %Playlist{} = playlist} ->
         # If team_id was provided, add the playlist to the team
         if team_id do
@@ -688,9 +709,12 @@ defmodule CastmillWeb.ResourceController do
     create_attrs =
       channel_params
       |> Map.delete("team_id")
-      |> Map.merge(%{"organization_id" => organization_id})
+      |> Map.merge(%{
+        "organization_id" => organization_id
+      })
 
-    with {:ok, %Channel{} = channel} <- Castmill.Resources.create_channel(create_attrs) do
+    with {:ok, %Channel{} = channel} <-
+           Castmill.Resources.create_channel(create_attrs, creator(conn)) do
       # If team_id was provided, add the channel to the team
       if team_id do
         case Castmill.Teams.add_resource_to_team(team_id, "channels", channel.id, [
@@ -760,10 +784,12 @@ defmodule CastmillWeb.ResourceController do
     create_attrs =
       layout_params
       |> Map.delete("team_id")
-      |> Map.merge(%{"organization_id" => organization_id})
+      |> Map.merge(%{
+        "organization_id" => organization_id
+      })
       |> layout_attrs_for_actor(conn)
 
-    case Castmill.Resources.create_layout(create_attrs) do
+    case Castmill.Resources.create_layout(create_attrs, creator(conn)) do
       {:ok, %Layout{} = layout} ->
         # If team_id was provided, add the layout to the team
         if team_id do
@@ -947,7 +973,10 @@ defmodule CastmillWeb.ResourceController do
         |> halt()
 
       device ->
-        with {:ok, %Device{}} <- Castmill.Devices.delete_device(device) do
+        with {:ok, %Device{}} <-
+               Castmill.Devices.delete_device(device,
+                 actor_id: CastmillWeb.CurrentUser.id(conn)
+               ) do
           send_resp(conn, :no_content, "")
         else
           {:error, reason} ->
@@ -1198,4 +1227,7 @@ defmodule CastmillWeb.ResourceController do
         end
     end
   end
+
+  # The signed-in user, recorded as the creator of new resources.
+  defp creator(conn), do: [created_by_id: CastmillWeb.CurrentUser.id(conn)]
 end

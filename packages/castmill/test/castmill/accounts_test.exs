@@ -50,7 +50,12 @@ defmodule Castmill.AccountsTest do
 
     test "get_user_by_access_token/2 returns the user related to the given access token" do
       user = user_fixture()
-      access_token = access_token_fixture(%{secret: "some secret", user_id: user.id})
+
+      access_token =
+        access_token_fixture(%{
+          secret: "some secret:#{System.unique_integer([:positive])}",
+          user_id: user.id
+        })
 
       {:ok, fetched_user} = Accounts.get_user_by_access_token(access_token.secret, "192.168.1.2")
 
@@ -61,7 +66,11 @@ defmodule Castmill.AccountsTest do
       user = user_fixture()
 
       access_token =
-        access_token_fixture(%{secret: "some secret", user_id: user.id, is_root: true})
+        access_token_fixture(%{
+          secret: "some secret:#{System.unique_integer([:positive])}",
+          user_id: user.id,
+          is_root: true
+        })
 
       fetched_access_token = Accounts.get_access_token!(access_token.id)
       assert fetched_access_token.secret == nil
@@ -72,7 +81,12 @@ defmodule Castmill.AccountsTest do
 
     test "get_user_by_access_token/2 updates the last used ip and incresses accessed" do
       user = user_fixture()
-      access_token = access_token_fixture(%{secret: "some secret", user_id: user.id})
+
+      access_token =
+        access_token_fixture(%{
+          secret: "some secret:#{System.unique_integer([:positive])}",
+          user_id: user.id
+        })
 
       ip = "192.168.1.2"
       {:ok, fetched_user} = Accounts.get_user_by_access_token(access_token.secret, ip)
@@ -89,7 +103,7 @@ defmodule Castmill.AccountsTest do
       user = user_fixture()
 
       valid_attrs = %{
-        secret: "some secret",
+        secret: "some secret:#{System.unique_integer([:positive])}",
         user_id: user.id,
         is_root: true
       }
@@ -123,7 +137,12 @@ defmodule Castmill.AccountsTest do
 
     test "delete_access_token/1 deletes the access_token" do
       user = user_fixture()
-      access_token = access_token_fixture(%{secret: "some secret", user_id: user.id})
+
+      access_token =
+        access_token_fixture(%{
+          secret: "some secret:#{System.unique_integer([:positive])}",
+          user_id: user.id
+        })
 
       assert {:ok, %AccessToken{}} = Accounts.delete_access_token(access_token)
       assert_raise Ecto.NoResultsError, fn -> Accounts.get_access_token!(access_token.id) end

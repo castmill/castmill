@@ -31,7 +31,7 @@ defmodule CastmillWeb.DeviceControllerTest do
     # Create an access token for the user
     access_token =
       access_token_fixture(%{
-        secret: "testuser:testpass",
+        secret: "testuser:testpass:#{System.unique_integer([:positive])}",
         user_id: user.id,
         is_root: false
       })
@@ -83,6 +83,8 @@ defmodule CastmillWeb.DeviceControllerTest do
       info = %{
         "appType" => "Electron",
         "appVersion" => "1.2.3",
+        "appCommit" => "abcd1234",
+        "appPlatform" => "linux-x64",
         "os" => "Linux",
         "hardware" => "x86_64",
         "userAgent" => "Castmill Player"
@@ -95,7 +97,28 @@ defmodule CastmillWeb.DeviceControllerTest do
         |> post("/devices/#{device.id}/info", %{"info" => info})
 
       assert response(conn, 204)
-      assert Castmill.Devices.get_device(device.id).info == info
+      stored = Castmill.Devices.get_device(device.id)
+      assert stored.info == info
+      assert stored.version == "1.2.3"
+    end
+
+    test "keeps the version when the player reports none", %{organization: organization} do
+      {:ok, devices_registration} =
+        device_registration_fixture(%{hardware_id: "no-version-hw-id", pincode: "nover123"})
+
+      {:ok, {device, token}} =
+        Castmill.Devices.register_device(organization.id, devices_registration.pincode, %{
+          name: "No Version Device"
+        })
+
+      conn =
+        build_conn()
+        |> put_req_header("accept", "application/json")
+        |> put_req_header("authorization", Enum.join(["Bearer", token], " "))
+        |> post("/devices/#{device.id}/info", %{"info" => %{"appType" => "Electron"}})
+
+      assert response(conn, 204)
+      assert Castmill.Devices.get_device(device.id).version == device.version
     end
 
     test "stores player capabilities", %{organization: organization} do
@@ -123,7 +146,12 @@ defmodule CastmillWeb.DeviceControllerTest do
           "shutdown" => true,
           "update" => true,
           "updateFirmware" => true,
-          "orientation" => true
+          "orientation" => true,
+          "remote_management" => true,
+          "display_outputs" => 2,
+          "gpu" => true,
+          "css_hardware" => true,
+          "max_videos" => 4
         }
       }
 
@@ -140,7 +168,40 @@ defmodule CastmillWeb.DeviceControllerTest do
       assert_receive %{info: ^info}
     end
 
-    test "rejects malformed, unknown, and oversized player metadata", %{
+    test "stores hardware details", %{organization: organization} do
+      {:ok, devices_registration} =
+        device_registration_fixture(%{hardware_id: "hardware-hw-id", pincode: "hardw123"})
+
+      {:ok, {device, token}} =
+        Castmill.Devices.register_device(organization.id, devices_registration.pincode, %{
+          name: "Hardware Device"
+        })
+
+      info = %{
+        "appType" => "Castmill OS",
+        "appVersion" => "0.2.0",
+        "os" => "Castmill OS 0.2.0",
+        "hardware" => "Intel NUC",
+        "userAgent" => "Castmill Player",
+        "cpu" => "Intel N100 (4 cores)",
+        "memory" => "8 GB",
+        "gpu" => "Mesa Intel(R) Graphics (ADL-N)",
+        "graphicsAcceleration" => "hardware",
+        "videoDecoding" => ["H.264", "HEVC", "VP9", "AV1"],
+        "display" => "HDMI-A-1, 3840 × 2160, 60 Hz"
+      }
+
+      conn =
+        build_conn()
+        |> put_req_header("accept", "application/json")
+        |> put_req_header("authorization", Enum.join(["Bearer", token], " "))
+        |> post("/devices/#{device.id}/info", %{"info" => info})
+
+      assert response(conn, 204)
+      assert Castmill.Devices.get_device(device.id).info == info
+    end
+
+    test "drops unknown and invalid player metadata, keeping the rest", %{
       organization: organization
     } do
       {:ok, devices_registration} =
@@ -151,26 +212,46 @@ defmodule CastmillWeb.DeviceControllerTest do
           name: "Invalid Info Device"
         })
 
-      invalid_info_values = [
-        "invalid",
-        %{"unknown" => "value"},
-        %{"appType" => %{"nested" => "value"}},
-        %{"capabilities" => %{"updateFirmware" => "true"}},
-        %{"capabilities" => %{"unknown" => true}},
-        %{"userAgent" => String.duplicate("a", 1025)}
-      ]
-
-      for info <- invalid_info_values do
-        conn =
-          build_conn()
-          |> put_req_header("accept", "application/json")
-          |> put_req_header("authorization", Enum.join(["Bearer", token], " "))
-          |> post("/devices/#{device.id}/info", %{"info" => info})
-
-        assert response(conn, 400)
+      post_info = fn info ->
+        build_conn()
+        |> put_req_header("accept", "application/json")
+        |> put_req_header("authorization", Enum.join(["Bearer", token], " "))
+        |> post("/devices/#{device.id}/info", %{"info" => info})
       end
 
+      assert response(post_info.("invalid"), 400)
       assert Castmill.Devices.get_device(device.id).info == nil
+
+      info = %{
+        "appType" => "WebOS",
+        # A newer player may send metadata this server doesn't know yet.
+        "unknown" => "value",
+        "os" => %{"nested" => "value"},
+        "userAgent" => String.duplicate("a", 1025),
+        "graphicsAcceleration" => "fast",
+        "videoDecoding" => List.duplicate("H.264", 17),
+        "capabilities" => %{
+          "reboot" => true,
+          "updateFirmware" => "true",
+          "unknown" => true,
+          "max_videos" => -1,
+          "display_outputs" => 65,
+          "gpu" => "yes",
+          "css_hardware" => false,
+          "automation_actions" => [1]
+        }
+      }
+
+      assert response(post_info.(info), 204)
+
+      assert Castmill.Devices.get_device(device.id).info == %{
+               "appType" => "WebOS",
+               "capabilities" => %{"reboot" => true, "css_hardware" => false}
+             }
+
+      # Capabilities that are not a map are dropped too.
+      assert response(post_info.(%{"appType" => "WebOS", "capabilities" => "all"}), 204)
+      assert Castmill.Devices.get_device(device.id).info == %{"appType" => "WebOS"}
     end
   end
 
@@ -230,6 +311,11 @@ defmodule CastmillWeb.DeviceControllerTest do
       assert Map.has_key?(response, "data")
       assert is_list(response["data"])
       assert length(response["data"]) == 1
+
+      # The dashboard also gets what the channel plays and who uses it.
+      assert [%{"device_count" => 1, "scheduled" => false} = listed] = response["data"]
+      assert Map.has_key?(listed, "current_playlist_name")
+      assert Map.has_key?(listed, "default_playlist_name")
     end
   end
 
@@ -531,7 +617,7 @@ defmodule CastmillWeb.DeviceControllerTest do
       # Create access token for publisher
       publisher_token =
         access_token_fixture(%{
-          secret: "publisher:testpass",
+          secret: "publisher:testpass:#{System.unique_integer([:positive])}",
           user_id: publisher_user.id,
           is_root: false
         })
@@ -950,6 +1036,111 @@ defmodule CastmillWeb.DeviceControllerTest do
         )
 
       assert json_response(conn, 200) == %{"data" => [], "count" => 0}
+    end
+
+    test "adds resource names to cached entries of the device organization", %{
+      conn: conn,
+      organization: organization
+    } do
+      {:ok, devices_registration} =
+        device_registration_fixture(%{hardware_id: "cache-hw-names", pincode: "cache07"})
+
+      {:ok, {device, _token}} =
+        Castmill.Devices.register_device(organization.id, devices_registration.pincode, %{
+          name: "Cache Device Names"
+        })
+
+      media =
+        Castmill.MediasFixtures.media_fixture(%{
+          organization_id: organization.id,
+          name: "Summer campaign"
+        })
+
+      {:ok, file} =
+        Castmill.FilesFixtures.file_fixture(%{
+          organization_id: organization.id,
+          name: "summer.mp4",
+          uri: "http://localhost:4000/medias/#{organization.id}/#{media.id}/summer.mp4"
+        })
+
+      {:ok, _} = Castmill.Files.add_file_to_media(file.id, media.id, "default")
+
+      {:ok, orphan_file} =
+        Castmill.FilesFixtures.file_fixture(%{
+          organization_id: organization.id,
+          name: "orphan.png",
+          uri: "http://localhost:4000/medias/#{organization.id}/orphan.png"
+        })
+
+      {:ok, external_file} =
+        Castmill.FilesFixtures.file_fixture(%{
+          organization_id: organization.id,
+          name: "external.png",
+          uri: "https://images.example.com/external.png"
+        })
+
+      other_organization = organization_fixture(%{name: "Other cache org"})
+
+      {:ok, _} =
+        Castmill.FilesFixtures.file_fixture(%{
+          organization_id: other_organization.id,
+          name: "secret.png",
+          uri: "http://localhost:4000/medias/#{other_organization.id}/secret.png"
+        })
+
+      playlist = playlist_fixture(%{organization_id: organization.id, name: "Lobby loop"})
+
+      other_playlist =
+        playlist_fixture(%{organization_id: other_organization.id, name: "Hidden"})
+
+      media_url = "https://cdn.example.com/#{organization.id}/#{media.id}/summer.mp4?v=1"
+      orphan_url = "https://cdn.example.com/medias/#{organization.id}/orphan.png"
+      external_url = external_file.uri
+      secret_url = "https://cdn.example.com/#{other_organization.id}/secret.png"
+      playlist_url = "https://api.example.com/devices/#{device.id}/playlists/#{playlist.id}"
+
+      other_playlist_url =
+        "https://api.example.com/devices/#{device.id}/playlists/#{other_playlist.id}"
+
+      unknown_url = "https://example.com/unknown.js"
+
+      entries =
+        Enum.map(
+          [
+            media_url,
+            orphan_url,
+            external_url,
+            secret_url,
+            playlist_url,
+            other_playlist_url,
+            unknown_url
+          ],
+          &%{"url" => &1, "size" => 10}
+        )
+
+      conn =
+        run_request_with_device_response(
+          fn ->
+            get(conn, "/dashboard/devices/#{device.id}/cache?type=media&page=1&page_size=10")
+          end,
+          %{"data" => entries, "count" => 7}
+        )
+
+      response = json_response(conn, 200)
+      assert response["count"] == 7
+      names = Map.new(response["data"], &{&1["url"], &1["name"]})
+
+      assert names[media_url] == "Summer campaign"
+      assert names[orphan_url] == orphan_file.name
+      assert names[external_url] == external_file.name
+      assert names[playlist_url] == "Lobby loop"
+      assert names[secret_url] == nil
+      assert names[other_playlist_url] == nil
+      assert names[unknown_url] == nil
+      assert Enum.all?(response["data"], &(&1["size"] == 10))
+
+      assert Castmill.Devices.name_cache_entries(organization.id, [%{"url" => external_url}]) ==
+               [%{"url" => external_url, "name" => external_file.name}]
     end
 
     test "rejects an invalid cache type with a proper inclusion error", %{

@@ -218,91 +218,151 @@ defmodule Castmill.Accounts do
     Delete user by id.
 
     Before deleting:
-    - If user is the ONLY user in an organization, automatically delete that organization
+    - If user is the ONLY user in an organization, that organization is
+      deleted with everything in it, as `Organizations.delete_organization/2`
+      does (its devices are reset, its files deleted and the
+      `:organization_deleted` hook runs once committed). Such an organization
+      with child organizations refuses the deletion
+      (`{:error, {:has_child_organizations, org_name}}`).
     - If user is the sole admin BUT there are other users, prevent deletion (must transfer admin first)
+    - Root admins (`{:error, :root_admin}`) and a network's last admin
+      (`{:error, {:last_network_admin, network_name}}`) cannot be deleted
     - Otherwise, allow deletion
 
     This ensures no dangling organizations are left in the system.
   """
-  def delete_user(user_id) do
+  def delete_user(user_id), do: delete_user(user_id, 3)
+
+  # The name of a network the user is the only (human) admin of, or nil.
+  defp last_admin_network(user_id) do
+    alias Castmill.Networks.{Network, NetworksUsers}
+
+    from(nu in NetworksUsers,
+      as: :admin,
+      join: n in Network,
+      on: n.id == nu.network_id,
+      where: nu.user_id == ^user_id and nu.role == :admin,
+      where:
+        not exists(
+          from(other in NetworksUsers,
+            join: u in User,
+            on: u.id == other.user_id,
+            where:
+              other.network_id == parent_as(:admin).network_id and other.role == :admin and
+                other.user_id != ^user_id and u.is_agent == false
+          )
+        ),
+      select: n.name,
+      limit: 1
+    )
+    |> Repo.one()
+  end
+
+  defp delete_user(user_id, attempts) do
     Repo.transaction(fn ->
-      # Get all organizations where user is a member
+      # Root admins come from the server configuration; and a network must
+      # keep an admin. Either must be handed over before the account goes.
+      if Repo.exists?(from(t in AccessToken, where: t.user_id == ^user_id and t.is_root)),
+        do: Repo.rollback(:root_admin)
+
+      if network_name = last_admin_network(user_id),
+        do: Repo.rollback({:last_network_admin, network_name})
+
+      # Lock every organization the user is in, then read the memberships:
+      # one that changed while waiting for a lock is seen as it is now.
+      from(ou in OrganizationsUsers,
+        where: ou.user_id == ^user_id,
+        order_by: ou.organization_id,
+        select: ou.organization_id
+      )
+      |> Repo.all()
+      |> Enum.each(&Castmill.Organizations.lock_members/1)
+
+      # A temporary membership can expire at any moment, so every check
+      # below judges all memberships at this one instant.
+      %{rows: [[now]]} = Repo.query!("SELECT statement_timestamp()")
+      now = DateTime.truncate(now, :second)
+
       user_orgs =
         from(ou in OrganizationsUsers,
           where: ou.user_id == ^user_id,
-          select: %{org_id: ou.organization_id, role: ou.role}
+          where: is_nil(ou.expires_at) or ou.expires_at > ^now,
+          order_by: ou.organization_id,
+          select: %{org_id: ou.organization_id, role: ou.role, expires_at: ou.expires_at}
         )
         |> Repo.all()
 
-      # Check each organization and handle accordingly
-      Enum.each(user_orgs, fn %{org_id: org_id, role: role} ->
-        # Count total users in this organization
-        # AI agent members do not count: an organization left with only
-        # agents is deleted together with its last human member.
-        total_users =
-          from(ou in OrganizationsUsers,
-            join: u in Castmill.Accounts.User,
-            on: u.id == ou.user_id,
-            where: ou.organization_id == ^org_id and u.is_agent == false,
-            select: count(ou.user_id)
-          )
-          |> Repo.one()
+      # Check each organization and handle accordingly; collect the
+      # organizations removed with the user.
+      removed =
+        Enum.flat_map(user_orgs, fn %{org_id: org_id, role: role, expires_at: expires_at} ->
+          # The other people in this organization. AI agent members do not
+          # count: an organization left with only agents is deleted together
+          # with its last human member.
+          other_users =
+            from(ou in OrganizationsUsers,
+              join: u in Castmill.Accounts.User,
+              on: u.id == ou.user_id,
+              where:
+                ou.organization_id == ^org_id and ou.user_id != ^user_id and
+                  u.is_agent == false,
+              where: is_nil(ou.expires_at) or ou.expires_at > ^now,
+              select: count(ou.user_id)
+            )
+            |> Repo.one()
 
-        cond do
-          # If this is the only user, delete the organization
-          total_users == 1 ->
-            case Repo.get(Organization, org_id) do
-              nil ->
-                :ok
+          cond do
+            # Nobody else is left: the organization goes with the user
+            other_users == 0 ->
+              case Repo.get(Organization, org_id) do
+                nil ->
+                  []
 
-              org ->
-                # Agent users belong to exactly one organization, remove them too
-                from(u in Castmill.Accounts.User,
-                  join: a in Castmill.Agents.Agent,
-                  on: a.user_id == u.id,
-                  where: a.organization_id == ^org_id
+                org ->
+                  if Repo.exists?(from(o in Organization, where: o.organization_id == ^org_id)),
+                    do: Repo.rollback({:has_child_organizations, org.name})
+
+                  [{org, Castmill.Organizations.remove_organization(org)}]
+              end
+
+            # If user is sole admin but there are other users, prevent deletion
+            role == :admin ->
+              admins =
+                from(ou in OrganizationsUsers,
+                  join: u in Castmill.Accounts.User,
+                  on: u.id == ou.user_id,
+                  where:
+                    ou.organization_id == ^org_id and ou.role == :admin and
+                      u.is_agent == false,
+                  where: is_nil(ou.expires_at) or ou.expires_at > ^now,
+                  select: count(ou.user_id)
                 )
-                |> Repo.delete_all()
 
-                # Delete the organization (will cascade delete org_user relationships)
-                case Repo.delete(org) do
-                  {:ok, _} ->
-                    :ok
+              admins =
+                if is_nil(expires_at),
+                  do: where(admins, [ou], is_nil(ou.expires_at)),
+                  else: admins
 
-                  {:error, changeset} ->
-                    Repo.rollback("Failed to delete organization: #{inspect(changeset)}")
-                end
-            end
+              admin_count = Repo.one(admins)
 
-          # If user is sole admin but there are other users, prevent deletion
-          role == :admin ->
-            admin_count =
-              from(ou in OrganizationsUsers,
-                join: u in Castmill.Accounts.User,
-                on: u.id == ou.user_id,
-                where:
-                  ou.organization_id == ^org_id and ou.role == :admin and
-                    u.is_agent == false,
-                select: count(ou.user_id)
-              )
-              |> Repo.one()
+              if admin_count == 1 do
+                org_name =
+                  from(o in Organization,
+                    where: o.id == ^org_id,
+                    select: o.name
+                  )
+                  |> Repo.one()
 
-            if admin_count == 1 do
-              org_name =
-                from(o in Organization,
-                  where: o.id == ^org_id,
-                  select: o.name
-                )
-                |> Repo.one()
+                Repo.rollback({:sole_administrator, org_name})
+              end
 
-              Repo.rollback({:sole_administrator, org_name})
-            end
+              []
 
-          # User is not sole admin, safe to delete
-          true ->
-            :ok
-        end
-      end)
+            # User is not sole admin, safe to delete
+            true ->
+              []
+          end
+        end)
 
       # Delete the user (network memberships and org_user relationships cascade automatically)
       case Repo.delete_all(
@@ -311,18 +371,38 @@ defmodule Castmill.Accounts do
              )
            ) do
         {1, nil} ->
-          "User successfully deleted."
+          removed
 
         _ ->
           Repo.rollback(:not_found)
       end
     end)
     |> case do
-      {:ok, message} ->
-        {:ok, message}
+      {:ok, removed} ->
+        # The deleted user is not told about their own organizations.
+        Enum.each(removed, fn {org, removal} ->
+          Castmill.Organizations.after_organization_removed(
+            org,
+            %{removal | members: List.delete(removal.members, user_id)}
+          )
+        end)
+
+        {:ok, "User successfully deleted."}
+
+      {:error, :feeds_changed} when attempts > 1 ->
+        delete_user(user_id, attempts - 1)
 
       {:error, :not_found} ->
         {:error, :not_found}
+
+      {:error, {:has_child_organizations, _org_name} = error} ->
+        {:error, error}
+
+      {:error, {:last_network_admin, _network_name} = error} ->
+        {:error, error}
+
+      {:error, :root_admin} ->
+        {:error, :root_admin}
 
       {:error, reason} when is_binary(reason) ->
         {:error, reason}
@@ -679,29 +759,48 @@ defmodule Castmill.Accounts do
     end
   end
 
-  @themes ["light", "dark"]
+  # Dashboard UI preferences and their allowed values. `"locale"` is the
+  # dashboard language, also used for emails that are localized.
+  @preference_values %{
+    "theme" => ["light", "dark"],
+    "locale" => ~w(en es sv de fr zh ar ko ja)
+  }
+  @preference_keys Map.keys(@preference_values)
+
+  @doc "The dashboard languages a user can choose (`\"locale\"` preference)."
+  def supported_locales, do: @preference_values["locale"]
 
   @doc """
-  Returns the dashboard UI preferences stored in the user's meta map.
-
-  Currently only `"theme"` (`"light"` or `"dark"`) is supported. Missing
-  preferences are omitted so the client can fall back to its own defaults.
+  Returns the dashboard UI preferences stored in the user's meta map:
+  `"theme"` (`"light"` or `"dark"`) and `"locale"` (one of
+  `supported_locales/0`). Missing preferences are omitted so the client can
+  fall back to its own defaults.
   """
   def get_user_preferences(%User{} = user) do
     (user.meta || %{})
     |> Map.get("preferences", %{})
-    |> Map.take(["theme"])
+    |> Map.take(@preference_keys)
   end
 
   @doc """
   Updates the dashboard UI preferences stored in the user's meta map.
 
-  Unknown keys are ignored. Returns `{:error, :invalid_preferences}` when a
-  known key has an invalid value.
+  Only the given keys change. Unknown keys are ignored. Returns
+  `{:error, :invalid_preferences}` when a known key has an invalid value.
   """
   def update_user_preferences(%User{} = user, attrs) when is_map(attrs) do
-    case Map.fetch(attrs, "theme") do
-      {:ok, theme} when theme in @themes ->
+    changes = Map.take(attrs, @preference_keys)
+
+    cond do
+      Enum.any?(changes, fn {key, value} -> value not in @preference_values[key] end) ->
+        {:error, :invalid_preferences}
+
+      changes == %{} ->
+        {:ok, user}
+
+      true ->
+        # Merged in the database, so concurrent updates of other meta keys
+        # (such as credential names) are kept.
         query =
           from u in User,
             where: u.id == ^user.id,
@@ -709,10 +808,10 @@ defmodule Castmill.Accounts do
               set: [
                 meta:
                   fragment(
-                    "jsonb_set(COALESCE(?, '{}'::jsonb), '{preferences}', COALESCE(?->'preferences', '{}'::jsonb) || jsonb_build_object('theme', ?::text), true)",
+                    "jsonb_set(COALESCE(?, '{}'::jsonb), '{preferences}', COALESCE(?->'preferences', '{}'::jsonb) || ?::jsonb, true)",
                     u.meta,
                     u.meta,
-                    ^theme
+                    type(^changes, :map)
                   )
               ]
             ]
@@ -721,12 +820,6 @@ defmodule Castmill.Accounts do
           {1, _} -> {:ok, Repo.get!(User, user.id)}
           {0, _} -> {:error, :user_not_found}
         end
-
-      {:ok, _invalid} ->
-        {:error, :invalid_preferences}
-
-      :error ->
-        {:ok, user}
     end
   end
 
@@ -891,9 +984,12 @@ defmodule Castmill.Accounts do
   end
 
   ## Addons
-  def list_addons(_user_id) do
-    # Use the supervisor to get all addons (internal and external)
-    Castmill.Addons.Supervisor.list_component_infos()
+  @doc """
+  The add-ons shown to `user` on the dashboard of `network_id` (the network
+  of the domain in use): all add-ons except those hiding themselves there.
+  """
+  def list_addons(%User{} = user, network_id) do
+    Castmill.Addons.Supervisor.list_component_infos(%{user: user, network_id: network_id})
   end
 
   defp validate_signup(signup_id, email) do

@@ -13,8 +13,9 @@ import {
 import { Scroller, ScrollerComponent } from './scroller';
 import { ImageCarousel, ImageCarouselComponent } from './image-carousel';
 import { Text, TextComponent, TextComponentOptions } from './text';
-import { TemplateConfig, resolveOption } from './binding';
+import { TemplateConfig, resolveOption, resolveStyle } from './binding';
 import { Video, VideoComponent } from './video';
+import { Web, WebComponent } from './web';
 import { QRCode, QRCodeComponent } from './qr-code';
 import {
   TemplateComponent,
@@ -24,27 +25,6 @@ import {
 import { Layout, LayoutComponent } from './layout';
 import { Timeline } from './timeline';
 import { PlayerGlobals } from '../../interfaces/player-globals.interface';
-
-/**
- * Resolves bindings in style objects.
- * Allows style properties to use bindings like { key: "data.progress_percent" }
- */
-function resolveStyleBindings(
-  style: Record<string, any>,
-  config: TemplateConfig,
-  context: any,
-  globals: PlayerGlobals
-): Record<string, any> {
-  const resolvedStyle: Record<string, any> = {};
-  const keys = Object.keys(style);
-
-  for (let i = 0; i < keys.length; i++) {
-    const key = keys[i];
-    resolvedStyle[key] = resolveOption(style[key], config, context, globals);
-  }
-
-  return resolvedStyle;
-}
 
 const Empty: Component<{ onReady: () => void }> = (props) => {
   props.onReady();
@@ -88,7 +68,7 @@ export const Item: Component<{
       }
     }
 
-    return resolveStyleBindings(
+    return resolveStyle(
       resolvedStyle,
       props.config,
       props.context,
@@ -120,6 +100,7 @@ export const Item: Component<{
             animations={props.component.animations}
             timeline={props.timeline}
             resourceManager={props.resourceManager}
+            globals={props.globals}
             onReady={props.onReady}
           />
         </Match>
@@ -135,6 +116,22 @@ export const Item: Component<{
             style={style()}
             timeline={props.timeline}
             resourceManager={props.resourceManager}
+            globals={props.globals}
+            onReady={props.onReady}
+          />
+        </Match>
+        <Match when={props.component.type == TemplateComponentType.Web}>
+          <Web
+            name={props.component.name}
+            opts={WebComponent.resolveOptions(
+              props.component.opts,
+              props.config,
+              props.context,
+              props.globals
+            )}
+            style={style()}
+            animations={props.component.animations}
+            timeline={props.timeline}
             globals={props.globals}
             onReady={props.onReady}
           />

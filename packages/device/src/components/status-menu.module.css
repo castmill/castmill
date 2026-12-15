@@ -1,0 +1,73 @@
+.section {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 0.25em 0;
+}
+
+.section > * + * {
+  margin-top: 0.35em;
+}
+
+.title {
+  font-size: 0.75em;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #8a8a8a;
+}
+
+.state {
+  display: flex;
+  align-items: center;
+  font-weight: 600;
+  color: #e6e6e6;
+}
+
+.dot {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 0.6em;
+  height: 0.6em;
+  margin-right: 0.5em;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+
+.description {
+  margin: 0.35em 0 0;
+  font-size: 0.85em;
+  line-height: 1.35;
+  color: #a8a8a8;
+}
+
+.details {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 0;
+  font-size: 0.85em;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+}
+
+.row + .row {
+  margin-top: 0.2em;
+}
+
+.row dt {
+  flex-shrink: 0;
+  color: #8a8a8a;
+}
+
+.row dd {
+  margin: 0;
+  min-width: 0;
+  margin-left: 1em;
+  color: #d3d3d3;
+  text-align: right;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}

@@ -1,4 +1,5 @@
 import {
+  JsonMedia,
   JsonPlaylist,
   JsonPlaylistItem,
   JsonWidget,
@@ -38,8 +39,10 @@ import {
 
 import './playlist-view.scss';
 import { PlaylistsService } from '../services/playlists.service';
+import { ResourcesService } from '../services/resources.service';
 import { WidgetChooser } from './widget-chooser';
 import { PlaylistItems, CredentialsError } from './playlist-items';
+import { ItemTransitionValue } from './item-transition';
 import {
   PlaylistPreview,
   PlaylistPreviewRef,
@@ -49,7 +52,14 @@ import { AddonStore } from '../../common/interfaces/addon-store';
 import { getDefaultDataFromSchema } from '../utils/schema-utils';
 import { containsDynamicDurationComponent } from '../utils/duration-utils';
 import { resolveVideoWidgetDuration } from '../utils/video-duration';
-import { ASPECT_RATIO_OPTIONS } from '../constants';
+import {
+  ASPECT_RATIO_OPTIONS,
+  DEFAULT_TRANSITION_DURATION,
+  PlaylistTransitionDuration,
+  PlaylistTransitionType,
+  TRANSITION_DURATION_OPTIONS,
+  TRANSITION_TYPE_OPTIONS,
+} from '../constants';
 import {
   validateCustomRatioField,
   validateAspectRatioExtreme as validateAspectRatioExtremeUtil,
@@ -72,6 +82,10 @@ interface PlaylistSection {
 // (e.g. tablets, zoomed pages) fall back to tabs even if the viewport is wide.
 export const WIDE_LAYOUT_MIN_EM = 57;
 const RELATIVE_TIME_REFRESH_MS = 30_000;
+/** How often an uploaded media is checked until it has been processed. */
+export const MEDIA_POLL_INTERVAL_MS = 3000;
+/** Stop checking after this many attempts (about 15 minutes). */
+export const MEDIA_POLL_MAX_ATTEMPTS = 300;
 
 export const PlaylistView: Component<{
   store: AddonStore;
@@ -121,11 +135,118 @@ export const PlaylistView: Component<{
   // Store reference to playlist preview for seeking
   let previewRef: PlaylistPreviewRef | null = null;
   let seekDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  const processedMedias = new Map<JsonMedia['id'], JsonMedia>();
+  const [processedMediasRevision, setProcessedMediasRevision] = createSignal(0);
+  const getProcessedMedias = () => {
+    processedMediasRevision();
+    return processedMedias;
+  };
+  const mediaPollTimers = new Map<
+    JsonMedia['id'],
+    ReturnType<typeof setTimeout>
+  >();
+  const mediaPollGenerations = new Map<JsonMedia['id'], number>();
 
   const updatePlaylistItems = (nextItems: JsonPlaylistItem[]) => {
     setItems(nextItems);
     setPlaylist((prev) => (prev ? { ...prev, items: nextItems } : prev));
   };
+
+  const withProcessedMedias = (options: OptionsDict): OptionsDict => {
+    let updated = options;
+    for (const [key, value] of Object.entries(options)) {
+      if (
+        !value ||
+        typeof value !== 'object' ||
+        !('id' in value) ||
+        !('mimetype' in value) ||
+        !('files' in value)
+      ) {
+        continue;
+      }
+
+      const media = processedMedias.get((value as JsonMedia).id);
+      if (media && media !== value) {
+        if (updated === options) updated = { ...options };
+        updated[key] = media;
+      }
+    }
+    return updated;
+  };
+
+  const refreshSavedMedia = (media: JsonMedia) => {
+    processedMedias.set(media.id, media);
+    setProcessedMediasRevision((revision) => revision + 1);
+    const currentItems = items();
+    const nextItems = currentItems.map((item) => {
+      if (!item.config?.options) return item;
+      const options = withProcessedMedias(item.config.options as OptionsDict);
+      return options === item.config.options
+        ? item
+        : { ...item, config: { ...item.config, options } };
+    });
+
+    if (nextItems.some((item, index) => item !== currentItems[index])) {
+      updatePlaylistItems(nextItems);
+    }
+  };
+
+  const pollUploadedMedia = (id: JsonMedia['id']) => {
+    const timer = mediaPollTimers.get(id);
+    if (timer) clearTimeout(timer);
+    const generation = (mediaPollGenerations.get(id) || 0) + 1;
+    mediaPollGenerations.set(id, generation);
+
+    const isCurrentRun = () => mediaPollGenerations.get(id) === generation;
+    const poll = (attempt: number) => {
+      if (!isCurrentRun() || attempt > MEDIA_POLL_MAX_ATTEMPTS) return;
+      const nextTimer = setTimeout(async () => {
+        if (mediaPollTimers.get(id) === nextTimer) {
+          mediaPollTimers.delete(id);
+        }
+        if (!isCurrentRun()) return;
+
+        try {
+          const media = await ResourcesService.get<JsonMedia>(
+            props.baseUrl,
+            props.organizationId,
+            'medias',
+            id
+          );
+          if (!isCurrentRun()) return;
+          if (media.status === 'ready' || media.status === 'failed') {
+            refreshSavedMedia(media);
+            return;
+          }
+        } catch (error) {
+          if (isCurrentRun()) {
+            console.warn('Failed to check the uploaded media:', error);
+          }
+        }
+
+        poll(attempt + 1);
+      }, MEDIA_POLL_INTERVAL_MS);
+      mediaPollTimers.set(id, nextTimer);
+    };
+
+    poll(1);
+  };
+
+  const handleMediaUpload = (media: JsonMedia) => {
+    if (media.status === 'ready' || media.status === 'failed') {
+      refreshSavedMedia(media);
+      return;
+    }
+    pollUploadedMedia(media.id);
+  };
+
+  onCleanup(() => {
+    for (const timer of mediaPollTimers.values()) clearTimeout(timer);
+    mediaPollTimers.clear();
+    for (const [id, generation] of mediaPollGenerations) {
+      mediaPollGenerations.set(id, generation + 1);
+    }
+  });
 
   // Handle credentials error from widget insertion
   const handleCredentialsError = (error: CredentialsError) => {
@@ -260,7 +381,7 @@ export const PlaylistView: Component<{
       // Recalculate duration based on updated options
       const newDuration = await resolveWidgetDuration(
         item.widget,
-        expandedOptions
+        withProcessedMedias(expandedOptions)
       );
 
       await PlaylistsService.updateWidgetConfig(
@@ -295,6 +416,7 @@ export const PlaylistView: Component<{
           )
         : null;
 
+      const savedOptions = withProcessedMedias(expandedOptions);
       const newItems = items().map((i) =>
         i.id === item.id
           ? {
@@ -302,7 +424,7 @@ export const PlaylistView: Component<{
               duration: newDuration,
               config: {
                 ...config,
-                options: expandedOptions,
+                options: savedOptions,
                 data: integrationData || config.data || {},
               },
             }
@@ -325,7 +447,7 @@ export const PlaylistView: Component<{
       config.duration ?? config.display_duration ?? null;
 
     if (durationFromConfig !== null && typeof durationFromConfig === 'number') {
-      return durationFromConfig * 1000; // Convert seconds to ms
+      return Math.round(durationFromConfig * 1000); // Convert seconds to ms
     }
 
     if (widget.template.type === 'image') {
@@ -365,7 +487,10 @@ export const PlaylistView: Component<{
   ) => {
     const prevItem = items()[index - 1];
     // Use expandedOptions which includes default values from the schema
-    const duration = await resolveWidgetDuration(widget, expandedOptions);
+    const duration = await resolveWidgetDuration(
+      widget,
+      withProcessedMedias(expandedOptions)
+    );
 
     try {
       const newItem = await PlaylistsService.insertWidgetIntoPlaylist(
@@ -393,6 +518,7 @@ export const PlaylistView: Component<{
       const defaultData = getDefaultDataFromSchema(widget.data_schema);
       const widgetData = integrationData || config.data || defaultData;
 
+      const savedOptions = withProcessedMedias(expandedOptions);
       const newItems = [...items()];
       newItems.splice(index ?? 0, 0, {
         id: newItem.id,
@@ -404,7 +530,7 @@ export const PlaylistView: Component<{
         config: {
           id: newItem.widget_config_id, // Use the widget_config_id from the server
           widget_id: widget.id!,
-          options: expandedOptions,
+          options: savedOptions,
           data: widgetData,
         },
       });
@@ -509,6 +635,36 @@ export const PlaylistView: Component<{
         duration,
       }
     );
+  };
+
+  const onChangeTransition = async (
+    item: JsonPlaylistItem,
+    transition: ItemTransitionValue | null
+  ) => {
+    // Saves are queued, so roll back to the value when this one starts.
+    const previous = items().find((i) => i.id === item.id)?.transition;
+    const setItemTransition = (value: typeof previous) =>
+      updatePlaylistItems(
+        items().map((i) => (i.id === item.id ? { ...i, transition: value } : i))
+      );
+    setItemTransition(transition);
+    try {
+      await PlaylistsService.updateItemInPlaylist(
+        props.baseUrl,
+        props.organizationId,
+        props.playlistId,
+        item.id,
+        { transition }
+      );
+      toast.success(t('playlists.transition.updated'));
+      return true;
+    } catch (error) {
+      setItemTransition(previous);
+      toast.error(
+        t('playlists.transition.updateError', { error: String(error) })
+      );
+      return false;
+    }
   };
 
   const getCurrentAspectRatio = () => {
@@ -659,6 +815,96 @@ export const PlaylistView: Component<{
         return false;
       }
     });
+  };
+
+  // Shown while a transition change is saving, so a failed save reverts the
+  // selects to the saved value.
+  const [pendingTransition, setPendingTransition] = createSignal<{
+    type: PlaylistTransitionType;
+    duration: PlaylistTransitionDuration;
+  }>();
+
+  const getSavedTransition = () => {
+    const transition = playlist()?.settings?.transition;
+    const type = TRANSITION_TYPE_OPTIONS.some(
+      (option) => option.value === transition?.type
+    )
+      ? (transition!.type as PlaylistTransitionType)
+      : 'none';
+    const duration = TRANSITION_DURATION_OPTIONS.some(
+      (option) => option.value === transition?.duration
+    )
+      ? (transition!.duration as PlaylistTransitionDuration)
+      : DEFAULT_TRANSITION_DURATION;
+    return { type, duration };
+  };
+
+  const getCurrentTransition = () =>
+    pendingTransition() ?? getSavedTransition();
+
+  const saveTransition = async (next: {
+    type: PlaylistTransitionType;
+    duration: PlaylistTransitionDuration;
+  }) => {
+    const originatingPlaylist = playlist();
+    if (!originatingPlaylist) {
+      return false;
+    }
+
+    setPendingTransition(next);
+    const saved = await serializePlaylistSave(async () => {
+      const currentPlaylist = playlist();
+      if (
+        !currentPlaylist ||
+        props.playlistId !== originatingPlaylist.id ||
+        currentPlaylist.id !== originatingPlaylist.id
+      ) {
+        return false;
+      }
+
+      const current = getSavedTransition();
+      if (current.type === next.type && current.duration === next.duration) {
+        return true;
+      }
+
+      const settings = { ...currentPlaylist.settings, transition: next };
+      try {
+        await PlaylistsService.updatePlaylist(
+          props.baseUrl,
+          props.organizationId,
+          `${currentPlaylist.id}`,
+          { name: currentPlaylist.name, description: '', settings }
+        );
+        if (
+          props.playlistId !== originatingPlaylist.id ||
+          playlist()?.id !== originatingPlaylist.id
+        ) {
+          return false;
+        }
+
+        // Items may have changed while the request was pending.
+        const latestPlaylist = playlist();
+        if (!latestPlaylist) return false;
+
+        const updatedPlaylist = {
+          ...latestPlaylist,
+          settings: { ...latestPlaylist.settings, transition: next },
+        };
+        setPlaylist(updatedPlaylist);
+        props.onChange?.(updatedPlaylist);
+        toast.success(t('playlists.transition.updated'));
+        return true;
+      } catch (error) {
+        toast.error(
+          t('playlists.transition.updateError', { error: String(error) })
+        );
+        return false;
+      }
+    });
+    if (pendingTransition() === next) {
+      setPendingTransition(undefined);
+    }
+    return saved;
   };
 
   const submitCustomAspectRatio = async () => {
@@ -1031,6 +1277,9 @@ export const PlaylistView: Component<{
               baseUrl={props.baseUrl}
               organizationId={props.organizationId}
               playlistId={props.playlistId}
+              aspectRatio={
+                getCurrentAspectRatio().width / getCurrentAspectRatio().height
+              }
               items={items()}
               dynamicDurations={dynamicDurations()}
               onEditItem={onEditItem}
@@ -1038,7 +1287,11 @@ export const PlaylistView: Component<{
               onMoveItem={onMoveItem}
               onRemoveItem={onRemoveItem}
               onChangeDuration={onChangeDuration}
+              playlistTransition={getSavedTransition()}
+              onChangeTransition={onChangeTransition}
               onCredentialsError={handleCredentialsError}
+              onMediaUpload={handleMediaUpload}
+              processedMedias={getProcessedMedias}
               onSeekToItem={seekToItem}
               onAddWidgetReady={(add) => (addWidget = add)}
               reorderButtons={!wide() || coarsePointer()}
@@ -1093,6 +1346,7 @@ export const PlaylistView: Component<{
               >
                 <PlaylistPreview
                   playlist={playlist()!}
+                  baseUrl={props.baseUrl}
                   dynamicDurations={dynamicDurations()}
                   loadingLabel={t('common.loading')}
                   onReady={async (ref) => {
@@ -1125,6 +1379,47 @@ export const PlaylistView: Component<{
               t={t}
               onSubmit={renamePlaylist}
             />
+
+            <div class="playlist-transition-form">
+              <div class="playlist-transition-fields">
+                <Dropdown
+                  id="playlistTransitionType"
+                  label={t('playlists.transition.label')}
+                  items={TRANSITION_TYPE_OPTIONS.map((option) => ({
+                    value: option.value,
+                    name: t(option.label),
+                  }))}
+                  value={getCurrentTransition().type}
+                  onSelectChange={(value) => {
+                    if (!value) return;
+                    void saveTransition({
+                      ...getCurrentTransition(),
+                      type: value as PlaylistTransitionType,
+                    });
+                  }}
+                />
+                <Dropdown
+                  id="playlistTransitionDuration"
+                  label={t('playlists.transition.duration')}
+                  items={TRANSITION_DURATION_OPTIONS.map((option) => ({
+                    value: option.value,
+                    name: t(option.label),
+                  }))}
+                  value={getCurrentTransition().duration}
+                  disabled={getCurrentTransition().type === 'none'}
+                  onSelectChange={(value) => {
+                    if (!value) return;
+                    void saveTransition({
+                      ...getCurrentTransition(),
+                      duration: value as PlaylistTransitionDuration,
+                    });
+                  }}
+                />
+              </div>
+              <p class="playlist-settings-hint">
+                {t('playlists.transition.description')}
+              </p>
+            </div>
 
             <div class="playlist-aspect-ratio-form">
               <Dropdown

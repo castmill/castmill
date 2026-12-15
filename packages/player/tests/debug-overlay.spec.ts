@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, it } from 'mocha';
 // @ts-ignore jsdom is hoisted from other workspaces without type declarations.
 import { JSDOM } from 'jsdom';
 import { Subject, of } from 'rxjs';
-import { spy } from 'sinon';
+import { spy, useFakeTimers } from 'sinon';
 
 import {
   DebugOverlay,
@@ -145,8 +145,8 @@ describe('Debug overlay', () => {
     expect(el.style.top).to.equal('0.5em');
     expect(el.style.right).to.equal('0.5em');
     expect(el.style.pointerEvents).to.equal('none');
-    expect(el.style.width).to.equal('21em');
-    expect(el.style.fontSize).to.equal('12px');
+    expect(el.style.width).to.equal('32.8em');
+    expect(el.style.fontSize).to.equal('10px');
     expect(el.children.length).to.equal(1);
     expect(el.textContent).to.contain('Item 2/3 Video · video "Clip 2"');
     expect(el.textContent).to.contain('media: clip-2.mp4');
@@ -165,6 +165,50 @@ describe('Debug overlay', () => {
 
     overlay.remove();
     expect(root.children.length).to.equal(0);
+  });
+
+  it('shows the playlist transition above the health lines', () => {
+    const root = dom.window.document.getElementById('root')!;
+    const overlay = new DebugOverlay(root);
+    setDebugOverlay(true);
+
+    overlay.update({
+      ...state,
+      health: ['playing 10ms'],
+      transition: {
+        type: 'sweep-right',
+        preset: 'short',
+        duration: 500,
+        active: { elapsed: 200, duration: 500 },
+        run: 2,
+        cut: 0,
+        forced: 0,
+        preloads: 2,
+        peakPreload: 120,
+      },
+    });
+    const el = root.lastElementChild as HTMLElement;
+    const group = el.querySelector('[data-debug-transition]') as HTMLElement;
+    const rows = Array.prototype.map.call(
+      group.children,
+      (row: HTMLElement) => row.textContent
+    );
+    expect(rows).to.deep.equal([
+      'Transition sweep-right · short 500ms',
+      'state running 200/500ms',
+      'runs 2 · cut 0 · forced 0',
+      'preloads 2 · peak 120ms',
+    ]);
+    expect(group.style.borderLeft).to.contain('solid');
+    expect((group.children[0] as HTMLElement).style.fontWeight).to.equal(
+      'bold'
+    );
+    // The group sits above the health lines.
+    expect(group.nextElementSibling?.textContent).to.equal('playing 10ms');
+
+    overlay.update(state);
+    expect(group.style.display).to.equal('none');
+    overlay.remove();
   });
 
   it('describes the playlist with its progress and countdown', () => {
@@ -246,7 +290,7 @@ describe('Debug overlay', () => {
     expect(outerEl.textContent).to.contain('Playlist "content-queue"');
   });
 
-  it('reports the playing item and the next one for every playlist tick', () => {
+  it('samples the current and next items without redrawing for every tick', () => {
     const layer = (name: string, duration: number, type: string) => ({
       name,
       duration: () => duration,
@@ -260,21 +304,29 @@ describe('Debug overlay', () => {
     const update = spy();
     const hide = spy();
     const renderer = {
+      el: dom.window.document.getElementById('root'),
       debugOverlay: { update, hide },
       play: (_layer: unknown, timer$: Subject<number>) => timer$,
     };
     const timer$ = new Subject<number>();
+    const clock = useFakeTimers({ now: 0 });
     setDebugOverlay(true);
     const subscription = playlist
       .play(renderer as any, timer$, { loop: true })
       .subscribe();
 
-    timer$.next(400);
-    // The tick that ends a slot completes it; the next slot starts after it.
-    timer$.next(1500);
-    timer$.next(1600);
-    timer$.next(2999);
-    subscription.unsubscribe();
+    try {
+      timer$.next(400);
+      // The tick that ends a slot completes it; the next slot starts after it.
+      timer$.next(1500);
+      timer$.next(1600);
+      clock.tick(1000);
+      timer$.next(2999);
+      expect(update.callCount).to.equal(2);
+    } finally {
+      subscription.unsubscribe();
+      clock.restore();
+    }
 
     expect(
       update.args.map(([info]) => [
@@ -285,16 +337,15 @@ describe('Debug overlay', () => {
         info.playlist,
       ])
     ).to.deep.equal([
-      [0, 400, 'A', 'B', { name: 'test', elapsed: 400, duration: 3000 }],
+      [0, 0, 'A', 'B', { name: 'test', elapsed: 0, duration: 3000 }],
       [1, 600, 'B', 'A', { name: 'test', elapsed: 1600, duration: 3000 }],
-      [1, 1999, 'B', 'A', { name: 'test', elapsed: 2999, duration: 3000 }],
     ]);
     expect(update.firstCall.args[0].current).to.deep.include({
       duration: 1000,
       itemDuration: 1000,
       type: 'image',
     });
-    expect(hide.called).to.equal(false);
+    expect(hide.calledOnce).to.equal(true);
   });
 
   it('hides the overlay instead of updating it while disabled', () => {

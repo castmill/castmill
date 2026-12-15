@@ -19,7 +19,11 @@ defmodule CastmillWeb.ResourceController.DevicesTest do
     {:ok, _result} = Teams.add_user_to_team(team.id, user.id, :member)
 
     access_token =
-      access_token_fixture(%{secret: "testuser:testpass", user_id: user.id, is_root: true})
+      access_token_fixture(%{
+        secret: "testuser:testpass:#{System.unique_integer([:positive])}",
+        user_id: user.id,
+        is_root: true
+      })
 
     conn =
       conn
@@ -68,6 +72,113 @@ defmodule CastmillWeb.ResourceController.DevicesTest do
       assert response["orientation"] == 90
       assert Castmill.Devices.get_device(device.id).orientation == 90
       assert_receive %{event: "orientation_updated", orientation: 90}
+    end
+
+    test "sets and clears the device location", %{conn: conn, organization: organization} do
+      device = device_fixture(%{organization_id: organization.id})
+      path = "/api/organizations/#{organization.id}/devices/#{device.id}"
+
+      response =
+        conn
+        |> patch(path, %{
+          "update" => %{"loc_lat" => 59.33, "loc_long" => 18.07, "loc_address" => "Stockholm"}
+        })
+        |> json_response(200)
+
+      assert response["loc_lat"] == 59.33 and response["loc_long"] == 18.07
+      assert response["loc_address"] == "Stockholm"
+
+      assert %{loc_lat: 59.33, loc_long: 18.07, loc_address: "Stockholm"} =
+               Castmill.Devices.get_device(device.id)
+
+      listing =
+        conn
+        |> get("/api/organizations/#{organization.id}/devices")
+        |> json_response(200)
+
+      assert Enum.any?(listing["data"], fn item ->
+               item["id"] == device.id and item["loc_address"] == "Stockholm"
+             end)
+
+      conn
+      |> patch(path, %{"update" => %{"loc_lat" => nil, "loc_long" => nil, "loc_address" => nil}})
+      |> json_response(200)
+
+      assert %{loc_lat: nil, loc_long: nil, loc_address: nil} =
+               Castmill.Devices.get_device(device.id)
+    end
+
+    test "clears a stale address when coordinates change without an address", %{
+      conn: conn,
+      organization: organization
+    } do
+      device =
+        device_fixture(%{
+          organization_id: organization.id,
+          loc_lat: 59.33,
+          loc_long: 18.07,
+          loc_address: "Stockholm"
+        })
+
+      path = "/api/organizations/#{organization.id}/devices/#{device.id}"
+
+      unchanged =
+        conn
+        |> patch(path, %{"update" => %{"loc_lat" => 59.33, "loc_long" => 18.07}})
+        |> json_response(200)
+
+      assert unchanged["loc_address"] == "Stockholm"
+
+      response =
+        conn
+        |> patch(path, %{"update" => %{"loc_lat" => 40.4, "loc_long" => -3.7}})
+        |> json_response(200)
+
+      assert response["loc_address"] == nil
+
+      assert %{loc_lat: 40.4, loc_long: -3.7, loc_address: nil} =
+               Castmill.Devices.get_device(device.id)
+    end
+
+    test "rejects a location out of range or with one coordinate", %{
+      conn: conn,
+      organization: organization
+    } do
+      device = device_fixture(%{organization_id: organization.id})
+      path = "/api/organizations/#{organization.id}/devices/#{device.id}"
+
+      for update <- [
+            %{"loc_lat" => 91, "loc_long" => 0},
+            %{"loc_lat" => 0, "loc_long" => -181},
+            %{"loc_lat" => 10}
+          ] do
+        conn |> patch(path, %{"update" => update}) |> json_response(422)
+      end
+
+      assert %{loc_lat: nil, loc_long: nil} = Castmill.Devices.get_device(device.id)
+    end
+
+    test "ignores fields that only the server sets", %{conn: conn, organization: organization} do
+      device = device_fixture(%{organization_id: organization.id})
+      other = organization_fixture(%{network_id: organization.network_id, name: "Other org"})
+
+      conn
+      |> patch("/api/organizations/#{organization.id}/devices/#{device.id}", %{
+        "update" => %{
+          "name" => "Lobby screen",
+          "organization_id" => other.id,
+          "hardware_id" => "stolen",
+          "online" => true,
+          "version" => "9.9.9"
+        }
+      })
+      |> json_response(200)
+
+      saved = Castmill.Devices.get_device(device.id)
+      assert saved.name == "Lobby screen"
+      assert saved.organization_id == organization.id
+      assert saved.hardware_id == device.hardware_id
+      assert saved.version == device.version
     end
 
     test "rejects invalid orientation without changing the saved value", %{

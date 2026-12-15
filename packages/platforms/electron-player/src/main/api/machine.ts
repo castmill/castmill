@@ -2,13 +2,12 @@
 // Any actions required to be performed by the main process should be defined here.
 import { exec } from 'child_process';
 import os from 'os';
-import { app } from 'electron';
+import { app, screen } from 'electron';
 import { is } from '@electron-toolkit/utils';
-import { autoUpdater } from 'electron-updater';
 import { one } from 'macaddress';
 import { createHash } from 'crypto';
 import si, { Systeminformation } from 'systeminformation';
-import type { TelemetryData } from '@castmill/device';
+import type { HardwareCapabilities, TelemetryData } from '@castmill/device';
 
 /*
  * show a toast notification
@@ -18,30 +17,6 @@ const showToast = (title: string, message: string) => {
   exec(
     `osascript -e 'display notification "${message}" with title "${title}" sound name "Submarine"'`
   );
-};
-
-let updateHandlersConfigured = false;
-let quitAndInstallTriggered = false;
-
-const configureSilentAutoUpdater = () => {
-  if (updateHandlersConfigured) return;
-
-  updateHandlersConfigured = true;
-
-  autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
-
-  autoUpdater.on('update-downloaded', () => {
-    if (quitAndInstallTriggered) return;
-    quitAndInstallTriggered = true;
-
-    console.log('Update downloaded. Installing immediately...');
-    autoUpdater.quitAndInstall(true, true);
-  });
-
-  autoUpdater.on('error', (error) => {
-    console.error('Auto-update failed:', error);
-  });
 };
 
 /*
@@ -104,29 +79,6 @@ export const reboot = () => {
 };
 
 /*
- * update the app
- */
-export const update = async (): Promise<void> => {
-  if (is.dev) {
-    console.log('Auto-update is disabled in development mode.');
-    return;
-  }
-
-  configureSilentAutoUpdater();
-  quitAndInstallTriggered = false;
-
-  console.log('Checking for updates (silent mode)...');
-  try {
-    await Promise.resolve().then(() => autoUpdater.checkForUpdates());
-  } catch (error) {
-    console.error('Failed to check for updates:', error);
-    throw error instanceof Error
-      ? error
-      : new Error('Failed to check for updates');
-  }
-};
-
-/*
  * get the mac address
  */
 const getMacAddress = () => {
@@ -141,6 +93,41 @@ export const getMachineGUID = async () => {
   const shasum = createHash('sha1');
   shasum.update(macAddress);
   return shasum.digest('hex');
+};
+
+// Electron's GPU feature status is only complete after the first
+// `gpu-info-update`, which can come after `app.whenReady()`.
+let gpuInfoReady = false;
+
+/*
+ * Watches for the GPU status. Call it once at start-up, before the app is
+ * ready, so the first `gpu-info-update` is not missed.
+ */
+export const watchGpuInfo = () => {
+  app.once('gpu-info-update', () => {
+    gpuInfoReady = true;
+  });
+};
+
+/*
+ * What the hardware can do: every connected display is an output the app
+ * can drive, and Chromium composites (including CSS) on the GPU when GPU
+ * compositing is enabled. The GPU flags are left out (unknown) until the GPU
+ * status is known, so the renderer's own detection is used meanwhile.
+ */
+export const getHardwareCapabilities = (): HardwareCapabilities => {
+  const capabilities: HardwareCapabilities = {
+    display_outputs: screen.getAllDisplays().length,
+  };
+  const compositing = gpuInfoReady
+    ? app.getGPUFeatureStatus().gpu_compositing
+    : undefined;
+  if (compositing) {
+    const gpu = compositing.startsWith('enabled');
+    capabilities.gpu = gpu;
+    capabilities.css_hardware = gpu;
+  }
+  return capabilities;
 };
 
 /*

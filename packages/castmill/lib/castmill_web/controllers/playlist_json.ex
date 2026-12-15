@@ -16,6 +16,7 @@ defmodule CastmillWeb.PlaylistJSON do
         prev_item_id: item.prev_item_id,
         offset: item.offset,
         duration: item.duration,
+        transition: item.transition,
         widget_config_id: Map.get(item, :widget_config_id) || loaded_widget_config_id(item)
       }
     }

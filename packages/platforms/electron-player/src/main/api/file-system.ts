@@ -8,6 +8,8 @@ import type {
 import { createHash } from 'crypto';
 import { mkdir, readdir, unlink, stat, rename } from 'fs/promises';
 import { createWriteStream } from 'fs';
+import type { WriteStream } from 'fs';
+import { pipeline, type Readable } from 'stream';
 import { join, extname } from 'path';
 import { URL } from 'url';
 import { app, net } from 'electron';
@@ -21,8 +23,25 @@ const checkDiskSpace = require('check-disk-space').default;
 
 const BASE_DIR = join(app.getPath('userData'), CACHE_DIR);
 
+const TEMP_SUFFIX = '.tmp';
+
+/*
+ * Abort a download when no response or body data arrives for this long.
+ * Chromium has no read-idle timeout for HTTP bodies, so a half-open
+ * connection would otherwise keep the request, its fd and the temp file alive
+ * for the lifetime of the main process.
+ */
+export const DOWNLOAD_IDLE_TIMEOUT_MS = 60_000;
+
+/*
+ * Temp files that an in-flight download in this (long-lived) main process is
+ * still writing. initStorage runs on every renderer load and must not delete
+ * them.
+ */
+const activeTempPaths = new Set<string>();
+
 function getTempPath(path: string): string {
-  return `${path}-${Date.now()}.tmp`;
+  return `${path}-${Date.now()}${TEMP_SUFFIX}`;
 }
 
 /*
@@ -36,6 +55,37 @@ export async function initStorage(storagePath: string): Promise<void> {
     console.error('Failed to initialize storage:', error);
     throw error;
   }
+  await removeStaleTempFiles(fullPath);
+}
+
+/*
+ * Delete partial downloads left behind by a relaunch, reboot, update, crash
+ * or hang. listFiles hides them, so cache eviction never would, while
+ * getStorageInfo still counts them as used space.
+ */
+async function removeStaleTempFiles(fullPath: string): Promise<void> {
+  let files: string[];
+  try {
+    files = await readdir(fullPath);
+  } catch (error) {
+    console.error('Failed to list storage for temp cleanup:', error);
+    return;
+  }
+  await Promise.all(
+    files
+      .filter((file) => file.endsWith(TEMP_SUFFIX))
+      .map((file) => join(fullPath, file))
+      .filter((filePath) => !activeTempPaths.has(filePath))
+      .map((filePath) =>
+        // Ignore every per-file error: on Windows a file still held open
+        // throws EBUSY/EPERM, which must not fail storage init.
+        unlink(filePath).catch((error) => {
+          if (error?.code !== 'ENOENT') {
+            console.warn('Failed to delete stale temp file:', error);
+          }
+        })
+      )
+  );
 }
 
 /*
@@ -108,12 +158,15 @@ export async function storeFile(
     const filePath = join(fullPath, filename);
     const tempPath = getTempPath(filePath);
 
+    activeTempPaths.add(tempPath);
     try {
       await downloadFile(tempPath, mapLocalhostUrl(url), opts);
 
       // Atomically rename the file to its final name
       await rename(tempPath, filePath);
+      activeTempPaths.delete(tempPath);
     } catch (error) {
+      activeTempPaths.delete(tempPath);
       console.error('Failed to store file:', error);
 
       // Delete the temporary file if it exists
@@ -197,7 +250,11 @@ export async function deleteAllFiles(storagePath: string): Promise<void> {
 }
 
 /*
- * Download a file from the URL and save it to the destination path
+ * Download a file from the URL and save it to the destination path.
+ *
+ * Every failure path aborts the request so the native URL loader is released,
+ * and the body is piped with backpressure so unflushed chunks cannot pile up
+ * in the write stream when the network is faster than the disk.
  */
 function downloadFile(
   destPath: string,
@@ -205,43 +262,69 @@ function downloadFile(
   opts?: StoreOptions
 ): Promise<string> {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    let writeStream: WriteStream | undefined;
+
     const request = net.request({
       url,
       headers: opts?.headers,
     });
-    request.on('response', (response) => {
-      if (response.statusCode !== 200) {
-        console.error(
-          `Failed to download file, status code: ${response.statusCode}`
+
+    const settle = (error?: Error | null) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(idleTimer);
+      if (!error) {
+        return resolve(destPath);
+      }
+      console.error('Failed to download file:', error);
+      try {
+        request.abort();
+      } catch {
+        // Already finished or aborted
+      }
+      writeStream?.destroy();
+      reject(error);
+    };
+
+    const armIdleTimer = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        const error = new Error(
+          `Download timed out after ${DOWNLOAD_IDLE_TIMEOUT_MS} ms without data`
         );
-        return reject(
+        if (writeStream) {
+          // pipeline destroys the response too and reports the error once the
+          // file descriptor is released, so storeFile can delete the temp file.
+          writeStream.destroy(error);
+        } else {
+          settle(error);
+        }
+      }, DOWNLOAD_IDLE_TIMEOUT_MS);
+    };
+
+    request.on('response', (incoming) => {
+      // Electron's IncomingMessage is a Readable at runtime.
+      const response = incoming as unknown as Readable & {
+        statusCode: number;
+      };
+      if (response.statusCode !== 200) {
+        // Drain the body: without a reader the loader stalls and stays pinned.
+        response.resume();
+        return settle(
           Error(`Failed to download file, status code: ${response.statusCode}`)
         );
       }
-      const writeStream = createWriteStream(destPath);
-      response.on('data', (chunk) => {
-        writeStream.write(chunk);
-      });
-      response.on('end', () => {
-        writeStream.end();
-      });
-      writeStream.on('finish', () => {
-        return resolve(destPath);
-      });
-      response.on('error', (error) => {
-        console.error('Failed to download file:', error);
-        writeStream.end();
-        return reject(error);
-      });
-      writeStream.on('error', (error) => {
-        console.error('Failed to write file:', error);
-        return reject(error);
-      });
+      armIdleTimer();
+      response.on('data', armIdleTimer);
+      writeStream = createWriteStream(destPath);
+      pipeline(response, writeStream, (error) => settle(error));
     });
-    request.on('error', (error) => {
-      console.error('Failed to make request:', error);
-      return reject(error);
-    });
+    request.on('error', (error) => settle(error));
+    armIdleTimer();
     request.end();
   });
 }

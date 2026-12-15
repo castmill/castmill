@@ -70,7 +70,16 @@ defmodule CastmillWeb.PermissionsControllerTest do
       assert permissions["playlists"] == ["list", "show", "create", "update", "delete", "publish"]
       assert permissions["medias"] == ["list", "show", "create", "update", "delete"]
       assert permissions["channels"] == ["list", "show", "create", "update", "delete", "publish"]
-      assert permissions["devices"] == ["list", "show", "create", "update", "delete"]
+
+      assert permissions["devices"] == [
+               "list",
+               "show",
+               "create",
+               "update",
+               "delete",
+               "remote_access"
+             ]
+
       assert permissions["teams"] == ["list", "show", "create", "update", "delete"]
       assert permissions["widgets"] == ["list", "show", "create", "update", "delete"]
 

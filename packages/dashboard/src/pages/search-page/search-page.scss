@@ -31,6 +31,7 @@
 
   &__header-content {
     flex: 1;
+    min-width: 0;
   }
 
   &__title {
@@ -38,6 +39,14 @@
     margin: 0 0 0.25em 0;
     font-weight: 600;
     color: var(--cm-text-primary);
+  }
+
+  &__description {
+    max-width: 48em;
+    margin: 0 0 0.75em;
+    color: var(--cm-text-secondary);
+    line-height: 1.5;
+    text-align: start;
   }
 
   &__query {

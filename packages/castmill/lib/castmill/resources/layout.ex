@@ -5,18 +5,21 @@ defmodule Castmill.Resources.Layout do
 
   @behaviour Castmill.Behaviour.Filterable
 
-  @derive {Jason.Encoder,
-           only: [
-             :id,
-             :name,
-             :description,
-             :aspect_ratio,
-             :zones,
-             :is_system,
-             :organization_id,
-             :inserted_at,
-             :updated_at
-           ]}
+  # JSON: these fields, and the creator where it was preloaded (see the
+  # Jason.Encoder below).
+  @json_fields [
+    :id,
+    :name,
+    :description,
+    :aspect_ratio,
+    :zones,
+    :is_system,
+    :organization_id,
+    :inserted_at,
+    :updated_at
+  ]
+
+  def json_fields, do: @json_fields
 
   @doc """
   Layout schema for storing reusable layout configurations.
@@ -59,6 +62,8 @@ defmodule Castmill.Resources.Layout do
       type: Ecto.UUID
     )
 
+    belongs_to(:created_by, Castmill.Accounts.User, type: Ecto.UUID)
+
     timestamps()
   end
 
@@ -78,6 +83,14 @@ defmodule Castmill.Resources.Layout do
   """
   def base_query() do
     from(layout in __MODULE__, as: :resource)
+  end
+
+  @doc """
+  A bare query with no named binding, used where you need a pinned query
+  or want to avoid compile-time binding conflicts.
+  """
+  def bare_query do
+    from(r in __MODULE__)
   end
 
   @doc """
@@ -221,5 +234,14 @@ defmodule Castmill.Resources.Layout do
       "aspectRatio" => layout.aspect_ratio,
       "zones" => layout.zones["zones"] || []
     }
+  end
+end
+
+defimpl Jason.Encoder, for: Castmill.Resources.Layout do
+  def encode(value, opts) do
+    value
+    |> Map.take(Castmill.Resources.Layout.json_fields())
+    |> Castmill.Resources.Creator.put_json(value.created_by)
+    |> Jason.Encode.map(opts)
   end
 end

@@ -30,8 +30,6 @@ defmodule Castmill.Widgets.Integrations.Refresh do
   … up to 30 minutes).
   """
 
-  require Logger
-
   import Ecto.Query, only: [from: 2]
 
   alias Castmill.Repo

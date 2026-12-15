@@ -5,6 +5,7 @@ import {
   BsDatabase,
   BsTrash3,
   BsXCircle,
+  BsWifiOff,
 } from 'solid-icons/bs';
 
 import {
@@ -17,18 +18,18 @@ import {
   formatBytes,
   SectionCard,
   tableCardLabels,
+  TableCardContent,
+  EntityCardIcon,
+  mimeTypeIcon,
   revealTab,
   tabKeyTarget,
+  Notice,
 } from '@castmill/ui-common';
 
 import { Device } from '../interfaces/device.interface';
 
 import { DevicesService } from '../services/devices.service';
-import {
-  DeviceIconButton,
-  DeviceNotice,
-  DeviceTableTime,
-} from './device-section';
+import { DeviceIconButton, DeviceTableTime } from './device-section';
 import './device-cache.scss';
 
 type CacheType = 'data' | 'code' | 'media';
@@ -37,10 +38,32 @@ const CACHE_TYPES: readonly CacheType[] = ['data', 'code', 'media'];
 interface DeviceTableCacheItem {
   timestamp: string;
   url: string;
+  // Resource name resolved by the server (media, playlist), when known
+  name?: string;
   size: number;
   accessed: number;
   mimeType: string;
 }
+
+// Last non-empty path segment, e.g. ".../files/logo.png?x=1" → "logo.png"
+const urlFileName = (url: string) =>
+  url.split(/[?#]/)[0].split('/').filter(Boolean).pop() || url;
+
+const cacheItemName = (item: DeviceTableCacheItem) =>
+  item.name || urlFileName(item.url);
+
+// Compact mobile card: name, URL, type · size · time
+const cacheItemCard = (item: DeviceTableCacheItem): TableCardContent => ({
+  visual: <EntityCardIcon icon={mimeTypeIcon(item.mimeType)} />,
+  title: cacheItemName(item),
+  titleText: item.url,
+  subtitle: <span title={item.url}>{item.url}</span>,
+  meta: [
+    item.mimeType,
+    formatBytes(item.size),
+    <DeviceTableTime value={item.timestamp} />,
+  ],
+});
 
 export const DeviceCache: Component<{
   baseUrl: string;
@@ -57,6 +80,16 @@ export const DeviceCache: Component<{
       sortable: true,
       render: (item: DeviceTableCacheItem) => (
         <DeviceTableTime value={item.timestamp} />
+      ),
+    },
+    {
+      key: 'name',
+      title: t('common.name'),
+      sortable: false,
+      render: (item: DeviceTableCacheItem) => (
+        <span class="device-cache-name" title={cacheItemName(item)}>
+          {cacheItemName(item)}
+        </span>
       ),
     },
     {
@@ -240,9 +273,9 @@ export const DeviceCache: Component<{
       <Show
         when={props.device.online}
         fallback={
-          <DeviceNotice tone="offline">
+          <Notice tone="warning" icon={BsWifiOff}>
             <p>{t('devices.cache.offlineWarning')}</p>
-          </DeviceNotice>
+          </Notice>
         }
       >
         <SectionCard
@@ -321,6 +354,7 @@ export const DeviceCache: Component<{
                   }}
                   table={{
                     cardLabels: tableCardLabels(t),
+                    card: cacheItemCard,
                     columns,
                     actions,
                     onRowSelect,

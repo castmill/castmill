@@ -68,6 +68,21 @@ in a hover/focus tooltip; omit successful application text while retaining
 pending, offline, unsupported-player, and error feedback.
 Registration and diagnostics are not part of the playback rotation subtree.
 
+## Device Health Overview
+
+The top of the device drawer's Overview tab is `DeviceHealth`
+(`addons/devices/components/device-health.tsx`). It fetches
+`GET /devices/:id/telemetry` while the device is online, refreshes every 60s
+and on demand, and discards stale responses. It renders memory, app (JS heap),
+storage and CPU gauges, online/player/system uptime, cache size, temperature
+and network tiles, plus a cache-by-type bar. The player adds `player`
+(`uptimeSeconds`, `connectedSeconds`, `heap`) and `cache` (`items`, `bytes`,
+`types`) to the platform telemetry (`DeviceTelemetryData` in
+`packages/device/src/interfaces/machine.ts`); every field is optional, so
+older players and platforms without a metric simply hide that cell. Build the
+UI only from the dependency-free ui-common metrics components; strings live
+under `devices.health` in all nine locales.
+
 ## Responsive App Shell
 
 The side panel (`components/sidepanel`) and top bar (`components/topbar`) adapt
@@ -142,7 +157,19 @@ preview isn't visible there; wide layouts seek the preview instead. If the
 config for a picked widget is cancelled, the picker stays open. Removing an
 item asks for confirmation.
 Settings is a single full-width card with no Save or Reset buttons: name,
-aspect ratio (with its hint) and a created/updated footer. The name (`PlaylistNameField`)
+transition type and length (saved on change into `settings.transition`,
+keeping other settings keys), aspect ratio (with its hint) and a
+created/updated footer. Per-item overrides of that transition live in the
+item list, not Settings: `ItemTransition` renders a folder-style tab joined to the
+top of each item card (the transition *into* it from the previous item; the
+first item's tab covers the loop from the last), labelled Default or Custom.
+The tab opens an in-place popover (no modal) with a transition radio list
+starting with "Playlist default" and a length segmented control; every choice
+saves immediately and keeps it open; the close button, Escape or an outside
+press closes it. Saving replaces the item and remounts its card, so
+`PlaylistItems` owns the open item id and serializes the saves. It saves through
+`updateItemInPlaylist` with `{ transition }` (`null` = inherit), updating the
+item optimistically and reverting on error. The name (`PlaylistNameField`)
 saves on blur or Enter. Escape, or leaving with an invalid name, reverts it.
 Custom ratios save when focus leaves the width/height pair or on Enter. Renames
 call `onChange` so the drawer title and table refresh. Toggle the editor cards with `is-hidden` instead of
@@ -162,6 +189,16 @@ guard and asks before discarding. Modal overrides target the CSS-module
 classes with `[class*='modalHeader']`/`[class*='modalBody']` so the shared
 ui-common Modal stays untouched. Form fields keep the default `FormItem`
 palette, and the header, tabs and save bars match Device Details.
+
+Media pickers (`ref` options on `medias`, e.g. an image or video widget) show
+an "Upload a new image/video/media file" link (`MediaUpload`,
+`addons/playlists/components/media-upload.tsx`) to users whose permission
+matrix allows `medias: create`. It opens a nested `Modal` with the Medias
+`UploadComponent`, limited to one file of the picker's `type` filter
+(`mediaType`, `multiple={false}`). The uploaded media is selected right away,
+the picker list is remounted to include it, and the media is polled with
+`ResourcesService.get` until it is `ready` or `failed`; it then replaces the
+selection (thumbnail and files) only if the user kept it selected.
 
 Shared mobile behaviour (ui-common):
 
@@ -292,6 +329,17 @@ components for phone/tablet layouts (see
   `cardLayout cardLabels={...}`. Don't hand-build `<table>` lists; use `Table`
   with `actions` (use `hidden`/`disabled` for per-row actions) so overflowing
   tables first go compact with a "⋯" row-actions menu, then become cards.
+- Mobile cards all use ui-common's `EntityListCard`. Give every list a small
+  typed adapter via `card` (TableView `table.card`, or `<Table card={...}>`)
+  that returns `TableCardContent`: an `EntityCardIcon`/`EntityCardThumbnail`
+  visual, a concise subtitle and two or three label-free meta items
+  (statuses via `EntityCardStatus`). Reuse the column render helpers instead
+  of duplicating them, keep warnings in the `footer` (`EntityCardNotice`),
+  and share adapters used by several pages in
+  `src/components/entity-cards/` (members and `memberDisplayName`,
+  invitations, network users/organizations). Use ui-common's `TagsCell`,
+  `mimeTypeIcon` and `resolveWidgetIcon` instead of local copies. Never add
+  card markup to pages.
 - Toolbars with filters or actions pass `filtersLabel: filtersLabel(t)`
   so the phone "Filters" toggle is localized; `ResourceTreeView` gets
   `dimensionLabel={t('tags.groups.organizeBy')}`.
@@ -1038,6 +1086,11 @@ navigate('/teams');
 
 **Organization dropdown:**
 
+Use a controlled `value` from the store. On organization routes, navigate
+without writing `selectedId` first: otherwise `ProtectedRoute` can restore the
+old URL's organization and trigger obsolete data loads before navigation commits.
+Only global `/settings` updates the selection directly without navigation.
+
 ```tsx
 const handleOrgChange = (value: string) => {
   const currentPath = location.pathname.replace(/^\/org\/[^\/]+/, '');
@@ -1045,29 +1098,19 @@ const handleOrgChange = (value: string) => {
 };
 ```
 
-#### 4. Addon Component Remounting
+#### 4. Organization Page Remounting
 
-**CRITICAL:** Addon components must remount when organization changes.
+**CRITICAL:** Both core pages and addon components must remount when organization
+changes, and must not initialize until the URL and store agree.
 
 **Problem:** SolidJS Router doesn't remount components when route params change. Going from `/org/abc/content/playlists` to `/org/xyz/content/playlists` keeps the same component instance.
 
-**Solution:** Use `Show` with `keyed` attribute to force remounting:
+**Solution:** Wrap organization route components with `organizationRoute` from
+`components/organization-route.tsx`. Its keyed `Show` waits for the URL's
+organization to match the loaded store, then mounts the page:
 
 ```tsx
-// In index.tsx - addon route wrapper
-const KeyedComponent = (props: any) => {
-  const params = useParams();
-  return (
-    <Show when={params.orgId} keyed>
-      {(orgId) => {
-        const Component = wrapLazyComponent(addon);
-        return <Component {...props} key={orgId} />;
-      }}
-    </Show>
-  );
-};
-
-<Route path={addon.mount_path} component={KeyedComponent} />;
+<Route path="teams" component={organizationRoute(TeamsPage)} />;
 ```
 
 This ensures:
@@ -1075,6 +1118,16 @@ This ensures:
 - Old component instance is **unmounted** when orgId changes
 - New component instance is **mounted** with fresh data
 - `onMount()` runs again, loading data for the new organization
+- Old local data, selections and dialogs are discarded, including late writes
+  from requests belonging to the disposed page
+- Query-only navigation (such as opening a detail drawer) does not remount
+
+Because the wrapper renders nothing until the URL organization is selected,
+`ProtectedRoute` redirects organization URLs the user cannot open (unknown ID,
+removed membership) once its own organization fetch finishes: to the selected
+or first organization with the same subpath, or to `/` (organization picker)
+when the user has none. It waits for that fetch because the store can be stale,
+for example right after accepting an invitation to a new organization.
 
 #### 5. Data Reloading Patterns
 
@@ -1110,7 +1163,13 @@ onMount(() => {
 });
 ```
 
-The `createEffect` pattern is still included as a fallback, but the `keyed Show` wrapper handles most cases.
+The `createEffect` pattern is still included as a fallback, but the organization
+route wrapper handles page resets. Shared `TableView` additionally uses
+latest-request-wins ordering so overlapping reloads cannot restore old rows or
+errors. Pages that keep their own copy of fetched rows (for example the drawer
+lookups in Teams and Channels) must apply the same ordering inside `fetchData`.
+Global permissions clear while loading, and only the latest request for
+the selected organization can update them, even across route remounts.
 
 ### Store Structure for Addons
 
@@ -1306,3 +1365,44 @@ this resolver for any new place that shows the network logo.
   literal colours if they read well on both backgrounds.
 - Before submitting, check every new view, dialog, and state (empty, loading,
   error, hover, selected, disabled) in both themes with the topbar toggle.
+
+## Andromote (Android Remote Management)
+
+Contract: `agents/systems/ANDROMOTE.md`.
+
+- **Route**: `/org/:orgId/devices/:deviceId/andromote` is a full-screen
+  route registered in `src/index.tsx` outside the `App` wrapper (no
+  Topbar/Footer) but inside `ProtectedRoute`/`organizationRoute`. It is
+  declared before the `/org/:orgId/*` addon routes so they don't shadow it.
+  The page requires `canPerformAction('devices', 'remote_access')`.
+- **Entry points** (devices addon drawer): the "Remote" tab renders the full
+  `addons/devices/components/andromote-panel.tsx` (installation info,
+  revoke, connections, audit log). It is shown when the player reports the
+  `remote_management` capability or an installation exists. The Maintenance
+  tab shows a compact `andromote-shortcut.tsx` row after the action groups
+  (status, Open / Approve / End session, "Manage remote access" link to the
+  Remote tab). Both share one `createAndromoteController` created by
+  `device-view.tsx`, which polls only while either tab is shown. Pass the
+  controller as a variable: a call inside JSX props becomes a getter and
+  would create a new controller on every read. Open uses a synchronous
+  `window.open` (no popup blocker); the page creates the session itself.
+- **Files** (`src/pages/andromote-page/`):
+  - `protocol.ts`: pure binary frame encode/decode (VIDEO_CONFIG,
+    VIDEO_FRAME, CONTROL, EVENT, FILE_DATA, SYSTEM).
+  - `andromote-session.ts`: REST session + relay WebSocket lifecycle,
+    reconnect with token refresh, ping/latency, `keepalive` DELETE on exit.
+  - `video-renderer.ts`: WebCodecs H.264 with a JPEG fallback.
+  - `remote-screen.tsx`, `geometry.ts`, `keymap.ts`: canvas input
+    (letterboxed touch mapping, wheel, keys, text/IME/paste).
+    Ctrl+Alt+Shift releases keyboard capture.
+  - `file-client.ts` + `files-panel.tsx`: file browser and transfers with
+    the protocol's flow control; `clipboard-panel.tsx`, `nav-bar.tsx`.
+  - REST client: `src/services/andromote.service.ts`.
+- **Phone landscape**: when `PHONE_LANDSCAPE_QUERY` (ui-common) matches,
+  the header is hidden so the screen uses the full height; a corner toggle
+  (`aria-controls="andromote-controls"`) opens it as an overlay.
+- **i18n**: page strings live in `andromote.*`, panel strings in
+  `devices.andromote.*` (all 9 locales).
+- **Tests**: `npx vitest run src/pages/andromote-page`; panel tests run
+  from `packages/castmill/assets` with
+  `npx vitest run ../lib/castmill/addons/devices/`.

@@ -21,6 +21,7 @@
     "test:watch": "vitest",
     "serve": "vite preview",
     "build": "rimraf dist && vite build && yarn ts-types",
+    "build:release": "node scripts/check-release-env.js && yarn build",
     "build:watch": "vite build --watch",
     "prepare": "yarn build",
     "ts-types": "tsc --emitDeclarationOnly --outDir dist",

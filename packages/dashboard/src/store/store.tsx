@@ -6,6 +6,7 @@ import { Socket } from 'phoenix';
 import { createStore } from 'solid-js/store';
 
 import { AddOn } from '../interfaces/addon.interface';
+import type { AddonRole } from '../utils/addon-access';
 import { Organization } from '../interfaces/organization';
 import { baseUrl, origin, domain } from '../env';
 import type {
@@ -13,7 +14,10 @@ import type {
   ResourceType,
   Action,
 } from '../services/permissions.service';
-import type { KeyboardShortcut } from '../hooks/useKeyboardShortcuts';
+import type {
+  FormatShortcutOptions,
+  KeyboardShortcut,
+} from '../hooks/useKeyboardShortcuts';
 import type {
   OnboardingProgress,
   OnboardingStep,
@@ -47,6 +51,8 @@ interface CastmillStore {
     loading: boolean;
     role?: Role;
     matrix?: Record<ResourceType, Action[]>;
+    /** Roles that addons add, which members can be given. */
+    addonRoles?: AddonRole[];
   };
 
   // Network admin state
@@ -68,6 +74,9 @@ interface CastmillStore {
     email: string;
     defaultLocale: string;
     socialLinks: SocialLinks;
+    /** The network's privacy policy and terms of service pages ('' if none). */
+    privacyPolicyUrl: string;
+    termsUrl: string;
     data?: NetworkSettings;
   };
 
@@ -116,7 +125,10 @@ interface CastmillStore {
     ) => void;
     unregisterShortcutAction: (id: string) => void;
     getShortcuts: () => Map<string, KeyboardShortcut>;
-    formatShortcut: (shortcut: KeyboardShortcut) => string;
+    formatShortcut: (
+      shortcut: KeyboardShortcut,
+      options?: FormatShortcutOptions
+    ) => string;
     isMac: () => boolean;
     isMobile: () => boolean;
   };
@@ -174,6 +186,8 @@ const [store, setStore] = createStore<CastmillStore>({
     email: 'support@castmill.com',
     defaultLocale: 'en',
     socialLinks: {},
+    privacyPolicyUrl: '',
+    termsUrl: '',
   },
 
   theme: 'dark',

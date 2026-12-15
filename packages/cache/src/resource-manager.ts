@@ -40,6 +40,8 @@ interface ResourceManagerOpts {
    * own origin.
    */
   authOrigins?: string[];
+  /** Use the original URL directly for selected media, without persisting it. */
+  bypassMediaCache?: (url: string) => boolean;
   isOnline?: () => boolean;
   needsRefresh?: () => void;
   codeRevalidationTimeoutMs?: number;
@@ -214,7 +216,11 @@ export class ResourceManager {
     const age =
       item?.storedAt !== undefined ? Date.now() - item.storedAt : Infinity;
 
-    if (!item || age >= freshness) {
+    // A negative age means the clock moved backwards since the download (for
+    // example a player without a real-time clock that boots at its epoch
+    // before network time sync). Treat it as stale, otherwise the entry would
+    // stay "fresh" until the clock catches up with the download time.
+    if (!item || age < 0 || age >= freshness) {
       try {
         const freshItem = await this.cache.set(
           url,
@@ -278,8 +284,7 @@ export class ResourceManager {
       return;
     }
 
-    // We must not cache data uris
-    if (url.startsWith('data:')) {
+    if (url.startsWith('data:') || this.opts.bypassMediaCache?.(url)) {
       return url;
     }
 
@@ -299,6 +304,9 @@ export class ResourceManager {
   }
 
   async refreshMedia(url: string): Promise<string | void> {
+    if (this.opts.bypassMediaCache?.(url)) {
+      return url;
+    }
     await this.cache.invalidate(url);
     return this.getMedia(url);
   }
@@ -314,8 +322,7 @@ export class ResourceManager {
    * @param url
    */
   async cacheMedia(url: string): Promise<void> {
-    // We must not cache data uris
-    if (url.startsWith('data:')) {
+    if (url.startsWith('data:') || this.opts.bypassMediaCache?.(url)) {
       return;
     }
 

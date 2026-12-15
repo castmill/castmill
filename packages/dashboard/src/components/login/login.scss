@@ -26,6 +26,12 @@
     height: 35rem;
   }
 
+  .signup-form {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
   button {
     width: 20em;
     padding: 10px 20px;

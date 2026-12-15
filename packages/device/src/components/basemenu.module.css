@@ -9,6 +9,23 @@
   border-bottom-right-radius: 0.5em;
   border-right: 1px solid #484848;
   border-bottom: 1px solid #484848;
+  /* Never taller than the screen: the entries scroll (e.g. Wi-Fi networks). */
+  max-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.menuBody {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 100%;
+}
+
+.menuBody > ul {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .menuHead {
@@ -80,12 +97,25 @@
   gap: 0.4em;
 }
 
+.submenuArrow {
+  width: 0.8em;
+  height: 0.8em;
+  flex-shrink: 0;
+  transition: transform 0.15s ease;
+}
+
+.submenuArrow.expanded {
+  transform: rotate(90deg);
+}
+
 .badge {
   display: inline-block;
   width: 0.5em;
   height: 0.5em;
   border-radius: 50%;
   margin-left: auto;
+  /* Keeps dark badges (e.g. timer off) visible on the menu background. */
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
 }
 
 .infoItem {
@@ -101,4 +131,24 @@
 
 .infoValue {
   color: #d3d3d3;
+}
+
+.input {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3em;
+}
+
+.input input {
+  font: inherit;
+  color: #eee;
+  background: #2a2a2a;
+  border: 1px solid #5a5a5a;
+  border-radius: 3px;
+  padding: 4px 6px;
+}
+
+.input input:focus {
+  outline: 2px solid #59b0e9;
+  outline-offset: -1px;
 }

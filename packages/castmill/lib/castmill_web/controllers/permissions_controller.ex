@@ -22,8 +22,12 @@ defmodule CastmillWeb.PermissionsController do
       "widgets": ["list", "show"],
       "organizations": ["list", "show"]
     },
-    "resources": ["playlists", "medias", "channels", "devices", "teams", "widgets", "organizations"]
+    "resources": ["playlists", "medias", "channels", "devices", "teams", "widgets", "organizations"],
+    "addon_roles": [{"id": "reviewer", "name": "Reviewer", "name_key": "roles.reviewer"}]
   }
+
+  `addon_roles` lists the roles that addons add, which can be given to
+  members besides Castmill's own.
   """
   def show(conn, %{"organization_id" => organization_id}) do
     current_user = conn.assigns[:current_user] || conn.assigns[:current_actor]
@@ -50,7 +54,12 @@ defmodule CastmillWeb.PermissionsController do
         |> json(%{
           role: role,
           permissions: permissions_map,
-          resources: accessible_resources
+          resources: accessible_resources,
+          addon_roles:
+            Enum.map(
+              Castmill.Organizations.Role.addon_roles(),
+              &Map.take(&1, [:id, :name, :name_key])
+            )
         })
       end
     end

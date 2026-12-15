@@ -1,7 +1,7 @@
 {
   "name": "@castmill/electron-player",
   "version": "1.0.0",
-  "description": "Castmill Player Electron App",
+  "description": "Castmill Player for Linux and Windows",
   "homepage": "https://electron-vite.org",
   "license": "AGPL-3.0-or-later",
   "author": "Castmill AB",
@@ -19,15 +19,12 @@
     "test:watch": "vitest",
     "build": "yarn typecheck && electron-vite build",
     "build2": "electron-vite build -l info",
-    "guard:update-url": "node scripts/guard-update-url.cjs",
     "postinstall": "electron-builder install-app-deps",
-    "build:unpack": "CASTMILL_UPDATE_URL=https://updates.castmill.dev/electron yarn guard:update-url && yarn build && electron-builder --dir",
-    "build:staging:mac": "CASTMILL_UPDATE_URL=https://updates.castmill.dev/electron yarn guard:update-url && electron-vite build && electron-builder --mac",
-    "build:staging:linux": "CASTMILL_UPDATE_URL=https://updates.castmill.dev/electron yarn guard:update-url && electron-vite build && electron-builder --linux",
-    "build:prod:mac": "CASTMILL_UPDATE_URL=https://updates.castmill.io/electron yarn guard:update-url && electron-vite build && electron-builder --mac",
-    "build:prod:linux": "CASTMILL_UPDATE_URL=https://updates.castmill.io/electron yarn guard:update-url && electron-vite build && electron-builder --linux",
-    "build:mac": "yarn build:staging:mac",
-    "build:linux": "yarn build:staging:linux"
+    "build:unpack": "yarn build && electron-builder --dir --publish never",
+    "build:linux": "yarn build && electron-builder --linux --publish never",
+    "build:win": "yarn build && electron-builder --win --publish never",
+    "build:mac": "yarn build && electron-builder --mac --publish never",
+    "package:release": "yarn --cwd ../../device build:release && yarn build && electron-builder --publish never"
   },
   "dependencies": {
     "@castmill/cache": "*",

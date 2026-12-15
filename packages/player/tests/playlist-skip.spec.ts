@@ -8,6 +8,7 @@ import {
   Subject,
   Subscription,
   firstValueFrom,
+  of,
 } from 'rxjs';
 import { filter, switchMap, take, tap } from 'rxjs/operators';
 import { SinonFakeTimers, spy, useFakeTimers } from 'sinon';
@@ -15,6 +16,7 @@ import { SinonFakeTimers, spy, useFakeTimers } from 'sinon';
 import {
   BLOCKED_ITEM_SKIP_MS,
   Layer,
+  Player,
   Playlist,
   Renderer,
   TemplateWidget,
@@ -275,17 +277,44 @@ describe('Playlist skipping of blocked items', () => {
     );
   });
 
+  it('skips a recovered item again when it is blocked later', () => {
+    const a = fakeLayer('a', 3000);
+    const b = fakeLayer('b', 3000);
+    a.blocked.next(BLOCK);
+    b.blocked.next(BLOCK);
+    start([a, b]);
+
+    run(2 * BLOCKED_ITEM_SKIP_MS);
+    expect(blank.calledOnceWithExactly(b)).to.equal(true);
+
+    b.blocked.next(undefined);
+    run(1000);
+    expect(names()).to.deep.equal(['b']);
+
+    // b fails again while a has recovered: b is skipped instead of holding.
+    a.blocked.next(undefined);
+    b.blocked.next(BLOCK);
+    run(BLOCKED_ITEM_SKIP_MS + TICK_MS);
+    expect(b.reportError.calledTwice).to.equal(true);
+    expect(names()).to.deep.equal(['b', 'a']);
+  });
+
   it('waits for a single blocked item without skipping it', () => {
     const a = fakeLayer('a', 3000);
     a.blocked.next(BLOCK);
-    start([a]);
+    const playlist = start([a]);
 
-    run(5 * BLOCKED_ITEM_SKIP_MS);
+    run(BLOCKED_ITEM_SKIP_MS - TICK_MS);
+    expect(playlist.waitingForPlayableItem).to.equal(false);
+    run(4 * BLOCKED_ITEM_SKIP_MS);
     expect(a.reportError.calledOnce).to.equal(true);
     expect(blank.calledOnceWithExactly(a)).to.equal(true);
+    // The player may restart with layers queued after the running ones.
+    expect(playlist.waitingForPlayableItem).to.equal(true);
 
     a.blocked.next(undefined);
     run(TICK_MS);
+    expect(playlist.waitingForPlayableItem).to.equal(false);
     expect(names()).to.deep.equal(['a']);
     expect(played[0].elapsed[0]).to.be.at.most(TICK_MS);
   });
@@ -328,6 +357,129 @@ describe('Playlist skipping of blocked items', () => {
 
     expect(names()).to.deep.equal(['b', 'a']);
     expect(played[1].elapsed[0]).to.be.at.most(TICK_MS);
+  });
+
+  describe('with a looping player and edited layers', () => {
+    const seekable = (name: string, duration: number) => ({
+      ...fakeLayer(name, duration),
+      seek: () => of([0, duration]),
+    });
+
+    const startPlayer = (layers: ReturnType<typeof seekable>[]) => {
+      const playlist = new Playlist('zone', {} as any);
+      layers.forEach((layer) => playlist.add(layer as unknown as Layer));
+      const player = new Player(playlist, renderer);
+      player.play({ loop: true });
+      return { playlist, player };
+    };
+
+    it('moves on to a shorter layer that replaced the running one', () => {
+      const a = seekable('a', 10000);
+      const { playlist, player } = startPlayer([a]);
+      try {
+        clock.tick(3000);
+        playlist.remove(a as unknown as Layer);
+        playlist.add(seekable('c', 7000) as unknown as Layer);
+        clock.tick(7500);
+
+        expect(names()).to.deep.equal(['a', 'c']);
+        expect(played[1].at).to.be.within(10000, 10000 + 2 * TICK_MS);
+      } finally {
+        player.stop();
+      }
+    });
+
+    it('keeps playlist time moving forward after holds and an unequal append', () => {
+      const a = seekable('a', 10000);
+      const { playlist, player } = startPlayer([a]);
+      const times: number[] = [];
+      try {
+        clock.tick(1000);
+        playlist.add(seekable('b', 2000) as unknown as Layer);
+        // Holds shorter than the skip delay: the clock falls 2.7 s behind
+        // the timer, which then wraps at 12 s before the snapshot ends.
+        for (let i = 0; i < 3; i++) {
+          a.blocked.next(BLOCK);
+          clock.tick(900);
+          a.blocked.next(undefined);
+          clock.tick(100);
+        }
+        for (let i = 0; i < 100 && played.length < 2; i++) {
+          clock.tick(TICK_MS);
+          times.push(playlist.time);
+        }
+
+        expect(names()).to.deep.equal(['a', 'b']);
+        const beforeB = times.slice(0, -1);
+        expect(
+          beforeB.every((time, i) => i === 0 || time >= beforeB[i - 1])
+        ).to.equal(true);
+        expect(played[1].at).to.be.within(12700, 12700 + 2 * TICK_MS);
+      } finally {
+        player.stop();
+      }
+    });
+
+    it('moves on to an appended layer when the last item of the pass is skipped', () => {
+      const a = seekable('a', 3000);
+      const b = seekable('b', 3000);
+      b.blocked.next(BLOCK);
+      const { playlist, player } = startPlayer([a, b]);
+      try {
+        clock.tick(1000);
+        playlist.add(seekable('c', 2000) as unknown as Layer);
+        // b is skipped at about 4 s, which wraps the playlist clock.
+        clock.tick(3500);
+
+        expect(names()).to.deep.equal(['a', 'c']);
+        expect(played[1].at).to.be.within(
+          3000 + BLOCKED_ITEM_SKIP_MS,
+          3000 + BLOCKED_ITEM_SKIP_MS + 2 * TICK_MS
+        );
+      } finally {
+        player.stop();
+      }
+    });
+
+    it('lets a held last item finish before moving on to an appended layer', () => {
+      const a = seekable('a', 3000);
+      const b = seekable('b', 3000);
+      const { playlist, player } = startPlayer([a, b]);
+      try {
+        clock.tick(1000);
+        playlist.add(seekable('c', 2000) as unknown as Layer);
+        clock.tick(4950);
+        // Held 50 ms before the end of the pass.
+        b.blocked.next(BLOCK);
+        clock.tick(800);
+        b.blocked.next(undefined);
+        expect(names()).to.deep.equal(['a', 'b']);
+
+        clock.tick(300);
+        expect(names()).to.deep.equal(['a', 'b', 'c']);
+        expect(played[2].at).to.be.within(6800, 6800 + 2 * TICK_MS);
+      } finally {
+        player.stop();
+      }
+    });
+
+    it('wraps at the length of a layer replaced on recovery', () => {
+      const a = seekable('a', 10000);
+      const { playlist, player } = startPlayer([a]);
+      const times: number[] = [];
+      player.on('time', (time: number) => times.push(time));
+      try {
+        clock.tick(1000);
+        const replacement = seekable('a', 7000) as unknown as Layer;
+        playlist.layers[0] = replacement;
+        playlist.emit('layer:replaced', a, replacement);
+        clock.tick(7000);
+
+        expect(Math.max(...times)).to.be.below(7000);
+      } finally {
+        player.stop();
+      }
+    });
   });
 });
 

@@ -16,6 +16,148 @@ The Castmill Quotas system manages resource limits for organizations and network
 └─────────────────────────────────────────────────────────────────┘
 ```
 
+## Network Device Limit
+
+Besides per-organization quotas, a network can limit the devices of all its
+organizations together: `networks.max_devices` (`nil` means no limit). It is
+checked on every device registration (`Castmill.Devices.create_device/1`),
+which locks the network row so concurrent registrations in different
+organizations cannot exceed it together.
+
+- Set it only from trusted code with `Castmill.Networks.set_device_limit/2`
+  (for example a licence subscription). It is not part of the network settings
+  changeset, so network admins cannot change it.
+- Lowering it below the current devices keeps them; no new devices can be
+  registered until the network is back under the limit.
+- Both limits apply: a registration needs room in the organization's `devices`
+  quota and under the network limit. A network can therefore share a pool of
+  devices among its organizations (high organization quotas) or assign each
+  organization its own share (organization quotas adding up to the limit).
+- The organization `devices` quota check locks the organization row
+  (`FOR NO KEY UPDATE`) until the device is inserted. Code that lowers an
+  organization's `devices` quota and refuses to go below the devices in use
+  (for example castmill-saas paid screens) must take the same lock before
+  counting the devices, so no registration slips in against the old quota.
+
+## Network Storage Limit
+
+`networks.max_storage_mb` (`nil` means no limit) caps the storage of all a
+network's organizations together: their media files and copied feed media.
+`Castmill.Quotas.check_storage/2` checks it together with the organization's
+`storage` quota; uploads, feed media copies and widget designer assets use
+it, and it returns `{:error, :quota_exceeded}` or
+`{:error, :network_storage_exceeded}`. Set it with
+`Castmill.Networks.set_storage_limit/2` (trusted code only, like the device
+limit); `Castmill.Quotas.get_network_storage_used/1` returns the bytes in use.
+
+### Storage quota lock and reservations
+
+A check alone is racy: two writers can both pass it and together exceed the
+limits. Every storage writer therefore checks again with
+`Castmill.Quotas.reserve_storage/2` inside the transaction that commits its
+usage. It takes `Castmill.Quotas.lock_storage/1` (a transaction advisory lock
+on the organization's network, or on the organization when it has none) and
+then runs `check_storage/2`, so writers in a network are serialized until the
+usage they add is committed.
+
+Lock order: `lock_storage/1` first takes the organization row lock
+(`Castmill.Organizations.lock_organization/1`, `FOR SHARE`), which must come
+before any lock on, or insert of, a row of the organization (media, files,
+widgets, widget asset locks). Deleting an organization locks it and then its
+rows (deleting a network locks its organizations, then the network), so a
+writer that locks a child row first can deadlock with it. Network deletion
+first takes its network's organization-set lock exclusively
+(`Castmill.Networks.lock_organization_set/2`); writers that lock a network's
+organizations (`NetworkAccess.lock_owners/2`) take it shared first, so an
+organization created after their locks cannot make them and a deletion wait
+on each other. Writers
+that need child-row locks before the storage check take
+`Organizations.lock_organization/1` explicitly at the start of the transaction
+(as `Castmill.Widgets.Authoring` does). Feed locks are the only exception and
+may come first, as deletion takes them first too. Only the advisory storage
+lock itself should be taken as late as possible.
+
+| Writer | Where the usage is committed under the lock |
+|--------|---------------------------------------------|
+| Media uploads | `Castmill.Resources.create_media/2` with `reserve_storage: bytes` |
+| Feed media copies | `Castmill.Feeds.Media` finalize (the stored copy is deleted if it no longer fits) |
+| Widget designer assets | `Castmill.Widgets.Authoring.put_asset/7` via `Packages.lock_assets(slugs, quota: org_id)` |
+| Clones' copies of ZIP-uploaded widget assets | `Castmill.Widgets.Authoring.clone/4` with `reserve_storage/2` (a `WidgetStoredAsset` row per copied directory) |
+
+Uploaded media has no files until it is transcoded, so `create_media` records
+the upload size in the media's `meta["upload_size"]`
+(`Quotas.upload_reservation_key/0`) and sets `medias.reserved_until`
+(`Quotas.upload_reservation_expiry/0`). Storage usage counts the upload size
+while the media is still `:uploading` or `:transcoding` and `reserved_until`
+has not passed (`Quotas.reserving_uploads/1`); once the media is `:ready` its
+files count instead (`:failed` media reserves nothing). `:ready` and `:failed`
+are terminal however they were set. Only the server sets the size,
+`reserved_until` and the status: a client-supplied size is dropped, and
+`Resources.update_media/2` (`Media.update_changeset/2`) accepts only the name,
+so ordinary media edits (which bump `updated_at`) neither extend nor revive a
+reservation.
+
+The reservation ends with one terminal transition, in a single transaction
+under the storage quota lock, for both the image and the video transcoder:
+
+- `Castmill.Resources.complete_media_transcode/3` inserts the transcoded file
+  records and sets the media `:ready` together (progress updates keep it
+  `:transcoding`, even at 100%), so no other writer sees neither or both.
+  The outputs can be larger than the upload, so after dropping the media's
+  own reservation it runs `Quotas.check_storage/2` on their total under the
+  same lock; if they do not fit, the media is set `:failed` instead, no file
+  records are stored, the stored outputs are deleted through
+  `Castmill.StorageCleanups`, and it returns `{:error,
+  :storage_quota_exceeded | :network_storage_exceeded}`.
+- `Castmill.Resources.fail_media_transcode/4` sets it `:failed`, via
+  `Castmill.Workers.Helpers.fail_transcode/4` once BullMQ will not retry the
+  job (an attempt that will be retried keeps the reservation). The transcoder
+  queues' BullMQ `on_failed` callback (`Helpers.on_transcode_failed/2`) also
+  fails the media when BullMQ fails a job without its processor returning,
+  for example a job that stalled too often.
+
+Both transitions clear `reserved_until`. A reservation whose transcoder has
+not reported progress for `Quotas.upload_reservation_ttl_hours/0` (24 hours;
+each `Resources.update_media_transcode/2` progress update renews
+`reserved_until`, and video progress is continuous) stops counting, so a lost
+job cannot block uploads forever. `Castmill.Workers.JobRecovery` uses the
+same rule: on startup and daily (from the maintenance job,
+`Castmill.Workers.FeedMediaCleanup`) it re-enqueues stuck media that still
+reserves storage and marks the rest `:failed`. Failure messages are cut to
+the column's 255 characters so a long decoder error can't stop the failure.
+
+Each transcoder output is tracked as a `"file"` storage cleanup with its
+`media_id` right after it is stored (`Helpers.track_outputs/3`): kept while
+the media is transcoding, then deleted unless a file record uses it, so the
+outputs of an attempt that fails for good, crashes, or whose media or
+organization is deleted are not left behind.
+
+Transcoders only change a media that still reserves storage
+(`Quotas.reserving_uploads/1`, used by `Resources.update_media_transcode/2`
+for the start, progress, completion and failure updates). A late job for a
+media that is already `:ready` or `:failed`, or whose reservation lapsed, is
+skipped, so it can never bring the media back and store files past the
+limits without reserving storage again.
+
+A cheap unlocked `check_storage/2` may still run first to refuse early
+(before uploading or downloading).
+
+## Changing Quotas
+
+The dashboard API (`/dashboard/organizations/:id/quotas`) is read-only; its
+retired write routes answer 405. Quotas are changed server-side only:
+
+- Phoenix Admin: an organization's **Quotas** tab sets or removes overrides
+  (`Castmill.Quotas.set_organization_quota/3`), and a network's **Limits** tab
+  sets its device and storage limits.
+- Code: `Castmill.Quotas` and `Castmill.Networks.set_device_limit/2` /
+  `set_storage_limit/2` (network tooling, SaaS add-ons).
+
+The dashboard cannot move an organization to another network or parent
+organization (only `name`, `logo_media_id`, `default_role` and
+`visibility_mode` are accepted there), so organizations cannot leave their
+network's limits.
+
 ## Core Modules
 
 ### Context Module
@@ -91,7 +233,8 @@ Castmill.Quotas.has_organization_enough_quota?(organization_id, resource, amount
 Castmill.Quotas.has_network_enough_quota?(network_id, resource, amount)
 
 # Get current usage for a resource (count for most resources, bytes for :storage;
-# storage includes media files and copied data feed media)
+# storage includes media files, copied data feed media and widget designer
+# assets, see WIDGET-AUTHORING.md)
 Castmill.Quotas.get_quota_used_for_organization(organization_id, schema_module)
 Castmill.Quotas.get_quota_used_for_organization(organization_id, :storage)
 ```

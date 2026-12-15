@@ -81,6 +81,9 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
+// Track the GPU status for the hardware capabilities.
+api.watchGpuInfo();
+
 // This method will be called when Electron has finished
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
@@ -170,8 +173,14 @@ file: app.whenReady().then(() => {
     api.reboot();
   });
 
-  ipcMain.handle(Action.UPDATE, () => {
-    return api.update();
+  ipcMain.handle(
+    Action.UPDATE,
+    (_event: IpcMainInvokeEvent, manifestUrl: string) => api.update(manifestUrl)
+  );
+
+  // Read synchronously by the preload script.
+  ipcMain.on(Action.GET_APP_INFO, (event) => {
+    event.returnValue = api.getAppInfo();
   });
 
   ipcMain.handle(Action.GET_MACHINE_GUID, () => {
@@ -247,6 +256,10 @@ file: app.whenReady().then(() => {
 
   ipcMain.handle(Action.GET_TELEMETRY, () => {
     return api.getTelemetry();
+  });
+
+  ipcMain.handle(Action.GET_HARDWARE_CAPABILITIES, () => {
+    return api.getHardwareCapabilities();
   });
 
   createWindow();

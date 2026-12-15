@@ -33,6 +33,48 @@ defmodule CastmillWeb.OrganizationInvitationTest do
   end
 
   describe "preview_invitation/2 - no auth required" do
+    test "invite, preview and resend retain a temporary membership duration", %{
+      conn: conn,
+      organization: organization
+    } do
+      response =
+        post(conn, ~p"/dashboard/organizations/#{organization.id}/invitations", %{
+          "email" => "temporary@example.com",
+          "role" => "member",
+          "membership_duration_seconds" => 10800
+        })
+
+      assert json_response(response, 201) == %{}
+      [invitation] = Organizations.list_invitations(%{organization_id: organization.id})
+      assert invitation.membership_duration_seconds == 10800
+
+      preview =
+        get(build_conn(), ~p"/dashboard/organizations_invitations/#{invitation.token}/preview")
+        |> json_response(200)
+
+      assert preview["membership_duration_seconds"] == 10800
+
+      resent =
+        post(
+          conn,
+          ~p"/dashboard/organizations/#{organization.id}/invitations/#{invitation.id}/resend"
+        )
+        |> json_response(200)
+
+      assert resent["data"]["membership_duration_seconds"] == 10800
+    end
+
+    test "rejects an unsupported duration", %{conn: conn, organization: organization} do
+      conn =
+        post(conn, ~p"/dashboard/organizations/#{organization.id}/invitations", %{
+          "email" => "invalid-duration@example.com",
+          "role" => "member",
+          "membership_duration_seconds" => 5
+        })
+
+      assert %{"membership_duration_seconds" => _} = json_response(conn, 422)["errors"]
+    end
+
     test "returns invitation details for valid token with non-existent user", %{
       conn: _conn,
       organization: organization
@@ -59,6 +101,7 @@ defmodule CastmillWeb.OrganizationInvitationTest do
                "organization_id" => organization.id,
                "status" => "invited",
                "expires_at" => DateTime.to_iso8601(invitation.expires_at),
+               "membership_duration_seconds" => nil,
                "user_exists" => false,
                "expired" => false
              }

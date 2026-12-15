@@ -1,0 +1,397 @@
+{
+  "id": "ticker",
+  "order": 5,
+  "name": "Ticker",
+  "description": "Messages scrolling in a bar, with a label.",
+  "aspect_ratio": "8:1",
+  "template": {
+    "type": "group",
+    "name": "root",
+    "fontScale": true,
+    "style": {
+      "position": "relative",
+      "width": "100%",
+      "height": "100%",
+      "overflow": "hidden",
+      "box-sizing": "border-box",
+      "font-family": "Helvetica, Arial, sans-serif",
+      "background": {
+        "key": "options.background",
+        "default": "#111827"
+      }
+    },
+    "components": [
+      {
+        "type": "group",
+        "name": "label",
+        "style": {
+          "position": "absolute",
+          "left": "0",
+          "top": "0",
+          "width": "22%",
+          "height": "100%",
+          "background": {
+            "key": "options.accent",
+            "default": "#dc2626"
+          },
+          "display": "flex",
+          "align-items": "center",
+          "justify-content": "center"
+        },
+        "components": [
+          {
+            "type": "text",
+            "name": "label-text",
+            "opts": {
+              "text": {
+                "key": "options.label",
+                "default": "NEWS"
+              },
+              "autofit": {
+                "maxSize": 50
+              }
+            },
+            "style": {
+              "width": "80%",
+              "height": "50%",
+              "flex-shrink": "0",
+              "color": "#ffffff",
+              "font-weight": "700",
+              "text-align": "center",
+              "white-space": "nowrap"
+            }
+          }
+        ]
+      },
+      {
+        "type": "group",
+        "name": "track",
+        "style": {
+          "position": "absolute",
+          "left": "22%",
+          "top": "0",
+          "width": "78%",
+          "height": "100%",
+          "overflow": "hidden"
+        },
+        "components": [
+          {
+            "type": "scroller",
+            "name": "messages",
+            "opts": {
+              "items": {
+                "key": "options.messages",
+                "default": []
+              },
+              "direction": "left",
+              "speed": {
+                "key": "options.speed",
+                "default": 120
+              },
+              "gap": "16em"
+            },
+            "style": {
+              "width": "100%",
+              "height": "100%"
+            },
+            "component": {
+              "type": "group",
+              "name": "message",
+              "style": {
+                "display": "flex",
+                "align-items": "center",
+                "height": "100%"
+              },
+              "components": [
+                {
+                  "type": "text",
+                  "name": "message-text",
+                  "opts": {
+                    "text": {
+                      "key": "$"
+                    }
+                  },
+                  "style": {
+                    "position": "relative",
+                    "font-size": "40em",
+                    "line-height": "1.2em",
+                    "color": {
+                      "key": "options.text_color",
+                      "default": "#ffffff"
+                    },
+                    "white-space": "nowrap"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "options_schema": {
+    "label": {
+      "type": "string",
+      "default": "NEWS",
+      "order": 1
+    },
+    "messages": {
+      "type": "list",
+      "items": "string",
+      "order": 2,
+      "default": [
+        "Welcome to our store",
+        "New arrivals every week",
+        "Ask our staff for help"
+      ]
+    },
+    "speed": {
+      "type": "number",
+      "default": 120,
+      "min": 20,
+      "max": 600,
+      "order": 3
+    },
+    "accent": {
+      "type": "color",
+      "default": "#dc2626",
+      "order": 4
+    },
+    "background": {
+      "type": "color",
+      "default": "#111827",
+      "order": 5
+    },
+    "text_color": {
+      "type": "color",
+      "default": "#ffffff",
+      "order": 6
+    }
+  },
+  "fixtures": [
+    {
+      "name": "Default",
+      "options": {},
+      "data": {}
+    }
+  ],
+  "translations": {
+    "en": {
+      "name": "Ticker",
+      "description": "Messages scrolling in a bar, with a label.",
+      "options": {
+        "label": {
+          "label": "Label"
+        },
+        "messages": {
+          "label": "Messages"
+        },
+        "speed": {
+          "label": "Scroll speed"
+        },
+        "accent": {
+          "label": "Accent color"
+        },
+        "background": {
+          "label": "Background"
+        },
+        "text_color": {
+          "label": "Text color"
+        }
+      }
+    },
+    "es": {
+      "name": "Teletipo",
+      "description": "Mensajes que se desplazan en una barra, con una etiqueta.",
+      "options": {
+        "label": {
+          "label": "Etiqueta"
+        },
+        "messages": {
+          "label": "Mensajes"
+        },
+        "speed": {
+          "label": "Velocidad de desplazamiento"
+        },
+        "accent": {
+          "label": "Color de acento"
+        },
+        "background": {
+          "label": "Fondo"
+        },
+        "text_color": {
+          "label": "Color del texto"
+        }
+      }
+    },
+    "sv": {
+      "name": "Nyhetsrad",
+      "description": "Meddelanden som rullar i en list, med en etikett.",
+      "options": {
+        "label": {
+          "label": "Etikett"
+        },
+        "messages": {
+          "label": "Meddelanden"
+        },
+        "speed": {
+          "label": "Rullningshastighet"
+        },
+        "accent": {
+          "label": "Accentfärg"
+        },
+        "background": {
+          "label": "Bakgrund"
+        },
+        "text_color": {
+          "label": "Textfärg"
+        }
+      }
+    },
+    "de": {
+      "name": "Laufband",
+      "description": "Nachrichten, die in einer Leiste durchlaufen, mit Beschriftung.",
+      "options": {
+        "label": {
+          "label": "Beschriftung"
+        },
+        "messages": {
+          "label": "Nachrichten"
+        },
+        "speed": {
+          "label": "Laufgeschwindigkeit"
+        },
+        "accent": {
+          "label": "Akzentfarbe"
+        },
+        "background": {
+          "label": "Hintergrund"
+        },
+        "text_color": {
+          "label": "Textfarbe"
+        }
+      }
+    },
+    "fr": {
+      "name": "Bandeau défilant",
+      "description": "Des messages qui défilent dans un bandeau, avec un libellé.",
+      "options": {
+        "label": {
+          "label": "Libellé"
+        },
+        "messages": {
+          "label": "Messages"
+        },
+        "speed": {
+          "label": "Vitesse de défilement"
+        },
+        "accent": {
+          "label": "Couleur d'accent"
+        },
+        "background": {
+          "label": "Arrière-plan"
+        },
+        "text_color": {
+          "label": "Couleur du texte"
+        }
+      }
+    },
+    "zh": {
+      "name": "滚动字幕",
+      "description": "在横条中滚动的消息，带标签。",
+      "options": {
+        "label": {
+          "label": "标签"
+        },
+        "messages": {
+          "label": "消息列表"
+        },
+        "speed": {
+          "label": "滚动速度"
+        },
+        "accent": {
+          "label": "强调色"
+        },
+        "background": {
+          "label": "背景"
+        },
+        "text_color": {
+          "label": "文字颜色"
+        }
+      }
+    },
+    "ar": {
+      "name": "شريط الأخبار",
+      "description": "رسائل تمرّ في شريط مع تسمية.",
+      "options": {
+        "label": {
+          "label": "التسمية"
+        },
+        "messages": {
+          "label": "الرسائل"
+        },
+        "speed": {
+          "label": "سرعة التمرير"
+        },
+        "accent": {
+          "label": "لون التمييز"
+        },
+        "background": {
+          "label": "الخلفية"
+        },
+        "text_color": {
+          "label": "لون النص"
+        }
+      }
+    },
+    "ko": {
+      "name": "뉴스 티커",
+      "description": "레이블과 함께 막대에서 흐르는 메시지입니다.",
+      "options": {
+        "label": {
+          "label": "레이블"
+        },
+        "messages": {
+          "label": "메시지 목록"
+        },
+        "speed": {
+          "label": "스크롤 속도"
+        },
+        "accent": {
+          "label": "강조 색상"
+        },
+        "background": {
+          "label": "배경"
+        },
+        "text_color": {
+          "label": "텍스트 색상"
+        }
+      }
+    },
+    "ja": {
+      "name": "ティッカー",
+      "description": "ラベル付きのバーで流れるメッセージ。",
+      "options": {
+        "label": {
+          "label": "ラベル"
+        },
+        "messages": {
+          "label": "メッセージ一覧"
+        },
+        "speed": {
+          "label": "スクロール速度"
+        },
+        "accent": {
+          "label": "アクセントカラー"
+        },
+        "background": {
+          "label": "背景"
+        },
+        "text_color": {
+          "label": "文字色"
+        }
+      }
+    }
+  },
+  "fonts": []
+}

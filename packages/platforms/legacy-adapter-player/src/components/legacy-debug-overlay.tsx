@@ -232,6 +232,7 @@ export const LegacyDebugOverlay: Component<LegacyDebugOverlayProps> = (
       );
 
       const optionalInfo: Array<[string, string | undefined]> = [
+        ['Build commit', info.appCommit],
         ['Environment version', info.environmentVersion],
         ['Chromium version', info.chromiumVersion],
         ['V8 version', info.v8Version],

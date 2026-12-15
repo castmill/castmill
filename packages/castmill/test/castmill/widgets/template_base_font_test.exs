@@ -22,8 +22,9 @@ defmodule Castmill.Widgets.TemplateBaseFontTest do
       assert Repo.get_by!(Widget, slug: slug).template["fontScale"] == true, slug
     end
 
-    # 1.8vmin was 19.44px on a 1080p player.
-    assert root_font_size("weather") == "1.944em"
+    # The redesigned weather template (RedesignWeatherWidget) is laid out
+    # directly in base-font em units.
+    assert root_font_size("weather") == "1em"
     assert Repo.get_by!(Widget, slug: "weather").template["fontScale"] == true
   end
 

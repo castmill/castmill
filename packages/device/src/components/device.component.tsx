@@ -7,7 +7,7 @@ import {
   onCleanup,
   onMount,
 } from 'solid-js';
-import { Device, Status } from '../classes/device';
+import { Device, Status, toError } from '../classes/device';
 import { RegisterComponent } from './register.component';
 import { PlayerComponent } from './player.component';
 import { ProgressBarComponent } from './progress-bar.component';
@@ -21,8 +21,7 @@ export function DeviceComponent(props: { device: Device }) {
     props.device.loginOrRegister().then(
       (value) => ({ value }),
       (error: unknown) => {
-        const failure =
-          error instanceof Error ? error : new Error(String(error));
+        const failure = toError(error);
         props.device.reportStartupError(failure);
         return { error: failure };
       }

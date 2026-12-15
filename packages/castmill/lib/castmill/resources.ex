@@ -18,6 +18,7 @@ defmodule Castmill.Resources do
   alias Castmill.Resources.PlaylistItem
   alias Castmill.Resources.Channel
   alias Castmill.Resources.ChannelEntry
+  alias Castmill.Resources.Creator
 
   alias Castmill.Devices.Device
 
@@ -44,15 +45,11 @@ defmodule Castmill.Resources do
       # Determine if the user has access to the media that belongs to the organization
       organization_id = resource.organization_id
 
-      ou =
-        Repo.get_by(Castmill.Organizations.OrganizationsUsers,
-          organization_id: organization_id,
-          user_id: user.id
-        )
+      ou = Castmill.Organizations.get_organizations_user(organization_id, user.id)
 
       type = Castmill.Protocol.Resource.type(resource)
 
-      if ou !== nil && ou.access in "#{type}:#{action}" do
+      if ou !== nil && Castmill.Organizations.has_access(organization_id, user.id, type, action) do
         {:ok, true}
       else
         # Not sure yet if we should test if use has access to this media through a team
@@ -137,13 +134,14 @@ defmodule Castmill.Resources do
   @doc """
   Creates a playlist
   """
-  def create_playlist(attrs \\ %{}) do
+  def create_playlist(attrs \\ %{}, opts \\ []) do
     organization_id = Map.get(attrs, "organization_id") || Map.get(attrs, :organization_id)
 
     # Check quota before creating the playlist
     with :ok <- check_resource_quota(organization_id, Playlist, :playlists) do
       %Playlist{}
       |> Playlist.changeset(attrs)
+      |> Creator.put(opts)
       |> Repo.insert()
     else
       {:error, :quota_exceeded} -> {:error, :quota_exceeded}
@@ -273,7 +271,7 @@ defmodule Castmill.Resources do
     # Take required fields from item and merge the modified widget data and other info
     result =
       item
-      |> Map.take([:id, :duration, :offset, :inserted_at, :updated_at])
+      |> Map.take([:id, :duration, :offset, :transition, :inserted_at, :updated_at])
       |> Map.merge(%{
         config: modified_widget_config_with_integration,
         widget: sanitized_widget
@@ -460,23 +458,21 @@ defmodule Castmill.Resources do
   defp format_integration_error(reason) when is_binary(reason), do: reason
   defp format_integration_error(_reason), do: "Unknown error"
 
-  # Apply default values from data_schema to the data map
-  defp apply_data_schema_defaults(data_schema, data) do
-    Enum.reduce(data_schema, data, fn {key, schema_def}, acc ->
-      case Map.get(acc, key) do
-        nil ->
-          # Field not set, apply default if available
-          case Map.get(schema_def, "default") do
-            nil -> acc
-            default -> Map.put(acc, key, default)
-          end
+  # Apply default values from data_schema to the data map. Shorthand fields
+  # (`"count" => "number"`) have no default, and a legacy JSON Schema
+  # (`%{"type" => "object", ...}`) has non-map top-level values: skip both.
+  defp apply_data_schema_defaults(data_schema, data)
+       when is_map(data_schema) and is_map(data) do
+    Enum.reduce(data_schema, data, fn
+      {key, %{"default" => default}}, acc when not is_nil(default) ->
+        if is_nil(Map.get(acc, key)), do: Map.put(acc, key, default), else: acc
 
-        _ ->
-          # Field already has a value
-          acc
-      end
+      _, acc ->
+        acc
     end)
   end
+
+  defp apply_data_schema_defaults(_data_schema, data), do: data
 
   # Attempts to fetch data on-demand for PULL integrations when no cached data exists
   # This is called from transform_item to ensure widgets show real data on first load
@@ -1093,13 +1089,14 @@ defmodule Castmill.Resources do
   @doc """
   Creates a layout.
   """
-  def create_layout(attrs \\ %{}) do
+  def create_layout(attrs \\ %{}, opts \\ []) do
     organization_id = Map.get(attrs, "organization_id") || Map.get(attrs, :organization_id)
 
     # Check quota before creating the layout
     with :ok <- check_resource_quota(organization_id, Layout, :layouts) do
       %Layout{}
       |> Layout.changeset(attrs)
+      |> Creator.put(opts)
       |> Repo.insert()
     else
       {:error, :quota_exceeded} -> {:error, :quota_exceeded}
@@ -1192,7 +1189,7 @@ defmodule Castmill.Resources do
       if is_nil(playlist) do
         Repo.rollback("Playlist not found")
       else
-        with :ok <- ensure_widget_available(playlist.organization_id, widget_id),
+        with :ok <- ensure_widget_available(playlist.organization_id, widget_id, options),
              {:ok, prev_item, next_item_id} <- get_prev_and_next_items(playlist_id, prev_item_id),
              # Validate circular references BEFORE creating the playlist item
              :ok <-
@@ -1291,9 +1288,10 @@ defmodule Castmill.Resources do
     end
   end
 
-  # Share-locks the widget so its scope cannot change before the item is committed.
-  defp ensure_widget_available(organization_id, widget_id) do
-    if Castmill.Widgets.available?(organization_id, widget_id, lock: true),
+  # Share-locks the widget so its scope cannot change before the item is committed
+  # (and the asset locks of what its options reference, `Widgets.share_lock_widget/2`).
+  defp ensure_widget_available(organization_id, widget_id, options) do
+    if Castmill.Widgets.available?(organization_id, widget_id, lock: true, references: options),
       do: :ok,
       else: {:error, :not_found}
   end
@@ -1656,16 +1654,6 @@ defmodule Castmill.Resources do
     })
   end
 
-  def list_resources(resource, %{organization_id: organization_id, filters: filters}) do
-    list_resources(resource, %{
-      organization_id: organization_id,
-      page: 1,
-      page_size: nil,
-      search: nil,
-      filters: filters
-    })
-  end
-
   def count_resources(
         resource,
         %{
@@ -1727,10 +1715,6 @@ defmodule Castmill.Resources do
     count_resources(resource, %{organization_id: organization_id, search: nil, filters: nil})
   end
 
-  def count_resources(resource, %{organization_id: organization_id, filters: filters}) do
-    count_resources(resource, %{organization_id: organization_id, search: nil, filters: filters})
-  end
-
   # Helper function to get the team join module and foreign key for a resource type
   defp get_team_join_info(resource) do
     case resource do
@@ -1764,19 +1748,338 @@ defmodule Castmill.Resources do
 
       iex> create_media(%{field: bad_value})
       {:error, %Ecto.Changeset{}}
-  """
-  def create_media(attrs \\ %{}) do
-    organization_id = Map.get(attrs, "organization_id") || Map.get(attrs, :organization_id)
 
-    # Check quota before creating the media
-    with :ok <- check_resource_quota(organization_id, Media, :medias) do
-      %Media{}
-      |> Media.changeset(attrs)
-      |> Repo.insert()
+  With `reserve_storage: bytes` (an upload about to be transcoded) the media
+  reserves that much storage until its files are stored
+  (`Castmill.Quotas.reserve_storage/2`), returning
+  `{:error, :storage_quota_exceeded}` or `{:error, :network_storage_exceeded}`
+  when it does not fit. `upload_uri: uri` records where the upload's input
+  was staged, so job recovery can transcode it again.
+  """
+  def create_media(attrs \\ %{}, opts \\ []) do
+    organization_id = Map.get(attrs, "organization_id") || Map.get(attrs, :organization_id)
+    bytes = opts[:reserve_storage]
+
+    Repo.transaction(fn ->
+      # Check quota before creating the media
+      with :ok <- check_resource_quota(organization_id, Media, :medias),
+           :ok <- reserve_media_storage(organization_id, bytes),
+           {:ok, media} <-
+             %Media{}
+             |> Media.changeset(attrs)
+             |> put_upload_reservation(bytes)
+             |> Ecto.Changeset.put_change(:upload_uri, opts[:upload_uri])
+             |> Creator.put(opts)
+             |> Repo.insert() do
+        media
+      else
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+  end
+
+  defp reserve_media_storage(_organization_id, nil), do: :ok
+
+  defp reserve_media_storage(organization_id, bytes) do
+    organization_id
+    |> Castmill.Quotas.reserve_storage(bytes)
+    |> media_storage_result()
+  end
+
+  defp media_storage_result({:error, :quota_exceeded}), do: {:error, :storage_quota_exceeded}
+  defp media_storage_result(result), do: result
+
+  # Only the server sets the reservation: a client-supplied one is dropped.
+  defp put_upload_reservation(changeset, bytes) do
+    key = Castmill.Quotas.upload_reservation_key()
+    meta = Map.delete(Ecto.Changeset.get_field(changeset, :meta) || %{}, key)
+
+    changeset =
+      if is_integer(bytes),
+        do:
+          Ecto.Changeset.put_change(
+            changeset,
+            :reserved_until,
+            Castmill.Quotas.upload_reservation_expiry()
+          ),
+        else: changeset
+
+    meta = if is_integer(bytes), do: Map.put(meta, key, bytes), else: meta
+
+    if meta == %{} and is_nil(Ecto.Changeset.get_field(changeset, :meta)),
+      do: changeset,
+      else: Ecto.Changeset.put_change(changeset, :meta, meta)
+  end
+
+  @doc """
+  Updates a media's transcoding `fields` (a keyword list such as
+  `status: :transcoding, status_message: "50"`; `upload_uri: uri` records the
+  job's staged input for a media that has none, in the same update) only while its upload still
+  reserves storage (`Castmill.Quotas.reserving_uploads/1`), so a job can never
+  bring back a media that is already `:ready` or `:failed`, or whose
+  reservation has lapsed, without reserving its storage again. Progress
+  renews the reservation; setting the media `:ready` or `:failed` ends it.
+  Renewals take the storage quota lock (`Castmill.Quotas.lock_storage/1`)
+  and check the expiry once they hold it, so a reservation that a concurrent
+  storage writer already counted as expired cannot come back. Callers ending
+  the reservation hold that lock already.
+
+  Renewals broadcast their `fields` on `"resource:media:<id>"` while still
+  holding the lock: the transitions ending the reservation take it too and
+  broadcast after committing, so a renewal can never be announced after the
+  media's final status.
+
+  Ending the reservation records the deletion of the media's staged input
+  (`Castmill.StorageCleanups`) in the same transaction; it runs with the
+  daily cleanups (`complete_media_transcode/3` and `fail_media_transcode/4`
+  run it right after committing).
+  Returns `:ok` or `{:error, :not_transcoding}`.
+  """
+  def update_media_transcode(media_id, fields) do
+    if fields[:status] in [:ready, :failed] do
+      Repo.transaction(fn ->
+        with {:ok, _cleanups} <- end_media_transcode(media_id, fields), do: :ok
+      end)
+      |> elem(1)
     else
-      {:error, :quota_exceeded} -> {:error, :quota_exceeded}
+      Repo.transaction(fn ->
+        organization_id =
+          Repo.one(from(m in Media, where: m.id == ^media_id, select: m.organization_id))
+
+        if organization_id, do: Castmill.Quotas.lock_storage(organization_id)
+
+        with {:ok, _upload_uri} <-
+               set_media_transcode(media_id, fields, Castmill.Quotas.upload_reservation_expiry()) do
+          # The staged input is internal: clients only get the status fields.
+          Phoenix.PubSub.broadcast(
+            Castmill.PubSub,
+            "resource:media:#{media_id}",
+            fields |> Keyword.delete(:upload_uri) |> Map.new()
+          )
+        end
+      end)
+      |> elem(1)
     end
   end
+
+  # The reserving check reads the clock when the query is built, so it must be
+  # built after taking the storage lock.
+  #
+  # `upload_uri: uri` among the `fields` records `uri` as the media's staged
+  # input when it has none (an upload queued before media recorded it), in
+  # the same update, so the input is released with the media's final status.
+  defp set_media_transcode(media_id, fields, reserved_until) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+    {input_uri, fields} = Keyword.pop(fields, :upload_uri)
+
+    from(m in Castmill.Quotas.reserving_uploads(Media), where: m.id == ^media_id)
+    |> put_missing_upload_uri(input_uri)
+    |> select([m], m.upload_uri)
+    |> Repo.update_all(
+      set: Keyword.merge(fields, updated_at: now, reserved_until: reserved_until)
+    )
+    |> case do
+      {1, [upload_uri]} -> {:ok, upload_uri}
+      {0, _} -> {:error, :not_transcoding}
+    end
+  end
+
+  # Sets a media `:ready` or `:failed` (`update_media_transcode/2`), which is
+  # never transcoded again, and records the deletion of its staged input in
+  # the same transaction, so a deletion of its organization committed right
+  # after can't miss it. Returns `{:ok, cleanup_ids}` to run once committed.
+  defp end_media_transcode(media_id, fields) do
+    with {:ok, upload_uri} <- set_media_transcode(media_id, fields, nil),
+         do: {:ok, record_staged_uploads([upload_uri])}
+  end
+
+  @doc """
+  Ends a media's transcoding successfully: stores its transcoded `files`
+  (`%{context => {uri, size, mimetype}}`) and sets it `:ready` in one
+  transaction under the storage quota lock (`Castmill.Quotas.lock_storage/1`),
+  so its files replace its upload reservation atomically. Only a media still
+  reserving storage can complete (`update_media_transcode/2`).
+
+  The files can be larger than the upload they replace, so they must fit in
+  the storage limits (`Castmill.Quotas.check_storage/2`, not counting the
+  media's own reservation); otherwise the media is set `:failed` instead and
+  the files are deleted (`Castmill.StorageCleanups`). The files are also
+  deleted when the media can no longer complete (it was deleted or failed, or
+  its reservation lapsed, while transcoding), unless a file record uses them.
+
+  Returns `{:ok, %{context => %Castmill.Files.File{}}}` or
+  `{:error, reason}` (`:storage_quota_exceeded` or
+  `:network_storage_exceeded` when the files do not fit, `:not_transcoding`
+  when the media can no longer complete).
+  """
+  def complete_media_transcode(media_id, organization_id, files) do
+    Repo.transaction(fn ->
+      Castmill.Quotas.lock_storage(organization_id)
+
+      cleanups =
+        case end_media_transcode(media_id, status: :ready, status_message: "100") do
+          {:ok, cleanups} -> cleanups
+          {:error, reason} -> Repo.rollback(reason)
+        end
+
+      total = files |> Map.values() |> Enum.map(&elem(&1, 1)) |> Enum.sum()
+
+      case Castmill.Quotas.check_storage(organization_id, total) do
+        :ok -> {store_transcoded_files(media_id, organization_id, files), cleanups}
+        error -> Repo.rollback({:exceeded, error})
+      end
+    end)
+    |> case do
+      {:error, {:exceeded, error}} ->
+        # Failed first, so no other completion of this media can store the
+        # same files after the cleanup checks that no file record uses them.
+        fail_media_transcode(
+          media_id,
+          organization_id,
+          "Not enough storage for the transcoded files"
+        )
+
+        delete_transcoded_files(organization_id, files)
+        media_storage_result(error)
+
+      {:error, :not_transcoding} = error ->
+        delete_transcoded_files(organization_id, files)
+        error
+
+      {:ok, {files, cleanups}} ->
+        Castmill.StorageCleanups.run_soon(cleanups)
+        {:ok, files}
+
+      result ->
+        result
+    end
+  end
+
+  # Deletes the uploaded files of a rejected completion
+  # (`Castmill.StorageCleanups`). Files that a file record still uses, such
+  # as the same outputs stored by a concurrent successful completion, are
+  # kept.
+  defp delete_transcoded_files(organization_id, files) do
+    files
+    |> Enum.map(fn {_context, {uri, _size, _mimetype}} ->
+      {"file", %{"uri" => uri, "organization_id" => organization_id}}
+    end)
+    |> Castmill.StorageCleanups.record()
+    |> Castmill.StorageCleanups.run_soon()
+  end
+
+  defp store_transcoded_files(media_id, organization_id, files) do
+    Map.new(files, fn {context, {uri, size, mimetype}} ->
+      attrs = %{
+        media_id: media_id,
+        name: "#{media_id}-#{context}",
+        uri: uri,
+        size: size,
+        organization_id: organization_id,
+        mimetype: mimetype
+      }
+
+      with {:ok, file} <- Castmill.Files.create_file(attrs),
+           {:ok, _} <- Castmill.Files.add_file_to_media(file.id, media_id, context) do
+        {context, file}
+      else
+        {:error, _reason} -> Repo.rollback("Failed to persist transcoded #{context} file")
+      end
+    end)
+  end
+
+  @doc """
+  Ends a media's transcoding with a failure: sets it `:failed` with `message`
+  under the storage quota lock, which releases its upload reservation, and
+  broadcasts the failure on `"resource:media:<id>"`. Only a media still
+  reserving storage can fail (`update_media_transcode/2`). Returns `:ok` or
+  `{:error, :not_transcoding}`.
+
+  The message is cut to the column's 255 codepoints: a longer one (such as a
+  decoder's error) must not stop the media from failing.
+
+  `upload_uri: uri` is the failed job's staged input: recorded (and so
+  released) for a media that has none, an upload queued before media
+  recorded it.
+  """
+  def fail_media_transcode(media_id, organization_id, message, opts \\ []) do
+    message = Castmill.Text.truncate_codepoints(message, 255)
+    fields = [status: :failed, status_message: message, upload_uri: opts[:upload_uri]]
+
+    Repo.transaction(fn ->
+      Castmill.Quotas.lock_storage(organization_id)
+
+      case end_media_transcode(media_id, fields) do
+        {:ok, cleanups} -> cleanups
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+    |> case do
+      {:ok, cleanups} ->
+        broadcast_media_failed(media_id, message)
+        Castmill.StorageCleanups.run_soon(cleanups)
+        :ok
+
+      error ->
+        error
+    end
+  end
+
+  @doc """
+  Broadcasts on `"resource:media:<id>"` that a media failed with `message`,
+  once that is committed. Only its status fields: internal ones, such as the
+  staged input, are never sent to clients.
+  """
+  def broadcast_media_failed(media_id, message) do
+    Phoenix.PubSub.broadcast(Castmill.PubSub, "resource:media:#{media_id}", %{
+      status: :failed,
+      status_message: message,
+      files: nil,
+      size: nil
+    })
+  end
+
+  defp put_missing_upload_uri(query, nil), do: query
+
+  defp put_missing_upload_uri(query, uri),
+    do: from(m in query, update: [set: [upload_uri: coalesce(m.upload_uri, type(^uri, :string))]])
+
+  @doc """
+  Deletes uploads' staged inputs (media `upload_uri`s) once nothing will
+  transcode them: their media is `:ready`, `:failed` or deleted, or was never
+  created. They are deleted as `"staged_upload"` cleanups
+  (`Castmill.StorageCleanups`), so a temporary storage error is retried
+  later instead of failing the caller or leaving the input behind.
+  """
+  def release_staged_uploads(uris) do
+    uris |> record_staged_uploads() |> Castmill.StorageCleanups.run_soon()
+  end
+
+  @doc """
+  Records the deletion of uploads' staged inputs (`release_staged_uploads/1`)
+  without running it, so it can be recorded in the transaction that sets
+  their media `:failed` or `:ready`. Returns the cleanup ids, to pass to
+  `Castmill.StorageCleanups.run_soon/1` once committed.
+  """
+  def record_staged_uploads(uris) do
+    Castmill.StorageCleanups.record(
+      for uri <- uris, not is_nil(uri), do: {"staged_upload", %{"uri" => uri}}
+    )
+  end
+
+  @doc """
+  Deletes an upload's staged input (a media's `upload_uri`: a `file://` path
+  or an `s3://` object). Use `release_staged_uploads/1`, which retries
+  failed deletions.
+  """
+  def delete_staged_upload("file://" <> path), do: File.rm(path)
+
+  def delete_staged_upload("s3://" <> bucket_and_key) do
+    [bucket, key] = String.split(bucket_and_key, "/", parts: 2)
+    ExAws.S3.delete_object(bucket, key) |> ExAws.request()
+  end
+
+  def delete_staged_upload(_uri), do: :ok
 
   @doc """
     Updates a media. Note that only the name of a media can be updated, the rest
@@ -1848,14 +2151,27 @@ defmodule Castmill.Resources do
         from(f in Castmill.Files.File, where: f.id in ^file_ids)
         |> Repo.delete_all()
 
-        # Delete the media itself
+        # Delete the media itself, recording the deletion of its staged input
+        # in the same transaction so a crash after committing can't leave it
+        # behind with nothing tracking it.
         case Repo.delete(media) do
-          {:ok, struct} -> struct
+          {:ok, struct} -> {struct, record_staged_uploads([struct.upload_uri])}
           {:error, changeset} -> raise "Failed to delete media: #{inspect(changeset)}"
         end
       end)
+      |> case do
+        {:ok, {deleted, cleanups}} ->
+          Castmill.StorageCleanups.run_soon(cleanups)
+          {:ok, deleted}
+
+        error ->
+          error
+      end
     end
   end
+
+  @doc "Deletes a file's stored object (local disk or S3)."
+  def delete_stored_file(%Castmill.Files.File{} = file), do: delete_file_from_storage(file)
 
   defp delete_file_from_storage(%Castmill.Files.File{uri: uri, organization_id: organization_id}) do
     case Application.get_env(:castmill, :file_storage) do
@@ -1927,9 +2243,10 @@ defmodule Castmill.Resources do
       iex> create_channel(%{field: bad_value})
       {:error, %Ecto.Changeset{}}
   """
-  def create_channel(attrs \\ %{}) do
+  def create_channel(attrs \\ %{}, opts \\ []) do
     %Channel{}
     |> Channel.changeset(attrs)
+    |> Creator.put(opts)
     |> Repo.insert()
   end
 
@@ -1951,7 +2268,7 @@ defmodule Castmill.Resources do
     channel_ids = Enum.map(channels, & &1.id)
     today = DateTime.to_date(now)
 
-    current_playlist_names =
+    current_playlists =
       from(entry in ChannelEntry,
         join: playlist in assoc(entry, :playlist),
         where:
@@ -1965,7 +2282,7 @@ defmodule Castmill.Resources do
       |> Repo.all()
       |> Enum.reduce(%{}, fn {entry, playlist_name}, names ->
         if channel_entry_active_at?(entry, now) do
-          Map.put(names, entry.channel_id, playlist_name)
+          Map.put(names, entry.channel_id, {entry.playlist_id, playlist_name})
         else
           names
         end
@@ -1974,12 +2291,17 @@ defmodule Castmill.Resources do
     Enum.map(channels, fn channel ->
       default_playlist_name = channel.playlist && channel.playlist.name
 
+      {current_id, current_name, scheduled} =
+        case Map.fetch(current_playlists, channel.id) do
+          {:ok, {id, name}} -> {id, name, true}
+          :error -> {channel.default_playlist_id, default_playlist_name, false}
+        end
+
       channel
       |> Map.put(:default_playlist_name, default_playlist_name)
-      |> Map.put(
-        :current_playlist_name,
-        Map.get(current_playlist_names, channel.id, default_playlist_name)
-      )
+      |> Map.put(:current_playlist_name, current_name)
+      |> Map.put(:current_playlist_id, current_id)
+      |> Map.put(:scheduled, scheduled)
     end)
   end
 
@@ -2150,16 +2472,6 @@ defmodule Castmill.Resources do
       page_size: nil,
       search: nil,
       filters: nil
-    })
-  end
-
-  def list_layouts(%{organization_id: organization_id, filters: filters}) do
-    list_layouts(%{
-      organization_id: organization_id,
-      page: 1,
-      page_size: nil,
-      search: nil,
-      filters: filters
     })
   end
 

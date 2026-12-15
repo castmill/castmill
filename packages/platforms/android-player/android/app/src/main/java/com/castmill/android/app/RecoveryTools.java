@@ -15,4 +15,8 @@ public class RecoveryTools {
     public static synchronized boolean reboot(){
         return RootTools.reboot();
     }
+
+    public static synchronized boolean shutdown(){
+        return RootTools.shutdown();
+    }
 }

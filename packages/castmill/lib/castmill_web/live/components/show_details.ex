@@ -1,7 +1,6 @@
 defmodule CastmillWeb.Live.Admin.Show do
   use CastmillWeb, :html
 
-  use Phoenix.Component
   import CastmillWeb.CoreComponents
 
   import CastmillWeb.Live.Admin.Table

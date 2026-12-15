@@ -186,6 +186,33 @@ describe('MemoryCache', () => {
     expect(await cache.get(third)).toBeDefined();
   });
 
+  it('keeps maxItems bounded when an evicted file cannot be deleted', async () => {
+    const urls = ['a', 'b', 'c', 'd', 'e'].map(
+      (name) => `https://castmill.test/${name}`
+    );
+    const storage = new StorageMockup(
+      Object.fromEntries(urls.map((url) => [url, url]))
+    );
+    const cache = new MemoryCache(storage, 2);
+    await cache.init();
+    const first = await cache.set(urls[0], ItemType.Media, 'text/plain');
+    await cache.set(urls[1], ItemType.Media, 'text/plain');
+    const deleteFile = storage.deleteFile.bind(storage);
+    vi.spyOn(storage, 'deleteFile').mockImplementation(async (cachedUrl) => {
+      if (cachedUrl === first?.cachedUrl) throw new Error('removeFile failed');
+      return deleteFile(cachedUrl);
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    for (const url of urls.slice(2)) {
+      await expect(
+        cache.set(url, ItemType.Media, 'text/plain')
+      ).resolves.toBeDefined();
+    }
+
+    expect(await cache.count(ItemType.Media)).toBeLessThanOrEqual(2);
+  });
+
   it('fetches channel JSON and widget code through memory-backed resources', async () => {
     vi.stubGlobal('indexedDB', undefined);
     const dataUrl = 'https://castmill.test/channels';
@@ -359,5 +386,32 @@ describe('MemoryCache', () => {
     ).rejects.toThrow('Native remove failed');
     expect(store).toHaveBeenCalledTimes(1);
     expect(await cache.get(first)).toBeDefined();
+  });
+
+  it('sums items and bytes per type in one consistent pass', async () => {
+    const storage = new StorageMockup({});
+    const urls = Array.from(
+      { length: 5 },
+      (_, i) => `https://castmill.test/medias/${i}.mp4`
+    );
+    urls.forEach((url, i) => {
+      storage.files[url] = {
+        url: `http://127.0.0.1:9080/castmill-cache/${i}.mp4`,
+        size: 10 * (i + 1),
+        sourceUrl: url,
+      };
+    });
+    const cache = new MemoryCache(storage);
+    await cache.init();
+
+    // Reads move items to the end of the map; they must not change the totals.
+    const [usage] = await Promise.all([
+      cache.usage(ItemType.Media),
+      cache.get(urls[0]),
+      cache.get(urls[1]),
+    ]);
+
+    expect(usage).toEqual({ items: 5, bytes: 150 });
+    expect(await cache.usage(ItemType.Data)).toEqual({ items: 0, bytes: 0 });
   });
 });

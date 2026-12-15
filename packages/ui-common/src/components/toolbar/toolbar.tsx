@@ -2,14 +2,14 @@
 import {
   createSignal,
   createUniqueId,
-  For,
+  Index,
   Show,
   JSX,
   onCleanup,
 } from 'solid-js';
 import { FaSolidMagnifyingGlass, FaSolidSliders } from 'solid-icons/fa';
 
-import { Switch } from '../switch/switch';
+import { FilterChip } from '../filter-chip/filter-chip';
 import { IconWrapper } from '../icon-wrapper';
 import { usePhoneLayout } from '../../hooks/useMediaQuery';
 
@@ -26,6 +26,8 @@ export interface Filter {
 interface ToolBarProps {
   title?: string | (() => string);
   titleActions?: JSX.Element; // Rendered on the same row as the title
+  /** A short explanation of the page, under the title. */
+  description?: string | (() => string);
   filters?: Filter[];
   onFilterChange?: (filters: Filter[]) => void;
   actions?: JSX.Element | (() => JSX.Element);
@@ -104,6 +106,10 @@ export function ToolBar(props: ToolBarProps) {
 
   const getTitle = () =>
     typeof props.title === 'function' ? props.title() : props.title;
+  const getDescription = () =>
+    typeof props.description === 'function'
+      ? props.description()
+      : props.description;
 
   // On phones the filters and secondary actions collapse behind a toggle so
   // that search and the primary action fit on one row.
@@ -127,6 +133,9 @@ export function ToolBar(props: ToolBarProps) {
           </Show>
           <Show when={props.titleActions}>{props.titleActions}</Show>
         </div>
+      </Show>
+      <Show when={getDescription()}>
+        <p class="toolbar-description">{getDescription()}</p>
       </Show>
       <div class="toolbar-row" classList={{ compact: compact() }}>
         <div class="toolbar-left">
@@ -167,22 +176,25 @@ export function ToolBar(props: ToolBarProps) {
               data-testid="toolbar-filters"
             >
               <Show when={hasFilters()}>
-                <div class="filter-container">
-                  <For each={filters()}>
+                <div
+                  class="filter-container"
+                  role="group"
+                  aria-label={getFiltersLabel()}
+                >
+                  <Index each={filters()}>
                     {(filter) => (
-                      <Switch
-                        name={filter.name}
-                        key={filter.key}
-                        isActive={filter.isActive}
+                      <FilterChip
+                        name={filter().name}
+                        isActive={filter().isActive}
                         disabled={
                           (props.requireOneActiveFilter ?? true) &&
-                          filter.isActive &&
+                          filter().isActive &&
                           filters().filter((f) => f.isActive).length === 1
                         }
-                        onToggle={() => toggleFilter(filter.key)}
+                        onToggle={() => toggleFilter(filter().key)}
                       />
                     )}
-                  </For>
+                  </Index>
                 </div>
               </Show>
 

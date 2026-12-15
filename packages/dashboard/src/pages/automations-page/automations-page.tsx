@@ -9,6 +9,7 @@ import {
 import { useSearchParams } from '@solidjs/router';
 import { BsPlus, BsEye } from 'solid-icons/bs';
 import { AiOutlineDelete } from 'solid-icons/ai';
+import { TbBolt } from 'solid-icons/tb';
 import {
   Button,
   Column,
@@ -20,6 +21,9 @@ import {
   TableViewRef,
   useToast,
   tableCardLabels,
+  TableCardContent,
+  EntityCardField,
+  EntityCardIcon,
 } from '@castmill/ui-common';
 
 import { store } from '../../store/store';
@@ -34,6 +38,8 @@ import { AutomationEditor } from './automation-editor';
 import { EnabledToggle } from './enabled-toggle';
 import { loadPlaylistNames, referencedPlaylistIds } from './playlist-names';
 import { ruleSummary } from './registry';
+import { QuotaIndicator } from '../../components/quota-indicator';
+import { QuotasService, ResourceQuota } from '../../services/quotas.service';
 import { useSummaryContext } from './summary-context';
 
 import styles from './automations.module.scss';
@@ -68,6 +74,7 @@ const AutomationsPage: Component = () => {
   const [showCreate, setShowCreate] = createSignal(false);
   const [newName, setNewName] = createSignal('');
   const [creating, setCreating] = createSignal(false);
+  const [quota, setQuota] = createSignal<ResourceQuota | null>(null);
 
   let tableRef: TableViewRef<number, Automation> | undefined;
   const reload = () => tableRef?.reloadData();
@@ -101,7 +108,35 @@ const AutomationsPage: Component = () => {
     )
   );
 
-  const fetchData = async ({ page, search }: FetchDataOptions) => {
+  // Only the latest request may set the quota: an older response (for
+  // example the one before a create) must not overwrite a newer one.
+  let quotaRequest = 0;
+  const loadQuota = async () => {
+    const organizationId = orgId();
+    if (!organizationId) return;
+    const request = ++quotaRequest;
+    try {
+      const next = await QuotasService.getResourceQuota(
+        organizationId,
+        'automations'
+      );
+      if (request === quotaRequest) setQuota(next);
+    } catch (error) {
+      console.error('Failed to load the automations quota:', error);
+    }
+  };
+  createEffect(
+    on(orgId, () => {
+      setQuota(null);
+      loadQuota();
+    })
+  );
+  const isQuotaReached = () => {
+    const q = quota();
+    return !!q && q.used >= q.total;
+  };
+
+  const fetchData = async ({ page, search, sortOptions }: FetchDataOptions) => {
     const organizationId = orgId();
     if (!organizationId) return { data: [], count: 0 };
     try {
@@ -109,6 +144,7 @@ const AutomationsPage: Component = () => {
         search,
         page: page.num,
         pageSize: page.size,
+        sort: sortOptions,
       });
       loadPlaylistNames(
         organizationId,
@@ -159,6 +195,7 @@ const AutomationsPage: Component = () => {
       setShowCreate(false);
       setNewName('');
       toast.success(t('automations.created', { name }));
+      loadQuota();
       await reload();
       setEditing(automation);
     } catch (error) {
@@ -178,6 +215,7 @@ const AutomationsPage: Component = () => {
     try {
       await AutomationsService.remove(organizationId, automation.id);
       toast.success(t('automations.deleted', { name: automation.name }));
+      loadQuota();
       if (editing()?.id === automation.id) setEditing(null);
       await reload();
     } catch (error) {
@@ -203,7 +241,12 @@ const AutomationsPage: Component = () => {
       return <span class={styles.muted}>{t('automations.noRules')}</span>;
     return (
       <div class={styles.rulesCell}>
-        <span>{ruleSummary(rules[0], summaryContext())}</span>
+        <span
+          class={styles.ruleSummary}
+          title={ruleSummary(rules[0], summaryContext())}
+        >
+          {ruleSummary(rules[0], summaryContext())}
+        </span>
         <Show when={rules.length > 1}>
           <span class={styles.muted}>
             {t('automations.moreRules', { count: rules.length - 1 })}
@@ -213,8 +256,50 @@ const AutomationsPage: Component = () => {
     );
   };
 
+  const enabledToggle = (automation: Automation) => (
+    <EnabledToggle
+      checked={automation.enabled}
+      label={t('automations.toggleEnabled', { name: automation.name })}
+      disabled={!canUpdate()}
+      onChange={(enabled) => toggleEnabled(automation, enabled)}
+    />
+  );
+
+  // Compact mobile card: first rule, enabled toggle · next firing · targets
+  const automationCard = (automation: Automation): TableCardContent => {
+    const rules = automation.rules || [];
+    const devices = automation.devices?.length || 0;
+    const channels = automation.channels?.length || 0;
+    return {
+      visual: (
+        <EntityCardIcon
+          icon={TbBolt}
+          tone={automation.enabled ? 'success' : 'neutral'}
+        />
+      ),
+      subtitle:
+        rules.length === 0
+          ? t('automations.noRules')
+          : rules.length > 1
+            ? `${ruleSummary(rules[0], summaryContext())} ${t('automations.moreRules', { count: rules.length - 1 })}`
+            : ruleSummary(rules[0], summaryContext()),
+      meta: [
+        enabledToggle(automation),
+        automation.enabled ? (
+          <EntityCardField label={t('automations.columns.nextFiring')}>
+            {formatFiring(automation.next_firing)}
+          </EntityCardField>
+        ) : (
+          t('automations.disabled')
+        ),
+        devices + channels > 0 &&
+          t('automations.assignmentsDetail', { devices, channels }),
+      ],
+    };
+  };
+
   const columns = (): Column<number, Automation>[] => [
-    { key: 'name', title: () => t('common.name') },
+    { key: 'name', title: () => t('common.name'), sortable: true },
     {
       key: 'rules',
       title: () => t('automations.columns.rules'),
@@ -238,14 +323,8 @@ const AutomationsPage: Component = () => {
     {
       key: 'enabled',
       title: () => t('automations.enabled'),
-      render: (automation) => (
-        <EnabledToggle
-          checked={automation.enabled}
-          label={t('automations.toggleEnabled', { name: automation.name })}
-          disabled={!canUpdate()}
-          onChange={(enabled) => toggleEnabled(automation, enabled)}
-        />
-      ),
+      sortable: true,
+      render: enabledToggle,
     },
     {
       key: 'next_firing',
@@ -289,27 +368,42 @@ const AutomationsPage: Component = () => {
           </div>
         }
       >
-        <p class={styles.pageDescription}>{t('automations.description')}</p>
         <TableView<number, Automation>
           title={t('automations.title')}
           resource="automations"
           params={[searchParams, setSearchParams]}
           fetchData={fetchData}
+          initialSortOptions={{ key: 'name', direction: 'ascending' }}
           ref={(ref) => (tableRef = ref)}
           toolbar={{
+            description: () => t('automations.description'),
             searchPlaceholder: t('common.search'),
             mainAction: (
-              <Button
-                label={t('automations.new')}
-                icon={BsPlus}
-                color="primary"
-                disabled={!canCreate()}
-                onClick={() => setShowCreate(true)}
-              />
+              <div class={styles.mainAction}>
+                <Show when={quota()}>
+                  <QuotaIndicator
+                    used={quota()!.used}
+                    total={quota()!.total}
+                    resourceName={t('automations.title')}
+                    compact
+                  />
+                </Show>
+                <Button
+                  label={t('automations.new')}
+                  icon={BsPlus}
+                  color="primary"
+                  disabled={!canCreate() || isQuotaReached()}
+                  title={
+                    isQuotaReached() ? t('automations.quotaReached') : undefined
+                  }
+                  onClick={() => setShowCreate(true)}
+                />
+              </div>
             ),
           }}
           table={{
             cardLabels,
+            card: automationCard,
             columns,
             actions,
             actionsLabel: () => t('common.actions'),

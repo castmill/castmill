@@ -1,24 +1,43 @@
-import { fireEvent, render, screen } from '@solidjs/testing-library';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@solidjs/testing-library';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Maintainance } from './maintainance';
+import { createAndromoteController } from './andromote-controller';
 import { DevicesService } from '../services/devices.service';
 
-vi.mock('@castmill/ui-common', async (importOriginal) => ({
-  SectionCard: (await importOriginal<typeof import('@castmill/ui-common')>())
-    .SectionCard,
-  useToast: () => ({ error: vi.fn(), success: vi.fn() }),
-}));
+vi.mock('@castmill/ui-common', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@castmill/ui-common')>();
+  return {
+    SectionCard: actual.SectionCard,
+    ConfirmDialog: actual.ConfirmDialog,
+    Notice: actual.Notice,
+    formatBytes: actual.formatBytes,
+    useToast: () => ({ error: vi.fn(), success: vi.fn() }),
+  };
+});
 
 vi.mock('../services/devices.service', () => ({
   DevicesService: {
     sendCommand: vi.fn().mockResolvedValue(undefined),
+    getPlayerUpdates: vi
+      .fn()
+      .mockResolvedValue({ configured: false, app: null, firmware: null }),
     updateDevice: vi.fn().mockResolvedValue(undefined),
+    getAndromote: vi
+      .fn()
+      .mockResolvedValue({ installation: null, session: null }),
   },
 }));
 
-const t = (key: string) =>
+const t = (key: string, params?: Record<string, string>) =>
+  (params?.version ? `${key} ${params.version}` : undefined) ||
   (
-    ({
+    {
       'devices.maintenance.run': 'Run',
       'devices.maintenance.edit': 'Edit',
       'devices.maintenance.enableForOneHour': 'Enable for one hour',
@@ -42,33 +61,76 @@ const t = (key: string) =>
         'Check updates description',
       'devices.maintenance.updateFirmwareDescription':
         'Update firmware description',
-    }) as Record<string, string>
-  )[key] || key;
+    } as Record<string, string>
+  )[key] ||
+  key;
 
-const renderMaintenance = (capabilities?: {
-  restart?: boolean;
-  reboot?: boolean;
-  update?: boolean;
-  updateFirmware?: boolean;
-}) =>
-  render(() => (
-    <Maintainance
-      baseUrl="/api"
-      organizationId="organization-1"
-      device={
-        {
-          id: 'device-1',
-          online: true,
-          info: capabilities ? { capabilities } : undefined,
-        } as any
-      }
-      t={t}
-    />
-  ));
+const renderMaintenance = (
+  capabilities?: {
+    restart?: boolean;
+    reboot?: boolean;
+    update?: boolean;
+    updateFirmware?: boolean;
+    remote_management?: boolean;
+  },
+  onManageRemote?: () => void
+) =>
+  render(() => {
+    const andromote = createAndromoteController({
+      baseUrl: '/api',
+      organizationId: 'organization-1',
+      deviceId: 'device-1',
+      canRemoteAccess: true,
+      t,
+    });
+    return (
+      <Maintainance
+        baseUrl="/api"
+        organizationId="organization-1"
+        device={
+          {
+            id: 'device-1',
+            online: true,
+            info: capabilities ? { capabilities } : undefined,
+          } as any
+        }
+        andromote={andromote}
+        onManageRemote={onManageRemote}
+        t={t}
+      />
+    );
+  });
 
 describe('Maintainance', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('shows a remote management shortcut after the action groups', async () => {
+    const onManageRemote = vi.fn();
+    renderMaintenance({ remote_management: true }, onManageRemote);
+    expect(await screen.findByTestId('andromote-status')).toHaveTextContent(
+      'devices.andromote.status.not_installed'
+    );
+    expect(screen.queryByText('devices.andromote.notInstalledHint')).toBeNull();
+    const titles = screen
+      .getAllByRole('heading', { level: 3 })
+      .map((heading) => heading.textContent);
+    expect(titles.indexOf('devices.andromote.title')).toBeGreaterThan(
+      titles.indexOf('devices.maintenance.systemGroup')
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'devices.andromote.manage' })
+    );
+    expect(onManageRemote).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    renderMaintenance({ reboot: true });
+    await waitFor(() =>
+      expect(DevicesService.getAndromote).toHaveBeenCalledTimes(2)
+    );
+    await Promise.resolve();
+    expect(screen.queryByText('devices.andromote.title')).toBeNull();
   });
 
   it('disables optional actions until the player reports support', () => {
@@ -161,6 +223,35 @@ describe('Maintainance', () => {
         'update_firmware'
       );
     });
+  });
+
+  it('shows whether newer app and firmware versions are available', async () => {
+    vi.mocked(DevicesService.getPlayerUpdates).mockResolvedValueOnce({
+      configured: true,
+      app: { current: '1.2.0', latest: '1.3.0', available: true },
+      firmware: { current: '03.30.85', latest: '03.30.85', available: false },
+    });
+    renderMaintenance({ update: true, updateFirmware: true });
+
+    const app = await screen.findByTestId(
+      'maintenance-device-1-update_app-update'
+    );
+    expect(app.textContent).toBe('devices.maintenance.updateAvailable 1.3.0');
+    expect(app.classList.contains('available')).toBe(true);
+    expect(
+      screen.getByTestId('maintenance-device-1-update_firmware-update')
+        .textContent
+    ).toBe('devices.maintenance.upToDate 03.30.85');
+    expect(DevicesService.getPlayerUpdates).toHaveBeenCalledWith(
+      '/api',
+      'device-1'
+    );
+  });
+
+  it('does not look for updates the player cannot install', () => {
+    renderMaintenance({ restart: true });
+
+    expect(DevicesService.getPlayerUpdates).not.toHaveBeenCalled();
   });
 
   it('keeps supported actions disabled while the device is offline', () => {

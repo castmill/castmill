@@ -3,6 +3,7 @@ import {
   JsonWidget,
   JsonWidgetConfig,
   JsonPlaylistItem,
+  JsonPlaylistSettings,
 } from '@castmill/player';
 
 import { SortOptions, HttpError, Choice } from '@castmill/ui-common';
@@ -48,7 +49,7 @@ type HandleResponseOptions = {
 export interface PlaylistUpdate {
   name: string;
   description: string;
-  settings?: {
+  settings?: JsonPlaylistSettings & {
     aspect_ratio?: {
       width: number;
       height: number;

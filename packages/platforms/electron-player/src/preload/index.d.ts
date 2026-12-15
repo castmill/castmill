@@ -5,19 +5,29 @@ import {
   StoreOptions,
   StoreFileReturnValue,
 } from '@castmill/cache';
-import { TelemetryData } from '@castmill/device';
+import { HardwareCapabilities, TelemetryData } from '@castmill/device';
 
 export interface ApplicationAPI {
   relaunch: () => void;
   quit: () => void;
   shutdown: () => void;
   reboot: () => void;
-  update: () => Promise<void>;
+  /** Installs the version of an update manifest.json and restarts. */
+  update: (manifestUrl: string) => Promise<void>;
   getMachineGUID: () => Promise<string>;
   setItem: (key: string, value: string) => void;
   getItem: (key: string) => Promise<string>;
   deleteItem: (key: string) => void;
   getTelemetry: () => Promise<TelemetryData>;
+  getHardwareCapabilities: () => Promise<HardwareCapabilities>;
+}
+
+export interface AppInfo {
+  version: string;
+  /** The build's platform on the update host, e.g. linux-x64. */
+  platform?: string;
+  /** Whether the app can install updates. */
+  updatable: boolean;
 }
 
 interface OsInfo {
@@ -47,5 +57,6 @@ declare global {
     osInfo: OsInfo;
     hardwareInfo: () => Promise<string>;
     fsApi: FsApi;
+    appInfo: AppInfo;
   }
 }

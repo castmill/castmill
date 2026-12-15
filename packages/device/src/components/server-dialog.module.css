@@ -1,0 +1,94 @@
+/* Device UI: fixed dark colours like the menu (players have no theme). */
+.overlay {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1000001;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: rgba(0, 0, 0, 0.6);
+  font-family: sans-serif;
+}
+
+.dialog {
+  box-sizing: border-box;
+  width: 32em;
+  max-width: 92vw;
+  padding: 1.25em;
+  border: 1px solid #484848;
+  border-radius: 0.5em;
+  background-color: #1e1e1e;
+  color: #d3d3d3;
+  text-align: left;
+}
+
+.title {
+  margin: 0 0 0.5em;
+  font-size: 1.25em;
+  color: #fff;
+}
+
+.description {
+  margin: 0 0 1em;
+  font-size: 0.9em;
+  color: #9a9a9a;
+}
+
+.input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.6em;
+  border: 2px solid #484848;
+  border-radius: 0.3em;
+  background-color: #121212;
+  color: #fff;
+  font-size: 1em;
+}
+
+.input:focus {
+  border-color: #7171de;
+  outline: none;
+}
+
+.error {
+  margin: 0.5em 0 0;
+  font-size: 0.85em;
+  color: #ff6b6b;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 1.25em;
+}
+
+.button {
+  min-width: 6em;
+  min-height: 2.75em;
+  margin-left: 0.75em;
+  padding: 0.5em 1em;
+  border: 2px solid #484848;
+  border-radius: 0.3em;
+  background-color: #2a2a2a;
+  color: #d3d3d3;
+  font-size: 1em;
+  cursor: pointer;
+}
+
+.button:focus {
+  border-color: #7171de;
+  outline: none;
+}
+
+.primary {
+  background-color: #4a4ab8;
+  color: #fff;
+}
+
+.button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

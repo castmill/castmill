@@ -12,7 +12,17 @@ interface for different platforms.
 The registration QR code opens the dashboard and carries the pincode through login
 to the device registration form. Set `VITE_DASHBOARD_URL` when building the device
 package to use a custom dashboard URL (for example, `http://localhost:3000`).
-When unset, it uses the current origin.
+When unset, it uses the current origin if a phone can open it (an http(s)
+origin other than `localhost` or a loopback address); players served from the
+device itself, such as Android and webOS builds, then show only the pincode.
+This URL belongs to the default (or
+fixed) server; a server selected from the server list shows its own
+`dashboardUrl`, or only the pincode when it has none. The player page hosted by
+the Castmill server (`/device`) always connects to that server and offers no
+server selection, because other servers only accept their own player origins.
+It saves that server on startup and removes credentials saved for another
+server. It uses the server's `DASHBOARD_URL` environment variable for the QR
+code; without it, the page shows only the pincode.
 
 ## Playback orientation
 

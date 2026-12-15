@@ -11,6 +11,8 @@ import {
 } from 'solid-js';
 
 import {
+  createdByColumn,
+  createdByMeta,
   Button,
   IconButton,
   Modal,
@@ -29,6 +31,8 @@ import {
   detailUrlOptions,
   closeDetailUrl,
   tableCardLabels,
+  TableCardContent,
+  EntityCardIcon,
   filtersLabel,
 } from '@castmill/ui-common';
 import {
@@ -398,6 +402,17 @@ const LayoutsPage: Component<AddonComponentProps> = (props) => {
     }
   };
 
+  // Compact mobile card: aspect ratio · zones · updated
+  const layoutCard = (item: JsonLayout): TableCardContent => ({
+    visual: <EntityCardIcon icon={BsGrid} />,
+    meta: [
+      item.aspect_ratio,
+      t('layouts.zonesCount', { count: item.zones?.zones?.length || 0 }),
+      item.updated_at && <Timestamp value={item.updated_at} mode="relative" />,
+      createdByMeta(item, t('common.createdBy')),
+    ],
+  });
+
   // Use function to make columns reactive to i18n changes
   const columns = () =>
     [
@@ -432,6 +447,7 @@ const LayoutsPage: Component<AddonComponentProps> = (props) => {
             '-'
           ),
       },
+      createdByColumn(t('common.createdBy')),
     ] as Column<JsonLayout>[];
 
   // Use function to make actions reactive to i18n changes
@@ -457,6 +473,7 @@ const LayoutsPage: Component<AddonComponentProps> = (props) => {
         fetchData={fetchData}
         ref={setRef}
         toolbar={{
+          description: () => t('pageDescriptions.layouts'),
           filtersLabel: filtersLabel(t),
           searchPlaceholder: t('common.search'),
           mainAction: (
@@ -510,6 +527,7 @@ const LayoutsPage: Component<AddonComponentProps> = (props) => {
         )}
         table={{
           cardLabels: tableCardLabels(t),
+          card: layoutCard,
           columns,
           actions,
           actionsLabel: t('common.actions'),

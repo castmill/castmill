@@ -8,6 +8,7 @@ defmodule Castmill.Widgets do
   alias Castmill.Repo
   alias Castmill.Protocol.Access
   alias Castmill.Widgets.AssetStorage
+  alias Castmill.Widgets.Packages
   alias Castmill.Widgets.Widget
   alias Castmill.Widgets.WidgetConfig
   alias Castmill.Widgets.WidgetOrganization
@@ -51,19 +52,30 @@ defmodule Castmill.Widgets do
 
   @doc """
   Lists the widgets available to an organization (see `available_query/1`).
+
+  Unpublished widgets (designer drafts that were never published) are left out
+  unless `params` has `drafts: true` (the organization's widget list).
   """
   def list_available_widgets(organization_id, params \\ %{}) do
     organization_id
     |> available_query()
+    |> published_unless_drafts(params)
     |> list_from(params)
     |> Enum.map(&put_access(&1, organization_id))
   end
 
   @doc """
-  Counts the widgets available to an organization.
+  Counts the widgets available to an organization (same `drafts` option).
   """
   def count_available_widgets(organization_id, params \\ %{}),
-    do: organization_id |> available_query() |> count_from(params)
+    do:
+      organization_id
+      |> available_query()
+      |> published_unless_drafts(params)
+      |> count_from(params)
+
+  defp published_unless_drafts(query, %{drafts: true}), do: query
+  defp published_unless_drafts(query, _params), do: where(query, [widget: w], w.published)
 
   defp list_from(query, %{
          page: page,
@@ -359,9 +371,13 @@ defmodule Castmill.Widgets do
 
   @doc """
   Gets a widget by id if it is available to the organization, otherwise nil.
+
+  Pass `lock: true` inside a transaction to hold a share lock on the widget row
+  (see `available?/3`), so the access read stays valid until the transaction ends.
   """
-  def get_available_widget(organization_id, widget_id) do
+  def get_available_widget(organization_id, widget_id, opts \\ []) do
     with {:ok, id} <- cast_widget_id(widget_id),
+         _ <- share_lock(id, opts),
          %Widget{} = widget <-
            organization_id |> available_query() |> where([w], w.id == ^id) |> Repo.one() do
       widget |> sanitize_widget_assets() |> put_access(organization_id)
@@ -387,22 +403,23 @@ defmodule Castmill.Widgets do
   def get_available_widget_by_slug(_organization_id, _slug), do: nil
 
   @doc """
-  Whether a widget is available to an organization.
+  Whether an organization can use a widget (e.g. in a playlist): it is available
+  to the organization and published.
 
   Pass `lock: true` inside a transaction to hold a share lock on the widget row, so a
-  concurrent scope change cannot revoke it before dependent rows are written.
+  concurrent scope change cannot revoke it before dependent rows are written, and
+  `references:` with the values those rows will hold (`share_lock_widget/2`).
   """
   def available?(organization_id, widget_id, opts \\ []) do
     case cast_widget_id(widget_id) do
       {:ok, id} ->
-        # Lock first, in its own statement: a scope change holds the row FOR UPDATE, and
-        # the availability check below then runs with a fresh snapshot that includes it.
-        if Keyword.get(opts, :lock) do
-          from(w in Widget, where: w.id == ^id, lock: "FOR SHARE", select: w.id) |> Repo.one()
-        end
+        share_lock(id, opts)
 
         query =
-          organization_id |> available_query() |> where([w], w.id == ^id) |> select([w], w.id)
+          organization_id
+          |> available_query()
+          |> where([w], w.id == ^id and w.published)
+          |> select([w], w.id)
 
         Repo.one(query) != nil
 
@@ -413,14 +430,19 @@ defmodule Castmill.Widgets do
 
   @doc """
   Gets a widget owned by the organization (organization scope), otherwise nil.
+
+  Pass `lock: :share` (or `:update`) inside a transaction to lock the widget row
+  as it is read, so its ownership (changed by `set_widget_scope/2`, which locks
+  the row for update) stays valid until the transaction ends. A concurrent scope
+  change is waited for and the ownership checked on the row it left.
   """
-  def get_organization_widget(organization_id, widget_id) do
+  def get_organization_widget(organization_id, widget_id, opts \\ []) do
     with {:ok, id} <- cast_widget_id(widget_id),
          {:ok, organization_id} <- Ecto.UUID.cast(organization_id),
          %Widget{} = widget <-
-           Repo.one(
-             from(w in Widget, where: w.id == ^id and w.organization_id == ^organization_id)
-           ) do
+           from(w in Widget, where: w.id == ^id and w.organization_id == ^organization_id)
+           |> lock_row(opts[:lock])
+           |> Repo.one() do
       widget |> sanitize_widget_assets() |> put_access(organization_id)
     else
       _ -> nil
@@ -447,6 +469,33 @@ defmodule Castmill.Widgets do
 
   def scope(%Widget{}), do: "unassigned"
 
+  defp lock_row(query, :share), do: lock(query, "FOR SHARE")
+  defp lock_row(query, :update), do: lock(query, "FOR UPDATE")
+  defp lock_row(query, nil), do: query
+
+  # Lock first, in its own statement: a scope change holds the row FOR UPDATE, and
+  # the availability check after it then runs with a fresh snapshot that includes it.
+  defp share_lock(id, opts) do
+    if Keyword.get(opts, :lock), do: share_lock_widget(id, opts[:references])
+  end
+
+  @doc """
+  Holds, until the transaction ends, a share lock on the widget row (it waits for
+  a new version or scope change, which lock it for update) for a write of rows
+  (e.g. playlist item options) using it. Takes the shared asset locks of the
+  widget's slug and of the owners of the asset directories `references` (the
+  values to be written) first, in the lock order of their exclusive holders
+  (`Castmill.Widgets.Packages.lock_assets/2`: assets, then widget row), as the
+  write will take them for directories it newly references.
+  """
+  def share_lock_widget(id, references \\ nil) do
+    slug = from(w in Widget, where: w.id == ^id, select: w.slug) |> Repo.one()
+    owners = references |> Packages.asset_dirs() |> Enum.map(&Packages.key_owner/1)
+    Packages.lock_assets([slug | owners], share: true)
+
+    from(w in Widget, where: w.id == ^id, lock: "FOR SHARE", select: w.id) |> Repo.one()
+  end
+
   defp cast_widget_id(id) when is_integer(id), do: {:ok, id}
 
   defp cast_widget_id(id) when is_binary(id) do
@@ -461,8 +510,12 @@ defmodule Castmill.Widgets do
   @doc """
   Creates a widget owned by an organization. Scope fields in `attrs` are ignored, so
   an uploaded package cannot declare itself a system or network widget.
+
+  Options: `published: false` creates it unpublished, hidden from playlists until
+  its first publish (`Castmill.Widgets.Authoring`); `mode: :savepoint` inserts in
+  a savepoint, so a failed insert (e.g. a taken name) leaves the transaction usable.
   """
-  def create_organization_widget(organization_id, attrs) do
+  def create_organization_widget(organization_id, attrs, opts \\ []) do
     attrs =
       Map.drop(
         attrs,
@@ -470,7 +523,7 @@ defmodule Castmill.Widgets do
           [:is_system, :network_id, :organization_id, :restricted]
       )
 
-    %Widget{}
+    %Widget{published: Keyword.get(opts, :published, true)}
     |> Widget.changeset(attrs)
     |> Widget.scope_changeset(%{
       is_system: false,
@@ -478,7 +531,7 @@ defmodule Castmill.Widgets do
       organization_id: organization_id,
       restricted: false
     })
-    |> Repo.insert()
+    |> Repo.insert(Keyword.take(opts, [:mode]))
   end
 
   @doc """
@@ -496,21 +549,47 @@ defmodule Castmill.Widgets do
 
   Fails with `{:error, {:in_use, organization_ids}}` if organizations that use the
   widget in their playlists would lose access, so existing playlists never reference
-  widgets their organization cannot use.
+  widgets their organization cannot use, and with `{:error, :not_found}` if the widget
+  no longer exists.
   """
-  def set_widget_scope(%Widget{} = widget, attrs) do
-    Repo.transaction(fn ->
-      lock_widget!(widget.id)
-      widget = Repo.get!(Widget, widget.id)
+  def set_widget_scope(%Widget{} = widget, attrs), do: set_widget_scope(widget, attrs, 3)
 
-      with {:ok, updated} <- widget |> Widget.scope_changeset(attrs) |> Repo.update(),
+  defp set_widget_scope(widget, attrs, attempts) do
+    Repo.transaction(fn ->
+      # Deleting an organization or a network locks it before its widgets:
+      # lock the current and the new owners first (`NetworkAccess.lock_owners/2`)
+      # and start again (when not in an outer transaction) if another transfer
+      # moved the widget meanwhile.
+      with %Widget{} = current <- Repo.get(Widget, widget.id),
+           new = Widget.scope_changeset(current, attrs),
+           :ok <-
+             Castmill.Widgets.NetworkAccess.lock_owners(
+               [current.organization_id, Ecto.Changeset.get_field(new, :organization_id)],
+               [current.network_id, Ecto.Changeset.get_field(new, :network_id)]
+             ),
+           %Widget{} = widget <-
+             Repo.one(from(w in Widget, where: w.id == ^widget.id, lock: "FOR UPDATE")),
+           true <- owners(widget) == owners(current) || {:error, :scope_changed},
+           {:ok, updated} <- widget |> Widget.scope_changeset(attrs) |> Repo.update(),
            :ok <- ensure_users_keep_access(updated) do
         updated
       else
+        nil -> Repo.rollback(:not_found)
         {:error, reason} -> Repo.rollback(reason)
       end
     end)
+    |> case do
+      {:error, :scope_changed} when attempts > 1 ->
+        if Repo.in_transaction?(),
+          do: {:error, :scope_changed},
+          else: set_widget_scope(widget, attrs, attempts - 1)
+
+      result ->
+        result
+    end
   end
+
+  defp owners(%Widget{} = widget), do: {widget.organization_id, widget.network_id}
 
   @doc """
   Enables a restricted system or network widget for an organization. Network widgets
@@ -845,12 +924,7 @@ defmodule Castmill.Widgets do
 
     try do
       Repo.transaction(fn ->
-        from(w in Widget,
-          where: w.id == ^widget_config.widget_id,
-          lock: "FOR SHARE",
-          select: w.id
-        )
-        |> Repo.one()
+        share_lock_widget(widget_config.widget_id, [options, data])
 
         changeset =
           widget_config
@@ -1158,6 +1232,26 @@ defmodule Castmill.Widgets do
   """
   def change_widget(%Widget{} = widget, attrs \\ %{}) do
     Widget.changeset(widget, attrs)
+  end
+
+  @doc """
+  Gets a config of the given widget whose playlist belongs to the organization,
+  otherwise nil (also for IDs that are not UUIDs).
+  """
+  def get_organization_widget_config(organization_id, widget_id, widget_config_id) do
+    with {:ok, organization_id} <- Ecto.UUID.cast(organization_id),
+         {:ok, widget_config_id} <- Ecto.UUID.cast(widget_config_id) do
+      from(wc in WidgetConfig,
+        join: pi in assoc(wc, :playlist_item),
+        join: p in assoc(pi, :playlist),
+        where:
+          wc.id == ^widget_config_id and wc.widget_id == ^widget_id and
+            p.organization_id == ^organization_id
+      )
+      |> Repo.one()
+    else
+      :error -> nil
+    end
   end
 
   @doc """

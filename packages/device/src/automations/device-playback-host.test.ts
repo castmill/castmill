@@ -43,7 +43,10 @@ const setup = () => {
     }),
     playerGlobals: () => ({ target: 'poster' as const }),
     clearPlayback: vi.fn(),
-    enqueueProgramming: vi.fn(async (_json: JsonPlaylist) => undefined),
+    enqueueProgramming: vi.fn(
+      async (_json: JsonPlaylist, _channel?: string) => undefined
+    ),
+    onContentQueued: vi.fn(),
     wake: vi.fn(),
   };
   const host = new DevicePlaybackHost(deps);
@@ -77,7 +80,7 @@ describe('DevicePlaybackHost', () => {
   it('plays an interruption `plays` times and resumes after the interrupted item', async () => {
     const { host, deps, player, queue, layers } = setup();
     const channel = playlist(10, 3);
-    const globals = host.programmingGlobals(channel);
+    const globals = host.programmingGlobals(channel, 'Lobby');
     globals.onItemStart!({ playlistId: 10, index: 1, count: 3 });
     // Items of nested playlists are ignored.
     globals.onItemStart!({ playlistId: 99, index: 0, count: 1 });
@@ -102,6 +105,8 @@ describe('DevicePlaybackHost', () => {
     expect(itemIds(deps.enqueueProgramming.mock.calls[0][0])).toEqual([
       3, 1, 2,
     ]);
+    // Resumed programming keeps the channel that scheduled it.
+    expect(deps.enqueueProgramming.mock.calls[0][1]).toBe('Lobby');
     // Resuming twice is a no-op.
     host.resumeProgramming();
     expect(deps.enqueueProgramming).toHaveBeenCalledTimes(1);
@@ -116,6 +121,23 @@ describe('DevicePlaybackHost', () => {
     host.resumeProgramming();
     expect(deps.enqueueProgramming).not.toHaveBeenCalled();
     expect(deps.wake).toHaveBeenCalled();
+  });
+
+  it('notifies the shell after enqueueing and before playing an interruption', async () => {
+    const { host, deps, player, queue } = setup();
+    queue.length = 0;
+    queue.add.mockImplementation(() => {
+      queue.length++;
+    });
+    deps.onContentQueued.mockImplementation(() => {
+      expect(queue.length).toBe(1);
+      expect(player.play).not.toHaveBeenCalled();
+    });
+    const done = host.playInterruption(playlist(5, 1), 1, new AbortFlag());
+    await settle();
+    expect(deps.onContentQueued).toHaveBeenCalledTimes(1);
+    player.emit('completed');
+    await done;
   });
 
   it('wakes programming when resuming fails', async () => {

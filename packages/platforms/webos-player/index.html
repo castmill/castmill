@@ -12,28 +12,66 @@
         margin: 0;
         background: #000;
       }
-      #webos-boot {
+      /* Startup screen, shared by this boot placeholder and PlayerFrame. It
+         matches @castmill/device's progress screen, which follows it. */
+      .webos-startup {
         position: fixed;
         top: 0;
         right: 0;
         bottom: 0;
         left: 0;
+        z-index: 10000;
         display: flex;
+        flex-direction: column;
         align-items: center;
         justify-content: center;
+        box-sizing: border-box;
+        padding: 2em;
+        background: #000;
+        color: #d9d9d9;
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        text-align: center;
       }
-      #webos-boot div {
+      .webos-startup__track {
+        position: relative;
+        overflow: hidden;
         width: 20em;
         max-width: 80vw;
         height: 0.375em;
+        border-radius: 0.1875em;
         background: #222;
       }
-      #webos-boot div::after {
-        content: '';
-        display: block;
+      /* Indeterminate: the step durations are unknown. */
+      .webos-startup__track div {
         width: 35%;
         height: 100%;
+        border-radius: 0.1875em;
         background: #4a7cff;
+        -webkit-animation: webos-startup-slide 1.4s ease-in-out infinite;
+        animation: webos-startup-slide 1.4s ease-in-out infinite;
+      }
+      .webos-startup__label {
+        margin-top: 1em;
+        color: #888;
+        font-size: 0.875em;
+        letter-spacing: 0.02em;
+      }
+      @-webkit-keyframes webos-startup-slide {
+        from {
+          -webkit-transform: translateX(-100%);
+        }
+        to {
+          -webkit-transform: translateX(286%);
+        }
+      }
+      @keyframes webos-startup-slide {
+        from {
+          transform: translateX(-100%);
+        }
+        to {
+          transform: translateX(286%);
+        }
       }
     </style>
 
@@ -46,7 +84,10 @@
   </head>
   <body>
     <noscript>You need to enable JavaScript to run this app.</noscript>
-    <div id="webos-boot"><div></div></div>
+    <div id="webos-boot" class="webos-startup" role="status">
+      <div class="webos-startup__track"><div></div></div>
+      <div class="webos-startup__label">Starting player</div>
+    </div>
     <div id="root"></div>
 
     <script src="/src/index.tsx" type="module"></script>

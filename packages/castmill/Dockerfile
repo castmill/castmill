@@ -11,9 +11,17 @@
 #   - https://pkgs.org/ - resource for finding needed packages
 #   - Ex: hexpm/elixir:1.17.1-erlang-26.2.5-debian-bullseye-20240612-slim
 #
-ARG ELIXIR_VERSION=1.17.1
-ARG OTP_VERSION=26.2.5
-ARG DEBIAN_VERSION=bullseye-20240612-slim
+# Build it from the repository root: the backend compiles in the template lint
+# rule table shared with the player (packages/player/.../lint/rules.json).
+#
+#   docker build -f packages/castmill/Dockerfile .
+#
+# OTP 29 on Debian trixie (OpenSSL 3.5): outgoing TLS connections prefer the
+# post-quantum hybrid X25519MLKEM768 key exchange, falling back to classical
+# groups when the other side doesn't support it. OpenSSL 3.0 (bookworm) can't.
+ARG ELIXIR_VERSION=1.20.5
+ARG OTP_VERSION=29.1.3
+ARG DEBIAN_VERSION=trixie-20261123-slim
 
 ARG BUILDER_IMAGE="hexpm/elixir:${ELIXIR_VERSION}-erlang-${OTP_VERSION}-debian-${DEBIAN_VERSION}"
 ARG RUNNER_IMAGE="debian:${DEBIAN_VERSION}"
@@ -24,8 +32,9 @@ FROM ${BUILDER_IMAGE} as builder
 RUN apt-get update -y && apt-get install -y build-essential git \
     && apt-get clean && rm -f /var/lib/apt/lists/*_*
 
-# prepare build dir
-WORKDIR /app
+# prepare build dir, keeping the monorepo layout so the backend finds
+# ../player/src/widgets/template/lint/rules.json
+WORKDIR /app/packages/castmill
 
 # install hex + rebar
 RUN mix local.hex --force && \
@@ -35,21 +44,23 @@ RUN mix local.hex --force && \
 ENV MIX_ENV="prod"
 
 # install mix dependencies
-COPY mix.exs mix.lock ./
+COPY packages/castmill/mix.exs packages/castmill/mix.lock ./
 RUN mix deps.get --only $MIX_ENV
 RUN mkdir config
 
 # copy compile-time config files before we compile dependencies
 # to ensure any relevant config change will trigger the dependencies
 # to be re-compiled.
-COPY config/config.exs config/${MIX_ENV}.exs config/
+COPY packages/castmill/config/config.exs packages/castmill/config/${MIX_ENV}.exs config/
 RUN mix deps.compile
 
-COPY priv priv
+COPY packages/castmill/priv priv
 
-COPY lib lib
+COPY packages/castmill/lib lib
 
-COPY assets assets
+COPY packages/player/src/widgets/template/lint/rules.json /app/packages/player/src/widgets/template/lint/rules.json
+
+COPY packages/castmill/assets assets
 
 # compile assets
 RUN mix assets.deploy
@@ -58,9 +69,9 @@ RUN mix assets.deploy
 RUN mix compile
 
 # Changes to config/runtime.exs don't require recompiling the code
-COPY config/runtime.exs config/
+COPY packages/castmill/config/runtime.exs config/
 
-COPY rel rel
+COPY packages/castmill/rel rel
 RUN mix release
 
 # start a new build stage so that the final image will only contain
@@ -68,7 +79,7 @@ RUN mix release
 FROM ${RUNNER_IMAGE}
 
 RUN apt-get update -y && \
-  apt-get install -y libstdc++6 openssl libncurses5 locales ca-certificates \
+  apt-get install -y libstdc++6 openssl libncurses6 locales ca-certificates \
   && apt-get clean && rm -f /var/lib/apt/lists/*_*
 
 # Set the locale
@@ -85,7 +96,7 @@ RUN chown nobody /app
 ENV MIX_ENV="prod"
 
 # Only copy the final release from the build stage
-COPY --from=builder --chown=nobody:root /app/_build/${MIX_ENV}/rel/castmill ./
+COPY --from=builder --chown=nobody:root /app/packages/castmill/_build/${MIX_ENV}/rel/castmill ./
 
 USER nobody
 

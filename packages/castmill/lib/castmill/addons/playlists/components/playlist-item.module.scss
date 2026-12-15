@@ -6,6 +6,17 @@
 
   /*  margin-top: 1em; */
 
+  // The transition tab and its card hover as one shape.
+  &:has(> .playlist-item:hover) :global([data-transition-tab]),
+  &:has(:global([data-transition-tab]):hover) > .playlist-item {
+    border-color: var(--cm-text-tertiary);
+    background-color: var(--cm-bg-elevated-secondary);
+  }
+
+  &:has(> .playlist-item:hover) :global([data-transition-tab]) {
+    border-bottom-color: transparent;
+  }
+
   .playlist-item {
     display: flex;
     flex-wrap: wrap;

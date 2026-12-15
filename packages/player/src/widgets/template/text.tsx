@@ -19,19 +19,11 @@ import { ComponentAnimation, applyAnimations } from './animation';
 import { BaseComponentProps } from './interfaces/base-component-props';
 import { PlayerGlobals } from '../../interfaces/player-globals.interface';
 import {
+  AutoFitOpts,
+  autoFitText,
   observeTextContainerResize,
   observeTextContentChanges,
 } from './text-autofit';
-interface AutoFitOpts {
-  // Base size of the text (in em). Used if the text fits in the container.
-  baseSize?: number;
-
-  // Maximum size the text can have (in em)
-  maxSize?: number;
-
-  // Minimum size the text can have (in em) before scroll is enabled.
-  minSize?: number;
-}
 
 /**
  * Declares a text that users can replace per playlist item (in-place editing).
@@ -233,7 +225,14 @@ interface TextProps extends BaseComponentProps {
   opts: TextComponentOptions;
 }
 
-export const Text: Component<TextProps> = (props) => {
+export const Text: Component<TextProps> = (input) => {
+  // JSX option getters otherwise re-resolve every binding on every access.
+  const options = createMemo(() => input.opts);
+  const props = mergeProps(input, {
+    get opts() {
+      return options();
+    },
+  });
   let textRef: HTMLDivElement | undefined;
   const [textElement, setTextElement] = createSignal<HTMLDivElement>();
   let timelineItem: TimelineItem | undefined;
@@ -287,6 +286,7 @@ export const Text: Component<TextProps> = (props) => {
   });
 
   const resetScrollTimeline = () => {
+    const wasScrolling = scrollTimeline !== undefined;
     if (timelineItem) {
       props.timeline.remove(timelineItem);
       timelineItem = undefined;
@@ -298,7 +298,7 @@ export const Text: Component<TextProps> = (props) => {
     }
 
     const element = textRef;
-    if (!element) {
+    if (!element || !wasScrolling) {
       return;
     }
 
@@ -420,15 +420,16 @@ export const Text: Component<TextProps> = (props) => {
       };
 
       fitText();
-      animationFrame = requestAnimationFrame(() => {
-        fitText();
-      });
-      stopObservingResize = observeTextContainerResize(textRef, () => {
-        fitText();
-      });
-      contentObserver = observeTextContentChanges(textRef, () => {
-        fitText();
-      });
+      const requestFit = () => {
+        if (animationFrame !== undefined) return;
+        animationFrame = requestAnimationFrame(() => {
+          animationFrame = undefined;
+          fitText();
+        });
+      };
+      requestFit();
+      stopObservingResize = observeTextContainerResize(textRef, requestFit);
+      contentObserver = observeTextContentChanges(textRef, requestFit);
     }
 
     props.onReady();
@@ -460,95 +461,6 @@ export const Text: Component<TextProps> = (props) => {
     </div>
   );
 };
-
-const limits = {
-  max: 10,
-};
-
-const maxNumIterations = 10;
-const tolerance = 0.001;
-
-function autoFitText(div: HTMLDivElement, options: AutoFitOpts): number {
-  if (!div || !div.textContent) {
-    return 0;
-  }
-
-  const textElement = div;
-  textElement.style.overflowWrap = 'normal';
-
-  const setSize = function (size: number) {
-    textElement.style.fontSize = `${size}em`;
-  };
-
-  const containerElement = div.parentElement;
-  if (!containerElement) {
-    const fallbackSize = options.baseSize ?? 1;
-    setSize(fallbackSize);
-    return fallbackSize;
-  }
-
-  const containerRect = getLogicalSize(containerElement);
-  const maxHeight = containerRect.height;
-  const maxWidth = containerRect.width;
-  if (maxWidth === 0 || maxHeight === 0) {
-    // Container not yet sized - use baseSize as fallback
-    if (options.baseSize) {
-      setSize(options.baseSize);
-      return options.baseSize;
-    }
-    // Default to 1em if no baseSize specified
-    setSize(1);
-    return 1;
-  }
-
-  const fits = () => {
-    const { height, width } = getLogicalSize(textElement);
-    return height <= maxHeight && width <= maxWidth;
-  };
-
-  if (options.baseSize) {
-    setSize(options.baseSize);
-    if (fits()) {
-      return options.baseSize;
-    }
-  }
-
-  let l = 0;
-  let r = options.maxSize || limits.max;
-
-  let count = 0;
-  let lastSize = 0;
-  let lastSmallerSize = 0;
-  while (r - l > tolerance && count < maxNumIterations) {
-    count++;
-    const size = (l + r) / 2;
-
-    lastSize = size;
-
-    setSize(size);
-
-    if (fits()) {
-      // Make the text larger
-      l = size;
-      lastSmallerSize = size;
-    } else {
-      // Make the text smaller
-      r = size;
-    }
-  }
-
-  if (!fits()) {
-    lastSize = lastSmallerSize;
-    setSize(lastSmallerSize);
-  }
-
-  // If the height of the text is too small, we could enable scrolling (using GSAP for the animation)
-  if (options.minSize && lastSize < options.minSize) {
-    setSize(options.minSize);
-  }
-
-  return lastSize;
-}
 
 function createElementFromHTML(htmlString: string) {
   const div = document.createElement('div');

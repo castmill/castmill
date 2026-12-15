@@ -30,6 +30,8 @@ defmodule Castmill.DevicesTest do
                })
 
       assert Devices.list_devices(%{organization_id: organization.id}) == [device]
+      assert Devices.get_device(device.id).autorecover_until == ~U[9999-12-31 23:59:59Z]
+      assert {:ok, _} = Devices.recover_device(device.hardware_id, "128.2.3.1")
     end
 
     for availability <- [:available, :restricted, :hidden, :missing] do
@@ -242,7 +244,8 @@ defmodule Castmill.DevicesTest do
 
       assert {:ok, {device, _token}} =
                Devices.register_device(organization.id, devices_registration.pincode, %{
-                 name: "some device"
+                 name: "some device",
+                 autorecover_until: nil
                })
 
       assert {:ok, _} = Devices.recover_device(device.hardware_id, device.last_ip)
@@ -284,7 +287,8 @@ defmodule Castmill.DevicesTest do
 
       assert {:ok, {device, _token}} =
                Devices.register_device(organization.id, devices_registration.pincode, %{
-                 name: "some device"
+                 name: "some device",
+                 autorecover_until: nil
                })
 
       assert {:error, :recovery_blocked} = Devices.recover_device(device.hardware_id, "128.2.3.1")
@@ -344,6 +348,66 @@ defmodule Castmill.DevicesTest do
       assert name == channel.name
       assert organization_id == channel.organization_id
       assert timezone == channel.timezone
+    end
+
+    test "list_channels_with_playback/2 adds what each channel plays and how many devices use it" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      device = device_fixture(%{organization_id: organization.id})
+      other_device = device_fixture(%{organization_id: organization.id})
+
+      morning = playlist_fixture(%{organization_id: organization.id, name: "Morning"})
+      lunch = playlist_fixture(%{organization_id: organization.id, name: "Lunch menu"})
+
+      own =
+        channel_fixture(%{
+          organization_id: organization.id,
+          timezone: "UTC",
+          default_playlist_id: morning.id
+        })
+
+      shared =
+        channel_fixture(%{
+          organization_id: organization.id,
+          timezone: "UTC",
+          default_playlist_id: morning.id
+        })
+
+      now = ~U[2025-01-15 12:00:00Z]
+
+      channel_entry_fixture(shared.id, %{
+        start: DateTime.add(now, -3600),
+        end: DateTime.add(now, 3600),
+        playlist_id: lunch.id
+      })
+
+      Devices.add_channel(device.id, own.id)
+      Devices.add_channel(device.id, shared.id)
+      Devices.add_channel(other_device.id, shared.id)
+
+      assert [own_result, shared_result] = Devices.list_channels_with_playback(device.id, now)
+
+      assert %{
+               id: own_id,
+               default_playlist_name: "Morning",
+               current_playlist_name: "Morning",
+               current_playlist_id: morning_id,
+               scheduled: false,
+               device_count: 1
+             } = own_result
+
+      assert own_id == own.id
+      assert morning_id == morning.id
+
+      assert %{
+               default_playlist_name: "Morning",
+               current_playlist_name: "Lunch menu",
+               current_playlist_id: lunch_id,
+               scheduled: true,
+               device_count: 2
+             } = shared_result
+
+      assert lunch_id == lunch.id
     end
 
     test "remove_channel/2 removes channel from device" do
@@ -940,6 +1004,88 @@ defmodule Castmill.DevicesTest do
       off_by_hour = Map.new(result.off, fn t -> {t.hours, t} end)
       assert off_by_hour[0] == nil
       assert Enum.sort(off_by_hour[3].weekDays) == ["FRI", "SAT", "THU", "TUE", "WED"]
+    end
+  end
+
+  describe "network device limit" do
+    alias Castmill.Devices
+    alias Castmill.Networks
+
+    import Castmill.NetworksFixtures
+    import Castmill.OrganizationsFixtures
+    import Castmill.DevicesFixtures
+
+    defp device_attrs(organization) do
+      %{
+        organization_id: organization.id,
+        name: "Screen",
+        last_ip: "192.168.1.2",
+        hardware_id: "hw-#{System.unique_integer([:positive])}",
+        token: "token-#{System.unique_integer([:positive])}",
+        user_agent: "some user agent",
+        timezone: "Europe/Amsterdam",
+        version: "1.0.0"
+      }
+    end
+
+    test "counts the devices of all the network's organizations together" do
+      network = network_fixture()
+      org_a = organization_fixture(%{network_id: network.id, name: "Organization A"})
+      org_b = organization_fixture(%{network_id: network.id, name: "Organization B"})
+      {:ok, _} = Networks.set_device_limit(network, 2)
+
+      assert {:ok, _} = Devices.create_device(device_attrs(org_a))
+      assert {:ok, _} = Devices.create_device(device_attrs(org_b))
+      assert {:error, :quota_exceeded} = Devices.create_device(device_attrs(org_a))
+
+      assert Devices.count_network_devices(network.id) == 2
+    end
+
+    test "does not limit networks without a limit or other networks" do
+      network = network_fixture()
+      other_network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      other_organization = organization_fixture(%{network_id: other_network.id})
+      {:ok, _} = Networks.set_device_limit(other_network, 0)
+
+      assert {:ok, _} = Devices.create_device(device_attrs(organization))
+      assert {:ok, _} = Devices.create_device(device_attrs(organization))
+      assert {:error, :quota_exceeded} = Devices.create_device(device_attrs(other_organization))
+    end
+
+    test "applies to registrations and keeps the pincode when refused" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      {:ok, _} = Networks.set_device_limit(network, 1)
+      {:ok, _} = Devices.create_device(device_attrs(organization))
+
+      {:ok, registration} = device_registration_fixture()
+
+      assert {:error, :quota_exceeded} =
+               Devices.register_device(organization.id, registration.pincode, %{name: "New"})
+
+      assert Repo.get_by(Castmill.Devices.DevicesRegistrations, pincode: registration.pincode)
+
+      {:ok, network} = Networks.set_device_limit(Repo.reload!(network), 2)
+      assert network.max_devices == 2
+
+      assert {:ok, {_device, _token}} =
+               Devices.register_device(organization.id, registration.pincode, %{name: "New"})
+    end
+
+    test "cannot be changed through the network settings" do
+      network = network_fixture()
+      changeset = Castmill.Networks.Network.changeset(network, %{"max_devices" => 1_000})
+
+      refute Map.has_key?(changeset.changes, :max_devices)
+    end
+
+    test "rejects negative limits and allows removing the limit" do
+      network = network_fixture()
+
+      assert {:error, changeset} = Networks.set_device_limit(network, -1)
+      assert %{max_devices: [_]} = errors_on(changeset)
+      assert {:ok, %{max_devices: nil}} = Networks.set_device_limit(network, nil)
     end
   end
 end

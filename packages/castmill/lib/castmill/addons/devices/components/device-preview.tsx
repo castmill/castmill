@@ -6,7 +6,7 @@ import {
   Show,
   For,
 } from 'solid-js';
-import { SectionCard } from '@castmill/ui-common';
+import { Notice, SectionCard } from '@castmill/ui-common';
 import { Device } from '../interfaces/device.interface';
 import { authFetch } from '../../common/services/auth-fetch';
 import { DevicesService, JsonChannel } from '../services/devices.service';
@@ -16,10 +16,10 @@ import {
   Renderer,
   Layer,
   JsonPlaylist,
+  previewScreenScale,
 } from '@castmill/player';
 import { ResourceManager, Cache, StorageDummy } from '@castmill/cache';
 import { BsEye } from 'solid-icons/bs';
-import { DeviceNotice } from './device-section';
 import './device-preview.scss';
 
 /**
@@ -336,7 +336,9 @@ export const DevicePreview: Component<{
           // Use muted: true for browser preview to allow autoplay
           const layer = Layer.fromPlaylist(currentPlaylist.playlist, manager, {
             target: 'poster',
+            baseUrl: props.baseUrl,
             muted: true,
+            screenScale: previewScreenScale(() => playerContainer),
           });
 
           // Add layer to the content queue
@@ -423,9 +425,9 @@ export const DevicePreview: Component<{
       </Show>
 
       <Show when={!loading() && error()}>
-        <DeviceNotice tone="info">
+        <Notice tone="info">
           <p>{error()}</p>
-        </DeviceNotice>
+        </Notice>
       </Show>
 
       <Show when={!loading() && !error() && currentPlaylistId()}>

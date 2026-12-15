@@ -19,6 +19,12 @@ export const PHONE_LAYOUT_QUERY = `(max-width: ${BREAKPOINTS_EM.phone}em)`;
 export const TABLET_LAYOUT_QUERY = `(max-width: ${BREAKPOINTS_EM.tablet}em)`;
 /** Viewport query for wide (side-by-side) layouts. */
 export const WIDE_LAYOUT_QUERY = `(min-width: ${BREAKPOINTS_EM.wide}em)`;
+/**
+ * Touch phones held sideways: so little height that full-screen views (e.g.
+ * a remote screen) should hide their toolbars behind a toggle.
+ */
+export const PHONE_LANDSCAPE_QUERY =
+  '(orientation: landscape) and (max-height: 30em) and (pointer: coarse)';
 /** Touch screens without a precise pointer. */
 export const COARSE_POINTER_QUERY = '(pointer: coarse)';
 

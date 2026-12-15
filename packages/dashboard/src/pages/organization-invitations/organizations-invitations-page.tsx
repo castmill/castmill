@@ -18,6 +18,7 @@ import {
   requestPasskeyCredential,
 } from '../../services/passkey-rp-id';
 import { useToast } from '@castmill/ui-common';
+import { membershipDurationLabel } from '../../utils/membership-duration';
 
 import './organizations-invitations-page.scss';
 
@@ -27,6 +28,7 @@ interface Invitation {
   organization_name: string;
   status: string; // "invited", "expired", etc.
   expires_at?: string;
+  membership_duration_seconds?: number | null;
   user_exists: boolean; // Does user with this email already exist?
   expired: boolean;
 }
@@ -45,6 +47,10 @@ const OrganizationsInvitationPage = () => {
     createSignal<boolean>(false);
   const [accepting, setAccepting] = createSignal<boolean>(false);
   const [rejecting, setRejecting] = createSignal<boolean>(false);
+  // The browser found no usable passkey (or the user dismissed its dialog).
+  const [passkeyNotFound, setPasskeyNotFound] = createSignal<boolean>(false);
+  const [sendingRecovery, setSendingRecovery] = createSignal<boolean>(false);
+  const [recoverySent, setRecoverySent] = createSignal<boolean>(false);
 
   const encoder = new TextEncoder();
 
@@ -161,15 +167,14 @@ const OrganizationsInvitationPage = () => {
         throw new Error('Signup failed');
       }
 
+      const { user, token: sessionToken } = await signupResponse.json();
+      await loginUser({ user, token: sessionToken });
       toast.success(t('organizations.invitation.accountCreated'));
-
-      // Redirect to login — the user will authenticate with their new passkey
-      // and be redirected back to the invitation page to accept it
-      navigate(
-        `/login?redirectTo=${encodeURIComponent(window.location.pathname + window.location.search)}`
-      );
+      navigate(`/org/${invitation()!.organization_id}/organization`);
     } catch (error: any) {
       console.error('Signup error:', error);
+      // Dismissed passkey dialog: let them try again without an error.
+      if (error?.name === 'NotAllowedError') return;
       toast.error(
         error.message || t('organizations.invitation.accountCreationFailed')
       );
@@ -193,6 +198,7 @@ const OrganizationsInvitationPage = () => {
     }
 
     setLoggingIn(true);
+    setPasskeyNotFound(false);
 
     try {
       const challengeResponse = await authFetch(
@@ -248,9 +254,37 @@ const OrganizationsInvitationPage = () => {
       await loginUser({ user, token: sessionToken });
     } catch (error: any) {
       console.error('Login error:', error);
-      toast.error(error?.message || 'Failed to authenticate');
+      // WebAuthn reports both "no passkey for this site on this device" and a
+      // dismissed dialog as NotAllowedError, with a technical message. Explain
+      // it and offer to add a passkey (credential recovery) instead.
+      if (error?.name === 'NotAllowedError') {
+        setPasskeyNotFound(true);
+      } else {
+        toast.error(error?.message || 'Failed to authenticate');
+      }
     } finally {
       setLoggingIn(false);
+    }
+  }
+
+  // Email the invited address a link to add a passkey to the account (the
+  // login page's "lost credentials" flow).
+  async function sendRecoveryEmail() {
+    if (!invitation() || sendingRecovery()) return;
+    setSendingRecovery(true);
+    try {
+      const response = await authFetch(`${baseUrl}/credentials/recover`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: invitation()!.email }),
+      });
+      if (!response.ok) throw new Error('recovery request failed');
+      setRecoverySent(true);
+    } catch (error) {
+      console.error('Recovery request failed:', error);
+      toast.error(t('organizations.invitation.recoveryFailed'));
+    } finally {
+      setSendingRecovery(false);
     }
   }
 
@@ -393,6 +427,19 @@ const OrganizationsInvitationPage = () => {
               </div>
             </div>
 
+            <Show when={invitation()?.membership_duration_seconds}>
+              <div class="access-duration">
+                <p>
+                  {t('organization.accessDuration')}:{' '}
+                  {membershipDurationLabel(
+                    invitation()?.membership_duration_seconds,
+                    t
+                  )}
+                </p>
+                <p>{t('organization.accessDurationHelp')}</p>
+              </div>
+            </Show>
+
             {/* Error states */}
             <Show when={invitation()?.expired}>
               <div class="alert-box alert-error">
@@ -519,6 +566,30 @@ const OrganizationsInvitationPage = () => {
                       class="invitation-button"
                     >
                       {t('login.useCurrentDomainPasskey')}
+                    </button>
+                  </Show>
+                  <Show
+                    when={!recoverySent()}
+                    fallback={
+                      <p class="invitation-note" role="status">
+                        {t('organizations.invitation.recoverySent')}
+                      </p>
+                    }
+                  >
+                    <Show when={passkeyNotFound()}>
+                      <p class="invitation-note" role="status">
+                        {t('organizations.invitation.passkeyNotFound')}
+                      </p>
+                    </Show>
+                    <button
+                      type="button"
+                      onClick={sendRecoveryEmail}
+                      disabled={sendingRecovery()}
+                      class="invitation-link"
+                    >
+                      {sendingRecovery()
+                        ? t('organizations.invitation.sendingRecovery')
+                        : t('organizations.invitation.lostPasskey')}
                     </button>
                   </Show>
                 </Show>

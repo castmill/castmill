@@ -1,16 +1,24 @@
 import {
   Component,
+  createEffect,
   createMemo,
-  For,
+  Index,
   JSX,
   mergeProps,
   onCleanup,
   onMount,
+  untrack,
 } from 'solid-js';
-import { TemplateConfig, resolveOption } from './binding';
+import {
+  TemplateConfig,
+  isPlainObject,
+  resolveArrayOption,
+  resolveOption,
+  resolveStyle,
+} from './binding';
 import { Subscription, share, switchMap, take } from 'rxjs';
 import { TemplateComponent, TemplateComponentType } from './template';
-import { JsonPlaylist, LayoutOptionValue } from '../../interfaces';
+import { JsonPlaylist, LayoutZone } from '../../interfaces';
 import { Playlist } from '../../playlist';
 import { ResourceManager } from '@castmill/cache';
 import { Renderer } from '../../renderer';
@@ -20,6 +28,7 @@ import { ComponentAnimation } from './animation';
 import { BaseComponentProps } from './interfaces/base-component-props';
 import { PlayerGlobals } from '../../interfaces/player-globals.interface';
 import { rectToStyle, zoneToStyle, LayoutRect } from './layout-utils';
+import { createIdleEffect } from '../../idle-effect';
 
 // Re-export from layout-utils for external use
 export { rectToStyle, zoneToStyle } from './layout-utils';
@@ -35,8 +44,13 @@ export interface LayoutComponentOptions {
   containers: LayoutContainer[];
 }
 
+/** A zone a layout can render: an object with an object `rect`. */
+const isRenderableZone = (zone: unknown): zone is LayoutZone =>
+  isPlainObject(zone) && isPlainObject(zone.rect);
+
 /**
- * Converts LayoutOptionValue (zone-based format) to LayoutContainer array.
+ * Converts the zones of a LayoutOptionValue (zone-based format) to a
+ * LayoutContainer array.
  * This bridges the zone-based format with the existing container-based rendering.
  *
  * Note: Zones can specify either:
@@ -44,12 +58,12 @@ export interface LayoutComponentOptions {
  * - A `playlistId` for direct reference (requires config to contain playlist mapping)
  */
 function zonesToContainers(
-  layoutValue: LayoutOptionValue,
+  zones: LayoutZone[],
   config: TemplateConfig,
   context: any,
   globals: PlayerGlobals
 ): LayoutContainer[] {
-  return layoutValue.zones.map((zone) => {
+  return zones.map((zone) => {
     // If the zone has a playlist binding, resolve it
     // This matches the existing container format for playlist resolution
     let resolvedPlaylist: JsonPlaylist | null = null;
@@ -167,7 +181,7 @@ export class LayoutComponent implements TemplateComponent {
         console.warn('[Layout] Failed to resolve containers', error);
       }
     }
-    return opts?.containers || [];
+    return Array.isArray(opts?.containers) ? opts.containers : [];
   }
 
   static resolveOptions(
@@ -186,9 +200,12 @@ export class LayoutComponent implements TemplateComponent {
         const containers: LayoutContainer[] = [];
 
         // Get zones from the layout (they should be stored with the layoutRef)
-        const zones = layoutRef.zones?.zones || [];
+        const zones: unknown = layoutRef.zones?.zones;
+        const renderable = Array.isArray(zones)
+          ? zones.filter(isRenderableZone)
+          : [];
 
-        for (const zone of zones) {
+        for (const zone of renderable) {
           const zoneAssignment = layoutRef.zonePlaylistMap[zone.id];
           containers.push({
             playlist: zoneAssignment?.playlist || null,
@@ -200,35 +217,33 @@ export class LayoutComponent implements TemplateComponent {
       }
     }
 
-    // Check if this is the zone-based format
-    // This format has 'zones' array and 'aspectRatio' property
-    if (opts.zones && Array.isArray(opts.zones)) {
-      const layoutValue = resolveOption(
-        opts,
+    // Zone-based format: a 'zones' array (literal or bound) and an
+    // 'aspectRatio' property
+    if (opts.zones != null) {
+      const zones = resolveArrayOption(
+        opts.zones,
         config,
         context,
-        globals
-      ) as LayoutOptionValue;
-      const containers = zonesToContainers(
-        layoutValue,
-        config,
-        context,
-        globals
+        globals,
+        isRenderableZone
       );
-      return { containers };
+      return {
+        containers: zonesToContainers(zones, config, context, globals),
+      };
     }
 
     // Legacy format: template-based containers
-    const resolvedContainers = resolveOption(
+    const resolvedContainers = resolveArrayOption(
       opts.containers,
       config,
       context,
-      globals
+      globals,
+      isPlainObject
     );
 
     // Convert rect to style for each container if rect is provided
     // Also resolve the playlist binding for each container
-    const containers = (resolvedContainers || []).map((container: any) => {
+    const containers = resolvedContainers.map((container: any) => {
       // Resolve the playlist binding - it might be {key: "options.playlist_1"} or already resolved
       const resolvedPlaylist = resolveOption(
         container.playlist,
@@ -237,20 +252,17 @@ export class LayoutComponent implements TemplateComponent {
         globals
       );
 
-      const result: LayoutContainer = {
-        playlist: resolvedPlaylist,
-        style: container.style || {},
-      };
-
-      // If rect is provided, convert to CSS style properties
-      if (container.rect) {
-        result.style = {
-          ...result.style,
-          ...rectToStyle(container.rect),
-        };
+      // Style and rect values may be bindings; a rect sets absolute
+      // positioning over the style.
+      const style = resolveStyle(container.style, config, context, globals);
+      if (isPlainObject(container.rect)) {
+        Object.assign(
+          style,
+          rectToStyle(resolveStyle(container.rect, config, context, globals))
+        );
       }
 
-      return result;
+      return { playlist: resolvedPlaylist, style } as LayoutContainer;
     });
 
     return { containers };
@@ -266,16 +278,29 @@ interface LayoutProps extends BaseComponentProps {
 export const Layout: Component<LayoutProps> = (props) => {
   const timeline = new Timeline('layout', { loop: true });
   const containers = createMemo(() => props.opts.containers);
-  const readyContainers = new Set<LayoutContainer>();
-  const onContainerReady = (container: LayoutContainer) => {
-    readyContainers.add(container);
-    if (
-      props.globals.target === 'preview' &&
-      containers().every((item) => readyContainers.has(item))
-    ) {
-      props.onReady();
+  // Slots whose current playlist is ready. The layout reports ready each
+  // time all of its current slots become ready (an empty layout at once).
+  const readyContainers = new Set<number>();
+  let reportedReady = false;
+  const checkReady = () => {
+    const ready = containers().every((_, i) => readyContainers.has(i));
+    if (ready && !reportedReady) props.onReady();
+    reportedReady = ready;
+  };
+  const setContainerReady = (index: number, ready: boolean) => {
+    if (ready) {
+      readyContainers.add(index);
+      checkReady();
+    } else {
+      readyContainers.delete(index);
+      reportedReady = false;
     }
   };
+  // Removing or emptying slots can make the remaining ones all ready.
+  createEffect(() => {
+    containers();
+    untrack(checkReady);
+  });
 
   // Override play to safeguard against NaN offset (can happen if parent timeline had duration 0)
   const originalPlay = timeline.play.bind(timeline);
@@ -302,8 +327,12 @@ export const Layout: Component<LayoutProps> = (props) => {
     )
   );
 
+  let startTimer: ReturnType<typeof setTimeout> | undefined;
+
   onCleanup(() => {
+    clearTimeout(startTimer);
     props.timeline.remove(timelineItem);
+    timeline.pause();
   });
 
   onMount(() => {
@@ -311,61 +340,91 @@ export const Layout: Component<LayoutProps> = (props) => {
     // we need to manually start our timeline since we missed the initial play call
     if (props.timeline.isRunning()) {
       // Give a small delay to ensure container children have mounted and set up their play overrides
-      setTimeout(() => {
+      startTimer = setTimeout(() => {
+        // The parent may have paused (without unloading us) meanwhile.
+        if (!props.timeline.isRunning()) return;
         timeline.play(props.timeline.time - timelineItem.start);
       }, 0);
-    }
-    if (containers().length === 0 || props.globals.target !== 'preview') {
-      props.onReady();
     }
   });
 
   return (
     <div style={merged()}>
-      <For each={containers()}>
-        {(container) => (
-          <LayoutContainer
-            container={container}
-            style={container.style}
-            timeline={timeline}
-            resourceManager={props.resourceManager}
-            globals={props.globals}
-            component={props.component}
-            onReady={() => onContainerReady(container)}
-          />
-        )}
-      </For>
+      {/* Options re-resolve when a reactive binding changes (e.g. "@shape" or
+          "@now" in a style or rect), giving new container objects. Containers
+          are kept by position and only remount when their playlist changes,
+          so restyling or resizing a zone never restarts its media. */}
+      <Index each={containers()}>
+        {(container, index) => {
+          const playlist = createMemo(() => container().playlist);
+          const view = createMemo(() => {
+            const json = playlist();
+            // Readiness belongs to this slot's current playlist: forget it
+            // when the playlist is replaced or the slot is removed, and
+            // ignore late callbacks from a replaced container.
+            let current = true;
+            onCleanup(() => {
+              current = false;
+              setContainerReady(index, false);
+            });
+            return (
+              <LayoutContainer
+                playlist={json}
+                style={container().style}
+                timeline={timeline}
+                resourceManager={props.resourceManager}
+                globals={props.globals}
+                component={props.component}
+                onReady={() => current && setContainerReady(index, true)}
+              />
+            );
+          });
+          return <>{view()}</>;
+        }}
+      </Index>
     </div>
   );
 };
 
 /**
- * Placeholder component for containers without a playlist selected.
- * Shows an empty container with the positioning styles applied.
+ * Placeholder for zones without a playlist: Castmill's idle effect. Previews
+ * also name the reason, which screens on display do not show.
  */
 const LayoutContainerPlaceholder: Component<{
   style: JSX.CSSProperties;
+  globals: PlayerGlobals;
+  timeline: Timeline;
 }> = (props) => {
+  const effect = createIdleEffect(document, {
+    label:
+      props.globals.target === 'poster' ? undefined : 'No playlist selected',
+    still: props.globals.target === 'thumbnail',
+  });
+  const timelineItem: TimelineItem = {
+    start: 0,
+    repeat: true,
+    child: {
+      play: () => effect.setPaused(false),
+      pause: () => effect.setPaused(true),
+      seek: () => {},
+      duration: () => 0,
+    },
+  };
+  effect.setPaused(!props.timeline.isRunning());
+  props.timeline.add(timelineItem);
+  onCleanup(() => {
+    props.timeline.remove(timelineItem);
+    effect.destroy();
+  });
   return (
-    <div
-      style={{
-        ...props.style,
-        display: 'flex',
-        'align-items': 'center',
-        'justify-content': 'center',
-        'background-color': 'rgba(128, 128, 128, 0.2)',
-        border: '1px dashed rgba(128, 128, 128, 0.5)',
-      }}
-    >
-      <span style={{ color: 'rgba(128, 128, 128, 0.7)', 'font-size': '0.8em' }}>
-        No playlist selected
-      </span>
+    <div data-empty-zone="" style={{ ...props.style, overflow: 'hidden' }}>
+      {effect.el}
     </div>
   );
 };
 
 const LayoutContainer: Component<{
-  container: LayoutContainer;
+  playlist: JsonPlaylist;
   resourceManager: ResourceManager;
   globals: PlayerGlobals;
   style: JSX.CSSProperties;
@@ -374,13 +433,16 @@ const LayoutContainer: Component<{
   onReady: () => void;
 }> = (props) => {
   // If no playlist is selected or playlist has no items, render a placeholder
-  if (
-    !props.container.playlist ||
-    !props.container.playlist.items ||
-    props.container.playlist.items.length === 0
-  ) {
+  const json = props.playlist;
+  if (!json || !json.items || json.items.length === 0) {
     onMount(() => props.onReady());
-    return <LayoutContainerPlaceholder style={props.style} />;
+    return (
+      <LayoutContainerPlaceholder
+        style={props.style}
+        globals={props.globals}
+        timeline={props.timeline}
+      />
+    );
   }
 
   let containerRef: HTMLDivElement | undefined;
@@ -390,9 +452,11 @@ const LayoutContainer: Component<{
   let timelineItem: TimelineItem;
   let showingSubscription: Subscription;
   let seekingSubscription: Subscription;
+  let seekToPlaySubscription: Subscription | undefined;
+  let unsubscribePlaying: (() => void) | undefined;
 
   const playlist = Playlist.fromJSON(
-    props.container.playlist,
+    json,
     props.resourceManager,
     props.globals
   );
@@ -402,7 +466,10 @@ const LayoutContainer: Component<{
     detachPlaylist?.();
     showingSubscription?.unsubscribe();
     seekingSubscription?.unsubscribe();
+    seekToPlaySubscription?.unsubscribe();
+    unsubscribePlaying?.();
     if (timelineItem) props.timeline.remove(timelineItem);
+    timeline?.pause();
     playlist.layers.forEach((item) => item.unload());
     renderer?.clean();
   });
@@ -446,15 +513,16 @@ const LayoutContainer: Component<{
       let seekTarget: number = 0;
 
       // Helper to unsubscribe from playback subscriptions
-      const unsubscribePlaying = () => {
+      const stopPlayback = () => {
         playing$?.unsubscribe();
         timerSubscription?.unsubscribe();
       };
+      unsubscribePlaying = stopPlayback;
 
       // Helper to start/restart playback from a given time (synchronous, assumes seek is done)
       const startPlaybackImmediate = (startTime: number = 0) => {
         // Clean up previous playback
-        unsubscribePlaying();
+        stopPlayback();
 
         // Wrap at the current playlist duration: item durations measured
         // during playback (e.g. auto-timed lists) move the loop boundary.
@@ -470,6 +538,34 @@ const LayoutContainer: Component<{
         });
       };
 
+      const seekToPlay = (offset: number) => {
+        seekToPlaySubscription?.unsubscribe();
+        seekToPlaySubscription = playlist
+          .seek(offset)
+          .pipe(take(1))
+          .subscribe({
+            next: () => {
+              if (isPlaying) startPlaybackImmediate(offset);
+            },
+            error: (err) =>
+              console.error('[LayoutContainer] playlist.seek error:', err),
+          });
+      };
+
+      // The first frame is shown: playback can start.
+      const markReady = () => {
+        if (isReady) return;
+        isReady = true;
+        showingSubscription?.unsubscribe();
+        props.onReady();
+        // If play was called before show completed, start playback now
+        if (pendingPlayOffset !== null) {
+          const offset = pendingPlayOffset;
+          pendingPlayOffset = null;
+          seekToPlay(offset);
+        }
+      };
+
       const originalSeek = timeline.seek.bind(timeline);
       (timeline as any).seek = (time: number) => {
         // Track that we're seeking and to what position
@@ -479,7 +575,8 @@ const LayoutContainer: Component<{
         // Stop current playback before seeking - this is critical!
         // Without this, nested widgets' timelines may still be in "playing" state
         // and will throw "Cannot seek while playing"
-        unsubscribePlaying();
+        stopPlayback();
+        seekToPlaySubscription?.unsubscribe();
 
         // When seeking (e.g., during loop restart), prepare playlist for the new position
         seekingSubscription?.unsubscribe();
@@ -492,7 +589,12 @@ const LayoutContainer: Component<{
           .pipe(switchMap(() => playlist.show(renderer!)))
           .subscribe(() => {
             isSeeking = false;
+            // Playback starts below from the seek position instead.
+            pendingPlayOffset = null;
             originalSeek(time);
+            // Its frame may have replaced the first one before that showed
+            // (e.g. a catch-up seek on mount), so it also makes us ready.
+            markReady();
             // If we should be playing, start playback from the seek position
             if (isPlaying) {
               startPlaybackImmediate(time);
@@ -505,19 +607,7 @@ const LayoutContainer: Component<{
         .show(renderer!)
         .pipe(take(1))
         .subscribe({
-          next: () => {
-            isReady = true;
-            props.onReady();
-            // If play was called before show completed, start playback now
-            if (pendingPlayOffset !== null) {
-              const offset = pendingPlayOffset;
-              pendingPlayOffset = null;
-              playlist.time = offset;
-              playlist.seek(offset).subscribe(() => {
-                startPlaybackImmediate(offset);
-              });
-            }
-          },
+          next: markReady,
           error: (err) => {
             console.error('Error showing playlist in layout container', err);
           },
@@ -536,10 +626,8 @@ const LayoutContainer: Component<{
 
         if (isReady) {
           // Seek first, then start playback
-          playlist.time = offset;
-          playlist.seek(offset).subscribe(() => {
-            startPlaybackImmediate(offset);
-          });
+          stopPlayback();
+          seekToPlay(offset);
         } else {
           // Defer playback until show completes
           pendingPlayOffset = offset;
@@ -551,8 +639,8 @@ const LayoutContainer: Component<{
       (timeline as any).pause = () => {
         isPlaying = false;
         pendingPlayOffset = null;
-        playing$?.unsubscribe();
-        timerSubscription?.unsubscribe();
+        seekToPlaySubscription?.unsubscribe();
+        stopPlayback();
         originalPause();
       };
 

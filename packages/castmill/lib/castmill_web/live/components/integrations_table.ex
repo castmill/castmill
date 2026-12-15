@@ -3,7 +3,6 @@ defmodule CastmillWeb.Live.Admin.IntegrationsTable do
   Custom table component for displaying widget integrations with configuration actions.
   """
   use CastmillWeb, :html
-  use Phoenix.Component
 
   attr(:network_id, :string, required: true)
   attr(:cols, :list, required: true)
