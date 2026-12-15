@@ -267,6 +267,9 @@ const lineText = (name, value, style, size, extra) =>
     ),
     { opts: { text: value, autofit: { baseSize: size, maxSize: size } } },
   );
+// Old WebKit (e.g. Chrome 53) doesn't round the clip of a moving photo
+// layer; a mask makes rounded boxes clip it.
+const ROUND_CLIP = '-webkit-radial-gradient(white, black)';
 /**
  * A story photo. It is `optional`: players that can't load it (e.g. an
  * untrusted certificate on an old device) turn it transparent instead of
@@ -977,6 +980,7 @@ const frontLead = () =>
           'flex-shrink': '0',
           'border-radius': '1.2em',
           overflow: 'hidden',
+          '-webkit-mask-image': ROUND_CLIP,
           'margin-bottom': '3.2em',
         },
         [
@@ -1023,6 +1027,7 @@ const frontSide = () =>
           'flex-shrink': '0',
           'border-radius': '1.2em',
           overflow: 'hidden',
+          '-webkit-mask-image': ROUND_CLIP,
           'margin-right': '3.6em',
           'margin-left': '0',
         },
@@ -1260,6 +1265,7 @@ const riverStory = () =>
           'flex-shrink': '0',
           'border-radius': '1.2em',
           overflow: 'hidden',
+          '-webkit-mask-image': ROUND_CLIP,
         },
         [
           photoPlaceholder('river-photo', 2.2, BOTTOM_LEFT),
@@ -1593,6 +1599,7 @@ const tickerStory = () =>
           'flex-shrink': '0',
           'border-radius': '30em',
           overflow: 'hidden',
+          '-webkit-mask-image': ROUND_CLIP,
           'margin-right': '10em',
           'margin-left': '0',
         },

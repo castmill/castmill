@@ -88,6 +88,10 @@ doesn't hold the page; the player doesn't try that URL again until it
 restarts. Payloads cached before `feedInitials` show the placeholder without
 the badge.
 
+Rounded photo boxes also set `-webkit-mask-image` (`ROUND_CLIP` in the
+builder): old WebKit, such as Chrome 53 on Android 5.1, doesn't clip
+composited children (the moving photo) to `border-radius` otherwise.
+
 ## Old players
 
 - Old players ignore `autoscroll` and shrink long descriptions until they fit,
