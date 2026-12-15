@@ -291,9 +291,9 @@ const ROW = {
   'align-items': 'center',
 };
 const COLUMN = { display: 'flex', 'flex-direction': 'column' };
-// Chrome 83 WebViews (Android 11 players) paint a Ken Burns photo's GPU layer
-// over its later siblings inside a rotated (portrait) player. Overlays of a
-// moving photo get their own layer so they stay on top.
+// Chrome 83 WebViews (Android 11 players) paint an animated GPU layer (a Ken
+// Burns photo, a scroller) over its later siblings inside a rotated (portrait)
+// player. Overlays of moving content get their own layer so they stay on top.
 const LAYER = { transform: 'translateZ(0)' };
 
 /** The same style for portrait and square widgets (the tall compositions). */
@@ -1120,40 +1120,46 @@ const river = () =>
             },
             component: riverStory(),
           },
-          group('river-fade-top', {
-            position: 'absolute',
-            left: '0',
-            right: '0',
-            top: '0',
-            height: '18em',
-            background: {
-              concat: [
-                'linear-gradient(to bottom, ',
-                BG,
-                ' 0%, ',
-                BG,
-                ' 25%, ',
-                BG_CLEAR,
-                ' 100%)',
-              ],
-            },
-          }),
-          group('river-fade-bottom', {
-            position: 'absolute',
-            left: '0',
-            right: '0',
-            bottom: '0',
-            height: '20em',
-            background: {
-              concat: [
-                'linear-gradient(to bottom, ',
-                BG_CLEAR,
-                ' 0%, ',
-                BG,
-                ' 100%)',
-              ],
-            },
-          }),
+          group(
+            'river-fade-top',
+            Object.assign({}, LAYER, {
+              position: 'absolute',
+              left: '0',
+              right: '0',
+              top: '0',
+              height: '18em',
+              background: {
+                concat: [
+                  'linear-gradient(to bottom, ',
+                  BG,
+                  ' 0%, ',
+                  BG,
+                  ' 25%, ',
+                  BG_CLEAR,
+                  ' 100%)',
+                ],
+              },
+            }),
+          ),
+          group(
+            'river-fade-bottom',
+            Object.assign({}, LAYER, {
+              position: 'absolute',
+              left: '0',
+              right: '0',
+              bottom: '0',
+              height: '20em',
+              background: {
+                concat: [
+                  'linear-gradient(to bottom, ',
+                  BG_CLEAR,
+                  ' 0%, ',
+                  BG,
+                  ' 100%)',
+                ],
+              },
+            }),
+          ),
         ],
         {
           $styles: tall({ left: '9em', right: '9em', top: '35em' }),
@@ -1380,7 +1386,7 @@ const ticker = () =>
     [
       group(
         'ticker-label',
-        Object.assign({}, ROW, {
+        Object.assign({}, ROW, LAYER, {
           position: 'relative',
           'z-index': '1',
           'flex-shrink': '0',
@@ -1436,22 +1442,25 @@ const ticker = () =>
         },
         component: tickerStory(),
       },
-      group('ticker-fade', {
-        position: 'absolute',
-        right: '0',
-        top: '0',
-        bottom: '0',
-        width: '60em',
-        background: {
-          concat: [
-            'linear-gradient(to right, ',
-            BG_CLEAR,
-            ' 0%, ',
-            BG,
-            ' 100%)',
-          ],
-        },
-      }),
+      group(
+        'ticker-fade',
+        Object.assign({}, LAYER, {
+          position: 'absolute',
+          right: '0',
+          top: '0',
+          bottom: '0',
+          width: '60em',
+          background: {
+            concat: [
+              'linear-gradient(to right, ',
+              BG_CLEAR,
+              ' 0%, ',
+              BG,
+              ' 100%)',
+            ],
+          },
+        }),
+      ),
     ],
     {
       when: LAYOUT_IS('ticker'),
