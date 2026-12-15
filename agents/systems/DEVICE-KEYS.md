@@ -121,13 +121,14 @@ extra=<purpose-specific, else empty>
 
 **Bearer to key upgrade.** Server-initiated: a bearer login or join answer carries `upgrade` only when `device_keys.upgrade_bearer` is on. The device then calls `POST /devices/:id/keys {v, purpose: "upgrade", nonce, key, sig_new}`, authenticated by the bearer token. The key is stored `pending` and the owner is notified.
 
-- **Conflicts.** The bearer tokens this replaces have leaked in the past, so anyone holding one may race the device. A second, different upgrade key while one is pending revokes both pending keys and sets `auth_attention = key_conflict`; the bearer token keeps working, so the screen doesn't stop. When the upgrade clears `token_hash`, the server keeps a non-authenticating fingerprint of the retired token (`retired_token_fingerprint`, HMAC-SHA-256 under a server secret). A bearer login whose token matches that fingerprint sets `key_conflict` and the owner gets a one-click recovery; any other invalid token is only a failed login, so an unauthenticated caller can't raise false alerts.
+- **Conflicts.** The bearer tokens this replaces have leaked in the past, so anyone holding one may race the device. A second, different upgrade key while one is pending revokes both pending keys and sets `auth_attention = key_conflict`; the bearer token keeps working, so the screen doesn't stop. When the upgrade clears `token_hash`, the server keeps a non-authenticating fingerprint of the retired token (`retired_token_fingerprint`, HMAC-SHA-256 under a server secret). A bearer login whose token matches that fingerprint (compared in constant time, and only for that device's own fingerprint, under the same per-IP rate limit as logins) sets `key_conflict` and the owner gets a one-click recovery; any other invalid token is only a failed login, so an unauthenticated caller can't raise false alerts.
 - When the key commits, `token_hash` becomes nil, an audit event is written and the bearer socket is disconnected.
 
 **Rotation with continuity.** The same endpoint with `purpose: "rotate"`, authenticated by a `full` or `maintain` session, carrying `sig_old` (`rotate-old`) and `sig_new` (`rotate-new`). The server requires:
 
 - the signing key is `active`; a retired or revoked key never signs a rotation;
 - the new key's level and storage are at least the record's floor and the policy minimum (lower only through owner recovery);
+- the new key's `min_os_release` is at least the current key's, so a rotation can never re-allow an OS release the active key already excludes (a lower value only through owner recovery, shown to the owner);
 - at most one committed rotation per device per day; a new request replaces an uncommitted pending key, which expires after 7 days;
 - an audit event and an owner notification.
 
@@ -149,7 +150,7 @@ An old key is never brought back, and a record that had a key never gets a beare
 **Detecting a stolen key.** Each login records the key, IP and time (`last_used_at`, plus a device event). Castmill alerts the organization's admins and device managers, and sets `auth_attention = key_conflict`, when:
 
 - one key holds live sessions from two different IPs at once;
-- a revoked or retired key is used after the change;
+- a revoked or retired key is used after the change, which counts only when its signature over a fresh nonce verifies against that stored key (a request that merely names its kid is a failed login and raises nothing);
 - a key that was idle for weeks logs in from a network the device never used.
 
 The alert offers "Revoke key". On Castmill OS, revoking an output key whose root is intact is followed by an owner-approved recovery that binds a key with the next derivation label (ADR-0016 decision 4): whoever holds only the old key can't derive the new one. A stolen root (someone booted their own media and read it) is not fixed by a reflash: ADR-0016 decision 1 restores the root from EFI on x86 and from OTP on a Pi, so a reflashed PC derives the same keys the thief can. The owner marks the PC's root compromised in the dashboard, which revokes every key bound to that `pc_id` and records the root's host key as compromised, so the server refuses any key whose host proof uses it. Then:
