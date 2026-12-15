@@ -9,7 +9,7 @@
  * base64 data URIs (no network, works offline and on every player origin).
  *
  * Writes two identical files:
- *   - priv/repo/migrations/data/20261214090000_weather_template.json
+ *   - priv/repo/migrations/data/20261214170000_weather_template.json
  *     (frozen input of the migration that installs the template; earlier
  *     migrations keep their own frozen copies)
  *   - ../player/tests/fixtures/weather-template.json (rendered by player specs)
@@ -39,7 +39,7 @@ const ART_DIR = path.join(CASTMILL, 'priv/static/widgets/weather/art/hero');
 const OUTPUTS = [
   path.join(
     CASTMILL,
-    'priv/repo/migrations/data/20261214090000_weather_template.json'
+    'priv/repo/migrations/data/20261214170000_weather_template.json'
   ),
   path.join(CASTMILL, '../player/tests/fixtures/weather-template.json'),
 ];
@@ -1497,13 +1497,19 @@ const tiles = (sz, paged) => {
       )
     );
 
-  // Feels: a thermometer over the value, like the other tiles.
-  const feels = tile('feels', 0, [
-    visual('feels-visual', art('thermometer')),
-    // A dash rather than an empty band under the label.
-    value({ first: [key('data.feels'), '—'] }),
-    label(key('data.labels.feels')),
-  ]);
+  // Feels: a thermometer over the value, like the other tiles. Without a
+  // value the whole tile (label included) is left out and the others share
+  // the row.
+  const feels = tile(
+    'feels',
+    0,
+    [
+      visual('feels-visual', art('thermometer')),
+      value(key('data.feels')),
+      label(key('data.labels.feels')),
+    ],
+    { when: key('data.feels') }
+  );
 
   // Wind: data rotation (outer) > GSAP swing (middle) > static art (R4).
   const rotate = cat('rotate(', key('data.wind_arrow_deg', 0), 'deg)');

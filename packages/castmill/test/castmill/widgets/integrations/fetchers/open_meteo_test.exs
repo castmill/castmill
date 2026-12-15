@@ -739,6 +739,9 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteoTest do
     # Never invented when neither is known.
     none = transform!(stockholm_response(%{"apparent_temperature" => nil}))
     refute Map.has_key?(none, "feels")
+    # No "Feels like --°C" line either.
+    assert Map.has_key?(none, "feels_like")
+    assert none["feels_like"] == nil
   end
 
   test "places the sun on the arc at sunrise, noon and sunset" do
