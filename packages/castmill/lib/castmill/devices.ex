@@ -222,9 +222,18 @@ defmodule Castmill.Devices do
     Updates a device.
   """
   def update_device(%Device{} = device, attrs) do
-    device
-    |> Device.update_changeset(attrs)
-    |> Repo.update()
+    if Map.has_key?(attrs, :token) or Map.has_key?(attrs, "token") do
+      attrs = Map.drop(attrs, [:token, "token"])
+
+      device
+      |> Device.update_changeset(attrs)
+      |> Ecto.Changeset.add_error(:token, "cannot be changed through device updates")
+      |> then(&{:error, &1})
+    else
+      device
+      |> Device.update_changeset(attrs)
+      |> Repo.update()
+    end
   end
 
   # Pincodes: 10 symbols out of 35 (no 0, so it isn't read as O), drawn
@@ -667,6 +676,7 @@ defmodule Castmill.Devices do
       pincode: registration.pincode,
       secret_hash: registration.secret_hash,
       secret_bound_at: registration.secret_bound_at,
+      token_hash: device.token_hash,
       device_id: device.id,
       claimed_at: DateTime.utc_now() |> DateTime.truncate(:second)
     }
@@ -693,7 +703,8 @@ defmodule Castmill.Devices do
       secrets, on `register:<hardware_id>`).
 
   The owner's claim authorized the device; this only delivers its
-  credentials. The token the claim issued stops working (it reached nobody,
+  credentials, and only while the device still has the token generation
+  recorded by the claim. The replaced token stops working (it reached nobody,
   or a socket that joined with it is closed, as after a recovery).
 
   Returns `{:ok, device}` with the plain token in `device.token`, or
@@ -705,41 +716,58 @@ defmodule Castmill.Devices do
       |> DateTime.add(-DevicesRegistrationClaim.handoff_seconds())
       |> DateTime.truncate(:second)
 
-    result =
-      Repo.transaction(fn ->
-        with %DevicesRegistrationClaim{} = claim <- find_claim(proof, oldest),
-             true <- claim_proof_matches?(claim, proof),
-             %Device{} = device <- Repo.get(Device, claim.device_id) do
-          Repo.delete!(claim)
-          token = generate_token()
+    with %DevicesRegistrationClaim{} = candidate <- find_claim(proof, oldest) do
+      result =
+        Repo.transaction(fn ->
+          # All token-generation changes lock the device before its claim.
+          # This order is shared with joins and recovery to avoid deadlocks.
+          device =
+            Device
+            |> where([d], d.id == ^candidate.device_id)
+            |> lock("FOR UPDATE")
+            |> Repo.one()
 
-          case device |> Device.update_changeset(%{token: token}) |> Repo.update() do
-            {:ok, updated} ->
-              insert_event(%{
-                device_id: device.id,
-                type: "i",
-                code: "registration_resent",
-                msg: "Credentials sent again to the player that showed the claimed pincode"
-              })
+          claim = lock_claim(candidate.id, oldest)
 
-              %{updated | token: token}
+          with %Device{} = device <- device,
+               %DevicesRegistrationClaim{} = claim <- claim,
+               true <- claim.device_id == device.id,
+               true <- claim_proof_matches?(claim, proof),
+          true <- is_binary(claim.token_hash) and claim.token_hash == device.token_hash do
+            previous_token_hash = device.token_hash
+            Repo.delete!(claim)
+            token = generate_token()
 
-            {:error, _changeset} ->
-              Repo.rollback(:error)
+            case device |> Device.credential_changeset(token) |> Repo.update() do
+              {:ok, updated} ->
+                insert_event(%{
+                  device_id: device.id,
+                  type: "i",
+                  code: "registration_resent",
+                  msg: "Credentials sent again to the player that showed the claimed pincode"
+                })
+
+                %{device: %{updated | token: token}, previous_token_hash: previous_token_hash}
+
+              {:error, _changeset} ->
+                Repo.rollback(:error)
+            end
+          else
+            _ -> Repo.rollback(:error)
           end
-        else
-          _ -> Repo.rollback(:error)
-        end
-      end)
+        end)
 
-    case result do
-      {:ok, device} ->
-        Logger.info("registration credentials resent device=#{device.id}")
-        revoke_device_sockets(device.id)
-        {:ok, device}
+      case result do
+        {:ok, %{device: device, previous_token_hash: previous_token_hash}} ->
+          Logger.info("registration credentials resent device=#{device.id}")
+          revoke_device_sockets(device.id, previous_token_hash)
+          {:ok, device}
 
-      _ ->
-        :error
+        _ ->
+          :error
+      end
+    else
+      _ -> :error
     end
   end
 
@@ -748,7 +776,6 @@ defmodule Castmill.Devices do
       {:ok, id} ->
         DevicesRegistrationClaim
         |> where([c], c.id == ^id and c.claimed_at > ^oldest)
-        |> lock("FOR UPDATE")
         |> Repo.one()
 
       :error ->
@@ -764,17 +791,29 @@ defmodule Castmill.Devices do
       c.hardware_id == ^hardware_id and c.pincode == ^String.upcase(pincode) and
         is_nil(c.secret_bound_at) and c.claimed_at > ^oldest
     )
-    |> lock("FOR UPDATE")
     |> Repo.one()
   end
 
   defp find_claim(_proof, _oldest), do: nil
 
+  defp lock_claim(id, oldest) do
+    DevicesRegistrationClaim
+    |> where([c], c.id == ^id and c.claimed_at > ^oldest)
+    |> lock("FOR UPDATE")
+    |> Repo.one()
+  end
+
   defp claim_proof_matches?(%DevicesRegistrationClaim{secret_hash: hash}, {:secret, _, secret})
        when is_binary(hash),
        do: Plug.Crypto.secure_compare(hash, DevicesRegistrations.hash_secret(secret))
 
-  defp claim_proof_matches?(%DevicesRegistrationClaim{}, {:pincode, _, _}), do: true
+  defp claim_proof_matches?(
+         %DevicesRegistrationClaim{hardware_id: hardware_id, pincode: claimed_pincode} = claim,
+         {:pincode, hardware_id, pincode}
+       ) do
+    is_nil(claim.secret_bound_at) and claimed_pincode == String.upcase(pincode)
+  end
+
   defp claim_proof_matches?(_claim, _proof), do: false
 
   @doc """
@@ -890,6 +929,43 @@ defmodule Castmill.Devices do
     |> check_password(token, hash_key: :token_hash)
   end
 
+  @doc """
+  Verifies a device token while holding the device row lock and retires any
+  registration handoff claim in the same transaction. Token rotation paths
+  take the same device-then-claim lock order.
+  """
+  def authenticate_device_join(device_id, token) do
+    result =
+      Repo.transaction(fn ->
+        device =
+          Device
+          |> where([d], d.id == ^device_id)
+          |> lock("FOR UPDATE")
+          |> Repo.one()
+
+        case check_password(device, token, hash_key: :token_hash) do
+          {:ok, verified_device} ->
+            retire_device_registration_claims(verified_device.id)
+            verified_device
+
+          {:error, :invalid_device} ->
+            Repo.rollback(:invalid_device)
+
+          _ ->
+            Repo.rollback(:unauthorized)
+        end
+      end)
+
+    case result do
+      {:ok, device} -> {:ok, device}
+      {:error, reason} -> {:error, reason}
+      _ -> {:error, :unauthorized}
+    end
+  end
+
+  @doc false
+  def credentials_revocation_topic(device_id), do: "device_credentials:#{device_id}"
+
   # The following are helper functions that were deprecated in Argon2
   defp check_password(nil, _password, opts) do
     if opts[:hide_user] != false, do: no_user_verify(opts)
@@ -957,11 +1033,15 @@ defmodule Castmill.Devices do
             Repo.rollback({:recovery_blocked, device})
 
           true ->
+            # Keep claim retirement serialized with both authenticated joins
+            # and claim reissues (device row first, then claim rows).
+            retire_device_registration_claims(device.id)
             token = generate_token()
+            previous_token_hash = device.token_hash
 
             updated =
               device
-              |> Device.update_changeset(%{token: token})
+              |> Device.credential_changeset(token)
               |> Ecto.Changeset.put_change(:recovery_issued_at, DateTime.truncate(now, :second))
               |> Repo.update()
               |> case do
@@ -979,16 +1059,19 @@ defmodule Castmill.Devices do
             })
 
             # The plain token, for the response to the player.
-            %{updated | token: token}
+            %{
+              device: %{updated | token: token},
+              previous_token_hash: previous_token_hash
+            }
         end
       end)
 
     case result do
-      {:ok, device} ->
+      {:ok, %{device: device, previous_token_hash: previous_token_hash}} ->
         Logger.info("recovery used device=#{device.id}")
         # Whoever held the old token (e.g. whoever made the player lose it)
         # is disconnected; its rejoin fails.
-        revoke_device_sockets(device.id)
+        revoke_device_sockets(device.id, previous_token_hash)
         {:ok, device}
 
       {:error, {:recovery_blocked, device}} ->
@@ -1009,10 +1092,13 @@ defmodule Castmill.Devices do
   """
   def complete_recovery(%Device{recovery_issued_at: nil}), do: :ok
 
-  def complete_recovery(%Device{id: id} = device) do
+  def complete_recovery(%Device{id: id, token_hash: token_hash} = device) do
     {count, _} =
       Device
-      |> where([d], d.id == ^id and not is_nil(d.recovery_issued_at))
+      |> where(
+        [d],
+        d.id == ^id and d.token_hash == ^token_hash and not is_nil(d.recovery_issued_at)
+      )
       |> Repo.update_all(set: [autorecover_until: nil, recovery_issued_at: nil])
 
     if count == 1 do
@@ -1031,12 +1117,18 @@ defmodule Castmill.Devices do
     :ok
   end
 
-  # Closes the device's sockets that joined before now.
-  defp revoke_device_sockets(device_id) do
-    Phoenix.PubSub.broadcast(Castmill.PubSub, "devices:#{device_id}", %{
+  # Notifies sockets that the current credential generation was replaced.
+  defp revoke_device_sockets(device_id, token_hash) do
+    Phoenix.PubSub.broadcast(Castmill.PubSub, credentials_revocation_topic(device_id), %{
       event: "credentials_revoked",
-      at: System.system_time(:millisecond)
+      token_hash: token_hash
     })
+  end
+
+  defp retire_device_registration_claims(device_id) do
+    DevicesRegistrationClaim
+    |> where([c], c.device_id == ^device_id)
+    |> Repo.delete_all()
   end
 
   # Dashboards showing the device (CastmillWeb.DeviceUpdatesChannel).

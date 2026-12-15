@@ -11,37 +11,45 @@ defmodule CastmillWeb.DevicesChannel do
     # TODO: It would be possible to provide IP allowlists for devices
     # so only devices with a certain IP address (or address range)
     # can connect to the socket.
-    with {:ok, device_id} <- Ecto.UUID.cast(device_id),
-         {:ok, device} <- Devices.verify_device_token(device_id, token) do
-      # The device whose token was verified (the topic's ID). Everything in
-      # this channel acts on it, never on IDs the client sends.
-      socket =
-        socket
-        |> assign(:verified_device_id, device.id)
-        |> assign(:joined_at, System.system_time(:millisecond))
+    with {:ok, device_id} <- Ecto.UUID.cast(device_id) do
+      # Phoenix subscribes only after this callback succeeds. Subscribe before
+      # authentication so rotations cannot broadcast into the gap.
+      topic = Devices.credentials_revocation_topic(device_id)
+      Phoenix.PubSub.subscribe(Castmill.PubSub, topic)
 
-      {:ok, _device} = mark_online(socket)
+      case Devices.authenticate_device_join(device_id, token) do
+        {:ok, device} ->
+          # The verified token generation and topic ID are authoritative;
+          # client-supplied device IDs are ignored.
+          socket =
+            socket
+            |> assign(:verified_device_id, device.id)
+            |> assign(:verified_token_hash, device.token_hash)
 
-      Devices.insert_event(%{device_id: device.id, type: "o", msg: "Device connected"})
+          {:ok, _device} = mark_online(socket)
 
-      # A recovered player connected with its new token: the recovery is done.
-      Devices.complete_recovery(device)
+          Devices.insert_event(%{device_id: device.id, type: "o", msg: "Device connected"})
 
-      # Schedule the heartbeat check
-      socket = schedule_heartbeat_check(self(), socket)
+          # A recovered player connected with its new token: the recovery is done.
+          Devices.complete_recovery(device)
 
-      # Push saved schedule timers to device after a short delay
-      Process.send_after(self(), :sync_schedule, 1_000)
-      # Castmill OS devices: the OS version they should run
-      Process.send_after(self(), :sync_os_update, 2_000)
-      # Castmill OS PCs: their video walls, once the device has reported
-      Process.send_after(self(), :sync_displays, 10_000)
+          socket = schedule_heartbeat_check(self(), socket)
+          Process.send_after(self(), :sync_schedule, 1_000)
+          Process.send_after(self(), :sync_os_update, 2_000)
+          Process.send_after(self(), :sync_displays, 10_000)
 
-      {:ok, %{orientation: device.orientation, heartbeat_ack: true}, socket}
+          {:ok, %{orientation: device.orientation, heartbeat_ack: true}, socket}
+
+        {:error, :unauthorized} ->
+          Phoenix.PubSub.unsubscribe(Castmill.PubSub, topic)
+          {:error, :unauthorized}
+
+        {:error, _reason} ->
+          Phoenix.PubSub.unsubscribe(Castmill.PubSub, topic)
+          {:error, :invalid_device}
+      end
     else
       :error -> {:error, :invalid_device}
-      {:error, :invalid_device} -> {:error, :invalid_device}
-      {:error, _reason} -> {:error, :unauthorized}
     end
   end
 
@@ -256,12 +264,11 @@ defmodule CastmillWeb.DevicesChannel do
     {:noreply, socket}
   end
 
-  # A player recovered this device (Castmill.Devices.recover_device/2): the
-  # token this socket joined with no longer works. A socket that joined
-  # after the recovery (the recovered player's) stays.
+  # Close only sockets authenticated with the exact generation being
+  # replaced. This remains correct when broadcasts arrive out of order.
   @impl true
-  def handle_info(%{event: "credentials_revoked", at: at}, socket) do
-    if socket.assigns[:joined_at] && socket.assigns.joined_at <= at do
+  def handle_info(%{event: "credentials_revoked", token_hash: token_hash}, socket) do
+    if socket.assigns[:verified_token_hash] == token_hash do
       {:stop, {:shutdown, :credentials_revoked}, socket}
     else
       {:noreply, socket}

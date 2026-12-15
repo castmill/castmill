@@ -151,7 +151,6 @@ defmodule Castmill.Devices.Device do
       :description,
       :orientation,
       :last_ip,
-      :token,
       :meta,
       :online,
       :last_online,
@@ -171,6 +170,11 @@ defmodule Castmill.Devices.Device do
     |> validate_location()
     |> clear_stale_location_address(attrs)
     |> validate_orientation(attrs)
+  end
+
+  def credential_changeset(device, token) when is_binary(token) do
+    device
+    |> change(token: token)
     |> put_pass_hash()
   end
 

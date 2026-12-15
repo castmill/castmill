@@ -3,8 +3,10 @@ defmodule Castmill.Devices.DevicesRegistrationClaim do
   A registration that was claimed in the dashboard, kept for
   `handoff_seconds/0` so that its requester gets the device's credentials
   even when it missed the claim's `device:registered`
-  (`Castmill.Devices.reissue_claimed_registration/1`). See "Registration,
-  pincodes and recovery" in `agents/systems/CASTMILL-OS.md`.
+  (`Castmill.Devices.reissue_claimed_registration/1`). Reissue is valid only
+  for the token generation present at claim time; authenticated joins and
+  successful recoveries retire claims. See "Registration, pincodes and
+  recovery" in `agents/systems/CASTMILL-OS.md`.
   """
   use Castmill.Schema
 
@@ -21,6 +23,7 @@ defmodule Castmill.Devices.DevicesRegistrationClaim do
     field :pincode, :string
     field :secret_hash, :binary, redact: true
     field :secret_bound_at, :utc_datetime
+    field :token_hash, :string, redact: true
     field :claimed_at, :utc_datetime
     belongs_to :device, Castmill.Devices.Device
   end

@@ -195,12 +195,16 @@ older ones). Within that time, once, its requester gets the credentials
 (`reissue_claimed_registration/1`): by joining `registration:<id>` with the
 secret, by joining `register:<hardware_id>` with the claimed pincode if the
 registration was never bound, or by `POST /registrations` with the id and
-secret. The device gets a new token (the claim's stops working and sockets
-joined with it close, as after a recovery), pushed as `device:registered`
-after the join or returned as the 200 recovery response. The owner's claim
-is the authorization; the secret or pincode proves the requester. Event
-`registration_resent`. A new R1 for the hardware id (the device was
-removed) deletes its claims.
+secret. The claim stores the device token hash at claim time. The first
+authenticated device join and any successful recovery retire its claims.
+Reissue also checks that the original token hash is still current, so an old
+handoff cannot rotate credentials after the device has joined or recovered.
+The device gets a new token (the claim's stops working and sockets joined with
+that exact token generation close, as after a recovery), pushed as
+`device:registered` after the join or returned as the 200 recovery response.
+The owner's claim is the authorization; the secret or pincode proves the
+requester. Event `registration_resent`. A new R1 for the hardware id (the
+device was removed) deletes its claims.
 
 The device app (`device.ts`) keeps `{hardwareId, id, secret}` in
 `localStorage` (`castmill.registration`) until it is registered, presents it
@@ -229,13 +233,18 @@ the only access control; there is no same-IP recovery.
   refuses a window that ends more than 24 hours (+60 s) ahead, and the sweep
   closes it (`recovery_window_capped`). A row written by an older release
   during a rolling deploy (its default was 9999-12-31) is never a window.
-- A recovery needs an open window, gives the device a new token, records
-  `recovery_issued_at`, and broadcasts `credentials_revoked` on
-  `devices:<id>`: the sockets that joined before it close, and their rejoin
-  with the old token fails. The window stays open (within its end) until the
-  player joins `devices:<id>` with the new token, so a player that lost the
-  200 or reloaded before storing it asks again. That join
-  (`complete_recovery/1`) closes the window (single use), records
+- A recovery needs an open window, retires registration claims, gives the
+  device a new token, records `recovery_issued_at`, and broadcasts
+  `credentials_revoked` with the replaced token hash on a private
+  `device_credentials:<id>` PubSub topic. The device channel subscribes to
+  that topic before verifying its token (without duplicating its normal
+  `devices:<id>` subscription) and closes only sockets
+  verified with that exact hash, regardless of clock skew or broadcast order;
+  their rejoin with the old token fails. The window stays open (within its end)
+  until the player joins `devices:<id>` with the new token, so a player that
+  lost the 200 or reloaded before storing it asks again. That join
+  (`complete_recovery/1`) closes the window only if its verified token hash is
+  still the current recovery generation (single use), records
   `recovery_completed` and notifies admins and device managers
   (`device_recovered`, emailed to admins).
 - Opening, closing, completion and the sweep broadcast `autorecover_until`
@@ -249,7 +258,8 @@ the only access control; there is no same-IP recovery.
   durable record.
 - Deploy: migration `20261215100000` closes every existing window (none was
   opened by an admin or device manager), in batches of 5000 rows;
-  `20261215100010` builds the sweep's index concurrently.
+  `20261215100010` builds the sweep's index concurrently; `20261215100300`
+  adds the claim token-generation check (existing claims fail closed).
 
 **Device channel.** `DevicesChannel` acts only on `verified_device_id` (the
 device whose token joined); the `device_id` and `hardware_id` a player sends

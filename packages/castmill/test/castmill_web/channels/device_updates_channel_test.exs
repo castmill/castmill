@@ -27,6 +27,25 @@ defmodule CastmillWeb.DeviceUpdatesChannelTest do
   end
 
   describe "join/3" do
+    test "snapshot reconciles an opened and a closed recovery window", %{
+      socket: socket,
+      device: device
+    } do
+      until = DateTime.utc_now() |> DateTime.add(600) |> DateTime.truncate(:second)
+      assert_push "device:status", %{autorecover_until: nil}
+
+      for value <- [until, nil] do
+        device.id
+        |> Castmill.Devices.get_device()
+        |> Ecto.Changeset.change(autorecover_until: value)
+        |> Castmill.Repo.update!()
+
+        assert {:noreply, _} = DeviceUpdatesChannel.handle_info(:push_status, socket)
+        assert_push "device:status", %{device_id: id, autorecover_until: ^value}
+        assert id == device.id
+      end
+    end
+
     test "forwards desired and applied orientation without changing online status", %{
       socket: socket
     } do

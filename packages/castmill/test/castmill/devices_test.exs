@@ -542,6 +542,11 @@ defmodule Castmill.DevicesTest do
                })
 
       assert {:ok, _device} = Devices.verify_device_token(device.id, token)
+
+      assert {:error, changeset} = Devices.update_device(device, %{token: "replacement"})
+      assert Keyword.has_key?(changeset.errors, :token)
+      assert {:ok, _device} = Devices.verify_device_token(device.id, token)
+      assert {:error, _} = Devices.verify_device_token(device.id, "replacement")
     end
 
     test "recover_device/2 is blocked on the device's own IP while recovery is closed" do
@@ -579,7 +584,15 @@ defmodule Castmill.DevicesTest do
       assert Devices.get_device(device.id).autorecover_until
       assert notifications(organization, "device_recovered") == []
 
-      {:ok, joined} = Devices.verify_device_token(device.id, recovered.token)
+      {:ok, stale_join} = Devices.verify_device_token(device.id, recovered.token)
+      assert {:ok, latest_recovery} =
+               Devices.recover_device(device.hardware_id, ip: "128.2.3.1")
+
+      # A token from the prior issuance cannot complete the newer recovery.
+      assert :ok = Devices.complete_recovery(stale_join)
+      assert Devices.get_device(device.id).autorecover_until
+
+      {:ok, joined} = Devices.verify_device_token(device.id, latest_recovery.token)
       assert :ok = Devices.complete_recovery(joined)
       assert_receive %{autorecover_until: nil}
 
@@ -631,7 +644,10 @@ defmodule Castmill.DevicesTest do
                  {:pincode, registration.hardware_id, "WRONGCODE1"}
                )
 
-      Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{device.id}")
+      Phoenix.PubSub.subscribe(
+        Castmill.PubSub,
+        Devices.credentials_revocation_topic(device.id)
+      )
 
       assert {:ok, reissued} =
                Devices.reissue_claimed_registration(
@@ -652,6 +668,63 @@ defmodule Castmill.DevicesTest do
       assert :error =
                Devices.reissue_claimed_registration(
                  {:pincode, registration.hardware_id, registration.pincode}
+               )
+    end
+
+    test "an authenticated device join retires its registration claim" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      {:ok, registration} = device_registration_fixture()
+
+      {:ok, {device, token}} =
+        Devices.register_device(organization.id, registration.pincode, %{name: "d"})
+
+      assert {:ok, joined} = Devices.authenticate_device_join(device.id, token)
+      assert joined.token_hash == Devices.get_device(device.id).token_hash
+
+      assert :error =
+               Devices.reissue_claimed_registration(
+                 {:secret, registration.id, registration.secret}
+               )
+
+      assert :error =
+               Devices.reissue_claimed_registration(
+                 {:pincode, registration.hardware_id, registration.pincode}
+               )
+    end
+
+    test "claim reissue is bound to the token generation created by the claim" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      {:ok, registration} = device_registration_fixture()
+
+      {:ok, {device, _token}} =
+        Devices.register_device(organization.id, registration.pincode, %{name: "d"})
+
+      from(d in Devices.Device, where: d.id == ^device.id)
+      |> Repo.update_all(set: [token_hash: "a-different-token-generation"])
+
+      assert :error =
+               Devices.reissue_claimed_registration(
+                 {:secret, registration.id, registration.secret}
+               )
+    end
+
+    test "recovery retires a pending registration claim" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      {:ok, registration} = device_registration_fixture()
+
+      {:ok, {device, _token}} =
+        Devices.register_device(organization.id, registration.pincode, %{name: "d"})
+
+      user = user_fixture()
+      {:ok, _} = Devices.open_recovery_window(device, user, 60)
+      assert {:ok, _} = Devices.recover_device(device.hardware_id)
+
+      assert :error =
+               Devices.reissue_claimed_registration(
+                 {:secret, registration.id, registration.secret}
                )
     end
 
@@ -692,10 +765,14 @@ defmodule Castmill.DevicesTest do
     test "recover_device/2 closes the sockets joined with the old token" do
       %{device: device, user: user} = registered_device()
       {:ok, _} = Devices.open_recovery_window(device, user, 60)
-      Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{device.id}")
+      Phoenix.PubSub.subscribe(
+        Castmill.PubSub,
+        Devices.credentials_revocation_topic(device.id)
+      )
 
       assert {:ok, _} = Devices.recover_device(device.hardware_id, ip: "1.2.3.4")
-      assert_receive %{event: "credentials_revoked", at: at} when is_integer(at)
+      assert_receive %{event: "credentials_revoked", token_hash: hash}
+      assert is_binary(hash)
     end
 
     test "recover_device/2 with an unknown hardware id" do
