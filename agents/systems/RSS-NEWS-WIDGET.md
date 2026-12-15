@@ -74,6 +74,11 @@ the fetcher emitted it show the spotlight instead, until the next fetch.
 - The CSS avoids grid, `gap`, `var()`, `clamp()`, filters and `#rrggbbaa`,
   and only transforms and opacity are animated.
 - The font is optional: players that can't load it use the system serif.
+- Chrome 83 WebViews (Android 11 players) paint a Ken Burns photo's GPU
+  layer over later siblings in a rotated (portrait) player. The spotlight's
+  scrim, vignette and text column therefore have `transform: translateZ(0)`
+  (`LAYER` in the generator), so they stay on top. Keep it on any overlay of a
+  moving photo.
 
 ## Changing the template
 

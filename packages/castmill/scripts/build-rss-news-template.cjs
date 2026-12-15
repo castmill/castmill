@@ -26,7 +26,8 @@
  *   R4 every `switch` has `cases.default`.
  * The CSS stays inside what a Chrome 38 (Android 5.1 / old WebOS) player
  * renders: flexbox with margins (no gap), absolute positioning in %/em, rgba,
- * static gradients, 2D transforms and opacity only.
+ * static gradients, 2D transforms and opacity only (plus `translateZ(0)`,
+ * see LAYER).
  */
 'use strict';
 
@@ -290,6 +291,10 @@ const ROW = {
   'align-items': 'center',
 };
 const COLUMN = { display: 'flex', 'flex-direction': 'column' };
+// Chrome 83 WebViews (Android 11 players) paint a Ken Burns photo's GPU layer
+// over its later siblings inside a rotated (portrait) player. Overlays of a
+// moving photo get their own layer so they stay on top.
+const LAYER = { transform: 'translateZ(0)' };
 
 /** The same style for portrait and square widgets (the tall compositions). */
 const tall = (style) => [
@@ -537,7 +542,7 @@ const spotlightStory = () =>
     ),
     group(
       'spotlight-scrim',
-      Object.assign({}, FILL, {
+      Object.assign({}, FILL, LAYER, {
         background:
           'linear-gradient(to right, rgba(6,9,14,0.94) 0%, rgba(6,9,14,0.86) 34%, rgba(6,9,14,0.35) 58%, rgba(6,9,14,0) 72%)',
       }),
@@ -559,7 +564,7 @@ const spotlightStory = () =>
     ),
     group(
       'spotlight-vignette',
-      Object.assign({}, FILL, {
+      Object.assign({}, FILL, LAYER, {
         background:
           'linear-gradient(to bottom, rgba(6,9,14,0.5) 0%, rgba(6,9,14,0) 22%, rgba(6,9,14,0) 70%, rgba(6,9,14,0.55) 100%)',
       }),
@@ -615,7 +620,7 @@ const spotlightStory = () =>
     ),
     group(
       'spotlight-column',
-      Object.assign({}, COLUMN, {
+      Object.assign({}, COLUMN, LAYER, {
         position: 'absolute',
         left: '11em',
         top: '9em',
