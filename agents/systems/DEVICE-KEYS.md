@@ -42,7 +42,7 @@ This note replaces the token with a key on every platform that can hold one. The
 - **Verification** decodes the SPKI with `:public_key.der_decode(:SubjectPublicKeyInfo, der)`, checks the OID and parameters against `alg`, extracts the raw key and calls `:crypto.verify` per alg (`:eddsa`/`:ed25519`; `:ecdsa`/`:sha256`/`:secp256r1`; `:rsa` with `:rsa_pkcs1_padding`). It does not use the `X509` package or WebAuthn: devices have no authenticator or rpId. Test vectors cover every alg and a wrong-OID-for-alg rejection.
 - **A hybrid** (Ed25519 plus ML-DSA-65, both must verify) gets its own id when built. Nothing in the schema or protocol changes for it.
 
-**Storage** is a separate field, ranked: `tpm`, `strongbox` > `tee`, `os_root` > `keystore_sw` > `webcrypto_nx` (non-extractable, IndexedDB) > `software` (an exported key in a file or localStorage). It is what the device claims, and counts as a fact only once attestation is verified, which v1 doesn't do. Rotation and recovery still use it as a floor, so a compromised app can't quietly move a hardware key into software.
+**Storage** is a separate field, ranked: `tpm`, `strongbox` > `tee`, `os_root` > `keystore_sw` > `webcrypto_nx` (non-extractable, IndexedDB) > `software` (an exported key in a file or localStorage). It is what the device reports, and counts as a fact only once attestation is verified, which v1 doesn't do: a compromised client can create a software key and report it as `strongbox` or `tpm`. Rotation and recovery use the reported class as a floor, so an honest client never moves a hardware key into software by mistake and a downgrade it reports is refused (or needs the owner's confirmation in recovery). The floor does not stop a compromised client from lying about storage; that needs attestation, which a later PR adds by rotation.
 
 ## Data
 
@@ -64,7 +64,7 @@ New table `device_keys`:
 - Partial unique indexes: one `active` and one `pending` key per device and per host; and `(kid) WHERE status IN ('active','pending') AND device_id IS NOT NULL`, so a live key is bound to one record. Login looks keys up by `(kid, subject)`, never by kid alone.
 - `devices_registrations` gains `key_alg`, `key_spki`, `key_storage`, `key_derivation`, plus `host_kid` for Castmill OS. A reclaimed Castmill OS key stays here until the supersede (ADR-0016 decision 8).
 - `devices` gains `auth_floor_level` and `auth_floor_storage` (the highest ever active) and `auth_attention` (nil, `below_policy`, `key_unavailable`, `key_rejected`, `key_conflict`).
-- `devices.token_hash` becomes nil in the transaction that commits the device's first key.
+- `devices.token_hash` becomes nil in the transaction that commits the device's first key, and `devices.retired_token_fingerprint` (HMAC-SHA-256 of the token under a server secret; it can't log in) is set in the same transaction, only to recognize a replay of that token.
 - New table `device_auth_nonces (nonce, purpose, subject, expires_at)`, separate from `webauthn_challenges`. Consumed with `DELETE ... WHERE nonce = $1 AND purpose = $2 AND subject = $3 AND expires_at > now() RETURNING`.
 
 ## The signed message
@@ -76,14 +76,18 @@ castmill-device-auth
 v=1
 purpose=<register|login|upgrade|rotate-old|rotate-new|host|enroll>
 origin=<scheme://host[:port] of the server>
-subject=<hardware_id for register, device_id or hardware_id for login, else device_id>
+subject=<hardware_id for register and for host during registration, device_id or hardware_id for login, else device_id>
 kid=<kid of the signing key>
 alg=<id>
 nonce=<the server's nonce>
+meta=<storage>;<derivation>;<min_os_release> of the key being registered, else empty
 extra=<purpose-specific, else empty>
 ```
 
-`extra` is `<new kid>.<new alg>` for `rotate-old`, the old kid for `rotate-new`, the output kid for `host`, and `base64url(SHA-256(port map))` for `enroll` (ADR-0016 decision 7).
+`extra` is `<new kid>.<new alg>.<new meta>` for `rotate-old`, the old kid for `rotate-new`, the output kid for `host`, and `base64url(SHA-256(port map))` for `enroll` (ADR-0016 decision 7).
+
+- **`meta` binds the key's policy fields.** `register`, `upgrade` and `rotate-new` carry the new key's `storage`, `derivation` and `min_os_release` (each `[a-z0-9._/-]*`, empty when absent), and `rotate-old` repeats them in `extra`, so the signing keys endorse them. The server stores exactly the signed values and rejects a request whose fields differ. Trusted signers (the Castmill OS identity service, the Android plugin, the Electron main process) fill these values themselves; a renderer or web view only carries the signed result.
+- **A host signature during registration** has no `device_id` yet: it signs over the output's `hardware_id`, like the registration signature. After the claim, `host` proofs use the `device_id`.
 
 - **The server rebuilds these bytes** from its own state: the stored `alg` and `kid`, an origin from its configured list, and the nonce it issued.
 - **The client signs the origin of the server URL it was configured or provisioned with**, normalized as lowercase `scheme://host[:port]` with the default port omitted. It never takes it from a server response, a redirect or `location.origin` (webOS `file://`, Android `https://localhost` and electron `loadFile` have no useful origin). Test vectors cover the normalization.
@@ -109,15 +113,15 @@ extra=<purpose-specific, else empty>
 - **Commit.** A `pending` key becomes active here, under a row lock, only if the key it supersedes is still `active` (for a bearer upgrade: `token_hash` is still the one the upgrade was authenticated with). Otherwise 401 `key_rejected`. The previous key becomes `retired(rotated)`.
 - The answer is `{device_id, name, session, expires_in: 3600, upgrade?: {accept, reason}}`. `session` is `"cms1." <> Phoenix.Token` (its own salt) over `{device_id, key_id, scope}`.
 - **Scopes:** `full`, and `maintain`, which may join the device channel only for update and desired-state messages and to report telemetry, and may call `/keys`. It receives no content.
-- **Errors:** 401 `key_rejected` for a revoked or unknown key; `key_retired` for a retired one. A device holding a pending key that the challenge no longer lists drops it and signs with its active key.
+- **Errors:** 401 `key_rejected` for a revoked or unknown key; `key_retired` for a retired one; `pending_rejected` for a pending key that was replaced, expired or cancelled. On every platform, a device whose pending key gets `pending_rejected` (or, for Castmill OS, isn't listed in the challenge) drops that key and logs in again once with its active key; only a `key_rejected` on the active key leads to the waiting state.
 - `offers` only decides whether to send `upgrade`.
 - The session goes in the `DevicesChannel` join payload (`%{"session" => ...}` next to `%{"token" => ...}`) and in `Authorization: Bearer cms1....`, never in the `auth` query parameter. `authenticate_device` and `verify_device_token` branch on the prefix and check that the key is still active.
-- **Sockets follow the credential.** `DeviceSocket.id/1` (nil today) returns `device_socket:<device_id>:<key_id or "bearer">`. Whenever a token is cleared or a key is retired, revoked, recovered or superseded, the server broadcasts `disconnect` to the old credential's id. `DevicesChannel` re-checks the credential on rejoin.
+- **Sockets follow the credential.** The session reaches the server only in the channel join payload, after `DeviceSocket.id/1` has run, so the socket id can't name it. Instead `DevicesChannel.join/3`, after verifying the credential, subscribes the channel process to `device_credential:<device_id>:<key_id or "bearer">`. Whenever a token is cleared or a key is retired, revoked, recovered or superseded, the server broadcasts on that topic and the channel stops (`{:stop, :credential_revoked}`), ending the device's content stream; `DevicesChannel` re-checks the credential on every rejoin. Other authenticated channels a device joins do the same.
 - A Castmill OS device that was reinstalled logs in with `subject = hardware_id` and gets its `device_id` back.
 
 **Bearer to key upgrade.** Server-initiated: a bearer login or join answer carries `upgrade` only when `device_keys.upgrade_bearer` is on. The device then calls `POST /devices/:id/keys {v, purpose: "upgrade", nonce, key, sig_new}`, authenticated by the bearer token. The key is stored `pending` and the owner is notified.
 
-- **Conflicts.** The bearer tokens this replaces have leaked in the past, so anyone holding one may race the device. A second, different upgrade key while one is pending revokes both pending keys and sets `auth_attention = key_conflict`; the bearer token keeps working, so the screen doesn't stop. A bearer token presented after an upgrade cleared it also sets `key_conflict`, and the owner gets a one-click recovery.
+- **Conflicts.** The bearer tokens this replaces have leaked in the past, so anyone holding one may race the device. A second, different upgrade key while one is pending revokes both pending keys and sets `auth_attention = key_conflict`; the bearer token keeps working, so the screen doesn't stop. When the upgrade clears `token_hash`, the server keeps a non-authenticating fingerprint of the retired token (`retired_token_fingerprint`, HMAC-SHA-256 under a server secret). A bearer login whose token matches that fingerprint sets `key_conflict` and the owner gets a one-click recovery; any other invalid token is only a failed login, so an unauthenticated caller can't raise false alerts.
 - When the key commits, `token_hash` becomes nil, an audit event is written and the bearer socket is disconnected.
 
 **Rotation with continuity.** The same endpoint with `purpose: "rotate"`, authenticated by a `full` or `maintain` session, carrying `sig_old` (`rotate-old`) and `sig_new` (`rotate-new`). The server requires:
@@ -134,7 +138,8 @@ Until the commit the device keeps both keys, so a lost response can't strand it.
 **Recovery, for keys that died with app data.** PR 1 makes the window owner-opened, single use, at most 24 hours per device or 7 days in bulk, admin or manager only, and audited. With keys:
 
 - the device sends `POST /registrations` with a **new** key, its `hardware_id`, and optionally the `device_id` it still has stored;
-- with the window open, the new key must meet the record's floor (level and storage) and the policy minimum. A keyless or lower recovery waits for a separate owner confirmation that shows the drop ("was ESP256/strongbox, now RS256/software"). Then the server activates the new key, revokes every old and pending key, clears `token_hash`, closes the window and notifies the owner;
+- with the window open, the request only creates a pending registration for that key and the screen shows its pincode; nothing is activated yet. The window alone doesn't authenticate the replacement: anyone who knows the `hardware_id`, including a revoked key's holder, could send a key. The owner approves the specific key by entering the pincode shown on that screen in the dashboard (physical presence), which also shows the key's alg and storage;
+- the new key must meet the record's floor (level and storage) and the policy minimum. A keyless or lower recovery needs the owner to confirm the drop in the same step ("was ESP256/strongbox, now RS256/software"). Then the server activates the new key, revokes every old and pending key, clears `token_hash`, closes the window and notifies the owner;
 - with it closed: 403 `recovery_blocked`, no pincode.
 
 An old key is never brought back, and a record that had a key never gets a bearer token. Castmill OS uses recovery only for real identity changes, per PC (ADR-0016 decision 8).
@@ -188,7 +193,7 @@ Every web-based client picks an algorithm by calling `generateKey` and a test si
 
 Each PR ships alone and keeps every deployed player and Castmill OS release working.
 
-1. **PR 1 (agreed):** `autorecover_until` defaults to nil and 9999 rows are migrated; no same-IP recovery; caps, single use, roles and audit for windows; `:crypto.strong_rand_bytes` pincodes; the registration upsert no longer replaces pincodes; claims broadcast on `register:<registration uuid>` only to the requester; `verified_device_id` everywhere in `DevicesChannel`; `RemoteIp.client_ip`; rate limits on `/registrations`; no `hardware_id` or token in logs (including `android-legacy-machine.ts:40`); the legacy adapter reports `navigator.userAgent` and whether `crypto.subtle` and IndexedDB exist.
+1. **PR 1 (agreed):** `autorecover_until` defaults to nil and 9999 rows are migrated; no same-IP recovery; caps, single use, roles and audit for windows; `:crypto.strong_rand_bytes` pincodes; the registration upsert no longer replaces pincodes; claims reach only the requester, with a bridge for deployed players: they read only `data.pincode` and join `register:<hardware_id>` with `{pincode}`, so `RegisterChannel.join/3` keeps accepting that topic but verifies the pincode against the pending registration, subscribes that channel process to the private `registration:<registration uuid>` topic and forwards `device:registered` with today's payload. The claim broadcasts only on the private topic, so other subscribers of `register:<hardware_id>` get nothing; `verified_device_id` everywhere in `DevicesChannel`; `RemoteIp.client_ip`; rate limits on `/registrations`; no `hardware_id` or token in logs (including `android-legacy-machine.ts:40`); the legacy adapter reports `navigator.userAgent` and whether `crypto.subtle` and IndexedDB exist.
 2. **`feat(server)`: DeviceAuth.** The registry and verifiers (-19, -9, -257), message builder and vectors, migrations, nonce table, challenge, session (`full`, `maintain`), keys and keyed-registration endpoints, keyed recovery with floors, cascades, revoke API, socket ids and disconnects, the andromote ticket endpoint. Flags `device_keys.enabled` and `device_keys.upgrade_bearer` ship off.
 3. **`feat(device)`:** an optional `Machine.deviceKeys` capability (`list`, `create`, `signAuth`, `promote`, `remove`), keyed registration and login, acting on `upgrade`, the `key_rejected` waiting state, and the browser integration. `ResourceManagerOpts.authToken` becomes `getAuthHeader: () => Promise<string | undefined>`, backed by a session holder that re-logs in when less than 5 minutes remain and once on a 401; native downloads take the header per call. Every holder of `device.token` (device.ts:554, 607, 2421, 2447, 2695, `android-legacy-file-storage.ts:365`) is on the checklist.
 4. **`feat(device)`: Castmill OS.** `castmill-os.ts` uses the bridge methods when the bridge version has them and the agent says `auth_upgrade_ready`, plus the Castmill OS server extras.
