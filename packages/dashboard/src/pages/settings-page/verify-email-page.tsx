@@ -2,7 +2,8 @@ import { Component, createSignal, onMount, Switch, Match } from 'solid-js';
 import { A, useSearchParams } from '@solidjs/router';
 import { SectionCard } from '@castmill/ui-common';
 import { UserService } from '../../services/user.service';
-import { updateUser } from '../../components/auth';
+import { getUser, updateUser } from '../../components/auth';
+import { pinAuthSession } from '../../components/auth-session';
 import { useI18n } from '../../i18n';
 import './settings-page.scss';
 
@@ -27,9 +28,16 @@ const VerifyEmailPage: Component = () => {
       return;
     }
 
+    // The link may belong to another account than the one signed in here,
+    // or the session may change while the request runs: only the signed-in
+    // user's own change updates the profile shown in the dashboard.
+    const sessionCurrent = pinAuthSession();
+
     try {
       const { user } = await UserService.verifyEmail(token);
-      updateUser({ email: user.email });
+      if (sessionCurrent() && user.id === getUser()?.id) {
+        updateUser({ email: user.email });
+      }
       setEmail(user.email);
       setState('verified');
     } catch {
