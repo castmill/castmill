@@ -234,7 +234,8 @@ the only access control; there is no same-IP recovery.
   closes it (`recovery_window_capped`). A row written by an older release
   during a rolling deploy (its default was 9999-12-31) is never a window.
 - A recovery needs an open window, retires registration claims, gives the
-  device a new token, records `recovery_issued_at`, and broadcasts
+  device a new token, records `recovery_issued_at`, notifies admins and device
+  managers on each issuance (`device_recovered`, emailed to admins), and broadcasts
   `credentials_revoked` with the replaced token hash on a private
   `device_credentials:<id>` PubSub topic. The device channel subscribes to
   that topic before verifying its token (without duplicating its normal
@@ -245,8 +246,7 @@ the only access control; there is no same-IP recovery.
   lost the 200 or reloaded before storing it asks again. That join
   (`complete_recovery/1`) closes the window only if its verified token hash is
   still the current recovery generation (single use), records
-  `recovery_completed` and notifies admins and device managers
-  (`device_recovered`, emailed to admins).
+  `recovery_completed` and does not send a second notification.
 - Opening, closing, completion and the sweep broadcast `autorecover_until`
   on `device_updates:<id>`; the Maintenance tab also follows the clock.
 - Device events record `recovery_window_opened`, `recovery_window_closed`,
@@ -256,7 +256,13 @@ the only access control; there is no same-IP recovery.
   hour). Device events are pruned to 100 and can be deleted by users; the
   `Logger.info` lines (`recovery window opened device=... user=...`) are the
   durable record.
-- Deploy: migration `20261215100000` closes every existing window (none was
+- Deploy: **do not roll pairing handlers across this protocol change**.
+  Pause registration and claim traffic, drain in-flight claims, and stop all
+  old backend nodes (including registration sockets) before starting any new
+  ones. Resume traffic only on the new pool. Old nodes neither tag broadcasts
+  with `__pincode` nor store handoff claims; never accept untagged legacy
+  broadcasts. The Compose deploy builds first, then stops the old backend.
+  Migration `20261215100000` closes every existing window (none was
   opened by an admin or device manager), in batches of 5000 rows;
   `20261215100010` builds the sweep's index concurrently; `20261215100300`
   adds the claim token-generation check (existing claims fail closed).

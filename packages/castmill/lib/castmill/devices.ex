@@ -194,12 +194,13 @@ defmodule Castmill.Devices do
   @doc """
     Mark a device as offline. Sets the online field as well as the last_online field.
   """
-  def mark_offline(device_id) do
+  def mark_offline(device_id, token_hash) do
     last_online = DateTime.utc_now() |> DateTime.truncate(:second)
+    query = from(d in Device, where: d.id == ^device_id and d.token_hash == ^token_hash)
 
-    case fast_update_device(device_id, %{online: false, last_online: last_online}) do
-      {:ok, _} -> {:ok, last_online}
-      error -> error
+    case Repo.update_all(query, set: [online: false, last_online: last_online]) do
+      {1, _} -> {:ok, last_online}
+      _ -> {:error, :stale_device}
     end
   end
 
@@ -1011,12 +1012,13 @@ defmodule Castmill.Devices do
   wiped data partition): `POST /registrations` with its hardware id. Only
   while the device's recovery window is open (`open_recovery_window/3`).
 
-  On success the device gets a new token, the old one stops working and the
+  Each issuance notifies the organization, even without a channel join.
+  The device gets a new token, the old one stops working and the
   sockets joined with it are closed (`credentials_revoked`). The window stays
   open until the player joins with the new token
   (`complete_recovery/1`), so a player that lost the response, or reloaded
-  before it stored the token, can ask again; that join closes the window and
-  notifies the organization. `{:error, :recovery_blocked}` when the window is
+  before it stored the token, can ask again; that join closes the window.
+  `{:error, :recovery_blocked}` when the window is
   closed (a throttled `recovery_blocked` event tells the owner why the
   screen waits), `{:error, :not_found}` when no device has this hardware id.
 
@@ -1084,6 +1086,7 @@ defmodule Castmill.Devices do
         # Whoever held the old token (e.g. whoever made the player lose it)
         # is disconnected; its rejoin fails.
         revoke_device_sockets(device.id, previous_token_hash)
+        Events.notify_device_recovered(device.name, device.id, device.organization_id)
         {:ok, device}
 
       {:error, {:recovery_blocked, device}} ->
@@ -1100,11 +1103,11 @@ defmodule Castmill.Devices do
   @doc """
   A device joined its channel (`CastmillWeb.DevicesChannel`). When a recovery
   gave it its token (`recover_device/2`), the recovery is done: the window
-  closes and the organization is notified (`device_recovered`).
+  closes.
   """
   def complete_recovery(%Device{recovery_issued_at: nil}), do: :ok
 
-  def complete_recovery(%Device{id: id, token_hash: token_hash} = device) do
+  def complete_recovery(%Device{id: id, token_hash: token_hash}) do
     {count, _} =
       Device
       |> where(
@@ -1122,7 +1125,6 @@ defmodule Castmill.Devices do
       })
 
       Logger.info("recovery completed device=#{id}")
-      Events.notify_device_recovered(device.name, id, device.organization_id)
       broadcast_recovery_window(id, nil)
     end
 

@@ -134,7 +134,7 @@ defmodule Castmill.Notifications.Events do
       organization_id: organization_id,
       title_key: "organizations.notifications.types.deviceRecovered.title",
       description_key: "organizations.notifications.types.deviceRecovered.description",
-      link: "/org/#{organization_id}/devices?device=#{device_id}",
+      link: "/org/#{organization_id}/devices?itemId=#{device_id}",
       type: "device_recovered",
       roles: ["admin", "device_manager"],
       actor_id: device_id,
