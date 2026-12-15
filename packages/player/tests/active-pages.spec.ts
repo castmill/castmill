@@ -652,24 +652,79 @@ describe('active-only paginated lists', () => {
     expect(pages()[1].style.transform).to.contain('translate');
   });
 
-  it('fades the next page in over the current one', async () => {
+  it('fades the current page out before its time is up', async () => {
     const current = await show(notes.slice(0, 2), {
       transition: 'fade',
-      transitionDuration: 30,
+      transitionDuration: 5,
     });
     clock = useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     current.play(NEVER);
     await clock.tickAsync(2500);
-    expect(pages().length).to.equal(2);
+    expect(pages()[0].style.opacity).to.equal('');
+    // Within the last 2s (the fade-out share) of its time.
+    await clock.tickAsync(1000);
+    expect(pages()[0].style.opacity).to.not.equal('');
     expect(pages()[1].style.visibility).to.equal('hidden');
-    await clock.tickAsync(2600);
+    await clock.tickAsync(1600);
     expect(pages().length).to.equal(2);
     expect(pages()[1].style.visibility).to.equal('');
-    const opacity = Number(pages()[1].style.opacity);
-    expect(opacity).to.be.within(0, 0.99);
-    // Nothing moves: the current page stays in place under the new one.
+    expect(pages()[1].style.opacity).to.equal('0');
     expect(pages()[0].style.transform || '').to.not.contain('translate');
     expect(pages()[1].style.transform || '').to.not.contain('translate');
+  });
+
+  it('keeps the current page up while the next one is still loading', async () => {
+    const current = await show(
+      posts.slice(0, 2),
+      { transition: 'fade', transitionDuration: 5 },
+      (url) =>
+        url.endsWith('/1.mp4')
+          ? new Promise<string>(() => {})
+          : Promise.resolve(url)
+    );
+    clock = useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    current.play(NEVER);
+    await clock.tickAsync(3500);
+    expect(pages().length).to.equal(2);
+    expect(pages()[0].style.opacity).to.equal('');
+  });
+
+  it('fades back to the first page when a sole playlist item loops', async () => {
+    const current = await show(notes.slice(0, 2), {
+      transition: 'fade',
+      transitionDuration: 5,
+    });
+    clock = useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    current.seek(9000);
+    current.play(NEVER);
+    await clock.tickAsync(950);
+    expect(pages()[0].textContent).to.contain('Note 1');
+    // The playlist restarts its only item.
+    current.stop();
+    current.seek(0);
+    current.play(NEVER);
+    await clock.tickAsync(100);
+    expect(pages().length).to.equal(2);
+    expect(pages()[0].textContent).to.contain('Note 1');
+    expect(pages()[1].textContent).to.contain('Note 0');
+    expect(pages()[1].style.visibility).to.equal('');
+    expect(pages()[1].style.opacity).to.equal('0');
+  });
+
+  it('cuts to a page when seeking long after a pause', async () => {
+    const current = await show(notes.slice(0, 2), {
+      transition: 'fade',
+      transitionDuration: 5,
+    });
+    clock = useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    current.play(NEVER);
+    await clock.tickAsync(9950);
+    current.stop();
+    await clock.tickAsync(5000);
+    current.seek(0);
+    await flush();
+    expect(pages().length).to.equal(1);
+    expect(text()).to.equal('Note 0');
     expect(pages()[0].style.opacity).to.equal('');
   });
 
@@ -698,6 +753,8 @@ describe('active-only paginated lists', () => {
     await clock.tickAsync(5200);
     expect(pages().length).to.equal(2);
     current.stop();
+    // Later than a playlist continuing the item.
+    await clock.tickAsync(2000);
     current.seek(5200);
     await flush();
     expect(pages().length).to.equal(1);

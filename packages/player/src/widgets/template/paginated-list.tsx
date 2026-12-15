@@ -58,7 +58,7 @@ export interface PaginatedListComponentOptions {
 
   /**
    * With `activeOnly`: how pages change. Defaults to "none" (a cut). "fade"
-   * fades the next page in over the current one.
+   * fades the current page out, then the next one in.
    */
   transition?: 'none' | 'slide-left' | 'fade';
 

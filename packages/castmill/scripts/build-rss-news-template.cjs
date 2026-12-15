@@ -699,7 +699,7 @@ const stories = (name, pageSize, component, style, extra) =>
         pageSize,
         pageDuration: PAGE_SECONDS,
         transition: TRANSITION,
-        transitionDuration: 1.2,
+        transitionDuration: 1.6,
       },
       component,
     },

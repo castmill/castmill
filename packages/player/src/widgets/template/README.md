@@ -268,8 +268,12 @@ on a page-local timeline, which lists of videos require. Active-only lists also 
   list longer than its playlist item continues on the next play (also when the same mounted
   widget is played again from the start).
 - `transition: "slide-left"` with `transitionDuration` (seconds, default 1): the next page is
-  mounted hidden 3 s before it is due and slides in once ready. Seeking cuts instead.
-- `transition: "fade"`: as `slide-left`, but the next page fades in over the current one.
+  mounted hidden 3 s before it is due and slides in once ready. Seeking cuts instead, except
+  right after playback paused at a page boundary: a sole playlist item looping back to its start
+  continues with the transition into the first page.
+- `transition: "fade"`: the current page fades out over the last 40% of `transitionDuration`
+  before its time is up, then the next one fades in over the rest, so the two never overlap. The
+  last page only fades out when the list loops back to its first page (`loopPlaylistItem`).
   Players without it cut.
 
 ### Group
