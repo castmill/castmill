@@ -424,7 +424,7 @@ export const Text: Component<TextProps> = (input) => {
     });
     timeline.to(
       element,
-      { y: -distance, duration: scroll, ease: 'power1.inOut' },
+      { y: -distance, duration: scroll, ease: 'sine.inOut' },
       delay
     );
     timeline.set({}, {}, total);

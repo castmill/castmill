@@ -420,10 +420,11 @@ const description = (name, size, min, color, extra) =>
     { baseSize: size, maxSize: size },
     {
       minSize: min,
-      delay: 3.5,
-      hold: 2.5,
+      delay: 2.5,
+      hold: 1.5,
       duration: PAGE_SECONDS,
-      speed: sw('options.motion', { calm: 0.8 }, 1),
+      speed: sw('options.motion', { calm: 0.4 }, 0.5),
+      fade: 0.75,
     },
     extra,
   );

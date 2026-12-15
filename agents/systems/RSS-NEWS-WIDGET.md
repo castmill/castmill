@@ -64,7 +64,8 @@ segments are the ink at a lower opacity, so the bar binds its colours once.
 Headlines autofit within fixed boxes. Descriptions autofit down to a readable
 `autoscroll.minSize`; longer ones stay at that size and glide upwards with
 faded edges, ending before the page changes (`autoscroll.duration` is the
-page duration). Labels (clock, date, time, category) have fixed sizes and end
+page duration). They scroll at 0.5 em/s with 0.75 em edges, faster only when
+needed to finish within the page. Labels (clock, date, time, category) have fixed sizes and end
 in an ellipsis. The river and ticker scroll at `emSpeed`, so they keep the same
 pace on every screen size.
 
