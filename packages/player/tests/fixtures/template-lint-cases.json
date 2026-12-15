@@ -1115,11 +1115,17 @@
               "type": "paginated-list",
               "name": "pages",
               "when": { "key": "options.show" },
-              "opts": { "items": { "key": "data.items" }, "activeOnly": true, "pageSize": 1 },
+              "opts": {
+                "items": { "key": "data.items" },
+                "activeOnly": true,
+                "pageSize": 1
+              },
               "component": {
                 "type": "group",
                 "name": "page",
-                "animations": [{ "keyframes": [{ "from": { "autoAlpha": 0 } }] }]
+                "animations": [
+                  { "keyframes": [{ "from": { "autoAlpha": 0 } }] }
+                ]
               }
             },
             {
@@ -1130,7 +1136,9 @@
               "component": {
                 "type": "group",
                 "name": "item",
-                "animations": [{ "keyframes": [{ "from": { "autoAlpha": 0 } }] }]
+                "animations": [
+                  { "keyframes": [{ "from": { "autoAlpha": 0 } }] }
+                ]
               }
             }
           ]
