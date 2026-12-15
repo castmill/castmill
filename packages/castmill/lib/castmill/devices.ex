@@ -930,36 +930,48 @@ defmodule Castmill.Devices do
   end
 
   @doc """
-  Verifies a device token while holding the device row lock and retires any
-  registration handoff claim in the same transaction. Token rotation paths
-  take the same device-then-claim lock order.
+  Verifies the token before taking a row lock, then confirms its exact
+  generation under the lock before retiring any registration handoff claim.
+  Token rotation paths take the same device-then-claim lock order.
   """
   def authenticate_device_join(device_id, token) do
-    result =
-      Repo.transaction(fn ->
-        device =
-          Device
-          |> where([d], d.id == ^device_id)
-          |> lock("FOR UPDATE")
-          |> Repo.one()
+    case verify_device_token(device_id, token) do
+      {:ok, verified_device} ->
+        verified_token_hash = verified_device.token_hash
 
-        case check_password(device, token, hash_key: :token_hash) do
-          {:ok, verified_device} ->
-            retire_device_registration_claims(verified_device.id)
-            verified_device
+        result =
+          Repo.transaction(fn ->
+            current_device =
+              Device
+              |> where([d], d.id == ^device_id)
+              |> lock("FOR UPDATE")
+              |> Repo.one()
 
-          {:error, :invalid_device} ->
-            Repo.rollback(:invalid_device)
+            case current_device do
+              %Device{token_hash: current_hash} = device
+              when is_binary(verified_token_hash) and current_hash == verified_token_hash ->
+                retire_device_registration_claims(device.id)
+                device
 
-          _ ->
-            Repo.rollback(:unauthorized)
+              nil ->
+                Repo.rollback(:invalid_device)
+
+              %Device{} ->
+                Repo.rollback(:unauthorized)
+            end
+          end)
+
+        case result do
+          {:ok, device} -> {:ok, device}
+          {:error, reason} -> {:error, reason}
+          _ -> {:error, :unauthorized}
         end
-      end)
 
-    case result do
-      {:ok, device} -> {:ok, device}
-      {:error, reason} -> {:error, reason}
-      _ -> {:error, :unauthorized}
+      {:error, :invalid_device} ->
+        {:error, :invalid_device}
+
+      {:error, _reason} ->
+        {:error, :unauthorized}
     end
   end
 

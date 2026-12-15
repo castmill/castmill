@@ -35,7 +35,6 @@ defmodule CastmillWeb.RegisterChannel do
 
       registration ->
         Devices.bind_device_registration(registration)
-        send(self(), {:check_claim, {:secret, id, secret}})
         send(self(), :extend_registration)
 
         # Every player with a registration secret fetches a new pincode on
@@ -57,7 +56,6 @@ defmodule CastmillWeb.RegisterChannel do
     if authorized?(hardware_id, pincode) do
       # The pincode on the device's screen stays valid while the device
       # listens here. A rejoin (after sleep or an outage) revives it.
-      send(self(), {:check_claim, {:pincode, hardware_id, pincode}})
       send(self(), :extend_registration)
 
       registration = %{
@@ -83,22 +81,7 @@ defmodule CastmillWeb.RegisterChannel do
   @impl true
   def handle_info({:registered, payload}, socket) do
     push(socket, "device:registered", payload)
-    {:noreply, assign(socket, :credentials_delivered, true)}
-  end
-
-  def handle_info({:check_claim, proof}, socket) do
-    if socket.assigns[:credentials_delivered] do
-      {:noreply, socket}
-    else
-      case Devices.reissue_claimed_registration(proof) do
-        {:ok, device} ->
-          push(socket, "device:registered", Devices.registered_payload(device, device.token))
-          {:noreply, assign(socket, :credentials_delivered, true)}
-
-        :error ->
-          {:noreply, socket}
-      end
-    end
+    {:noreply, socket}
   end
 
   def handle_info(:extend_registration, socket) do
@@ -133,19 +116,19 @@ defmodule CastmillWeb.RegisterChannel do
   def handle_out("device:registered", payload, socket) do
     {pincode, payload} = Map.pop(payload, :__pincode)
 
-    matches =
-      case socket.assigns.registration do
-        %{id: _} -> true
-        %{pincode: joined} when is_binary(pincode) -> Plug.Crypto.secure_compare(joined, pincode)
-        _ -> false
-      end
+    case socket.assigns.registration do
+      %{id: _} ->
+        push(socket, "device:registered", payload)
 
-    if matches and !socket.assigns[:credentials_delivered] do
-      push(socket, "device:registered", payload)
-      {:noreply, assign(socket, :credentials_delivered, true)}
-    else
-      {:noreply, socket}
+      %{pincode: joined} when is_binary(pincode) ->
+        if Plug.Crypto.secure_compare(joined, pincode),
+          do: push(socket, "device:registered", payload)
+
+      _ ->
+        :ok
     end
+
+    {:noreply, socket}
   end
 
   # Channels can be used in a request/response fashion
