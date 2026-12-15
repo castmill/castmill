@@ -450,7 +450,9 @@ const description = (name, size, min, color, extra) =>
 
 /**
  * A headline that fills its box: largest size up to `max`, never scrolled.
- * `anchor` aligns it in its box (flex-end: on the text below it).
+ * `anchor` aligns it in its box (flex-end: on the text below it). It is
+ * anchored across a row: Chrome 38 (old webOS) shrinks a column's text to the
+ * box, so autofit would never see it overflow.
  */
 const headline = (name, max, style, anchor = 'flex-end') =>
   fitText(
@@ -459,8 +461,8 @@ const headline = (name, max, style, anchor = 'flex-end') =>
     Object.assign(
       {
         display: 'flex',
-        'flex-direction': 'column',
-        'justify-content': anchor,
+        'flex-direction': 'row',
+        'align-items': anchor,
         'font-family': SERIF,
         'font-weight': '600',
         'line-height': '1.08',

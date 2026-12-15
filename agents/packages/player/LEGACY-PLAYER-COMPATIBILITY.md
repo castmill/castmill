@@ -90,6 +90,11 @@ container and give the text `flex: 1 1 0em; min-height: 0` instead (the RSS
 News template's `fillBox`). Avoid a `0%` basis: Chrome 38 treats it as auto in
 a box without a definite height.
 
+Chrome 38 also has no `min-height: auto` for flex items: a text in a column
+flex container shrinks to the container, so autofit never sees it overflow.
+Anchor a fitted text vertically across a row (`flex-direction: row;
+align-items: flex-end`) instead of along a column.
+
 Autofitted text keeps its initial synchronous fit for readiness. Coalesce later
 resize and content notifications into one animation-frame fit, using the latest
 text and container dimensions, and cancel queued work on cleanup.
