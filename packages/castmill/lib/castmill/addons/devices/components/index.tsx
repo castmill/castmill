@@ -496,6 +496,7 @@ const DevicesPage: Component<AddonComponentProps> = (props) => {
           | 'os_status'
           | 'os_update'
           | 'displays_report'
+          | 'autorecover_until'
         >
       >
     ) => {

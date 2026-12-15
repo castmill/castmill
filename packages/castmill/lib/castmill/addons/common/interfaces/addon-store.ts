@@ -34,7 +34,8 @@ export type Action =
   | 'create'
   | 'update'
   | 'delete'
-  | 'remote_access';
+  | 'remote_access'
+  | 'recover';
 
 // Keyboard shortcut types
 export type ShortcutCategory = 'global' | 'navigation' | 'actions';

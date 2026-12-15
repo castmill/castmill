@@ -363,6 +363,8 @@ export const NotificationDialog: Component<NotificationDialogProps> = (
         return '👥';
       case 'device_registration':
         return '📱';
+      case 'device_recovered':
+        return '🔑';
       case 'device_removal':
       case 'organization_deleted':
         return '🗑️';

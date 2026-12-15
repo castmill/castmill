@@ -7,11 +7,12 @@ export function RecoveryBlockedComponent() {
         <h1>Automatic recovery is blocked</h1>
         <p>
           This player has lost its stored credentials and needs to recover them.
-          Automatic recovery is currently blocked for security reasons.
+          Recovery is only possible while the screen's owner allows it.
         </p>
         <p>
-          Open the device in the Castmill dashboard, select the Maintenance tab,
-          and enable Recover lost settings.
+          Ask an organization admin or device manager to allow recovery for this
+          screen on its Maintenance tab. Recovery is allowed for at most 24
+          hours and works once.
         </p>
         <p>
           See the documentation for more information:{' '}

@@ -169,11 +169,13 @@ On Android players, **Maintenance** also has a **Remote management** panel. When
 
 The dashboard has no command to quit the player or shut the device down. On players that support them, those actions are available in the on-screen menu. See [On-screen menu and debugging](/docs/players/on-screen-menu-and-debugging).
 
-### Recover lost settings
+### Allow recovery
 
-If a player loses its stored credentials, **Recover lost settings** lets it reconnect even from a different IP address. New devices default to **Enable forever**. Existing devices keep their current setting. Choose **Enable for one hour**, **Enable forever** or **Disable**.
+If a player loses its stored credentials, for example after its app was reinstalled, it can reconnect to its existing device only while **Allow recovery** is open. Recovery is closed by default. Organization admins and device managers can choose **Allow for 1 hour** or **Allow for 24 hours**, and **Close** it again; other roles see the setting but cannot change it.
 
-When recovery is disabled or has expired, the player can still recover from its last known IP address. Otherwise it shows **Automatic recovery is blocked**, with instructions to enable recovery in the dashboard and a link to the [troubleshooting guide](../players/troubleshooting.md#the-screen-shows-automatic-recovery-is-blocked).
+Recovery works once: it closes when the recovered screen connects, and when the time runs out. Opening, using and closing recovery, and its expiry, are recorded in the device's **Events** tab, and the organization's admins and device managers are notified when a screen is recovered. The player that held the screen's previous credentials is disconnected.
+
+While recovery is closed, a player that lost its credentials shows **Automatic recovery is blocked**, with instructions and a link to the [troubleshooting guide](../players/troubleshooting.md#the-screen-shows-automatic-recovery-is-blocked).
 
 ## Removing a device
 

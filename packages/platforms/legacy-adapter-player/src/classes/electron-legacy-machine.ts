@@ -9,6 +9,7 @@ import {
   updatePlayer,
 } from '../electron-legacy-api';
 import { BUILD_COMMIT } from '../build-info';
+import { webPlatformSupport } from './utils';
 
 export class ElectronLegacyMachine
   extends BrowserMachine
@@ -27,8 +28,8 @@ export class ElectronLegacyMachine
 
   async getMachineGUID(): Promise<string> {
     console.log('legacy-electron:getMachineGUID');
+    // The device id is the hardware id: not logged.
     const environment = await getEnvironment();
-    console.log('legacy-electron environment', environment);
     return environment.deviceId;
   }
 
@@ -39,7 +40,6 @@ export class ElectronLegacyMachine
       navigator.userAgent.match(/Chrome\/([0-9.]+)/)?.[1] ?? undefined;
 
     const environment = await getEnvironment();
-    console.log(environment);
 
     return {
       appType: 'Electron legacy adapter',
@@ -49,6 +49,7 @@ export class ElectronLegacyMachine
       hardware: environment.model,
       chromiumVersion,
       userAgent: navigator.userAgent,
+      ...webPlatformSupport(),
     };
   }
 

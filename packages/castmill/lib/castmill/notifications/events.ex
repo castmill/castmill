@@ -125,6 +125,25 @@ defmodule Castmill.Notifications.Events do
   end
 
   @doc """
+  Tells the organization's admins and device managers that a player that had
+  lost its credentials recovered a screen, while its recovery window was
+  open (`Castmill.Devices.recover_device/2`). Emailed to admins (security).
+  """
+  def notify_device_recovered(device_name, device_id, organization_id) do
+    Notifications.create_organization_notification(%{
+      organization_id: organization_id,
+      title_key: "organizations.notifications.types.deviceRecovered.title",
+      description_key: "organizations.notifications.types.deviceRecovered.description",
+      link: "/org/#{organization_id}/devices?device=#{device_id}",
+      type: "device_recovered",
+      roles: ["admin", "device_manager"],
+      actor_id: device_id,
+      actor_type: "device",
+      metadata: %{device_id: device_id, device_name: device_name}
+    })
+  end
+
+  @doc """
   Notifies organization users when a device is removed.
 
   ## Parameters

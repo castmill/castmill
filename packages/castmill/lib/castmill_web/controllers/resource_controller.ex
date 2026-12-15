@@ -324,7 +324,9 @@ defmodule CastmillWeb.ResourceController do
   # What dashboard users and API clients may change on a device. Identity
   # and state fields (token, organization, hardware id, online, version,
   # reported info, ...) are only set by the server and the device itself.
-  @editable_device_fields ~w(name description orientation timezone loc_lat loc_long loc_address volume settings autorecover_until)
+  # Recovery windows have their own endpoint and permission
+  # (CastmillWeb.DeviceRecoveryController).
+  @editable_device_fields ~w(name description orientation timezone loc_lat loc_long loc_address volume settings)
 
   @update_playlist_params_schema %{
     organization_id: [type: :string, required: true],
@@ -362,50 +364,48 @@ defmodule CastmillWeb.ResourceController do
     with {:ok, params} <- Tarams.cast(params, @update_params_schema) do
       case Devices.get_device(id) do
         %Device{} = device ->
-          if device.organization_id != organization_id do
-            conn
-            |> put_status(:not_found)
-            |> Phoenix.Controller.json(%{errors: ["Device not found"]})
-            |> halt()
-          else
-            previous_orientation = device.orientation
+          cond do
+            device.organization_id != organization_id ->
+              conn
+              |> put_status(:not_found)
+              |> Phoenix.Controller.json(%{errors: ["Device not found"]})
+              |> halt()
 
-            update = Map.take(params.update || %{}, @editable_device_fields)
+            # A dashboard from before recovery windows had their own endpoint.
+            Map.has_key?(params.update || %{}, "autorecover_until") ->
+              conn
+              |> put_status(:unprocessable_entity)
+              |> Phoenix.Controller.json(%{
+                errors: %{autorecover_until: ["use /dashboard/devices/:id/recovery"]}
+              })
+              |> halt()
 
-            Devices.update_device(device, update)
-            |> case do
-              {:ok, device} ->
-                if device.orientation != previous_orientation do
-                  Phoenix.PubSub.broadcast(Castmill.PubSub, "devices:#{device.id}", %{
-                    event: "orientation_updated",
-                    orientation: device.orientation
-                  })
+            true ->
+              previous_orientation = device.orientation
 
-                  Phoenix.PubSub.broadcast(Castmill.PubSub, "device_updates:#{device.id}", %{
-                    orientation: device.orientation
-                  })
-                end
+              update = Map.take(params.update || %{}, @editable_device_fields)
 
-                if Map.has_key?(update, "autorecover_until") do
-                  Phoenix.PubSub.broadcast(
-                    Castmill.PubSub,
-                    "devices:#{device.id}",
-                    %{
-                      update: "device",
-                      resource: "device",
-                      action: "update",
-                      data: %{autorecover_until: device.autorecover_until}
-                    }
-                  )
-                end
+              Devices.update_device(device, update)
+              |> case do
+                {:ok, device} ->
+                  if device.orientation != previous_orientation do
+                    Phoenix.PubSub.broadcast(Castmill.PubSub, "devices:#{device.id}", %{
+                      event: "orientation_updated",
+                      orientation: device.orientation
+                    })
 
-                conn
-                |> put_status(:ok)
-                |> json(device)
+                    Phoenix.PubSub.broadcast(Castmill.PubSub, "device_updates:#{device.id}", %{
+                      orientation: device.orientation
+                    })
+                  end
 
-              {:error, %Ecto.Changeset{} = changeset} ->
-                {:error, changeset}
-            end
+                  conn
+                  |> put_status(:ok)
+                  |> json(device)
+
+                {:error, %Ecto.Changeset{} = changeset} ->
+                  {:error, changeset}
+              end
           end
 
         nil ->

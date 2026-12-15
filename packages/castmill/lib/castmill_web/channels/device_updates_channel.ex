@@ -152,6 +152,17 @@ defmodule CastmillWeb.DeviceUpdatesChannel do
     {:noreply, socket}
   end
 
+  # The recovery window opened, closed, used or ended
+  # (Castmill.Devices.broadcast_recovery_window/2).
+  defp handle_authorized_info(%{autorecover_until: until}, socket) do
+    push(socket, "device:status", %{
+      device_id: socket.assigns.device_id,
+      autorecover_until: until
+    })
+
+    {:noreply, socket}
+  end
+
   # Andromote installation/session status (see Castmill.Andromote.status/1).
   defp handle_authorized_info(%{andromote: status}, socket) do
     push(socket, "andromote:status", status)

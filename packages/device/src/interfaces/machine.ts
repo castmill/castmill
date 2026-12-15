@@ -27,6 +27,11 @@ export interface DeviceInfo {
   videoDecoding?: string[]; // Video formats decoded in hardware, e.g. ['H.264', 'HEVC']
   display?: string; // The display output and mode, e.g. HDMI-A-1, 3840 × 2160, 60 Hz
   userAgent: string; // The user agent string
+  // Web platform features (reported by the legacy adapter, to plan device
+  // keys): WebCrypto's crypto.subtle, IndexedDB, and a secure context.
+  cryptoSubtle?: boolean;
+  indexedDB?: boolean;
+  secureContext?: boolean;
   capabilities?: DeviceCapabilities;
 }
 

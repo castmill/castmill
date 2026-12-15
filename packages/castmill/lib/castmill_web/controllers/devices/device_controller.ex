@@ -52,6 +52,13 @@ defmodule CastmillWeb.DeviceController do
   @device_capability_list_keys ~w(automation_sources automation_actions)
   @max_device_capability_list_length 32
   @max_device_info_value_bytes 1024
+  # Web platform features the player has (the legacy adapter reports them;
+  # they size the rollout of device keys).
+  @device_info_boolean_keys ~w(cryptoSubtle indexedDB secureContext)
+  # POST /registrations per client address and minute. Leaves room for a
+  # dozen screens behind one NAT that poll every 5 seconds (older players
+  # waiting for recovery).
+  @registrations_per_minute 120
 
   @impl CastmillWeb.AccessActorBehaviour
 
@@ -260,6 +267,7 @@ defmodule CastmillWeb.DeviceController do
   defp valid_device_info_entry?(key, value) do
     (key in @device_info_keys and is_binary(value) and
        byte_size(value) <= @max_device_info_value_bytes) or
+      (key in @device_info_boolean_keys and is_boolean(value)) or
       (key == "graphicsAcceleration" and value in @graphics_acceleration_values) or
       (key == "videoDecoding" and valid_video_decoding?(value))
   end
@@ -287,59 +295,124 @@ defmodule CastmillWeb.DeviceController do
 
   defp valid_capability_list?(_value), do: false
 
-  def start_registration(conn, %{"hardware_id" => hardware_id, "timezone" => timezone} = params) do
-    location = Map.get(params, "location")
+  @doc """
+  `POST /registrations`: a player asks for a pincode, or to recover a device
+  that lost its credentials. See "Registration, pincodes and recovery" in
+  `agents/systems/CASTMILL-OS.md`.
+  """
+  def start_registration(conn, %{"hardware_id" => hardware_id, "timezone" => timezone} = params)
+      when is_binary(hardware_id) do
+    client_ip = Utils.RemoteIp.client_ip(conn)
+
+    case Castmill.RateLimiter.allow({:registrations, client_ip}, @registrations_per_minute) do
+      :ok ->
+        do_start_registration(conn, hardware_id, timezone, params, ip_string(client_ip))
+
+      {:error, :rate_limited} ->
+        conn
+        |> put_resp_header("retry-after", "60")
+        |> put_status(:too_many_requests)
+        |> json(%{error: "Too many registration requests", error_code: "rate_limited"})
+    end
+  end
+
+  def start_registration(conn, _params) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{error: "hardware_id and timezone are required"})
+  end
+
+  defp do_start_registration(conn, hardware_id, timezone, params, device_ip) do
+    location = if is_map(params["location"]), do: params["location"], else: %{}
 
     device_attrs = %{
       hardware_id: hardware_id,
-      device_ip: conn.remote_ip |> :inet_parse.ntoa() |> to_string(),
-      user_agent: get_req_header(conn, "user-agent") |> List.first(),
+      device_ip: device_ip,
+      user_agent: get_req_header(conn, "user-agent") |> List.first() |> truncate(255),
       timezone: timezone,
       loc_lat: location["latitude"],
       loc_long: location["longitude"],
       version: "0.0.1"
     }
 
-    # Try to recover the device through the hardware_id
-    case Devices.recover_device(hardware_id, device_attrs.device_ip) do
+    registration_opts = [
+      registration_id: string_param(params["registration_id"]),
+      registration_secret: string_param(params["registration_secret"])
+    ]
+
+    # The requester of a registration claimed while it wasn't listening gets
+    # the credentials; a device with this hardware id may otherwise be
+    # recovered while its owner allows it; otherwise the player gets a
+    # pincode.
+    case reissue_or_recover(hardware_id, device_ip, registration_opts) do
       {:ok, device} ->
-        Logger.info("Device recovered: #{device.hardware_id} (#{device.name})")
+        Logger.info("Device recovered: #{device.id}")
 
         conn
         |> put_status(:ok)
         |> render(:recover, device: device)
 
       {:error, :recovery_blocked} ->
-        Logger.warning(
-          "Device recovery blocked for hardware_id=#{hardware_id}: IP mismatch and autorecovery inactive"
-        )
-
         conn
         |> put_status(:forbidden)
         |> render(:recovery_blocked)
 
-      {:error, reason} ->
-        Logger.warning(
-          "Device recovery failed for hardware_id=#{hardware_id}: #{inspect(reason)}"
-        )
-
-        case Castmill.Devices.create_device_registration(device_attrs) do
-          {:ok, device} ->
-            Logger.info("New device registered: #{device.hardware_id}")
+      {:error, :not_found} ->
+        case Devices.create_device_registration(device_attrs, registration_opts) do
+          {:ok, registration} ->
+            Logger.info("Registration pincode issued")
 
             conn
             |> put_status(:created)
-            |> render(:show, device: device)
+            |> render(:show, device: registration)
 
-          {:error, changeset} ->
-            Logger.error("Device registration failed: #{inspect(changeset.errors)}")
+          {:error, {:registration_in_use, retry_after}} ->
+            conn
+            |> put_resp_header("retry-after", Integer.to_string(retry_after))
+            |> put_status(:conflict)
+            |> json(%{
+              error: "A player is showing a pincode for this hardware id",
+              error_code: "registration_in_use",
+              retry_after: retry_after
+            })
+
+          {:error, %Ecto.Changeset{} = changeset} ->
+            Logger.warning(
+              "Device registration failed: #{inspect(Keyword.keys(changeset.errors))}"
+            )
 
             conn
-            |> put_status(:internal_server_error)
+            |> put_status(:unprocessable_entity)
             |> json(%{error: "Failed to create device"})
         end
+
+      {:error, reason} ->
+        Logger.error("Device recovery failed: #{inspect(reason)}")
+
+        conn
+        |> put_status(:internal_server_error)
+        |> json(%{error: "Failed to create device"})
     end
   end
+
+  defp reissue_or_recover(hardware_id, device_ip, registration_opts) do
+    with id when is_binary(id) <- registration_opts[:registration_id],
+         secret when is_binary(secret) <- registration_opts[:registration_secret],
+         {:ok, device} <- Devices.reissue_claimed_registration({:secret, id, secret}) do
+      {:ok, device}
+    else
+      _ -> Devices.recover_device(hardware_id, ip: device_ip)
+    end
+  end
+
+  defp ip_string(ip), do: ip |> :inet.ntoa() |> to_string()
+
+  defp string_param(value) when is_binary(value) and byte_size(value) <= 256, do: value
+  defp string_param(_value), do: nil
+
+  defp truncate(nil, _max), do: nil
+  defp truncate(value, max) when byte_size(value) <= max, do: value
+  defp truncate(value, max), do: String.slice(value, 0, max)
 
   @get_cache_pagination_schema %{
     device_id: [type: :string],
