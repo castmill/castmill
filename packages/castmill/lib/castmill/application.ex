@@ -47,6 +47,7 @@ defmodule Castmill.Application do
           Process.sleep(5_000)
           Castmill.Workers.JobRecovery.recover_all()
           Castmill.Workers.FeedMediaCleanup.ensure_scheduled()
+          Castmill.Workers.RecoveryWindowSweep.ensure_scheduled()
           Castmill.Notifications.Email.ensure_scheduled()
         end)
       end
@@ -465,6 +466,9 @@ defmodule Castmill.Application do
 
       {:maintenance, "feed_media_cleanup"} ->
         Castmill.Workers.FeedMediaCleanup
+
+      {:maintenance, "recovery_window_sweep"} ->
+        Castmill.Workers.RecoveryWindowSweep
 
       {:feed_media, _} ->
         Castmill.Workers.FeedMediaDownloader

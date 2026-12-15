@@ -46,6 +46,20 @@ describe('WebosLegacyMachine', () => {
     const info = await new WebosLegacyMachine().getDeviceInfo();
     expect(info.appCommit).toBe('abcd1234');
     expect(info.userAgent).toBe(navigator.userAgent);
+    expect(typeof info.cryptoSubtle).toBe('boolean');
+    expect(typeof info.indexedDB).toBe('boolean');
+    expect(typeof info.secureContext).toBe('boolean');
+  });
+
+  it('reports a missing crypto.subtle', async () => {
+    vi.stubGlobal('crypto', undefined);
+    try {
+      expect(
+        (await new WebosLegacyMachine().getDeviceInfo()).cryptoSubtle
+      ).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('rejects an invalid hardware identifier', async () => {

@@ -5,6 +5,7 @@ import {
   screen,
   waitFor,
 } from '@solidjs/testing-library';
+import { createSignal } from 'solid-js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Maintainance } from './maintainance';
 import { createAndromoteController } from './andromote-controller';
@@ -28,23 +29,29 @@ vi.mock('../services/devices.service', () => ({
       .fn()
       .mockResolvedValue({ configured: false, app: null, firmware: null }),
     updateDevice: vi.fn().mockResolvedValue(undefined),
+    openRecoveryWindow: vi.fn(),
+    closeRecoveryWindow: vi.fn().mockResolvedValue({ autorecover_until: null }),
     getAndromote: vi
       .fn()
       .mockResolvedValue({ installation: null, session: null }),
   },
 }));
 
-const t = (key: string, params?: Record<string, string>) =>
+const t = (key: string, params?: Record<string, any>) =>
   (params?.version ? `${key} ${params.version}` : undefined) ||
+  (params?.minutes !== undefined ? `${key} ${params.minutes}` : undefined) ||
+  (params?.hours !== undefined ? `${key} ${params.hours}` : undefined) ||
   (
     {
       'devices.maintenance.run': 'Run',
       'devices.maintenance.edit': 'Edit',
-      'devices.maintenance.enableForOneHour': 'Enable for one hour',
-      'devices.maintenance.enableForever': 'Enable forever',
-      'devices.maintenance.disable': 'Disable',
-      'devices.maintenance.disabled': 'Disabled',
-      'devices.maintenance.recoverLostSettingsLabel': 'Recover lost settings',
+      'devices.maintenance.enableForOneHour': 'Allow for 1 hour',
+      'devices.maintenance.enableForOneDay': 'Allow for 24 hours',
+      'devices.maintenance.disable': 'Close',
+      'devices.maintenance.disabled': 'Not allowed',
+      'devices.maintenance.recoverLostSettingsLabel': 'Allow recovery',
+      'devices.maintenance.recoveryNotPermitted':
+        'Only organization admins and device managers can allow recovery.',
       'devices.maintenance.refresh': 'Refresh',
       'devices.maintenance.clearCache': 'Clear cache',
       'devices.maintenance.restartApp': 'Restart app',
@@ -278,35 +285,150 @@ describe('Maintainance', () => {
     ).toBeDisabled();
   });
 
-  it('marks the active autorecovery mode and updates it', async () => {
-    const onDeviceUpdated = vi.fn();
+  const renderRecovery = (
+    device: Record<string, unknown> = {},
+    canRecover = true,
+    onDeviceUpdated = vi.fn()
+  ) =>
     render(() => (
       <Maintainance
         baseUrl="/api"
         organizationId="organization-1"
-        device={{ id: 'device-1', online: true } as any}
+        device={{ id: 'device-1', online: true, ...device } as any}
         onDeviceUpdated={onDeviceUpdated}
+        canRecover={canRecover}
         t={t}
       />
     ));
 
-    const disable = screen.getByRole('button', { name: 'Disable' });
-    const forever = screen.getByRole('button', { name: 'Enable forever' });
-    expect(disable).toHaveAttribute('aria-pressed', 'true');
-    expect(forever).toHaveAttribute('aria-pressed', 'false');
+  const inMinutes = (minutes: number) =>
+    new Date(Date.now() + minutes * 60 * 1000 - 1000).toISOString();
 
-    fireEvent.click(forever);
-    await vi.waitFor(() =>
-      expect(forever).toHaveAttribute('aria-pressed', 'true')
-    );
-    expect(DevicesService.updateDevice).toHaveBeenCalledWith(
-      '/api',
-      'organization-1',
-      'device-1',
-      { autorecover_until: '9999-12-31T23:59:59Z' }
-    );
-    expect(onDeviceUpdated).toHaveBeenCalledWith({
-      autorecover_until: '9999-12-31T23:59:59Z',
+  it('offers recovery for 1 or 24 hours, never forever', async () => {
+    const onDeviceUpdated = vi.fn();
+    const until = inMinutes(60);
+    vi.mocked(DevicesService.openRecoveryWindow).mockResolvedValue({
+      autorecover_until: until,
     });
+    renderRecovery({}, true, onDeviceUpdated);
+
+    expect(screen.queryByText(/forever/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Not allowed')).toBeInTheDocument();
+    // Nothing to close.
+    expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Allow for 1 hour' }));
+    await vi.waitFor(() =>
+      expect(onDeviceUpdated).toHaveBeenCalledWith({ autorecover_until: until })
+    );
+    expect(DevicesService.openRecoveryWindow).toHaveBeenCalledWith(
+      '/api',
+      'device-1',
+      60
+    );
+    expect(DevicesService.updateDevice).not.toHaveBeenCalled();
+    expect(
+      screen.getByText('devices.maintenance.enabledMinutesRemaining 60')
+    ).toBeInTheDocument();
+
+    vi.mocked(DevicesService.openRecoveryWindow).mockResolvedValue({
+      autorecover_until: inMinutes(24 * 60),
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Allow for 24 hours' }));
+    await vi.waitFor(() =>
+      expect(
+        screen.getByText('devices.maintenance.enabledHoursRemaining 24')
+      ).toBeInTheDocument()
+    );
+    expect(DevicesService.openRecoveryWindow).toHaveBeenLastCalledWith(
+      '/api',
+      'device-1',
+      1440
+    );
+  });
+
+  it('closes an open recovery window', async () => {
+    const onDeviceUpdated = vi.fn();
+    renderRecovery(
+      { autorecover_until: inMinutes(300) },
+      true,
+      onDeviceUpdated
+    );
+
+    expect(
+      screen.getByText('devices.maintenance.enabledHoursRemaining 5')
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await vi.waitFor(() =>
+      expect(onDeviceUpdated).toHaveBeenCalledWith({ autorecover_until: null })
+    );
+    expect(DevicesService.closeRecoveryWindow).toHaveBeenCalledWith(
+      '/api',
+      'device-1'
+    );
+    expect(screen.getByText('Not allowed')).toBeInTheDocument();
+  });
+
+  it('shows minutes during the last two hours', () => {
+    renderRecovery({ autorecover_until: inMinutes(119) });
+    expect(
+      screen.getByText('devices.maintenance.enabledMinutesRemaining 119')
+    ).toBeInTheDocument();
+  });
+
+  it('shows the window as closed once it ended, without a reload', () => {
+    vi.useFakeTimers();
+    try {
+      renderRecovery({ autorecover_until: inMinutes(1) });
+      expect(
+        screen.getByText('devices.maintenance.enabledMinutesRemaining 1')
+      ).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Close' })).toBeEnabled();
+
+      vi.advanceTimersByTime(90 * 1000);
+
+      expect(screen.getByText('Not allowed')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows the window as closed when the server closes it', () => {
+    const [device, setDevice] = createSignal<Record<string, unknown>>({
+      id: 'device-1',
+      online: true,
+      autorecover_until: inMinutes(60),
+    });
+    render(() => (
+      <Maintainance
+        baseUrl="/api"
+        organizationId="organization-1"
+        device={device() as any}
+        canRecover
+        t={t}
+      />
+    ));
+    expect(
+      screen.getByText('devices.maintenance.enabledMinutesRemaining 60')
+    ).toBeInTheDocument();
+
+    // A device:status update after a recovery or the sweep.
+    setDevice({ ...device(), autorecover_until: null });
+    expect(screen.getByText('Not allowed')).toBeInTheDocument();
+  });
+
+  it('only admins and device managers may allow recovery', () => {
+    renderRecovery({ autorecover_until: inMinutes(30) }, false);
+
+    for (const name of ['Allow for 1 hour', 'Allow for 24 hours', 'Close']) {
+      expect(screen.getByRole('button', { name })).toBeDisabled();
+    }
+    expect(
+      screen.getByText(
+        'Only organization admins and device managers can allow recovery.'
+      )
+    ).toBeInTheDocument();
   });
 });

@@ -1480,16 +1480,16 @@
       "upToDate": "最新 ({{version}})",
       "actionNotSupported": "非対応です。",
       "offlineMessage": "デバイスがオフラインのため、コマンドを送信できません",
-      "autorecoveryUpdated": "自動復旧が更新されました",
-      "autorecoveryUpdateFailed": "自動復旧の更新に失敗しました",
+      "autorecoveryUpdated": "復旧設定を更新しました",
+      "autorecoveryUpdateFailed": "復旧設定を更新できませんでした",
       "edit": "編集",
-      "enableForOneHour": "1時間有効にする",
-      "enableForever": "無期限で有効にする",
-      "disable": "無効化",
-      "recoverLostSettingsLabel": "失われた設定を復元",
-      "disabled": "無効",
-      "enabledMinutesRemaining": "有効（残り {{minutes}} 分）",
-      "enabledForever": "無期限で有効",
+      "enableForOneHour": "1時間許可",
+      "enableForOneDay": "24時間許可",
+      "disable": "閉じる",
+      "recoverLostSettingsLabel": "復旧を許可",
+      "disabled": "許可されていません",
+      "enabledMinutesRemaining": "許可中（残り{{minutes}}分）",
+      "enabledHoursRemaining": "許可中（残り{{hours}}時間）",
       "run": "実行",
       "commandSent": "デバイスにコマンドを送信しました",
       "commandFailed": "コマンドを送信できませんでした: {{error}}",
@@ -1497,7 +1497,8 @@
       "contentGroupDescription": "ハードウェアを再起動せずに再生を復旧します。",
       "systemGroup": "システム",
       "systemGroupDescription": "更新と再起動。しばらく画面が暗くなる場合があります。",
-      "recoverLostSettingsDescription": "認証情報を失った場合に、このプレーヤーが別の IP アドレスから再接続できるようにします。"
+      "recoverLostSettingsDescription": "アプリの再インストール後など、プレーヤーが保存された認証情報を失った場合に、この画面の再接続を許可します。最初の復旧後、または時間切れで閉じます。",
+      "recoveryNotPermitted": "復旧を許可できるのは、組織の管理者とデバイスマネージャーのみです。"
     },
     "cache": {
       "title": "デバイスキャッシュ",
@@ -1987,6 +1988,10 @@
         "deviceRemoval": {
           "title": "デバイスが削除されました",
           "description": "デバイス「{{device_name}}」が削除されました"
+        },
+        "deviceRecovered": {
+          "title": "画面を復旧しました",
+          "description": "認証情報を失ったプレーヤーが画面「{{device_name}}」を復旧しました"
         },
         "mediaTranscoded": {
           "title": "メディアトランスコード完了",

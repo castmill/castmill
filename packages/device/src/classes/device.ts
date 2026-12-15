@@ -146,6 +146,82 @@ const AUTH_ERROR_UNAUTHORIZED = 'unauthorized';
 // Returns delay in ms: 1s, 2s, 4s, 8s, …, capped at 60s
 const getReconnectDelay = reconnectDelay;
 
+// The pending registration this player asked for (POST /registrations): its
+// id and secret let the player renew its pincode and listen for the claim on
+// registration:<id>. Kept across reloads (best effort) so a reloaded player
+// keeps its registration instead of waiting for it to lapse.
+const REGISTRATION_STORAGE_KEY = 'castmill.registration';
+// How often a player whose recovery is blocked asks again, plus jitter.
+const RECOVERY_WATCH_INTERVAL_MS = 20_000;
+const RECOVERY_WATCH_JITTER_MS = 5_000;
+
+interface RegistrationGrant {
+  hardwareId: string;
+  id: string;
+  secret: string;
+}
+
+const loadRegistrationGrant = (
+  hardwareId: string
+): RegistrationGrant | undefined => {
+  try {
+    const raw = window.localStorage?.getItem(REGISTRATION_STORAGE_KEY);
+    const grant = raw ? JSON.parse(raw) : undefined;
+    if (
+      grant &&
+      grant.hardwareId === hardwareId &&
+      typeof grant.id === 'string' &&
+      typeof grant.secret === 'string'
+    ) {
+      return grant;
+    }
+  } catch {
+    // Storage unavailable or corrupt: the player asks for a new registration.
+  }
+  return undefined;
+};
+
+const saveRegistrationGrant = (grant: RegistrationGrant | undefined) => {
+  try {
+    if (grant) {
+      window.localStorage?.setItem(
+        REGISTRATION_STORAGE_KEY,
+        JSON.stringify(grant)
+      );
+    } else {
+      window.localStorage?.removeItem(REGISTRATION_STORAGE_KEY);
+    }
+  } catch {
+    // Best effort.
+  }
+};
+
+// The id and secret of a 201 from POST /registrations; older servers send
+// neither.
+const grantFromResponse = (
+  hardwareId: string,
+  data: any
+): RegistrationGrant | undefined =>
+  typeof data?.registration_id === 'string' &&
+  typeof data?.registration_secret === 'string'
+    ? {
+        hardwareId,
+        id: data.registration_id,
+        secret: data.registration_secret,
+      }
+    : undefined;
+
+// Seconds the server asks to wait (409 registration_in_use, 429), if any.
+const retryAfterMs = async (response: Response) => {
+  const body = await response.json().catch(() => ({}));
+  const seconds = Number(
+    body?.retry_after ?? response.headers?.get?.('retry-after')
+  );
+  return Number.isFinite(seconds) && seconds > 0
+    ? Math.min(seconds, 300) * 1000
+    : undefined;
+};
+
 const supportedDebugModes = ['remote', 'local', 'none'];
 
 const getMonotonicNow = () =>
@@ -372,6 +448,8 @@ export class Device extends EventEmitter {
   // Pincode renewals since the registration channel last accepted a pincode,
   // to space them out when the server keeps refusing new ones.
   private pincodeRenewals = 0;
+  // The id and secret of the registration whose pincode is shown.
+  private registrationGrant?: RegistrationGrant;
   private readonly startedAt = getMonotonicNow();
   private connectedAt?: number;
   private maintenanceToastDelayMs = MAINTENANCE_TOAST_DELAY_MS;
@@ -1296,6 +1374,11 @@ export class Device extends EventEmitter {
     let tries = 0;
     let recovered = false;
     while (!this.closing && !recovered) {
+      // The registration this player already has, if any: presenting it
+      // renews its pincode. Without it, a registration that is still kept
+      // alive can't be replaced (409) until it lapses.
+      const grant = loadRegistrationGrant(hardwareId);
+      let waitMs: number | undefined;
       try {
         const pincodeResponse = await fetch(`${this.baseUrl}/registrations`, {
           method: 'POST',
@@ -1306,11 +1389,15 @@ export class Device extends EventEmitter {
             hardware_id: hardwareId,
             location,
             timezone,
+            registration_id: grant?.id,
+            registration_secret: grant?.secret,
           }),
         });
 
         if (pincodeResponse.status === 201) {
           const { data } = await pincodeResponse.json();
+          this.registrationGrant = grantFromResponse(hardwareId, data);
+          saveRegistrationGrant(this.registrationGrant);
           return data.pincode;
         } else if (pincodeResponse.status === 200) {
           // Device was already registered, and we got the token to recover it.
@@ -1326,6 +1413,7 @@ export class Device extends EventEmitter {
             },
           };
           await this.integration.storeCredentials!(JSON.stringify(credentials));
+          saveRegistrationGrant(undefined);
 
           // Refresh the page to initialize the player with the new credentials.
           window.location.reload();
@@ -1345,6 +1433,19 @@ export class Device extends EventEmitter {
           }
 
           throw new Error(`Invalid status ${pincodeResponse.status}`);
+        } else if (
+          pincodeResponse.status === 409 ||
+          pincodeResponse.status === 429
+        ) {
+          // 409: another player (or this one before a reload that lost its
+          // registration) still shows a pincode for this hardware id.
+          // 429: too many requests from this network.
+          waitMs = await retryAfterMs(pincodeResponse);
+          if (pincodeResponse.status === 409 && grant) {
+            // The stored registration is not the live one.
+            saveRegistrationGrant(undefined);
+          }
+          throw new Error(`Invalid status ${pincodeResponse.status}`);
         } else {
           throw new Error(`Invalid status ${pincodeResponse.status}`);
         }
@@ -1354,7 +1455,10 @@ export class Device extends EventEmitter {
         }
 
         tries++;
-        const delay = getReconnectDelay(tries);
+        const delay =
+          waitMs !== undefined
+            ? waitMs + Math.floor(Math.random() * 1000)
+            : getReconnectDelay(tries);
         this.logger.info(
           `Failed to request pincode: ${error}. Retrying in ${delay / 1000}s...`
         );
@@ -1459,6 +1563,7 @@ export class Device extends EventEmitter {
           const location = await this.integration.getLocation!();
           const timezone = await this.integration.getTimezone!();
 
+          const grant = loadRegistrationGrant(hardwareId);
           const response = await fetch(`${this.baseUrl}/registrations`, {
             method: 'POST',
             headers: {
@@ -1468,6 +1573,8 @@ export class Device extends EventEmitter {
               hardware_id: hardwareId,
               location,
               timezone,
+              registration_id: grant?.id,
+              registration_secret: grant?.secret,
             }),
           });
 
@@ -1484,12 +1591,17 @@ export class Device extends EventEmitter {
             await this.integration.storeCredentials!(
               JSON.stringify(credentials)
             );
+            saveRegistrationGrant(undefined);
             window.location.reload();
             return;
           }
 
           if (response.status === 201) {
-            // Device moved back to regular registration flow.
+            // Device moved back to regular registration flow. Keep the
+            // registration, so the reloaded player renews it instead of
+            // waiting for it to lapse.
+            const { data } = await response.json().catch(() => ({}));
+            saveRegistrationGrant(grantFromResponse(hardwareId, data));
             window.location.reload();
             return;
           }
@@ -1503,7 +1615,15 @@ export class Device extends EventEmitter {
           this.logger.info(`Recovery eligibility check failed: ${error}`);
         }
 
-        await new Promise((resolve) => setTimeout(resolve, 5000));
+        // Recovery takes an owner's action; spread the requests of many
+        // waiting screens behind one network.
+        await new Promise((resolve) =>
+          setTimeout(
+            resolve,
+            RECOVERY_WATCH_INTERVAL_MS +
+              Math.floor(Math.random() * RECOVERY_WATCH_JITTER_MS)
+          )
+        );
       }
     } finally {
       this.recoveryWatcherRunning = false;
@@ -1519,8 +1639,8 @@ export class Device extends EventEmitter {
 
     this.emitProgress(3, 3, 'Preparing registration');
 
+    // No credentials in the socket URL: the channel join authenticates.
     let socket = new Socket(this.socketEndpoint, {
-      params: { token: pincode },
       transport: this.opts?.transport,
       reconnectAfterMs: getReconnectDelay,
       rejoinAfterMs: getReconnectDelay,
@@ -1545,11 +1665,19 @@ export class Device extends EventEmitter {
   ) {
     // Join the channel to listen for the device to be registered.
     // `renews`: this player fetches a new pincode on "registration:expired",
-    // so the server may retire old ones.
-    const channel = socket.channel(`register:${hardwareId}`, {
-      pincode,
-      renews: true,
-    });
+    // so the server may retire old ones. With a registration id and secret
+    // (servers since registration secrets), the claim goes to a topic only
+    // this player knows; older servers only have the hardware id topic.
+    const grant = this.registrationGrant;
+    const channel = grant
+      ? socket.channel(`registration:${grant.id}`, {
+          secret: grant.secret,
+          renews: true,
+        })
+      : socket.channel(`register:${hardwareId}`, {
+          pincode,
+          renews: true,
+        });
 
     let renewing = false;
     const renew = () => {
@@ -1583,7 +1711,7 @@ export class Device extends EventEmitter {
     channel.on('registration:expired', renew);
 
     channel.on('device:registered', async (payload) => {
-      this.logger.info(`Device registered ${payload}`);
+      this.logger.info('Device registered');
 
       const normalizedCredentials: Credentials = {
         device: {
@@ -1599,6 +1727,7 @@ export class Device extends EventEmitter {
       await this.integration.storeCredentials!(
         JSON.stringify(normalizedCredentials)
       );
+      saveRegistrationGrant(undefined);
 
       // Refresh the page to initialize the player with the new credentials.
       window.location.reload();
@@ -1651,6 +1780,8 @@ export class Device extends EventEmitter {
         token: device.token,
         createSocket: () =>
           (this.socket = new Socket(this.socketEndpoint, {
+            // Ignored by current servers (the channel join authenticates the
+            // device); servers before that need them.
             params: { device_id: device.id, hardware_id: hardwareId },
             transport: this.opts?.transport,
             reconnectAfterMs: getReconnectDelay,

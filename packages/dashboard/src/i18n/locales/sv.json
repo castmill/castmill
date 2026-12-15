@@ -1474,16 +1474,16 @@
       "upToDate": "Senaste versionen ({{version}})",
       "actionNotSupported": "Stöds inte.",
       "offlineMessage": "Enheten är offline, så inga kommandon kan skickas till den",
-      "autorecoveryUpdated": "Autoåterställning har uppdaterats",
-      "autorecoveryUpdateFailed": "Misslyckades med att uppdatera autoåterställning",
+      "autorecoveryUpdated": "Återställningen har uppdaterats",
+      "autorecoveryUpdateFailed": "Det gick inte att uppdatera återställningen",
       "edit": "Redigera",
-      "enableForOneHour": "Aktivera i en timme",
-      "enableForever": "Aktivera för alltid",
-      "disable": "Inaktivera",
-      "recoverLostSettingsLabel": "Återställ förlorade inställningar",
-      "disabled": "Inaktiverad",
-      "enabledMinutesRemaining": "Aktiverad ({{minutes}} minuter kvar)",
-      "enabledForever": "Aktiverad för alltid",
+      "enableForOneHour": "Tillåt i 1 timme",
+      "enableForOneDay": "Tillåt i 24 timmar",
+      "disable": "Stäng",
+      "recoverLostSettingsLabel": "Tillåt återställning",
+      "disabled": "Inte tillåten",
+      "enabledMinutesRemaining": "Tillåten ({{minutes}} minuter kvar)",
+      "enabledHoursRemaining": "Tillåten ({{hours}} timmar kvar)",
       "run": "Kör",
       "commandSent": "Kommandot har skickats till enheten",
       "commandFailed": "Kunde inte skicka kommandot: {{error}}",
@@ -1491,7 +1491,8 @@
       "contentGroupDescription": "Återställ uppspelningen utan att starta om hårdvaran.",
       "systemGroup": "System",
       "systemGroupDescription": "Uppdateringar och omstarter. Skärmen kan vara svart en stund.",
-      "recoverLostSettingsDescription": "Låter spelaren återansluta från en annan IP-adress om den tappar sina inloggningsuppgifter."
+      "recoverLostSettingsDescription": "Låter skärmen ansluta igen om spelaren har förlorat sina sparade inloggningsuppgifter, t.ex. efter att appen installerats om. Stängs efter första återställningen eller när tiden har gått ut.",
+      "recoveryNotPermitted": "Endast organisationens administratörer och enhetsansvariga kan tillåta återställning."
     },
     "cache": {
       "title": "Enhetscache",
@@ -1981,6 +1982,10 @@
         "deviceRemoval": {
           "title": "Enhet Borttagen",
           "description": "Enheten '{{device_name}}' har tagits bort"
+        },
+        "deviceRecovered": {
+          "title": "Skärm återställd",
+          "description": "Skärmen '{{device_name}}' återställdes av en spelare som hade förlorat sina inloggningsuppgifter"
         },
         "mediaTranscoded": {
           "title": "Mediatranskodning Klar",

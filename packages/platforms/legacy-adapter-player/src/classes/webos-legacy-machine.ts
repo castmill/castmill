@@ -21,10 +21,14 @@ import {
 } from '../webos-legacy-api';
 import { PING_INTERVAL } from './legacy-machine';
 import { BUILD_COMMIT } from '../build-info';
+import { webPlatformSupport } from './utils';
 
 export class WebosLegacyMachine extends BrowserMachine {
   async getDeviceInfo(): Promise<DeviceInfo> {
-    const info = await super.getDeviceInfo();
+    const info = {
+      ...(await super.getDeviceInfo()),
+      ...webPlatformSupport(),
+    };
     return BUILD_COMMIT ? { ...info, appCommit: BUILD_COMMIT } : info;
   }
 

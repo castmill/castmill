@@ -43,8 +43,9 @@ defmodule CastmillWeb.LegacyPlayerController do
   end
 
   defp write_log(conn, prefix, payload) do
-    # Do not use untrusted forwarding headers as a rate-limit identity.
-    case Castmill.LegacyPlayerLogRateLimiter.allow(conn.remote_ip) do
+    # The client address: X-Forwarded-For only counts when it was added by a
+    # configured trusted proxy, so clients can't pick their own identity.
+    case Castmill.LegacyPlayerLogRateLimiter.allow(Utils.RemoteIp.client_ip(conn)) do
       :ok ->
         Logger.info("#{prefix}#{inspect(payload)}")
         json(conn, %{ok: true})

@@ -674,6 +674,21 @@ describe('NotificationDialog Component', () => {
 
       expect(item.querySelector('.notification-icon')?.textContent).toBe('🌐');
     });
+
+    it('shows a key for a recovered screen', async () => {
+      const { item } = await clickOnly(
+        networkNotification({
+          type: 'device_recovered',
+          title_key: 'organizations.notifications.types.deviceRecovered.title',
+          description_key:
+            'organizations.notifications.types.deviceRecovered.description',
+          link: '/org/org-1/devices?device=d-1',
+          metadata: { device_id: 'd-1', device_name: 'Lobby' },
+        })
+      );
+
+      expect(item.querySelector('.notification-icon')?.textContent).toBe('🔑');
+    });
   });
 });
 

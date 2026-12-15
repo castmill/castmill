@@ -109,6 +109,12 @@
   }
 }
 
+.maintenance-note {
+  margin: 0.75em 0 0;
+  color: var(--cm-text-secondary);
+  font-size: 0.85em;
+}
+
 @media (max-width: 30em) {
   .maintenance-action > .device-text-button {
     min-width: 0;

@@ -13,6 +13,7 @@ import {
 
 import { Logger } from '../utils';
 import { BUILD_COMMIT } from '../build-info';
+import { webPlatformSupport } from './utils';
 
 const logger = new Logger('LegacyMachine');
 
@@ -36,8 +37,10 @@ export class AndroidLegacyMachine implements LegacyMachine {
     }, 1000);
   }
 
+  // Logs keys, never values: they include the device's credentials, and the
+  // Android wrapper may forward console output to the server's logs.
   private async setItem(key: string, value: string): Promise<void> {
-    logger.log('setItem', key, value);
+    logger.log('setItem', key);
     return setItem(key, value);
   }
 
@@ -63,14 +66,15 @@ export class AndroidLegacyMachine implements LegacyMachine {
   async getSetting(key: SettingKey): Promise<string | null> {
     const value = await this.getItem(key);
 
-    logger.log('getSetting', key, value);
+    logger.log('getSetting', key, value !== null);
 
     return value;
   }
 
   async getMachineGUID(): Promise<string> {
+    // The uuid is the hardware id: not logged.
     const playerData = await getPlayerData();
-    logger.log('getMachineGUID', playerData);
+    logger.log('getMachineGUID');
     return playerData.uuid;
   }
 
@@ -123,6 +127,7 @@ export class AndroidLegacyMachine implements LegacyMachine {
       hardware: playerData.model,
       chromiumVersion,
       userAgent: navigator.userAgent,
+      ...webPlatformSupport(),
     };
   }
 

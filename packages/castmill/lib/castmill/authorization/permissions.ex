@@ -19,6 +19,9 @@ defmodule Castmill.Authorization.Permissions do
   - `:create` - Create new resources (or invite members for organizations)
   - `:update` - Modify existing resources (or manage members for organizations)
   - `:delete` - Remove resources (or remove members for organizations)
+  - `:remote_access` - Remote control of a device (Andromote)
+  - `:recover` - Let a player that lost its credentials recover a device, for
+    at most 24 hours (admins and device managers only)
 
   ## Roles
   - `:admin` - Full access to all resources including organization management
@@ -53,7 +56,8 @@ defmodule Castmill.Authorization.Permissions do
           | :feeds
           | :automations
           | :organizations
-  @type action :: :list | :show | :create | :update | :delete | :publish | :remote_access
+  @type action ::
+          :list | :show | :create | :update | :delete | :publish | :remote_access | :recover
 
   # Permission Matrix
   # Format: %{role => %{resource_type => [allowed_actions]}}
@@ -63,7 +67,9 @@ defmodule Castmill.Authorization.Permissions do
       playlists: [:list, :show, :create, :update, :delete, :publish],
       medias: [:list, :show, :create, :update, :delete],
       channels: [:list, :show, :create, :update, :delete, :publish],
-      devices: [:list, :show, :create, :update, :delete, :remote_access],
+      # :recover lets a player that lost its credentials recover a device for
+      # a limited time (admins and device managers only)
+      devices: [:list, :show, :create, :update, :delete, :remote_access, :recover],
       teams: [:list, :show, :create, :update, :delete],
       widgets: [:list, :show, :create, :update, :delete],
       layouts: [:list, :show, :create, :update, :delete],
@@ -158,7 +164,7 @@ defmodule Castmill.Authorization.Permissions do
       # Full channel access
       channels: [:list, :show, :create, :update, :delete, :publish],
       # Full device access
-      devices: [:list, :show, :create, :update, :delete, :remote_access],
+      devices: [:list, :show, :create, :update, :delete, :remote_access, :recover],
       teams: [:list, :show],
       widgets: [:list, :show],
       # Read-only layouts

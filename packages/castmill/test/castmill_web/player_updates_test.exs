@@ -122,7 +122,7 @@ defmodule CastmillWeb.PlayerUpdatesTest do
     {:ok, _, socket} =
       CastmillWeb.DeviceSocket
       |> socket("device_id", %{
-        device: %{device_id: device.id, hardware_id: "test", device_ip: {127, 0, 0, 1}}
+        device_ip: "127.0.0.1"
       })
       |> subscribe_and_join(CastmillWeb.DevicesChannel, "devices:#{device.id}", %{
         "token" => token
