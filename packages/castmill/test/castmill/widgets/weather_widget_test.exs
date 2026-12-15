@@ -1,7 +1,7 @@
 defmodule Castmill.Widgets.WeatherWidgetTest do
   @moduledoc """
   The system Weather widget ("Thermochrome"), as the RedesignWeatherWidget
-  and WeatherDaylight migrations leave it: optional template-only options, data defaults that keep
+  WeatherDaylight and WeatherHideEmptyFeels migrations leave it: optional template-only options, data defaults that keep
   older payloads rendering, the generated template (rendered with those
   defaults by packages/player/tests/weather.spec.ts), which must pass
   Castmill.Widgets.TemplateLint (Chrome 38 players) with no findings.
@@ -13,7 +13,7 @@ defmodule Castmill.Widgets.WeatherWidgetTest do
   import Castmill.PlaylistsFixtures
 
   alias Castmill.{Resources, Widgets}
-  alias Castmill.Repo.Migrations.{RedesignWeatherWidget, WeatherDaylight}
+  alias Castmill.Repo.Migrations.{RedesignWeatherWidget, WeatherDaylight, WeatherHideEmptyFeels}
   alias Castmill.Widgets.Integrations
   alias Castmill.Widgets.Integrations.Fetchers.OpenMeteo
   alias Castmill.Widgets.{Schema, TemplateBindings, TemplateLint, Widget}
@@ -28,6 +28,13 @@ defmodule Castmill.Widgets.WeatherWidgetTest do
   unless Code.ensure_loaded?(WeatherDaylight) do
     Code.require_file(
       "../../../priv/repo/migrations/20261214090000_weather_daylight.exs",
+      __DIR__
+    )
+  end
+
+  unless Code.ensure_loaded?(WeatherHideEmptyFeels) do
+    Code.require_file(
+      "../../../priv/repo/migrations/20261214170000_weather_hide_empty_feels.exs",
       __DIR__
     )
   end
@@ -47,6 +54,10 @@ defmodule Castmill.Widgets.WeatherWidgetTest do
               "../../../priv/repo/migrations/data/20261210120000_weather_previous.json",
               __DIR__
             )
+  @daylight_template Path.expand(
+                       "../../../priv/repo/migrations/data/20261214090000_weather_template.json",
+                       __DIR__
+                     )
   @redesign_template Path.expand(
                        "../../../priv/repo/migrations/data/20261210120000_weather_template.json",
                        __DIR__
@@ -60,7 +71,11 @@ defmodule Castmill.Widgets.WeatherWidgetTest do
     {dir, op} = if direction == :up, do: {:forward, :up}, else: {:backward, :down}
 
     version =
-      if migration == WeatherDaylight, do: 20_261_214_090_000, else: 20_261_210_120_000
+      case migration do
+        WeatherHideEmptyFeels -> 20_261_214_170_000
+        WeatherDaylight -> 20_261_214_090_000
+        RedesignWeatherWidget -> 20_261_210_120_000
+      end
 
     Ecto.Migration.Runner.run(Repo, Repo.config(), version, migration, dir, op, op, log: false)
   end
@@ -286,6 +301,7 @@ defmodule Castmill.Widgets.WeatherWidgetTest do
     # The redesign's own template; WeatherDaylight replaces it.
     assert up.template == @redesign_template |> File.read!() |> Jason.decode!()
     run_migration(:up, WeatherDaylight)
+    run_migration(:up, WeatherHideEmptyFeels)
     up = Repo.get!(Widget, widget.id)
 
     assert up.template == widget.template
@@ -305,8 +321,10 @@ defmodule Castmill.Widgets.WeatherWidgetTest do
 
   test "the daylight template comes and goes with WeatherDaylight", %{widget: widget} do
     redesign = @redesign_template |> File.read!() |> Jason.decode!()
+    daylight = @daylight_template |> File.read!() |> Jason.decode!()
     refute widget.template == redesign
 
+    run_migration(:down, WeatherHideEmptyFeels)
     run_migration(:down, WeatherDaylight)
     down = Repo.get!(Widget, widget.id)
     assert down.template == redesign
@@ -316,16 +334,48 @@ defmodule Castmill.Widgets.WeatherWidgetTest do
     assert down.translations == widget.translations
 
     run_migration(:up, WeatherDaylight)
+    assert Repo.get!(Widget, widget.id).template == daylight
+  end
+
+  test "WeatherHideEmptyFeels hides the feels-like tile without a value", %{widget: widget} do
+    daylight = @daylight_template |> File.read!() |> Jason.decode!()
+    refute widget.template == daylight
+
+    # Every feels-like tile is mounted only with a value; the daylight
+    # template always showed it, with a dash.
+    assert [_ | _] = tiles = find_named(widget.template, "tile-feels")
+    assert Enum.all?(tiles, &(&1["when"] == %{"key" => "data.feels"}))
+    assert find_named(daylight, "tile-feels") |> Enum.all?(&(not Map.has_key?(&1, "when")))
+
+    run_migration(:down, WeatherHideEmptyFeels)
+    down = Repo.get!(Widget, widget.id)
+    assert down.template == daylight
+    # Only the template changes.
+    assert down.data_schema == widget.data_schema
+    assert down.options_schema == widget.options_schema
+    assert down.translations == widget.translations
+
+    run_migration(:up, WeatherHideEmptyFeels)
     assert Repo.get!(Widget, widget.id).template == widget.template
   end
+
+  defp find_named(%{"name" => name} = node, name), do: [node]
+
+  defp find_named(%{} = node, name),
+    do: node |> Map.values() |> Enum.flat_map(&find_named(&1, name))
+
+  defp find_named(list, name) when is_list(list), do: Enum.flat_map(list, &find_named(&1, name))
+  defp find_named(_other, _name), do: []
 
   test "does nothing without a weather widget", %{widget: widget} do
     Repo.update!(Ecto.Changeset.change(widget, slug: "weather-renamed"))
 
+    run_migration(:down, WeatherHideEmptyFeels)
     run_migration(:down, WeatherDaylight)
     run_migration(:down)
     run_migration(:up)
     run_migration(:up, WeatherDaylight)
+    run_migration(:up, WeatherHideEmptyFeels)
 
     unchanged = Repo.get!(Widget, widget.id)
     assert unchanged.template == widget.template

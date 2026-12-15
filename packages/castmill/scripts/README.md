@@ -15,7 +15,7 @@ node packages/castmill/scripts/build-weather-template.cjs --check
 
 It writes two identical, minified JSON files:
 
-- `priv/repo/migrations/data/20261214090000_weather_template.json`: the frozen
+- `priv/repo/migrations/data/20261214170000_weather_template.json`: the frozen
   template that the latest weather migration installs (earlier migrations keep
   their own frozen copies; a template change adds a new migration and points
   the script at its file).
