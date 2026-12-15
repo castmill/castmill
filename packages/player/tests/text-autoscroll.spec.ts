@@ -35,25 +35,32 @@ describe('text autoscroll', function () {
   let rafs: unknown[] = [];
   // The text's height per em of font size.
   let heightPerEm = 0;
+  // The text's width per em, unless it wraps in the box (0: the box's width).
+  let widthPerEm = 0;
 
   const isText = (el: HTMLElement) =>
     el.parentElement?.getAttribute('data-component') === 'text';
   const textHeight = (el: HTMLElement) =>
     (parseFloat(el.style.fontSize) || 1) * heightPerEm;
+  const textWidth = (el: HTMLElement) =>
+    widthPerEm && el.style.maxWidth !== '100%'
+      ? (parseFloat(el.style.fontSize) || 1) * widthPerEm
+      : BOX;
   const layout: Record<string, PropertyDescriptor> = {
     getBoundingClientRect: {
       configurable: true,
       writable: true,
       value(this: HTMLElement) {
         const height = isText(this) ? textHeight(this) : BOX;
+        const width = isText(this) ? textWidth(this) : BOX;
         return {
           x: 0,
           y: 0,
           top: 0,
           left: 0,
-          right: BOX,
+          right: width,
           bottom: height,
-          width: BOX,
+          width,
           height,
           toJSON: () => ({}),
         };
@@ -92,6 +99,7 @@ describe('text autoscroll', function () {
   };
 
   beforeEach(() => {
+    widthPerEm = 0;
     dom = new JSDOM('<!doctype html><div id="root"></div>');
     keys.forEach((key) => {
       saved[key] = g[key];
@@ -211,6 +219,25 @@ describe('text autoscroll', function () {
 
     await firstValueFrom(widget!.seek(1400));
     expect(translateY(text)).to.be.closeTo(-300, 1);
+  });
+
+  it('breaks a word wider than the box at minSize', async () => {
+    heightPerEm = 400;
+    // An unbroken URL: 300px at 1em in a 100px box.
+    widthPerEm = 300;
+    const text = await show('https://example.com/a/very/long/unbroken/path');
+
+    expect(text.style.fontSize).to.equal('1em');
+    expect(text.style.maxWidth).to.equal('100%');
+    expect(text.style.overflowWrap).to.equal('break-word');
+  });
+
+  it('keeps words whole when the text is only too tall', async () => {
+    heightPerEm = 400;
+    const text = await show('A very long description');
+
+    expect(text.style.maxWidth).to.equal('');
+    expect(text.style.overflowWrap).to.equal('normal');
   });
 
   it('never makes the widget last longer', async () => {

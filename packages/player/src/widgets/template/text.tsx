@@ -542,6 +542,15 @@ export const Text: Component<TextProps> = (input) => {
     )
   );
 
+  // Fitting prefers a smaller size to broken words.
+  const wrapLongWords = (wrap: boolean) => {
+    const style = textRef!.style as CSSStyleDeclaration & { wordWrap: string };
+    style.maxWidth = wrap ? '100%' : '';
+    style.overflowWrap = wrap ? 'break-word' : 'normal';
+    // Chrome 38 (old webOS) knows only the legacy name.
+    style.wordWrap = wrap ? 'break-word' : 'normal';
+  };
+
   onMount(() => {
     if (!textRef) {
       return;
@@ -553,14 +562,25 @@ export const Text: Component<TextProps> = (input) => {
     if (props.opts?.autofit) {
       const fitText = () => {
         const autoscroll = props.opts.autoscroll;
+        if (autoscroll) wrapLongWords(false);
         const size = autoFitText(
           textRef!,
           autoscroll
             ? { ...props.opts.autofit, minSize: autoscroll.minSize }
             : props.opts.autofit || {}
         );
-        if (autoscroll) updateAutoScroll();
-        else updateScrollTimeline(size);
+        if (autoscroll) {
+          // A word wider than the box at minSize (e.g. a URL) can't be
+          // scrolled into view: break it so only the height overflows.
+          const box = textRef!.parentElement;
+          if (
+            box &&
+            getLogicalSize(textRef!).width > getLogicalSize(box).width
+          ) {
+            wrapLongWords(true);
+          }
+          updateAutoScroll();
+        } else updateScrollTimeline(size);
         props.onLayoutUpdate?.();
         return size;
       };

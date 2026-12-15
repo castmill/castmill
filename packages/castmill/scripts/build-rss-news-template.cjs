@@ -1707,6 +1707,9 @@ const ticker = () =>
           'z-index': '1',
           'flex-shrink': '0',
           'align-self': 'stretch',
+          // The bar is 108em tall: a wide zone (aspect 2.4–4) is only
+          // 260–430em wide, so the label never takes more than this.
+          'max-width': '45%',
           'padding-left': '24em',
           'padding-right': '20em',
           'background-color': ACCENT,
@@ -1719,6 +1722,8 @@ const ticker = () =>
             height: 'auto',
             width: 'auto',
             'max-width': '14em',
+            'min-width': '0',
+            'flex-shrink': '1',
             'margin-left': '0.8em',
             'margin-right': '0',
             'font-size': '16em',
@@ -1727,7 +1732,10 @@ const ticker = () =>
             'white-space': 'nowrap',
             overflow: 'hidden',
             'text-overflow': 'ellipsis',
-          }),
+          },
+          // A wide zone only has room for the clock.
+          { when: sw('@shape', { wide: false }, true) },
+          ),
           group('ticker-label-fade', {
             position: 'absolute',
             left: '100%',
@@ -1745,6 +1753,14 @@ const ticker = () =>
             },
           }),
         ],
+        {
+          $styles: [
+            {
+              filter: { '@shape': 'wide' },
+              style: { 'padding-left': '16em', 'padding-right': '14em' },
+            },
+          ],
+        },
       ),
       {
         type: 'scroller',
