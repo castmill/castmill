@@ -110,6 +110,12 @@ defmodule CastmillWeb.Live.Admin.UserForm do
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign_form(socket, changeset)}
+
+      {:error, :not_found} ->
+        {:noreply,
+         socket
+         |> put_flash(:error, "User no longer exists")
+         |> push_patch(to: socket.assigns.patch)}
     end
   end
 

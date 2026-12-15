@@ -51,6 +51,9 @@ const CompleteRecovery = lazy(
   () => import('./components/login/complete-recovery')
 );
 const SetupPasskey = lazy(() => import('./components/login/setup-passkey'));
+const VerifyEmailPage = lazy(
+  () => import('./pages/settings-page/verify-email-page')
+);
 const NotFound = lazy(() => import('./components/not-found'));
 const AndromotePage = lazy(
   () => import('./pages/andromote-page/andromote-page')
@@ -315,6 +318,7 @@ render(() => {
                   )}
                 >
                   <Route path="/" component={SettingsPage} />
+                  <Route path="/verify-email" component={VerifyEmailPage} />
                 </Route>
 
                 {/* Network admin routes (top-level, not scoped to org) */}

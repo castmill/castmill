@@ -336,8 +336,8 @@ defmodule CastmillWeb.UserController do
   @doc """
   Verify email with token
   """
-  def verify_email(conn, %{"token" => token, "email" => new_email}) do
-    with {:ok, user} <- Accounts.verify_email_token(token, new_email) do
+  def verify_email(conn, %{"token" => token} = params) do
+    with {:ok, user} <- Accounts.verify_email_token(token, params["email"]) do
       json(conn, %{status: "ok", user: user})
     else
       {:error, :invalid_token} ->

@@ -64,12 +64,21 @@ current email is the one they were sent to (`Accounts.invitation_email?/2`,
 case-insensitive; `{:error, :email_mismatch}`), as network invitations are.
 Acceptance locks the user row `FOR SHARE` first (`Accounts.lock_user_email/1`),
 and an email change (`Accounts.update_user/2`, `verify_email_token/2`)
-deletes the pending organization and team invitations sent to the old email
-in the same transaction. Revoking access deletes the team invitations sent
+locks the user row first (`Accounts.lock_user/1`), builds the change from
+that row and deletes the pending organization and team invitations sent to
+the email it replaces, in the same transaction; concurrent changes run one
+after the other, each dropping the invitations of the email it actually
+replaced. Revoking access deletes the team invitations sent
 to the user's email at that time, so changing it before and back after the
 revocation brings none back. Dashboard users change their email only
 through verification of the new address (`PUT /dashboard/users/:id` ignores
 `email`), so they can only drop invitations sent to a mailbox they control.
+The verification token (`UserToken.build_email_change_token/2`) records the
+new address and the email it was issued for (`"change:" <> email`): it sets
+exactly that address, only while the account still has that email (checked
+under the row lock, so of two links used at once the second is refused),
+and a change ends the user's other pending change tokens. The emailed link
+opens `/settings/verify-email?token=...` in the dashboard.
 Team invitations follow the same rule: one sent by a support member (whose
 membership comes from a support grant) or by a manager of the
 organization's network is flagged `excludes_staff`

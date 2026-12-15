@@ -44,10 +44,11 @@ defmodule Castmill.Accounts do
 
   def update_user(%User{} = user, attrs) do
     Ecto.Multi.new()
-    |> update_user_multi(User.changeset(user, attrs))
+    |> update_user_multi(user.id, attrs)
     |> Repo.transaction()
     |> case do
       {:ok, %{user: user}} -> {:ok, user}
+      {:error, :locked, :not_found, _changes} -> {:error, :not_found}
       {:error, :user, changeset, _changes} -> {:error, changeset}
     end
   end
@@ -56,13 +57,24 @@ defmodule Castmill.Accounts do
   # email it was sent to (`invitation_email?/2`), so a changed email takes the
   # pending organization and team invitations sent to the old one with it:
   # they cannot be accepted after the user's access was taken away by
-  # changing the email back.
-  defp update_user_multi(multi, changeset) do
-    old_email = changeset.data.email
-
+  # changing the email back. The changeset is built from the user's row
+  # locked first (`lock_user/1`), not from a struct read earlier: two email
+  # changes run one after the other, and each deletes the invitations of the
+  # email it actually replaces. `check` sees the locked user and may refuse
+  # the update (`{:error, reason}`) before anything is written.
+  defp update_user_multi(multi, user_id, attrs, check \\ fn _user -> :ok end) do
     multi
-    |> Ecto.Multi.update(:user, changeset)
-    |> Ecto.Multi.run(:invitations, fn repo, %{user: user} ->
+    |> Ecto.Multi.run(:locked, fn _repo, _changes ->
+      with %User{} = user <- lock_user(user_id),
+           :ok <- check.(user) do
+        {:ok, user}
+      else
+        nil -> {:error, :not_found}
+        {:error, reason} -> {:error, reason}
+      end
+    end)
+    |> Ecto.Multi.update(:user, fn %{locked: user} -> User.changeset(user, attrs) end)
+    |> Ecto.Multi.run(:invitations, fn repo, %{locked: %User{email: old_email}, user: user} ->
       if invitation_email?(old_email, user.email) do
         {:ok, 0}
       else
@@ -960,28 +972,39 @@ defmodule Castmill.Accounts do
   Send email verification when email is updated
   """
   def send_email_verification(%User{} = user, new_email) do
-    {encoded_token, user_token} = UserToken.build_email_token(user, "email_verification")
+    {encoded_token, user_token} = UserToken.build_email_change_token(user, new_email)
     Repo.insert!(user_token)
 
-    # Store the new email in token context for verification
     UserNotifier.deliver_email_verification_instructions(user, new_email, encoded_token)
   end
 
   @doc """
-  Verify email with token and update user email
+  Changes the user's email to the address an email change token
+  (`send_email_verification/2`) was sent to. `new_email`, when given, must
+  be that address. The token is only valid while the account still has the email it
+  was issued for, checked under the user's row lock: of two links used at
+  once, the second finds the email already changed and is refused. A change
+  ends the user's other pending email change tokens.
   """
-  def verify_email_token(token, new_email) do
-    with {:ok, query} <- UserToken.verify_email_token_query(token, "email_verification"),
-         %UserToken{user_id: user_id} = user_token <- Repo.one(query),
-         %User{} = user <- Repo.get(User, user_id) do
-      # Update user email and delete the token
+  def verify_email_token(token, new_email \\ nil) do
+    with {:ok, query} <- UserToken.verify_email_change_token_query(token),
+         %UserToken{user_id: user_id, sent_to: sent_to} = user_token <- Repo.one(query),
+         true <- is_nil(new_email) or invitation_email?(sent_to, new_email) do
       Ecto.Multi.new()
-      |> update_user_multi(User.changeset(user, %{email: new_email}))
-      |> Ecto.Multi.delete(:token, user_token)
+      |> update_user_multi(user_id, %{email: sent_to}, fn user ->
+        if user_token.context == "change:" <> user.email,
+          do: :ok,
+          else: {:error, :invalid_token}
+      end)
+      |> Ecto.Multi.delete_all(
+        :tokens,
+        from(t in UserToken, where: t.user_id == ^user_id and like(t.context, "change:%"))
+      )
       |> Repo.transaction()
       |> case do
         {:ok, %{user: user}} -> {:ok, user}
-        {:error, _operation, changeset, _changes} -> {:error, changeset}
+        {:error, :user, changeset, _changes} -> {:error, changeset}
+        {:error, _operation, _reason, _changes} -> {:error, :invalid_token}
       end
     else
       _ -> {:error, :invalid_token}

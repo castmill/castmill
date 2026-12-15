@@ -144,4 +144,97 @@ defmodule Castmill.InvitationUserLockingTest do
     refute Repo.get(User, user.id)
     refute Organizations.get_organizations_user(organization.id, user.id)
   end
+
+  # Two email change links used at once: the user row is locked before the
+  # token is checked, so the second finds the email already changed and is
+  # refused, and the change deletes the invitations of the replaced email.
+  test "concurrent email change links change the email once", %{
+    organization: organization,
+    user: user
+  } do
+    original = user.email
+    suffix = System.unique_integer([:positive])
+    emails = ["second-#{suffix}@example.com", "third-#{suffix}@example.com"]
+
+    for email <- emails do
+      {:ok, _} = Organizations.invite_user(organization.id, email, :member)
+    end
+
+    tokens =
+      for email <- emails do
+        {encoded, user_token} = Castmill.Accounts.UserToken.build_email_change_token(user, email)
+        Repo.insert!(user_token)
+        encoded
+      end
+
+    parent = self()
+
+    holder =
+      in_own_session(fn ->
+        Repo.transaction(fn ->
+          Accounts.lock_user_email(user.id)
+          send(parent, :held)
+          receive do: (:commit -> :ok)
+        end)
+      end)
+
+    assert_receive :held, 5_000
+
+    changes =
+      for {token, email} <- Enum.zip(tokens, emails) do
+        in_own_session(fn -> Accounts.verify_email_token(token, email) end)
+      end
+
+    await_waiting(changes)
+    send(holder.pid, :commit)
+    assert {:ok, :ok} = Task.await(holder, 5_000)
+
+    results = Task.await_many(changes, 10_000)
+    assert [{:ok, %User{email: final}}] = Enum.filter(results, &match?({:ok, _}, &1))
+    assert [{:error, :invalid_token}] = Enum.filter(results, &match?({:error, _}, &1))
+    assert Repo.get!(User, user.id).email == final
+
+    pending =
+      Repo.all(
+        from(i in OrganizationsInvitation,
+          where: i.organization_id == ^organization.id and i.status == "invited",
+          select: i.email
+        )
+      )
+
+    refute original in pending
+    assert Enum.sort(pending) == Enum.sort(emails)
+  end
+
+  test "an email change replaces the stored email, not a stale one", %{
+    organization: organization,
+    user: user
+  } do
+    suffix = System.unique_integer([:positive])
+    second = "second-#{suffix}@example.com"
+    {:ok, _} = Organizations.invite_user(organization.id, second, :member)
+
+    {:ok, _} = Accounts.update_user(user, %{email: second})
+    # `user` still has the original email.
+    {:ok, _} = Accounts.update_user(user, %{email: "third-#{suffix}@example.com"})
+
+    refute Repo.exists?(
+             from(i in OrganizationsInvitation,
+               where: i.email == ^second and i.status == "invited"
+             )
+           )
+  end
+
+  test "an email change link only sets the address it was sent to", %{user: user} do
+    suffix = System.unique_integer([:positive])
+    sent_to = "new-#{suffix}@example.com"
+    {encoded, user_token} = Castmill.Accounts.UserToken.build_email_change_token(user, sent_to)
+    Repo.insert!(user_token)
+
+    assert {:error, :invalid_token} =
+             Accounts.verify_email_token(encoded, "other-#{suffix}@example.com")
+
+    assert {:ok, %User{email: ^sent_to}} = Accounts.verify_email_token(encoded)
+    assert {:error, :invalid_token} = Accounts.verify_email_token(encoded, sent_to)
+  end
 end
