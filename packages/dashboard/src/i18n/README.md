@@ -300,11 +300,15 @@ yarn test i18n-context.test
 
 ## Adding a New Language
 
-1. Add language info to `types.ts` in `SUPPORTED_LOCALES`
-2. Create new JSON file in `locales/` (e.g., `locales/pt.json` for Portuguese)
-3. Copy structure from `en.json`
-4. Translate all values
-5. Test the new language
+1. Add language info to `types.ts` in `SUPPORTED_LOCALES` (and the code to the `Locale` type)
+2. Add its flag to `LANGUAGE_FLAGS` in `components/language-selector/language-selector.tsx` (typed by `Locale`, so a missing flag fails to compile)
+3. Add the code to the server's locale allowlist (`@preference_values` in `packages/castmill/lib/castmill/accounts.ex`), or saving it as the user's language returns 422; `user_preferences_controller_test.exs` checks the two lists match
+4. Create the JSON file in `locales/` (e.g. `locales/pt.json`), copying the structure of `en.json`, and translate every value; `yarn check-translations` must report it complete
+5. Test the new language, in both themes and at phone width
+
+### Translation quality
+
+Translations are produced with machine assistance and checked automatically: `check-translations` (complete, no untranslated strings), matching `{{placeholders}}`, and the tests above. There is no separate native-speaker review before shipping a language; wrong or awkward strings are fixed as users report them. Keep terms consistent with the other languages (one word per concept: playlist, channel, device, widget, cache) and leave product and protocol names in Latin script (Castmill OS, Andromote, OAuth, CSS, API, and the HTTP keyword `Bearer`).
 
 ## RTL (Right-to-Left) Support
 
@@ -312,6 +316,8 @@ Arabic and Hebrew are the RTL languages. The system automatically:
 
 - Sets `dir="rtl"` on the HTML element
 - Adjusts CSS for RTL layout (see `language-selector.scss` for examples)
+
+Layouts use logical CSS properties (`margin-inline-start`, `inset-inline-end`, …), so an RTL language needs no layout code of its own: Hebrew reuses the path Arabic already exercises.
 
 To add more RTL languages (Farsi, Urdu, etc.):
 
