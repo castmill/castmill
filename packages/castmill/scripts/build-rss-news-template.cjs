@@ -1047,13 +1047,20 @@ const river = () =>
             'white-space': 'nowrap',
             color: INK,
           }),
-          text('river-rail-date', TODAY, {
-            height: 'auto',
-            'font-size': '3.2em',
-            'margin-top': '0.4em',
-            'white-space': 'nowrap',
-            color: MUTED,
-          }),
+          // Tall rails only have room for the masthead and the clock: the
+          // rest would overflow onto the river.
+          text(
+            'river-rail-date',
+            TODAY,
+            {
+              height: 'auto',
+              'font-size': '3.2em',
+              'margin-top': '0.4em',
+              'white-space': 'nowrap',
+              color: MUTED,
+            },
+            { $styles: tall({ display: 'none' }) },
+          ),
           fitText(
             'river-rail-about',
             key('data.feedDescription', ''),
@@ -1069,7 +1076,10 @@ const river = () =>
             },
             { baseSize: 2.3, maxSize: 2.3 },
             null,
-            { when: key('data.feedDescription') },
+            {
+              when: key('data.feedDescription'),
+              $styles: tall({ display: 'none' }),
+            },
           ),
         ],
         {

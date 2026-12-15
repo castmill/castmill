@@ -55,7 +55,10 @@ const oldData = {
 
 let shownWidget: TemplateWidget | undefined;
 
-const withDom = async (fn: (root: HTMLElement) => Promise<void>) => {
+const withDom = async (
+  fn: (root: HTMLElement) => Promise<void>,
+  size = { width: 960, height: 540 }
+) => {
   const keys = [
     'window',
     'document',
@@ -96,14 +99,40 @@ const withDom = async (fn: (root: HTMLElement) => Promise<void>) => {
     y: 0,
     top: 0,
     left: 0,
-    right: 960,
-    bottom: 540,
-    width: 960,
-    height: 540,
+    right: size.width,
+    bottom: size.height,
+    width: size.width,
+    height: size.height,
     toJSON: () => ({}),
   };
   const patched = new Map<any, any>();
+  // jsdom has no layout; the template reads its shape from clientWidth/Height.
+  const clientSize = new Map<any, Record<string, PropertyDescriptor>>();
+  const patchClientSize = (node: any) => {
+    let proto = Object.getPrototypeOf(node);
+    while (
+      proto &&
+      !Object.prototype.hasOwnProperty.call(proto, 'clientWidth')
+    ) {
+      proto = Object.getPrototypeOf(proto);
+    }
+    if (proto && !clientSize.has(proto)) {
+      clientSize.set(proto, {
+        clientWidth: Object.getOwnPropertyDescriptor(proto, 'clientWidth')!,
+        clientHeight: Object.getOwnPropertyDescriptor(proto, 'clientHeight')!,
+      });
+      Object.defineProperty(proto, 'clientWidth', {
+        configurable: true,
+        get: () => size.width,
+      });
+      Object.defineProperty(proto, 'clientHeight', {
+        configurable: true,
+        get: () => size.height,
+      });
+    }
+  };
   const patch = (node: any) => {
+    patchClientSize(node);
     let proto = Object.getPrototypeOf(node);
     while (
       proto &&
@@ -134,6 +163,9 @@ const withDom = async (fn: (root: HTMLElement) => Promise<void>) => {
     observer.disconnect();
     patched.forEach(
       (original, proto) => (proto.getBoundingClientRect = original)
+    );
+    clientSize.forEach((descriptors, proto) =>
+      Object.defineProperties(proto, descriptors)
     );
     keys.forEach((key) => (g[key] = saved[key]));
     g.getComputedStyle = savedComputed;
@@ -168,6 +200,10 @@ const texts = (root: HTMLElement, name: string) =>
   elements(root, name).map((el) => el.textContent?.trim());
 
 const FEED = 'https://example.com/feed.xml';
+const withFeedDescription = {
+  ...data,
+  feedDescription: 'Latest news from Example',
+};
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 describe('RSS News template', function () {
@@ -256,5 +292,34 @@ describe('RSS News template', function () {
       expect(elements(root, 'river-photo').length).to.equal(0);
       expect(elements(root, 'river-photo-box').length).to.equal(0);
     });
+  });
+
+  it('keeps the river rail date and description out of tall widgets', async () => {
+    const rail = async (size: { width: number; height: number }) => {
+      let names: string[] = [];
+      await withDom(async (root) => {
+        await show(
+          root,
+          { feed_url: FEED, layout: 'river' },
+          withFeedDescription
+        );
+        // Nodes can come from another spec's window, which the size patch
+        // only reaches after mount: measure again.
+        window.dispatchEvent(new window.Event('resize'));
+        await settle();
+        names = ['river-rail-date', 'river-rail-about'].filter(
+          (name) => elements(root, name).length > 0
+        );
+      }, size);
+      return names;
+    };
+
+    expect(await rail({ width: 1920, height: 1080 })).to.deep.equal([
+      'river-rail-date',
+      'river-rail-about',
+    ]);
+    // The tall rail has a fixed height: they would spill into the stories.
+    expect(await rail({ width: 1080, height: 1920 })).to.deep.equal([]);
+    expect(await rail({ width: 1080, height: 1080 })).to.deep.equal([]);
   });
 });

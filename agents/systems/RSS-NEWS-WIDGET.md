@@ -27,7 +27,8 @@ out in base-font `em` (`fontScale: true`, root `font-size: 1em`) and adapt to
 - **Front page:** a newspaper page of three stories, a lead story with a
   photo and two side stories, paged through the feed by `position`.
 - **River:** a masthead rail (clock, date, feed) and a slow vertical scroll of
-  every story.
+  every story. On portrait and square screens the rail is a fixed-height
+  header with only the feed title and the clock.
 - **Poster:** one story per page, set in large type, no photos.
 - **Ticker:** a horizontal crawl of headlines; a full bar on wide and
   ultrawide screens and a lower third on other shapes.
