@@ -118,12 +118,19 @@ defmodule CastmillWeb.UserPreferencesControllerTest do
     end
 
     test "accepts every dashboard language", %{user: user} do
-      for locale <- ~w(en es sv de fr zh ar ko ja) do
+      for locale <- Accounts.supported_locales() do
         assert {:ok, updated} = Accounts.update_user_preferences(user, %{"locale" => locale})
         assert Accounts.get_user_preferences(updated)["locale"] == locale
       end
 
-      assert Accounts.supported_locales() == ~w(en es sv de fr zh ar ko ja)
+      # The server accepts exactly the languages the dashboard ships.
+      dashboard_locales =
+        Path.expand("../dashboard/src/i18n/locales/*.json", File.cwd!())
+        |> Path.wildcard()
+        |> Enum.map(&Path.basename(&1, ".json"))
+
+      assert dashboard_locales != []
+      assert Enum.sort(Accounts.supported_locales()) == Enum.sort(dashboard_locales)
     end
 
     test "rejects unknown locales and changes nothing", %{conn: conn, user: user} do
