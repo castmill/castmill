@@ -711,6 +711,54 @@ describe('active-only paginated lists', () => {
     expect(pages()[1].style.opacity).to.equal('0');
   });
 
+  it('unmounts an unrelated preloaded page when a loop continues', async () => {
+    const current = await show(notes.slice(0, 3), {
+      transition: 'fade',
+      transitionDuration: 5,
+    });
+    clock = useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    current.seek(9000);
+    current.play(NEVER);
+    await clock.tickAsync(950);
+    // Page 2 is preloaded.
+    expect(pages().length).to.equal(2);
+    current.stop();
+    current.seek(0);
+    current.play(NEVER);
+    await clock.tickAsync(100);
+    expect(pages().length).to.equal(2);
+    expect(pages()[0].textContent).to.contain('Note 1');
+    expect(pages()[1].textContent).to.contain('Note 0');
+  });
+
+  it('cuts to the page when a paused seek is not played on', async () => {
+    const current = await show(notes.slice(0, 2), {
+      transition: 'fade',
+      transitionDuration: 5,
+    });
+    clock = useFakeTimers({
+      toFake: [
+        'Date',
+        'setInterval',
+        'clearInterval',
+        'setTimeout',
+        'clearTimeout',
+      ],
+    });
+    current.seek(9000);
+    current.play(NEVER);
+    await clock.tickAsync(950);
+    current.stop();
+    current.seek(0);
+    await clock.tickAsync(100);
+    // Within the time a playlist takes to play on, the transition is kept.
+    expect(pages().length).to.equal(2);
+    await clock.tickAsync(1000);
+    expect(pages().length).to.equal(1);
+    expect(text()).to.equal('Note 0');
+    expect(pages()[0].style.opacity).to.equal('');
+  });
+
   it('cuts to a page when seeking long after a pause', async () => {
     const current = await show(notes.slice(0, 2), {
       transition: 'fade',

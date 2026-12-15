@@ -36,7 +36,8 @@ export interface ImageComponentOptions {
   /** Slow zoom/pan during the display time. See motion.ts. */
   motion?: MotionOptions;
   /**
-   * An optional image never blocks playback. If it can't be loaded, the
+   * An optional image never blocks playback: it reports ready once loaded or
+   * after a short grace period, and keeps loading. If it can't be loaded, the
    * component becomes transparent (showing what the template draws behind
    * it, e.g. a placeholder) and the URL is not tried again this session.
    */
@@ -45,6 +46,8 @@ export interface ImageComponentOptions {
 
 const DEFAULT_IMAGE_DURATION = 10000;
 const IMAGE_RETRY_MS = 5000;
+// How long an optional image may delay its page before it loads on behind it.
+const OPTIONAL_READY_MS = 1500;
 const IMAGE_RETRY_MAX_MS = 60000;
 
 // Optional images that failed to load; skipped until the player reloads.
@@ -127,6 +130,7 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
   let pending: 'cache lookup' | 'load/decode' | undefined;
   let pendingSince = 0;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let optionalTimer: ReturnType<typeof setTimeout> | undefined;
   const loadBlock = {};
 
   // Options are resolved again on every binding change; only a different
@@ -202,6 +206,7 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
     stopObserving?.();
     loadId++;
     clearTimeout(retryTimer);
+    clearTimeout(optionalTimer);
     preparation?.release();
     props.globals.setPlaybackBlocked?.(loadBlock);
     cleanUpAnimations?.();
@@ -228,6 +233,8 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
     const currentLoad = ++loadId;
     clearTimeout(retryTimer);
     retryTimer = undefined;
+    clearTimeout(optionalTimer);
+    optionalTimer = undefined;
     preparation?.release();
     preparation = undefined;
     pending = undefined;
@@ -261,6 +268,13 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
     if (optional && failedOptionalImages.has(sourceUrl)) {
       giveUp();
       return;
+    }
+
+    if (optional && !hasReportedReady) {
+      optionalTimer = setTimeout(() => {
+        optionalTimer = undefined;
+        if (currentLoad === loadId) reportReady();
+      }, OPTIONAL_READY_MS);
     }
 
     const attempt = (retries: number) => {

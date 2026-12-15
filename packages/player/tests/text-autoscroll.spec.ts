@@ -204,6 +204,15 @@ describe('text autoscroll', function () {
     expect(translateY(text)).to.be.closeTo(-300, 1);
   });
 
+  it('leaves short items time to scroll to the end', async () => {
+    heightPerEm = 400;
+    // The delay and hold (1s each) alone outlast this 1.5s item.
+    const text = await show('A very long description', 1.5);
+
+    await firstValueFrom(widget!.seek(1400));
+    expect(translateY(text)).to.be.closeTo(-300, 1);
+  });
+
   it('never makes the widget last longer', async () => {
     heightPerEm = 400;
     await show('A very long description', 30);

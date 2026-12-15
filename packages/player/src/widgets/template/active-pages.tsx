@@ -64,7 +64,7 @@ const START_MS = 250;
 const FADE_OUT_SHARE = 0.4;
 // A seek to the start of another page this soon after playback paused at a
 // page boundary (a sole playlist item looping back) continues with the
-// transition instead of cutting.
+// transition instead of cutting, if playback resumes this soon too.
 const CONTINUE_MS = 1000;
 
 // The page each resumable list starts from on its next play. Lists with the
@@ -188,6 +188,8 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
   let exit: { page: MountedPage; tween: GSAPTween } | undefined;
   // When playback last paused at a page boundary.
   let pausedAtBoundary: number | undefined;
+  // Cuts a continued transition that playback didn't resume (a paused seek).
+  let continuation: ReturnType<typeof setTimeout> | undefined;
   let item: TimelineItem | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
   let base = 0;
@@ -377,6 +379,10 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
   const slideTo = (index: number) => {
     finishSlide();
     const from = mounted().find((page) => page.page === current);
+    // A preloaded page that isn't next any more would compete for decoders.
+    setMounted(
+      mounted().filter((page) => page === from || page.page === index)
+    );
     from?.timeline.pause();
     // The slide carries on from where the fade-out got to.
     clearExit(exit?.page !== from);
@@ -491,6 +497,11 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
     ready();
   };
 
+  const stopContinuation = () => {
+    if (continuation !== undefined) clearTimeout(continuation);
+    continuation = undefined;
+  };
+
   const stopTimer = () => {
     if (timer !== undefined) clearInterval(timer);
     timer = undefined;
@@ -511,6 +522,7 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
     duration,
     play(value = 0) {
       stopTimer();
+      stopContinuation();
       let position = positionFor(value);
       const restarted = position < START_MS && reached - position >= START_MS;
       if (restarted) {
@@ -551,6 +563,7 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
       timer = setInterval(() => sync(), 50);
     },
     seek(value) {
+      stopContinuation();
       if (waiting) finishWaiting();
       const position = positionFor(value);
       const at = locate(position);
@@ -571,8 +584,18 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
         clearExit();
       }
       sync(true);
+      if (continues && !running) {
+        continuation = setTimeout(() => {
+          continuation = undefined;
+          if (running) return;
+          finishSlide();
+          clearExit();
+          sync(true);
+        }, CONTINUE_MS);
+      }
     },
     pause() {
+      stopContinuation();
       if (running) {
         sync();
         const at = locate(offset());
@@ -636,6 +659,7 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
   });
 
   onCleanup(() => {
+    stopContinuation();
     finishSlide();
     stopTimer();
   });

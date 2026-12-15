@@ -375,11 +375,11 @@ export const Text: Component<TextProps> = (input) => {
     if (!autoScrollTimeline) return;
     autoScrollTimeline.kill();
     autoScrollTimeline = undefined;
-    if (textRef) {
-      gsap.set(textRef, { y: 0 });
-      if (textRef.parentElement)
-        setScrollFade(textRef.parentElement, 0, 0, false);
-    }
+    const element = textRef;
+    if (!element) return;
+    gsap.set(element, { y: 0 });
+    if (element.parentElement)
+      setScrollFade(element.parentElement, 0, 0, false);
   };
 
   // Glides an overflowing text upwards: waits `delay`, scrolls to its end at
@@ -400,11 +400,17 @@ export const Text: Component<TextProps> = (input) => {
     const fontSize = parseFloat(getComputedStyle(element).fontSize) || 16;
     const fade = Math.min(boxHeight / 4, seconds(opts.fade, 1.5) * fontSize);
     const distance = textHeight - boxHeight + fade;
-    const delay = seconds(opts.delay, 2);
-    const hold = seconds(opts.hold, 2);
+    let delay = seconds(opts.delay, 2);
+    let hold = seconds(opts.hold, 2);
     const available = seconds(opts.duration, 0);
+    // Short items keep at least half their time for scrolling.
+    if (available > 0 && delay + hold > available / 2) {
+      const scale = available / 2 / (delay + hold);
+      delay *= scale;
+      hold *= scale;
+    }
     let speed = Math.max(0.05, seconds(opts.speed, 1)) * fontSize;
-    if (available - delay - hold > 0) {
+    if (available > 0) {
       speed = Math.max(speed, distance / (available - delay - hold));
     }
     const scroll = distance / speed;
