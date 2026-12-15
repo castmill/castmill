@@ -1,4 +1,4 @@
-import { Component, Switch, Match, onMount } from 'solid-js';
+import { Component, JSX, Switch, Match, onMount } from 'solid-js';
 import styles from './styled-input.module.scss';
 
 export const StyledInput: Component<{
@@ -14,9 +14,35 @@ export const StyledInput: Component<{
   rows?: number;
   step?: string | number;
   parseNumber?: boolean;
+  /** Text inputs: rewrites what is typed, e.g. to uppercase. */
+  transform?: (value: string) => string;
+  autocapitalize?: JSX.HTMLAttributes<HTMLInputElement>['autocapitalize'];
+  spellcheck?: boolean;
+  inputMode?: JSX.HTMLAttributes<HTMLInputElement>['inputmode'];
 }> = (props) => {
   let inputRef: HTMLInputElement | undefined;
   let textareaRef: HTMLTextAreaElement | undefined;
+
+  // Writes the transformed text into the field directly, keeping the caret
+  // where it was: a value binding alone would move it to the end, and would
+  // not update the field when the transformed text equals the current value.
+  // Not while an IME composes (Android keyboards compose plain Latin typing
+  // too): rewriting the field then duplicates or drops letters. The text is
+  // transformed when the composition ends.
+  const handleTextInput = (el: HTMLInputElement, composing = false) => {
+    const raw = el.value;
+    const transform = props.transform;
+    if (!transform || composing) return props.onInput(raw);
+    const next = transform(raw);
+    if (next !== raw) {
+      const caret = transform(
+        raw.slice(0, el.selectionStart ?? raw.length)
+      ).length;
+      el.value = next;
+      el.setSelectionRange(caret, caret);
+    }
+    props.onInput(next);
+  };
 
   onMount(() => {
     if (props.autofocus) {
@@ -40,12 +66,21 @@ export const StyledInput: Component<{
           type="text"
           class={styles['input-text']}
           value={String(props.value)}
-          onInput={(e) => props.onInput(e.currentTarget.value)}
+          onInput={(e) =>
+            handleTextInput(e.currentTarget, (e as InputEvent).isComposing)
+          }
+          onCompositionEnd={(e) => {
+            if (props.transform) handleTextInput(e.currentTarget);
+          }}
           placeholder={props.placeholder}
           disabled={props.disabled}
           onFocus={props.onFocus}
           onBlur={props.onBlur}
           autocomplete="off"
+          autocapitalize={props.autocapitalize}
+          autocorrect={props.autocapitalize ? 'off' : undefined}
+          spellcheck={props.spellcheck}
+          inputmode={props.inputMode}
         />
       }
     >

@@ -4,6 +4,16 @@ defmodule Castmill.Devices.DevicesRegistrations do
 
   @primary_key false
 
+  # A pincode is valid for an hour after it was created or last kept alive
+  # by the device that shows it (see `Castmill.Devices.extend_device_registration/2`).
+  @ttl_seconds 60 * 60
+  # A device keeps its pincode alive for at most a day; it then asks for a
+  # new one, so a photographed code does not stay usable forever.
+  @max_age_seconds 24 * 60 * 60
+
+  def ttl_seconds, do: @ttl_seconds
+  def max_age_seconds, do: @max_age_seconds
+
   schema "devices_registrations" do
     field :hardware_id, :string, primary_key: true
     field :pincode, :string
@@ -49,7 +59,7 @@ defmodule Castmill.Devices.DevicesRegistrations do
   defp normalize_pincode(changeset), do: changeset
 
   defp put_expire(%Ecto.Changeset{valid?: true} = changeset) do
-    {:ok, expires_at} = DateTime.from_unix(:os.system_time(:seconds) + 60 * 60, :second)
+    {:ok, expires_at} = DateTime.from_unix(:os.system_time(:seconds) + @ttl_seconds, :second)
     change(changeset, %{expires_at: expires_at})
   end
 

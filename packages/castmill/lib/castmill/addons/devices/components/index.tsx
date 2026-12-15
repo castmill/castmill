@@ -61,7 +61,7 @@ import DeviceView from './device-view';
 import styles from './devices.module.scss';
 import './devices.scss';
 
-import RegisterDevice from './register-device';
+import RegisterDevice, { normalizePincode } from './register-device';
 import { UnregisteredAndromote } from './unregistered-andromote';
 import { DevicesService } from '../services/devices.service';
 import { AddonComponentProps } from '../../common/interfaces/addon-store';
@@ -507,7 +507,7 @@ const DevicesPage: Component<AddonComponentProps> = (props) => {
   // via a link embedded in a QR-Code. The registration code is then passed as a URL parameter.
   if (searchParams.registrationCode) {
     setShowRegisterModal(true);
-    setPincode(searchParams.registrationCode);
+    setPincode(normalizePincode(String(searchParams.registrationCode)));
   }
 
   /**

@@ -16,6 +16,10 @@ interface FormItemProps {
   rows?: number;
   step?: string | number;
   parseNumber?: boolean;
+  transform?: (value: string) => string;
+  autocapitalize?: JSX.HTMLAttributes<HTMLInputElement>['autocapitalize'];
+  spellcheck?: boolean;
+  inputMode?: JSX.HTMLAttributes<HTMLInputElement>['inputmode'];
 }
 
 export const FormItem: Component<FormItemProps> = (props) => {
@@ -41,6 +45,10 @@ export const FormItem: Component<FormItemProps> = (props) => {
           rows={props.rows}
           step={props.step}
           parseNumber={props.parseNumber}
+          transform={props.transform}
+          autocapitalize={props.autocapitalize}
+          spellcheck={props.spellcheck}
+          inputMode={props.inputMode}
         />
         {props.children}
       </div>

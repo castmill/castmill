@@ -110,6 +110,97 @@ defmodule Castmill.DevicesTest do
       refute Map.has_key?(payload_device, :network)
     end
 
+    test "extend_device_registration/3 keeps a pincode valid, even after it expired" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      {:ok, registration} = device_registration_fixture()
+      expire_registration(registration)
+
+      assert {:error, :pincode_expired} =
+               Devices.register_device(organization.id, registration.pincode, %{name: "d"})
+
+      assert :ok =
+               Devices.extend_device_registration(
+                 registration.hardware_id,
+                 String.downcase(registration.pincode)
+               )
+
+      extended = Devices.get_devices_registration(registration.hardware_id, registration.pincode)
+      assert DateTime.diff(extended.expires_at, DateTime.utc_now()) > 59 * 60
+
+      assert {:ok, {_device, _token}} =
+               Devices.register_device(organization.id, registration.pincode, %{name: "d"})
+
+      # Claimed: nothing left to keep alive.
+      assert :not_found =
+               Devices.extend_device_registration(registration.hardware_id, registration.pincode)
+    end
+
+    test "extend_device_registration/3 needs the hardware id and the pincode" do
+      {:ok, registration} = device_registration_fixture()
+
+      assert :not_found =
+               Devices.extend_device_registration(registration.hardware_id, "WRONGCODE1")
+
+      assert :not_found = Devices.extend_device_registration("other-hw", registration.pincode)
+      assert :not_found = Devices.extend_device_registration(registration.hardware_id, nil)
+    end
+
+    test "extend_device_registration/3 stops at the pincode's maximum age" do
+      {:ok, registration} = device_registration_fixture()
+      expire_registration(registration)
+
+      created =
+        DateTime.utc_now()
+        |> DateTime.add(-Castmill.Devices.DevicesRegistrations.max_age_seconds() - 60)
+        |> DateTime.truncate(:second)
+
+      Castmill.Devices.DevicesRegistrations
+      |> where([d], d.hardware_id == ^registration.hardware_id)
+      |> Castmill.Repo.update_all(set: [inserted_at: created])
+
+      assert :too_old =
+               Devices.extend_device_registration(registration.hardware_id, registration.pincode)
+
+      unchanged =
+        Devices.get_devices_registration(registration.hardware_id, registration.pincode)
+
+      assert DateTime.compare(unchanged.expires_at, DateTime.utc_now()) == :lt
+
+      # Players that cannot ask for a new pincode keep theirs at any age.
+      assert :ok =
+               Devices.extend_device_registration(
+                 registration.hardware_id,
+                 registration.pincode,
+                 max_age: false
+               )
+
+      extended = Devices.get_devices_registration(registration.hardware_id, registration.pincode)
+      assert DateTime.compare(extended.expires_at, DateTime.utc_now()) == :gt
+    end
+
+    test "device_with_hardware_id?/1 tells whether the hardware id was registered" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      {:ok, registration} = device_registration_fixture()
+
+      refute Devices.device_with_hardware_id?(registration.hardware_id)
+
+      assert {:ok, _} =
+               Devices.register_device(organization.id, registration.pincode, %{name: "d"})
+
+      assert Devices.device_with_hardware_id?(registration.hardware_id)
+    end
+
+    test "create_device_registration/1 replaces the pincode of the same hardware id" do
+      {:ok, first} = device_registration_fixture()
+      {:ok, second} = device_registration_fixture(%{hardware_id: first.hardware_id})
+
+      assert first.pincode != second.pincode
+      assert Devices.get_devices_registration(first.hardware_id, first.pincode) == nil
+      assert Devices.get_devices_registration(first.hardware_id, second.pincode)
+    end
+
     test "register_device/1 cannot register the same device twice" do
       network = network_fixture()
       organization = organization_fixture(%{network_id: network.id})
@@ -1087,5 +1178,13 @@ defmodule Castmill.DevicesTest do
       assert %{max_devices: [_]} = errors_on(changeset)
       assert {:ok, %{max_devices: nil}} = Networks.set_device_limit(network, nil)
     end
+  end
+
+  defp expire_registration(registration) do
+    expired = DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second)
+
+    Castmill.Devices.DevicesRegistrations
+    |> where([d], d.hardware_id == ^registration.hardware_id)
+    |> Castmill.Repo.update_all(set: [expires_at: expired])
   end
 end

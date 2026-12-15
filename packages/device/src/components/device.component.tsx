@@ -29,16 +29,23 @@ export function DeviceComponent(props: { device: Device }) {
   );
   const [ready, setReady] = createSignal(false);
   const [startupError, setStartupError] = createSignal<Error>();
+  // A pincode the device renewed replaces the one it registered with.
+  const [renewedPincode, setRenewedPincode] = createSignal<string>();
+  const pincode = () =>
+    renewedPincode() ?? loginOrRegister()?.value?.pincode ?? '';
 
   // Listen for 'ready' event to hide progress bar (fired by start() or timer-off standby)
   onMount(() => {
     const onReady = () => setReady(true);
     const onStartupError = (error: Error) => setStartupError(error);
+    const onPincode = (code: string) => setRenewedPincode(code);
     props.device.on('ready', onReady);
     props.device.on('startup-error', onStartupError);
+    props.device.on('pincode', onPincode);
     onCleanup(() => {
       props.device.off('ready', onReady);
       props.device.off('startup-error', onStartupError);
+      props.device.off('pincode', onPincode);
     });
   });
 
@@ -87,10 +94,7 @@ export function DeviceComponent(props: { device: Device }) {
             <PlayerComponent device={props.device} />
           </Match>
           <Match when={loginOrRegister()?.value?.status === Status.Registering}>
-            <RegisterComponent
-              device={props.device}
-              pincode={loginOrRegister()!.value!.pincode!}
-            />
+            <RegisterComponent device={props.device} pincode={pincode()} />
           </Match>
           <Match
             when={loginOrRegister()?.value?.status === Status.RecoveryBlocked}

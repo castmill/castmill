@@ -1,8 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createSignal } from 'solid-js';
+import { EventEmitter } from 'eventemitter3';
 import { cleanup, render, screen, waitFor } from '@solidjs/testing-library';
 import * as QRCode from 'qrcode';
 import { Device, remoteOrigin } from '../src/classes';
 import { RegisterComponent } from '../src/components/register.component';
+import { DeviceComponent } from '../src/components/device.component';
+import { Status } from '../src/classes/device';
+import { withDefaultServer } from '../src/classes/servers';
 
 vi.mock('qrcode', () => ({
   toDataURL: vi.fn().mockResolvedValue('data:image/png;base64,test'),
@@ -74,6 +79,114 @@ describe('registration QR code', () => {
     );
     expect(QRCode.toDataURL).not.toHaveBeenCalled();
     expect(screen.queryByText('Scan to Register')).toBeNull();
+  });
+});
+
+describe('renewed registration pincode', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => cleanup());
+
+  it('shows the new pincode and links the QR code to it', async () => {
+    const [pincode, setPincode] = createSignal('OLDCODE111');
+    render(() => (
+      <RegisterComponent
+        device={deviceWithDashboard('https://app.example.com')}
+        pincode={pincode()}
+      />
+    ));
+    await waitFor(() =>
+      expect(QRCode.toDataURL).toHaveBeenLastCalledWith(
+        'https://app.example.com/?registrationCode=OLDCODE111',
+        expect.any(Object)
+      )
+    );
+
+    setPincode('NEWCODE222');
+
+    expect(screen.getByText('NEWCODE222')).toBeTruthy();
+    await waitFor(() =>
+      expect(QRCode.toDataURL).toHaveBeenLastCalledWith(
+        'https://app.example.com/?registrationCode=NEWCODE222',
+        expect.any(Object)
+      )
+    );
+  });
+
+  it('never shows the QR code of the previous pincode', async () => {
+    const [pincode, setPincode] = createSignal('OLDCODE111');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(() => (
+      <RegisterComponent
+        device={deviceWithDashboard('https://app.example.com')}
+        pincode={pincode()}
+      />
+    ));
+    await waitFor(() =>
+      expect(
+        screen.queryByAltText('QR Code for device registration')
+      ).toBeTruthy()
+    );
+
+    vi.mocked(QRCode.toDataURL).mockRejectedValueOnce(new Error('failed'));
+    setPincode('NEWCODE222');
+
+    expect(screen.queryByAltText('QR Code for device registration')).toBeNull();
+    await waitFor(() => expect(console.error).toHaveBeenCalled());
+    expect(screen.queryByAltText('QR Code for device registration')).toBeNull();
+  });
+
+  it('draws the QR code again only when its size changes', async () => {
+    render(() => (
+      <RegisterComponent
+        device={deviceWithDashboard('https://app.example.com')}
+        pincode="XUFUG53BKL"
+      />
+    ));
+    await waitFor(() => expect(QRCode.toDataURL).toHaveBeenCalledOnce());
+    const width = window.innerWidth;
+
+    try {
+      window.innerWidth = width >= 768 ? width + 1 : 1024;
+      window.dispatchEvent(new Event('resize'));
+      window.innerWidth = width >= 768 ? width + 2 : 1025;
+      window.dispatchEvent(new Event('resize'));
+      const calls = width >= 768 ? 1 : 2;
+      await waitFor(() =>
+        expect(QRCode.toDataURL).toHaveBeenCalledTimes(calls)
+      );
+
+      window.innerWidth = 400;
+      window.dispatchEvent(new Event('resize'));
+      await waitFor(() =>
+        expect(QRCode.toDataURL).toHaveBeenLastCalledWith(
+          expect.any(String),
+          expect.objectContaining({ width: 150 })
+        )
+      );
+      expect(QRCode.toDataURL).toHaveBeenCalledTimes(calls + 1);
+    } finally {
+      window.innerWidth = width;
+    }
+  });
+
+  it('shows the pincode the device renewed', async () => {
+    const device = Object.assign(new EventEmitter(), {
+      loginOrRegister: vi.fn().mockResolvedValue({
+        status: Status.Registering,
+        pincode: 'OLDCODE111',
+      }),
+      getRegistrationDashboardUrl: () => undefined,
+    });
+    render(() => <DeviceComponent device={device as any} />);
+    expect(await screen.findByText('OLDCODE111')).toBeTruthy();
+
+    device.emit('pincode', 'NEWCODE222');
+
+    expect(await screen.findByText('NEWCODE222')).toBeTruthy();
+    expect(screen.queryByText('OLDCODE111')).toBeNull();
   });
 });
 
@@ -157,6 +270,39 @@ describe('Device.getRegistrationDashboardUrl', () => {
     expect(legacy.getRegistrationDashboardUrl()).toBe(
       'https://app.example.com'
     );
+  });
+
+  it('uses the dashboard the server gives its hosted player', async () => {
+    // As packages/castmill/assets/js/device.js does with data-dashboard-url.
+    const hosted = (dashboardUrl?: string) => {
+      const device = new Device(
+        {
+          getSetting: vi.fn().mockResolvedValue(undefined),
+          setSetting: vi.fn().mockResolvedValue(undefined),
+          removeCredentials: vi.fn().mockResolvedValue(undefined),
+        } as any,
+        {} as any,
+        {
+          servers: withDefaultServer(
+            [],
+            'https://hosted.example.com',
+            dashboardUrl
+          ),
+        } as any
+      );
+      (device as any).orientationManager = { restore: vi.fn() };
+      return device;
+    };
+
+    const configured = hosted('https://app.hosted.example.com');
+    await configured.init('https://hosted.example.com');
+    expect(configured.getRegistrationDashboardUrl()).toBe(
+      'https://app.hosted.example.com'
+    );
+
+    const unconfigured = hosted();
+    await unconfigured.init('https://hosted.example.com');
+    expect(unconfigured.getRegistrationDashboardUrl()).toBeUndefined();
   });
 
   it('uses no player origin on the device itself for a fixed server', () => {
