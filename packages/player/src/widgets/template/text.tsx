@@ -543,8 +543,8 @@ export const Text: Component<TextProps> = (input) => {
   );
 
   // Fitting prefers a smaller size to broken words.
-  const wrapLongWords = (wrap: boolean) => {
-    const style = textRef!.style as CSSStyleDeclaration & { wordWrap: string };
+  const wrapLongWords = (el: HTMLElement, wrap: boolean) => {
+    const style = el.style as CSSStyleDeclaration & { wordWrap: string };
     style.maxWidth = wrap ? '100%' : '';
     style.overflowWrap = wrap ? 'break-word' : 'normal';
     // Chrome 38 (old webOS) knows only the legacy name.
@@ -561,10 +561,12 @@ export const Text: Component<TextProps> = (input) => {
     // size, which already follows the widget's size (the template's base).
     if (props.opts?.autofit) {
       const fitText = () => {
+        const el = textRef;
+        if (!el) return;
         const autoscroll = props.opts.autoscroll;
-        if (autoscroll) wrapLongWords(false);
+        if (autoscroll) wrapLongWords(el, false);
         const size = autoFitText(
-          textRef!,
+          el,
           autoscroll
             ? { ...props.opts.autofit, minSize: autoscroll.minSize }
             : props.opts.autofit || {}
@@ -572,12 +574,9 @@ export const Text: Component<TextProps> = (input) => {
         if (autoscroll) {
           // A word wider than the box at minSize (e.g. a URL) can't be
           // scrolled into view: break it so only the height overflows.
-          const box = textRef!.parentElement;
-          if (
-            box &&
-            getLogicalSize(textRef!).width > getLogicalSize(box).width
-          ) {
-            wrapLongWords(true);
+          const box = el.parentElement;
+          if (box && getLogicalSize(el).width > getLogicalSize(box).width) {
+            wrapLongWords(el, true);
           }
           updateAutoScroll();
         } else updateScrollTimeline(size);

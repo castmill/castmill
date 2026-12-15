@@ -1567,17 +1567,31 @@ const posterStory = () =>
             'letter-spacing': '-0.03em',
           }),
         ),
-        group('poster-rule', {
-          width: '10em',
-          height: '0.64em',
-          'flex-shrink': '0',
-          'margin-top': '4.4em',
-          'margin-bottom': '3.6em',
-          'background-color': ACCENT,
-        }),
+        group(
+          'poster-rule',
+          {
+            width: '10em',
+            height: '0.64em',
+            'flex-shrink': '0',
+            'margin-top': '4.4em',
+            'margin-bottom': '3.6em',
+            'background-color': ACCENT,
+          },
+          null,
+          {
+            $styles: [square({ 'margin-top': '2.6em', 'margin-bottom': '2.2em' })],
+          },
+        ),
+        // Capped so the headline keeps most of a short body (squares up to
+        // 1.3:1 are much less than 108em tall); the description scrolls.
         group(
           'poster-description-box',
-          { 'flex-shrink': '0', height: '30em', overflow: 'hidden' },
+          {
+            'flex-shrink': '0',
+            height: '30em',
+            'max-height': '40%',
+            overflow: 'hidden',
+          },
           [description('poster-description', 3.5, 2.8, MUTED)],
           {
             when: key('$.description'),
