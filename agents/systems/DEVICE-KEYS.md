@@ -186,7 +186,7 @@ Every web-based client picks an algorithm by calling `generateKey` and a test si
 
 - **Castmill OS:** the bridge exposes `auth_keys`, `auth_sign` (register, login, upgrade only), `auth_rotate`, `auth_enroll` and `auth_persist`; `auth_rotate` and `auth_enroll` take the subject. `auth_sign` carries the challenge's `kid` and `host_kid` to the identity service, which signs with that derivation or refuses. The agent's identity service picks keys and builds messages; the renderer only carries them.
 - **Electron:** the key is software everywhere. On Linux and macOS the file is 0600; on Windows `chmod` does nothing, so it relies on the profile's ACL plus `safeStorage` (DPAPI), which protects only against other Windows users. Signing stays in the main process behind `signAuth`.
-- **Android:** new methods on `CastmillPlugin` (`getKeyCapabilities`, `generateKey`, `signAuth`, `hasKey`, `deleteKey`), Java, no dependencies, on a background thread. Aliases are versioned (`castmill-device-key-v1`). A recorded alias whose key is missing counts as no key. Set `android:allowBackup="false"`. Ed25519 is not used: StrongBox doesn't support it.
+- **Android:** new methods on `CastmillPlugin` (`getKeyCapabilities`, `generateKey`, `signAuth`, `hasKey`, `deleteKey`), Java, no dependencies, on a background thread. Aliases are versioned (`castmill-device-key-v1`). A recorded alias whose key is missing counts as no key. Set `android:allowBackup="false"`. Ed25519 is not used: StrongBox doesn't support it. The storage class comes from the generated key itself, not from what was requested: `KeyInfo.getSecurityLevel()` on API 31+ (`SECURITY_LEVEL_STRONGBOX` → `strongbox`, `TRUSTED_ENVIRONMENT` → `tee`, else `keystore_sw`) and `KeyInfo.isInsideSecureHardware()` before (`tee` or `keystore_sw`). It is still a reported class until attestation.
 - **Andromote** reads the player's bearer token from `CapacitorStorage.xml` to enroll. The server PR ships a single-use enroll ticket endpoint (1 hour, requested over a session). The Android player upgrades to a key only when the server lists the ticket endpoint and andromote, if installed, advertises ticket support. Andromote's `enrollment_secret` moves to a key in a later PR.
 
 ## What changes later without reinstalling
@@ -217,6 +217,12 @@ Each PR ships alone and keeps every deployed player and Castmill OS release work
 **Turning it on.** After PR 2 and 3 are deployed and past their rollback window, and any rolling deploy has finished, the operator turns on `device_keys.enabled` and then `device_keys.upgrade_bearer`. From then on, rolling the server back below PR 2 is unsupported: upgraded devices have no token.
 
 castmill-os ships its ADR-0016 work in parallel; its bridge methods are unused until PR 4.
+
+## Accepted risks in v1
+
+- **Storage is reported, not proven.** Until attestation is added (by rotation, without a protocol change), a compromised client can report a stronger storage class than it has. Floors stop reported downgrades only.
+- **Software keys.** Electron, webOS and any PC whose root can't be trusted hold software keys; their compromise is detected (conflict rules) rather than prevented.
+- **No human review gate.** Design questions raised in review are settled in this document; a change of decision updates it rather than living in PR comments.
 
 ## Rejected or narrowed review points
 
