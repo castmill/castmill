@@ -689,6 +689,38 @@ describe('active-only paginated lists', () => {
     expect(pages()[0].style.opacity).to.equal('');
   });
 
+  it('holds a fixed-duration list on a slide until its page is ready', async () => {
+    let release: (url: string) => void = () => {};
+    const current = await show(
+      posts.slice(0, 3),
+      { transition: 'fade', transitionDuration: 1 },
+      (url) =>
+        url.endsWith('/1.mp4')
+          ? new Promise<string>((resolve) => (release = resolve))
+          : Promise.resolve(url)
+    );
+    clock = useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const scheduled = current.duration();
+    current.play(NEVER);
+
+    // Past the second page's time: the first stays up, and the third waits.
+    await clock.tickAsync(10500);
+    await flush();
+    const shown = () =>
+      pages()
+        .filter((page) => page.style.visibility !== 'hidden')
+        .map((page) => page.textContent);
+    expect(shown()).to.deep.equal(['Post 0']);
+    expect(current.duration()).to.be.greaterThan(scheduled + 5000);
+
+    release('https://example.test/1.mp4');
+    await flush();
+    await clock.tickAsync(100);
+    await flush();
+    // The fade to the second page runs (GSAP keeps its own time).
+    expect(shown()).to.deep.equal(['Post 0', 'Post 1']);
+  });
+
   it('fades back to the first page when a sole playlist item loops', async () => {
     const current = await show(notes.slice(0, 2), {
       transition: 'fade',

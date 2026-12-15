@@ -122,12 +122,23 @@ const NO_PHOTO = SHOWS_PHOTO(false, true);
 
 const PAGE_SECONDS = key('options.page_duration', 12);
 // Ken Burns covers the page: the image's duration is in milliseconds.
-const PAGE_MS = sw(
+// Bindings can't multiply, so a binary search of `cond`s maps the seconds,
+// which may be fractional (playlist durations are in ms), to whole seconds
+// rounded up: the motion never ends before the page.
+const secondsToMs = (from, to) => {
+  if (from === to) return from * 1000;
+  const mid = Math.floor((from + to) / 2);
+  return cond(
+    'options.page_duration',
+    { lte: mid },
+    secondsToMs(from, mid),
+    secondsToMs(mid + 1, to),
+  );
+};
+const PAGE_MS = cond(
   'options.page_duration',
-  range(3, 60).reduce((acc, s) => {
-    acc[s] = s * 1000;
-    return acc;
-  }, {}),
+  { gte: 0 },
+  secondsToMs(3, MAX_PAGE_SECONDS),
   12000,
 );
 const MOTION = sw(

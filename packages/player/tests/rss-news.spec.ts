@@ -15,6 +15,7 @@ import { readFileSync } from 'fs';
 import { firstValueFrom } from 'rxjs';
 
 import { TemplateWidget } from '../dist/index.js';
+import { resolveOption } from '../src/widgets/template/binding';
 
 const template = JSON.parse(
   readFileSync(
@@ -438,5 +439,39 @@ describe('RSS News template', function () {
     // The tall rail has a fixed height: they would spill into the stories.
     expect(await rail({ width: 1080, height: 1920 })).to.deep.equal([]);
     expect(await rail({ width: 1080, height: 1080 })).to.deep.equal([]);
+  });
+
+  it('runs the photo motion for the whole page, also for fractional durations', () => {
+    const durations: unknown[] = [];
+    const walk = (node: any) => {
+      if (Array.isArray(node)) return node.forEach(walk);
+      if (!node || typeof node !== 'object') return;
+      if (node.type === 'image' && node.opts?.duration) {
+        durations.push(node.opts.duration);
+      }
+      Object.values(node).forEach(walk);
+    };
+    // A fresh copy: rendering attaches live objects to the shared one.
+    walk(
+      JSON.parse(
+        readFileSync(
+          new URL('./fixtures/rss-news-template.json', import.meta.url),
+          'utf8'
+        )
+      )
+    );
+    expect(durations.length).to.be.greaterThan(0);
+
+    const ms = (options: Record<string, unknown>) =>
+      durations.map((duration) =>
+        resolveOption(duration, { options, data: {} }, {}, {})
+      );
+    const all = (value: number) => durations.map(() => value);
+    expect(ms({})).to.deep.equal(all(12000));
+    expect(ms({ page_duration: 3 })).to.deep.equal(all(3000));
+    expect(ms({ page_duration: 12 })).to.deep.equal(all(12000));
+    expect(ms({ page_duration: 30.5 })).to.deep.equal(all(31000));
+    expect(ms({ page_duration: 59.2 })).to.deep.equal(all(60000));
+    expect(ms({ page_duration: 60 })).to.deep.equal(all(60000));
   });
 });

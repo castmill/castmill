@@ -107,6 +107,9 @@ composited children (the moving photo) to `border-radius` otherwise.
 - The font is optional: players that can't load it use the system serif.
 - Players without optional images keep retrying a photo that fails and hold
   the page meanwhile, as before.
+- The photos' motion duration maps `page_duration` (which may be fractional)
+  to whole milliseconds with nested `cond`s, rounding up, since bindings have
+  no arithmetic.
 - Chrome 83 WebViews (Android 11 players) paint an animated GPU layer (a Ken
   Burns photo or a scroller) over later siblings in a rotated (portrait)
   player. The overlays therefore have `transform: translateZ(0)` (`LAYER` in

@@ -223,8 +223,12 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
     started = Date.now();
     updateDuration();
   };
+  // Auto-duration pages wait to be ready; fixed-duration ones only while
+  // sliding in, as revealing them unready would blank the screen.
+  const waitsFor = (page: MountedPage) =>
+    auto() || (slide !== undefined && slide.to === page);
   const waitFor = (page: MountedPage) => {
-    if (!auto() || page.ready || !running) return;
+    if (!waitsFor(page) || page.ready || !running) return;
     if (waiting === page) {
       if (waitingSince === undefined) waitingSince = Date.now();
       updateDuration();
@@ -438,7 +442,7 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
       if (page?.ready) startPage(page);
     }
     const page = mounted().find((candidate) => candidate.page === current);
-    if (page && auto() && running && !page.ready) waitFor(page);
+    if (page && running && !page.ready && waitsFor(page)) waitFor(page);
     else if (waiting && waiting !== page) finishWaiting();
     note(at.page);
     if (running && sliding() && !slide) {
