@@ -26,18 +26,31 @@ defmodule CastmillWeb.DevicesChannelTest do
       CastmillWeb.DeviceSocket
       |> socket("device_id", %{device_ip: "127.0.0.1", verified_device_id: device.id})
 
-    %{socket: socket, device: device, token: token, organization: organization}
+    %{
+      socket: socket,
+      device: device,
+      token: token,
+      registration: devices_registration,
+      organization: organization
+    }
   end
 
   describe "join/3 - authentication" do
     test "returns unauthorized for a stale token so the player can recover", %{
       socket: socket,
-      device: device
+      device: device,
+      registration: registration
     } do
       assert {:error, :unauthorized} =
                subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{
                  "token" => "stale-token"
                })
+
+      # Failed authentication must not consume the requester's claim.
+      assert {:ok, _} =
+               Castmill.Devices.reissue_claimed_registration(
+                 {:pincode, registration.hardware_id, registration.pincode}
+               )
     end
 
     test "returns unauthorized for a malformed token", %{socket: socket, device: device} do
@@ -52,6 +65,23 @@ defmodule CastmillWeb.DevicesChannelTest do
                subscribe_and_join(socket, DevicesChannel, "devices:#{Ecto.UUID.generate()}", %{
                  "token" => token
                })
+    end
+
+    test "a successful join retires the handoff claim", %{
+      socket: socket,
+      device: device,
+      token: token,
+      registration: registration
+    } do
+      assert {:ok, _, _socket} =
+               subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{
+                 "token" => token
+               })
+
+      assert :error =
+               Castmill.Devices.reissue_claimed_registration(
+                 {:pincode, registration.hardware_id, registration.pincode}
+               )
     end
   end
 
@@ -774,19 +804,26 @@ defmodule CastmillWeb.DevicesChannelTest do
       Process.unlink(socket.channel_pid)
       ref = Process.monitor(socket.channel_pid)
 
-      # A broadcast from before the join is ignored (a recovered player's own
-      # socket stays).
-      Phoenix.PubSub.broadcast(Castmill.PubSub, "devices:#{device.id}", %{
-        event: "credentials_revoked",
-        at: socket.assigns.joined_at - 1
-      })
+      # A revocation for another token generation is ignored.
+      Phoenix.PubSub.broadcast(
+        Castmill.PubSub,
+        Castmill.Devices.credentials_revocation_topic(device.id),
+        %{
+          event: "credentials_revoked",
+          token_hash: "another-generation"
+        }
+      )
 
       refute_receive {:DOWN, ^ref, _, _, _}, 50
 
-      Phoenix.PubSub.broadcast(Castmill.PubSub, "devices:#{device.id}", %{
-        event: "credentials_revoked",
-        at: System.system_time(:millisecond)
-      })
+      Phoenix.PubSub.broadcast(
+        Castmill.PubSub,
+        Castmill.Devices.credentials_revocation_topic(device.id),
+        %{
+          event: "credentials_revoked",
+          token_hash: socket.assigns.verified_token_hash
+        }
+      )
 
       assert_receive {:DOWN, ^ref, _, _, {:shutdown, :credentials_revoked}}
     end

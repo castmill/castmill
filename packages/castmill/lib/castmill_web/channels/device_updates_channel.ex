@@ -63,6 +63,7 @@ defmodule CastmillWeb.DeviceUpdatesChannel do
           device_id: device.id,
           online: device.online,
           last_online: device.last_online,
+          autorecover_until: device.autorecover_until,
           # A first report that arrived before this channel was joined.
           displays_report: device.displays_report
         })
