@@ -1622,8 +1622,16 @@ export class Device extends EventEmitter {
       this.joinRegistration(socket, hardwareId, pincode);
     } catch (error) {
       // The reload shows the recovery blocked screen.
-      if (error instanceof RecoveryBlockedError) window.location.reload();
-      // Otherwise the device is closing.
+      if (error instanceof RecoveryBlockedError) {
+        window.location.reload();
+        return;
+      }
+      if (this.closing) return;
+      // Anything else (e.g. the location or timezone lookup failing): the
+      // old pincode is already retired, so try again with the same backoff
+      // rather than leave it on screen.
+      this.logger.error(`Pincode renewal failed, retrying: ${error}`);
+      void this.renewPincode(socket, hardwareId);
     }
   }
 

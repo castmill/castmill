@@ -2181,6 +2181,48 @@ describe('Device - Registration pincode renewal', () => {
     }
   });
 
+  it('retries a renewal whose location lookup fails', async () => {
+    fetchSpy.mockResolvedValueOnce(created('NEWCODE222'));
+    const { first, mockSocket, pincodes } = await registerWithRenewal();
+    mockIntegration.getLocation.mockRejectedValueOnce(new Error('no fix'));
+
+    vi.useFakeTimers();
+    try {
+      handler(first, 'registration:expired')({});
+      // The failed attempt is retried after the backoff, not dropped.
+      await vi.advanceTimersByTimeAsync(1000);
+      await vi.waitFor(() => expect(pincodes).toEqual(['NEWCODE222']));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(mockSocket.channel).toHaveBeenLastCalledWith(
+      'register:test-hardware-id',
+      { pincode: 'NEWCODE222', renews: true }
+    );
+  });
+
+  it('stops renewing once the device is closing', async () => {
+    const { first, pincodes } = await registerWithRenewal();
+    mockIntegration.getLocation.mockRejectedValue(new Error('no fix'));
+
+    vi.useFakeTimers();
+    try {
+      // The first renewal is immediate and fails.
+      handler(first, 'registration:expired')({});
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mockIntegration.getLocation).toHaveBeenCalledTimes(2);
+
+      // Closing during the backoff ends the retries.
+      device['closing'] = true;
+      await vi.advanceTimersByTimeAsync(60_000);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(mockIntegration.getLocation).toHaveBeenCalledTimes(2);
+    expect(pincodes).toEqual([]);
+  });
+
   it('keeps its pincode on other join errors', async () => {
     const { first, pincodes } = await registerWithRenewal();
 
