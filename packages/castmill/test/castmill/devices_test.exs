@@ -579,10 +579,16 @@ defmodule Castmill.DevicesTest do
       assert {:ok, _} = Devices.recover_device(device.hardware_id, ip: "128.2.3.1")
       assert "recovery_used" in event_codes(device)
 
+      assert [%{metadata: %{"device_id" => device_id}, link: link}] =
+               notifications(organization, "device_recovered")
+
+      assert device_id == device.id
+      assert link == "/org/#{organization.id}/devices?itemId=#{device.id}"
+
       # The response may be lost: until the player connects it can ask again.
       assert {:ok, recovered} = Devices.recover_device(device.hardware_id, ip: "128.2.3.1")
       assert Devices.get_device(device.id).autorecover_until
-      assert notifications(organization, "device_recovered") == []
+      assert length(notifications(organization, "device_recovered")) == 2
 
       {:ok, stale_join} = Devices.verify_device_token(device.id, recovered.token)
       assert {:ok, latest_recovery} =
@@ -604,14 +610,11 @@ defmodule Castmill.DevicesTest do
       assert {:error, :recovery_blocked} =
                Devices.recover_device(device.hardware_id, ip: "128.2.3.1")
 
-      assert [%{metadata: %{"device_id" => device_id}}] =
-               notifications(organization, "device_recovered")
-
-      assert device_id == device.id
+      assert length(notifications(organization, "device_recovered")) == 3
 
       # A later join is an ordinary one.
       assert :ok = Devices.complete_recovery(stored)
-      assert length(notifications(organization, "device_recovered")) == 1
+      assert length(notifications(organization, "device_recovered")) == 3
     end
 
     test "recover_device/2 refuses a window longer than 24 hours" do

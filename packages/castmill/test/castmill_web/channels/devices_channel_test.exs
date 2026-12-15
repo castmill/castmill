@@ -24,7 +24,11 @@ defmodule CastmillWeb.DevicesChannelTest do
     # what a join assigns, for the tests that call the callbacks directly.
     socket =
       CastmillWeb.DeviceSocket
-      |> socket("device_id", %{device_ip: "127.0.0.1", verified_device_id: device.id})
+      |> socket("device_id", %{
+        device_ip: "127.0.0.1",
+        verified_device_id: device.id,
+        verified_token_hash: Castmill.Devices.get_device(device.id).token_hash
+      })
 
     %{
       socket: socket,
@@ -699,7 +703,7 @@ defmodule CastmillWeb.DevicesChannelTest do
       {:ok, {other, _}} =
         Castmill.Devices.register_device(organization.id, registration.pincode, %{name: "Other"})
 
-      Castmill.Devices.mark_offline(other.id)
+      Castmill.Devices.mark_offline(other.id, Castmill.Devices.get_device(other.id).token_hash)
       %{other: other}
     end
 
@@ -708,7 +712,7 @@ defmodule CastmillWeb.DevicesChannelTest do
       token: token,
       other: other
     } do
-      Castmill.Devices.mark_offline(device.id)
+      Castmill.Devices.mark_offline(device.id, Castmill.Devices.get_device(device.id).token_hash)
 
       # A socket that claims another device in its connect params.
       {:ok, _, socket} =
@@ -771,7 +775,22 @@ defmodule CastmillWeb.DevicesChannelTest do
                })
     end
 
-    test "the recovered player's join closes the recovery window and notifies", %{
+    test "a revoked channel cannot mark a recovered device offline", %{
+      socket: stale,
+      device: device
+    } do
+      {:ok, _} = Castmill.Devices.open_recovery_window(device, user_fixture(), 60)
+      {:ok, _} = Castmill.Devices.recover_device(device.hardware_id, ip: "1.2.3.4")
+      {:ok, _} = Castmill.Devices.mark_online(device.id, "1.2.3.4")
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "device_updates:#{device.id}")
+
+      assert {:noreply, _} = DevicesChannel.handle_info(:check_heartbeat, stale)
+      assert :ok = DevicesChannel.terminate(:normal, stale)
+      assert Castmill.Devices.get_device(device.id).online
+      refute_receive %{online: false}
+    end
+
+    test "the recovered player's join closes the window without a second notification", %{
       socket: socket,
       device: device,
       organization: organization

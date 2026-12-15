@@ -411,7 +411,7 @@ defmodule CastmillWeb.DevicesChannel do
     device_id = socket.assigns.verified_device_id
 
     # Mark the device as offline if no heartbeat was received
-    case Devices.mark_offline(device_id) do
+    case Devices.mark_offline(device_id, socket.assigns.verified_token_hash) do
       {:ok, last_online} ->
         Devices.insert_event(%{
           device_id: device_id,
@@ -441,12 +441,12 @@ defmodule CastmillWeb.DevicesChannel do
 
     case socket.assigns[:verified_device_id] do
       nil -> :ok
-      device_id -> mark_offline(device_id)
+      device_id -> mark_offline(device_id, socket.assigns.verified_token_hash)
     end
   end
 
-  defp mark_offline(device_id) do
-    case Devices.mark_offline(device_id) do
+  defp mark_offline(device_id, token_hash) do
+    case Devices.mark_offline(device_id, token_hash) do
       {:ok, last_online} ->
         Phoenix.PubSub.broadcast(Castmill.PubSub, "device_updates:#{device_id}", %{
           online: false,

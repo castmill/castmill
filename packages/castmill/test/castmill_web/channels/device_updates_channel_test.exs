@@ -27,6 +27,20 @@ defmodule CastmillWeb.DeviceUpdatesChannelTest do
   end
 
   describe "join/3" do
+    test "a delayed sweep cannot clear a reopened window", %{
+      socket: socket,
+      device: device,
+      user: user
+    } do
+      assert_push "device:status", %{autorecover_until: nil}
+      {:ok, reopened} = Castmill.Devices.open_recovery_window(device, user, 60)
+      until = reopened.autorecover_until
+      assert_push "device:status", %{autorecover_until: ^until}
+
+      send(socket.channel_pid, %{autorecover_until: nil})
+      assert_push "device:status", %{autorecover_until: ^until}
+    end
+
     test "snapshot reconciles an opened and a closed recovery window", %{
       socket: socket,
       device: device
