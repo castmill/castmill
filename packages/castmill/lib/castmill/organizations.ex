@@ -215,128 +215,66 @@ defmodule Castmill.Organizations do
       {:error, %Ecto.Changeset{}}
 
   """
-  def update_organization(%Organization{} = organization, attrs),
-    do: update_organization(organization, attrs, 3)
+  def update_organization(%Organization{} = organization, attrs) do
+    parent_id = Map.get(attrs, "organization_id", Map.get(attrs, :organization_id))
 
-  defp update_organization(organization, attrs, attempts) do
-    case Repo.transaction(fn -> do_update_organization(organization, attrs) end) do
-      {:ok, {updated, ended}} ->
-        Castmill.SupportAccess.after_grants_ended(ended)
-        {:ok, updated}
+    Repo.transaction(fn ->
+      # Parent changes are rare (trusted callers only) and run one at a
+      # time, before any row lock: two organizations moved under each other
+      # would otherwise each hold its own row and wait for the other's in the
+      # parent foreign-key check (a deadlock), and moves of unrelated rows
+      # could together close a loop that no single move sees.
+      if parent_id,
+        do: Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", ["organization-hierarchy"])
 
-      {:error, :contents_changed} when attempts > 1 ->
-        update_organization(organization, attrs, attempts - 1)
+      lock_organization_name(organization.id, attrs["name"] || attrs[:name])
 
-      # Callers expect a changeset: grants kept being created meanwhile.
-      {:error, :contents_changed} ->
-        {:error,
-         organization
-         |> Organization.changeset(attrs)
-         |> Ecto.Changeset.add_error(:network_id, "changed concurrently, try again")}
+      # Now update - if there was a conflict, the lock ensures we see it
+      changeset =
+        organization
+        |> Organization.changeset(attrs)
+        |> validate_no_loop(organization.id, parent_id)
 
-      error ->
-        error
-    end
+      case Repo.update(changeset) do
+        {:ok, updated_organization} -> updated_organization
+        {:error, changeset} -> Repo.rollback(changeset)
+      end
+    end)
   end
 
-  # Moving the organization to another network ends the support grants of
-  # its former network's staff, in the same transaction (they stop being
-  # staff of the organization's network, and only the new network's admins
-  # may end grants from then on). Grant writers hold the grant while their
-  # audit event references the organization, so its grants are locked before
-  # its row, as `remove_organization/1` does; a grant created before the row
-  # was locked makes it start again (`:contents_changed`). Grant creation
-  # reads the organization's network under its row lock (`FOR KEY SHARE`,
-  # which this `FOR UPDATE` waits for), so it never grants the former
-  # network's staff access once the move commits.
-  defp do_update_organization(organization, attrs) do
-    organizations = from(o in Organization, where: o.id == ^organization.id, select: o.id)
+  # A parent must not be the organization itself or one of its
+  # sub-organizations. Checked under the hierarchy lock, so no concurrent
+  # move can change the chain meanwhile.
+  defp validate_no_loop(changeset, _id, nil), do: changeset
 
-    moving? = Map.has_key?(attrs, :network_id) or Map.has_key?(attrs, "network_id")
-
-    grants =
-      if moving?,
-        do: Castmill.SupportAccess.lock_organization_grants(organizations),
-        else: []
-
-    # Lock the organization and read its current network and parent:
-    # `organization` may be stale (e.g. it moved to another network since it
-    # was loaded).
-    {network_id, parent_id} =
-      lock_organization_network(organization.id, attrs["name"] || attrs[:name])
-
-    if moving? and
-         Castmill.SupportAccess.other_active_grants?(organizations, Enum.map(grants, & &1.id)),
-       do: Repo.rollback(:contents_changed)
-
-    # Now update - if there was a conflict, the lock ensures we see it
-    case %{organization | network_id: network_id, organization_id: parent_id}
-         |> Organization.changeset(attrs)
-         |> validate_hierarchy_network(organization.id, network_id)
-         |> Repo.update() do
-      {:ok, updated_organization} ->
-        # The network as just written (the updated struct keeps a stale
-        # network when the update did not set it).
-        new_network_id =
-          Repo.one(from(o in Organization, where: o.id == ^organization.id, select: o.network_id))
-
-        ended =
-          if network_id && new_network_id != network_id do
-            move_stored_assets(organization.id, new_network_id)
-            Castmill.SupportAccess.end_organization_grants(grants, :network_changed)
-          else
-            []
-          end
-
-        {updated_organization, ended}
-
-      {:error, changeset} ->
-        Repo.rollback(changeset)
-    end
-  end
-
-  # An organization and its parent stay in one network: access held in a
-  # parent reaches its sub-organizations (`has_access/4`), so a move (or a
-  # new parent) must not leave a sub-organization reachable by staff of
-  # another network (e.g. support access to its former parent). The parent
-  # is read under its row lock (`FOR KEY SHARE`, after the organization's
-  # own row, as the foreign key check of a new parent takes it), which the
-  # parent's own move waits for. A move of an organization with
-  # sub-organizations is refused: detach and move them on their own first.
-  defp validate_hierarchy_network(changeset, id, current_network_id) do
-    parent_id = Ecto.Changeset.get_field(changeset, :organization_id)
-    network_id = Ecto.Changeset.get_field(changeset, :network_id)
-    moving? = network_id != current_network_id
-
-    cond do
-      not moving? and not Ecto.Changeset.changed?(changeset, :organization_id) ->
-        changeset
-
-      parent_id && locked_network_id(parent_id) != network_id ->
-        Ecto.Changeset.add_error(changeset, :organization_id, "must be in the same network")
-
-      moving? and
-          Repo.exists?(from(o in Organization, where: o.organization_id == ^id)) ->
-        Ecto.Changeset.add_error(
-          changeset,
-          :network_id,
-          "cannot change while it has sub-organizations"
+  defp validate_no_loop(changeset, id, parent_id) do
+    with {:ok, id_bin} <- Ecto.UUID.dump(id),
+         {:ok, parent_bin} <- Ecto.UUID.dump(to_string(parent_id)) do
+      %{rows: [[loop?]]} =
+        Repo.query!(
+          """
+          WITH RECURSIVE chain(id) AS (
+            SELECT $2::uuid
+            UNION
+            SELECT o.organization_id FROM organizations o
+            JOIN chain c ON o.id = c.id
+            WHERE o.organization_id IS NOT NULL
+          )
+          SELECT EXISTS (SELECT 1 FROM chain WHERE id = $1::uuid)
+          """,
+          [id_bin, parent_bin]
         )
 
-      true ->
-        changeset
-    end
-  end
-
-  @doc false
-  # The organization's current network, read under its row lock
-  # (`lock_organization_key/1`, which a move to another network waits for),
-  # or nil once it is deleted. Checks made against a struct loaded earlier
-  # compare it, as the struct may predate a move.
-  def locked_network_id(id) do
-    case lock_organization_key(id) do
-      %Organization{network_id: network_id} -> network_id
-      nil -> nil
+      if loop?,
+        do:
+          Ecto.Changeset.add_error(
+            changeset,
+            :organization_id,
+            "cannot be the organization itself or one of its sub-organizations"
+          ),
+        else: changeset
+    else
+      _ -> changeset
     end
   end
 
@@ -345,13 +283,13 @@ defmodule Castmill.Organizations do
   # organizations renamed to each other's names lock the same rows in the
   # same order instead of each holding its own row and waiting for the
   # other's (a deadlock). The unique name index still decides the conflict.
-  defp lock_organization_network(id, name) do
+  defp lock_organization_name(id, name) do
     query =
       from(o in Organization,
         where: o.id == ^id,
         order_by: o.id,
         lock: "FOR UPDATE",
-        select: {o.id, o.network_id, o.organization_id}
+        select: o.id
       )
 
     query =
@@ -368,18 +306,7 @@ defmodule Castmill.Organizations do
         query
       end
 
-    Enum.find_value(Repo.all(query), {nil, nil}, fn {row_id, network_id, parent_id} ->
-      row_id == id && {network_id, parent_id}
-    end)
-  end
-
-  # Widget designer uploads record their organization's network (they outlive
-  # the organization, counting there), so they follow it to another network.
-  defp move_stored_assets(id, network_id) do
-    Repo.update_all(
-      from(a in Castmill.Widgets.WidgetStoredAsset, where: a.organization_id == ^id),
-      set: [network_id: network_id]
-    )
+    Repo.all(query)
   end
 
   @doc """
@@ -1376,8 +1303,7 @@ defmodule Castmill.Organizations do
   ends, before the transaction locks or writes rows that reference it.
   Deleting an organization locks it and then its rows (cascade): writers
   locking it first too are serialized with the deletion instead of
-  deadlocking with it, and they read its current network (a network move
-  waits for them). Returns `{:ok, network_id}` or `{:error, :not_found}`.
+  deadlocking with it. Returns `{:ok, network_id}` or `{:error, :not_found}`.
   """
   def lock_organization(organization_id) do
     from(o in Organization,

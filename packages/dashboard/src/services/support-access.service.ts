@@ -18,8 +18,7 @@ export type SupportGrantEndReason =
   | 'converted'
   | 'staff_removed'
   | 'account_deleted'
-  | 'cancelled'
-  | 'network_changed';
+  | 'cancelled';
 
 export interface SupportGrant {
   id: string;

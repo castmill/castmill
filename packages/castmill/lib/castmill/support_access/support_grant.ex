@@ -11,9 +11,8 @@ defmodule Castmill.SupportAccess.SupportGrant do
   construction.
 
   `end_reason` is one of `expired`, `left`, `revoked`, `converted`,
-  `staff_removed`, `account_deleted`, `cancelled` and `network_changed` (the
-  organization moved to another network; PR 2 adds `declined` and
-  `consent_timeout`).
+  `staff_removed`, `account_deleted` and `cancelled` (PR 2 adds `declined`
+  and `consent_timeout`).
   """
   use Ecto.Schema
   import Ecto.Changeset

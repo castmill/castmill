@@ -256,10 +256,9 @@ defmodule CastmillWeb.OrganizationController do
     render(conn, :show, organization: organization)
   end
 
-  # Organization admins change these from the dashboard. Moving an
-  # organization (network or parent organization) is only for trusted
-  # callers (root tools, the token-authenticated API): it would escape the
-  # network's limits.
+  # Organization admins change these from the dashboard. Changing the parent
+  # organization is only for trusted callers (root tools, the
+  # token-authenticated API); an organization's network never changes.
   @dashboard_update_fields ~w(name logo_media_id default_role visibility_mode)
 
   def update(conn, %{"id" => id} = params) do

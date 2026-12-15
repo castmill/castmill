@@ -170,9 +170,6 @@ defmodule Castmill.SupportAccess.Notifier do
   defp reason_text("staff_removed"), do: " because you are no longer network staff"
   defp reason_text("cancelled"), do: " because the organization was deleted"
 
-  defp reason_text("network_changed"),
-    do: " because the organization moved to another network"
-
   defp reason_text(_reason), do: ""
 
   @doc """

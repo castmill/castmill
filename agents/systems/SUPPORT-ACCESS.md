@@ -11,7 +11,7 @@ request button and a request queue; PR 3 adds reminders and exports.
 | Table | Purpose |
 | --- | --- |
 | `support_grants` | The audited, time-boxed grant. `status` is `requested` (PR 2), `active` or `ended`. Keeps snapshots (`organization_name`, `user_name`, `user_email`) so it survives deletion of the organization (FK nilified) or the user. |
-| `support_grant_events` | Append-only audit log (`activated`, `extended`, `expired`, `left`, `revoked`, `converted`, `staff_removed`, `account_deleted`, `cancelled`, `network_changed`, ...). A trigger rejects `UPDATE`/`DELETE`; foreign key actions (cascades, nilify) are allowed. |
+| `support_grant_events` | Append-only audit log (`activated`, `extended`, `expired`, `left`, `revoked`, `converted`, `staff_removed`, `account_deleted`, `cancelled`, ...). A trigger rejects `UPDATE`/`DELETE`; foreign key actions (cascades, nilify) are allowed. |
 | `organizations_users.support_grant_id` | While a grant is active it is materialized as a normal membership row with `support_grant_id` and a mandatory `expires_at` (CHECK constraint). Deleting the grant deletes the row. |
 
 Constraints on `support_grants`: one active grant per (organization, user)
@@ -284,11 +284,13 @@ networks_users rows (several in row id order; a role change locks the
 actor's `FOR SHARE` and re-checks it is an admin, and the target's
 `FOR UPDATE`) → organization members advisory lock (also taken first by
 team creation with `authorize: true`) → grant rows →
+organization hierarchy advisory lock (`"organization-hierarchy"`, taken only
+by `update_organization/2` when it sets a parent, so parent changes run one
+at a time: two organizations moved under each other cannot deadlock in the
+parent foreign-key check, and the loop check sees a settled chain) →
 organization row (`FOR KEY SHARE`, `Organizations.lock_organization_key/1`,
 for grant creation, permanent joins and invitation acceptance and
-deletion; `FOR UPDATE` for deletion and updates, including moves to
-another network, which lock the organization's grants first; an update
-that moves or re-parents it then takes its parent's row `FOR KEY SHARE`) →
+deletion; `FOR UPDATE` for deletion and updates) →
 organizations_invitations and organizations_users rows (the actor's and the
 member's, the actor's first, as in `update_role/4`; checks of a row come
 after its lock; the sweeper takes no members lock: its expired-membership
@@ -357,33 +359,14 @@ A grant or feed created meanwhile makes the deletion start again
 (`:contents_changed`, retried) instead of waiting for it while holding the
 organization.
 
-Moving an organization to another network
-(`Organizations.update_organization/2` with `network_id`) ends the former
-network's grants in the same transaction (`network_changed`): it locks the
-organization's active grants (`SupportAccess.lock_organization_grants/1`)
-before the organization row (`FOR UPDATE`), as deletion does, starts again
-(`:contents_changed`, retried) when a grant was created before the row lock,
-and ends the locked grants after the update (their organizations_users rows
-come after the organization row, as in the global order); notifications and
-`membership_ended` follow the commit. Grant creation
-(`grant_in_transaction/3`) re-reads the organization's network under its
-`FOR KEY SHARE` row lock, which conflicts with the move's `FOR UPDATE`, and
-refuses (`:not_staff`) when it is no longer the network whose staff role it
-locked: a caller's organization struct loaded before the move cannot grant
-the former network's staff access afterwards. Permanent staff joins
-(`staff_join/5`) and network-staff onboarding invitations
-(`onboard_invite_opts/3`, `onboard_opts/3`) make the same check
-(`Organizations.locked_network_id/1`) once the row lock is held (the
-membership or invitation written references the organization). So only the
-new network's staff and admins see and manage the organization's support
-access. Access held in a parent organization reaches its sub-organizations,
-so an organization stays in its parent's network: a move whose new network
-differs from the parent's, a new parent in another network, and a move of
-an organization that has sub-organizations are refused with a changeset
-error (detach and move sub-organizations on their own). The parent's row is
-read `FOR KEY SHARE` after the organization's own row, as the foreign key
-check of a new parent takes it. When grants keep being created during all
-three attempts, the move returns a changeset error on `network_id`.
+An organization's network is set when it is created and never changes:
+`Organization.changeset/2`, which every writer uses
+(`Organizations.update_organization/2`, the trusted API and the root
+LiveView), refuses a `network_id` change and a parent organization in
+another network (also on creation). Access held in a parent reaches its
+sub-organizations, so this keeps support access and network staff within
+one network, and an organization struct loaded earlier always has its
+current network.
 
 Network deletion (`Networks.delete_network/1`) cascades to the network's
 memberships, grants and organizations, and fits both this order and the
@@ -416,8 +399,7 @@ LiveView) revoke without the check. Grants also end when:
   `staff_removed`, in the same transaction as the change;
 - the user's account is deleted: `account_deleted`;
 - the organization is deleted: `cancelled` (the grant is kept with its
-  snapshots, `organization_id` becomes NULL);
-- the organization moves to another network: `network_changed`.
+  snapshots, `organization_id` becomes NULL).
 
 `Organizations.delete_membership/3` is the shared helper that deletes a
 membership with its team memberships and explicit access grants. Ending a
