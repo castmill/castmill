@@ -126,6 +126,30 @@ defmodule Castmill.TemporaryMembershipTest do
     assert access_duration(org.id, stranger.id) == :none
   end
 
+  # `has_access/4` accepts an explicit grant held in a sub-organization for
+  # its parent; a time-limited membership carrying it is temporary access.
+  test "explicit grants held through a time-limited sub-organization membership are temporary",
+       %{organization: org, user: user} do
+    child =
+      organization_fixture(%{network_id: org.network_id, organization_id: org.id, name: "Child"})
+
+    {:ok, token} = Organizations.invite_user(child.id, user.email, :member, 3600)
+    {:ok, _} = Organizations.accept_invitation(token, user.id)
+    Organizations.give_access(child.id, user.id, "feeds", :update)
+
+    feeds_update = fn -> Organizations.has_access(org.id, user.id, "feeds", :update) end
+    assert feeds_update.()
+    assert Organizations.access_duration(org.id, user.id, feeds_update) == :temporary
+
+    # A permanent membership carrying the grant lasts.
+    from(ou in OrganizationsUsers,
+      where: ou.organization_id == ^child.id and ou.user_id == ^user.id
+    )
+    |> Repo.update_all(set: [expires_at: nil])
+
+    assert Organizations.access_duration(org.id, user.id, feeds_update) == :permanent
+  end
+
   test "a membership that expires during the access check is not taken for permanent access", %{
     organization: org,
     user: user

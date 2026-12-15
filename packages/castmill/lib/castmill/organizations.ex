@@ -687,19 +687,24 @@ defmodule Castmill.Organizations do
   outlive time-limited access (feed tokens, agent credentials): see
   agents/systems/SUPPORT-ACCESS.md.
 
-  It locks the user's membership rows of the organization and of the
-  organizations above it (`FOR SHARE`, expired or not, so neither a removal
-  nor the expiry sweeper takes them away meanwhile), then runs
-  `authorized?` and reads the membership the access comes from: the
-  organization's or, without one, the closest one above it. Returns
+  It locks the user's membership rows of the organization, of the
+  organizations above it and of their direct sub-organizations (`FOR SHARE`,
+  expired or not, so neither a removal nor the expiry sweeper takes them
+  away meanwhile), then runs `authorized?` and reads the membership the
+  access comes from: the organization's or, without one, the closest one
+  above it. Without one in that chain the access comes from explicit grants
+  (`has_access/4` accepts a grant held in the organization or a direct
+  sub-organization of it or of any organization above it, while that
+  membership is active), so those memberships decide. Returns
 
     * `:none` when `authorized?` is false or that membership has expired by
       the database clock (a missing or expired membership never counts as
       permanent),
     * `:temporary` when it has an expiry (support access or a time-limited
-      invitation),
-    * `:permanent` when it has none, or when the user has no membership in
-      the hierarchy (access from explicit grants, which do not expire).
+      invitation), or, for explicit grants, when any membership carrying
+      the user's grants in those sub-organizations has one,
+    * `:permanent` otherwise (explicit grants without a membership, or held
+      through permanent memberships, do not expire).
 
   Inside a transaction its locks last until it commits: call it after the
   write it authorizes (`create_credential/4`), as the lock order requires.
@@ -709,13 +714,23 @@ defmodule Castmill.Organizations do
       Repo.transaction(fn ->
         chain = organization_chain(organization_id)
 
-        # membership-scope: all (expired rows are locked too and fail closed)
-        query =
-          from(ou in OrganizationsUsers,
-            where: ou.user_id == ^user_id and ou.organization_id in ^chain
+        children =
+          Repo.all(
+            from(o in Organization,
+              where: o.organization_id in ^chain and o.id not in ^chain,
+              select: o.id
+            )
           )
 
-        locked = query |> lock("FOR SHARE") |> select([ou], ou.organization_id) |> Repo.all()
+        # membership-scope: all (expired rows are locked too and fail closed)
+        query = from(ou in OrganizationsUsers, where: ou.user_id == ^user_id)
+
+        locked =
+          query
+          |> where([ou], ou.organization_id in ^(chain ++ children))
+          |> lock("FOR SHARE")
+          |> select([ou], ou.organization_id)
+          |> Repo.all()
 
         with true <- authorized?.(),
              source when not is_nil(source) <- Enum.find(chain, &(&1 in locked)) do
@@ -727,13 +742,39 @@ defmodule Castmill.Organizations do
           |> membership_duration()
         else
           false -> :none
-          # No membership in the hierarchy: the access comes from explicit
-          # grants, which do not expire.
-          nil -> :permanent
+          nil -> explicit_grant_duration(query, user_id, Enum.filter(children, &(&1 in locked)))
         end
       end)
 
     duration
+  end
+
+  # The access comes from explicit grants. One held in a sub-organization
+  # counts only while the user's membership there is active, so any such
+  # membership that expires makes the access temporary (or none once
+  # expired). Grants without a membership do not expire.
+  defp explicit_grant_duration(_query, _user_id, []), do: :permanent
+
+  defp explicit_grant_duration(query, user_id, member_children) do
+    granted =
+      Repo.all(
+        from(oua in OrganizationsUsersAccess,
+          where: oua.user_id == ^user_id and oua.organization_id in ^member_children,
+          distinct: true,
+          select: oua.organization_id
+        )
+      )
+
+    query
+    |> where([ou], ou.organization_id in ^granted)
+    |> Repo.all()
+    |> Enum.map(&membership_duration/1)
+    |> Enum.reduce(:permanent, fn
+      :none, _ -> :none
+      _, :none -> :none
+      :temporary, _ -> :temporary
+      _, acc -> acc
+    end)
   end
 
   @doc """
