@@ -15,6 +15,7 @@ vi.mock('../native', () => ({
     writeFile: vi.fn(() => Promise.resolve()),
     readFile: vi.fn(() => Promise.resolve({ data: 'mocked_credentials' })),
     removeFile: vi.fn(() => Promise.resolve()),
+    exists: vi.fn(),
     upgradeApplication: vi.fn(() => Promise.resolve()),
     downloadFirmware: vi.fn(() => Promise.resolve()),
     upgradeFirmware: vi.fn(() => Promise.resolve()),
@@ -131,9 +132,29 @@ describe('WebosMachine', () => {
   });
 
   it('should remove stored credentials', async () => {
+    vi.mocked(storage.exists).mockResolvedValueOnce({ exists: true });
     await machine.removeCredentials();
+    expect(storage.exists).toHaveBeenCalledWith({
+      path: 'file://internal/credentials.txt',
+    });
     expect(storage.removeFile).toHaveBeenCalledWith({
       file: 'file://internal/credentials.txt',
+    });
+  });
+
+  it('succeeds without stored credentials, so servers can be switched', async () => {
+    vi.mocked(storage.exists).mockResolvedValueOnce({ exists: false });
+    await expect(machine.removeCredentials()).resolves.toBeUndefined();
+    expect(storage.removeFile).not.toHaveBeenCalled();
+  });
+
+  it('fails when stored credentials cannot be removed', async () => {
+    vi.mocked(storage.exists).mockResolvedValueOnce({ exists: true });
+    vi.mocked(storage.removeFile).mockRejectedValueOnce({
+      errorCode: 'IO_ERROR',
+    });
+    await expect(machine.removeCredentials()).rejects.toEqual({
+      errorCode: 'IO_ERROR',
     });
   });
 
