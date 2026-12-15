@@ -568,7 +568,7 @@ describe('Weather template', function () {
     expect(data.hours[0].glyph).to.equal(now.glyph);
   });
 
-  it('shows the feels-like value in every layout with the tile', async function () {
+  it('shows the feels-like tile only with a value, in every layout', async function () {
     this.timeout(60000);
     const sizes: [number, number][] = [
       [1920, 1080],
@@ -577,16 +577,22 @@ describe('Weather template', function () {
       [3840, 720],
     ];
     for (const size of sizes) {
-      for (const [feels, expected] of [
-        ['−7°', '−7°'],
-        ['18°', '18°'],
-        [undefined, '—'],
-      ]) {
+      for (const feels of ['−7°', '18°', undefined, null, '']) {
         await show({ ...data, feels }, {}, size);
         const tiles = all('tile-feels');
-        expect(tiles, `${size}`).to.have.length(1);
-        expect(tiles[0].textContent, `${size} ${feels}`).to.contain(expected);
-        expect(tiles[0].textContent).to.contain('Feels like');
+        if (feels) {
+          expect(tiles, `${size} ${feels}`).to.have.length(1);
+          expect(tiles[0].textContent).to.contain(feels);
+          expect(tiles[0].textContent).to.contain('Feels like');
+        } else {
+          // The whole tile is left out, label included; the other tiles
+          // take its place in the row, so no gap is left behind.
+          expect(tiles, `${size} ${feels}`).to.have.length(0);
+          expect(root.textContent).not.to.contain('Feels like');
+          const row = one('tile-wind').parentElement!;
+          expect(row.firstElementChild).to.equal(one('tile-wind'));
+          expect(one('tile-wind').style.flex).to.match(/^1 1 0/);
+        }
         await widget?.unload();
         widget = undefined;
         root.innerHTML = '';

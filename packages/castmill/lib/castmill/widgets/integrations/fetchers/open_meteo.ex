@@ -891,7 +891,13 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
     condition_key = weather_condition_key(code)
     ctx = context(response, daily, locale, options, temperature_unit)
 
-    apparent_temperature = "#{format_temperature(ctx.apparent)}#{temperature_unit}"
+    # No "Feels like --°C" line without a value.
+    feels_like =
+      if is_number(ctx.apparent),
+        do:
+          translate(locale, "feels_like", %{
+            "temperature" => "#{format_temperature(ctx.apparent)}#{temperature_unit}"
+          })
 
     base = %{
       "display_locale" => locale,
@@ -900,7 +906,7 @@ defmodule Castmill.Widgets.Integrations.Fetchers.OpenMeteo do
       "temperature" => "#{format_temperature(current["temperature_2m"])}#{temperature_unit}",
       "temperature_value" => current["temperature_2m"],
       "temperature_unit" => temperature_unit,
-      "feels_like" => translate(locale, "feels_like", %{"temperature" => apparent_temperature}),
+      "feels_like" => feels_like,
       "feels_like_value" => ctx.apparent,
       "condition" => translate(locale, condition_key),
       "condition_key" => condition_key,

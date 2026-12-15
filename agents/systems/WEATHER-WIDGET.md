@@ -108,7 +108,7 @@ keys), each block in its own nil-safe function:
 | `intensity`, `freezing`, `hail` | `2`, `0`, `0` | from the WMO code |
 | `condition_detail` | `"Light rain"` | finer text; the template reads `first: [condition_detail, condition]` |
 | `temp_number`, `temp_digits`, `temp_minus` | `"−4"`, `"4"`, `1` | U+2212 minus, no negative zero |
-| `today_high`, `today_low`, `hilo`, `feels` | `"21°"`, `"H 21° · L 12°"` | `feels` (and `feels_like`) fall back to the current hour's forecast when the 15-minute slot has no `apparent_temperature`; the tile shows `—` without it |
+| `today_high`, `today_low`, `hilo`, `feels` | `"21°"`, `"H 21° · L 12°"` | `feels` (and `feels_like`) fall back to the current hour's forecast when the 15-minute slot has no `apparent_temperature`; without a value the whole tile (label included) is left out and the other tiles share the row, and `feels_like` is `nil` |
 | `headline`, `headline_key` | `"Rain likely from 15:00"`, `"rain_from"` | rules below |
 | `wind_labels`, `wind_arrow_deg`, `wind_caption` | `{"auto": "11 km/h", ...}`, `45`, `"Wind\nSW"` | `auto` is mph with Fahrenheit; the caption puts the compass point on its own line (`pre-line`) |
 | `rain_chance`, `rain_chance_value` | `"40%"`, `40` | max over the next 3 h |

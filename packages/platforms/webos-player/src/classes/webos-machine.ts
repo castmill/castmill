@@ -141,9 +141,12 @@ export class WebosMachine implements Machine {
   }
 
   async removeCredentials(): Promise<void> {
-    return storage.removeFile({
-      file: getFilePath(CREDENTIALS_FILE_PATH),
-    });
+    // SCAP rejects removing a missing file; an unregistered device (e.g. one
+    // pointed at an unreachable server) has none, and switching servers must
+    // still work.
+    const path = getFilePath(CREDENTIALS_FILE_PATH);
+    if (!(await storage.exists({ path })).exists) return;
+    await storage.removeFile({ file: path });
   }
 
   async getLocation(): Promise<
