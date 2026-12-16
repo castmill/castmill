@@ -240,6 +240,7 @@ castmill-os ships its ADR-0016 work in parallel; its bridge methods are unused u
 - **Storage is reported, not proven.** Until attestation is added (by rotation, without a protocol change), a compromised client can report a stronger storage class than it has. Floors stop reported downgrades only.
 - **Software keys.** Electron, webOS and any PC whose root can't be trusted hold software keys; their compromise is detected (conflict rules) rather than prevented.
 - **No human review gate.** Design questions raised in review are settled in this document; a change of decision updates it rather than living in PR comments.
+- **Review and coordination.** Security review is done by adversarial review agents on each implementation PR, not by a separate sign-off. This note and castmill-os ADR-0016 change together: a change to a shared message, bridge method or derivation rule updates both in the same round. Platforms whose probes in "Device tests still needed" haven't passed stay on bearer (PR 7 waits for them), and the irreversible step, turning on `upgrade_bearer`, comes only after the gates in "Turning it on".
 
 ## Rejected or narrowed review points
 
