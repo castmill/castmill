@@ -269,9 +269,9 @@ castmill-os ships its ADR-0016 work in parallel; its bridge methods are unused u
 - SHA256withECDSA versus SHA256withRSA on the Android 5.1 fleet; that "Clear data" deletes Keystore keys; StrongBox generation time.
 - Whether Go 1.27 `crypto/x509` writes ML-DSA SPKI.
 
-## Open questions for the product owner
+## Decisions on the former open questions
 
-1. **RS256 as level 1** for webOS 3.x (Chromium 38) and Android API 22 when ECDSA fails the probe, or do those stay on bearer?
-2. **Session lifetime of 1 hour,** and the organization minimum level: in the dashboard with the policy PR, or config until attestation exists?
-3. **Rotation or recovery to a lower level or storage** only with an explicit owner confirmation?
-4. **Who turns on `upgrade_bearer`** on castmill.com, and how long the rollback window is before it goes on.
+1. **RS256 is level 1.** webOS 3.x (Chromium 38) and Android API 22 use RS256 when ECDSA fails the on-device probe and RS256 passes it; only devices where neither passes stay on bearer. A signed key, even RS256, is better than a reusable bearer secret, and the organization minimum can exclude level 1 later.
+2. **Sessions last 1 hour,** and the organization minimum level ships in the dashboard with the policy PR (owner-set, showing how many screens it would stop before saving), not as server config.
+3. **Lower level or storage needs the owner.** Rotation never lowers level or storage; recovery may, only with an explicit owner confirmation that shows the drop.
+4. **The operator of each deployment turns on `upgrade_bearer`.** On castmill.com that is the operations owner, and only after PR 2 and PR 3 have run for 14 days with no rollback and the gates in "Turning it on" are met; after that, rolling back below PR 2 is unsupported.
