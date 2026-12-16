@@ -1,0 +1,1205 @@
+{
+  "data_schema": {
+    "feedDescription": "string",
+    "feedFormat": "string",
+    "feedImage": "string",
+    "feedLanguage": "string",
+    "feedLink": "string",
+    "feedTitle": "string",
+    "items": {
+      "items": {
+        "schema": {
+          "author": "string",
+          "categories": {
+            "items": "string",
+            "type": "list"
+          },
+          "description": "string",
+          "id": "string",
+          "image": "string",
+          "imageUrl": "string",
+          "link": "string",
+          "pubDate": "string",
+          "pubDateFormatted": "string",
+          "source": "string",
+          "title": "string"
+        },
+        "type": "map"
+      },
+      "type": "list"
+    },
+    "lastUpdated": "number"
+  },
+  "description": null,
+  "options_schema": {
+    "bg_color": {
+      "default": "#1a1a2e",
+      "description": "Background color of the widget",
+      "order": 9,
+      "type": "color"
+    },
+    "card_layout": {
+      "default": "row",
+      "description": "Layout direction for news cards",
+      "enum": [
+        "row",
+        "row-reverse",
+        "column",
+        "column-reverse"
+      ],
+      "order": 4,
+      "type": "string"
+    },
+    "description_color": {
+      "default": "#cccccc",
+      "description": "Color of the news description",
+      "order": 11,
+      "type": "color"
+    },
+    "fallback_image": {
+      "collection": "medias|type:image",
+      "description": "Image to show when no image is available in the feed",
+      "order": 7,
+      "type": "ref"
+    },
+    "feed_url": {
+      "description": "Address of the RSS, Atom or JSON feed, or of a website that links to one",
+      "order": 0,
+      "placeholder": "https://example.com/feed.xml",
+      "required": true,
+      "type": "url"
+    },
+    "image_width": {
+      "default": "40%",
+      "description": "Width of the news image",
+      "order": 6,
+      "type": "string"
+    },
+    "max_items": {
+      "default": 10,
+      "description": "How many of the newest stories to show",
+      "max": 100,
+      "min": 1,
+      "order": 1,
+      "type": "number"
+    },
+    "page_duration": {
+      "default": 10,
+      "description": "How long to show each page before transitioning",
+      "max": 60,
+      "min": 3,
+      "order": 3,
+      "type": "number"
+    },
+    "page_size": {
+      "default": 3,
+      "description": "How many stories to show at once",
+      "max": 10,
+      "min": 1,
+      "order": 2,
+      "type": "number"
+    },
+    "show_image": {
+      "default": true,
+      "description": "Whether to display the news image",
+      "order": 5,
+      "type": "boolean"
+    },
+    "show_source": {
+      "default": true,
+      "description": "Whether to display the news source",
+      "order": 8,
+      "type": "boolean"
+    },
+    "show_ticker": {
+      "default": false,
+      "description": "Display a scrolling news ticker at the bottom",
+      "order": 15,
+      "type": "boolean"
+    },
+    "source_color": {
+      "default": "#888888",
+      "description": "Color of the news source text",
+      "order": 12,
+      "type": "color"
+    },
+    "ticker_bg_color": {
+      "default": "#cc0000",
+      "description": "Background color of the ticker bar",
+      "order": 19,
+      "type": "color"
+    },
+    "ticker_label": {
+      "default": "BREAKING",
+      "description": "Label text shown at the start of the ticker",
+      "order": 16,
+      "type": "string"
+    },
+    "ticker_label_bg_color": {
+      "default": "#ff0000",
+      "description": "Background color of the ticker label",
+      "order": 21,
+      "type": "color"
+    },
+    "ticker_label_color": {
+      "default": "#ffffff",
+      "description": "Text color of the ticker label",
+      "order": 22,
+      "type": "color"
+    },
+    "ticker_separator": {
+      "default": " • ",
+      "description": "Text separator between ticker items",
+      "order": 18,
+      "type": "string"
+    },
+    "ticker_speed": {
+      "default": 100,
+      "description": "Speed of the ticker scroll (pixels per second)",
+      "max": 500,
+      "min": 20,
+      "order": 17,
+      "type": "number"
+    },
+    "ticker_text_color": {
+      "default": "#ffffff",
+      "description": "Color of the scrolling ticker text",
+      "order": 20,
+      "type": "color"
+    },
+    "title_color": {
+      "default": "#ffffff",
+      "description": "Color of the news title",
+      "order": 10,
+      "type": "color"
+    },
+    "transition_duration": {
+      "default": 0.5,
+      "description": "Duration of page transition animation",
+      "max": 2.0,
+      "min": 0.1,
+      "order": 14,
+      "type": "number"
+    },
+    "transition_type": {
+      "default": "fade",
+      "description": "Animation between pages",
+      "enum": [
+        "fade",
+        "slide-left",
+        "none"
+      ],
+      "order": 13,
+      "type": "string"
+    }
+  },
+  "template": {
+    "components": [
+      {
+        "component": {
+          "components": [
+            {
+              "name": "news-image",
+              "opts": {
+                "fallbackUrl": {
+                  "key": "options.fallback_image.files[@target].uri"
+                },
+                "size": "cover",
+                "url": {
+                  "key": "$.image"
+                }
+              },
+              "style": {
+                "border-radius": "0.25em",
+                "flex-shrink": "0",
+                "height": "100%",
+                "overflow": "hidden",
+                "width": {
+                  "default": "40%",
+                  "key": "options.image_width"
+                }
+              },
+              "type": "image",
+              "when": {
+                "cond": {
+                  "else": {
+                    "first": [
+                      {
+                        "key": "$.image"
+                      },
+                      {
+                        "key": "options.fallback_image.files[@target].uri"
+                      }
+                    ]
+                  },
+                  "eq": false,
+                  "key": "options.show_image",
+                  "then": false
+                }
+              }
+            },
+            {
+              "components": [
+                {
+                  "name": "news-title",
+                  "opts": {
+                    "autofit": {},
+                    "text": {
+                      "key": "$.title"
+                    }
+                  },
+                  "style": {
+                    "color": {
+                      "default": "#ffffff",
+                      "key": "options.title_color"
+                    },
+                    "flex-shrink": "0",
+                    "font-size": "1.5em",
+                    "font-weight": "bold",
+                    "line-height": "1.2",
+                    "max-height": "40%",
+                    "overflow": "hidden"
+                  },
+                  "type": "text"
+                },
+                {
+                  "name": "news-description",
+                  "opts": {
+                    "autofit": {},
+                    "text": {
+                      "key": "$.description"
+                    }
+                  },
+                  "style": {
+                    "color": {
+                      "default": "#cccccc",
+                      "key": "options.description_color"
+                    },
+                    "flex": "1",
+                    "font-size": "1em",
+                    "line-height": "1.4",
+                    "min-height": "0",
+                    "overflow": "hidden"
+                  },
+                  "type": "text"
+                },
+                {
+                  "name": "news-source",
+                  "opts": {
+                    "autofit": {},
+                    "text": {
+                      "key": "$.source"
+                    }
+                  },
+                  "style": {
+                    "color": {
+                      "default": "#888888",
+                      "key": "options.source_color"
+                    },
+                    "flex-shrink": "0",
+                    "font-size": "0.8em",
+                    "font-style": "italic",
+                    "overflow": "hidden"
+                  },
+                  "type": "text",
+                  "when": {
+                    "cond": {
+                      "else": {
+                        "key": "$.source"
+                      },
+                      "eq": false,
+                      "key": "options.show_source",
+                      "then": false
+                    }
+                  }
+                }
+              ],
+              "name": "news-content",
+              "style": {
+                "display": "flex",
+                "flex": "1",
+                "flex-direction": "column",
+                "gap": "0.3em",
+                "min-width": "0",
+                "overflow": "hidden"
+              },
+              "type": "group"
+            }
+          ],
+          "name": "news-card",
+          "style": {
+            "box-sizing": "border-box",
+            "display": "flex",
+            "flex-direction": {
+              "default": "row",
+              "key": "options.card_layout"
+            },
+            "gap": "1em",
+            "height": {
+              "concat": [
+                "calc(100% / ",
+                {
+                  "default": 3,
+                  "key": "options.page_size"
+                },
+                ")"
+              ]
+            },
+            "overflow": "hidden",
+            "padding": "0.5em",
+            "width": "100%"
+          },
+          "type": "group"
+        },
+        "name": "news-list",
+        "opts": {
+          "activeOnly": {
+            "switch": {
+              "cases": {
+                "default": false,
+                "none": true,
+                "slide-left": true
+              },
+              "key": "options.transition_type"
+            }
+          },
+          "items": {
+            "key": "data.items"
+          },
+          "pageDuration": {
+            "default": 10,
+            "key": "options.page_duration"
+          },
+          "pageSize": {
+            "default": 3,
+            "key": "options.page_size"
+          },
+          "transition": {
+            "switch": {
+              "cases": {
+                "default": "none",
+                "slide-left": "slide-left"
+              },
+              "key": "options.transition_type"
+            }
+          },
+          "transitionDuration": {
+            "default": 0.5,
+            "key": "options.transition_duration"
+          }
+        },
+        "style": {
+          "flex": "1",
+          "min-height": "0",
+          "overflow": "hidden",
+          "position": "relative",
+          "width": "100%"
+        },
+        "type": "paginated-list"
+      },
+      {
+        "components": [
+          {
+            "name": "ticker-label",
+            "opts": {
+              "autofit": {},
+              "text": {
+                "default": "BREAKING",
+                "key": "options.ticker_label"
+              }
+            },
+            "style": {
+              "align-items": "center",
+              "background-color": {
+                "default": "#ff0000",
+                "key": "options.ticker_label_bg_color"
+              },
+              "color": {
+                "default": "#ffffff",
+                "key": "options.ticker_label_color"
+              },
+              "display": "flex",
+              "flex-shrink": "0",
+              "font-size": "1.2em",
+              "font-weight": "bold",
+              "height": "100%",
+              "padding": "0 1em",
+              "white-space": "nowrap",
+              "z-index": "1"
+            },
+            "type": "text",
+            "when": {
+              "default": "BREAKING",
+              "key": "options.ticker_label"
+            }
+          },
+          {
+            "component": {
+              "name": "ticker-item",
+              "opts": {
+                "autofit": {},
+                "text": {
+                  "concat": [
+                    {
+                      "key": "$.title"
+                    },
+                    {
+                      "default": " • ",
+                      "key": "options.ticker_separator"
+                    }
+                  ]
+                }
+              },
+              "style": {
+                "white-space": "pre"
+              },
+              "type": "text"
+            },
+            "name": "ticker-scroller",
+            "opts": {
+              "direction": "left",
+              "gap": "0em",
+              "items": {
+                "key": "data.items"
+              },
+              "speed": {
+                "default": 100,
+                "key": "options.ticker_speed"
+              }
+            },
+            "style": {
+              "color": {
+                "default": "#ffffff",
+                "key": "options.ticker_text_color"
+              },
+              "flex": "1",
+              "font-size": "1.2em",
+              "height": "100%",
+              "overflow": "hidden"
+            },
+            "type": "scroller"
+          }
+        ],
+        "name": "ticker-bar",
+        "style": {
+          "align-items": "center",
+          "background-color": {
+            "default": "#cc0000",
+            "key": "options.ticker_bg_color"
+          },
+          "display": "flex",
+          "flex-direction": "row",
+          "flex-shrink": "0",
+          "height": "3em",
+          "overflow": "hidden",
+          "width": "100%"
+        },
+        "type": "group",
+        "when": {
+          "key": "options.show_ticker"
+        }
+      }
+    ],
+    "fontScale": true,
+    "name": "rss-news",
+    "style": {
+      "background-color": {
+        "default": "#1a1a2e",
+        "key": "options.bg_color"
+      },
+      "display": "flex",
+      "flex-direction": "column",
+      "font-size": "1.6em",
+      "height": "100%",
+      "overflow": "hidden",
+      "width": "100%"
+    },
+    "type": "group"
+  },
+  "translations": {
+    "ar": {
+      "description": "عرض موجز أخبار RSS.",
+      "name": "أخبار RSS",
+      "options": {
+        "bg_color": {
+          "label": "لون الخلفية"
+        },
+        "card_layout": {
+          "label": "تخطيط البطاقة"
+        },
+        "description_color": {
+          "label": "لون الوصف"
+        },
+        "fallback_image": {
+          "label": "صورة بديلة"
+        },
+        "feed_url": {
+          "description": "عنوان موجز RSS أو Atom أو JSON، أو عنوان موقع يرتبط بأحدها",
+          "label": "رابط الموجز"
+        },
+        "image_width": {
+          "label": "عرض الصورة"
+        },
+        "max_items": {
+          "label": "عدد الأخبار"
+        },
+        "page_duration": {
+          "label": "مدة الصفحة (بالثواني)"
+        },
+        "page_size": {
+          "label": "الأخبار في كل صفحة"
+        },
+        "show_image": {
+          "label": "إظهار الصورة"
+        },
+        "show_source": {
+          "label": "إظهار المصدر"
+        },
+        "show_ticker": {
+          "label": "إظهار الشريط الإخباري"
+        },
+        "source_color": {
+          "label": "لون المصدر"
+        },
+        "ticker_bg_color": {
+          "label": "لون خلفية الشريط"
+        },
+        "ticker_label": {
+          "label": "تسمية الشريط"
+        },
+        "ticker_label_bg_color": {
+          "label": "لون خلفية التسمية"
+        },
+        "ticker_label_color": {
+          "label": "لون التسمية"
+        },
+        "ticker_separator": {
+          "label": "فاصل الشريط"
+        },
+        "ticker_speed": {
+          "label": "سرعة الشريط"
+        },
+        "ticker_text_color": {
+          "label": "لون نص الشريط"
+        },
+        "title_color": {
+          "label": "لون العنوان"
+        },
+        "transition_duration": {
+          "label": "مدة الانتقال (بالثواني)"
+        },
+        "transition_type": {
+          "label": "انتقال الصفحة"
+        }
+      }
+    },
+    "de": {
+      "description": "Zeigt einen RSS-Nachrichtenfeed an.",
+      "name": "RSS-Nachrichten",
+      "options": {
+        "bg_color": {
+          "label": "Hintergrundfarbe"
+        },
+        "card_layout": {
+          "label": "Kartenlayout"
+        },
+        "description_color": {
+          "label": "Beschreibungsfarbe"
+        },
+        "fallback_image": {
+          "label": "Ersatzbild"
+        },
+        "feed_url": {
+          "description": "Adresse des RSS-, Atom- oder JSON-Feeds oder einer Website, die auf einen verlinkt",
+          "label": "Feed-URL"
+        },
+        "image_width": {
+          "label": "Bildbreite"
+        },
+        "max_items": {
+          "label": "Anzahl der Nachrichten"
+        },
+        "page_duration": {
+          "label": "Seitendauer (Sekunden)"
+        },
+        "page_size": {
+          "label": "Nachrichten pro Seite"
+        },
+        "show_image": {
+          "label": "Bild anzeigen"
+        },
+        "show_source": {
+          "label": "Quelle anzeigen"
+        },
+        "show_ticker": {
+          "label": "Laufband anzeigen"
+        },
+        "source_color": {
+          "label": "Quellenfarbe"
+        },
+        "ticker_bg_color": {
+          "label": "Laufband-Hintergrundfarbe"
+        },
+        "ticker_label": {
+          "label": "Laufband-Beschriftung"
+        },
+        "ticker_label_bg_color": {
+          "label": "Hintergrundfarbe der Beschriftung"
+        },
+        "ticker_label_color": {
+          "label": "Farbe der Beschriftung"
+        },
+        "ticker_separator": {
+          "label": "Laufband-Trennzeichen"
+        },
+        "ticker_speed": {
+          "label": "Laufband-Geschwindigkeit"
+        },
+        "ticker_text_color": {
+          "label": "Laufband-Textfarbe"
+        },
+        "title_color": {
+          "label": "Titelfarbe"
+        },
+        "transition_duration": {
+          "label": "Übergangsdauer (Sekunden)"
+        },
+        "transition_type": {
+          "label": "Seitenübergang"
+        }
+      }
+    },
+    "en": {
+      "description": "Display an RSS news feed.",
+      "name": "RSS News",
+      "options": {
+        "bg_color": {
+          "label": "Background color"
+        },
+        "card_layout": {
+          "label": "Card layout"
+        },
+        "description_color": {
+          "label": "Description color"
+        },
+        "fallback_image": {
+          "label": "Fallback image"
+        },
+        "feed_url": {
+          "description": "Address of the RSS, Atom or JSON feed, or of a website that links to one",
+          "label": "Feed URL"
+        },
+        "image_width": {
+          "label": "Image width"
+        },
+        "max_items": {
+          "label": "Number of news"
+        },
+        "page_duration": {
+          "label": "Page duration (seconds)"
+        },
+        "page_size": {
+          "label": "News per page"
+        },
+        "show_image": {
+          "label": "Show image"
+        },
+        "show_source": {
+          "label": "Show source"
+        },
+        "show_ticker": {
+          "label": "Show ticker"
+        },
+        "source_color": {
+          "label": "Source color"
+        },
+        "ticker_bg_color": {
+          "label": "Ticker background color"
+        },
+        "ticker_label": {
+          "label": "Ticker label"
+        },
+        "ticker_label_bg_color": {
+          "label": "Ticker label background color"
+        },
+        "ticker_label_color": {
+          "label": "Ticker label color"
+        },
+        "ticker_separator": {
+          "label": "Ticker separator"
+        },
+        "ticker_speed": {
+          "label": "Ticker speed"
+        },
+        "ticker_text_color": {
+          "label": "Ticker text color"
+        },
+        "title_color": {
+          "label": "Title color"
+        },
+        "transition_duration": {
+          "label": "Transition duration (seconds)"
+        },
+        "transition_type": {
+          "label": "Page transition"
+        }
+      }
+    },
+    "es": {
+      "description": "Muestra un feed de noticias RSS.",
+      "name": "Noticias RSS",
+      "options": {
+        "bg_color": {
+          "label": "Color de fondo"
+        },
+        "card_layout": {
+          "label": "Diseño de tarjeta"
+        },
+        "description_color": {
+          "label": "Color de la descripción"
+        },
+        "fallback_image": {
+          "label": "Imagen alternativa"
+        },
+        "feed_url": {
+          "description": "Dirección del feed RSS, Atom o JSON, o de un sitio web que enlace a uno",
+          "label": "URL del feed"
+        },
+        "image_width": {
+          "label": "Ancho de imagen"
+        },
+        "max_items": {
+          "label": "Número de noticias"
+        },
+        "page_duration": {
+          "label": "Duración de página (segundos)"
+        },
+        "page_size": {
+          "label": "Noticias por página"
+        },
+        "show_image": {
+          "label": "Mostrar imagen"
+        },
+        "show_source": {
+          "label": "Mostrar fuente"
+        },
+        "show_ticker": {
+          "label": "Mostrar cinta"
+        },
+        "source_color": {
+          "label": "Color de la fuente"
+        },
+        "ticker_bg_color": {
+          "label": "Color de fondo de la cinta"
+        },
+        "ticker_label": {
+          "label": "Etiqueta de la cinta"
+        },
+        "ticker_label_bg_color": {
+          "label": "Color de fondo de la etiqueta"
+        },
+        "ticker_label_color": {
+          "label": "Color de la etiqueta"
+        },
+        "ticker_separator": {
+          "label": "Separador de la cinta"
+        },
+        "ticker_speed": {
+          "label": "Velocidad de la cinta"
+        },
+        "ticker_text_color": {
+          "label": "Color del texto de la cinta"
+        },
+        "title_color": {
+          "label": "Color del título"
+        },
+        "transition_duration": {
+          "label": "Duración de la transición (segundos)"
+        },
+        "transition_type": {
+          "label": "Transición de página"
+        }
+      }
+    },
+    "fr": {
+      "description": "Affiche un flux d'actualités RSS.",
+      "name": "Actualités RSS",
+      "options": {
+        "bg_color": {
+          "label": "Couleur de fond"
+        },
+        "card_layout": {
+          "label": "Disposition des cartes"
+        },
+        "description_color": {
+          "label": "Couleur de la description"
+        },
+        "fallback_image": {
+          "label": "Image de remplacement"
+        },
+        "feed_url": {
+          "description": "Adresse du flux RSS, Atom ou JSON, ou d'un site web qui renvoie vers un flux",
+          "label": "URL du flux"
+        },
+        "image_width": {
+          "label": "Largeur de l'image"
+        },
+        "max_items": {
+          "label": "Nombre d'actualités"
+        },
+        "page_duration": {
+          "label": "Durée de la page (secondes)"
+        },
+        "page_size": {
+          "label": "Actualités par page"
+        },
+        "show_image": {
+          "label": "Afficher l'image"
+        },
+        "show_source": {
+          "label": "Afficher la source"
+        },
+        "show_ticker": {
+          "label": "Afficher le bandeau"
+        },
+        "source_color": {
+          "label": "Couleur de la source"
+        },
+        "ticker_bg_color": {
+          "label": "Couleur de fond du bandeau"
+        },
+        "ticker_label": {
+          "label": "Libellé du bandeau"
+        },
+        "ticker_label_bg_color": {
+          "label": "Couleur de fond du libellé"
+        },
+        "ticker_label_color": {
+          "label": "Couleur du libellé"
+        },
+        "ticker_separator": {
+          "label": "Séparateur du bandeau"
+        },
+        "ticker_speed": {
+          "label": "Vitesse du bandeau"
+        },
+        "ticker_text_color": {
+          "label": "Couleur du texte du bandeau"
+        },
+        "title_color": {
+          "label": "Couleur du titre"
+        },
+        "transition_duration": {
+          "label": "Durée de la transition (secondes)"
+        },
+        "transition_type": {
+          "label": "Transition de page"
+        }
+      }
+    },
+    "ja": {
+      "description": "RSSニュースフィードを表示します。",
+      "name": "RSSニュース",
+      "options": {
+        "bg_color": {
+          "label": "背景色"
+        },
+        "card_layout": {
+          "label": "カードのレイアウト"
+        },
+        "description_color": {
+          "label": "説明の色"
+        },
+        "fallback_image": {
+          "label": "代替画像"
+        },
+        "feed_url": {
+          "description": "RSS・Atom・JSONフィードのアドレス、またはフィードへのリンクがあるWebサイトのアドレス",
+          "label": "フィードのURL"
+        },
+        "image_width": {
+          "label": "画像の幅"
+        },
+        "max_items": {
+          "label": "ニュースの数"
+        },
+        "page_duration": {
+          "label": "ページの表示時間（秒）"
+        },
+        "page_size": {
+          "label": "1ページのニュース数"
+        },
+        "show_image": {
+          "label": "画像を表示"
+        },
+        "show_source": {
+          "label": "ソースを表示"
+        },
+        "show_ticker": {
+          "label": "ティッカーを表示"
+        },
+        "source_color": {
+          "label": "ソースの色"
+        },
+        "ticker_bg_color": {
+          "label": "ティッカーの背景色"
+        },
+        "ticker_label": {
+          "label": "ティッカーのラベル"
+        },
+        "ticker_label_bg_color": {
+          "label": "ラベルの背景色"
+        },
+        "ticker_label_color": {
+          "label": "ラベルの色"
+        },
+        "ticker_separator": {
+          "label": "ティッカーの区切り"
+        },
+        "ticker_speed": {
+          "label": "ティッカーの速度"
+        },
+        "ticker_text_color": {
+          "label": "ティッカーの文字色"
+        },
+        "title_color": {
+          "label": "タイトルの色"
+        },
+        "transition_duration": {
+          "label": "切り替え時間（秒）"
+        },
+        "transition_type": {
+          "label": "ページの切り替え"
+        }
+      }
+    },
+    "ko": {
+      "description": "RSS 뉴스 피드를 표시합니다.",
+      "name": "RSS 뉴스",
+      "options": {
+        "bg_color": {
+          "label": "배경색"
+        },
+        "card_layout": {
+          "label": "카드 레이아웃"
+        },
+        "description_color": {
+          "label": "설명 색상"
+        },
+        "fallback_image": {
+          "label": "대체 이미지"
+        },
+        "feed_url": {
+          "description": "RSS, Atom 또는 JSON 피드 주소, 또는 피드로 연결되는 웹사이트 주소",
+          "label": "피드 URL"
+        },
+        "image_width": {
+          "label": "이미지 너비"
+        },
+        "max_items": {
+          "label": "뉴스 수"
+        },
+        "page_duration": {
+          "label": "페이지 표시 시간(초)"
+        },
+        "page_size": {
+          "label": "페이지당 뉴스 수"
+        },
+        "show_image": {
+          "label": "이미지 표시"
+        },
+        "show_source": {
+          "label": "출처 표시"
+        },
+        "show_ticker": {
+          "label": "티커 표시"
+        },
+        "source_color": {
+          "label": "출처 색상"
+        },
+        "ticker_bg_color": {
+          "label": "티커 배경색"
+        },
+        "ticker_label": {
+          "label": "티커 라벨"
+        },
+        "ticker_label_bg_color": {
+          "label": "라벨 배경색"
+        },
+        "ticker_label_color": {
+          "label": "라벨 색상"
+        },
+        "ticker_separator": {
+          "label": "티커 구분자"
+        },
+        "ticker_speed": {
+          "label": "티커 속도"
+        },
+        "ticker_text_color": {
+          "label": "티커 글자 색상"
+        },
+        "title_color": {
+          "label": "제목 색상"
+        },
+        "transition_duration": {
+          "label": "전환 시간(초)"
+        },
+        "transition_type": {
+          "label": "페이지 전환"
+        }
+      }
+    },
+    "sv": {
+      "description": "Visar ett RSS-nyhetsflöde.",
+      "name": "RSS-nyheter",
+      "options": {
+        "bg_color": {
+          "label": "Bakgrundsfärg"
+        },
+        "card_layout": {
+          "label": "Kortlayout"
+        },
+        "description_color": {
+          "label": "Beskrivningsfärg"
+        },
+        "fallback_image": {
+          "label": "Reservbild"
+        },
+        "feed_url": {
+          "description": "Adressen till RSS-, Atom- eller JSON-flödet, eller till en webbplats som länkar till ett",
+          "label": "Flödets URL"
+        },
+        "image_width": {
+          "label": "Bildbredd"
+        },
+        "max_items": {
+          "label": "Antal nyheter"
+        },
+        "page_duration": {
+          "label": "Sidans visningstid (sekunder)"
+        },
+        "page_size": {
+          "label": "Nyheter per sida"
+        },
+        "show_image": {
+          "label": "Visa bild"
+        },
+        "show_source": {
+          "label": "Visa källa"
+        },
+        "show_ticker": {
+          "label": "Visa nyhetslist"
+        },
+        "source_color": {
+          "label": "Källfärg"
+        },
+        "ticker_bg_color": {
+          "label": "Nyhetslistens bakgrundsfärg"
+        },
+        "ticker_label": {
+          "label": "Nyhetslistens etikett"
+        },
+        "ticker_label_bg_color": {
+          "label": "Etikettens bakgrundsfärg"
+        },
+        "ticker_label_color": {
+          "label": "Etikettens färg"
+        },
+        "ticker_separator": {
+          "label": "Nyhetslistens avskiljare"
+        },
+        "ticker_speed": {
+          "label": "Nyhetslistens hastighet"
+        },
+        "ticker_text_color": {
+          "label": "Nyhetslistens textfärg"
+        },
+        "title_color": {
+          "label": "Rubrikfärg"
+        },
+        "transition_duration": {
+          "label": "Övergångens längd (sekunder)"
+        },
+        "transition_type": {
+          "label": "Sidövergång"
+        }
+      }
+    },
+    "zh": {
+      "description": "显示 RSS 新闻源。",
+      "name": "RSS 新闻",
+      "options": {
+        "bg_color": {
+          "label": "背景颜色"
+        },
+        "card_layout": {
+          "label": "卡片布局"
+        },
+        "description_color": {
+          "label": "描述颜色"
+        },
+        "fallback_image": {
+          "label": "备用图片"
+        },
+        "feed_url": {
+          "description": "RSS、Atom 或 JSON 订阅源的地址，或链接到订阅源的网站地址",
+          "label": "订阅源网址"
+        },
+        "image_width": {
+          "label": "图片宽度"
+        },
+        "max_items": {
+          "label": "新闻数量"
+        },
+        "page_duration": {
+          "label": "每页时长（秒）"
+        },
+        "page_size": {
+          "label": "每页新闻数"
+        },
+        "show_image": {
+          "label": "显示图片"
+        },
+        "show_source": {
+          "label": "显示来源"
+        },
+        "show_ticker": {
+          "label": "显示滚动条"
+        },
+        "source_color": {
+          "label": "来源颜色"
+        },
+        "ticker_bg_color": {
+          "label": "滚动条背景颜色"
+        },
+        "ticker_label": {
+          "label": "滚动条标签"
+        },
+        "ticker_label_bg_color": {
+          "label": "标签背景颜色"
+        },
+        "ticker_label_color": {
+          "label": "标签颜色"
+        },
+        "ticker_separator": {
+          "label": "滚动条分隔符"
+        },
+        "ticker_speed": {
+          "label": "滚动速度"
+        },
+        "ticker_text_color": {
+          "label": "滚动条文字颜色"
+        },
+        "title_color": {
+          "label": "标题颜色"
+        },
+        "transition_duration": {
+          "label": "过渡时长（秒）"
+        },
+        "transition_type": {
+          "label": "翻页过渡"
+        }
+      }
+    }
+  }
+}

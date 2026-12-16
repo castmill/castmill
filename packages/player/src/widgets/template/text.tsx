@@ -20,6 +20,7 @@ import { BaseComponentProps } from './interfaces/base-component-props';
 import { PlayerGlobals } from '../../interfaces/player-globals.interface';
 import {
   AutoFitOpts,
+  AutoScrollOpts,
   autoFitText,
   observeTextContainerResize,
   observeTextContentChanges,
@@ -121,6 +122,13 @@ export interface TextComponentOptions {
    */
   autofit?: AutoFitOpts;
 
+  /**
+   * Scrolls a fitted text slowly upwards when it doesn't fit even at
+   * `autoscroll.minSize`, instead of shrinking it further. Players without it
+   * keep shrinking the text until it fits, so templates stay readable there.
+   */
+  autoscroll?: AutoScrollOpts;
+
   /** Set when the text is editable (resolved key and label). */
   editable?: ResolvedEditable;
 
@@ -215,9 +223,60 @@ export class TextComponent implements TemplateComponent {
             ),
           }
         : undefined,
+      autoscroll: opts.autoscroll
+        ? {
+            minSize: resolveOption(
+              opts.autoscroll.minSize,
+              config,
+              context,
+              globals
+            ),
+            speed: resolveOption(
+              opts.autoscroll.speed,
+              config,
+              context,
+              globals
+            ),
+            delay: resolveOption(
+              opts.autoscroll.delay,
+              config,
+              context,
+              globals
+            ),
+            hold: resolveOption(opts.autoscroll.hold, config, context, globals),
+            duration: resolveOption(
+              opts.autoscroll.duration,
+              config,
+              context,
+              globals
+            ),
+            fade: resolveOption(opts.autoscroll.fade, config, context, globals),
+          }
+        : undefined,
     };
   }
 }
+
+const seconds = (value: unknown, fallback: number) =>
+  typeof value === 'number' && isFinite(value) && value >= 0 ? value : fallback;
+
+// Fades the edges of a scrolling text's box. Stops are in px: Chrome 38
+// doesn't support calc() in gradients.
+const setScrollFade = (
+  box: HTMLElement,
+  height: number,
+  fade: number,
+  top: boolean
+) => {
+  const mask = fade
+    ? `linear-gradient(to bottom, rgba(0,0,0,${top ? 0 : 1}) 0px, rgba(0,0,0,1) ${top ? fade : 0}px, rgba(0,0,0,1) ${Math.max(0, height - fade)}px, rgba(0,0,0,0) ${height}px)`
+    : '';
+  const style = box.style as CSSStyleDeclaration & {
+    webkitMaskImage?: string;
+  };
+  style.webkitMaskImage = mask;
+  style.maskImage = mask;
+};
 
 // TODO: rename text to value (all components that need a value should have value as prop)
 
@@ -237,6 +296,8 @@ export const Text: Component<TextProps> = (input) => {
   const [textElement, setTextElement] = createSignal<HTMLDivElement>();
   let timelineItem: TimelineItem | undefined;
   let scrollTimeline: gsap.core.Timeline | undefined;
+  let autoScrollItem: TimelineItem | undefined;
+  let autoScrollTimeline: gsap.core.Timeline | undefined;
   let cleanUpAnimations: (() => void) | undefined;
   let previousAnimationInputs:
     | {
@@ -278,6 +339,7 @@ export const Text: Component<TextProps> = (input) => {
   onCleanup(() => {
     cleanUpAnimations?.();
     resetScrollTimeline();
+    resetAutoScroll();
     stopObservingResize?.();
     contentObserver?.disconnect();
     if (animationFrame !== undefined) {
@@ -303,6 +365,83 @@ export const Text: Component<TextProps> = (input) => {
     }
 
     gsap.set(element, { x: 0 });
+  };
+
+  const resetAutoScroll = () => {
+    if (autoScrollItem) {
+      props.timeline.remove(autoScrollItem);
+      autoScrollItem = undefined;
+    }
+    if (!autoScrollTimeline) return;
+    autoScrollTimeline.kill();
+    autoScrollTimeline = undefined;
+    const element = textRef;
+    if (!element) return;
+    gsap.set(element, { y: 0 });
+    if (element.parentElement)
+      setScrollFade(element.parentElement, 0, 0, false);
+  };
+
+  // Glides an overflowing text upwards: waits `delay`, scrolls to its end at
+  // `speed` em/s (faster if needed to end `hold` seconds before `duration`)
+  // and holds. Decorative, so it never changes how long the item lasts.
+  const updateAutoScroll = () => {
+    resetAutoScroll();
+    const element = textRef;
+    const box = element?.parentElement;
+    const opts = props.opts.autoscroll;
+    if (!element || !box || !opts || !props.opts.text) return;
+
+    // Layout sizes: unaffected by the widget's scale or the screen rotation.
+    const boxHeight = box.clientHeight;
+    const textHeight = element.offsetHeight;
+    if (!boxHeight || textHeight <= boxHeight + 1) return;
+
+    const fontSize = parseFloat(getComputedStyle(element).fontSize) || 16;
+    const fade = Math.min(boxHeight / 4, seconds(opts.fade, 1.5) * fontSize);
+    const distance = textHeight - boxHeight + fade;
+    let delay = seconds(opts.delay, 2);
+    let hold = seconds(opts.hold, 2);
+    const available = seconds(opts.duration, 0);
+    // Short items keep at least half their time for scrolling.
+    if (available > 0 && delay + hold > available / 2) {
+      const scale = available / 2 / (delay + hold);
+      delay *= scale;
+      hold *= scale;
+    }
+    let speed = Math.max(0.05, seconds(opts.speed, 1)) * fontSize;
+    if (available > 0) {
+      speed = Math.max(speed, distance / (available - delay - hold));
+    }
+    const scroll = distance / speed;
+    const total = Math.max(delay + scroll + hold, available);
+
+    setScrollFade(box, boxHeight, fade, false);
+    let scrolled = false;
+    const timeline = gsap.timeline({
+      paused: true,
+      onUpdate: () => {
+        const now = timeline.time() > delay;
+        if (now !== scrolled) {
+          scrolled = now;
+          setScrollFade(box, boxHeight, fade, now);
+        }
+      },
+    });
+    timeline.to(
+      element,
+      { y: -distance, duration: scroll, ease: 'sine.inOut' },
+      delay
+    );
+    timeline.set({}, {}, total);
+    autoScrollTimeline = timeline;
+    autoScrollItem = {
+      start: 0,
+      duration: total * 1000,
+      decorative: true,
+      child: timeline,
+    };
+    props.timeline.add(autoScrollItem);
   };
 
   const updateScrollTimeline = (size: number) => {
@@ -403,6 +542,15 @@ export const Text: Component<TextProps> = (input) => {
     )
   );
 
+  // Fitting prefers a smaller size to broken words.
+  const wrapLongWords = (el: HTMLElement, wrap: boolean) => {
+    const style = el.style as CSSStyleDeclaration & { wordWrap: string };
+    style.maxWidth = wrap ? '100%' : '';
+    style.overflowWrap = wrap ? 'break-word' : 'normal';
+    // Chrome 38 (old webOS) knows only the legacy name.
+    style.wordWrap = wrap ? 'break-word' : 'normal';
+  };
+
   onMount(() => {
     if (!textRef) {
       return;
@@ -413,8 +561,25 @@ export const Text: Component<TextProps> = (input) => {
     // size, which already follows the widget's size (the template's base).
     if (props.opts?.autofit) {
       const fitText = () => {
-        const size = autoFitText(textRef!, props.opts.autofit || {});
-        updateScrollTimeline(size);
+        const el = textRef;
+        if (!el) return;
+        const autoscroll = props.opts.autoscroll;
+        if (autoscroll) wrapLongWords(el, false);
+        const size = autoFitText(
+          el,
+          autoscroll
+            ? { ...props.opts.autofit, minSize: autoscroll.minSize }
+            : props.opts.autofit || {}
+        );
+        if (autoscroll) {
+          // A word wider than the box at minSize (e.g. a URL) can't be
+          // scrolled into view: break it so only the height overflows.
+          const box = el.parentElement;
+          if (box && getLogicalSize(el).width > getLogicalSize(box).width) {
+            wrapLongWords(el, true);
+          }
+          updateAutoScroll();
+        } else updateScrollTimeline(size);
         props.onLayoutUpdate?.();
         return size;
       };
@@ -436,10 +601,16 @@ export const Text: Component<TextProps> = (input) => {
   });
 
   // Line breaks typed into multiline overrides are kept.
-  const textStyle = () =>
-    props.opts.editable?.multiline && props.opts.editable.overridden
-      ? { ...spanStyle(), 'white-space': 'pre-line' }
-      : spanStyle();
+  // A scrolling text is an inline block: inline boxes can't be transformed.
+  const textStyle = () => {
+    const style: JSX.CSSProperties =
+      props.opts.editable?.multiline && props.opts.editable.overridden
+        ? { ...spanStyle(), 'white-space': 'pre-line' }
+        : spanStyle();
+    return props.opts.autoscroll && props.opts.autofit
+      ? { ...style, display: 'inline-block', 'vertical-align': 'top' }
+      : style;
+  };
 
   // The data-editable-* attributes are hooks for the dashboard editor only.
   return (

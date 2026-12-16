@@ -268,7 +268,13 @@ on a page-local timeline, which lists of videos require. Active-only lists also 
   list longer than its playlist item continues on the next play (also when the same mounted
   widget is played again from the start).
 - `transition: "slide-left"` with `transitionDuration` (seconds, default 1): the next page is
-  mounted hidden 3 s before it is due and slides in once ready. Seeking cuts instead.
+  mounted hidden 3 s before it is due and slides in once ready. Seeking cuts instead, except
+  right after playback paused at a page boundary: a sole playlist item looping back to its start
+  continues with the transition into the first page.
+- `transition: "fade"`: the current page fades out over the last 40% of `transitionDuration`
+  before its time is up, then the next one fades in over the rest, so the two never overlap. The
+  last page only fades out when the list loops back to its first page (`loopPlaylistItem`).
+  Players without it cut.
 
 ### Group
 
@@ -415,6 +421,28 @@ literals or `first` fallbacks apply, while styles and autofit still do) or `{ "h
 text that keeps its box). `key` and `label` can be bindings, e.g. `{ "fmt": "fact.{$.id}" }` for texts
 inside lists. See `agents/systems/IN-PLACE-TEXT-EDITING.md`.
 
+`opts.autoscroll` (with `opts.autofit`) keeps long texts readable: the text
+shrinks to fit, but never below `autoscroll.minSize` (em). Past that it stays at
+`minSize` and glides upwards with faded edges instead:
+
+```json
+{
+  "type": "text",
+  "name": "description",
+  "opts": {
+    "text": { "key": "$.description" },
+    "autofit": { "maxSize": 3 },
+    "autoscroll": { "minSize": 2, "speed": 1, "delay": 3, "hold": 3, "duration": 12 }
+  }
+}
+```
+
+It waits `delay` seconds, scrolls at `speed` em/s (faster if needed to end
+`hold` seconds before `duration`, the seconds the text is on screen) and holds
+the end. `fade` is the faded edge in em (default 1.5). The scroll is a
+decorative timeline item, so it never changes how long the text is shown.
+Players without `autoscroll` ignore it and shrink the text until it fits.
+
 ### Image
 
 Displays static or dynamic images with customizable sizing.
@@ -456,6 +484,11 @@ or `H`.
 ### Scroller
 
 Creates horizontally or vertically scrolling content with configurable speed and direction.
+
+`speed` is in px per second (default 100). `emSpeed` is in em of the
+scroller's font size per second, so the scroll keeps the same pace on every
+screen size; it overrides `speed`, and players without it use `speed`, so set
+both.
 
 ## Type Guards
 

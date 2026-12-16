@@ -59,6 +59,13 @@ const MAX_RESUME_POSITIONS = 200;
 // is a new play of the list. Timelines report positions on their first tick,
 // a few ms after the start.
 const START_MS = 250;
+// With "fade", the current page fades out over this share of the transition
+// before its time is up, and the next one fades in over the rest.
+const FADE_OUT_SHARE = 0.4;
+// A seek to the start of another page this soon after playback paused at a
+// page boundary (a sole playlist item looping back) continues with the
+// transition instead of cutting, if playback resumes this soon too.
+const CONTINUE_MS = 1000;
 
 // The page each resumable list starts from on its next play. Lists with the
 // same name and widget options share it.
@@ -121,13 +128,16 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
       ? Math.max(100, seconds * 1000)
       : FALLBACK_PAGE_MS;
   };
-  const sliding = () => props.opts.transition === 'slide-left' && count() > 1;
+  const fading = () => props.opts.transition === 'fade';
+  const sliding = () =>
+    (props.opts.transition === 'slide-left' || fading()) && count() > 1;
   const transitionSeconds = () => {
     const seconds = props.opts.transitionDuration;
     return typeof seconds === 'number' && seconds >= 0
       ? seconds
       : DEFAULT_TRANSITION_SECONDS;
   };
+  const fadeOutSeconds = () => transitionSeconds() * FADE_OUT_SHARE;
   const resumeKey = untrack(() =>
     props.opts.resume ? resumeKeyFor(props.name, props.config.options) : ''
   );
@@ -174,6 +184,12 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
   const [mounted, setMounted] = createSignal<MountedPage[]>([]);
   let current = -1;
   let slide: Slide | undefined;
+  // The current page fading out at the end of its time ("fade").
+  let exit: { page: MountedPage; tween: GSAPTween } | undefined;
+  // When playback last paused at a page boundary.
+  let pausedAtBoundary: number | undefined;
+  // Cuts a continued transition that playback didn't resume (a paused seek).
+  let continuation: ReturnType<typeof setTimeout> | undefined;
   let item: TimelineItem | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
   let base = 0;
@@ -207,8 +223,12 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
     started = Date.now();
     updateDuration();
   };
+  // Auto-duration pages wait to be ready; fixed-duration ones only while
+  // sliding in, as revealing them unready would blank the screen.
+  const waitsFor = (page: MountedPage) =>
+    auto() || (slide !== undefined && slide.to === page);
   const waitFor = (page: MountedPage) => {
-    if (!auto() || page.ready || !running) return;
+    if (!waitsFor(page) || page.ready || !running) return;
     if (waiting === page) {
       if (waitingSince === undefined) waitingSince = Date.now();
       updateDuration();
@@ -255,7 +275,7 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
   const reveal = (page: MountedPage) => {
     page.hidden = false;
     if (!page.el) return;
-    gsap.set(page.el, { clearProps: 'transform' });
+    gsap.set(page.el, { clearProps: 'transform,opacity' });
     page.el.style.visibility = '';
   };
 
@@ -268,6 +288,30 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
     if (done.from) {
       setMounted(mounted().filter((page) => page !== done.from));
     }
+  };
+
+  const clearExit = (restore = true) => {
+    const done = exit;
+    if (!done) return;
+    exit = undefined;
+    done.tween.kill();
+    if (restore && done.page.el)
+      gsap.set(done.page.el, { clearProps: 'opacity' });
+  };
+
+  const startExit = (page: MountedPage, remainingMs: number) => {
+    if (!page.el) return;
+    const seconds = Math.max(
+      0.05,
+      Math.min(fadeOutSeconds(), remainingMs / 1000)
+    );
+    const tween = gsap.fromTo(
+      page.el,
+      { opacity: 1 },
+      { opacity: 0, duration: seconds, ease: 'power1.in' }
+    );
+    exit = { page, tween };
+    if (!running) tween.pause();
   };
 
   const runSlide = (active: Slide) => {
@@ -285,8 +329,34 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
       },
     });
     const vars = { duration: seconds, ease: 'power2.inOut' };
-    tween.fromTo(active.to.el, { xPercent: 100 }, { ...vars, xPercent: 0 }, 0);
-    if (active.from?.el) {
+    if (fading()) {
+      // The current page fades out first (usually already before its time
+      // was up), then the next one fades in. They never show together.
+      const from = active.from?.el;
+      const left = from ? Number(gsap.getProperty(from, 'opacity')) : 0;
+      const out = left > 0.01 ? fadeOutSeconds() * left : 0;
+      if (from && out) {
+        tween.to(from, { opacity: 0, duration: out, ease: 'power1.in' }, 0);
+      }
+      tween.fromTo(
+        active.to.el,
+        { opacity: 0 },
+        {
+          duration: seconds - fadeOutSeconds(),
+          ease: 'power1.out',
+          opacity: 1,
+        },
+        out
+      );
+    } else {
+      tween.fromTo(
+        active.to.el,
+        { xPercent: 100 },
+        { ...vars, xPercent: 0 },
+        0
+      );
+    }
+    if (active.from?.el && !fading()) {
       tween.fromTo(
         active.from.el,
         { xPercent: 0 },
@@ -300,6 +370,7 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
 
   const show = (index: number) => {
     finishSlide();
+    clearExit();
     current = index;
     const page =
       mounted().find((candidate) => candidate.page === index) ||
@@ -312,7 +383,13 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
   const slideTo = (index: number) => {
     finishSlide();
     const from = mounted().find((page) => page.page === current);
+    // A preloaded page that isn't next any more would compete for decoders.
+    setMounted(
+      mounted().filter((page) => page === from || page.page === index)
+    );
     from?.timeline.pause();
+    // The slide carries on from where the fade-out got to.
+    clearExit(exit?.page !== from);
     current = index;
     let to = mounted().find((page) => page.page === index);
     if (!to) {
@@ -365,18 +442,37 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
       if (page?.ready) startPage(page);
     }
     const page = mounted().find((candidate) => candidate.page === current);
-    if (page && auto() && running && !page.ready) waitFor(page);
+    if (page && running && !page.ready && waitsFor(page)) waitFor(page);
     else if (waiting && waiting !== page) finishWaiting();
     note(at.page);
     if (running && sliding() && !slide) {
-      if (durationAt(at.page) - at.local <= PRELOAD_MS) {
+      const left = durationAt(at.page) - at.local;
+      if (left <= PRELOAD_MS) {
         preload((at.page + 1) % n);
+      }
+      // The last page only fades out when the list comes back round to its
+      // first page, not when another playlist item follows. A next page that
+      // is still loading keeps this one up instead of leaving a blank screen.
+      const next = mounted().find(
+        (candidate) => candidate.page === (at.page + 1) % n
+      );
+      if (
+        fading() &&
+        !exit &&
+        page?.ready &&
+        !page.hidden &&
+        next?.ready &&
+        left <= fadeOutSeconds() * 1000 &&
+        (at.page < n - 1 || props.globals.loopPlaylistItem !== false)
+      ) {
+        startExit(page, left);
       }
     }
   };
 
   const reset = () => {
     finishSlide();
+    clearExit();
     current = -1;
     setMounted([]);
   };
@@ -405,6 +501,11 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
     ready();
   };
 
+  const stopContinuation = () => {
+    if (continuation !== undefined) clearTimeout(continuation);
+    continuation = undefined;
+  };
+
   const stopTimer = () => {
     if (timer !== undefined) clearInterval(timer);
     timer = undefined;
@@ -425,6 +526,7 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
     duration,
     play(value = 0) {
       stopTimer();
+      stopContinuation();
       let position = positionFor(value);
       const restarted = position < START_MS && reached - position >= START_MS;
       if (restarted) {
@@ -446,27 +548,73 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
       base = position;
       started = Date.now();
       running = true;
-      if (slide?.tween && locate(position).page === current) {
-        slide.started = Date.now();
-        slide.tween.resume();
+      pausedAtBoundary = undefined;
+      const at = locate(position);
+      if (slide && at.page === current) {
+        // A slide still waiting for its page starts once the page is ready.
+        if (slide.tween) {
+          slide.started = Date.now();
+          slide.tween.resume();
+        }
       } else finishSlide();
+      if (exit) {
+        const left = durationAt(at.page) - at.local;
+        if (at.page === current && left <= fadeOutSeconds() * 1000 + START_MS) {
+          exit.tween.resume();
+        } else clearExit();
+      }
       sync(true);
       timer = setInterval(() => sync(), 50);
     },
     seek(value) {
-      finishSlide();
+      stopContinuation();
       if (waiting) finishWaiting();
-      base = positionFor(value);
+      const position = positionFor(value);
+      const at = locate(position);
+      // A sole playlist item that loops back to its start (or a playlist
+      // that seeks the item on to the next page) carries on with the
+      // transition instead of cutting to the page.
+      const continues =
+        sliding() &&
+        current >= 0 &&
+        pausedAtBoundary !== undefined &&
+        Date.now() - pausedAtBoundary <= CONTINUE_MS &&
+        at.local <= CONTINUE_MS;
+      base = position;
       started = Date.now();
+      if (continues && at.page !== current) slideTo(at.page);
+      else if (!continues || slide?.to.page !== at.page) {
+        finishSlide();
+        clearExit();
+      }
       sync(true);
+      if (continues && !running) {
+        continuation = setTimeout(() => {
+          continuation = undefined;
+          if (running) return;
+          finishSlide();
+          clearExit();
+          sync(true);
+        }, CONTINUE_MS);
+      }
     },
     pause() {
-      if (running) sync();
+      stopContinuation();
+      if (running) {
+        sync();
+        const at = locate(offset());
+        const left = durationAt(at.page) - at.local;
+        pausedAtBoundary =
+          at.local <= CONTINUE_MS || left <= CONTINUE_MS
+            ? Date.now()
+            : undefined;
+      }
       if (waiting) finishWaiting();
       base = offset();
       running = false;
       stopTimer();
       slide?.tween?.pause();
+      exit?.tween.pause();
     },
   };
 
@@ -515,6 +663,7 @@ export const ActivePages: Component<ActivePagesProps> = (props) => {
   });
 
   onCleanup(() => {
+    stopContinuation();
     finishSlide();
     stopTimer();
   });

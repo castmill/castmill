@@ -652,6 +652,162 @@ describe('active-only paginated lists', () => {
     expect(pages()[1].style.transform).to.contain('translate');
   });
 
+  it('fades the current page out before its time is up', async () => {
+    const current = await show(notes.slice(0, 2), {
+      transition: 'fade',
+      transitionDuration: 5,
+    });
+    clock = useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    current.play(NEVER);
+    await clock.tickAsync(2500);
+    expect(pages()[0].style.opacity).to.equal('');
+    // Within the last 2s (the fade-out share) of its time.
+    await clock.tickAsync(1000);
+    expect(pages()[0].style.opacity).to.not.equal('');
+    expect(pages()[1].style.visibility).to.equal('hidden');
+    await clock.tickAsync(1600);
+    expect(pages().length).to.equal(2);
+    expect(pages()[1].style.visibility).to.equal('');
+    expect(pages()[1].style.opacity).to.equal('0');
+    expect(pages()[0].style.transform || '').to.not.contain('translate');
+    expect(pages()[1].style.transform || '').to.not.contain('translate');
+  });
+
+  it('keeps the current page up while the next one is still loading', async () => {
+    const current = await show(
+      posts.slice(0, 2),
+      { transition: 'fade', transitionDuration: 5 },
+      (url) =>
+        url.endsWith('/1.mp4')
+          ? new Promise<string>(() => {})
+          : Promise.resolve(url)
+    );
+    clock = useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    current.play(NEVER);
+    await clock.tickAsync(3500);
+    expect(pages().length).to.equal(2);
+    expect(pages()[0].style.opacity).to.equal('');
+  });
+
+  it('holds a fixed-duration list on a slide until its page is ready', async () => {
+    let release: (url: string) => void = () => {};
+    const current = await show(
+      posts.slice(0, 3),
+      { transition: 'fade', transitionDuration: 1 },
+      (url) =>
+        url.endsWith('/1.mp4')
+          ? new Promise<string>((resolve) => (release = resolve))
+          : Promise.resolve(url)
+    );
+    clock = useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const scheduled = current.duration();
+    current.play(NEVER);
+
+    // Past the second page's time: the first stays up, and the third waits.
+    await clock.tickAsync(10500);
+    await flush();
+    const shown = () =>
+      pages()
+        .filter((page) => page.style.visibility !== 'hidden')
+        .map((page) => page.textContent);
+    expect(shown()).to.deep.equal(['Post 0']);
+    expect(current.duration()).to.be.greaterThan(scheduled + 5000);
+
+    release('https://example.test/1.mp4');
+    await flush();
+    await clock.tickAsync(100);
+    await flush();
+    // The fade to the second page runs (GSAP keeps its own time).
+    expect(shown()).to.deep.equal(['Post 0', 'Post 1']);
+  });
+
+  it('fades back to the first page when a sole playlist item loops', async () => {
+    const current = await show(notes.slice(0, 2), {
+      transition: 'fade',
+      transitionDuration: 5,
+    });
+    clock = useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    current.seek(9000);
+    current.play(NEVER);
+    await clock.tickAsync(950);
+    expect(pages()[0].textContent).to.contain('Note 1');
+    // The playlist restarts its only item.
+    current.stop();
+    current.seek(0);
+    current.play(NEVER);
+    await clock.tickAsync(100);
+    expect(pages().length).to.equal(2);
+    expect(pages()[0].textContent).to.contain('Note 1');
+    expect(pages()[1].textContent).to.contain('Note 0');
+    expect(pages()[1].style.visibility).to.equal('');
+    expect(pages()[1].style.opacity).to.equal('0');
+  });
+
+  it('unmounts an unrelated preloaded page when a loop continues', async () => {
+    const current = await show(notes.slice(0, 3), {
+      transition: 'fade',
+      transitionDuration: 5,
+    });
+    clock = useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    current.seek(9000);
+    current.play(NEVER);
+    await clock.tickAsync(950);
+    // Page 2 is preloaded.
+    expect(pages().length).to.equal(2);
+    current.stop();
+    current.seek(0);
+    current.play(NEVER);
+    await clock.tickAsync(100);
+    expect(pages().length).to.equal(2);
+    expect(pages()[0].textContent).to.contain('Note 1');
+    expect(pages()[1].textContent).to.contain('Note 0');
+  });
+
+  it('cuts to the page when a paused seek is not played on', async () => {
+    const current = await show(notes.slice(0, 2), {
+      transition: 'fade',
+      transitionDuration: 5,
+    });
+    clock = useFakeTimers({
+      toFake: [
+        'Date',
+        'setInterval',
+        'clearInterval',
+        'setTimeout',
+        'clearTimeout',
+      ],
+    });
+    current.seek(9000);
+    current.play(NEVER);
+    await clock.tickAsync(950);
+    current.stop();
+    current.seek(0);
+    await clock.tickAsync(100);
+    // Within the time a playlist takes to play on, the transition is kept.
+    expect(pages().length).to.equal(2);
+    await clock.tickAsync(1000);
+    expect(pages().length).to.equal(1);
+    expect(text()).to.equal('Note 0');
+    expect(pages()[0].style.opacity).to.equal('');
+  });
+
+  it('cuts to a page when seeking long after a pause', async () => {
+    const current = await show(notes.slice(0, 2), {
+      transition: 'fade',
+      transitionDuration: 5,
+    });
+    clock = useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    current.play(NEVER);
+    await clock.tickAsync(9950);
+    current.stop();
+    await clock.tickAsync(5000);
+    current.seek(0);
+    await flush();
+    expect(pages().length).to.equal(1);
+    expect(text()).to.equal('Note 0');
+    expect(pages()[0].style.opacity).to.equal('');
+  });
+
   it('cuts to the preloaded page without a transition duration', async () => {
     const current = await show(notes.slice(0, 2), {
       transition: 'slide-left',
@@ -677,6 +833,8 @@ describe('active-only paginated lists', () => {
     await clock.tickAsync(5200);
     expect(pages().length).to.equal(2);
     current.stop();
+    // Later than a playlist continuing the item.
+    await clock.tickAsync(2000);
     current.seek(5200);
     await flush();
     expect(pages().length).to.equal(1);

@@ -52,6 +52,9 @@ defmodule Castmill.Widgets.Integrations.Fetchers.Rss do
         "feedLanguage" => "en",
         "feedFormat" => "rss" | "rdf" | "atom" | "json",
         "lastUpdated" => 1735732800,
+        "imageCount" => 1,
+        "feedInitials" => "EN",
+        "feedDirection" => "ltr" | "rtl",
         "items" => [
           %{
             "id" => "https://example.com/story",
@@ -64,12 +67,18 @@ defmodule Castmill.Widgets.Integrations.Fetchers.Rss do
             "categories" => ["World"],
             "source" => "Example News",
             "pubDate" => "2025-01-01T12:00:00Z",
-            "pubDateFormatted" => "Jan 1, 2025"
+            "pubDateFormatted" => "Jan 1, 2025",
+            "position" => 1
           }
         ]
       }
 
-  String fields are always present (empty when unknown).
+  String fields are always present (empty when unknown). `position` is the
+  item's 1-based place in the list and `imageCount` the number of items with
+  an image (of the cached items, before `max_items` is applied).
+  `feedInitials` abbreviates `feedTitle` (up to three letters, empty without
+  a title) for templates to brand image placeholders. `feedDirection` is the
+  writing direction of `feedLanguage` (any case or region, e.g. "ar-SA").
   """
   @behaviour Castmill.Widgets.Integrations.Fetcher
 
@@ -790,10 +799,93 @@ defmodule Castmill.Widgets.Integrations.Fetchers.Rss do
       end)
       |> deduplicate_items()
       |> Enum.take(ctx.max_items)
-      |> Enum.map(fn {item, _datetime} -> item end)
+      |> Enum.with_index(1)
+      |> Enum.map(fn {{item, _datetime}, position} -> Map.put(item, "position", position) end)
 
-    {:ok, Map.put(feed, "items", items)}
+    image_count = Enum.count(items, &(&1["image"] not in [nil, ""]))
+
+    {:ok,
+     feed
+     |> Map.put("items", items)
+     |> Map.put("imageCount", image_count)
+     |> Map.put("feedInitials", initials(feed["feedTitle"]))
+     |> Map.put("feedDirection", direction(feed["feedLanguage"]))}
   end
+
+  @rtl_languages ~w(ar arc ckb dv fa he iw ps sd ug ur yi)
+
+  @doc """
+  The writing direction of a language tag: "rtl" for right-to-left languages
+  in any case and with any region or script subtag ("ar-SA", "FA_IR"), else
+  "ltr".
+  """
+  def direction(language) when is_binary(language) do
+    primary =
+      language
+      |> String.trim()
+      |> String.downcase()
+      |> String.split(["-", "_"], parts: 2)
+      |> hd()
+
+    if primary in @rtl_languages, do: "rtl", else: "ltr"
+  end
+
+  def direction(_language), do: "ltr"
+
+  @leading_articles ~w(the a an le la les el los las der die das de het il lo)
+
+  @doc """
+  The initials of a feed title: an acronym that starts it ("BBC News" is
+  "BBC"), else the first letters of its first two words, after a leading
+  article ("The Northern Courier" is "NC"). A domain is named by its first
+  label ("hd.se" is "HD", "DN.se - Dagens Nyheter" is "DN"). Titles without
+  spaces, such as Chinese or Japanese ones, give their first character.
+  """
+  def initials(title) when is_binary(title) do
+    words = Regex.scan(~r/[\p{L}\p{N}][\p{L}\p{N}'’.&-]*/u, title) |> List.flatten()
+
+    words =
+      case words do
+        [first, _ | _] = all ->
+          if String.downcase(first) in @leading_articles, do: tl(all), else: all
+
+        all ->
+          all
+      end
+
+    case words do
+      [] ->
+        ""
+
+      [first | rest] ->
+        # A domain ("hd.se", "www.DN.se") is named by the label before its TLD.
+        domain = Regex.run(~r/^(?:www\.)?([\p{L}\p{N}-]+)\.\p{L}{2,6}$/iu, first)
+
+        acronym =
+          case domain do
+            [_, name] -> name
+            _ -> String.replace(first, ~r/[^\p{L}\p{N}]/u, "")
+          end
+
+        cond do
+          acronym =~ ~r/^\p{Lu}{2,3}$/u ->
+            acronym
+
+          domain && String.length(acronym) in 2..3 ->
+            String.upcase(acronym)
+
+          domain && rest == [] ->
+            String.upcase(String.first(acronym))
+
+          true ->
+            [first | Enum.take(rest, 1)]
+            |> Enum.map_join(&String.first/1)
+            |> String.upcase()
+        end
+    end
+  end
+
+  def initials(_title), do: ""
 
   defp deduplicate_items(items) do
     {items, _seen} =

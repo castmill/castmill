@@ -111,6 +111,7 @@ defmodule Castmill.Widgets.Integrations.Fetchers.RssTest do
       assert data["feedLink"] == "https://news.example.com/"
       assert data["feedImage"] == "https://news.example.com/logo.png"
       assert data["feedLanguage"] == "en-us"
+      assert data["feedDirection"] == "ltr"
       assert data["feedFormat"] == "rss"
       assert is_integer(data["lastUpdated"])
 
@@ -138,8 +139,14 @@ defmodule Castmill.Widgets.Integrations.Fetchers.RssTest do
                "categories" => ["World", "Politics"],
                "source" => "Example & News",
                "pubDate" => "2025-01-01T12:00:00Z",
-               "pubDateFormatted" => "Jan 1, 2025"
+               "pubDateFormatted" => "Jan 1, 2025",
+               "position" => 1
              }
+
+      # Positions follow the sorted list; four of the five items have images.
+      assert Enum.map(data["items"], & &1["position"]) == [1, 2, 3, 4, 5]
+      assert data["imageCount"] == 4
+      assert data["feedInitials"] == "EN"
 
       assert content_only["description"] == "Body text only in content"
       assert content_only["image"] == "https://news.example.com/articles/images/photo.jpg"
@@ -235,6 +242,33 @@ defmodule Castmill.Widgets.Integrations.Fetchers.RssTest do
         assert {:error, :blocked_host, %{}} =
                  Rss.fetch(%{}, %{"feed_url" => "http://169.254.169.254/latest/meta-data"})
       end)
+    end
+  end
+
+  describe "initials/1" do
+    test "abbreviates feed titles for image placeholders" do
+      assert Rss.initials("The Northern Courier") == "NC"
+      assert Rss.initials("BBC News") == "BBC"
+      assert Rss.initials("U.S. News") == "US"
+      assert Rss.initials("Aftonbladet") == "A"
+      assert Rss.initials("hd.se") == "HD"
+      assert Rss.initials("DN.se - Dagens Nyheter") == "DN"
+      assert Rss.initials("www.aftonbladet.se") == "A"
+      assert Rss.initials("新浪新闻") == "新"
+      assert Rss.initials("") == ""
+      assert Rss.initials(nil) == ""
+    end
+  end
+
+  describe "direction/1" do
+    test "is rtl for right-to-left languages in any case or region" do
+      for tag <- ~w(ar AR ar-SA AR-sa fa-IR fa_IR he-IL iw ur-PK) do
+        assert Rss.direction(tag) == "rtl", tag
+      end
+
+      for tag <- ["en-us", "sv", "arn", "", nil] do
+        assert Rss.direction(tag) == "ltr", inspect(tag)
+      end
     end
   end
 

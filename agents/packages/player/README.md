@@ -128,6 +128,12 @@ without `motion` the image DOM is unchanged. The system Image widget exposes a
 and `20261202100000_make_image_motion_a_switch.exs`). Only transforms are animated
 (Chrome 38 safe). Tests: `tests/motion.spec.ts`.
 
+An `image` with `opts.optional: true` never blocks playback: when it can't be
+loaded (e.g. an untrusted HTTPS certificate on an old device) the component
+turns transparent, showing what the template draws behind it, and its URL is
+skipped until the player reloads. Players that predate the option block and
+retry as for any image.
+
 The playlist editor measures dynamic item durations using a separate offscreen
 playlist. Measurements are hints for uninitialized preview widgets; their actual
 runtime duration supersedes the hint once loaded. Priming must not seek or reset

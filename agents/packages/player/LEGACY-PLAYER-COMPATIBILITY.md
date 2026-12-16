@@ -83,6 +83,18 @@ loop matches the rendered spacing. A `ResizeObserver`, where available, watches
 the item wrappers because the content box fills the container and does not grow
 with them. Templates should space flex children with margins as well.
 
+Chrome 38 also leaves `height: 100%` unresolved (auto) inside a box sized only
+by flex (`flex: 1; min-height: 0`), so an autofitted text there measures its
+box as one line and shrinks to the minimum. Make such a box a column flex
+container and give the text `flex: 1 1 0em; min-height: 0` instead (the RSS
+News template's `fillBox`). Avoid a `0%` basis: Chrome 38 treats it as auto in
+a box without a definite height.
+
+Chrome 38 also has no `min-height: auto` for flex items: a text in a column
+flex container shrinks to the container, so autofit never sees it overflow.
+Anchor a fitted text vertically across a row (`flex-direction: row;
+align-items: flex-end`) instead of along a column.
+
 Autofitted text keeps its initial synchronous fit for readiness. Coalesce later
 resize and content notifications into one animation-frame fit, using the latest
 text and container dimensions, and cancel queued work on cleanup.
@@ -556,6 +568,8 @@ Avoid these for player rendering that must work on the legacy Android target:
 | CSS Grid (`display: grid`, `grid-template-*`)      | Not supported by the Crosswalk target. QR modules rendered as an empty-looking box.                        | SVG, flexbox, or explicit positioned elements.                                                             |
 | `aspect-ratio`                                     | Not supported by the target.                                                                               | Give the parent deterministic dimensions, or use an SVG `viewBox` with `preserveAspectRatio`.              |
 | Percentage-sized flex children without constraints | Crosswalk can resolve percentage heights differently from current Chrome and shrink siblings unexpectedly. | Set intended `flex-shrink`, `box-sizing`, and explicit child sizing. Test both empty and populated states. |
+| `border-radius` + `overflow: hidden` around moving content | Chrome 53 and older WebKit (e.g. Android 5.1) don't clip composited children (a Ken Burns photo, a scroller) to the radius: corners stay square. | Also set `-webkit-mask-image: -webkit-radial-gradient(white, black)` on the rounded box. |
+| `overflow-wrap` alone | Chrome 38 (old webOS) only knows the legacy name. | Set `word-wrap` as well (`text.tsx`'s `wrapLongWords` sets both). |
 
 Flexbox is available, but use it conservatively:
 
@@ -564,6 +578,18 @@ Flexbox is available, but use it conservatively:
 - Check empty, short, and long content values because flex sizing changes when a
   sibling is hidden.
 - Prefer `em` units for spacing, consistent with the repository standard.
+
+### Template bindings on old players
+
+Bindings have no arithmetic, and old players only know the bindings they
+shipped with (`switch`, `cond` and `concat` are safe; check the player history
+before using anything newer). To map a number option to another number (for
+example seconds to the milliseconds of an image's `duration`), don't `switch`
+on exact values: options such as `page_duration` are derived from playlist
+durations in milliseconds, so they can be fractional, and an unmatched value
+silently falls back to the default. Use a binary search of nested `cond`s
+that rounds to the intended steps (the RSS News builder's `secondsToMs`), and
+an outer `cond` with `gte: 0` for a missing value.
 
 ### QR codes
 
@@ -610,7 +636,12 @@ Active-only lists can opt into `transition: "slide-left"`. The next page is
 mounted hidden 3 s before it is due and both pages stay mounted until the slide
 ends, so a list of videos briefly needs two decoders; keep cuts (the default)
 for video posts on WebOS/old Android unless validated on hardware. The slide
-animates gsap `xPercent` transforms, which Chrome 38 supports. `pageDuration:
+animates gsap `xPercent` transforms, which Chrome 38 supports. `transition:
+"fade"` mounts pages the same way and animates `opacity`; players older than
+it cut. A page that isn't ready when its slide or fade is due (a slow video or
+image) holds the list: the outgoing page stays up, the time stops, and the
+wait is added to the parent timeline, as with `pageDuration: "auto"`.
+Revealing it unready, or skipping past it, would blank the screen. `pageDuration:
 "auto"` reads each page's timeline duration and `resume` keeps the position in
 memory only (a restart begins at the first page).
 

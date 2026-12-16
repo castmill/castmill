@@ -1,2 +1,3 @@
 dist
 tests/fixtures/weather-template.json
+tests/fixtures/rss-news-template.json

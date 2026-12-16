@@ -22,9 +22,12 @@
     },
     "text": {
       "keys": ["editable"],
-      "opts": ["text", "autofit"],
+      "opts": ["text", "autofit", "autoscroll"],
       "keyEntries": { "editable": ["key", "label"] },
-      "optEntries": { "autofit": ["maxSize", "minSize", "baseSize"] },
+      "optEntries": {
+        "autofit": ["maxSize", "minSize", "baseSize"],
+        "autoscroll": ["minSize", "speed", "delay", "hold", "duration", "fade"]
+      },
       "requiresOpts": true,
       "styles": true,
       "animations": true
@@ -38,7 +41,8 @@
         "size",
         "autozoom",
         "duration",
-        "motion"
+        "motion",
+        "optional"
       ],
       "requiresOpts": true,
       "animations": true
@@ -87,7 +91,7 @@
     "scroller": {
       "keys": ["component"],
       "children": "component",
-      "opts": ["items", "direction", "speed", "gap", "delay"],
+      "opts": ["items", "direction", "speed", "emSpeed", "gap", "delay"],
       "dataOpts": ["items"],
       "optTypes": { "items": "array" },
       "requiresOpts": true,
@@ -458,12 +462,12 @@
     "video-in-list": {
       "severity": "error",
       "category": "media",
-      "message": "Videos in lists need a paginated-list with activeOnly: true and one item per page (pageSize 1 or unset), and at most two videos mounted at once (a slide-left transition mounts two pages)."
+      "message": "Videos in lists need a paginated-list with activeOnly: true and one item per page (pageSize 1 or unset), and at most two videos mounted at once (a slide-left or fade transition mounts two pages)."
     },
     "too-many-videos": {
       "severity": "error",
       "category": "media",
-      "message": "The template mounts more than two videos at once (a slide-left list transition also mounts the next page); show at most two videos together."
+      "message": "The template mounts more than two videos at once (a slide-left or fade list transition also mounts the next page); show at most two videos together."
     },
     "autofit-min-size": {
       "severity": "warning",

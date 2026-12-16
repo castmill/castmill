@@ -21,6 +21,12 @@ defmodule Castmill.Widgets.TextFittingTest do
         %{slug: "weather", template: template} ->
           template |> texts() |> Enum.reject(&(&1["name"] in ["numeral", "unit"]))
 
+        # The redesigned RSS News template fits its headlines and descriptions;
+        # its short labels (clock, date, time, category) have fixed sizes and
+        # its river and ticker lists scroll (see RssNewsWidgetTest).
+        %{slug: "rss-news"} ->
+          []
+
         widget ->
           texts(widget.template)
       end)
@@ -29,6 +35,13 @@ defmodule Castmill.Widgets.TextFittingTest do
     assert Enum.all?(texts, &is_map(&1["opts"]["autofit"])), "every text declares autofit"
 
     rss = Repo.get_by!(Widget, slug: "rss-news")
-    assert Enum.any?(texts(rss.template), &(&1["opts"]["autofit"] == %{}))
+
+    fitted =
+      for %{"name" => name, "opts" => %{"autofit" => %{}}} <- texts(rss.template), do: name
+
+    for name <- ~w(spotlight-headline spotlight-description front-lead-headline
+                   front-side-headline poster-headline poster-description) do
+      assert name in fitted, "#{name} does not autofit"
+    end
   end
 end

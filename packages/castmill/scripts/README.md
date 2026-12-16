@@ -3,6 +3,24 @@
 Utility scripts for the Elixir/Phoenix package. They are plain Node.js
 CommonJS (`.cjs`) and need no dependencies beyond Node itself.
 
+## `build-rss-news-template.cjs`
+
+Generates the template of the `rss-news` system widget (see
+`agents/systems/RSS-NEWS-WIDGET.md`).
+
+```bash
+yarn build:rss-news-template            # from the repository root
+node packages/castmill/scripts/build-rss-news-template.cjs --check
+```
+
+Like the weather script below, it writes two identical, minified JSON files
+(`priv/repo/migrations/data/20261215090000_rss_news_template.json`, installed by
+`RedesignRssNewsWidget`, and `packages/player/tests/fixtures/rss-news-template.json`),
+and `--check` exits with status 1 when either differs from a fresh build. It
+builds the five layouts (spotlight, front page, river, poster, ticker) for every
+screen shape, and stays within Chrome 38 CSS. A template change ships a new
+migration with a new frozen file.
+
 ## `build-weather-template.cjs`
 
 Generates the template of the `weather` system widget (the "Thermochrome"

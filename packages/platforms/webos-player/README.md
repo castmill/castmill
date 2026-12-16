@@ -526,6 +526,12 @@ Build and package the IPK that is deployed to displays with:
 yarn package:release
 ```
 
+The release check also reads `packages/device/.env` and `.env.local`. A local
+development server there (an `http://` `VITE_DEFAULT_BASE_URL`) fails the
+check, or would end up in the build: to build locally as CI does, move those
+files aside during the build (CI has none), export the installation's URLs,
+and restore them afterwards.
+
 This runs `yarn build:release` (`@castmill/device`'s `build:release`, which
 needs the installation's servers, see
 [Castmill server URLs](#castmill-server-urls), then
@@ -612,6 +618,28 @@ ares-install --list --device castmill-display
 
 ares-launch --running --device castmill-display
 ```
+
+### Without developer mode (inspector only)
+
+Some displays expose only the Web Inspector (port `9998`), without SSH
+developer mode (`9922` refused), so `ares-install` can't be used. The
+inspector speaks the Chrome DevTools Protocol: `http://<display-ip>:9998/json`
+lists the app page and its `webSocketDebuggerUrl`, where `Runtime.evaluate`
+runs code in the player, SCAP included. It has no `awaitPromise`: store async
+results in a global and read them back. `Page.captureScreenshot` hangs, so
+check layouts by measuring the DOM (`getBoundingClientRect`, `scrollHeight`)
+instead.
+
+To install an IPK through it:
+
+1. Serve the IPK over HTTP from a computer the display can reach.
+2. Point the SCAP server property at it (`fqdnMode: true`, `fqdnAddr` the IPK
+   URL) and call `Storage.upgradeApplication({ type: 'ipk', to: 'local',
+   recovery: true })`.
+3. Restore the previous `fqdnAddr` (read it first; normally the update
+   host's `webos/app/latest/castmill-player.ipk`), or the display's own
+   updates will look for your computer.
+4. Reboot (`Power.executePowerCommand`) and check the running version.
 
 ## Runtime behavior
 
