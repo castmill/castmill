@@ -95,6 +95,18 @@ extra=<purpose-specific, else empty>
 
 - **The server rebuilds these bytes** from its own state: the stored `alg` and `kid`, an origin from its configured list, and the nonce it issued.
 - **The client signs the origin of the server URL it was configured or provisioned with**, normalized as lowercase `scheme://host[:port]` with the default port omitted. It never takes it from a server response, a redirect or `location.origin` (webOS `file://`, Android `https://localhost` and electron `loadFile` have no useful origin). Test vectors cover the normalization.
+- **Request purpose and signature purposes.** A challenge names the request, and the nonce row stores that purpose; each signature in the request has a fixed `purpose=` line, which the server writes itself when it rebuilds the bytes:
+
+  | challenge `purpose` | signatures it carries (their `purpose=` line) |
+  |---|---|
+  | `register` | `register`, plus `host` for a Castmill OS host proof |
+  | `login` | `login` |
+  | `upgrade` | `upgrade` |
+  | `rotate` | `rotate-old` and `rotate-new` |
+  | `enroll` | `enroll` |
+  | `reclaim` | `reclaim` (pushed, not requested) |
+
+  A signature verifies only with the line its slot requires, so a signature made for one purpose can't be replayed in another slot or request, and all signatures of one request share its single nonce.
 - **Nonces** are 32 random bytes, single use, valid for 120 seconds, bound to `(purpose, subject)`. A request that carries two signatures (rotation: `sig_old` and `sig_new`) signs both over the same nonce; their `purpose` lines differ (`rotate-old`, `rotate-new`), so neither signature can stand in for the other. The server verifies both and only then consumes the nonce once, in the same transaction as the write, so a failed or partial request leaves nothing reusable and a replay finds the nonce gone.
 - **No timestamps.** Signage clocks are often wrong before NTP.
 - **Shared test vectors** in `packages/castmill/test/fixtures/device_auth_vectors.json`, copied into the TypeScript, Go and Java tests.
