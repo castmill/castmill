@@ -75,7 +75,7 @@ UTF-8 lines in a fixed order, joined with `\n`, no trailing newline. No value ma
 ```
 castmill-device-auth
 v=1
-purpose=<register|login|upgrade|rotate-old|rotate-new|host|enroll>
+purpose=<register|login|upgrade|rotate-old|rotate-new|host|enroll|reclaim>
 origin=<scheme://host[:port] of the server>
 subject=<hardware_id for register and for host during registration, device_id or hardware_id for login, else device_id>
 kid=<kid of the signing key>
@@ -85,7 +85,9 @@ meta=<storage>;<derivation>;<min_os_release> of the key being registered, else e
 extra=<purpose-specific, else empty>
 ```
 
-`extra` is `<new kid>.<new alg>.<new meta>` for `rotate-old`, the old kid for `rotate-new`, the output kid for `host`, and `base64url(SHA-256(port map))` for `enroll` (ADR-0016 decision 7).
+`extra` is `<new kid>.<new alg>.<new meta>` for `rotate-old`, the old kid for `rotate-new`, the output kid for `host`, `base64url(SHA-256(port map))` for `enroll` (ADR-0016 decision 7), and `<registration uuid>.<destination organization id>` for `reclaim` (ADR-0016 decision 8).
+
+- **`reclaim`** is its own proof, never replaced by a `register` or `host` signature. When a claim would move a Castmill OS `pc_id` whose host key is pinned to records of another organization, the claim waits for it: the server pushes `reclaim_challenge {nonce, organization_id}` on the device's private `registration:<registration uuid>` topic, the identity service signs `purpose=reclaim`, `subject=<hardware_id>`, `kid=<pinned host kid>` and `extra=<registration uuid>.<organization id>` over that nonce (challenge bound to `(reclaim, registration uuid)`, 120 seconds), and the server verifies it against the pinned host key before the supersede. A proof for another registration or organization doesn't verify, and without one the claim is refused with a clear message.
 
 - **`meta` binds the key's policy fields.** `register`, `upgrade` and `rotate-new` carry the new key's `storage`, `derivation` and `min_os_release` (each `[a-z0-9._/-]*`, empty when absent), and `rotate-old` repeats them in `extra`, so the signing keys endorse them. The server stores exactly the signed values and rejects a request whose fields differ. Trusted signers (the Castmill OS identity service, the Android plugin, the Electron main process) fill these values themselves; a renderer or web view only carries the signed result.
 - **A host signature during registration** has no `device_id` yet: it signs over the output's `hardware_id`, like the registration signature. After the claim, `host` proofs use the `device_id`.
@@ -197,7 +199,7 @@ Every web-based client picks an algorithm by calling `generateKey` and a test si
 | Legacy adapter on Crosswalk 23 (Chromium 53) | ESP256 if the probe passes, else bearer | `webcrypto_nx` | no reinstall: the adapter JS comes from the server |
 | webOS 3.x (Chromium 38), WebKit webOS, no secure context | bearer | | RS256 after a probe (decision 1) |
 
-- **Castmill OS:** the bridge exposes `auth_keys`, `auth_sign` (register, login, upgrade only), `auth_rotate`, `auth_enroll` and `auth_persist`; `auth_rotate` and `auth_enroll` take the subject. `auth_sign` carries the challenge's `kid` and `host_kid` to the identity service, which signs with that derivation or refuses. The agent's identity service picks keys and builds messages; the renderer only carries them.
+- **Castmill OS:** the bridge exposes `auth_keys`, `auth_sign` (register, login, upgrade only), `auth_rotate`, `auth_enroll`, `auth_reclaim` and `auth_persist`; `auth_rotate` and `auth_enroll` take the subject, and `auth_reclaim` takes the registration uuid, destination organization id and nonce, and signs only with the host key it holds. `auth_sign` carries the challenge's `kid` and `host_kid` to the identity service, which signs with that derivation or refuses. The agent's identity service picks keys and builds messages; the renderer only carries them.
 - **Electron:** the key is software everywhere. On Linux and macOS the file is 0600; on Windows `chmod` does nothing, so it relies on the profile's ACL plus `safeStorage` (DPAPI), which protects only against other Windows users. Signing stays in the main process behind `signAuth`.
 - **Android:** new methods on `CastmillPlugin` (`getKeyCapabilities`, `generateKey`, `signAuth`, `hasKey`, `deleteKey`), Java, no dependencies, on a background thread. Aliases are versioned (`castmill-device-key-v1`). A recorded alias whose key is missing counts as no key. Set `android:allowBackup="false"`. Ed25519 is not used: StrongBox doesn't support it. The storage class comes from the generated key itself, not from what was requested: `KeyInfo.getSecurityLevel()` on API 31+ (`SECURITY_LEVEL_STRONGBOX` → `strongbox`, `TRUSTED_ENVIRONMENT` → `tee`, else `keystore_sw`) and `KeyInfo.isInsideSecureHardware()` before (`tee` or `keystore_sw`). It is still a reported class until attestation.
 - **Andromote** reads the player's bearer token from `CapacitorStorage.xml` to enroll. The server PR ships a single-use enroll ticket endpoint (1 hour, requested over a session). The Android player upgrades to a key only when the server lists the ticket endpoint and andromote, if installed, advertises ticket support. Andromote's `enrollment_secret` moves to a key in a later PR.
