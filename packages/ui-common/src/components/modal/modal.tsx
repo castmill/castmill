@@ -144,6 +144,7 @@ export const Modal: Component<ModalProps> = (props) => {
   const [isVisible, setIsVisible] = createSignal(false);
   const [isActive, setIsActive] = createSignal(false);
   let isClosing = false;
+  let closeTimer: ReturnType<typeof setTimeout> | undefined;
 
   const closeModal = () => {
     if (isClosing) {
@@ -156,7 +157,8 @@ export const Modal: Component<ModalProps> = (props) => {
     setIsActive(false);
 
     // Then, after the transition duration, hide the modal completely
-    setTimeout(() => {
+    closeTimer = setTimeout(() => {
+      closeTimer = undefined;
       setIsVisible(false);
       props.onClose();
       removeModal(modalId);
@@ -191,8 +193,12 @@ export const Modal: Component<ModalProps> = (props) => {
     document.addEventListener('keydown', handleKeyDown, true);
   });
 
+  // The parent removed the modal (or its owner was disposed): it is already
+  // closed, so never call onClose. A late, stale onClose would otherwise close
+  // a dialog the parent opened since with the same state.
   onCleanup(() => {
-    closeModal();
+    isClosing = true;
+    clearTimeout(closeTimer);
     document.removeEventListener('keydown', handleKeyDown, true);
     removeModal(modalId);
   });

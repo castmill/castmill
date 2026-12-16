@@ -327,6 +327,7 @@
 
     .create-org-row {
       display: flex;
+      flex-wrap: wrap;
       gap: 1em;
       align-items: flex-end;
 
@@ -340,17 +341,8 @@
       }
     }
 
-    .join-option {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.5em;
-      font-size: 0.9em;
-      color: var(--cm-text-secondary);
-      cursor: pointer;
-
-      input {
-        accent-color: var(--cm-primary);
-      }
+    .create-org-access {
+      max-width: 25em;
     }
   }
 
@@ -489,6 +481,12 @@
   display: flex;
   flex-direction: column;
   gap: 1em;
+}
+
+.role-help {
+  margin: 0;
+  font-size: 0.85em;
+  color: var(--cm-text-tertiary);
 }
 
 :global(:root[data-theme='light']) .network-page {

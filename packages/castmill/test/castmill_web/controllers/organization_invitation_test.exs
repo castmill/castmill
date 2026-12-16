@@ -3,6 +3,7 @@ defmodule CastmillWeb.OrganizationInvitationTest do
 
   import Castmill.NetworksFixtures
   import Castmill.OrganizationsFixtures
+  import Ecto.Query, only: [from: 2]
 
   alias Castmill.Organizations
 
@@ -62,6 +63,40 @@ defmodule CastmillWeb.OrganizationInvitationTest do
         |> json_response(200)
 
       assert resent["data"]["membership_duration_seconds"] == 10800
+    end
+
+    test "the sender cannot accept their own invitation after an email change", %{
+      conn: conn,
+      organization: organization,
+      user: user
+    } do
+      response =
+        post(conn, ~p"/dashboard/organizations/#{organization.id}/invitations", %{
+          "email" => "own-mailbox@example.com",
+          "role" => "admin"
+        })
+
+      assert json_response(response, 201) == %{}
+      [invitation] = Organizations.list_invitations(%{organization_id: organization.id})
+      assert invitation.invited_by_id == user.id
+
+      # The sender's (temporary) membership ends, then they take the mailbox.
+      Castmill.Repo.delete_all(
+        from(ou in Castmill.Organizations.OrganizationsUsers,
+          where: ou.organization_id == ^organization.id and ou.user_id == ^user.id
+        )
+      )
+
+      {:ok, renamed} = Castmill.Accounts.update_user(user, %{email: invitation.email})
+
+      response =
+        build_conn()
+        |> put_req_header("accept", "application/json")
+        |> put_bearer_auth(renamed)
+        |> post(~p"/dashboard/organizations_invitations/#{invitation.token}/accept")
+
+      assert json_response(response, 400)
+      assert Organizations.get_user_role(organization.id, user.id) == nil
     end
 
     test "rejects an unsupported duration", %{conn: conn, organization: organization} do

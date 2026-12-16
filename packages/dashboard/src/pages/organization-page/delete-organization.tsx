@@ -8,11 +8,11 @@ import {
   useToast,
 } from '@castmill/ui-common';
 
-import { getUser } from '../../components/auth';
 import { OrganizationsService } from '../../services/organizations.service';
-import { setStore } from '../../store';
+import { reloadAfterLeaving } from '../../utils/organization-membership';
+import { pinAuthSession } from '../../components/auth-session';
 import { useI18n } from '../../i18n';
-import { Organization } from '../../interfaces/organization';
+import { useOrganizationConfirmation } from '../../hooks/useOrganizationConfirmation';
 import styles from './delete-organization.module.scss';
 
 interface DeleteOrganizationProps {
@@ -31,14 +31,26 @@ export const DeleteOrganization: Component<DeleteOrganizationProps> = (
   const toast = useToast();
   const navigate = useNavigate();
 
-  const [open, setOpen] = createSignal(false);
+  // Pins the organization the dialog was opened for: the selected
+  // organization can change before the deletion finishes (the server tells
+  // this dashboard the membership ended before it answers the request).
+  const confirmation = useOrganizationConfirmation(() => ({
+    id: props.organizationId,
+    name: props.organizationName,
+  }));
+  const organization = () => confirmation.target()?.organization;
   const [typedName, setTypedName] = createSignal('');
   const [deleting, setDeleting] = createSignal(false);
 
-  const nameMatches = () => typedName() === props.organizationName;
+  const nameMatches = () => typedName() === organization()?.name;
+
+  const open = () => {
+    setTypedName('');
+    confirmation.open(true);
+  };
 
   const close = () => {
-    setOpen(false);
+    confirmation.close();
     setTypedName('');
   };
 
@@ -54,59 +66,40 @@ export const DeleteOrganization: Component<DeleteOrganizationProps> = (
   };
 
   // After the organization is gone: reload the user's organizations and
-  // leave its pages. If reloading fails, still drop the deleted organization.
-  const leaveDeletedOrganization = async () => {
-    const user = getUser();
-    let organizations: Organization[] | null = null;
-    try {
-      organizations = user?.id
-        ? await OrganizationsService.getAll(user.id)
-        : [];
-    } catch {
-      organizations = null;
-    }
-
-    if (organizations) {
-      setStore('organizations', 'data', organizations);
-    } else {
-      // Could not reload: at least drop the deleted organization.
-      setStore('organizations', 'data', (data) =>
-        data.filter((organization) => organization.id !== props.organizationId)
-      );
-    }
-
-    setStore('organizations', {
-      loaded: true,
-      loading: false,
-      selectedId: null,
-      selectedName: '',
-    });
-
-    const next = organizations?.[0];
+  // leave its pages. If reloading fails, the deleted organization is dropped.
+  const leaveDeletedOrganization = async (
+    organizationId: string,
+    sessionCurrent: () => boolean
+  ) => {
+    const organizations = await reloadAfterLeaving(
+      organizationId,
+      sessionCurrent
+    );
+    if (!organizations) return;
+    const next = organizations[0];
     navigate(next ? `/org/${next.id}` : '/', { replace: true });
   };
 
   const handleDelete = async () => {
-    if (!nameMatches() || deleting()) return;
+    const target = organization();
+    if (!target || !nameMatches() || deleting()) return;
     setDeleting(true);
+    const sessionCurrent = pinAuthSession();
 
     try {
-      await OrganizationsService.deleteOrganization(
-        props.organizationId,
-        typedName()
-      );
+      await OrganizationsService.deleteOrganization(target.id, typedName());
     } catch (error) {
       setDeleting(false);
+      if (!sessionCurrent()) return;
       toast.error(errorMessage(error));
       return;
     }
 
-    toast.success(
-      t('organization.delete.deleted', { name: props.organizationName })
-    );
     setDeleting(false);
-    setOpen(false);
-    await leaveDeletedOrganization();
+    if (!sessionCurrent()) return;
+    toast.success(t('organization.delete.deleted', { name: target.name }));
+    close();
+    await leaveDeletedOrganization(target.id, sessionCurrent);
   };
 
   return (
@@ -119,60 +112,62 @@ export const DeleteOrganization: Component<DeleteOrganizationProps> = (
         <Button
           label={t('organization.delete.action')}
           color="danger"
-          onClick={() => setOpen(true)}
+          onClick={open}
         />
       </SectionCard>
 
-      <Show when={open()}>
-        <Modal
-          title={t('organization.delete.confirmTitle', {
-            name: props.organizationName,
-          })}
-          description={t('organization.delete.confirmDescription')}
-          onCloseRequest={() => !deleting()}
-          onClose={close}
-        >
-          <form
-            class={styles.form}
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleDelete();
-            }}
+      <Show when={organization()}>
+        {(org) => (
+          <Modal
+            title={t('organization.delete.confirmTitle', {
+              name: org().name,
+            })}
+            description={t('organization.delete.confirmDescription')}
+            onCloseRequest={() => !deleting()}
+            onClose={close}
           >
-            <ul class={styles.consequences}>
-              <li>{t('organization.delete.consequenceContent')}</li>
-              <li>{t('organization.delete.consequenceDevices')}</li>
-              <li>{t('organization.delete.consequenceMembers')}</li>
-            </ul>
-            <FormItem
-              label={t('organization.delete.typeName', {
-                name: props.organizationName,
-              })}
-              id="delete-organization-name"
-              value={typedName()}
-              placeholder={props.organizationName}
-              autofocus
-              onInput={(value) => setTypedName(String(value))}
-            />
-            <div class={styles.actions} data-modal-actions>
-              <Button
-                type="submit"
-                color="danger"
-                label={
-                  deleting()
-                    ? t('organization.delete.deleting')
-                    : t('organization.delete.confirmAction')
-                }
-                disabled={!nameMatches() || deleting()}
+            <form
+              class={styles.form}
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleDelete();
+              }}
+            >
+              <ul class={styles.consequences}>
+                <li>{t('organization.delete.consequenceContent')}</li>
+                <li>{t('organization.delete.consequenceDevices')}</li>
+                <li>{t('organization.delete.consequenceMembers')}</li>
+              </ul>
+              <FormItem
+                label={t('organization.delete.typeName', {
+                  name: org().name,
+                })}
+                id="delete-organization-name"
+                value={typedName()}
+                placeholder={org().name}
+                autofocus
+                onInput={(value) => setTypedName(String(value))}
               />
-              <Button
-                label={t('common.cancel')}
-                onClick={close}
-                disabled={deleting()}
-              />
-            </div>
-          </form>
-        </Modal>
+              <div class={styles.actions} data-modal-actions>
+                <Button
+                  type="submit"
+                  color="danger"
+                  label={
+                    deleting()
+                      ? t('organization.delete.deleting')
+                      : t('organization.delete.confirmAction')
+                  }
+                  disabled={!nameMatches() || deleting()}
+                />
+                <Button
+                  label={t('common.cancel')}
+                  onClick={close}
+                  disabled={deleting()}
+                />
+              </div>
+            </form>
+          </Modal>
+        )}
       </Show>
     </>
   );

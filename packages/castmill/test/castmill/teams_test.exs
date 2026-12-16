@@ -38,6 +38,32 @@ defmodule Castmill.TeamsTest do
       end)
     end
 
+    test "accept_invitation/2 accepts a pending, unexpired invitation only once" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      team = team_fixture(%{organization_id: organization.id})
+      user = user_fixture(%{network_id: network.id})
+      in_team? = fn -> Teams.user_in_team?(team.id, user.email) end
+
+      {:ok, token} = Teams.add_invitation_to_team(organization.id, team.id, user.email)
+      assert {:ok, %{status: "accepted"}} = Teams.accept_invitation(token, user.id)
+      assert in_team?.()
+
+      # An accepted token does not give the team back once the user left it.
+      {:ok, _} = Teams.remove_user_from_team(team.id, user.id)
+      assert {:error, "Invalid token"} = Teams.accept_invitation(token, user.id)
+      refute in_team?.()
+
+      {:ok, token} = Teams.add_invitation_to_team(organization.id, team.id, user.email)
+      past = DateTime.utc_now() |> DateTime.add(-60) |> DateTime.truncate(:second)
+
+      from(i in Teams.Invitation, where: i.token == ^token)
+      |> Repo.update_all(set: [expires_at: past])
+
+      assert {:error, "Invalid token"} = Teams.accept_invitation(token, user.id)
+      refute in_team?.()
+    end
+
     test "list_teams/1 returns all teams" do
       network = network_fixture()
       organization = organization_fixture(%{network_id: network.id})
@@ -62,6 +88,56 @@ defmodule Castmill.TeamsTest do
 
       assert [%{role: :admin, user: %{id: ^creator_id}}] =
                Teams.list_users(%{team_id: team.id, page_size: 10})
+    end
+
+    test "create_team/3 with authorize: true needs the creator's right to create teams" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      member = user_fixture(%{network_id: network.id})
+      {:ok, _} = Castmill.Organizations.add_user(organization.id, member.id, :manager)
+      outsider = user_fixture(%{network_id: network.id})
+      attrs = %{name: "Ops", organization_id: organization.id}
+
+      assert {:ok, team} = Teams.create_team(attrs, member, authorize: true)
+      member_id = member.id
+
+      assert [%{role: :admin, user: %{id: ^member_id}}] =
+               Teams.list_users(%{team_id: team.id, page_size: 10})
+
+      assert {:error, :forbidden} =
+               Teams.create_team(%{attrs | name: "Other"}, outsider, authorize: true)
+
+      assert [%{name: "Ops"}] = Teams.list_teams(organization.id)
+    end
+
+    # The same check as the dashboard's (`has_access/4`): users with access
+    # but no membership of the organization may still create teams.
+    test "create_team/3 with authorize: true lets parent admins and explicit grants in" do
+      network = network_fixture()
+      parent = organization_fixture(%{network_id: network.id, name: "Parent org"})
+
+      organization =
+        organization_fixture(%{
+          network_id: network.id,
+          organization_id: parent.id,
+          name: "Child org"
+        })
+
+      parent_admin = user_fixture(%{network_id: network.id})
+      {:ok, _} = Castmill.Organizations.add_user(parent.id, parent_admin.id, :admin)
+      granted = user_fixture(%{network_id: network.id})
+      Castmill.Organizations.give_access(organization.id, granted.id, "teams", "create")
+      attrs = %{name: "Parent", organization_id: organization.id}
+
+      assert {:ok, parent_team} = Teams.create_team(attrs, parent_admin, authorize: true)
+
+      assert {:ok, granted_team} =
+               Teams.create_team(%{attrs | name: "Granted"}, granted, authorize: true)
+
+      # Neither joins the team: their access is not a membership of the
+      # organization, whose removal would take the team membership with it.
+      assert Teams.list_users(%{team_id: parent_team.id, page_size: 10}) == []
+      assert Teams.list_users(%{team_id: granted_team.id, page_size: 10}) == []
     end
 
     test "create_team/2 rolls back when membership fails" do

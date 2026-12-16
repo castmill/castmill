@@ -64,7 +64,8 @@ Lock order: `lock_storage/1` first takes the organization row lock
 (`Castmill.Organizations.lock_organization/1`, `FOR SHARE`), which must come
 before any lock on, or insert of, a row of the organization (media, files,
 widgets, widget asset locks). Deleting an organization locks it and then its
-rows (deleting a network locks its organizations, then the network), so a
+rows (deleting a network locks its organizations, then the network
+`FOR UPDATE`; agents/systems/SUPPORT-ACCESS.md has its full order), so a
 writer that locks a child row first can deadlock with it. Network deletion
 first takes its network's organization-set lock exclusively
 (`Castmill.Networks.lock_organization_set/2`); writers that lock a network's
@@ -387,7 +388,7 @@ end
 
 2. **Storage Calculation**: Storage quota is calculated by summing file sizes from `files` table via `files_medias` join.
 
-3. **User Count**: User quotas count entries in `organizations_users` join table, not the users table directly.
+3. **User Count**: User quotas count entries in `organizations_users` join table, not the users table directly. Only active memberships count; AI agents and network support staff with a support grant (`support_grant_id` set, see `SUPPORT-ACCESS.md`) are free until made permanent members.
 
 4. **Plans are Network-Scoped**: Plans belong to a network via `network_id` field.
 

@@ -173,10 +173,38 @@ defmodule CastmillWeb.DeviceController do
     render(conn, :device, layout: false, dashboard_url: dashboard_url())
   end
 
+  # DASHBOARD_URL, else the dashboard of the server's only network. With
+  # several networks none is chosen: the QR code could open the wrong one.
   defp dashboard_url do
     case System.get_env("DASHBOARD_URL") do
-      url when url in [nil, ""] -> nil
+      url when url in [nil, ""] -> single_network_dashboard_url()
       url -> url
+    end
+  end
+
+  defp single_network_dashboard_url do
+    with %Castmill.Networks.Network{} = network <- Castmill.Networks.only_network(),
+         domain when domain not in [nil, ""] <- Castmill.Networks.public_domain(network) do
+      Castmill.Networks.dashboard_url(%{network | domain: domain})
+    else
+      _ ->
+        warn_no_dashboard_url()
+        nil
+    end
+  end
+
+  # Once per server start, so a missing registration QR code shows up in the
+  # logs without repeating on every player page load.
+  defp warn_no_dashboard_url do
+    key = {__MODULE__, :no_dashboard_url_warned}
+
+    unless :persistent_term.get(key, false) do
+      :persistent_term.put(key, true)
+
+      Logger.warning(
+        "DASHBOARD_URL is not set and this server does not have exactly one network " <>
+          "with a domain: players show their registration pincode without a QR code"
+      )
     end
   end
 

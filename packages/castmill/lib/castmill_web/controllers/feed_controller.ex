@@ -31,11 +31,25 @@ defmodule CastmillWeb.FeedController do
     delete: :delete
   }
 
+  # Feed tokens authenticate without their creator and outlive their access:
+  # time-limited access (support staff, temporary members) may not create
+  # them (agents/systems/SUPPORT-ACCESS.md).
+  @credential_actions [:create_token]
+
   @impl CastmillWeb.AccessActorBehaviour
   def check_access(actor_id, action, %{"organization_id" => organization_id}) do
     case Map.fetch(@permissions, action) do
       {:ok, permission} ->
-        {:ok, Organizations.has_access(organization_id, actor_id, "feeds", permission)}
+        authorized? = fn ->
+          Organizations.has_access(organization_id, actor_id, "feeds", permission)
+        end
+
+        {:ok,
+         if(action in @credential_actions,
+           do:
+             Organizations.access_duration(organization_id, actor_id, authorized?) == :permanent,
+           else: authorized?.()
+         )}
 
       :error ->
         {:ok, false}
@@ -136,7 +150,20 @@ defmodule CastmillWeb.FeedController do
 
   def create_token(conn, %{"organization_id" => organization_id, "id" => id} = params) do
     with {:ok, feed} <- fetch_feed(organization_id, id),
-         {:ok, token, secret} <- Feeds.create_token(feed, params, actor_id(conn)) do
+         {:ok, token, secret} <-
+           Organizations.create_credential(
+             organization_id,
+             current_actor(conn),
+             fn ->
+               Organizations.has_access(
+                 organization_id,
+                 actor_id(conn),
+                 "feeds",
+                 @permissions.create_token
+               )
+             end,
+             fn -> Feeds.create_token(feed, params, actor_id(conn)) end
+           ) do
       conn
       |> put_status(:created)
       |> json(%{data: token, secret: secret})
@@ -197,11 +224,13 @@ defmodule CastmillWeb.FeedController do
   end
 
   defp actor_id(conn) do
-    case conn.assigns[:current_actor] || conn.assigns[:current_user] do
+    case current_actor(conn) do
       %{id: id} -> id
       _ -> nil
     end
   end
+
+  defp current_actor(conn), do: conn.assigns[:current_actor] || conn.assigns[:current_user]
 
   defp write_error(:not_a_list_feed), do: "Entries can only be added to list feeds"
   defp write_error({:entry_too_large, _}), do: "The entry is too large"

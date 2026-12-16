@@ -3,6 +3,14 @@ import { HttpError } from '@castmill/ui-common';
 import { handleResponse } from './util';
 
 import { authFetch } from '../components/auth';
+import type { AddonRole } from '../utils/addon-access';
+
+/** The organization roles network staff can invite with. */
+export interface NetworkRoleCatalog {
+  core_roles: string[];
+  addon_roles: AddonRole[];
+}
+
 export interface SocialLinks {
   github?: string;
   twitter?: string;
@@ -44,10 +52,21 @@ export interface NetworkStats {
   total_storage_bytes: number;
 }
 
+export type NetworkRole = 'admin' | 'manager' | 'member';
+
 export interface NetworkAdminStatus {
   is_admin: boolean;
   network_id: string | null;
   access?: string;
+  role?: NetworkRole;
+}
+
+/** The caller's own active support grant in an organization. */
+export interface OrganizationSupportAccess {
+  grant_id: string;
+  role: string;
+  origin: string;
+  expires_at: string;
 }
 
 export interface Organization {
@@ -57,6 +76,10 @@ export interface Organization {
   blocked_reason?: string | null;
   inserted_at: string;
   updated_at: string;
+  /** Set while the caller has time-limited support access to it. */
+  support_access?: OrganizationSupportAccess | null;
+  /** Whether the caller may invite users to it (network staff). */
+  can_onboard?: boolean;
 }
 
 export interface NetworkUser {
@@ -64,7 +87,7 @@ export interface NetworkUser {
   name: string;
   email: string;
   /** The user's role in the network. */
-  role?: 'admin' | 'member';
+  role?: NetworkRole;
   blocked_at?: string | null;
   blocked_reason?: string | null;
   inserted_at: string;
@@ -604,18 +627,20 @@ export const NetworkService = {
   },
 
   /**
-   * Create a new organization in the network.
-   * Only available to network admins. With `join`, the network admin also
-   * becomes an administrator of the new organization.
+   * Create a new organization in the network (network staff). With
+   * `supportDays` the creator gets time-limited support access to it; with
+   * `join` a network admin becomes a permanent administrator instead.
+   * Network managers always get support access.
    */
   async createOrganization(
     name: string,
-    options: { join?: boolean } = {}
+    options: { join?: boolean; supportDays?: number } = {}
   ): Promise<{
     id: string;
     name: string;
     inserted_at: string;
     updated_at: string;
+    support_access?: OrganizationSupportAccess | null;
   }> {
     const response = await authFetch(
       `${baseUrl}/dashboard/network/organizations`,
@@ -627,34 +652,51 @@ export const NetworkService = {
         body: JSON.stringify({
           organization: { name },
           join: options.join ?? false,
+          ...(options.supportDays ? { support_days: options.supportDays } : {}),
         }),
       }
     );
 
-    return handleResponse<{
-      id: string;
-      name: string;
-      inserted_at: string;
-      updated_at: string;
-    }>(response, { parse: true });
+    return handleResponse(response, { parse: true });
   },
 
   /**
-   * Make the current network admin an administrator of an organization in
-   * the network.
+   * Join an organization of the network. With `days`, the caller gets
+   * time-limited support access; without, a network admin becomes a
+   * permanent administrator. Network managers always get support access.
    */
-  async joinOrganization(organizationId: string): Promise<{
+  async joinOrganization(
+    organizationId: string,
+    days?: number
+  ): Promise<{
     id: string;
     name: string;
+    support_access?: OrganizationSupportAccess | null;
   }> {
     const response = await authFetch(
       `${baseUrl}/dashboard/network/organizations/${organizationId}/join`,
-      { method: 'POST' }
+      days
+        ? {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ days }),
+          }
+        : { method: 'POST' }
     );
 
-    return handleResponse<{ id: string; name: string }>(response, {
-      parse: true,
+    return handleResponse(response, { parse: true });
+  },
+
+  /**
+   * The organization roles network staff can invite with (Castmill's and
+   * the addons'), without needing an organization membership.
+   */
+  async listRoles(): Promise<NetworkRoleCatalog> {
+    const response = await authFetch(`${baseUrl}/dashboard/network/roles`, {
+      method: 'GET',
     });
+
+    return handleResponse<NetworkRoleCatalog>(response, { parse: true });
   },
 
   /**
@@ -698,7 +740,7 @@ export const NetworkService = {
   async inviteUserToOrganization(
     organizationId: string,
     email: string,
-    role: 'admin' | 'member'
+    role: string
   ): Promise<{ success: boolean; message: string; token?: string }> {
     const response = await authFetch(
       `${baseUrl}/dashboard/network/organizations/${organizationId}/invitations`,
@@ -776,30 +818,20 @@ export const NetworkService = {
   },
 
   /**
-   * Make a user of the network a network admin.
-   * Only available to network admins.
+   * Set a network user's role (network admins only). Admins cannot change
+   * their own role, and a network always keeps an admin.
    */
-  async makeNetworkAdmin(
-    userId: string
+  async setNetworkRole(
+    userId: string,
+    role: NetworkRole
   ): Promise<{ success: boolean; user: NetworkUser }> {
     const response = await authFetch(
-      `${baseUrl}/dashboard/network/users/${userId}/admin`,
-      { method: 'POST' }
-    );
-
-    return handleResponse(response, { parse: true });
-  },
-
-  /**
-   * Make a network admin a regular member of the network again. Network
-   * admins cannot remove their own admin role.
-   */
-  async removeNetworkAdmin(
-    userId: string
-  ): Promise<{ success: boolean; user: NetworkUser }> {
-    const response = await authFetch(
-      `${baseUrl}/dashboard/network/users/${userId}/admin`,
-      { method: 'DELETE' }
+      `${baseUrl}/dashboard/network/users/${userId}/role`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role }),
+      }
     );
 
     return handleResponse(response, { parse: true });

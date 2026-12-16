@@ -1102,56 +1102,6 @@ defmodule Castmill.Widgets.AuthoringLockingTest do
     assert Authoring.storage_used(organization.id) == 600_000
   end
 
-  test "an upload records the network its organization is moving to", %{
-    organization: organization
-  } do
-    org_id = organization.id
-
-    {:ok, %{widget: widget, draft: draft}} =
-      Authoring.create_widget(org_id, nil, %{"name" => "Moving", "starter" => "announcement"})
-
-    holder = start_holder()
-    Postgrex.query!(holder, "BEGIN", [])
-    Postgrex.query!(holder, "SELECT id FROM widget_drafts WHERE id = $1 FOR UPDATE", [draft.id])
-
-    target = network_fixture()
-
-    # Registered after the setup's cleanup, so it runs first.
-    on_exit(fn ->
-      :ok = Sandbox.checkout(Repo, sandbox: false)
-      Repo.delete_all(from(w in Widget, where: w.organization_id == ^org_id))
-      Repo.delete_all(from(o in Castmill.Organizations.Organization, where: o.id == ^org_id))
-
-      Repo.update_all(from(n in Castmill.Networks.Network, where: n.id == ^target.id),
-        set: [default_plan_id: nil]
-      )
-
-      Repo.delete_all(from(p in Castmill.Quotas.Plan, where: p.network_id == ^target.id))
-      Repo.delete_all(from(n in Castmill.Networks.Network, where: n.id == ^target.id))
-      Sandbox.checkin(Repo)
-    end)
-
-    upload =
-      session_async(fn ->
-        Authoring.put_asset(org_id, nil, widget.id, "images", "logo", "logo.png", @png)
-      end)
-
-    await_waiting(upload)
-
-    # The move waits for the upload, which has locked the organization.
-    move =
-      session_async(fn ->
-        Castmill.Organizations.update_organization(organization, %{network_id: target.id})
-      end)
-
-    await_waiting([upload, move])
-    Postgrex.query!(holder, "COMMIT", [])
-
-    assert {:ok, %{draft: %{asset_keys: [key]}}} = Task.await(upload, 10_000)
-    assert {:ok, _} = Task.await(move, 10_000)
-    assert Repo.get!(Castmill.Widgets.WidgetStoredAsset, key).network_id == target.id
-  end
-
   # Locks the organization in another session, as its deletion does first,
   # runs `fun` until it waits for that lock, checks it holds none of the locks
   # the deletion takes next (`free?.(holder, task)`, without waiting), and lets

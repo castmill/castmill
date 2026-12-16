@@ -249,6 +249,58 @@ defmodule Castmill.Devices do
   end
 
   @doc """
+  Keeps a pincode valid while the device that shows it is listening: its
+  expiry moves to `DevicesRegistrations.ttl_seconds/0` from now, even when it
+  had already expired (e.g. the device slept or was offline).
+
+  Returns `:ok`, `:too_old` when the pincode is older than
+  `DevicesRegistrations.max_age_seconds/0` and the device should ask for a new
+  one, or `:not_found` when the pincode was claimed or replaced.
+
+  Options:
+
+    * `:max_age` - when `false`, the pincode is extended whatever its age, so
+      `:too_old` is never returned. For players that cannot ask for a new
+      pincode. Defaults to `true`.
+  """
+  def extend_device_registration(hardware_id, pincode, opts \\ [])
+
+  def extend_device_registration(hardware_id, pincode, opts)
+      when is_binary(hardware_id) and is_binary(pincode) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    registration =
+      DevicesRegistrations
+      |> where([d], d.hardware_id == ^hardware_id and d.pincode == ^String.upcase(pincode))
+
+    extendable =
+      if Keyword.get(opts, :max_age, true) do
+        oldest = DateTime.add(now, -DevicesRegistrations.max_age_seconds())
+        where(registration, [d], d.inserted_at > ^oldest)
+      else
+        registration
+      end
+
+    {count, _} =
+      Repo.update_all(extendable,
+        set: [expires_at: DateTime.add(now, DevicesRegistrations.ttl_seconds()), updated_at: now]
+      )
+
+    cond do
+      count > 0 -> :ok
+      Repo.exists?(registration) -> :too_old
+      true -> :not_found
+    end
+  end
+
+  def extend_device_registration(_hardware_id, _pincode, _opts), do: :not_found
+
+  @doc "Whether a device with this hardware id is registered."
+  def device_with_hardware_id?(hardware_id) when is_binary(hardware_id) do
+    Device |> where([d], d.hardware_id == ^hardware_id) |> Repo.exists?()
+  end
+
+  @doc """
     Gets a device registration.
   """
   def get_devices_registration(hardware_id, pincode) when is_binary(pincode) do

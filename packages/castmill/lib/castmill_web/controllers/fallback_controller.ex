@@ -36,6 +36,13 @@ defmodule CastmillWeb.FallbackController do
     |> render(:"404")
   end
 
+  def call(conn, {:error, :forbidden}) do
+    conn
+    |> put_status(:forbidden)
+    |> put_view(json: CastmillWeb.ErrorJSON)
+    |> render(:error, %{msg: "forbidden"})
+  end
+
   def call(conn, {:error, %{msg: msg}}) do
     conn
     |> put_status(:unprocessable_entity)

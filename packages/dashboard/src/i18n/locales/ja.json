@@ -182,6 +182,11 @@
     "emailChangeWarning": "メールアドレスの変更には、有効になる前に認証が必要です。",
     "emailVerificationRequired": "メール認証が必要です！",
     "emailVerificationMessage": "{{email}}に認証メールが送信されました。受信トレイを確認し、認証リンクをクリックしてください。",
+    "verifyEmailTitle": "メールアドレスの確認",
+    "verifyEmailVerifying": "新しいメールアドレスを確認しています…",
+    "verifyEmailVerified": "メールアドレスは {{email}} になりました。",
+    "verifyEmailFailed": "この確認リンクは無効か期限切れです。設定から新しいリンクをリクエストしてください。",
+    "verifyEmailBackToSettings": "設定に戻る",
     "saveChanges": "変更を保存",
     "profileUpdatedSuccess": "プロフィールが正常に更新されました！",
     "securityAuthentication": "セキュリティと認証",
@@ -486,11 +491,24 @@
           "too_many": "値が多すぎます。"
         }
       },
-      "addMeAsAdmin": "自分を管理者として追加",
       "join": "参加",
       "joinTitle": "管理者として参加",
       "joinSuccess": "{{name}} の管理者になりました。",
-      "joinError": "組織に参加できませんでした。"
+      "joinError": "組織に参加できませんでした。",
+      "joinTemporary": "一時的に参加",
+      "joinTemporaryTitle": "サポートアクセスで参加",
+      "joinTemporaryDescription": "マネージャーとして{{name}}への期間限定サポートアクセスを取得します。自動的に終了します。",
+      "joinTemporarySuccess": "{{duration}}間、{{name}}へのサポートアクセスがあります。",
+      "joinPermanent": "常任で参加",
+      "joinPermanentTitle": "常任管理者として参加",
+      "joinPermanentConfirmation": "「{{name}}」の常任管理者になりますか？アクセスは期限切れになりません。顧客からの依頼がない限り、一時的なサポートアクセスを使用してください。",
+      "myAccess": "あなたのアクセス",
+      "supportFor": "{{duration}}のサポートアクセス",
+      "accessNone": "アクセスなし",
+      "accessPermanent": "常任管理者",
+      "yourAccess": "あなたのアクセス",
+      "member": "メンバー",
+      "inviteDescription": "{{name}}にユーザーを招待します。"
     },
     "users": {
       "listTitle": "すべてのユーザー",
@@ -507,8 +525,6 @@
       "inviteEmailLabel": "メールアドレス",
       "inviteEmailPlaceholder": "user@example.com",
       "roleLabel": "役割",
-      "roleAdmin": "管理者",
-      "roleMember": "メンバー",
       "sendInvite": "招待を送信",
       "inviteSuccess": "招待が正常に送信されました",
       "inviteError": "招待の送信に失敗しました",
@@ -529,18 +545,21 @@
       "deleteSuccess": "ユーザーを正常に削除しました",
       "deleteError": "ユーザーの削除に失敗しました",
       "networkRole": "ネットワークの役割",
-      "networkAdmin": "ネットワーク管理者",
-      "networkMember": "メンバー",
-      "makeAdmin": "ネットワーク管理者にする",
-      "makeAdminTitle": "ネットワーク管理者にする",
-      "makeAdminConfirmation": "「{{name}}」をネットワーク管理者にしますか？このネットワークの設定、組織、ユーザー、ウィジェットを管理できるようになります。",
-      "makeAdminSuccess": "{{name}} はネットワーク管理者になりました",
-      "makeAdminError": "ユーザーをネットワーク管理者にできませんでした",
-      "removeAdmin": "ネットワーク管理者を解除",
-      "removeAdminTitle": "ネットワーク管理者を解除",
-      "removeAdminConfirmation": "「{{name}}」のネットワーク管理者を解除しますか？ネットワークには残り、組織での役割はそのままです。",
-      "removeAdminSuccess": "{{name}} はネットワーク管理者ではなくなりました",
-      "removeAdminError": "ネットワーク管理者の役割を解除できませんでした"
+      "roles": {
+        "admin": "ネットワーク管理者",
+        "manager": "ネットワークマネージャー",
+        "member": "メンバー"
+      },
+      "roleDescriptions": {
+        "admin": "ネットワークの設定、組織、ユーザー、ウィジェットを管理します。",
+        "manager": "ネットワークの組織を表示・作成し、期間限定のサポートアクセスで作業します。",
+        "member": "ネットワークダッシュボードにはアクセスできません。"
+      },
+      "changeRole": "ネットワークロールを変更",
+      "changeRoleTitle": "ネットワークロールを変更",
+      "changeRoleDescription": "「{{name}}」のネットワークロールを選択してください。",
+      "changeRoleSuccess": "{{name}}さんは{{role}}になりました",
+      "changeRoleError": "ネットワークロールを変更できませんでした"
     },
     "invitations": {
       "title": "ネットワーク招待",
@@ -1032,6 +1051,43 @@
       "errorChildren": "この組織には子組織があります。先に子組織を削除してください。",
       "errorName": "入力した名前が組織名と一致しません。",
       "errorGeneric": "組織を削除できませんでした。もう一度お試しください。"
+    },
+    "supportAccess": {
+      "days": {
+        "one": "{{count}}日",
+        "other": "{{count}}日"
+      },
+      "badge": "サポート",
+      "badgeUntil": "{{date}}までサポート",
+      "badgeTitle": "ネットワークのサポート担当者による期間限定アクセス",
+      "duration": "期間",
+      "extend": "延長",
+      "extendTitle": "サポートアクセスを延長",
+      "extendDescription": "{{name}}さんの期間を延長します。サポートアクセスは現在から最長{{max}}です。",
+      "extendBy": "延長期間",
+      "extendSuccess": "{{name}}さんのサポートアクセスを延長しました",
+      "makePermanent": "常任にする",
+      "makePermanentTitle": "常任メンバーにする",
+      "makePermanentDescription": "{{name}}さんは選択したロールの常任メンバーになり、サポートアクセスは終了します。",
+      "makePermanentSuccess": "{{name}}さんは常任メンバーになりました",
+      "end": "アクセスを終了",
+      "endTitle": "サポートアクセスを終了",
+      "endConfirmation": "{{name}}さんのサポートアクセスを終了しますか？この組織へのアクセスはすぐに失われます。",
+      "endSuccess": "{{name}}さんのサポートアクセスを終了しました",
+      "leave": "退出",
+      "leaveTitle": "組織から退出",
+      "leaveConfirmation": "{{name}}へのサポートアクセスを終了しますか？アクセスはすぐに失われます。",
+      "bannerText": "{{date}}まで{{name}}へのサポートアクセスがあります。",
+      "errors": {
+        "forbidden": "このサポートアクセスを変更する権限がありません。",
+        "notActive": "このサポートアクセスはすでに終了しています。",
+        "limitReached": "サポートアクセスはすでに最長期間です。",
+        "generic": "サポートアクセスを変更できませんでした。もう一度お試しください。"
+      },
+      "manage": "サポートアクセス",
+      "manageTitle": "{{name}} へのサポートアクセス",
+      "manageDescription": "期間限定でこの組織で作業できるネットワークスタッフです。",
+      "noActive": "この組織にサポートアクセスを持つ人はいません。"
     }
   },
   "playlists": {
@@ -2027,6 +2083,24 @@
         "organizationDeleted": {
           "title": "組織が削除されました",
           "description": "組織「{{organization_name}}」はそのコンテンツと画面とともに削除されました。"
+        },
+        "supportAccessGranted": {
+          "title": "サポートアクセスが付与されました",
+          "description": "{{user_name}}さんは{{expires_at}}まで{{organization_name}}へのサポートアクセスがあります。",
+          "titleSelf": "サポートアクセスが付与されました",
+          "descriptionSelf": "{{expires_at}}まで{{organization_name}}へのサポートアクセスがあります。"
+        },
+        "supportAccessExtended": {
+          "title": "サポートアクセスが延長されました",
+          "description": "{{user_name}}さんの{{organization_name}}へのサポートアクセスは{{expires_at}}までになりました。",
+          "titleSelf": "サポートアクセスが延長されました",
+          "descriptionSelf": "{{organization_name}}へのサポートアクセスは{{expires_at}}までになりました。"
+        },
+        "supportAccessEnded": {
+          "title": "サポートアクセスが終了しました",
+          "description": "{{user_name}}さんの{{organization_name}}へのサポートアクセスは終了しました。",
+          "titleSelf": "サポートアクセスが終了しました",
+          "descriptionSelf": "{{organization_name}}へのサポートアクセスは終了しました。"
         }
       }
     }
@@ -2214,9 +2288,7 @@
     },
     "noOrganizations": {
       "title": "組織がありません",
-      "description": "このネットワークのどの組織にもまだ所属していません。ネットワーク管理者に連絡してアクセス権を取得してください。",
-      "networkAdminDescription": "まだどの組織にも所属していません。ネットワーク管理者は組織を作成し、自分自身を含むユーザーを招待できます。",
-      "manageOrganizations": "組織を管理"
+      "description": "このネットワークのどの組織にもまだ所属していません。ネットワーク管理者に連絡してアクセス権を取得してください。"
     }
   },
   "aspectRatio": {

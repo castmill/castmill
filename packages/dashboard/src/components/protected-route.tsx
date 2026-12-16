@@ -12,7 +12,9 @@ import { authFetch, checkAuth, getUser, loginUser } from './auth';
 import { AddOn } from '../interfaces/addon.interface';
 import { AddonsService } from '../services/addons';
 import { store, setStore } from '../store/store';
-import { OrganizationsService } from '../services/organizations.service';
+import { reloadOrganizations } from '../utils/organization-membership';
+import { loadNetworkStatus } from '../utils/network-staff';
+import type { Organization } from '../interfaces/organization';
 import { NetworkService } from '../services/network.service';
 import { usePermissions } from '../hooks/usePermissions';
 import { ServerError } from './server-error/server-error';
@@ -133,55 +135,38 @@ const ProtectedRoute: Component<ProtectedRouteProps> = (
           return;
         }
 
-        const organizations = await OrganizationsService.getAll(user.id!);
+        // Select the organization that needs onboarding, else the URL's,
+        // else the one already selected (routes without an org, such as
+        // /settings, mount their own ProtectedRoute), else the last one used,
+        // else the first. An unknown URL organization is redirected by the
+        // effect below. The shared reload keeps this list from overwriting a
+        // newer one (e.g. after an organization was dropped meanwhile).
+        const needsOnboarding = (organizations: Organization[]) =>
+          organizations.find((org) => org.onboarding_completed === false);
+        const organizations = await reloadOrganizations((organizations) => {
+          const findOrg = (id?: string | null) =>
+            id ? organizations.find((org) => org.id === id) : undefined;
+          return (
+            needsOnboarding(organizations) ||
+            findOrg(params.orgId) ||
+            findOrg(store.organizations.selectedId) ||
+            findOrg(readLastOrganizationId())
+          )?.id;
+        });
+        // The session ended while loading.
+        if (!organizations) return;
+        setOrganizationsFetched(true);
 
-        // Check if any organization needs onboarding
-        const incompleteOrg = organizations.find(
-          (org) => org.onboarding_completed === false
-        );
-
+        const incompleteOrg = needsOnboarding(organizations);
         if (incompleteOrg) {
-          // Show onboarding dialog for this organization
+          // The user can't proceed until onboarding is complete.
           setOnboardingOrgId(incompleteOrg.id);
           setShowOnboarding(true);
-
-          // Still set the organizations in store, but user can't proceed until onboarding is complete
-          setStore('organizations', {
-            data: organizations,
-            loaded: true,
-            loading: false,
-            selectedId: incompleteOrg.id,
-            selectedName: incompleteOrg.name,
-          });
-          setOrganizationsFetched(true);
           return;
         }
 
-        // Determine which organization to select: the URL's, else the one
-        // already selected (routes without an org, such as /settings, mount
-        // their own ProtectedRoute), else the last one used, else the first.
-        const urlOrgId = params.orgId;
-        const findOrg = (id?: string | null) =>
-          id ? organizations.find((org) => org.id === id) : undefined;
-        // An unknown URL organization is redirected by the effect below.
-        const selectedOrg =
-          findOrg(urlOrgId) ||
-          findOrg(store.organizations.selectedId) ||
-          findOrg(readLastOrganizationId()) ||
-          organizations[0];
-
-        // Set the organizations in the store
-        setStore('organizations', {
-          data: organizations,
-          loaded: true,
-          loading: false,
-          selectedId: selectedOrg?.id,
-          selectedName: selectedOrg?.name,
-        });
-        setOrganizationsFetched(true);
-
         // Load network admin status
-        loadNetworkAdminStatus();
+        loadNetworkStatus();
 
         // Load public network settings for footer branding
         loadPublicNetworkSettings();
@@ -260,39 +245,6 @@ const ProtectedRoute: Component<ProtectedRouteProps> = (
         socialLinks: {},
         privacyPolicyUrl: '',
         termsUrl: '',
-      });
-    }
-  };
-
-  /**
-   * Load network admin status for the current user
-   */
-  const loadNetworkAdminStatus = async () => {
-    if (store.network.loaded || store.network.loading) {
-      return;
-    }
-
-    setStore('network', {
-      ...store.network,
-      loading: true,
-    });
-
-    try {
-      const status = await NetworkService.checkAdminStatus();
-      setStore('network', {
-        loaded: true,
-        loading: false,
-        isAdmin: status.is_admin,
-        networkId: status.network_id,
-        access: status.access,
-      });
-    } catch (error) {
-      console.warn('Failed to load network admin status:', error);
-      setStore('network', {
-        loaded: true,
-        loading: false,
-        isAdmin: false,
-        networkId: null,
       });
     }
   };
@@ -464,7 +416,10 @@ const ProtectedRoute: Component<ProtectedRouteProps> = (
   // membership): organizationRoute would otherwise render nothing forever.
   createEffect(() => {
     const urlOrgId = params.orgId;
-    if (!urlOrgId || !organizationsFetched()) return;
+    // Not while signed out: the organizations were cleared with the session.
+    if (!urlOrgId || !organizationsFetched() || !store.organizations.loaded) {
+      return;
+    }
     const organizations = store.organizations.data;
     if (organizations.some((org) => org.id === urlOrgId)) return;
 

@@ -459,7 +459,10 @@ defmodule Castmill.AndromoteTest do
       assert state.membership_expires_at == expires_at
 
       assert {:stop, :normal, _} =
-               CastmillWeb.AndromoteRelaySocket.handle_info(:membership_expired, state)
+               CastmillWeb.AndromoteRelaySocket.handle_info(
+                 {:membership_expired, expires_at},
+                 state
+               )
 
       session = session |> Ecto.Changeset.change(device_id: nil) |> Repo.update!()
       assert {:ok, _} = CastmillWeb.AndromoteRelaySocket.connect(params)
@@ -469,16 +472,18 @@ defmodule Castmill.AndromoteTest do
       membership |> Ecto.Changeset.change(expires_at: expired) |> Repo.update!()
       assert :error = CastmillWeb.AndromoteRelaySocket.connect(params)
 
+      passed = System.monotonic_time(:millisecond)
+
       assert {:stop, :normal, _} =
                CastmillWeb.AndromoteRelaySocket.handle_in({<<1>>, [opcode: :binary]}, %{
                  state
-                 | membership_expires_at: expired
+                 | membership_deadline: passed
                })
 
       assert {:stop, :normal, _} =
                CastmillWeb.AndromoteRelaySocket.handle_info({:andromote_relay, :frame, <<1>>}, %{
                  state
-                 | membership_expires_at: expired
+                 | membership_deadline: passed
                })
 
       {:ok, invitation} =
@@ -505,6 +510,317 @@ defmodule Castmill.AndromoteTest do
                  params: %{"token" => device_token},
                  connect_info: %{}
                })
+    end
+
+    # The deadline is measured on the database clock, which judged the
+    # membership, and enforced on this node's monotonic clock, so a node whose
+    # wall clock is ahead of or behind the database neither ends access early
+    # nor extends it.
+    test "viewer relay expiry follows the database clock, not the node's wall clock", %{
+      device: device,
+      user: user,
+      organization: org
+    } do
+      {:ok, membership} = Castmill.Organizations.add_user(org.id, user.id, :admin)
+      expires_at = Repo.db_now() |> DateTime.add(60)
+      membership |> Ecto.Changeset.change(expires_at: expires_at) |> Repo.update!()
+      {:ok, session} = Andromote.create_session(device.id, user.id)
+      token = Andromote.sign_relay_token(session.id, "viewer", user.id)
+
+      before = System.monotonic_time(:millisecond)
+
+      assert {:ok, state} =
+               CastmillWeb.AndromoteRelaySocket.connect(%{
+                 params: %{"token" => token},
+                 connect_info: %{}
+               })
+
+      remaining = state.membership_deadline - before
+      assert remaining > 55_000 and remaining <= 60_000
+
+      # The deadline has passed by the database clock while, to a node clock
+      # 120 s behind it (shifting the expiry stands in for shifting that
+      # clock), the membership still has time.
+      slow_node_view = DateTime.add(expires_at, 120)
+      passed = System.monotonic_time(:millisecond)
+      expired = %{state | membership_expires_at: slow_node_view, membership_deadline: passed}
+
+      assert {:stop, :normal, _} =
+               CastmillWeb.AndromoteRelaySocket.handle_in({<<1>>, [opcode: :binary]}, expired)
+
+      assert {:stop, :normal, _} =
+               CastmillWeb.AndromoteRelaySocket.handle_info(
+                 {:andromote_relay, :frame, <<1>>},
+                 expired
+               )
+
+      # To a node clock 120 s ahead the membership has expired; by the
+      # database clock it has not.
+      fast_node_view = DateTime.add(expires_at, -120)
+      live = %{state | membership_expires_at: fast_node_view}
+
+      assert {:push, {:binary, <<1>>}, _} =
+               CastmillWeb.AndromoteRelaySocket.handle_info(
+                 {:andromote_relay, :frame, <<1>>},
+                 live
+               )
+    end
+
+    # The database samples the deadline lookup's clock when the statement
+    # starts, so time spent before its reply arrives must not move the
+    # deadline later.
+    test "a slow deadline lookup does not extend viewer relay access", %{
+      device: device,
+      user: user,
+      organization: org
+    } do
+      {:ok, membership} = Castmill.Organizations.add_user(org.id, user.id, :admin)
+      expires_at = Repo.db_now() |> DateTime.add(60)
+      membership |> Ecto.Changeset.change(expires_at: expires_at) |> Repo.update!()
+      {:ok, session} = Andromote.create_session(device.id, user.id)
+      token = Andromote.sign_relay_token(session.id, "viewer", user.id)
+
+      # Telemetry runs in the querying process once the result has arrived.
+      handler_id = {__MODULE__, make_ref()}
+
+      :ok =
+        :telemetry.attach(
+          handler_id,
+          [:castmill, :repo, :query],
+          fn _event, _measurements, metadata, pid ->
+            # The deadline lookup (`Repo.db_now/0` reads the clock alone).
+            if self() == pid and metadata.query =~ ~r/min\(.*statement_timestamp\(\)/,
+              do: Process.sleep(2_000)
+          end,
+          self()
+        )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+
+      before = System.monotonic_time(:millisecond)
+
+      assert {:ok, state} =
+               CastmillWeb.AndromoteRelaySocket.connect(%{
+                 params: %{"token" => token},
+                 connect_info: %{}
+               })
+
+      assert System.monotonic_time(:millisecond) - before >= 2_000
+      assert state.membership_deadline - before <= 60_000
+    end
+
+    # Connects a viewer and runs the socket's init in the test process, which
+    # then receives what the socket process would.
+    defp init_viewer!(session, user) do
+      token = Andromote.sign_relay_token(session.id, "viewer", user.id)
+
+      {:ok, state} =
+        CastmillWeb.AndromoteRelaySocket.connect(%{
+          params: %{"token" => token},
+          connect_info: %{}
+        })
+
+      {:ok, state} = CastmillWeb.AndromoteRelaySocket.init(state)
+      assert_receive :reauthorize
+      assert {:ok, state} = CastmillWeb.AndromoteRelaySocket.handle_info(:reauthorize, state)
+      assert_receive :attach
+      state
+    end
+
+    test "viewer relay closes when support access is revoked before it expires", %{
+      device: device,
+      organization: org
+    } do
+      manager = user_fixture(%{network_id: org.network_id, network_role: :manager})
+      {:ok, grant} = Castmill.SupportAccess.grant(org, manager, actor_id: manager.id)
+      {:ok, session} = Andromote.create_session(device.id, manager.id)
+      state = init_viewer!(session, manager)
+      assert state.membership_expires_at
+
+      {:ok, _} = Castmill.SupportAccess.end_grant(grant, :revoked, manager.id)
+
+      org_id = org.id
+      assert_receive {:membership_ended, ^org_id} = message
+
+      assert {:push, {:binary, frame}, _} =
+               CastmillWeb.AndromoteRelaySocket.handle_info(message, state)
+
+      assert IO.iodata_to_binary(frame) =~ ~s("reason":"revoked")
+      assert_receive :stop
+    end
+
+    test "converting support access to a role without remote access closes the viewer relay",
+         %{device: device, organization: org} do
+      manager = user_fixture(%{network_id: org.network_id, network_role: :manager})
+      {:ok, grant} = Castmill.SupportAccess.grant(org, manager, actor_id: manager.id)
+      {:ok, session} = Andromote.create_session(device.id, manager.id)
+      state = init_viewer!(session, manager)
+
+      {:ok, _} = Castmill.SupportAccess.convert(grant, "guest", manager.id)
+
+      org_id = org.id
+      assert_receive {:membership_changed, ^org_id} = message
+
+      assert {:push, {:binary, frame}, _} =
+               CastmillWeb.AndromoteRelaySocket.handle_info(message, state)
+
+      assert IO.iodata_to_binary(frame) =~ ~s("reason":"revoked")
+    end
+
+    test "extending support access moves the viewer relay's deadline", %{
+      device: device,
+      organization: org
+    } do
+      manager = user_fixture(%{network_id: org.network_id, network_role: :manager})
+      {:ok, grant} = Castmill.SupportAccess.grant(org, manager, actor_id: manager.id)
+      {:ok, session} = Andromote.create_session(device.id, manager.id)
+      state = init_viewer!(session, manager)
+
+      {:ok, extended} = Castmill.SupportAccess.extend(grant, 1, manager.id)
+      assert DateTime.compare(extended.expires_at, state.membership_expires_at) == :gt
+
+      assert_receive {:membership_changed, _} = message
+      expires_at = extended.expires_at
+
+      assert {:ok, %{membership_expires_at: ^expires_at}} =
+               CastmillWeb.AndromoteRelaySocket.handle_info(message, state)
+    end
+
+    test "support access granted to a viewer with an explicit grant limits the viewer relay",
+         %{device: device, organization: org} do
+      manager = user_fixture(%{network_id: org.network_id, network_role: :manager})
+      Castmill.Organizations.give_access(org.id, manager.id, "devices", "remote_access")
+      {:ok, session} = Andromote.create_session(device.id, manager.id)
+      state = init_viewer!(session, manager)
+      assert is_nil(state.membership_expires_at)
+
+      {:ok, grant} = Castmill.SupportAccess.grant(org, manager, actor_id: manager.id)
+
+      org_id = org.id
+      assert_receive {:membership_started, ^org_id} = message
+      expires_at = grant.expires_at
+
+      assert {:ok, %{membership_expires_at: ^expires_at, membership_deadline: deadline}} =
+               CastmillWeb.AndromoteRelaySocket.handle_info(message, state)
+
+      assert is_integer(deadline)
+    end
+
+    test "blocking the viewer's account closes the viewer relay", %{
+      device: device,
+      user: user,
+      organization: org
+    } do
+      {:ok, _} = Castmill.Organizations.add_user(org.id, user.id, :manager)
+      {:ok, session} = Andromote.create_session(device.id, user.id)
+      state = init_viewer!(session, user)
+
+      user
+      |> Castmill.Accounts.User.block_changeset(%{blocked_at: DateTime.utc_now()})
+      |> Repo.update!()
+
+      CastmillWeb.SessionUtils.disconnect_user(user.id)
+      assert_receive :access_revoked = message
+
+      assert {:push, {:binary, frame}, _} =
+               CastmillWeb.AndromoteRelaySocket.handle_info(message, state)
+
+      assert IO.iodata_to_binary(frame) =~ ~s("reason":"revoked")
+
+      # A relay token issued before the block connects no more.
+      token = Andromote.sign_relay_token(session.id, "viewer", user.id)
+
+      assert :error =
+               CastmillWeb.AndromoteRelaySocket.connect(%{
+                 params: %{"token" => token},
+                 connect_info: %{}
+               })
+    end
+
+    test "changing a member's role to one without remote access closes the viewer relay", %{
+      device: device,
+      user: user,
+      organization: org
+    } do
+      {:ok, _} = Castmill.Organizations.add_user(org.id, user.id, :manager)
+      {:ok, session} = Andromote.create_session(device.id, user.id)
+      state = init_viewer!(session, user)
+
+      {:ok, _} = Castmill.Organizations.update_role(org.id, user.id, :guest)
+      assert_receive {:membership_changed, _} = message
+
+      assert {:push, {:binary, _}, _} =
+               CastmillWeb.AndromoteRelaySocket.handle_info(message, state)
+    end
+
+    test "viewer relay stays open when access remains after a membership ends", %{
+      device: device,
+      user: user,
+      organization: org
+    } do
+      {:ok, _} = Castmill.Organizations.add_user(org.id, user.id, :admin)
+
+      child =
+        Castmill.OrganizationsFixtures.organization_fixture(%{
+          network_id: org.network_id,
+          organization_id: org.id,
+          name: "Child"
+        })
+
+      {:ok, _} = Castmill.Organizations.add_user(child.id, user.id, :member)
+      {:ok, session} = Andromote.create_session(device.id, user.id)
+      state = init_viewer!(session, user)
+
+      Castmill.Organizations.delete_membership(child.id, user.id)
+      Castmill.Organizations.broadcast_membership_ended(user.id, child.id)
+      assert_receive {:membership_ended, _} = message
+      assert {:ok, ^state} = CastmillWeb.AndromoteRelaySocket.handle_info(message, state)
+    end
+
+    test "a stale expiry timer does not close a viewer whose deadline moved", %{
+      device: device,
+      user: user,
+      organization: org
+    } do
+      {:ok, membership} = Castmill.Organizations.add_user(org.id, user.id, :admin)
+      expires_at = DateTime.utc_now() |> DateTime.add(2) |> DateTime.truncate(:second)
+      membership = membership |> Ecto.Changeset.change(expires_at: expires_at) |> Repo.update!()
+      {:ok, session} = Andromote.create_session(device.id, user.id)
+      state = init_viewer!(session, user)
+      assert state.membership_expires_at == expires_at
+
+      # The membership is extended to no expiry; the timer for the old deadline
+      # still fires and must not close the relay.
+      membership |> Ecto.Changeset.change(expires_at: nil) |> Repo.update!()
+
+      assert {:ok, %{membership_expires_at: nil} = state} =
+               CastmillWeb.AndromoteRelaySocket.handle_info(:reauthorize, state)
+
+      assert_receive message, 3_000
+      assert {:ok, ^state} = CastmillWeb.AndromoteRelaySocket.handle_info(message, state)
+    end
+
+    test "a membership that ends between connect and init closes the viewer relay", %{
+      device: device,
+      user: user,
+      organization: org
+    } do
+      {:ok, _} = Castmill.Organizations.add_user(org.id, user.id, :admin)
+      {:ok, session} = Andromote.create_session(device.id, user.id)
+      token = Andromote.sign_relay_token(session.id, "viewer", user.id)
+
+      {:ok, state} =
+        CastmillWeb.AndromoteRelaySocket.connect(%{
+          params: %{"token" => token},
+          connect_info: %{}
+        })
+
+      Castmill.Organizations.delete_membership(org.id, user.id)
+      {:ok, state} = CastmillWeb.AndromoteRelaySocket.init(state)
+      assert_receive :reauthorize
+
+      assert {:push, {:binary, _}, _} =
+               CastmillWeb.AndromoteRelaySocket.handle_info(:reauthorize, state)
     end
   end
 

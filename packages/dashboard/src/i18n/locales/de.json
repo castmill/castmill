@@ -203,6 +203,11 @@
     "emailChangeWarning": "Änderungen an Ihrer E-Mail-Adresse erfordern eine Bestätigung, bevor sie wirksam werden.",
     "emailVerificationRequired": "E-Mail-Verifizierung erforderlich!",
     "emailVerificationMessage": "Eine Bestätigungs-E-Mail wurde an {{email}} gesendet. Bitte überprüfen Sie Ihren Posteingang und klicken Sie auf den Bestätigungslink.",
+    "verifyEmailTitle": "E-Mail-Adresse bestätigen",
+    "verifyEmailVerifying": "Deine neue E-Mail-Adresse wird bestätigt…",
+    "verifyEmailVerified": "Deine E-Mail-Adresse ist jetzt {{email}}.",
+    "verifyEmailFailed": "Dieser Bestätigungslink ist ungültig oder abgelaufen. Fordere in deinen Einstellungen einen neuen an.",
+    "verifyEmailBackToSettings": "Zurück zu den Einstellungen",
     "saveChanges": "Änderungen speichern",
     "profileUpdatedSuccess": "Profil erfolgreich aktualisiert!",
     "securityAuthentication": "Sicherheit & Authentifizierung",
@@ -507,11 +512,24 @@
           "too_many": "Zu viele Werte."
         }
       },
-      "addMeAsAdmin": "Mich als Administrator hinzufügen",
       "join": "Beitreten",
       "joinTitle": "Als Administrator beitreten",
       "joinSuccess": "Sie sind jetzt Administrator von {{name}}.",
-      "joinError": "Beitritt zur Organisation fehlgeschlagen."
+      "joinError": "Beitritt zur Organisation fehlgeschlagen.",
+      "joinTemporary": "Vorübergehend beitreten",
+      "joinTemporaryTitle": "Mit Support-Zugang beitreten",
+      "joinTemporaryDescription": "Befristeten Support-Zugang zu {{name}} als Manager erhalten. Er endet automatisch.",
+      "joinTemporarySuccess": "Sie haben {{duration}} Support-Zugang zu {{name}}.",
+      "joinPermanent": "Dauerhaft beitreten",
+      "joinPermanentTitle": "Als dauerhafter Administrator beitreten",
+      "joinPermanentConfirmation": "Dauerhafter Administrator von \"{{name}}\" werden? Ihr Zugang läuft nicht ab. Verwenden Sie befristeten Support-Zugang, sofern der Kunde nichts anderes wünscht.",
+      "myAccess": "Ihr Zugang",
+      "supportFor": "Support-Zugang für {{duration}}",
+      "accessNone": "Kein Zugang",
+      "accessPermanent": "Dauerhafter Administrator",
+      "yourAccess": "Ihr Zugang",
+      "member": "Mitglied",
+      "inviteDescription": "Einen Benutzer zu {{name}} einladen."
     },
     "users": {
       "listTitle": "Alle Benutzer",
@@ -528,8 +546,6 @@
       "inviteEmailLabel": "E-Mail-Adresse",
       "inviteEmailPlaceholder": "E-Mail-Adresse eingeben",
       "roleLabel": "Rolle",
-      "roleAdmin": "Administrator",
-      "roleMember": "Mitglied",
       "sendInvite": "Einladung Senden",
       "inviteSuccess": "Einladung erfolgreich gesendet",
       "inviteError": "Einladung konnte nicht gesendet werden",
@@ -550,18 +566,21 @@
       "deleteSuccess": "Benutzer erfolgreich gelöscht",
       "deleteError": "Fehler beim Löschen des Benutzers",
       "networkRole": "Netzwerkrolle",
-      "networkAdmin": "Netzwerkadministrator",
-      "networkMember": "Mitglied",
-      "makeAdmin": "Zum Netzwerkadministrator machen",
-      "makeAdminTitle": "Zum Netzwerkadministrator machen",
-      "makeAdminConfirmation": "\"{{name}}\" zum Netzwerkadministrator machen? Die Person kann dann die Einstellungen, Organisationen, Benutzer und Widgets dieses Netzwerks verwalten.",
-      "makeAdminSuccess": "{{name}} ist jetzt Netzwerkadministrator",
-      "makeAdminError": "Der Benutzer konnte nicht zum Netzwerkadministrator gemacht werden",
-      "removeAdmin": "Als Netzwerkadministrator entfernen",
-      "removeAdminTitle": "Netzwerkadministrator entfernen",
-      "removeAdminConfirmation": "\"{{name}}\" als Netzwerkadministrator entfernen? Die Person bleibt im Netzwerk und behält ihre Rollen in den Organisationen.",
-      "removeAdminSuccess": "{{name}} ist kein Netzwerkadministrator mehr",
-      "removeAdminError": "Die Rolle als Netzwerkadministrator konnte nicht entfernt werden"
+      "roles": {
+        "admin": "Netzwerkadministrator",
+        "manager": "Netzwerkmanager",
+        "member": "Mitglied"
+      },
+      "roleDescriptions": {
+        "admin": "Verwaltet Einstellungen, Organisationen, Benutzer und Widgets des Netzwerks.",
+        "manager": "Sieht die Organisationen des Netzwerks, erstellt sie und arbeitet darin mit befristetem Support-Zugang.",
+        "member": "Kein Zugang zum Netzwerk-Dashboard."
+      },
+      "changeRole": "Netzwerkrolle ändern",
+      "changeRoleTitle": "Netzwerkrolle ändern",
+      "changeRoleDescription": "Wählen Sie die Netzwerkrolle von \"{{name}}\".",
+      "changeRoleSuccess": "{{name}} ist jetzt {{role}}",
+      "changeRoleError": "Die Netzwerkrolle konnte nicht geändert werden"
     },
     "invitations": {
       "title": "Netzwerk-Einladungen",
@@ -968,6 +987,43 @@
       "errorChildren": "Diese Organisation hat untergeordnete Organisationen. Löschen Sie diese zuerst.",
       "errorName": "Der eingegebene Name stimmt nicht mit dem Namen der Organisation überein.",
       "errorGeneric": "Die Organisation konnte nicht gelöscht werden. Bitte versuchen Sie es erneut."
+    },
+    "supportAccess": {
+      "days": {
+        "one": "{{count}} Tag",
+        "other": "{{count}} Tage"
+      },
+      "badge": "Support-Zugang",
+      "badgeUntil": "Support bis {{date}}",
+      "badgeTitle": "Befristeter Zugang für das Support-Team des Netzwerks",
+      "duration": "Dauer",
+      "extend": "Verlängern",
+      "extendTitle": "Support-Zugang verlängern",
+      "extendDescription": "Geben Sie {{name}} mehr Zeit. Der Support-Zugang kann höchstens {{max}} ab jetzt dauern.",
+      "extendBy": "Verlängern um",
+      "extendSuccess": "Support-Zugang von {{name}} verlängert",
+      "makePermanent": "Dauerhaft machen",
+      "makePermanentTitle": "Zum dauerhaften Mitglied machen",
+      "makePermanentDescription": "{{name}} wird dauerhaftes Mitglied mit der gewählten Rolle, und der Support-Zugang endet.",
+      "makePermanentSuccess": "{{name}} ist jetzt dauerhaftes Mitglied",
+      "end": "Zugang beenden",
+      "endTitle": "Support-Zugang beenden",
+      "endConfirmation": "Support-Zugang von {{name}} beenden? Der Zugang zu dieser Organisation endet sofort.",
+      "endSuccess": "Support-Zugang von {{name}} beendet",
+      "leave": "Verlassen",
+      "leaveTitle": "Organisation verlassen",
+      "leaveConfirmation": "Ihren Support-Zugang zu {{name}} beenden? Sie verlieren den Zugang sofort.",
+      "bannerText": "Sie haben Support-Zugang zu {{name}} bis {{date}}.",
+      "errors": {
+        "forbidden": "Sie dürfen diesen Support-Zugang nicht ändern.",
+        "notActive": "Dieser Support-Zugang ist bereits beendet.",
+        "limitReached": "Der Support-Zugang hat bereits die maximale Dauer.",
+        "generic": "Der Support-Zugang konnte nicht geändert werden. Bitte versuchen Sie es erneut."
+      },
+      "manage": "Support-Zugriff",
+      "manageTitle": "Support-Zugriff auf {{name}}",
+      "manageDescription": "Netzwerkmitarbeitende, die zeitlich begrenzt in dieser Organisation arbeiten können.",
+      "noActive": "Niemand hat Support-Zugriff auf diese Organisation."
     }
   },
   "login": {
@@ -2021,6 +2077,24 @@
         "organizationDeleted": {
           "title": "Organisation gelöscht",
           "description": "Die Organisation '{{organization_name}}' wurde mit ihren Inhalten und Bildschirmen gelöscht."
+        },
+        "supportAccessGranted": {
+          "title": "Support-Zugang gewährt",
+          "description": "{{user_name}} hat Support-Zugang zu {{organization_name}} bis {{expires_at}}.",
+          "titleSelf": "Support-Zugang gewährt",
+          "descriptionSelf": "Sie haben Support-Zugang zu {{organization_name}} bis {{expires_at}}."
+        },
+        "supportAccessExtended": {
+          "title": "Support-Zugang verlängert",
+          "description": "Der Support-Zugang von {{user_name}} zu {{organization_name}} gilt jetzt bis {{expires_at}}.",
+          "titleSelf": "Ihr Support-Zugang wurde verlängert",
+          "descriptionSelf": "Ihr Support-Zugang zu {{organization_name}} gilt jetzt bis {{expires_at}}."
+        },
+        "supportAccessEnded": {
+          "title": "Support-Zugang beendet",
+          "description": "Der Support-Zugang von {{user_name}} zu {{organization_name}} ist beendet.",
+          "titleSelf": "Ihr Support-Zugang ist beendet",
+          "descriptionSelf": "Ihr Support-Zugang zu {{organization_name}} ist beendet."
         }
       }
     }
@@ -2208,9 +2282,7 @@
     },
     "noOrganizations": {
       "title": "Keine Organisationen",
-      "description": "Sie gehören noch keiner Organisation in diesem Netzwerk an. Bitte kontaktieren Sie Ihren Netzwerkadministrator, um Zugang zu erhalten.",
-      "networkAdminDescription": "Sie gehören noch keiner Organisation an. Als Netzwerkadministrator können Sie Organisationen erstellen und Personen dazu einladen, auch sich selbst.",
-      "manageOrganizations": "Organisationen verwalten"
+      "description": "Sie gehören noch keiner Organisation in diesem Netzwerk an. Bitte kontaktieren Sie Ihren Netzwerkadministrator, um Zugang zu erhalten."
     }
   },
   "aspectRatio": {

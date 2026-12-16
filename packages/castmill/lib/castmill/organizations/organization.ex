@@ -58,6 +58,8 @@ defmodule Castmill.Organizations.Organization do
     has_many(:medias, Castmill.Resources.Media)
 
     many_to_many(:users, Castmill.Accounts.User,
+      # membership-scope: all (unfiltered association; use
+      # Organizations.list_users/1 to read members)
       join_through: "organizations_users",
       on_replace: :delete
     )
@@ -79,6 +81,7 @@ defmodule Castmill.Organizations.Organization do
       :onboarding_completed
     ])
     |> validate_required([:name, :network_id])
+    |> validate_network()
     |> validate_inclusion(:default_role, [
       :admin,
       :manager,
@@ -99,6 +102,29 @@ defmodule Castmill.Organizations.Organization do
       error_key: :name,
       message: "has already been taken"
     )
+  end
+
+  # An organization's network is set when it is created and never changes,
+  # and its parent is in the same network: access held in a parent reaches
+  # its sub-organizations, so they must not reach across networks.
+  defp validate_network(changeset) do
+    network_id = get_field(changeset, :network_id)
+    parent_id = get_change(changeset, :organization_id)
+
+    cond do
+      changeset.data.__meta__.state == :loaded and changed?(changeset, :network_id) ->
+        add_error(changeset, :network_id, "cannot be changed")
+
+      parent_id &&
+          Castmill.Repo.one(
+            from(o in __MODULE__, where: o.id == ^parent_id, select: o.network_id)
+          ) !=
+            network_id ->
+        add_error(changeset, :organization_id, "must be in the same network")
+
+      true ->
+        changeset
+    end
   end
 
   # Private function to automatically populate name_lower from name

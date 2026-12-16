@@ -13,16 +13,29 @@ import {
   tableCardLabels,
 } from '@castmill/ui-common';
 import { store, setStore } from '../../store/store';
-import { addonRoleItems } from '../../utils/addon-access';
+import { isNetworkStaff } from '../../utils/network-staff';
+import { organizationRoleItems } from '../../utils/organization-roles';
 import { PermissionButton } from '../../components/permission-button/permission-button';
 import { usePermissions } from '../../hooks/usePermissions';
-import { BsCheckLg } from 'solid-icons/bs';
+import {
+  BsCheckLg,
+  BsClockHistory,
+  BsPersonCheck,
+  BsXCircle,
+} from 'solid-icons/bs';
 import { AiOutlineDelete } from 'solid-icons/ai';
 import {
   memberCard,
   memberDisplayName,
 } from '../../components/entity-cards/member-card';
-import { createEffect, createMemo, createSignal, Show } from 'solid-js';
+import {
+  createComputed,
+  createEffect,
+  createMemo,
+  createSignal,
+  on,
+  Show,
+} from 'solid-js';
 import { User } from '../../interfaces/user.interface';
 import { OrganizationsService } from '../../services/organizations.service';
 import { OrganizationInviteForm } from './organization-invite-form';
@@ -33,23 +46,36 @@ import { useI18n } from '../../i18n';
 import { getUser } from '../../components/auth';
 import { useNavigate } from '@solidjs/router';
 import styles from './organization-page.module.scss';
+import {
+  SupportAccessService,
+  SupportAccessOverview,
+  SupportGrant,
+} from '../../services/support-access.service';
+import { SupportBadge } from '../../components/support-access/support-badge';
+import { SupportExtendForm } from '../../components/support-access/support-extend-form';
+import supportStyles from '../../components/support-access/support-access.module.scss';
+import { supportAccessErrorMessage } from '../../utils/support-access';
+import { useDialogSession } from '../../hooks/useDialogSession';
+import { reloadAfterLeaving } from '../../utils/organization-membership';
+import { pinAuthSession } from '../../components/auth-session';
+import {
+  type OrganizationConfirmationTarget,
+  useOrganizationConfirmation,
+} from '../../hooks/useOrganizationConfirmation';
 
-const [data, setData] = createSignal<
-  { user: User; user_id: string; role: string; expires_at?: string | null }[]
->([], {
+type MemberRow = {
+  user: User;
+  user_id: string;
+  role: string;
+  expires_at?: string | null;
+  /** Network staff with time-limited support access. */
+  support?: boolean;
+  support_grant_id?: string | null;
+};
+
+const [data, setData] = createSignal<MemberRow[]>([], {
   equals: false,
 });
-
-const [currentMember, setCurrentMember] = createSignal<{
-  user: User;
-  role: string;
-}>();
-const [showAddMemberDialog, setShowAddMemberDialog] = createSignal(false);
-const [showConfirmDialogMultiple, setShowConfirmDialogMultiple] =
-  createSignal(false);
-
-const [showConfirmDialog, setShowConfirmDialog] = createSignal(false);
-const [showLeaveWarningDialog, setShowLeaveWarningDialog] = createSignal(false);
 
 const [selectedMembers, setSelectedMembers] = createSignal(new Set<string>());
 const [selectedMembersMap, setSelectedMembersMap] = createSignal(
@@ -90,7 +116,7 @@ export const OrganizationMembersView = (props: {
   organizationName: string;
   onRemove: (member: User) => void;
 }) => {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const cardLabels = tableCardLabels(t);
   const { canPerformAction } = usePermissions();
   const toast = useToast();
@@ -123,31 +149,129 @@ export const OrganizationMembersView = (props: {
     return message;
   };
 
-  const addMember = () => {
-    setShowAddMemberDialog(true);
+  const currentUser = getUser();
+
+  // Every dialog pins the organization it was opened for: the selected
+  // organization (and so these props) can change while it is open.
+  const organization = () => ({
+    id: props.organizationId,
+    name: props.organizationName,
+  });
+  const invitation = useOrganizationConfirmation(organization);
+  const memberRemoval = useOrganizationConfirmation<User>(organization);
+  const membersRemoval =
+    useOrganizationConfirmation<{ id: string; name: string }[]>(organization);
+  const grantEnd = useOrganizationConfirmation<SupportGrant>(organization);
+  // The leaving member's id.
+  const leaveWarning = useOrganizationConfirmation<string>(organization);
+
+  // Support access of network staff: active grants and what the user may
+  // do with them (extend, end, make permanent).
+  const [support, setSupport] = createSignal<SupportAccessOverview | null>(
+    null
+  );
+  // The limits are those of the grant's organization, which the overview
+  // stops holding once another organization is selected.
+  const grantExtension = useOrganizationConfirmation<{
+    grant: SupportGrant;
+    limits: SupportAccessOverview['limits'];
+  }>(organization);
+  const grantConversion =
+    useOrganizationConfirmation<SupportGrant>(organization);
+  const [convertRole, setConvertRole] = createSignal('member');
+  const [savingGrant, setSavingGrant] = createSignal(false);
+  // A grant dialog's session ends when it closes or shows another grant.
+  const grantDialog = useDialogSession(() => [
+    grantExtension.target(),
+    grantConversion.target(),
+    grantEnd.target(),
+  ]);
+
+  const grantFor = (item: MemberRow) =>
+    item.support
+      ? support()?.active.find((grant) => grant.id === item.support_grant_id)
+      : undefined;
+  const supportAllows = (
+    item: MemberRow,
+    action: keyof SupportAccessOverview['permissions']
+  ) => !!grantFor(item) && !!support()?.permissions[action];
+
+  // Each loader keeps only its latest response for the organization shown:
+  // the view stays mounted when the user switches organizations.
+  // Returns a `begin()` whose check turns false once a newer request starts,
+  // the organization changes or the view unmounts.
+  const latestRequests = () => {
+    const requests = useDialogSession(() => props.organizationId);
+    return () => {
+      requests.end();
+      return requests.begin();
+    };
+  };
+  const beginSupportRequest = latestRequests();
+  const beginUsersQuotaRequest = latestRequests();
+  const beginMembersRequest = latestRequests();
+
+  const loadSupport = async () => {
+    const isCurrent = beginSupportRequest();
+    let overview: SupportAccessOverview | null;
+    try {
+      overview = await SupportAccessService.get(props.organizationId);
+    } catch {
+      overview = null;
+    }
+    if (isCurrent()) setSupport(overview);
   };
 
-  const currentUser = getUser();
+  // Runs a support grant change, then reloads the members.
+  const updateGrant = async (
+    change: () => Promise<unknown>,
+    successKey: string,
+    grant: SupportGrant
+  ) => {
+    const isCurrent = grantDialog.begin();
+    setSavingGrant(true);
+    try {
+      await change();
+      toast.success(t(successKey, { name: grant.user_name ?? '' }));
+      // Leave a dialog opened since then (and its input) alone.
+      if (isCurrent()) {
+        grantExtension.close();
+        grantConversion.close();
+        grantEnd.close();
+      }
+      refreshData();
+    } catch (error) {
+      toast.error(supportAccessErrorMessage(t, error));
+    } finally {
+      setSavingGrant(false);
+    }
+  };
 
   // A memo: addon roles arrive with the permissions, which can load after
   // this view mounts.
-  const roleItems = createMemo(() => [
-    { name: t('organization.roleAdmin'), value: 'admin' },
-    { name: t('organization.roleManager'), value: 'manager' },
-    { name: t('organization.roleEditor'), value: 'editor' },
-    { name: t('organization.rolePublisher'), value: 'publisher' },
-    { name: t('organization.roleDeviceManager'), value: 'device_manager' },
-    { name: t('organization.roleMember'), value: 'member' },
-    { name: t('organization.roleGuest'), value: 'guest' },
-    ...addonRoleItems(store.permissions?.addonRoles, t),
-  ]);
+  const roleItems = createMemo(() =>
+    organizationRoleItems(t, store.permissions?.addonRoles)
+  );
+
+  // Members whose role change is in flight: their dropdown is disabled, so
+  // two unordered requests cannot leave a role other than the one shown.
+  const [savingRoles, setSavingRoles] = createSignal<ReadonlySet<string>>(
+    new Set()
+  );
+  const setSavingRole = (memberId: string, saving: boolean) =>
+    setSavingRoles((current) => {
+      const next = new Set(current);
+      if (saving) next.add(memberId);
+      else next.delete(memberId);
+      return next;
+    });
 
   const handleRoleChange = async (
     memberId: string,
     memberName: string,
     newRole: string | null
   ) => {
-    if (!newRole) return;
+    if (!newRole || savingRoles().has(memberId)) return;
 
     if (!canPerformAction('organizations', 'update')) {
       toast.error(
@@ -157,6 +281,7 @@ export const OrganizationMembersView = (props: {
       return;
     }
 
+    setSavingRole(memberId, true);
     try {
       await OrganizationsService.updateMemberRole(
         props.organizationId,
@@ -174,6 +299,8 @@ export const OrganizationMembersView = (props: {
           ? error.message
           : t('organization.errors.updateRoleFailed');
       toast.error(errorMessage);
+    } finally {
+      setSavingRole(memberId, false);
     }
   };
 
@@ -210,10 +337,21 @@ export const OrganizationMembersView = (props: {
     const isCurrentUser = item.user_id === currentUser?.id;
     const canUpdate = canPerformAction('organizations', 'update');
 
+    const roleLabel = () =>
+      roleItems().find((r) => r.value === item.role)?.name || item.role;
+
+    // A support member's role is fixed by the grant.
+    if (item.support) {
+      return (
+        <span class={styles.supportRole}>
+          <span>{roleLabel()}</span>
+          <SupportBadge expiresAt={item.expires_at} />
+        </span>
+      );
+    }
+
     // Disable role change for current user or if no permission
     if (isCurrentUser || !canUpdate) {
-      const roleLabel = () =>
-        roleItems().find((r) => r.value === item.role)?.name || item.role;
       return <span>{roleLabel()}</span>;
     }
 
@@ -225,6 +363,7 @@ export const OrganizationMembersView = (props: {
         value={item.role}
         id={`member-role-${item.user_id}`}
         name="member_role"
+        disabled={savingRoles().has(item.user_id)}
         onSelectChange={(value: string | null) =>
           handleRoleChange(item.user_id, item.user.name, value)
         }
@@ -265,9 +404,39 @@ export const OrganizationMembersView = (props: {
     },
   ];
 
+  // Member rows are typed as users by TableView.
   const actions = [
     {
+      icon: BsClockHistory,
+      label: t('organization.supportAccess.extend'),
+      hidden: (item: any) => !supportAllows(item, 'extend'),
+      handler: (item: any) =>
+        grantExtension.open({
+          grant: grantFor(item)!,
+          limits: support()!.limits,
+        }),
+    },
+    {
+      icon: BsPersonCheck,
+      label: t('organization.supportAccess.makePermanent'),
+      hidden: (item: any) => !supportAllows(item, 'convert'),
+      handler: (item: any) => {
+        setConvertRole('member');
+        grantConversion.open(grantFor(item)!);
+      },
+    },
+    {
+      icon: BsXCircle,
+      label: t('organization.supportAccess.end'),
+      hidden: (item: any) =>
+        // The support person leaves with "Leave organization" below.
+        item.user_id === currentUser?.id || !supportAllows(item, 'end'),
+      handler: (item: any) => grantEnd.open(grantFor(item)!),
+    },
+    {
       icon: AiOutlineDelete,
+      // Support access ends with "End access" instead.
+      hidden: (item: any) => !!item.support,
       handler: (item: any) => {
         if (!canPerformAction('organizations', 'delete')) {
           toast.error(
@@ -276,19 +445,19 @@ export const OrganizationMembersView = (props: {
           );
           return;
         }
-        setCurrentMember(item);
-        setShowConfirmDialog(true);
+        memberRemoval.open(item.user);
       },
       label: t('common.remove'),
     },
   ];
 
   const fetchData = async (opts: FetchDataOptions) => {
+    const isCurrent = beginMembersRequest();
     const result = await OrganizationsService.fetchMembers(
       props.organizationId,
       opts
     );
-    setData(result.data);
+    if (isCurrent()) setData(result.data);
     return result;
   };
 
@@ -306,33 +475,52 @@ export const OrganizationMembersView = (props: {
   };
 
   const loadUsersQuota = async () => {
+    const isCurrent = beginUsersQuotaRequest();
+    let quota: ResourceQuota | null;
     try {
       const usage = await QuotasService.getQuotaUsage(props.organizationId);
-      setUsersQuota(usage?.users || null);
+      quota = usage?.users || null;
     } catch {
-      setUsersQuota(null);
+      quota = null;
     }
+    if (isCurrent()) setUsersQuota(quota);
   };
+
+  // Never show the previous organization's members, quota or grants.
+  createComputed(
+    on(
+      () => props.organizationId,
+      () => {
+        setData([]);
+        setUsersQuota(null);
+        setSupport(null);
+      },
+      { defer: true }
+    )
+  );
 
   const refreshData = () => {
     if (tableViewRef) {
       tableViewRef.reloadData();
     }
     loadUsersQuota();
+    loadSupport();
   };
 
   createEffect(() => {
     refreshData();
   });
 
-  const confirmRemoveMemberFromOrganization = async (member?: User) => {
-    if (!member) {
+  const confirmRemoveMemberFromOrganization = async () => {
+    const target = memberRemoval.target();
+    if (!target) {
       return;
     }
+    const { organization, item: member } = target;
 
     try {
       await OrganizationsService.removeMemberFromOrganization(
-        props.organizationId,
+        organization.id,
         member.id
       );
 
@@ -340,7 +528,7 @@ export const OrganizationMembersView = (props: {
       toast.success(
         t('organization.messages.memberRemoved', { name: member.name })
       );
-      setShowConfirmDialog(false);
+      memberRemoval.close();
     } catch (error) {
       const errorMessage = resolveRemoveMemberError(error);
       toast.error(errorMessage);
@@ -348,19 +536,24 @@ export const OrganizationMembersView = (props: {
   };
 
   const confirmRemoveMultipleMembersFromOrganization = async () => {
+    const target = membersRemoval.target();
+    if (!target) {
+      return;
+    }
+
     try {
       await Promise.all(
-        Array.from(selectedMembers()).map((memberId) =>
+        target.item.map((member) =>
           OrganizationsService.removeMemberFromOrganization(
-            props.organizationId,
-            memberId
+            target.organization.id,
+            member.id
           )
         )
       );
 
       refreshData();
       toast.success(t('organization.messages.membersRemoved'));
-      setShowConfirmDialogMultiple(false);
+      membersRemoval.close();
       setSelectedMembersMap(new Map());
     } catch (error) {
       const errorMessage = resolveRemoveMemberError(error);
@@ -369,33 +562,42 @@ export const OrganizationMembersView = (props: {
   };
 
   const handleLeaveOrganizationClick = () => {
-    // Check if this is the user's last organization
-    const totalOrganizations = store.organizations.data.length;
-
-    if (totalOrganizations <= 1) {
-      // Show warning dialog - this will effectively delete the account
-      setShowLeaveWarningDialog(true);
-    } else {
-      // Safe to leave - user has other organizations
-      leaveOrganization();
-    }
-  };
-
-  const leaveOrganization = async () => {
     const membership = currentMembership();
     if (!membership) {
       return;
     }
+    // Check if this is the user's last organization
+    const totalOrganizations = store.organizations.data.length;
 
+    // Ending support access never deletes the account.
+    if (totalOrganizations <= 1 && !membership.support) {
+      // Show warning dialog - this will effectively delete the account
+      leaveWarning.open(membership.user_id);
+    } else {
+      // Safe to leave - user has other organizations
+      leaveOrganization({
+        organization: organization(),
+        item: membership.user_id,
+      });
+    }
+  };
+
+  const leaveOrganization = async ({
+    organization,
+    item: userId,
+  }: OrganizationConfirmationTarget<string>) => {
+    const sessionCurrent = pinAuthSession();
     try {
       await OrganizationsService.removeMemberFromOrganization(
-        props.organizationId,
-        membership.user_id
+        organization.id,
+        userId
       );
+      // Signed out (or in as someone else) meanwhile: nothing left to do.
+      if (!sessionCurrent()) return;
 
       toast.success(
         t('organization.messages.leftOrganization', {
-          name: props.organizationName,
+          name: organization.name,
         })
       );
 
@@ -407,28 +609,27 @@ export const OrganizationMembersView = (props: {
         return;
       }
 
-      const updatedOrganizations = await OrganizationsService.getAll(user.id);
-
-      // Update store with new organizations list
-      setStore('organizations', {
-        data: updatedOrganizations,
-        loaded: true,
-        loading: false,
-        selectedId: null,
-        selectedName: '',
-      });
+      const updatedOrganizations = await reloadAfterLeaving(
+        organization.id,
+        sessionCurrent
+      );
+      if (!updatedOrganizations) return;
 
       // Navigate to another organization or login page
       if (updatedOrganizations.length > 0) {
         // Navigate to the first available organization
         const nextOrg = updatedOrganizations[0];
         navigate(`/org/${nextOrg.id}`, { replace: true });
+      } else if (isNetworkStaff()) {
+        // Network staff keep working from the network's organizations.
+        navigate('/network/organizations', { replace: true });
       } else {
         // User has no organizations left - redirect to login with message
         toast.info(t('organization.messages.noOrganizationsRemaining'));
         navigate('/login', { replace: true });
       }
     } catch (error) {
+      if (!sessionCurrent()) return;
       const errorMessage = resolveRemoveMemberError(error);
       toast.error(errorMessage);
     }
@@ -436,73 +637,75 @@ export const OrganizationMembersView = (props: {
 
   return (
     <>
-      <Show when={showAddMemberDialog()}>
-        <Modal
-          title={t('organization.inviteMember')}
-          description={`Add a new member to the organization ${props.organizationName}`}
-          onClose={() => setShowAddMemberDialog(false)}
-        >
-          <OrganizationInviteForm
-            organizationId={props.organizationId}
-            onSubmit={async (email, role, membershipDurationSeconds) => {
-              try {
-                await OrganizationsService.inviteUser(
-                  store.organizations.selectedId!,
-                  email,
-                  role,
-                  membershipDurationSeconds
-                );
+      <Show when={invitation.target()}>
+        {(target) => (
+          <Modal
+            title={t('organization.inviteMember')}
+            description={`Add a new member to the organization ${target().organization.name}`}
+            onClose={invitation.close}
+          >
+            <OrganizationInviteForm
+              organizationId={target().organization.id}
+              onSubmit={async (email, role, membershipDurationSeconds) => {
+                try {
+                  await OrganizationsService.inviteUser(
+                    target().organization.id,
+                    email,
+                    role,
+                    membershipDurationSeconds
+                  );
 
-                refreshData();
-                toast.success(
-                  t('organization.messages.invitationSent', { email })
-                );
-                setShowAddMemberDialog(false);
-              } catch (error) {
-                if (error instanceof HttpError) {
-                  const normalizedMessage =
-                    error.message === 'role: is invalid'
-                      ? t('organization.errors.invalidRole')
-                      : error.message === 'invitation_busy'
-                        ? t('organization.errors.invitationBusy', { email })
-                        : error.message === 'quota_exceeded'
-                          ? t('organization.errors.membersQuotaExceeded')
-                          : error.message;
+                  refreshData();
+                  toast.success(
+                    t('organization.messages.invitationSent', { email })
+                  );
+                  invitation.close();
+                } catch (error) {
+                  if (error instanceof HttpError) {
+                    const normalizedMessage =
+                      error.message === 'role: is invalid'
+                        ? t('organization.errors.invalidRole')
+                        : error.message === 'invitation_busy'
+                          ? t('organization.errors.invitationBusy', { email })
+                          : error.message === 'quota_exceeded'
+                            ? t('organization.errors.membersQuotaExceeded')
+                            : error.message;
 
-                  toast.error(normalizedMessage);
-                  return;
+                    toast.error(normalizedMessage);
+                    return;
+                  }
+
+                  toast.error((error as Error).message);
                 }
-
-                toast.error((error as Error).message);
-              }
-            }}
-          />
-        </Modal>
+              }}
+            />
+          </Modal>
+        )}
       </Show>
 
       <ConfirmDialog
-        show={showConfirmDialog()}
+        show={!!memberRemoval.target()}
         title={t('organization.dialogs.removeMemberTitle')}
         message={t('organization.dialogs.removeMemberMessage', {
-          name: currentMember()?.user?.name || '',
+          name: memberRemoval.target()?.item.name || '',
         })}
-        onClose={() => setShowConfirmDialog(false)}
-        onConfirm={() =>
-          confirmRemoveMemberFromOrganization(currentMember()?.user)
-        }
+        onClose={memberRemoval.close}
+        onConfirm={confirmRemoveMemberFromOrganization}
       />
 
       <ConfirmDialog
-        show={showConfirmDialogMultiple()}
+        show={!!membersRemoval.target()}
         title={t('organization.dialogs.removeMembersTitle')}
         message={t('organization.dialogs.removeMembersMessage')}
-        onClose={() => setShowConfirmDialogMultiple(false)}
-        onConfirm={() => confirmRemoveMultipleMembersFromOrganization()}
+        onClose={membersRemoval.close}
+        onConfirm={confirmRemoveMultipleMembersFromOrganization}
       >
         <div style="margin: 1.5em; line-height: 1.5em;">
-          {Array.from(selectedMembersMap().values()).map((member) => {
-            return <div>{`- ${member.user.name}`}</div>;
-          })}
+          {(membersRemoval.target()?.item ?? [])
+            .filter((member) => member.name)
+            .map((member) => {
+              return <div>{`- ${member.name}`}</div>;
+            })}
         </div>
       </ConfirmDialog>
 
@@ -529,7 +732,7 @@ export const OrganizationMembersView = (props: {
                 resource="organizations"
                 action="create"
                 label={() => t('organization.inviteMember')}
-                onClick={addMember}
+                onClick={() => invitation.open(true)}
                 icon={BsCheckLg}
                 color="primary"
                 forceDisabled={membersFull()}
@@ -548,7 +751,14 @@ export const OrganizationMembersView = (props: {
           <button
             class="selection-action-btn danger"
             disabled={!canPerformAction('organizations', 'delete')}
-            onClick={() => setShowConfirmDialogMultiple(true)}
+            onClick={() =>
+              membersRemoval.open(
+                Array.from(selectedMembers()).map((id) => ({
+                  id,
+                  name: selectedMembersMap().get(id)?.user.name ?? '',
+                }))
+              )
+            }
           >
             <AiOutlineDelete />
             {t('common.remove')}
@@ -591,14 +801,123 @@ export const OrganizationMembersView = (props: {
         </div>
       </Show>
 
+      <Show when={grantExtension.target()}>
+        {(target) => (
+          <Modal
+            title={t('organization.supportAccess.extendTitle')}
+            description={t('organization.supportAccess.extendDescription', {
+              name: target().item.grant.user_name ?? '',
+              max: tp(
+                'organization.supportAccess.days',
+                target().item.limits.max_days
+              ),
+            })}
+            onClose={grantExtension.close}
+          >
+            <SupportExtendForm
+              limits={target().item.limits}
+              saving={savingGrant()}
+              onCancel={grantExtension.close}
+              onExtend={(days) =>
+                updateGrant(
+                  () =>
+                    SupportAccessService.extend(
+                      target().organization.id,
+                      target().item.grant.id,
+                      days
+                    ),
+                  'organization.supportAccess.extendSuccess',
+                  target().item.grant
+                )
+              }
+            />
+          </Modal>
+        )}
+      </Show>
+
+      <Show when={grantConversion.target()}>
+        {(target) => (
+          <Modal
+            title={t('organization.supportAccess.makePermanentTitle')}
+            description={t(
+              'organization.supportAccess.makePermanentDescription',
+              { name: target().item.user_name ?? '' }
+            )}
+            onClose={grantConversion.close}
+          >
+            <div class={supportStyles.form}>
+              <Dropdown
+                id="support-convert-role"
+                name="support_convert_role"
+                label={t('common.role')}
+                items={roleItems()}
+                value={convertRole()}
+                onSelectChange={(value: string | null) => {
+                  if (value) setConvertRole(value);
+                }}
+              />
+              <div class={supportStyles.actions} data-modal-actions>
+                <Button
+                  label={t('organization.supportAccess.makePermanent')}
+                  color="success"
+                  disabled={savingGrant()}
+                  onClick={() =>
+                    updateGrant(
+                      () =>
+                        SupportAccessService.convert(
+                          target().organization.id,
+                          target().item.id,
+                          convertRole()
+                        ),
+                      'organization.supportAccess.makePermanentSuccess',
+                      target().item
+                    )
+                  }
+                />
+                <Button
+                  label={t('common.cancel')}
+                  color="secondary"
+                  onClick={grantConversion.close}
+                />
+              </div>
+            </div>
+          </Modal>
+        )}
+      </Show>
+
       <ConfirmDialog
-        show={showLeaveWarningDialog()}
+        show={!!grantEnd.target()}
+        title={t('organization.supportAccess.endTitle')}
+        message={t('organization.supportAccess.endConfirmation', {
+          name: grantEnd.target()?.item.user_name ?? '',
+        })}
+        confirmLabel={t('organization.supportAccess.end')}
+        cancelLabel={t('common.cancel')}
+        onClose={grantEnd.close}
+        onConfirm={() => {
+          const target = grantEnd.target();
+          if (target && !savingGrant())
+            updateGrant(
+              () =>
+                SupportAccessService.end(
+                  target.organization.id,
+                  target.item.id
+                ),
+              'organization.supportAccess.endSuccess',
+              target.item
+            );
+        }}
+      />
+
+      <ConfirmDialog
+        show={!!leaveWarning.target()}
         title={t('organization.leaveLastOrganizationWarningTitle')}
         message={t('organization.leaveLastOrganizationWarningMessage')}
-        onClose={() => setShowLeaveWarningDialog(false)}
+        onClose={leaveWarning.close}
         onConfirm={() => {
-          setShowLeaveWarningDialog(false);
-          leaveOrganization();
+          const target = leaveWarning.target();
+          leaveWarning.close();
+          if (target) leaveOrganization(target);
         }}
       />
     </>

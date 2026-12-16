@@ -22,13 +22,15 @@ defmodule CastmillWeb.AndromoteRelaySocket do
     case Andromote.verify_relay_token_with_root(params["token"]) do
       {:ok, session, role, user_id, is_root} ->
         case authorized_deadline(session, role, user_id, is_root) do
-          {:ok, expires_at} ->
+          {:ok, expires_at, deadline} ->
             {:ok,
              %{
                session: session,
                role: role,
                user_id: user_id,
+               is_root: is_root,
                membership_expires_at: expires_at,
+               membership_deadline: deadline,
                ip: peer_ip(connect_info),
                handle: nil,
                early: []
@@ -45,9 +47,18 @@ defmodule CastmillWeb.AndromoteRelaySocket do
 
   @impl true
   def init(state) do
-    if state.membership_expires_at do
-      delay = max(DateTime.diff(state.membership_expires_at, DateTime.utc_now(), :millisecond), 0)
-      Process.send_after(self(), :membership_expired, delay)
+    schedule_expiry(state.membership_expires_at, state.membership_deadline)
+
+    # A viewer's access ends with a membership or support grant before its
+    # expiry too (removal, revocation), or changes with its role or expiry,
+    # or with a membership that starts:
+    # `Organizations.broadcast_membership_ended/2`,
+    # `broadcast_membership_changed/2` and `broadcast_membership_started/2`
+    # tell this process, which checks the access again. The check is repeated
+    # once here, so a membership that ended since `connect/1` is not missed.
+    if watch_memberships?(state) do
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "users:#{state.user_id}")
+      send(self(), :reauthorize)
     end
 
     send(self(), :attach)
@@ -99,7 +110,30 @@ defmodule CastmillWeb.AndromoteRelaySocket do
       else: {:push, {:binary, frame}, state}
   end
 
-  def handle_info(:membership_expired, state), do: {:stop, :normal, state}
+  # Reauthorization can move the deadline (later, or none), so a timer set
+  # for an earlier deadline is stale and is ignored.
+  def handle_info(
+        {:membership_expired, expires_at},
+        %{membership_expires_at: expires_at} = state
+      ),
+      do: {:stop, :normal, state}
+
+  def handle_info({:membership_expired, _stale}, state), do: {:ok, state}
+
+  # A membership started (support access granted, an invitation accepted),
+  # ended, or its role or expiry changed (support access extended or
+  # converted, role updated): the access and deadline are checked again. A
+  # viewer authorized without an expiry (e.g. an explicit grant) who then
+  # gets a temporary membership is limited by it from then on, as
+  # `Organizations.has_access/4` is.
+  def handle_info({event, _organization_id}, state)
+      when event in [:membership_started, :membership_ended, :membership_changed],
+      do: reauthorize(state)
+
+  def handle_info(:reauthorize, state), do: reauthorize(state)
+
+  # The viewer's account was blocked (`SessionUtils.disconnect_user/1`).
+  def handle_info(:access_revoked, state), do: reauthorize(state)
 
   def handle_info({:andromote_relay, :close, frame}, state), do: close(frame, state)
 
@@ -140,11 +174,39 @@ defmodule CastmillWeb.AndromoteRelaySocket do
     {:push, {:binary, frame}, %{state | handle: nil}}
   end
 
-  defp authorized_deadline(_session, "device", _user_id, _is_root), do: {:ok, nil}
+  defp schedule_expiry(nil, _deadline), do: :ok
+
+  defp schedule_expiry(expires_at, deadline) do
+    delay = max(deadline - System.monotonic_time(:millisecond), 0)
+    Process.send_after(self(), {:membership_expired, expires_at}, delay)
+  end
+
+  defp watch_memberships?(state), do: state.role == "viewer" and not state.is_root
+
+  # Access may come from a membership in another organization of the line
+  # (see `organization_deadline/3`), so any ended membership is checked.
+  defp reauthorize(state) do
+    case authorized_deadline(state.session, state.role, state.user_id, state.is_root) do
+      {:ok, expires_at, _deadline} when expires_at == state.membership_expires_at ->
+        {:ok, state}
+
+      {:ok, expires_at, deadline} ->
+        schedule_expiry(expires_at, deadline)
+        {:ok, %{state | membership_expires_at: expires_at, membership_deadline: deadline}}
+
+      :expired ->
+        close(Relay.system_frame(%{t: "ended", reason: "revoked"}), state)
+    end
+  end
+
+  # `{:ok, expires_at, deadline}`: the database-clock expiry (nil: none) and
+  # the same instant on this node's monotonic clock (milliseconds), measured
+  # from the database clock, so the node's wall clock never decides expiry.
+  defp authorized_deadline(_session, "device", _user_id, _is_root), do: {:ok, nil, nil}
 
   defp authorized_deadline(%{user_id: user_id}, "viewer", user_id, true)
        when not is_nil(user_id),
-       do: {:ok, nil}
+       do: {:ok, nil, nil}
 
   defp authorized_deadline(
          %{user_id: user_id, organization_id: org_id} = session,
@@ -157,8 +219,7 @@ defmodule CastmillWeb.AndromoteRelaySocket do
     # is: a membership that ends between the check and the deadline lookup
     # still counts, and gives a deadline already past (the relay closes at
     # once) instead of none.
-    %{rows: [[checked_at]]} = Castmill.Repo.query!("SELECT statement_timestamp()")
-    checked_at = DateTime.truncate(checked_at, :second)
+    checked_at = Castmill.Repo.db_now()
 
     authorized =
       case session.device_id do
@@ -175,10 +236,21 @@ defmodule CastmillWeb.AndromoteRelaySocket do
           end
       end
 
-    if authorized, do: organization_deadline(org_id, user_id, checked_at), else: :expired
+    if authorized and not blocked?(user_id),
+      do: organization_deadline(org_id, user_id, checked_at),
+      else: :expired
   end
 
   defp authorized_deadline(_session, _role, _user_id, _is_root), do: :expired
+
+  # A blocked viewer (or a member of a blocked organization) loses remote
+  # access as they lose the dashboard (`SessionUtils.check_user_blocked_status/1`).
+  defp blocked?(user_id) do
+    not match?(
+      {:ok, _},
+      CastmillWeb.SessionUtils.check_user_blocked_status(Castmill.Accounts.get_user(user_id))
+    )
+  end
 
   # Access can come from a membership or a grant in the session's
   # organization, in an organization above it, or in a child of either
@@ -191,17 +263,30 @@ defmodule CastmillWeb.AndromoteRelaySocket do
 
     org_ids = organization_line(org_id, [])
 
-    expires_at =
+    # Sampled before the query, as `statement_timestamp()` is taken when it
+    # starts: a slow query or reply then moves the deadline earlier, never
+    # later.
+    sampled_at = System.monotonic_time(:millisecond)
+
+    # membership-scope: all (judged at the access check's DB instant)
+    {expires_at, db_now} =
       from(ou in Castmill.Organizations.OrganizationsUsers,
         join: o in Castmill.Organizations.Organization,
         on: o.id == ou.organization_id,
         where: ou.user_id == ^user_id and ou.expires_at > ^checked_at,
         where: o.id in ^org_ids or o.organization_id in ^org_ids,
-        select: min(ou.expires_at)
+        select: {min(ou.expires_at), fragment("statement_timestamp()")}
       )
       |> Castmill.Repo.one()
 
-    {:ok, expires_at}
+    case expires_at do
+      nil ->
+        {:ok, nil, nil}
+
+      expires_at ->
+        remaining = DateTime.diff(expires_at, db_now, :millisecond)
+        {:ok, expires_at, sampled_at + remaining}
+    end
   end
 
   # The organization and those above it.
@@ -218,10 +303,10 @@ defmodule CastmillWeb.AndromoteRelaySocket do
     end
   end
 
-  defp expired?(%{membership_expires_at: nil}), do: false
+  defp expired?(%{membership_deadline: nil}), do: false
 
-  defp expired?(%{membership_expires_at: expires_at}),
-    do: DateTime.compare(expires_at, DateTime.utc_now()) != :gt
+  defp expired?(%{membership_deadline: deadline}),
+    do: System.monotonic_time(:millisecond) >= deadline
 
   defp peer_ip(connect_info) do
     case connect_info do

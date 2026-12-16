@@ -1,0 +1,38 @@
+// Forms and lists of support access dialogs.
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 1em;
+  min-width: min(22em, 100%);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.75em;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 1em;
+  min-width: min(28em, 100%);
+}
+
+.empty {
+  margin: 0;
+  color: var(--cm-text-secondary);
+}
+
+.person {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.email {
+  color: var(--cm-text-secondary);
+  font-size: 0.875em;
+}

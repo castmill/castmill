@@ -22,7 +22,12 @@ import type {
   OnboardingProgress,
   OnboardingStep,
 } from '../interfaces/onboarding-progress.interface';
-import type { NetworkSettings, SocialLinks } from '../services/network.service';
+import type {
+  NetworkRole,
+  NetworkSettings,
+  SocialLinks,
+} from '../services/network.service';
+import type { SupportAccessInfo } from '../services/support-access.service';
 
 interface OrganizationLogoState {
   mediaId: number | null;
@@ -53,15 +58,18 @@ interface CastmillStore {
     matrix?: Record<ResourceType, Action[]>;
     /** Roles that addons add, which members can be given. */
     addonRoles?: AddonRole[];
+    /** Set while the user has time-limited support access to the org. */
+    supportAccess?: SupportAccessInfo | null;
   };
 
-  // Network admin state
+  // Network staff state. `isAdmin` is derived from `role`.
   network: {
     loaded: boolean;
     loading: boolean;
     isAdmin: boolean;
     networkId: string | null;
     access?: string;
+    role?: NetworkRole;
   };
 
   // Network settings (loaded for all users, used for footer/topbar branding)

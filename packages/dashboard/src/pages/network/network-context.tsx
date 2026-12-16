@@ -12,7 +12,8 @@ import {
   JSX,
   Show,
 } from 'solid-js';
-import { Button, useToast } from '@castmill/ui-common';
+import { Button } from '@castmill/ui-common';
+import { Navigate } from '@solidjs/router';
 import {
   NetworkService,
   NetworkSettings,
@@ -43,9 +44,14 @@ export const useNetworkContext = (): NetworkContextValue => {
   return ctx;
 };
 
-export const NetworkProvider: Component<{ children: JSX.Element }> = (
-  props
-) => {
+export const NetworkProvider: Component<{
+  children: JSX.Element;
+  /**
+   * The page is open to network managers too. They get no network settings
+   * or stats (admin-only); other pages send them to Organizations.
+   */
+  managerAccess?: boolean;
+}> = (props) => {
   const { t } = useI18n();
   const [loading, setLoading] = createSignal(true);
   const [error, setError] = createSignal<string | null>(null);
@@ -53,15 +59,32 @@ export const NetworkProvider: Component<{ children: JSX.Element }> = (
   const [stats, setStats] = createSignal<NetworkStats | null>(null);
 
   const isNetworkAdmin = () => store.network?.isAdmin ?? false;
+  const isNetworkManager = () => store.network?.role === 'manager';
+  const [managerView, setManagerView] = createSignal(false);
+
+  // The latest load wins: an older answer (e.g. from before a demotion)
+  // must not restore admin-only data.
+  let loadRequest = 0;
 
   const loadNetworkData = async () => {
+    const request = ++loadRequest;
+    const stale = () => request !== loadRequest;
     setLoading(true);
     setError(null);
+    // Data and view from a previous role must not outlive it.
+    setSettings(null);
+    setStats(null);
+    setManagerView(false);
 
     try {
+      if (!isNetworkAdmin() && isNetworkManager()) {
+        setManagerView(true);
+        setError(props.managerAccess ? null : 'manager_only');
+        return;
+      }
+
       if (!isNetworkAdmin()) {
         setError('not_admin');
-        setLoading(false);
         return;
       }
 
@@ -69,25 +92,30 @@ export const NetworkProvider: Component<{ children: JSX.Element }> = (
         NetworkService.getSettings(),
         NetworkService.getStats(),
       ]);
+      if (stale()) return;
 
       setSettings(settingsData);
       setStats(statsData);
     } catch (err) {
+      if (stale()) return;
       console.error('Failed to load network data:', err);
       setError(
         err instanceof Error ? err.message : 'Failed to load network data'
       );
     } finally {
-      setLoading(false);
+      if (!stale()) setLoading(false);
     }
   };
 
   // The admin status loads with the dashboard: on a direct link to a network
-  // page it can still be pending, so wait for it before denying access.
+  // page it can still be pending, so wait for it before denying access. A
+  // role refresh (promotion or demotion) keeps it loaded, so the access
+  // decision also reruns whenever the role changes.
   createEffect(
     on(
-      () => store.network?.loaded,
-      (loaded) => {
+      () =>
+        [store.network?.loaded, isNetworkAdmin(), store.network?.role] as const,
+      ([loaded]) => {
         if (loaded) void loadNetworkData();
       }
     )
@@ -113,7 +141,18 @@ export const NetworkProvider: Component<{ children: JSX.Element }> = (
       </Show>
 
       {/* Error State */}
-      <Show when={!loading() && error() && error() !== 'not_admin'}>
+      <Show when={!loading() && error() === 'manager_only'}>
+        <Navigate href="/network/organizations" />
+      </Show>
+
+      <Show
+        when={
+          !loading() &&
+          error() &&
+          error() !== 'not_admin' &&
+          error() !== 'manager_only'
+        }
+      >
         <div class={styles['error-container']}>
           <div class={styles['error-icon']}>⚠️</div>
           <div class={styles['error-message']}>{error()}</div>
@@ -138,7 +177,9 @@ export const NetworkProvider: Component<{ children: JSX.Element }> = (
       </Show>
 
       {/* Main Content */}
-      <Show when={!loading() && !error() && settings()}>{props.children}</Show>
+      <Show when={!loading() && !error() && (settings() || managerView())}>
+        {props.children}
+      </Show>
     </NetworkContext.Provider>
   );
 };

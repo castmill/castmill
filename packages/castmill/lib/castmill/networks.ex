@@ -65,6 +65,15 @@ defmodule Castmill.Networks do
     |> Repo.all()
   end
 
+  @doc "The server's network when it has exactly one, else `nil`."
+  @spec only_network() :: Network.t() | nil
+  def only_network do
+    case Network.base_query() |> limit(2) |> Repo.all() do
+      [network] -> network
+      _ -> nil
+    end
+  end
+
   def count_networks(%{search: search}) do
     Network.base_query()
     |> QueryHelpers.where_name_like(search)
@@ -380,18 +389,38 @@ defmodule Castmill.Networks do
     :ok
   end
 
-  # Takes the locks in the global order (agents/systems/QUOTAS.md): the
-  # network's organization set (`lock_organization_set/2`) first, then, like
-  # `Organizations.remove_organization/1`: the organizations' feeds, then the
-  # organizations (id order), then the network. Writers lock their feed or
-  # organization before referencing the network (e.g. a designer upload's
-  # record; widget access changes and package installs key-share lock the
-  # organizations and then the network first, `NetworkAccess.lock_network/1`),
-  # so locking the network first could deadlock with them. Rows referencing a
-  # locked organization or the network wait, so none is added after the stored
-  # objects are collected.
+  # Takes the locks in the global order (agents/systems/QUOTAS.md and
+  # SUPPORT-ACCESS.md): the network's organization set
+  # (`lock_organization_set/2`) first, the network row (`NO KEY UPDATE`) and
+  # its networks_users rows, then, like `Organizations.remove_organization/1`:
+  # the organizations' feeds, their active support grants, then the
+  # organizations (id order), and the network `FOR UPDATE` last. Writers lock
+  # their feed or organization before referencing the network (e.g. a
+  # designer upload's record; widget access changes and package installs
+  # key-share lock the organizations and then the network first,
+  # `NetworkAccess.lock_network/1`), so taking the network `FOR UPDATE` first
+  # could deadlock with them (`NO KEY UPDATE` does not conflict with their
+  # `KEY SHARE`). Rows referencing a locked organization or the network wait,
+  # so none is added after the stored objects are collected.
   defp remove_network(network) do
     lock_organization_set([network.id], :exclusive)
+
+    # Role changes, removals and user deletion hold the network row (role
+    # changes, `FOR NO KEY UPDATE`) and networks_users rows while they end
+    # support grants (agents/systems/SUPPORT-ACCESS.md): take them in that
+    # order before the grants. `NO KEY UPDATE` lets writers referencing the
+    # network (`KEY SHARE`, which hold their organizations first) go on.
+    Repo.one(
+      from(n in Network, where: n.id == ^network.id, lock: "FOR NO KEY UPDATE", select: n.id)
+    )
+
+    from(nu in NetworksUsers,
+      where: nu.network_id == ^network.id,
+      order_by: nu.id,
+      lock: "FOR UPDATE",
+      select: nu.id
+    )
+    |> Repo.all()
 
     organizations =
       from(o in Castmill.Organizations.Organization,
@@ -401,15 +430,23 @@ defmodule Castmill.Networks do
 
     feed_ids = Castmill.Organizations.lock_feeds(organizations)
 
+    # Support grant writers hold the grant while their audit event references
+    # the organization: lock the grants (deleted with the network) before the
+    # organizations, as organization deletion does.
+    grant_ids =
+      organizations |> Castmill.SupportAccess.lock_organization_grants() |> Enum.map(& &1.id)
+
     organization_ids =
       organizations |> order_by([o], o.id) |> lock("FOR UPDATE") |> Repo.all()
 
     Repo.one(from(n in Network, where: n.id == ^network.id, lock: "FOR UPDATE", select: n.id))
 
-    # An organization that moved into the network, or a feed created, before
-    # the network was locked is not locked yet: start again, locking it first.
+    # An organization that moved into the network, or a feed or grant
+    # created, before the network was locked is not locked yet: start again,
+    # locking it first.
     if Repo.all(order_by(organizations, [o], o.id)) != organization_ids or
-         Castmill.Organizations.feeds_changed?(organizations, feed_ids),
+         Castmill.Organizations.feeds_changed?(organizations, feed_ids) or
+         Castmill.SupportAccess.other_active_grants?(organizations, grant_ids),
        do: Repo.rollback(:organizations_changed)
 
     widgets =
@@ -554,41 +591,7 @@ defmodule Castmill.Networks do
   end
 
   def promote_to_network_admin(user_id, network_id, actor_id) do
-    Repo.transaction(fn ->
-      case Repo.one(from(n in Network, where: n.id == ^network_id, lock: "FOR UPDATE")) do
-        nil ->
-          Repo.rollback(:network_not_found)
-
-        _network ->
-          if actor_id && !is_network_admin?(actor_id, network_id) do
-            Repo.rollback(:actor_not_admin)
-          else
-            case Repo.one(
-                   from(nu in NetworksUsers,
-                     where: nu.user_id == ^user_id and nu.network_id == ^network_id,
-                     lock: "FOR UPDATE"
-                   )
-                 ) do
-              nil ->
-                case Repo.get(User, user_id) do
-                  nil -> Repo.rollback(:user_not_found)
-                  _user -> Repo.rollback(:user_not_in_network)
-                end
-
-              %NetworksUsers{role: :admin} = membership ->
-                membership
-
-              membership ->
-                case membership
-                     |> NetworksUsers.changeset(%{role: :admin})
-                     |> Repo.update() do
-                  {:ok, updated} -> updated
-                  {:error, changeset} -> Repo.rollback(changeset)
-                end
-            end
-          end
-      end
-    end)
+    set_network_role(user_id, network_id, :admin, actor_id)
   end
 
   @doc """
@@ -603,59 +606,278 @@ defmodule Castmill.Networks do
       {:error, :not_admin}
   """
   def demote_from_network_admin(user_id, network_id, actor_id \\ nil) do
+    if actor_id && actor_id == user_id do
+      {:error, if(is_network_admin?(actor_id, network_id), do: :self, else: :actor_not_admin)}
+    else
+      set_network_role(user_id, network_id, :member, actor_id, only_from: :admin)
+    end
+  end
+
+  @doc """
+  The user's role in the network: `:admin`, `:manager`, `:member` or nil.
+  """
+  def network_role(nil, _network_id), do: nil
+  def network_role(_user_id, nil), do: nil
+
+  def network_role(user_id, network_id) do
+    from(nu in NetworksUsers,
+      where: nu.user_id == ^user_id and nu.network_id == ^network_id,
+      select: nu.role
+    )
+    |> Repo.one()
+  end
+
+  @doc "Whether the user is network staff (admin or manager) of the network."
+  def is_network_staff?(user_id, network_id),
+    do: network_role(user_id, network_id) in [:admin, :manager]
+
+  @doc """
+  Like `network_role/2`, inside the caller's transaction, but locks the
+  user's networks_users row (`FOR SHARE`) until it commits, so a role
+  change or removal (`set_network_role/5`, `remove_user_from_network/2`)
+  waits for it, and it reads the role they committed.
+  """
+  def lock_network_role(user_id, network_id) do
+    from(nu in NetworksUsers,
+      where: nu.user_id == ^user_id and nu.network_id == ^network_id,
+      lock: "FOR SHARE",
+      select: nu.role
+    )
+    |> Repo.one()
+  end
+
+  @doc """
+  Locks all of the user's networks_users rows (`FOR UPDATE`, in network
+  order) inside the caller's transaction, before it touches their support
+  grants (`Castmill.Accounts.delete_user/1`): a role change or removal
+  (`set_network_role/5`, `remove_user_from_network/2`) holds that row while
+  it ends the grants, so taking it first keeps the lock order.
+  """
+  def lock_user_networks(user_id) do
+    from(nu in NetworksUsers,
+      where: nu.user_id == ^user_id,
+      order_by: nu.network_id,
+      lock: "FOR UPDATE",
+      select: nu.network_id
+    )
+    |> Repo.all()
+  end
+
+  @doc "Whether the email (any case) belongs to network staff of the network."
+  def staff_email?(email, network_id) when is_binary(email) do
+    email = email |> String.trim() |> String.downcase()
+
+    Repo.exists?(
+      from(u in User,
+        join: nu in NetworksUsers,
+        on: nu.user_id == u.id,
+        where:
+          nu.network_id == ^network_id and nu.role in [:admin, :manager] and
+            fragment("lower(?)", u.email) == ^email
+      )
+    )
+  end
+
+  def staff_email?(_email, _network_id), do: false
+
+  @doc "The network's staff (admins and managers) with their role, as `{user, role}`."
+  def list_network_staff(network_id) do
+    from(u in User,
+      join: nu in NetworksUsers,
+      on: nu.user_id == u.id,
+      where: nu.network_id == ^network_id and nu.role in [:admin, :manager],
+      order_by: [asc: u.email],
+      select: {u, nu.role}
+    )
+    |> Repo.all()
+  end
+
+  @doc """
+  Sets a network member's role (`:admin`, `:manager` or `:member`).
+
+  `actor_id` (nil for trusted callers) must be a network admin. A network
+  keeps at least one admin, and admins cannot remove their own admin role.
+  A user who stops being network staff loses their support access to the
+  network's organizations in the same transaction.
+  `only_from: role` refuses (`{:error, :not_admin}`) unless the user has
+  that role now.
+
+  Returns `{:ok, %NetworksUsers{}}` or `{:error, reason}`: `:invalid_role`,
+  `:network_not_found`, `:actor_not_admin`, `:user_not_found`,
+  `:user_not_in_network`, `:self`, `:last_admin`, `:not_admin` or
+  `:blocked` (a blocked user cannot become staff).
+  """
+  def set_network_role(user_id, network_id, role, actor_id \\ nil, opts \\ [])
+
+  def set_network_role(user_id, network_id, role, actor_id, opts)
+      when role in [:admin, :manager, :member] do
     Repo.transaction(fn ->
-      case Repo.one(from(n in Network, where: n.id == ^network_id, lock: "FOR UPDATE")) do
-        nil ->
-          Repo.rollback(:network_not_found)
+      # Serializes role changes. NO KEY UPDATE, so rows referencing the
+      # network (a grant inserted while its creator holds this membership
+      # FOR SHARE) do not wait for it: that would deadlock.
+      Repo.one(from(n in Network, where: n.id == ^network_id, lock: "FOR NO KEY UPDATE")) ||
+        Repo.rollback(:network_not_found)
 
-        _network ->
-          if actor_id && !is_network_admin?(actor_id, network_id) do
-            Repo.rollback(:actor_not_admin)
-          else
-            if actor_id == user_id do
-              Repo.rollback(:self)
-            else
-              case Repo.one(
-                     from(nu in NetworksUsers,
-                       where: nu.user_id == ^user_id and nu.network_id == ^network_id,
-                       lock: "FOR UPDATE"
-                     )
-                   ) do
-                nil ->
-                  case Repo.get(User, user_id) do
-                    nil -> Repo.rollback(:user_not_found)
-                    _user -> Repo.rollback(:user_not_in_network)
-                  end
+      membership =
+        lock_role_change(user_id, network_id, actor_id) ||
+          Repo.rollback(
+            if(Repo.get(User, user_id), do: :user_not_in_network, else: :user_not_found)
+          )
 
-                %NetworksUsers{role: :member} ->
-                  Repo.rollback(:not_admin)
+      only_from = Keyword.get(opts, :only_from)
+      if only_from && membership.role != only_from, do: Repo.rollback(:not_admin)
 
-                %NetworksUsers{role: :admin} = membership ->
-                  admin_count =
-                    Repo.aggregate(
-                      from(nu in NetworksUsers,
-                        where: nu.network_id == ^network_id and nu.role == :admin
-                      ),
-                      :count,
-                      :id
-                    )
+      # Read under the lock `block_user/4` takes, so a block and a promotion
+      # never both commit.
+      if role != :member and user_blocked?(user_id), do: Repo.rollback(:blocked)
 
-                  if admin_count <= 1 do
-                    Repo.rollback(:last_admin)
-                  else
-                    membership
-                    |> NetworksUsers.changeset(%{role: :member})
-                    |> Repo.update()
-                    |> case do
-                      {:ok, updated} -> updated
-                      {:error, changeset} -> Repo.rollback(changeset)
-                    end
-                  end
-              end
+      updated =
+        cond do
+          membership.role == role ->
+            membership
+
+          membership.role == :admin and actor_id == user_id ->
+            Repo.rollback(:self)
+
+          membership.role == :admin and count_network_admins(network_id) <= 1 ->
+            Repo.rollback(:last_admin)
+
+          true ->
+            membership
+            |> NetworksUsers.changeset(%{role: role})
+            |> Repo.update()
+            |> case do
+              {:ok, updated} -> updated
+              {:error, changeset} -> Repo.rollback(changeset)
             end
-          end
+        end
+
+      ended_grants =
+        if updated.role in [:admin, :manager],
+          do: [],
+          else: close_staff_grants(user_id, network_id, actor_id)
+
+      {updated, ended_grants}
+    end)
+    |> after_staff_change()
+  end
+
+  def set_network_role(_user_id, _network_id, _role, _actor_id, _opts),
+    do: {:error, :invalid_role}
+
+  @doc """
+  Blocks a user of the network. Network staff (admins and managers) cannot
+  be blocked: change their role to `:member` first, which ends their support
+  access. The user's networks_users row is locked (`FOR UPDATE`, as role
+  changes lock it) and the actor's role checked under that lock, so a
+  concurrent promotion either waits and is refused (`:blocked`) or commits
+  first and the block is refused (`:staff`). The user row is locked before
+  it (`Accounts.lock_user/1`), as invitation acceptance locks them.
+
+  Returns `{:ok, %User{}}` or `{:error, reason}`: `:actor_not_admin`,
+  `:user_not_in_network`, `:staff` or a changeset.
+  """
+  def block_user(user_id, network_id, actor_id, reason) do
+    Repo.transaction(fn ->
+      # The user row before the networks_users rows (the global lock order),
+      # as invitation acceptance takes them.
+      user = Castmill.Accounts.lock_user(user_id)
+
+      membership =
+        lock_role_change(user_id, network_id, actor_id) || Repo.rollback(:user_not_in_network)
+
+      if membership.role != :member, do: Repo.rollback(:staff)
+
+      user
+      |> User.block_changeset(%{blocked_at: DateTime.utc_now(), blocked_reason: reason})
+      |> Repo.update()
+      |> case do
+        {:ok, user} -> user
+        {:error, changeset} -> Repo.rollback(changeset)
       end
     end)
+  end
+
+  defp user_blocked?(user_id),
+    do: Repo.exists?(from(u in User, where: u.id == ^user_id and not is_nil(u.blocked_at)))
+
+  # Locks the user's membership (`FOR UPDATE`) and the actor's
+  # (`FOR SHARE`, `lock_network_role/2`) in row id order, so it forms no
+  # cycle with another transaction locking both, and rolls back with
+  # `:actor_not_admin` unless the actor is an admin by the role it reads
+  # under that lock: a removal or demotion of the actor waits until this
+  # change commits, or refuses it. Returns the user's membership or nil.
+  defp lock_role_change(user_id, network_id, actor_id) do
+    locked =
+      from(nu in NetworksUsers,
+        where:
+          nu.network_id == ^network_id and
+            nu.user_id in ^Enum.reject([user_id, actor_id], &is_nil/1),
+        order_by: nu.id,
+        select: nu.user_id
+      )
+      |> Repo.all()
+      |> Map.new(fn
+        ^user_id ->
+          {user_id,
+           Repo.one(
+             from(nu in NetworksUsers,
+               where: nu.user_id == ^user_id and nu.network_id == ^network_id,
+               lock: "FOR UPDATE"
+             )
+           )}
+
+        actor ->
+          {actor, lock_network_role(actor, network_id)}
+      end)
+
+    membership = locked[user_id]
+    actor_role = if actor_id == user_id, do: membership && membership.role, else: locked[actor_id]
+    if actor_id && actor_role != :admin, do: Repo.rollback(:actor_not_admin)
+    membership
+  end
+
+  # A user who is no longer network staff loses their support grants in the
+  # same transaction, while their network membership row is locked: a grant
+  # being created waits for it (`Networks.lock_network_role/2`), and no
+  # regular member keeps organization access after the commit.
+  defp close_staff_grants(user_id, network_id, actor_id) do
+    Castmill.SupportAccess.close_user_grants(user_id, :staff_removed,
+      network_id: network_id,
+      actor_id: actor_id
+    )
+  end
+
+  # Notifies about the grants `close_staff_grants/3` ended, and tells the
+  # user's open dashboards that their network role may have changed, once
+  # committed.
+  defp after_staff_change({:ok, {membership, ended_grants}}) do
+    Castmill.SupportAccess.after_grants_ended(ended_grants)
+    broadcast_network_role_changed(membership.user_id, membership.network_id)
+    {:ok, membership}
+  end
+
+  defp after_staff_change(error), do: error
+
+  @doc """
+  Tells the user's open dashboards that their role in the network changed
+  (or that they left it): they load it again (see
+  `CastmillWeb.NotificationsChannel`).
+  """
+  def broadcast_network_role_changed(user_id, network_id) do
+    Phoenix.PubSub.broadcast(
+      Castmill.PubSub,
+      "users:#{user_id}",
+      {:network_role_changed, network_id}
+    )
+  end
+
+  defp count_network_admins(network_id) do
+    Repo.aggregate(
+      from(nu in NetworksUsers, where: nu.network_id == ^network_id and nu.role == :admin),
+      :count,
+      :id
+    )
   end
 
   @doc """
@@ -805,10 +1027,21 @@ defmodule Castmill.Networks do
   Removes a user from a network.
   """
   def remove_user_from_network(user_id, network_id) do
-    case Repo.get_by(NetworksUsers, user_id: user_id, network_id: network_id) do
-      nil -> {:error, :not_found}
-      nu -> Repo.delete(nu)
-    end
+    Repo.transaction(fn ->
+      membership =
+        Repo.one(
+          from(nu in NetworksUsers,
+            where: nu.user_id == ^user_id and nu.network_id == ^network_id,
+            lock: "FOR UPDATE"
+          )
+        ) || Repo.rollback(:not_found)
+
+      case Repo.delete(membership) do
+        {:ok, deleted} -> {deleted, close_staff_grants(user_id, network_id, nil)}
+        {:error, changeset} -> Repo.rollback(changeset)
+      end
+    end)
+    |> after_staff_change()
   end
 
   @doc """

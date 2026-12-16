@@ -1,4 +1,4 @@
-import { createSignal, onMount } from 'solid-js';
+import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import * as QRCode from 'qrcode';
 import { Device } from '../classes';
 import { PincodeComponent } from './pincode.component';
@@ -9,44 +9,48 @@ export function RegisterComponent(props: { device: Device; pincode: string }) {
   const [qrCodeUrl, setQrCodeUrl] = createSignal<string>('');
   const [windowWidth, setWindowWidth] = createSignal(window.innerWidth);
 
-  onMount(async () => {
-    // Update window width on resize to make QR code responsive
-    const handleResize = () => setWindowWidth(window.innerWidth);
-    window.addEventListener('resize', handleResize);
+  // Update window width on resize to make QR code responsive
+  const handleResize = () => setWindowWidth(window.innerWidth);
+  window.addEventListener('resize', handleResize);
+  onCleanup(() => window.removeEventListener('resize', handleResize));
 
+  // Make QR code size responsive to screen dimensions. A memo, so the QR
+  // code is redrawn only when the size changes, not on every resize event.
+  const qrSize = createMemo(() => {
+    if (windowWidth() < 480) return 150;
+    if (windowWidth() < 768) return 180;
+    return 200;
+  });
+
+  // Redrawn when the device shows a new pincode, so the QR code never links
+  // to an old one.
+  createEffect(() => {
+    const pincode = props.pincode;
+    const width = qrSize();
+    // Never show the QR code of a previous pincode, while the new one is
+    // drawn or if drawing it fails.
+    setQrCodeUrl('');
     // Without a known dashboard for this server, a QR code would open the
     // wrong one, so only the pincode is shown.
     const dashboardUrl = props.device.getRegistrationDashboardUrl();
     if (!dashboardUrl) return;
 
-    try {
-      // Generate QR code for the registration URL with responsive sizing
-      const registrationUrl = `${dashboardUrl.replace(/\/$/, '')}/?registrationCode=${encodeURIComponent(props.pincode)}`;
+    // Generate QR code for the registration URL with responsive sizing
+    const registrationUrl = `${dashboardUrl.replace(/\/$/, '')}/?registrationCode=${encodeURIComponent(pincode)}`;
+    let current = true;
+    onCleanup(() => (current = false));
 
-      // Make QR code size responsive to screen dimensions
-      const getQrSize = () => {
-        if (windowWidth() < 480) return 150;
-        if (windowWidth() < 768) return 180;
-        return 200;
-      };
-
-      const qrDataUrl = await QRCode.toDataURL(registrationUrl, {
-        width: getQrSize(),
-        margin: 1,
-        color: {
-          dark: '#315aa9', // Using Castmill brand color
-          light: '#ffffff',
-        },
-      });
-      setQrCodeUrl(qrDataUrl);
-    } catch (error) {
-      console.error('Error generating QR code:', error);
-    }
-
-    // Cleanup event listener on unmount
-    return () => {
-      window.removeEventListener('resize', handleResize);
-    };
+    QRCode.toDataURL(registrationUrl, {
+      width,
+      margin: 1,
+      color: {
+        dark: '#315aa9', // Using Castmill brand color
+        light: '#ffffff',
+      },
+    }).then(
+      (qrDataUrl) => current && setQrCodeUrl(qrDataUrl),
+      (error) => console.error('Error generating QR code:', error)
+    );
   });
 
   return (

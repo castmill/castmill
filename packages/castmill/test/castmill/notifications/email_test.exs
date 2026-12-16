@@ -414,6 +414,56 @@ defmodule Castmill.Notifications.EmailTest do
              Notifications.list_user_notifications(editor.id)
   end
 
+  test "support access is emailed to admins and the support person", %{org: org, admin: admin} do
+    assert Email.level("support_access_granted") == :security
+
+    staff =
+      user_fixture(%{
+        email: "support@example.com",
+        name: "Sam Support",
+        network_id: org.network_id,
+        network_role: :manager
+      })
+
+    {:ok, grant} = Castmill.SupportAccess.grant(org, staff, actor_id: staff.id)
+    emails = sent_emails(2)
+    assert emails["admin@example.com"].subject == "Support staff got access to Lobby Org"
+    assert emails["admin@example.com"].text_body =~ "Sam Support"
+    # The end date reads like other dates, not as raw ISO 8601
+    assert emails["admin@example.com"].text_body =~
+             ~r/until \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/
+
+    assert emails["admin@example.com"].text_body =~ "/org/#{org.id}/organization"
+
+    {:ok, _} = Castmill.SupportAccess.end_grant(grant, :revoked, admin.id)
+    emails = sent_emails(2)
+    assert emails["support@example.com"].subject == "Your support access to Lobby Org ended"
+    assert emails["support@example.com"].text_body =~ "an administrator ended it"
+    assert emails["admin2@example.com"].subject == "Support access to Lobby Org ended"
+    refute_email_sent()
+  end
+
+  test "a support person who becomes an admin gets one email about it", %{
+    org: org,
+    admin: admin
+  } do
+    staff =
+      user_fixture(%{
+        email: "support@example.com",
+        network_id: org.network_id,
+        network_role: :manager
+      })
+
+    {:ok, grant} = Castmill.SupportAccess.grant(org, staff, actor_id: staff.id)
+    _ = sent_emails(2)
+
+    {:ok, _} = Castmill.SupportAccess.convert(grant, "admin", admin.id)
+    emails = sent_emails(2)
+    assert emails["support@example.com"].subject == "Your support access to Lobby Org ended"
+    assert emails["admin2@example.com"].subject == "Support access to Lobby Org ended"
+    refute_email_sent()
+  end
+
   # The emails sent, by recipient: recipients are emailed in no set order.
   defp sent_emails(count) do
     for _ <- 1..count, into: %{} do

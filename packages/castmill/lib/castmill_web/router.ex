@@ -451,6 +451,7 @@ defmodule CastmillWeb.Router do
     )
 
     get("/network/users", NetworkDashboardController, :list_users)
+    get("/network/roles", NetworkDashboardController, :list_roles)
     get("/network/invitations", NetworkDashboardController, :list_invitations)
     delete("/network/invitations/:id", NetworkDashboardController, :delete_invitation)
 
@@ -465,6 +466,7 @@ defmodule CastmillWeb.Router do
     delete("/network/users/:user_id/block", NetworkDashboardController, :unblock_user)
     post("/network/users/:user_id/admin", NetworkDashboardController, :promote_user)
     delete("/network/users/:user_id/admin", NetworkDashboardController, :demote_user)
+    put("/network/users/:user_id/role", NetworkDashboardController, :set_user_role)
     delete("/network/users/:user_id", NetworkDashboardController, :delete_user)
 
     # Network admin organization management
@@ -716,6 +718,21 @@ defmodule CastmillWeb.Router do
     )
 
     get("/organizations/:organization_id/agent-actions", AgentController, :list_actions)
+
+    # Time-limited access of network staff (Castmill.SupportAccess)
+    get("/organizations/:organization_id/support-access", SupportAccessController, :index)
+
+    patch(
+      "/organizations/:organization_id/support-access/grants/:id",
+      SupportAccessController,
+      :update
+    )
+
+    delete(
+      "/organizations/:organization_id/support-access/grants/:id",
+      SupportAccessController,
+      :delete
+    )
 
     # List all the users in the organization
     get("/organizations/:organization_id/members", OrganizationController, :list_members)

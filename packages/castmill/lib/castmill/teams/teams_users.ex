@@ -2,6 +2,7 @@ defmodule Castmill.Teams.TeamsUsers do
   use Castmill.Schema
   import Ecto.Changeset
   import Ecto.Query, warn: false
+  require Castmill.Organizations.OrganizationsUsers
 
   @primary_key false
 
@@ -46,8 +47,7 @@ defmodule Castmill.Teams.TeamsUsers do
       left_join: ou in Castmill.Organizations.OrganizationsUsers,
       on: ou.organization_id == t.organization_id and ou.user_id == tu.user_id,
       where:
-        is_nil(ou.user_id) or is_nil(ou.expires_at) or
-          ou.expires_at > fragment("(statement_timestamp() AT TIME ZONE 'UTC')")
+        is_nil(ou.user_id) or Castmill.Organizations.OrganizationsUsers.active_membership?(ou)
     )
   end
 

@@ -168,6 +168,28 @@ defmodule Castmill.AgentsTest do
       assert {:error, %Ecto.Changeset{}} = Agents.update_agent(agent, %{"name" => nil})
       assert {:error, :invalid_role} = Agents.update_agent(agent, %{"role" => "owner"})
     end
+
+    test "announces a role change only after its transaction commits",
+         %{organization: organization} do
+      {:ok, agent, _} = Agents.create_agent(organization.id, %{"name" => "Bot"})
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "users:#{agent.user_id}")
+
+      # Inside another transaction the role change sends nothing itself.
+      assert {:ok, _} =
+               Castmill.Organizations.set_user_role(organization.id, agent.user_id, :editor,
+                 broadcast: false
+               )
+
+      refute_received {:membership_changed, _}
+
+      assert {:ok, _} = Agents.update_agent(agent, %{"role" => "manager"})
+      org_id = organization.id
+      assert_received {:membership_changed, ^org_id}
+      refute_received {:membership_changed, _}
+
+      assert {:ok, _} = Agents.update_agent(agent, %{"name" => "Renamed"})
+      refute_received {:membership_changed, _}
+    end
   end
 
   describe "credentials" do

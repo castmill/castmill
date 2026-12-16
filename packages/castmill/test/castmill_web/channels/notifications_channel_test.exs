@@ -4,7 +4,7 @@ defmodule CastmillWeb.NotificationsChannelTest do
   import Castmill.OrganizationsFixtures
   import Castmill.NetworksFixtures
 
-  alias Castmill.{Repo, Notifications}
+  alias Castmill.{Repo, Notifications, Organizations}
   alias Castmill.Notifications.Notification
 
   setup do
@@ -435,6 +435,144 @@ defmodule CastmillWeb.NotificationsChannelTest do
       )
 
       assert_push "notification_read", %{id: _, unread_count: 0}
+    end
+  end
+
+  describe "membership changes" do
+    test "stops the organization's broadcasts when the membership ends", %{
+      user: user,
+      organization: org
+    } do
+      {:ok, _, socket} =
+        CastmillWeb.UserSocket
+        |> socket(user.id, %{user: user})
+        |> subscribe_and_join(CastmillWeb.NotificationsChannel, "notifications:#{user.id}")
+
+      Organizations.delete_membership(org.id, user.id)
+      Organizations.broadcast_membership_ended(user.id, org.id)
+      org_id = org.id
+      assert_push "membership_ended", %{organization_id: ^org_id}
+
+      # The channel no longer receives what is broadcast to the organization
+      Phoenix.PubSub.broadcast(
+        Castmill.PubSub,
+        "organization:#{org.id}",
+        {:widget_config_data_update, %{widget_id: 1, organization_id: org.id}}
+      )
+
+      refute_push "widget_config_data_update", _payload, 200
+      assert Process.alive?(socket.channel_pid)
+    end
+
+    test "ignores a membership end delivered after the user rejoined", %{
+      user: user,
+      organization: org
+    } do
+      {:ok, _, _socket} =
+        CastmillWeb.UserSocket
+        |> socket(user.id, %{user: user})
+        |> subscribe_and_join(CastmillWeb.NotificationsChannel, "notifications:#{user.id}")
+
+      # The user is a member again (the setup membership) when the end of
+      # their previous membership arrives.
+      Organizations.broadcast_membership_ended(user.id, org.id)
+      refute_push "membership_ended", _payload, 100
+
+      Phoenix.PubSub.broadcast(
+        Castmill.PubSub,
+        "organization:#{org.id}",
+        {:widget_config_data_update, %{widget_id: 1, organization_id: org.id}}
+      )
+
+      assert_push "widget_config_data_update", %{widget_id: 1}
+    end
+
+    test "subscribes to an organization the user joins", %{user: user, network: network} do
+      {:ok, _, _socket} =
+        CastmillWeb.UserSocket
+        |> socket(user.id, %{user: user})
+        |> subscribe_and_join(CastmillWeb.NotificationsChannel, "notifications:#{user.id}")
+
+      other = organization_fixture(%{network_id: network.id})
+      Organizations.broadcast_membership_started(user.id, other.id)
+      refute_push "membership_started", _payload, 100
+
+      {:ok, _} = Organizations.add_user(other.id, user.id, :member)
+      Organizations.broadcast_membership_started(user.id, other.id)
+      other_id = other.id
+      assert_push "membership_started", %{organization_id: ^other_id}
+    end
+
+    test "tells the dashboard when the user's role changes", %{user: user, organization: org} do
+      {:ok, _, _socket} =
+        CastmillWeb.UserSocket
+        |> socket(user.id, %{user: user})
+        |> subscribe_and_join(CastmillWeb.NotificationsChannel, "notifications:#{user.id}")
+
+      member = user_fixture(%{network_id: org.network_id})
+      {:ok, _} = Organizations.add_user(org.id, member.id, :admin)
+      {:ok, _} = Organizations.update_role(org.id, user.id, :editor)
+
+      org_id = org.id
+      assert_push "membership_changed", %{organization_id: ^org_id}
+    end
+
+    test "tells the dashboard when the user's network role changes", %{
+      user: user,
+      network: network
+    } do
+      {:ok, _, _socket} =
+        CastmillWeb.UserSocket
+        |> socket(user.id, %{user: user})
+        |> subscribe_and_join(CastmillWeb.NotificationsChannel, "notifications:#{user.id}")
+
+      admin = user_fixture(%{network_id: network.id, network_role: :admin})
+
+      network_id = network.id
+      {:ok, _} = Castmill.Networks.set_network_role(user.id, network.id, :manager, admin.id)
+      assert_push "network_role_changed", %{network_id: ^network_id}
+
+      {:ok, _} = Castmill.Networks.remove_user_from_network(user.id, network.id)
+      assert_push "network_role_changed", %{network_id: ^network_id}
+    end
+  end
+
+  describe "blocked users" do
+    defp connect_with_token(user) do
+      token =
+        Phoenix.Token.sign(
+          CastmillWeb.Endpoint,
+          CastmillWeb.Secrets.get_dashboard_user_token_salt(),
+          user.id
+        )
+
+      connect(CastmillWeb.UserSocket, %{"token" => token})
+    end
+
+    test "cannot connect with a token issued before the block", %{
+      user: user,
+      organization: org
+    } do
+      assert {:ok, _socket} = connect_with_token(user)
+
+      {:ok, blocked} =
+        user
+        |> Castmill.Accounts.User.block_changeset(%{blocked_at: DateTime.utc_now()})
+        |> Repo.update()
+
+      assert {:error, %{reason: "user_blocked"}} = connect_with_token(blocked)
+
+      {:ok, _} =
+        blocked
+        |> Castmill.Accounts.User.block_changeset(%{blocked_at: nil})
+        |> Repo.update()
+
+      {:ok, _} =
+        org
+        |> Castmill.Organizations.Organization.block_changeset(%{blocked_at: DateTime.utc_now()})
+        |> Repo.update()
+
+      assert {:error, %{reason: "organization_blocked"}} = connect_with_token(user)
     end
   end
 end

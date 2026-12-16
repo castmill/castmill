@@ -21,51 +21,63 @@ import {
 let permissionsRequest = 0;
 
 /**
- * Hook to manage and check permissions
+ * Loads the permissions of `organizationId` (the selected organization) into
+ * the store. With `keepCurrent` (a refresh of the same organization, for
+ * example after its support access changed) the current permissions stay
+ * until the response arrives instead of being cleared.
  */
-export function usePermissions() {
-  /**
-   * Load permissions for the current organization
-   */
-  const loadPermissions = async (organizationId: string) => {
-    if (!organizationId) {
-      return;
-    }
+export const loadPermissions = async (
+  organizationId: string,
+  { keepCurrent = false }: { keepCurrent?: boolean } = {}
+) => {
+  if (!organizationId) {
+    return;
+  }
 
-    const request = ++permissionsRequest;
-    const isCurrent = () =>
-      request === permissionsRequest &&
-      store.organizations.selectedId === organizationId;
+  const request = ++permissionsRequest;
+  const isCurrent = () =>
+    request === permissionsRequest &&
+    store.organizations.selectedId === organizationId;
+  if (!keepCurrent) {
     setStore('permissions', {
       loaded: false,
       loading: true,
       role: undefined,
       matrix: undefined,
+      supportAccess: null,
     });
+  }
 
-    try {
-      const response = await fetchPermissions(organizationId);
-      if (!isCurrent()) return;
+  try {
+    const response = await fetchPermissions(organizationId);
+    if (!isCurrent()) return;
 
-      setStore('permissions', {
-        loaded: true,
-        loading: false,
-        role: response.role,
-        matrix: response.permissions,
-        addonRoles: response.addon_roles ?? [],
-      });
-    } catch (error) {
-      console.error('Failed to load permissions:', error);
-      if (!isCurrent()) return;
-      setStore('permissions', {
-        loaded: false,
-        loading: false,
-        role: undefined,
-        matrix: undefined,
-      });
-    }
-  };
+    setStore('permissions', {
+      loaded: true,
+      loading: false,
+      role: response.role,
+      matrix: response.permissions,
+      addonRoles: response.addon_roles ?? [],
+      supportAccess: response.support_access ?? null,
+    });
+  } catch (error) {
+    console.error('Failed to load permissions:', error);
+    // A failed refresh keeps the permissions it would have replaced, unless
+    // it superseded a load that had already cleared them.
+    if (!isCurrent() || (keepCurrent && store.permissions.loaded)) return;
+    setStore('permissions', {
+      loaded: false,
+      loading: false,
+      role: undefined,
+      matrix: undefined,
+    });
+  }
+};
 
+/**
+ * Hook to manage and check permissions
+ */
+export function usePermissions() {
   /**
    * Check if user can perform an action on a resource
    */
@@ -136,7 +148,6 @@ export function createPermissionsEffect() {
   createEffect(() => {
     const orgId = store.organizations.selectedId;
     if (orgId && store.organizations.loaded) {
-      const { loadPermissions } = usePermissions();
       loadPermissions(orgId);
     }
   });
