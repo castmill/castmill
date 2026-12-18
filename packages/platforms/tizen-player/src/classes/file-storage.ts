@@ -299,6 +299,7 @@ export class TizenFileStorage implements StorageIntegration {
     const extension = /\.([a-z0-9_-]+)$/i.exec(new URL(url).pathname)?.[1];
     const name = `${sha256(url)}${extension ? `.${extension}` : ''}`;
     const tempName = `${name}-${++nextDownload}.tmp`;
+    let moved = false;
     try {
       await download(url, `${PRIVATE_ROOT}/${CACHE_DIRECTORY}`, tempName);
       await moveFile(
@@ -306,6 +307,7 @@ export class TizenFileStorage implements StorageIntegration {
         `${directory.fullPath}/${tempName}`,
         `${directory.fullPath}/${name}`
       );
+      moved = true;
       const size = directory.resolve(name).fileSize;
       if (typeof size !== 'number' || !Number.isFinite(size) || size < 0) {
         throw new Error('Downloaded file has an invalid size');
@@ -324,6 +326,12 @@ export class TizenFileStorage implements StorageIntegration {
         describeNativeError(error)
       );
       await this.removeFile(tempName);
+      if (
+        moved &&
+        !Array.from(this.files.values()).some((file) => file.name === name)
+      ) {
+        await this.removeFile(name);
+      }
       if (isCapacityError(error)) {
         return { result: { code: 'FAILURE', error: 'NOT_ENOUGH_SPACE' } };
       }

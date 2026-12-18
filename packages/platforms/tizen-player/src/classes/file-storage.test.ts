@@ -242,7 +242,45 @@ describe('TizenFileStorage', () => {
     await expect(
       broken.storeFile(video, { type: ItemType.Media })
     ).rejects.toThrow('Downloaded file has an invalid size');
+    expect(fake.entries.has(`${DIR}/${videoName}`)).toBe(false);
     await broken.close();
+  });
+
+  it('removes unreferenced media when recording its mapping fails', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    await expect(
+      storage.storeFile(video, { type: ItemType.Media })
+    ).rejects.toThrow('QuotaExceededError');
+    expect(
+      Array.from(fake.entries.keys()).filter((key) => key.startsWith(`${DIR}/`))
+    ).toEqual([]);
+    expect(await storage.listFiles()).toEqual([]);
+  });
+
+  it('keeps referenced media when recording a replacement fails', async () => {
+    await storage.storeFile(video, { type: ItemType.Media });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    await expect(
+      storage.storeFile(video, { type: ItemType.Media })
+    ).rejects.toThrow('QuotaExceededError');
+    expect(fake.entries.has(`${DIR}/${videoName}`)).toBe(true);
+    expect(await storage.retrieveFile(video)).toBe(`${PREFIX}${videoName}`);
+  });
+
+  it('does not remove an existing final file when a rename fails', async () => {
+    fake.write(`${DIR}/${videoName}`, 'existing');
+    fake.failures.moveTo = { name: 'IOError' };
+    await expect(
+      storage.storeFile(video, { type: ItemType.Media })
+    ).rejects.toThrow('moveTo failed');
+    expect(fake.entries.get(`${DIR}/${videoName}`)?.content).toBe('existing');
+    expect(
+      Array.from(fake.entries.keys()).filter((key) => key.endsWith('.tmp'))
+    ).toEqual([]);
   });
 
   it('persists data and code for offline cold starts', async () => {
