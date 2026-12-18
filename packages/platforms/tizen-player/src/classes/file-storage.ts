@@ -1,0 +1,490 @@
+import {
+  ItemType,
+  type StorageIntegration,
+  type StorageInfo,
+  type StorageItem,
+  type StoreFileReturnValue,
+  type StoreOptions,
+} from '@castmill/cache';
+import { sha256 } from 'js-sha256';
+import {
+  canDownloadNatively,
+  WebosMemoryFileStorage,
+} from '@castmill/webos-player/shared';
+import { callNative, describeNativeError, tizen } from '../native/samsung';
+import {
+  deleteDirectory,
+  deleteFile,
+  ensureDirectory,
+  listFiles,
+  moveFile,
+  PRIVATE_ROOT,
+  readText,
+  resolveLocation,
+  writeText,
+} from '../native/filesystem';
+import { canDownload, download } from '../native/download';
+import type { TizenFile } from '../native/samsung';
+
+export const CACHE_DIRECTORY = 'castmill-cache';
+const FILE_MAP_KEY = 'castmill-tizen-file-map';
+/** Larger data/code responses stay session-only to bound storage use. */
+export const MAX_PERSISTED_TEXT_BYTES = 5 * 1024 * 1024;
+let nextDownload = 0;
+
+type TextType = ItemType.Code | ItemType.Data;
+
+interface CachedFile {
+  /** File name inside the cache directory. */
+  name: string;
+  size: number;
+  /** Data/code saved for offline cold starts; absent for media. */
+  type?: TextType;
+  storedAt?: number;
+}
+
+const TEXT_MIME_TYPES: Record<TextType, string> = {
+  [ItemType.Code]: 'text/javascript',
+  [ItemType.Data]: 'application/json',
+};
+
+const FILE_NAME = /^[a-f0-9]{64}(?:\.[a-z0-9_-]+)?$/i;
+
+function isTextType(type: unknown): type is TextType {
+  return type === ItemType.Code || type === ItemType.Data;
+}
+
+/**
+ * Persisted data/code keep their source URL in localStorage, so only plain
+ * http(s) URLs without query strings, fragments, or credentials are eligible.
+ */
+function isPersistableTextUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      !parsed.search &&
+      !parsed.hash &&
+      !parsed.username &&
+      !parsed.password
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isFileMap(value: unknown): value is Array<[string, CachedFile]> {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (entry) =>
+        Array.isArray(entry) &&
+        entry.length === 2 &&
+        typeof entry[0] === 'string' &&
+        typeof entry[1]?.name === 'string' &&
+        FILE_NAME.test(entry[1].name) &&
+        typeof entry[1].size === 'number' &&
+        Number.isFinite(entry[1].size) &&
+        entry[1].size >= 0 &&
+        (entry[1].type === undefined
+          ? canDownloadNatively(entry[0], 'null')
+          : isTextType(entry[1].type) &&
+            isPersistableTextUrl(entry[0]) &&
+            typeof entry[1].storedAt === 'number' &&
+            Number.isFinite(entry[1].storedAt))
+    )
+  );
+}
+
+function isCapacityError(error: unknown): boolean {
+  return /no space|not enough space|storage full|disk full|ENOSPC/i.test(
+    describeNativeError(error)
+  );
+}
+
+function readBlobText(url: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('GET', url);
+    xhr.responseType = 'text';
+    xhr.onload = () => resolve(String(xhr.responseText));
+    xhr.onerror = () => reject(new Error('Unable to read cached resource'));
+    xhr.send();
+  });
+}
+
+/**
+ * Cache storage for Samsung Tizen displays. Public media (see
+ * `canDownloadNatively`) is downloaded by the display's download manager into
+ * the app's private storage, so large videos never sit in memory and survive
+ * reboots. Protected resources, widget code and channel data are downloaded
+ * with authenticated XHR into session blobs; data/code up to
+ * MAX_PERSISTED_TEXT_BYTES is also saved to private storage so the player can
+ * cold-start offline. Without the Tizen APIs (e.g. in a desktop browser) every
+ * resource uses session blobs.
+ */
+export class TizenFileStorage implements StorageIntegration {
+  private readonly browser = new WebosMemoryFileStorage();
+  private files = new Map<string, CachedFile>();
+  /** Session blob URLs for persisted data/code, keyed by source URL. */
+  private textUrls = new Map<string, string>();
+  private root?: TizenFile;
+  private directory?: TizenFile;
+  private prefix?: string;
+  private initialized?: Promise<void>;
+  private serverOrigin = window.location.origin;
+
+  setServerOrigin(baseUrl: string): void {
+    this.serverOrigin = new URL(baseUrl).origin;
+  }
+
+  /** Whether `url` is a media file this storage downloaded to flash. */
+  isNativeUrl = (url: string): boolean =>
+    !!this.prefix && url.indexOf(this.prefix) === 0;
+
+  init(): Promise<void> {
+    if (!this.initialized) {
+      this.initialized = this.initialize().catch((error: unknown) => {
+        this.initialized = undefined;
+        throw error;
+      });
+    }
+    return this.initialized;
+  }
+
+  private async initialize(): Promise<void> {
+    if (!tizen()?.filesystem) return;
+    try {
+      this.root = await resolveLocation(PRIVATE_ROOT, 'rw');
+      this.directory = ensureDirectory(this.root, CACHE_DIRECTORY);
+      this.prefix = `${this.directory.toURI().replace(/\/+$/, '')}/`;
+    } catch (error) {
+      // Keep playing from session blobs rather than failing startup.
+      console.error(
+        'Tizen Storage: private storage is unavailable',
+        describeNativeError(error)
+      );
+      this.root = this.directory = this.prefix = undefined;
+      return;
+    }
+    const saved = localStorage.getItem(FILE_MAP_KEY);
+    if (saved) {
+      try {
+        const parsed: unknown = JSON.parse(saved);
+        if (!isFileMap(parsed)) throw new Error('Invalid file map structure');
+        this.files = new Map(parsed);
+      } catch (error) {
+        console.error('Tizen Storage: invalid file map', error);
+        await this.deleteAllFiles();
+        return;
+      }
+    }
+    // Reconcile the map with the files that are really there.
+    const present = await listFiles(this.directory);
+    const names = new Set(present.map((file) => file.name));
+    const valid = new Map(
+      Array.from(this.files).filter(([, file]) => names.has(file.name))
+    );
+    if (valid.size !== this.files.size) {
+      console.warn('Tizen Storage: removed mappings for missing files');
+      this.save(valid);
+    }
+    const referenced = new Set(
+      Array.from(valid.values()).map((file) => file.name)
+    );
+    for (const file of present) {
+      if (!referenced.has(file.name) && !file.isDirectory) {
+        await this.removeFile(file.name);
+      }
+    }
+    await this.restoreTextFiles();
+  }
+
+  /** Loads persisted data/code into session blob URLs for offline startup. */
+  private async restoreTextFiles(): Promise<void> {
+    const restored = new Map(this.files);
+    for (const [sourceUrl, file] of this.files) {
+      if (!file.type) continue;
+      try {
+        const text = await readText(this.directory!.resolve(file.name));
+        this.textUrls.set(
+          sourceUrl,
+          URL.createObjectURL(
+            new Blob([text], { type: TEXT_MIME_TYPES[file.type] })
+          )
+        );
+      } catch (error) {
+        console.error(
+          'Tizen Storage: unable to restore cached data',
+          describeNativeError(error)
+        );
+        restored.delete(sourceUrl);
+        await this.removeFile(file.name);
+      }
+    }
+    if (restored.size !== this.files.size) this.save(restored);
+  }
+
+  async info(): Promise<StorageInfo> {
+    const memory = (await this.browser.listFiles()).filter(
+      (file) => !file.sourceUrl || !this.files.has(file.sourceUrl)
+    );
+    return {
+      total: await this.getTotalBytes(),
+      used: [...this.files.values(), ...memory].reduce(
+        (sum, file) => sum + file.size,
+        0
+      ),
+    };
+  }
+
+  private async getTotalBytes(): Promise<number> {
+    const systeminfo = tizen()?.systeminfo;
+    if (!systeminfo || !this.directory) return 0;
+    try {
+      const storage = await callNative<{
+        units?: Array<{ type?: string; capacity?: number }>;
+      }>('systeminfo.STORAGE', (ok, fail) =>
+        systeminfo.getPropertyValue(
+          'STORAGE',
+          ok as (value: unknown) => void,
+          fail
+        )
+      );
+      const unit =
+        storage.units?.find((entry) => entry.type === 'INTERNAL') ??
+        storage.units?.[0];
+      return Number.isFinite(unit?.capacity) ? unit!.capacity! : 0;
+    } catch (error) {
+      console.error('Tizen Storage: unable to read storage info', error);
+      return 0;
+    }
+  }
+
+  async listFiles(): Promise<StorageItem[]> {
+    const persisted: StorageItem[] = [];
+    for (const [sourceUrl, file] of this.files) {
+      const url = file.type ? this.textUrls.get(sourceUrl) : this.urlOf(file);
+      if (!url) continue;
+      persisted.push({
+        sourceUrl,
+        url,
+        size: file.size,
+        ...(file.type ? { type: file.type, storedAt: file.storedAt } : {}),
+      });
+    }
+    const memory = (await this.browser.listFiles()).filter(
+      (file) => !file.sourceUrl || !this.files.has(file.sourceUrl)
+    );
+    return [...persisted, ...memory];
+  }
+
+  async storeFile(
+    url: string,
+    opts?: StoreOptions
+  ): Promise<StoreFileReturnValue> {
+    if (
+      !this.directory ||
+      !canDownload() ||
+      opts?.type !== ItemType.Media ||
+      !canDownloadNatively(url, this.serverOrigin)
+    ) {
+      const response = await this.browser.storeFile(url, opts);
+      if (isTextType(opts?.type) && response.result.code === 'SUCCESS') {
+        await this.persistText(url, opts.type, response.item);
+      }
+      return response;
+    }
+    const directory = this.directory;
+    const extension = /\.([a-z0-9_-]+)$/i.exec(new URL(url).pathname)?.[1];
+    const name = `${sha256(url)}${extension ? `.${extension}` : ''}`;
+    const tempName = `${name}-${++nextDownload}.tmp`;
+    try {
+      await download(url, `${PRIVATE_ROOT}/${CACHE_DIRECTORY}`, tempName);
+      await moveFile(
+        directory,
+        `${directory.fullPath}/${tempName}`,
+        `${directory.fullPath}/${name}`
+      );
+      const size = directory.resolve(name).fileSize;
+      if (typeof size !== 'number' || !Number.isFinite(size) || size < 0) {
+        throw new Error('Downloaded file has an invalid size');
+      }
+      const file: CachedFile = { name, size };
+      const updated = new Map(this.files);
+      updated.set(url, file);
+      this.save(updated);
+      return {
+        result: { code: 'SUCCESS' },
+        item: { sourceUrl: url, url: this.urlOf(file), size },
+      };
+    } catch (error) {
+      console.error(
+        'Tizen Storage: download failed',
+        describeNativeError(error)
+      );
+      await this.removeFile(tempName);
+      if (isCapacityError(error)) {
+        return { result: { code: 'FAILURE', error: 'NOT_ENOUGH_SPACE' } };
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Saves downloaded data/code to private storage so an offline cold start
+   * can play the last known channels, playlists, and widgets. Failures keep
+   * the session copy and never fail the download.
+   */
+  private async persistText(
+    url: string,
+    type: TextType,
+    item: StorageItem | undefined
+  ): Promise<void> {
+    if (!item?.url || !this.directory || !isPersistableTextUrl(url)) return;
+    const previous = this.files.get(url);
+    const previousUrl = this.textUrls.get(url);
+    if (item.size === 0 || item.size > MAX_PERSISTED_TEXT_BYTES) {
+      // An older copy must not outlive a newer, unpersistable response.
+      await this.dropText(url, item.url);
+      return;
+    }
+    const storedAt = Date.now();
+    const name = `${sha256(`${url}#${storedAt}#${++nextDownload}`)}.${type === ItemType.Code ? 'js' : 'json'}`;
+    try {
+      await writeText(this.directory, name, await readBlobText(item.url));
+    } catch (error) {
+      console.error(
+        'Tizen Storage: unable to persist cached data',
+        describeNativeError(error)
+      );
+      await this.removeFile(name);
+      await this.dropText(url, item.url);
+      return;
+    }
+    const file: CachedFile = { name, size: item.size, type, storedAt };
+    const updated = new Map(this.files);
+    updated.set(url, file);
+    try {
+      this.save(updated);
+    } catch (error) {
+      console.error('Tizen Storage: unable to record cached data', error);
+      await this.removeFile(name);
+      await this.dropText(url, item.url);
+      return;
+    }
+    this.textUrls.set(url, item.url);
+    if (previous?.type) await this.removeFile(previous.name);
+    if (previousUrl && previousUrl !== item.url) this.revokeText(previousUrl);
+  }
+
+  /** Forgets a persisted copy superseded by a newer session-only download. */
+  private async dropText(sourceUrl: string, currentUrl: string): Promise<void> {
+    const blobUrl = this.textUrls.get(sourceUrl);
+    this.textUrls.delete(sourceUrl);
+    if (blobUrl && blobUrl !== currentUrl) this.revokeText(blobUrl);
+    const file = this.files.get(sourceUrl);
+    if (file?.type) await this.forget(sourceUrl, file);
+  }
+
+  /**
+   * Best-effort removal: if the metadata write fails, the stale mapping is
+   * still discarded in memory and startup reconciliation drops it later.
+   */
+  private async forget(sourceUrl: string, file: CachedFile): Promise<void> {
+    const updated = new Map(this.files);
+    updated.delete(sourceUrl);
+    try {
+      this.save(updated);
+    } catch (error) {
+      console.error('Tizen Storage: unable to record cache removal', error);
+      this.files = updated;
+    }
+    await this.removeFile(file.name);
+  }
+
+  /** Removes a cache file; a missing file is already removed. */
+  private async removeFile(name: string): Promise<void> {
+    const directory = this.directory;
+    if (!directory) return;
+    try {
+      directory.resolve(name);
+    } catch {
+      return;
+    }
+    try {
+      await deleteFile(directory, `${directory.fullPath}/${name}`);
+    } catch (error) {
+      console.error(
+        'Tizen Storage: failed to remove cached file',
+        describeNativeError(error)
+      );
+    }
+  }
+
+  private revokeText(blobUrl: string): void {
+    URL.revokeObjectURL(blobUrl);
+    void this.browser.deleteFile(blobUrl);
+  }
+
+  private urlOf(file: CachedFile): string {
+    return `${this.prefix}${file.name}`;
+  }
+
+  async retrieveFile(url: string): Promise<string | void> {
+    const file = this.files.get(url);
+    if (file && !file.type) return this.urlOf(file);
+    return this.textUrls.get(url) ?? this.browser.retrieveFile(url);
+  }
+
+  async deleteFile(url: string): Promise<void> {
+    const entry = Array.from(this.files).find(
+      ([sourceUrl, file]) =>
+        sourceUrl === url ||
+        (file.type ? this.textUrls.get(sourceUrl) : this.urlOf(file)) === url
+    );
+    if (!entry) {
+      await this.browser.deleteFile(url);
+      return;
+    }
+    const [sourceUrl, file] = entry;
+    if (file.type) {
+      const blobUrl = this.textUrls.get(sourceUrl);
+      this.textUrls.delete(sourceUrl);
+      if (blobUrl) this.revokeText(blobUrl);
+    }
+    await this.forget(sourceUrl, file);
+  }
+
+  async deleteAllFiles(): Promise<void> {
+    if (this.root && this.directory) {
+      try {
+        await deleteDirectory(this.root, this.directory.fullPath);
+      } catch (error) {
+        console.error(
+          'Tizen Storage: failed to clear the cache directory',
+          describeNativeError(error)
+        );
+      }
+      this.directory = ensureDirectory(this.root, CACHE_DIRECTORY);
+    }
+    this.save(new Map());
+    this.revokeRestoredText();
+    await this.browser.deleteAllFiles();
+  }
+
+  async close(): Promise<void> {
+    this.revokeRestoredText();
+    await this.browser.close();
+  }
+
+  private revokeRestoredText(): void {
+    for (const url of this.textUrls.values()) URL.revokeObjectURL(url);
+    this.textUrls.clear();
+  }
+
+  private save(files: Map<string, CachedFile>): void {
+    localStorage.setItem(FILE_MAP_KEY, JSON.stringify(Array.from(files)));
+    this.files = files;
+  }
+}

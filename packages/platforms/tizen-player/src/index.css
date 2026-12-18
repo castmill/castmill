@@ -1,0 +1,19 @@
+@import '@castmill/device/dist/style.css';
+
+body {
+  background: black;
+  overflow: hidden;
+  user-select: none;
+}
+
+/* .tizen-startup styles live in index.html, so the boot screen has them. */
+
+.player-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  border: none;
+  z-index: 0;
+}

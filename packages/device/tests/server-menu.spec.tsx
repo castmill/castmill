@@ -346,6 +346,18 @@ describe('Server menu', () => {
     expect(setBaseUrl).not.toHaveBeenCalled();
   });
 
+  it('closes the dialog with the Samsung Tizen Return key', async () => {
+    const { device, setBaseUrl } = createDevice('https://castmill.net');
+    await openServerMenu(device);
+    fireEvent.click(await screen.findByText('Custom…'));
+    const input = await screen.findByLabelText('Server address');
+
+    key(input, 10009);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText('Production')).toBeTruthy();
+    expect(setBaseUrl).not.toHaveBeenCalled();
+  });
+
   it('selects a build default server as its own entry', async () => {
     const { device } = createDevice('http://192.168.68.57:4000');
     (device as any).getAvailableBaseUrls = () =>
