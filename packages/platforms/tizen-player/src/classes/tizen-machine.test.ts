@@ -113,6 +113,10 @@ describe('TizenMachine', () => {
     expect(await machine.getCredentials()).toBeNull();
   });
 
+  it('reports no location for registration', async () => {
+    await expect(machine.getLocation()).resolves.toBeUndefined();
+  });
+
   it('reports the timezone and decoder budget', async () => {
     expect(typeof (await machine.getTimezone())).toBe('string');
     vi.spyOn(Intl, 'DateTimeFormat').mockReturnValue({

@@ -94,6 +94,10 @@ export class TizenMachine implements Machine {
     localStorage.removeItem(CREDENTIALS_KEY);
   }
 
+  async getLocation(): Promise<undefined> {
+    return undefined;
+  }
+
   async getTimezone(): Promise<string> {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   }
