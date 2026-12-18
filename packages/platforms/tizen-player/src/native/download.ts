@@ -55,9 +55,7 @@ export function download(
         oncompleted: () => finish(),
         oncanceled: () => finish(new Error('Download was cancelled')),
         onfailed: (_id, error) =>
-          finish(
-            new Error(`Download failed: ${describeNativeError(error)}`)
-          ),
+          finish(new Error(`Download failed: ${describeNativeError(error)}`)),
       });
     } catch (error) {
       finish(new Error(`Download failed: ${describeNativeError(error)}`));

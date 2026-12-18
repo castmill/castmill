@@ -19,7 +19,8 @@ function fail(message) {
 }
 
 const configPath = path.join(dist, 'config.xml');
-if (!fs.existsSync(configPath)) fail('dist/config.xml is missing; run yarn build');
+if (!fs.existsSync(configPath))
+  fail('dist/config.xml is missing; run yarn build');
 const configVersion = /<widget\b[^>]*\bversion="([^"]+)"/.exec(
   fs.readFileSync(configPath, 'utf8')
 )?.[1];

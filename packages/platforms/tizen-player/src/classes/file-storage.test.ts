@@ -1,0 +1,450 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ItemType } from '@castmill/cache';
+import { sha256 } from 'js-sha256';
+import { CACHE_DIRECTORY, TizenFileStorage } from './file-storage';
+import { FakeTizen, PRIVATE_URI } from '../test-utils/fake-tizen';
+
+const MAP_KEY = 'castmill-tizen-file-map';
+const DIR = `wgt-private/${CACHE_DIRECTORY}`;
+const PREFIX = `${PRIVATE_URI}/${CACHE_DIRECTORY}/`;
+const video = 'https://api.test/medias/movie.final.mp4';
+const videoName = `${sha256(video)}.mp4`;
+const data = 'https://api.test/devices/1/channels/2.json';
+const code = 'https://api.test/widgets/clock.js';
+const prot = 'https://api.test/api/protected.mp4';
+
+/** Bodies served over HTTP, and the text of each created blob URL. */
+const http = new Map<string, string>();
+const blobs = new Map<string, string>();
+const blobText = new WeakMap<Blob, string>();
+
+class MockXHR {
+  responseType = '';
+  timeout = 0;
+  status = 200;
+  response: unknown;
+  responseText = '';
+  onload?: () => void;
+  onerror?: () => void;
+  url = '';
+  headers: Record<string, string> = {};
+  open(_method: string, url: string) {
+    this.url = url;
+  }
+  setRequestHeader(key: string, value: string) {
+    this.headers[key] = value;
+  }
+  send() {
+    queueMicrotask(() => {
+      if (this.url.startsWith('blob:')) {
+        const text = blobs.get(this.url);
+        if (text === undefined) {
+          this.onerror?.();
+          return;
+        }
+        this.responseText = text;
+        this.onload?.();
+        return;
+      }
+      const body = http.get(this.url);
+      if (body === undefined) {
+        this.status = 404;
+        this.onload?.();
+        return;
+      }
+      const blob = new Blob([body]);
+      blobText.set(blob, body);
+      this.response = blob;
+      this.onload?.();
+    });
+  }
+}
+
+describe('TizenFileStorage', () => {
+  let fake: FakeTizen;
+  let storage: TizenFileStorage;
+  let revoke: ReturnType<typeof vi.fn>;
+
+  const create = async () => {
+    const instance = new TizenFileStorage();
+    instance.setServerOrigin('https://api.test/some/path');
+    await instance.init();
+    return instance;
+  };
+
+  beforeEach(async () => {
+    localStorage.clear();
+    http.clear();
+    blobs.clear();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    revoke = vi.fn();
+    let nextBlob = 0;
+    class TestURL extends URL {
+      static createObjectURL = vi.fn((blob: Blob) => {
+        const url = `blob:resource-${++nextBlob}`;
+        const known = blobText.get(blob);
+        if (known !== undefined) blobs.set(url, known);
+        else {
+          const reader = new FileReader();
+          reader.onload = () => blobs.set(url, String(reader.result));
+          reader.readAsText(blob);
+        }
+        return url;
+      });
+      static revokeObjectURL = revoke;
+    }
+    vi.stubGlobal('URL', TestURL);
+    vi.stubGlobal('XMLHttpRequest', MockXHR);
+    fake = new FakeTizen();
+    fake.remote.set(video, 'video-bytes');
+    http.set(data, '{"name":"lobby"}');
+    http.set(code, 'export default 1;');
+    http.set(prot, 'secret');
+    vi.stubGlobal('tizen', fake.api());
+    storage = await create();
+  });
+
+  afterEach(async () => {
+    await storage.close();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('creates the cache directory and recognizes its URLs', () => {
+    expect(fake.entries.get(DIR)?.directory).toBe(true);
+    expect(storage.isNativeUrl(`${PREFIX}${videoName}`)).toBe(true);
+    expect(storage.isNativeUrl('blob:resource-1')).toBe(false);
+  });
+
+  it('downloads public media to private storage', async () => {
+    const result = await storage.storeFile(video, {
+      type: ItemType.Media,
+      headers: { Authorization: 'secret-token' },
+    });
+    expect(result).toEqual({
+      result: { code: 'SUCCESS' },
+      item: { sourceUrl: video, url: `${PREFIX}${videoName}`, size: 11 },
+    });
+    expect(fake.requests[0].url).toBe(video);
+    expect(fake.requests[0].destination).toBe(DIR);
+    expect(fake.entries.get(`${DIR}/${videoName}`)?.content).toBe(
+      'video-bytes'
+    );
+    expect(
+      Array.from(fake.entries.keys()).filter((key) => key.endsWith('.tmp'))
+    ).toEqual([]);
+    expect(await storage.retrieveFile(video)).toBe(`${PREFIX}${videoName}`);
+    expect(await storage.listFiles()).toEqual([result.item]);
+    expect(await storage.info()).toEqual({ total: 8000, used: 11 });
+    expect(JSON.parse(localStorage.getItem(MAP_KEY)!)).toEqual([
+      [video, { name: videoName, size: 11 }],
+    ]);
+  });
+
+  it('names downloads without an extension by their hash', async () => {
+    const url = 'https://cdn.test/media/blob';
+    fake.remote.set(url, 'x');
+    const result = await storage.storeFile(url, { type: ItemType.Media });
+    expect(result.item?.url).toBe(`${PREFIX}${sha256(url)}`);
+  });
+
+  it('keeps protected media and media without native support in memory', async () => {
+    const result = await storage.storeFile(prot, {
+      type: ItemType.Media,
+      headers: { Authorization: 'secret-token' },
+    });
+    expect(result.item?.url).toMatch(/^blob:/);
+    expect(fake.requests).toEqual([]);
+    expect(await storage.retrieveFile(prot)).toBe(result.item?.url);
+    expect(await storage.info()).toEqual({ total: 8000, used: 6 });
+
+    vi.stubGlobal('tizen', { ...fake.api(), download: undefined });
+    http.set(video, 'video-bytes');
+    const fallback = await storage.storeFile(video, { type: ItemType.Media });
+    expect(fallback.item?.url).toMatch(/^blob:/);
+  });
+
+  it('falls back to session storage without the Tizen APIs', async () => {
+    vi.stubGlobal('tizen', undefined);
+    const browser = await create();
+    http.set(video, 'video-bytes');
+    const result = await browser.storeFile(video, { type: ItemType.Media });
+    expect(result.item?.url).toMatch(/^blob:/);
+    expect(browser.isNativeUrl(result.item!.url)).toBe(false);
+    expect(await browser.info()).toEqual({ total: 0, used: 11 });
+    await browser.deleteAllFiles();
+    await browser.close();
+  });
+
+  it('keeps playing from memory when private storage is unavailable', async () => {
+    fake.failures.resolve = { name: 'SecurityError' };
+    const browser = await create();
+    http.set(video, 'video-bytes');
+    const result = await browser.storeFile(video, { type: ItemType.Media });
+    expect(result.item?.url).toMatch(/^blob:/);
+    expect(console.error).toHaveBeenCalledWith(
+      'Tizen Storage: private storage is unavailable',
+      'filesystem.resolve failed: SecurityError'
+    );
+    await browser.close();
+  });
+
+  it('retries initialization after a failure', async () => {
+    const instance = new TizenFileStorage();
+    fake.failures.listFiles = { name: 'IOError' };
+    await expect(instance.init()).rejects.toThrow('listFiles failed');
+    delete fake.failures.listFiles;
+    await expect(instance.init()).resolves.toBeUndefined();
+    await expect(instance.init()).resolves.toBeUndefined();
+    await instance.close();
+  });
+
+  it('rejects failed downloads and removes partial files', async () => {
+    fake.onDownload = (request, listener, id) => {
+      fake.write(`${request.destination}/${request.fileName}`, 'partial');
+      listener.onfailed?.(id, { name: 'NetworkError' });
+    };
+    await expect(
+      storage.storeFile(video, { type: ItemType.Media })
+    ).rejects.toThrow('Download failed: NetworkError');
+    expect(
+      Array.from(fake.entries.keys()).filter((key) => key.startsWith(`${DIR}/`))
+    ).toEqual([]);
+  });
+
+  it('reports full storage as NOT_ENOUGH_SPACE', async () => {
+    fake.onDownload = (_request, listener, id) =>
+      listener.onfailed?.(id, { message: 'Not enough space' });
+    expect(await storage.storeFile(video, { type: ItemType.Media })).toEqual({
+      result: { code: 'FAILURE', error: 'NOT_ENOUGH_SPACE' },
+    });
+  });
+
+  it('rejects downloads whose size cannot be read', async () => {
+    const api = fake.api();
+    vi.stubGlobal('tizen', api);
+    const original = fake.file.bind(fake);
+    vi.spyOn(fake, 'file').mockImplementation((path: string) => {
+      const file = original(path);
+      if (path !== DIR) return file;
+      return {
+        ...file,
+        fullPath: file.fullPath,
+        toURI: file.toURI,
+        resolve: (name: string) => ({
+          ...file.resolve(name),
+          fileSize: undefined,
+        }),
+      };
+    });
+    const broken = await create();
+    await expect(
+      broken.storeFile(video, { type: ItemType.Media })
+    ).rejects.toThrow('Downloaded file has an invalid size');
+    await broken.close();
+  });
+
+  it('persists data and code for offline cold starts', async () => {
+    const stored = await storage.storeFile(data, { type: ItemType.Data });
+    await storage.storeFile(code, { type: ItemType.Code });
+    expect(stored.item?.url).toMatch(/^blob:/);
+    const map = new Map<string, { name: string; type: string }>(
+      JSON.parse(localStorage.getItem(MAP_KEY)!)
+    );
+    expect(map.get(data)).toMatchObject({ type: ItemType.Data, size: 16 });
+    expect(map.get(data)!.name).toMatch(/\.json$/);
+    expect(map.get(code)!.name).toMatch(/\.js$/);
+    expect(fake.entries.get(`${DIR}/${map.get(data)!.name}`)?.content).toBe(
+      '{"name":"lobby"}'
+    );
+    expect(await storage.retrieveFile(data)).toBe(stored.item?.url);
+    const listed = await storage.listFiles();
+    expect(listed).toHaveLength(2);
+    expect(listed[0]).toMatchObject({
+      sourceUrl: data,
+      url: stored.item?.url,
+      type: ItemType.Data,
+      storedAt: expect.any(Number),
+    });
+    expect((await storage.info()).used).toBe(16 + 17);
+
+    // An offline restart restores the saved copies.
+    http.clear();
+    const restarted = await create();
+    const restored = await restarted.retrieveFile(data);
+    expect(restored).toMatch(/^blob:/);
+    expect(restored).not.toBe(stored.item?.url);
+    await vi.waitFor(() =>
+      expect(blobs.get(restored as string)).toBe('{"name":"lobby"}')
+    );
+    expect(await restarted.listFiles()).toHaveLength(2);
+    await restarted.close();
+  });
+
+  it('replaces older persisted copies', async () => {
+    const first = await storage.storeFile(data, { type: ItemType.Data });
+    const firstName = new Map<string, { name: string }>(
+      JSON.parse(localStorage.getItem(MAP_KEY)!)
+    ).get(data)!.name;
+    http.set(data, '{"name":"hall"}');
+    const second = await storage.storeFile(data, { type: ItemType.Data });
+    const secondName = new Map<string, { name: string }>(
+      JSON.parse(localStorage.getItem(MAP_KEY)!)
+    ).get(data)!.name;
+    expect(secondName).not.toBe(firstName);
+    expect(fake.entries.has(`${DIR}/${firstName}`)).toBe(false);
+    expect(revoke).toHaveBeenCalledWith(first.item?.url);
+    expect(await storage.retrieveFile(data)).toBe(second.item?.url);
+  });
+
+  it('drops persisted copies superseded by unpersistable responses', async () => {
+    await storage.storeFile(data, { type: ItemType.Data });
+    const name = new Map<string, { name: string }>(
+      JSON.parse(localStorage.getItem(MAP_KEY)!)
+    ).get(data)!.name;
+    http.set(data, '');
+    const empty = await storage.storeFile(data, { type: ItemType.Data });
+    expect(fake.entries.has(`${DIR}/${name}`)).toBe(false);
+    expect(JSON.parse(localStorage.getItem(MAP_KEY)!)).toEqual([]);
+    expect(await storage.retrieveFile(data)).toBe(empty.item?.url);
+  });
+
+  it('does not persist data with query strings', async () => {
+    const url = `${data}?token=abc`;
+    http.set(url, '{}');
+    await storage.storeFile(url, { type: ItemType.Data });
+    expect(localStorage.getItem(MAP_KEY)).toBeNull();
+  });
+
+  it('keeps the session copy when persisting fails', async () => {
+    fake.failures.openStream = { name: 'IOError' };
+    const result = await storage.storeFile(data, { type: ItemType.Data });
+    expect(result.result.code).toBe('SUCCESS');
+    expect(await storage.retrieveFile(data)).toBe(result.item?.url);
+    expect(localStorage.getItem(MAP_KEY)).toBeNull();
+    expect(
+      Array.from(fake.entries.keys()).filter((key) => key.startsWith(`${DIR}/`))
+    ).toEqual([]);
+  });
+
+  it('removes the saved copy when its mapping cannot be recorded', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    const result = await storage.storeFile(data, { type: ItemType.Data });
+    expect(result.result.code).toBe('SUCCESS');
+    expect(
+      Array.from(fake.entries.keys()).filter((key) => key.startsWith(`${DIR}/`))
+    ).toEqual([]);
+    expect(console.error).toHaveBeenCalledWith(
+      'Tizen Storage: unable to record cached data',
+      expect.any(Error)
+    );
+  });
+
+  it('reconciles the file map with the cache directory', async () => {
+    await storage.storeFile(video, { type: ItemType.Media });
+    await storage.storeFile(data, { type: ItemType.Data });
+    fake.entries.delete(`${DIR}/${videoName}`);
+    fake.write(`${DIR}/orphan.mp4`, 'x');
+    fake.entries.set(`${DIR}/nested`, { directory: true, content: '' });
+    const restarted = await create();
+    expect(await restarted.retrieveFile(video)).toBeUndefined();
+    expect(await restarted.retrieveFile(data)).toMatch(/^blob:/);
+    expect(fake.entries.has(`${DIR}/orphan.mp4`)).toBe(false);
+    expect(fake.entries.has(`${DIR}/nested`)).toBe(true);
+    expect(console.warn).toHaveBeenCalledWith(
+      'Tizen Storage: removed mappings for missing files'
+    );
+    await restarted.close();
+  });
+
+  it('drops saved copies that cannot be read back', async () => {
+    await storage.storeFile(data, { type: ItemType.Data });
+    fake.failures.openStream = { name: 'IOError' };
+    const restarted = await create();
+    expect(await restarted.retrieveFile(data)).toBeUndefined();
+    expect(JSON.parse(localStorage.getItem(MAP_KEY)!)).toEqual([]);
+    await restarted.close();
+  });
+
+  it.each([
+    ['not json', '{'],
+    ['an invalid structure', JSON.stringify([['x', { name: '../etc' }]])],
+  ])('clears the cache when the file map is %s', async (_label, saved) => {
+    fake.write(`${DIR}/${videoName}`, 'video');
+    localStorage.setItem(MAP_KEY, saved);
+    const restarted = await create();
+    expect(fake.entries.has(`${DIR}/${videoName}`)).toBe(false);
+    expect(fake.entries.get(DIR)?.directory).toBe(true);
+    expect(localStorage.getItem(MAP_KEY)).toBe('[]');
+    await restarted.close();
+  });
+
+  it('deletes media and data by source or cached URL', async () => {
+    const media = await storage.storeFile(video, { type: ItemType.Media });
+    const saved = await storage.storeFile(data, { type: ItemType.Data });
+    const memory = await storage.storeFile(prot, { type: ItemType.Media });
+    await storage.deleteFile(media.item!.url);
+    expect(fake.entries.has(`${DIR}/${videoName}`)).toBe(false);
+    await storage.deleteFile(data);
+    expect(revoke).toHaveBeenCalledWith(saved.item?.url);
+    expect(await storage.retrieveFile(data)).toBeUndefined();
+    await storage.deleteFile(memory.item!.url);
+    expect(await storage.retrieveFile(prot)).toBeUndefined();
+    expect(JSON.parse(localStorage.getItem(MAP_KEY)!)).toEqual([]);
+  });
+
+  it('logs failed file removals and still forgets them', async () => {
+    await storage.storeFile(video, { type: ItemType.Media });
+    fake.failures.deleteFile = { name: 'IOError' };
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    await storage.deleteFile(video);
+    expect(await storage.retrieveFile(video)).toBeUndefined();
+    expect(console.error).toHaveBeenCalledWith(
+      'Tizen Storage: failed to remove cached file',
+      'filesystem.deleteFile failed: IOError'
+    );
+    expect(console.error).toHaveBeenCalledWith(
+      'Tizen Storage: unable to record cache removal',
+      expect.any(Error)
+    );
+  });
+
+  it('deletes all files', async () => {
+    await storage.storeFile(video, { type: ItemType.Media });
+    await storage.storeFile(data, { type: ItemType.Data });
+    await storage.deleteAllFiles();
+    expect(await storage.listFiles()).toEqual([]);
+    expect(fake.entries.has(`${DIR}/${videoName}`)).toBe(false);
+    expect(fake.entries.get(DIR)?.directory).toBe(true);
+    expect(localStorage.getItem(MAP_KEY)).toBe('[]');
+  });
+
+  it('keeps the cache usable when clearing the directory fails', async () => {
+    fake.failures.deleteDirectory = { name: 'IOError' };
+    await storage.deleteAllFiles();
+    expect(console.error).toHaveBeenCalledWith(
+      'Tizen Storage: failed to clear the cache directory',
+      'filesystem.deleteDirectory failed: IOError'
+    );
+    expect(
+      (await storage.storeFile(video, { type: ItemType.Media })).result.code
+    ).toBe('SUCCESS');
+  });
+
+  it('reports zero capacity when system info fails', async () => {
+    fake.failures.systeminfo = { name: 'NotSupportedError' };
+    expect((await storage.info()).total).toBe(0);
+    fake.storage = { units: [{ type: 'INTERNAL' }] };
+    delete fake.failures.systeminfo;
+    expect((await storage.info()).total).toBe(0);
+    fake.storage = { units: [{ type: 'EXTERNAL', capacity: 50 }] };
+    expect((await storage.info()).total).toBe(50);
+    fake.storage = {};
+    expect((await storage.info()).total).toBe(0);
+  });
+});

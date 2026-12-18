@@ -200,9 +200,7 @@ export class TizenMachine implements Machine {
   }
 
   private collectTemperature(telemetry: TelemetryData): void {
-    const celsius = toNumber(
-      readNative(b2bcontrol(), 'getCurrentTemperature')
-    );
+    const celsius = toNumber(readNative(b2bcontrol(), 'getCurrentTemperature'));
     if (celsius !== undefined) {
       telemetry.temperatures = [{ label: 'Panel', celsius }];
     }
@@ -243,10 +241,7 @@ export class TizenMachine implements Machine {
         ...(ssid ? { ssid } : {}),
         ...(level !== undefined
           ? {
-              wifiSignalStrengthPercent: Math.min(
-                100,
-                Math.max(0, level * 20)
-              ),
+              wifiSignalStrengthPercent: Math.min(100, Math.max(0, level * 20)),
             }
           : {}),
       };
