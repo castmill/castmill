@@ -25,6 +25,16 @@ defmodule Castmill.PlayerUpdatesTest do
     "webos/firmware/SM3C/04.8.0.epk",
     "webos/firmware/SM3C/notes.txt",
     "webos/firmware/uh5j/04.01.00.epk",
+    "tizen/app/1.1.0/CastmillPlayer.wgt",
+    "tizen/app/1.1.0/sssp_config.xml",
+    "tizen/app/1.9.0/CastmillPlayer.wgt",
+    "tizen/app/1.9.0/sssp_config.xml",
+    # No widget, and versions the URL Launcher can't install.
+    "tizen/app/2.0.0/sssp_config.xml",
+    "tizen/app/2.1.0-rc.1/CastmillPlayer.wgt",
+    "tizen/app/2.1.0-rc.1/sssp_config.xml",
+    "tizen/app/2.2/CastmillPlayer.wgt",
+    "tizen/app/2.2/sssp_config.xml",
     "electron/app/linux-x64/1.2.0/castmill-player-1.2.0-linux-x64.AppImage",
     "electron/app/linux-x64/1.2.0/manifest.json",
     "electron/app/linux-x64/1.3.0/manifest.json",
@@ -78,6 +88,10 @@ defmodule Castmill.PlayerUpdatesTest do
              {"webos-firmware", "UH5J"} => %{
                version: "04.01.00",
                url: "#{@url}/webos/firmware/uh5j/04.01.00.epk"
+             },
+             {"tizen-app", nil} => %{
+               version: "1.9.0",
+               url: "#{@url}/tizen/app/1.9.0/sssp_config.xml"
              },
              {"electron-app", "linux-x64"} => %{
                version: "1.3.0",
@@ -170,6 +184,24 @@ defmodule Castmill.PlayerUpdatesTest do
              PlayerUpdates.updates_for(other_model)
 
     assert PlayerUpdates.target_for(other_model, "update_firmware") == nil
+  end
+
+  test "a Samsung Tizen display updates through its URL Launcher folder" do
+    display =
+      device(%{"appType" => "Samsung Tizen", "appVersion" => "1.1.0", "hardware" => "OM55N-S"})
+
+    assert PlayerUpdates.updates_for(display) == %{
+             configured: true,
+             app: %{current: "1.1.0", latest: "1.9.0", available: true},
+             firmware: nil
+           }
+
+    assert PlayerUpdates.target_for(display, "update_app") == %{
+             version: "1.9.0",
+             url: "#{@url}/tizen/app/1.9.0/sssp_config.xml"
+           }
+
+    assert PlayerUpdates.target_for(display, "update_firmware") == nil
   end
 
   test "an Electron player updates to the newest build for its platform" do

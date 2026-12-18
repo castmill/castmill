@@ -1,21 +1,23 @@
 defmodule Castmill.PlayerUpdates do
   @moduledoc """
-  Player app and firmware updates for the Android, webOS and Electron players, from the
-  installation's update host (an S3-compatible bucket, e.g. Cloudflare R2,
-  served at `update_url`). There is no index file: the newest version is
+  Player app and firmware updates for the Android, webOS, Samsung Tizen and
+  Electron players, from the installation's update host (an S3-compatible
+  bucket, e.g. Cloudflare R2, served at `update_url`). There is no index file: the newest version is
   found by listing the bucket, so the names are the contract:
 
       android/app/{version}/manifest.json     Android player (with its APK)
       android/andromote/{version}/manifest.json  Andromote (with its APK)
       webos/app/{version}/manifest.json       webOS player (with its .ipk)
       webos/firmware/{series}/{version}.epk   webOS firmware, uploaded by hand
+      tizen/app/{version}/sssp_config.xml     Samsung Tizen (SSSP) player, with
+                                              its CastmillPlayer.wgt
       electron/app/{platform}/{version}/manifest.json  Electron player per
                                               platform (`linux-x64`, ...)
 
-  A player version counts once its `manifest.json` is there (the build
-  uploads it last). LG firmware is per model series: `{series}` is the
-  display's model (`hardware` in its device info) without the leading size
-  and the design suffix after the dash (`43SM3C-BF` is `SM3C`, see
+  A player version counts once its `manifest.json` (Tizen:
+  `sssp_config.xml`) is there (the build uploads it last). LG firmware is
+  per model series: `{series}` is the display's model (`hardware` in its
+  device info) without the leading size and the design suffix after the dash (`43SM3C-BF` is `SM3C`, see
   `firmware_series/1`). The firmware `{version}` is what the display reports
   as `environmentVersion` (`04.74.90`). Electron builds are per platform:
   `{platform}` is the device info `appPlatform` (`linux-x64`, `linux-arm64`,
@@ -44,6 +46,7 @@ defmodule Castmill.PlayerUpdates do
     "android-andromote" => "android/andromote/",
     "webos-app" => "webos/app/",
     "webos-firmware" => "webos/firmware/",
+    "tizen-app" => "tizen/app/",
     "electron-app" => "electron/app/"
   }
 
@@ -51,6 +54,7 @@ defmodule Castmill.PlayerUpdates do
   @app_kinds %{
     "android" => "android-app",
     "LG WebOS" => "webos-app",
+    "Samsung Tizen" => "tizen-app",
     "Electron" => "electron-app"
   }
 
@@ -58,6 +62,11 @@ defmodule Castmill.PlayerUpdates do
   @electron_platform ~r/^(linux|windows|mac)-(x64|arm64)$/
   # electron-updater only installs x.y.z versions
   @electron_version ~r/^\d{1,9}\.\d{1,9}\.\d{1,9}$/
+
+  # Tizen widget versions are x.y.z; the SSSP URL Launcher installs the
+  # CastmillPlayer.wgt next to the sssp_config.xml it is pointed at.
+  @tizen_version ~r/^\d{1,3}\.\d{1,3}\.\d{1,5}$/
+  @tizen_widget "CastmillPlayer.wgt"
 
   @version ~r/^\d{1,9}(\.\d{1,9}){0,5}(-[0-9A-Za-z.-]{1,40})?$/
 
@@ -124,6 +133,12 @@ defmodule Castmill.PlayerUpdates do
           _ -> []
         end
 
+      ["tizen", "app", version, "sssp_config.xml"] ->
+        if Regex.match?(@tizen_version, version) and
+             MapSet.member?(keys, "tizen/app/#{version}/#{@tizen_widget}"),
+           do: [{{"tizen-app", nil}, version, key}],
+           else: []
+
       ["android", "andromote", version, "manifest.json"] ->
         if release_version?(version),
           do: [{{"android-andromote", nil}, version, key}],
@@ -176,8 +191,8 @@ defmodule Castmill.PlayerUpdates do
 
   @doc """
   The installed and newest versions for a device's dashboard: `app` for the
-  Android, webOS and Electron players, `firmware` for webOS displays. Nil for what the
-  device can't update from here.
+  Android, webOS, Samsung Tizen and Electron players, `firmware` for webOS
+  displays. Nil for what the device can't update from here.
   """
   def updates_for(%Device{} = device) do
     index = index()

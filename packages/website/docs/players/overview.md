@@ -17,6 +17,7 @@ Every player is built on the same shared runtime, so registration, scheduling, c
 | [Browser](browser.md) | A current desktop browser | None (served by the Castmill server) | No | No (CSS rotation) | Refresh, clear cache, restart app (reloads the page) |
 | [Android](android.md) | Android 5.1 (API 22) | APK | Yes | No (CSS rotation) | Refresh, clear cache, restart app, quit, reboot (rooted or managed hardware only) |
 | [LG webOS Signage](webos.md) | LG webOS Signage 3.0 or newer (SCAP 1.5 on 3.x, SCAP 1.7 on 4.0 and newer) | IPK | Yes | Yes | Refresh, clear cache, restart app, reboot, shut down, app update, firmware update |
+| [Samsung Tizen (SSSP)](tizen.md) | Samsung SSSP 4 (Tizen 3.0) or newer, for example the OM55N-S | WGT | Yes | No (CSS rotation) | Refresh, clear cache, restart app, reboot, shut down, app update |
 | [Electron](electron.md) | Linux or Windows computer | AppImage (Linux); NSIS installer (Windows) | Yes | No (CSS rotation) | Refresh, clear cache, restart app, quit, reboot, shut down, app update |
 | [Legacy adapter](legacy-players.md) | Older Castmill Android (Android 5.1), Electron, and webOS players | None (served by the Castmill server at `/legacy`) | Android and Electron: yes, after one online start. webOS: no | webOS: yes. Android and Electron: no | Varies by wrapper; see [Legacy players](legacy-players.md) |
 
@@ -48,7 +49,7 @@ A pincode expires one hour after the player requested it. If registration fails 
 
 Each player identifies its hardware with a stable ID:
 
-- webOS and Electron players use a SHA-256 hash of the network adapter's MAC address.
+- webOS, Samsung Tizen, and Electron players use a SHA-256 hash of the network adapter's MAC address.
 - Android players use the device identifier reported by Android.
 - The browser player generates a random ID and stores it in the browser's local storage.
 
