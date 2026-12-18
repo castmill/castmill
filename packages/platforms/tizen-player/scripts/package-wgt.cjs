@@ -5,6 +5,7 @@
 // certificate profile (a Samsung distributor certificate for signage).
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { writeSsspConfig, WIDGET_NAME } = require('./sssp-config.cjs');
 
@@ -31,15 +32,24 @@ const profile = process.env.TIZEN_SECURITY_PROFILE;
 if (!profile) fail('set TIZEN_SECURITY_PROFILE to a Tizen Studio profile');
 
 fs.mkdirSync(build, { recursive: true });
-execFileSync(
-  process.env.TIZEN_CLI || 'tizen',
-  ['package', '-t', 'wgt', '-s', profile, '-o', build, '--', dist],
-  { stdio: 'inherit' }
-);
-const produced = fs
-  .readdirSync(build)
-  .filter((name) => name.endsWith('.wgt') && name !== `${WIDGET_NAME}.wgt`);
-for (const name of produced) {
-  fs.renameSync(path.join(build, name), path.join(build, `${WIDGET_NAME}.wgt`));
+const output = fs.mkdtempSync(path.join(os.tmpdir(), 'castmill-tizen-'));
+try {
+  execFileSync(
+    process.env.TIZEN_CLI || 'tizen',
+    ['package', '-t', 'wgt', '-s', profile, '-o', output, '--', dist],
+    { stdio: 'inherit' }
+  );
+  const produced = fs
+    .readdirSync(output)
+    .filter((name) => name.endsWith('.wgt'));
+  if (produced.length !== 1) {
+    throw new Error('Tizen CLI must produce exactly one widget');
+  }
+  fs.copyFileSync(
+    path.join(output, produced[0]),
+    path.join(build, `${WIDGET_NAME}.wgt`)
+  );
+  writeSsspConfig(path.join(build, `${WIDGET_NAME}.wgt`), version);
+} finally {
+  fs.rmSync(output, { recursive: true, force: true });
 }
-writeSsspConfig(path.join(build, `${WIDGET_NAME}.wgt`), version);

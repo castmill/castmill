@@ -46,6 +46,9 @@ TIZEN_SECURITY_PROFILE=<profile> yarn package   # build/CastmillPlayer.wgt + sss
 profile (partner/public level for the `b2bcontrol` privilege). The
 `config.xml` version must match `package.json`.
 
+At cold start, persisted data/code is restored newest-first within a 10 MiB
+aggregate blob budget; older entries beyond the budget are removed.
+
 ## Updates
 
 Upload `CastmillPlayer.wgt`, then `sssp_config.xml`, to

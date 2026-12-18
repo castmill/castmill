@@ -30,6 +30,7 @@ export const CACHE_DIRECTORY = 'castmill-cache';
 const FILE_MAP_KEY = 'castmill-tizen-file-map';
 /** Larger data/code responses stay session-only to bound storage use. */
 export const MAX_PERSISTED_TEXT_BYTES = 5 * 1024 * 1024;
+export const MAX_RESTORED_TEXT_BYTES = 10 * 1024 * 1024;
 let nextDownload = 0;
 
 type TextType = ItemType.Code | ItemType.Data;
@@ -203,16 +204,38 @@ export class TizenFileStorage implements StorageIntegration {
   /** Loads persisted data/code into session blob URLs for offline startup. */
   private async restoreTextFiles(): Promise<void> {
     const restored = new Map(this.files);
-    for (const [sourceUrl, file] of this.files) {
+    let restoredBytes = 0;
+    const newestFirst = Array.from(this.files).sort(
+      ([, a], [, b]) => (b.storedAt ?? 0) - (a.storedAt ?? 0)
+    );
+    for (const [sourceUrl, file] of newestFirst) {
       if (!file.type) continue;
       try {
-        const text = await readText(this.directory!.resolve(file.name));
-        this.textUrls.set(
-          sourceUrl,
-          URL.createObjectURL(
-            new Blob([text], { type: TEXT_MIME_TYPES[file.type] })
-          )
-        );
+        const diskFile = this.directory!.resolve(file.name);
+        const size = diskFile.fileSize;
+        if (
+          typeof size !== 'number' ||
+          !Number.isFinite(size) ||
+          size < 0 ||
+          size > MAX_PERSISTED_TEXT_BYTES ||
+          restoredBytes + size > MAX_RESTORED_TEXT_BYTES
+        ) {
+          restored.delete(sourceUrl);
+          await this.removeFile(file.name);
+          continue;
+        }
+        const text = await readText(diskFile);
+        const blob = new Blob([text], { type: TEXT_MIME_TYPES[file.type] });
+        if (
+          blob.size > size ||
+          restoredBytes + blob.size > MAX_RESTORED_TEXT_BYTES
+        ) {
+          restored.delete(sourceUrl);
+          await this.removeFile(file.name);
+          continue;
+        }
+        this.textUrls.set(sourceUrl, URL.createObjectURL(blob));
+        restoredBytes += blob.size;
       } catch (error) {
         console.error(
           'Tizen Storage: unable to restore cached data',

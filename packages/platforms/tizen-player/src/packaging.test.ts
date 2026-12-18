@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { version } from '../package.json';
 
@@ -47,4 +57,67 @@ describe('Tizen packaging', () => {
     );
     expect(() => ssspConfig('1.2', 1)).toThrow('Invalid widget version');
   });
+
+  it.each(['single', 'none', 'multiple'])(
+    'packages only this invocation’s widget (%s)',
+    (mode) => {
+      const fixture = mkdtempSync(resolve(tmpdir(), 'tizen-package-test-'));
+      try {
+        mkdirSync(resolve(fixture, 'scripts'));
+        mkdirSync(resolve(fixture, 'dist'));
+        mkdirSync(resolve(fixture, 'build'));
+        for (const script of ['package-wgt.cjs', 'sssp-config.cjs']) {
+          copyFileSync(
+            resolve(root, 'scripts', script),
+            resolve(fixture, 'scripts', script)
+          );
+        }
+        writeFileSync(
+          resolve(fixture, 'package.json'),
+          JSON.stringify({ version })
+        );
+        writeFileSync(resolve(fixture, 'dist/config.xml'), config);
+        writeFileSync(resolve(fixture, 'build/older.wgt'), 'stale');
+        writeFileSync(resolve(fixture, 'build/CastmillPlayer.wgt'), 'previous');
+        const cli = resolve(fixture, 'tizen-cli');
+        writeFileSync(
+          cli,
+          `#!${process.execPath}
+const fs = require('node:fs');
+const path = require('node:path');
+const output = process.argv[process.argv.indexOf('-o') + 1];
+fs.writeFileSync(${JSON.stringify(resolve(fixture, 'output-path'))}, output);
+if (process.env.MODE !== 'none') fs.writeFileSync(path.join(output, 'new.wgt'), 'new widget');
+if (process.env.MODE === 'multiple') fs.writeFileSync(path.join(output, 'extra.wgt'), 'extra');
+`
+        );
+        chmodSync(cli, 0o755);
+        const result = spawnSync(
+          process.execPath,
+          [resolve(fixture, 'scripts/package-wgt.cjs')],
+          {
+            env: {
+              ...process.env,
+              TIZEN_CLI: cli,
+              TIZEN_SECURITY_PROFILE: 'test',
+              MODE: mode,
+            },
+          }
+        );
+        const output = readFileSync(resolve(fixture, 'output-path'), 'utf8');
+        expect(() => readFileSync(resolve(output, 'new.wgt'))).toThrow();
+        expect(result.status).toBe(mode === 'single' ? 0 : 1);
+        expect(
+          readFileSync(resolve(fixture, 'build/CastmillPlayer.wgt'), 'utf8')
+        ).toBe(mode === 'single' ? 'new widget' : 'previous');
+        if (mode === 'single') {
+          expect(
+            readFileSync(resolve(fixture, 'build/sssp_config.xml'), 'utf8')
+          ).toBe(ssspConfig(version, 10));
+        }
+      } finally {
+        rmSync(fixture, { recursive: true, force: true });
+      }
+    }
+  );
 });

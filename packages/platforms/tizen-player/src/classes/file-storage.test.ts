@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ItemType } from '@castmill/cache';
 import { sha256 } from 'js-sha256';
-import { CACHE_DIRECTORY, TizenFileStorage } from './file-storage';
+import {
+  CACHE_DIRECTORY,
+  MAX_PERSISTED_TEXT_BYTES,
+  MAX_RESTORED_TEXT_BYTES,
+  TizenFileStorage,
+} from './file-storage';
 import { FakeTizen, PRIVATE_URI } from '../test-utils/fake-tizen';
 
 const MAP_KEY = 'castmill-tizen-file-map';
@@ -317,6 +322,46 @@ describe('TizenFileStorage', () => {
       expect(blobs.get(restored as string)).toBe('{"name":"lobby"}')
     );
     expect(await restarted.listFiles()).toHaveLength(2);
+    await restarted.close();
+  });
+
+  it('restores newest text within the aggregate budget and removes excess files', async () => {
+    const body = 'a'.repeat(MAX_PERSISTED_TEXT_BYTES);
+    const entries = [1, 2, 3].map((index) => {
+      const url = `https://api.test/data/${index}.json`;
+      const name = `${sha256(url)}.json`;
+      fake.write(`${DIR}/${name}`, body);
+      return [
+        url,
+        { name, size: 1, type: ItemType.Data, storedAt: index },
+      ] as const;
+    });
+    const oversizedUrl = 'https://api.test/data/oversized.json';
+    const oversizedName = `${sha256(oversizedUrl)}.json`;
+    fake.write(`${DIR}/${oversizedName}`, `${body}x`);
+    localStorage.setItem(
+      MAP_KEY,
+      JSON.stringify([
+        ...entries,
+        [
+          oversizedUrl,
+          { name: oversizedName, size: 1, type: ItemType.Data, storedAt: 4 },
+        ],
+      ])
+    );
+    const restarted = await create();
+    const listed = await restarted.listFiles();
+    expect(MAX_RESTORED_TEXT_BYTES).toBe(2 * MAX_PERSISTED_TEXT_BYTES);
+    expect(listed.map((item) => item.sourceUrl)).toEqual([
+      entries[1][0],
+      entries[2][0],
+    ]);
+    expect(await restarted.retrieveFile(entries[0][0])).toBeUndefined();
+    expect(fake.entries.has(`${DIR}/${entries[0][1].name}`)).toBe(false);
+    expect(fake.entries.has(`${DIR}/${oversizedName}`)).toBe(false);
+    expect(JSON.parse(localStorage.getItem(MAP_KEY)!)).toEqual(
+      entries.slice(1)
+    );
     await restarted.close();
   });
 
