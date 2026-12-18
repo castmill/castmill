@@ -4,13 +4,13 @@ This directory contains the internationalization system for the Castmill Dashboa
 
 ## Features
 
-- 🌍 Support for 9 languages (English, Spanish, Swedish, German, French, Chinese, Arabic, Korean, Japanese)
+- 🌍 Support for 10 languages (English, Spanish, Swedish, German, French, Chinese, Arabic, Hebrew, Korean, Japanese)
 - 🔄 Automatic language detection from browser settings
 - 💾 Language preference persistence in localStorage and in the signed-in user's server-side preferences (`locale`), so it follows the user across devices and localized emails can use it
 - 🎯 Type-safe translation keys
 - 🤖 AI-friendly JSON translation format
 - ⚡ Dynamic translation loading (code-splitting)
-- 🔀 RTL (Right-to-Left) support for Arabic
+- 🔀 RTL (Right-to-Left) support for Arabic and Hebrew
 - 🔌 Simple React-like context API
 - 📊 **Pluralization support** - Handle singular/plural forms correctly for each language
 - 📅 **Date/time formatting** - Locale-aware date and time display using date-fns
@@ -28,6 +28,7 @@ This directory contains the internationalization system for the Castmill Dashboa
 | French             | `fr` | Français    | No  |
 | Chinese (Mandarin) | `zh` | 中文        | No  |
 | Arabic             | `ar` | العربية     | Yes |
+| Hebrew             | `he` | עברית       | Yes |
 | Korean             | `ko` | 한국어      | No  |
 | Japanese           | `ja` | 日本語      | No  |
 
@@ -250,6 +251,7 @@ locales/
 ├── fr.json  (French)
 ├── zh.json  (Chinese Mandarin)
 ├── ar.json  (Arabic - RTL)
+├── he.json  (Hebrew - RTL)
 ├── ko.json  (Korean)
 └── ja.json  (Japanese)
 ```
@@ -298,20 +300,28 @@ yarn test i18n-context.test
 
 ## Adding a New Language
 
-1. Add language info to `types.ts` in `SUPPORTED_LOCALES`
-2. Create new JSON file in `locales/` (e.g., `locales/pt.json` for Portuguese)
-3. Copy structure from `en.json`
-4. Translate all values
-5. Test the new language
+1. Add language info to `types.ts` in `SUPPORTED_LOCALES` (and the code to the `Locale` type)
+2. Add its flag to `LANGUAGE_FLAGS` in `components/language-selector/language-selector.tsx` (typed by `Locale`, so a missing flag fails to compile)
+3. Add the code to the server's locale allowlist (`@preference_values` in `packages/castmill/lib/castmill/accounts.ex`), or saving it as the user's language returns 422; `user_preferences_controller_test.exs` checks the two lists match
+4. Create the JSON file in `locales/` (e.g. `locales/pt.json`), copying the structure of `en.json`, and translate every value; `yarn check-translations` must report it complete
+5. Test the new language, in both themes and at phone width
+
+### Translation quality
+
+Translations are produced with machine assistance and checked automatically: `check-translations` (complete, no untranslated strings), matching `{{placeholders}}`, and the tests above. There is no separate native-speaker review before shipping a language; wrong or awkward strings are fixed as users report them. Keep terms consistent with the other languages (one word per concept: playlist, channel, device, widget, cache) and leave product and protocol names in Latin script (Castmill OS, Andromote, OAuth, CSS, API, and the HTTP keyword `Bearer`).
+
+Safety-critical strings get a second check against the English before a language ships: deletion and permanence warnings ("cannot be undone", "permanently"), revocation, passkeys, secrets and tokens, and the authentication instructions (`Authorization` header, `Bearer`). For Hebrew all 60 such strings were compared with the English when the language was added, and "token" is always טוקן.
 
 ## RTL (Right-to-Left) Support
 
-Arabic is currently the only RTL language. The system automatically:
+Arabic and Hebrew are the RTL languages. The system automatically:
 
 - Sets `dir="rtl"` on the HTML element
 - Adjusts CSS for RTL layout (see `language-selector.scss` for examples)
 
-To add more RTL languages (Hebrew, Farsi, etc.):
+Layouts use logical CSS properties (`margin-inline-start`, `inset-inline-end`, …), so an RTL language needs no layout code of its own: Hebrew reuses the path Arabic already exercises.
+
+To add more RTL languages (Farsi, Urdu, etc.):
 
 1. Add language to `SUPPORTED_LOCALES` with `rtl: true`
 2. Create translation file
@@ -433,7 +443,7 @@ function MyComponent() {
 - [x] **Date/time formatting** - Locale-aware date display with date-fns
 - [x] **Number formatting** - Format numbers according to locale conventions
 - [x] **Currency formatting** - Display currency with proper symbols and formats
-- [x] **RTL support** - Right-to-left layout for Arabic
+- [x] **RTL support** - Right-to-left layout for Arabic and Hebrew
 - [x] **Type-safe translations** - TypeScript support throughout
 - [x] **Comprehensive tests** - Full test coverage for all features
 
