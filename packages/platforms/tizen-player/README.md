@@ -47,7 +47,9 @@ profile (partner/public level for the `b2bcontrol` privilege). The
 `config.xml` version must match `package.json`.
 
 At cold start, persisted data/code is restored newest-first within a 10 MiB
-aggregate blob budget; older entries beyond the budget are removed.
+aggregate blob budget. The same limit applies during normal operation:
+least-recently-used text blobs are revoked, while their persisted files remain
+available for lazy reload. Session-only text larger than 10 MiB is not cached.
 
 ## Updates
 

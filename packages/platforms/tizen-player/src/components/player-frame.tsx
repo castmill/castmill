@@ -59,7 +59,7 @@ export const PlayerFrame: Component = () => {
     let abandoned = false;
     const start = (async () => {
       const storage = new TizenFileStorage();
-      const cacheBackend = new MemoryCache(storage);
+      const cacheBackend = new MemoryCache(storage, 1000, true);
       device = new Device(new TizenMachine(), storage, {
         transport: WebosWebSocket,
         createVideoPlaybackController: createWebosVideoPlaybackFactory({

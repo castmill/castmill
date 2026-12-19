@@ -31,6 +31,7 @@ const FILE_MAP_KEY = 'castmill-tizen-file-map';
 /** Larger data/code responses stay session-only to bound storage use. */
 export const MAX_PERSISTED_TEXT_BYTES = 5 * 1024 * 1024;
 export const MAX_RESTORED_TEXT_BYTES = 10 * 1024 * 1024;
+export const MAX_RUNTIME_TEXT_BYTES = MAX_RESTORED_TEXT_BYTES;
 let nextDownload = 0;
 
 type TextType = ItemType.Code | ItemType.Data;
@@ -127,8 +128,10 @@ function readBlobText(url: string): Promise<string> {
 export class TizenFileStorage implements StorageIntegration {
   private readonly browser = new WebosMemoryFileStorage();
   private files = new Map<string, CachedFile>();
-  /** Session blob URLs for persisted data/code, keyed by source URL. */
+  /** Retained data/code blobs, ordered least recently used first. */
   private textUrls = new Map<string, string>();
+  private textSizes = new Map<string, number>();
+  private textWork: Promise<unknown> = Promise.resolve();
   private root?: TizenFile;
   private directory?: TizenFile;
   private prefix?: string;
@@ -217,13 +220,13 @@ export class TizenFileStorage implements StorageIntegration {
           typeof size !== 'number' ||
           !Number.isFinite(size) ||
           size < 0 ||
-          size > MAX_PERSISTED_TEXT_BYTES ||
-          restoredBytes + size > MAX_RESTORED_TEXT_BYTES
+          size > MAX_PERSISTED_TEXT_BYTES
         ) {
           restored.delete(sourceUrl);
           await this.removeFile(file.name);
           continue;
         }
+        if (restoredBytes + size > MAX_RESTORED_TEXT_BYTES) continue;
         const text = await readText(diskFile);
         const blob = new Blob([text], { type: TEXT_MIME_TYPES[file.type] });
         if (
@@ -235,6 +238,7 @@ export class TizenFileStorage implements StorageIntegration {
           continue;
         }
         this.textUrls.set(sourceUrl, URL.createObjectURL(blob));
+        this.textSizes.set(sourceUrl, blob.size);
         restoredBytes += blob.size;
       } catch (error) {
         console.error(
@@ -245,19 +249,15 @@ export class TizenFileStorage implements StorageIntegration {
         await this.removeFile(file.name);
       }
     }
+    this.textUrls = new Map(Array.from(this.textUrls).reverse());
     if (restored.size !== this.files.size) this.save(restored);
   }
 
   async info(): Promise<StorageInfo> {
-    const memory = (await this.browser.listFiles()).filter(
-      (file) => !file.sourceUrl || !this.files.has(file.sourceUrl)
-    );
+    const items = await this.listFiles();
     return {
       total: await this.getTotalBytes(),
-      used: [...this.files.values(), ...memory].reduce(
-        (sum, file) => sum + file.size,
-        0
-      ),
+      used: items.reduce((sum, file) => sum + file.size, 0),
     };
   }
 
@@ -287,8 +287,9 @@ export class TizenFileStorage implements StorageIntegration {
   async listFiles(): Promise<StorageItem[]> {
     const persisted: StorageItem[] = [];
     for (const [sourceUrl, file] of this.files) {
-      const url = file.type ? this.textUrls.get(sourceUrl) : this.urlOf(file);
-      if (!url) continue;
+      const url = file.type
+        ? (this.textUrls.get(sourceUrl) ?? this.urlOf(file))
+        : this.urlOf(file);
       persisted.push({
         sourceUrl,
         url,
@@ -296,27 +297,52 @@ export class TizenFileStorage implements StorageIntegration {
         ...(file.type ? { type: file.type, storedAt: file.storedAt } : {}),
       });
     }
+    const sessionText = Array.from(this.textUrls)
+      .filter(([sourceUrl]) => !this.files.has(sourceUrl))
+      .map(([sourceUrl, url]) => ({
+        sourceUrl,
+        url,
+        size: this.textSizes.get(sourceUrl)!,
+      }));
     const memory = (await this.browser.listFiles()).filter(
-      (file) => !file.sourceUrl || !this.files.has(file.sourceUrl)
+      (file) =>
+        !file.sourceUrl ||
+        (!this.files.has(file.sourceUrl) && !this.textUrls.has(file.sourceUrl))
     );
-    return [...persisted, ...memory];
+    return [...persisted, ...sessionText, ...memory];
   }
 
   async storeFile(
     url: string,
     opts?: StoreOptions
   ): Promise<StoreFileReturnValue> {
+    if (isTextType(opts?.type)) {
+      return this.queueText(async () => {
+        const previousUrl = this.textUrls.get(url);
+        const response = await this.browser.storeFile(url, opts);
+        if (response.result.code === 'SUCCESS' && response.item) {
+          if (response.item.size > MAX_RUNTIME_TEXT_BYTES) {
+            await this.browser.deleteFile(response.item.url);
+            return { result: { code: 'FAILURE', error: 'TOO_LARGE' } };
+          }
+          if (previousUrl && previousUrl !== response.item.url) {
+            this.revokeText(previousUrl);
+          }
+          this.textUrls.delete(url);
+          this.textSizes.delete(url);
+          this.retainText(url, response.item.url, response.item.size);
+          await this.persistText(url, opts.type as TextType, response.item);
+        }
+        return response;
+      });
+    }
     if (
       !this.directory ||
       !canDownload() ||
       opts?.type !== ItemType.Media ||
       !canDownloadNatively(url, this.serverOrigin)
     ) {
-      const response = await this.browser.storeFile(url, opts);
-      if (isTextType(opts?.type) && response.result.code === 'SUCCESS') {
-        await this.persistText(url, opts.type, response.item);
-      }
-      return response;
+      return this.browser.storeFile(url, opts);
     }
     const directory = this.directory;
     const extension = /\.([a-z0-9_-]+)$/i.exec(new URL(url).pathname)?.[1];
@@ -374,10 +400,9 @@ export class TizenFileStorage implements StorageIntegration {
   ): Promise<void> {
     if (!item?.url || !this.directory || !isPersistableTextUrl(url)) return;
     const previous = this.files.get(url);
-    const previousUrl = this.textUrls.get(url);
     if (item.size === 0 || item.size > MAX_PERSISTED_TEXT_BYTES) {
       // An older copy must not outlive a newer, unpersistable response.
-      await this.dropText(url, item.url);
+      await this.dropText(url);
       return;
     }
     const storedAt = Date.now();
@@ -390,7 +415,7 @@ export class TizenFileStorage implements StorageIntegration {
         describeNativeError(error)
       );
       await this.removeFile(name);
-      await this.dropText(url, item.url);
+      await this.dropText(url);
       return;
     }
     const file: CachedFile = { name, size: item.size, type, storedAt };
@@ -401,19 +426,14 @@ export class TizenFileStorage implements StorageIntegration {
     } catch (error) {
       console.error('Tizen Storage: unable to record cached data', error);
       await this.removeFile(name);
-      await this.dropText(url, item.url);
+      await this.dropText(url);
       return;
     }
-    this.textUrls.set(url, item.url);
     if (previous?.type) await this.removeFile(previous.name);
-    if (previousUrl && previousUrl !== item.url) this.revokeText(previousUrl);
   }
 
   /** Forgets a persisted copy superseded by a newer session-only download. */
-  private async dropText(sourceUrl: string, currentUrl: string): Promise<void> {
-    const blobUrl = this.textUrls.get(sourceUrl);
-    this.textUrls.delete(sourceUrl);
-    if (blobUrl && blobUrl !== currentUrl) this.revokeText(blobUrl);
+  private async dropText(sourceUrl: string): Promise<void> {
     const file = this.files.get(sourceUrl);
     if (file?.type) await this.forget(sourceUrl, file);
   }
@@ -458,6 +478,30 @@ export class TizenFileStorage implements StorageIntegration {
     void this.browser.deleteFile(blobUrl);
   }
 
+  private queueText<T>(work: () => Promise<T>): Promise<T> {
+    const pending = this.textWork.then(work);
+    this.textWork = pending.catch(() => {});
+    return pending;
+  }
+
+  /** Evict only session blobs; persisted copies remain available on demand. */
+  private retainText(sourceUrl: string, blobUrl: string, size: number): void {
+    let used = Array.from(this.textSizes.values()).reduce(
+      (sum, bytes) => sum + bytes,
+      0
+    );
+    while (used + size > MAX_RUNTIME_TEXT_BYTES) {
+      const oldest = this.textUrls.keys().next().value;
+      if (oldest === undefined) break;
+      used -= this.textSizes.get(oldest) ?? 0;
+      this.revokeText(this.textUrls.get(oldest)!);
+      this.textUrls.delete(oldest);
+      this.textSizes.delete(oldest);
+    }
+    this.textUrls.set(sourceUrl, blobUrl);
+    this.textSizes.set(sourceUrl, size);
+  }
+
   private urlOf(file: CachedFile): string {
     return `${this.prefix}${file.name}`;
   }
@@ -465,16 +509,62 @@ export class TizenFileStorage implements StorageIntegration {
   async retrieveFile(url: string): Promise<string | void> {
     const file = this.files.get(url);
     if (file && !file.type) return this.urlOf(file);
-    return this.textUrls.get(url) ?? this.browser.retrieveFile(url);
+    return this.queueText(async () => {
+      const current = this.textUrls.get(url);
+      if (current) {
+        this.textUrls.delete(url);
+        this.textUrls.set(url, current);
+        return current;
+      }
+      const saved = this.files.get(url);
+      if (saved?.type && this.directory) {
+        try {
+          const diskFile = this.directory.resolve(saved.name);
+          const size = diskFile.fileSize;
+          if (
+            typeof size !== 'number' ||
+            !Number.isFinite(size) ||
+            size < 0 ||
+            size > MAX_PERSISTED_TEXT_BYTES
+          ) {
+            throw new Error('Cached data has an invalid size');
+          }
+          const blob = new Blob([await readText(diskFile)], {
+            type: TEXT_MIME_TYPES[saved.type],
+          });
+          if (blob.size > size)
+            throw new Error('Cached data has an invalid size');
+          const blobUrl = URL.createObjectURL(blob);
+          this.retainText(url, blobUrl, blob.size);
+          return blobUrl;
+        } catch (error) {
+          console.error(
+            'Tizen Storage: unable to reload cached data',
+            describeNativeError(error)
+          );
+          await this.forget(url, saved);
+        }
+      }
+      return this.browser.retrieveFile(url);
+    });
   }
 
   async deleteFile(url: string): Promise<void> {
     const entry = Array.from(this.files).find(
       ([sourceUrl, file]) =>
         sourceUrl === url ||
-        (file.type ? this.textUrls.get(sourceUrl) : this.urlOf(file)) === url
+        this.urlOf(file) === url ||
+        this.textUrls.get(sourceUrl) === url
     );
     if (!entry) {
+      const sourceUrl = Array.from(this.textUrls).find(
+        ([source, blobUrl]) => source === url || blobUrl === url
+      )?.[0];
+      if (sourceUrl) {
+        this.revokeText(this.textUrls.get(sourceUrl)!);
+        this.textUrls.delete(sourceUrl);
+        this.textSizes.delete(sourceUrl);
+      }
       await this.browser.deleteFile(url);
       return;
     }
@@ -482,6 +572,7 @@ export class TizenFileStorage implements StorageIntegration {
     if (file.type) {
       const blobUrl = this.textUrls.get(sourceUrl);
       this.textUrls.delete(sourceUrl);
+      this.textSizes.delete(sourceUrl);
       if (blobUrl) this.revokeText(blobUrl);
     }
     await this.forget(sourceUrl, file);
@@ -512,6 +603,7 @@ export class TizenFileStorage implements StorageIntegration {
   private revokeRestoredText(): void {
     for (const url of this.textUrls.values()) URL.revokeObjectURL(url);
     this.textUrls.clear();
+    this.textSizes.clear();
   }
 
   private save(files: Map<string, CachedFile>): void {

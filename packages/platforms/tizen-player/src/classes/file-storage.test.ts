@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ItemType } from '@castmill/cache';
+import { ItemType, MemoryCache } from '@castmill/cache';
 import { sha256 } from 'js-sha256';
 import {
   CACHE_DIRECTORY,
   MAX_PERSISTED_TEXT_BYTES,
   MAX_RESTORED_TEXT_BYTES,
+  MAX_RUNTIME_TEXT_BYTES,
   TizenFileStorage,
 } from './file-storage';
 import { FakeTizen, PRIVATE_URI } from '../test-utils/fake-tizen';
@@ -325,7 +326,7 @@ describe('TizenFileStorage', () => {
     await restarted.close();
   });
 
-  it('restores newest text within the aggregate budget and removes excess files', async () => {
+  it('restores newest text within the budget and lazily reloads excess files', async () => {
     const body = 'a'.repeat(MAX_PERSISTED_TEXT_BYTES);
     const entries = [1, 2, 3].map((index) => {
       const url = `https://api.test/data/${index}.json`;
@@ -352,17 +353,161 @@ describe('TizenFileStorage', () => {
     const restarted = await create();
     const listed = await restarted.listFiles();
     expect(MAX_RESTORED_TEXT_BYTES).toBe(2 * MAX_PERSISTED_TEXT_BYTES);
-    expect(listed.map((item) => item.sourceUrl)).toEqual([
-      entries[1][0],
-      entries[2][0],
-    ]);
-    expect(await restarted.retrieveFile(entries[0][0])).toBeUndefined();
-    expect(fake.entries.has(`${DIR}/${entries[0][1].name}`)).toBe(false);
-    expect(fake.entries.has(`${DIR}/${oversizedName}`)).toBe(false);
-    expect(JSON.parse(localStorage.getItem(MAP_KEY)!)).toEqual(
-      entries.slice(1)
+    expect(listed.map((item) => item.sourceUrl)).toEqual(
+      entries.map(([url]) => url)
     );
+    expect(listed[0].url).toBe(`${PREFIX}${entries[0][1].name}`);
+    expect(listed.slice(1).every((item) => item.url.startsWith('blob:'))).toBe(
+      true
+    );
+    expect(await restarted.retrieveFile(entries[0][0])).toMatch(/^blob:/);
+    expect(revoke).toHaveBeenCalledWith(listed[1].url);
+    expect(fake.entries.has(`${DIR}/${entries[0][1].name}`)).toBe(true);
+    expect(fake.entries.has(`${DIR}/${oversizedName}`)).toBe(false);
+    expect(JSON.parse(localStorage.getItem(MAP_KEY)!)).toEqual(entries);
     await restarted.close();
+  });
+
+  it('bounds concurrent runtime downloads and refreshes evicted cache URLs offline', async () => {
+    const cache = new MemoryCache(storage, 1000, true);
+    await cache.init();
+    const urls = [1, 2, 3].map(
+      (index) => `https://api.test/data/${index}.json`
+    );
+    const body = 'a'.repeat(MAX_PERSISTED_TEXT_BYTES);
+    urls.forEach((url) => http.set(url, body));
+    const items = await Promise.all(
+      urls.map((url) => cache.set(url, ItemType.Data, 'application/json'))
+    );
+    const cachedUrls = items.map((item) => item?.cachedUrl);
+    expect(MAX_RUNTIME_TEXT_BYTES).toBe(2 * MAX_PERSISTED_TEXT_BYTES);
+    expect(revoke).toHaveBeenCalledWith(items[0]?.cachedUrl);
+    expect(revoke).not.toHaveBeenCalledWith(items[1]?.cachedUrl);
+    expect(revoke).not.toHaveBeenCalledWith(items[2]?.cachedUrl);
+    expect(
+      (await storage.listFiles()).filter((item) => item.url.startsWith('blob:'))
+    ).toHaveLength(2);
+    expect(JSON.parse(localStorage.getItem(MAP_KEY)!)).toHaveLength(3);
+    http.clear();
+    const reloaded = await cache.get(urls[0]);
+    expect(reloaded?.cachedUrl).toMatch(/^blob:/);
+    expect(reloaded?.cachedUrl).not.toBe(cachedUrls[0]);
+    expect(revoke).toHaveBeenCalledWith(items[1]?.cachedUrl);
+    await vi.waitFor(() => expect(blobs.get(reloaded!.cachedUrl)).toBe(body));
+    await cache.del(urls[1]);
+    expect(JSON.parse(localStorage.getItem(MAP_KEY)!)).toHaveLength(2);
+    expect((await storage.info()).used).toBe(MAX_RUNTIME_TEXT_BYTES);
+  });
+
+  it('evicts the least recently accessed text blob, not its persisted file', async () => {
+    const body = 'a'.repeat(MAX_PERSISTED_TEXT_BYTES);
+    http.set(data, body);
+    http.set(code, body);
+    const first = await storage.storeFile(data, { type: ItemType.Data });
+    const second = await storage.storeFile(code, { type: ItemType.Code });
+    await storage.retrieveFile(data);
+    http.set('https://api.test/third.json', body);
+    await storage.storeFile('https://api.test/third.json', {
+      type: ItemType.Data,
+    });
+    expect(revoke).toHaveBeenCalledWith(second.item?.url);
+    expect(revoke).not.toHaveBeenCalledWith(first.item?.url);
+    expect(JSON.parse(localStorage.getItem(MAP_KEY)!)).toHaveLength(3);
+  });
+
+  it.each(['session-only', 'persistence failure'])(
+    'includes %s text in the runtime budget',
+    async (mode) => {
+      if (mode === 'persistence failure') {
+        fake.failures.openStream = { name: 'IOError' };
+      }
+      const cache = new MemoryCache(storage, 1000, true);
+      await cache.init();
+      const urls = [1, 2, 3].map(
+        (index) => `https://api.test/data/${index}?session=1`
+      );
+      const body = 'a'.repeat(MAX_PERSISTED_TEXT_BYTES);
+      urls.forEach((url) => http.set(url, body));
+      // Use persistable URLs when exercising a failed write.
+      if (mode === 'persistence failure') {
+        urls.forEach((url, index) => {
+          urls[index] = url.split('?')[0];
+          http.set(urls[index], body);
+        });
+      }
+      const first = await cache.set(urls[0], ItemType.Data, 'application/json');
+      await cache.set(urls[1], ItemType.Data, 'application/json');
+      await cache.set(urls[2], ItemType.Data, 'application/json');
+      expect(revoke).toHaveBeenCalledWith(first?.cachedUrl);
+      expect(await cache.get(urls[0])).toBeUndefined();
+      expect((await storage.info()).used).toBe(MAX_RUNTIME_TEXT_BYTES);
+      expect(await storage.listFiles()).toHaveLength(2);
+    }
+  );
+
+  it('rejects text larger than the entire runtime budget without evicting old data', async () => {
+    const first = await storage.storeFile(data, { type: ItemType.Data });
+    http.set(data, 'a'.repeat(MAX_RUNTIME_TEXT_BYTES + 1));
+    const response = await storage.storeFile(data, { type: ItemType.Data });
+    expect(response.result).toEqual({ code: 'FAILURE', error: 'TOO_LARGE' });
+    expect(await storage.retrieveFile(data)).toBe(first.item?.url);
+    expect(revoke).not.toHaveBeenCalledWith(first.item?.url);
+  });
+
+  it('keeps session-only metadata when an oversized replacement is rejected', async () => {
+    const url = `${data}?session=1`;
+    http.set(url, '{}');
+    const first = await storage.storeFile(url, { type: ItemType.Data });
+    http.set(url, 'a'.repeat(MAX_RUNTIME_TEXT_BYTES + 1));
+    expect(
+      (await storage.storeFile(url, { type: ItemType.Data })).result.code
+    ).toBe('FAILURE');
+    expect(await storage.retrieveFile(url)).toBe(first.item?.url);
+    expect(await storage.listFiles()).toEqual([first.item]);
+    expect((await storage.info()).used).toBe(2);
+    await storage.deleteFile(url);
+    expect(await storage.listFiles()).toEqual([]);
+  });
+
+  it.each(['missing', 'oversized', 'unreadable'])(
+    'forgets an evicted persisted file that is %s on lazy reload',
+    async (failure) => {
+      const body = 'a'.repeat(MAX_PERSISTED_TEXT_BYTES);
+      http.set(data, body);
+      http.set(code, body);
+      await storage.storeFile(data, { type: ItemType.Data });
+      await storage.storeFile(code, { type: ItemType.Code });
+      http.set('https://api.test/third.json', body);
+      await storage.storeFile('https://api.test/third.json', {
+        type: ItemType.Data,
+      });
+      const name = new Map<string, { name: string }>(
+        JSON.parse(localStorage.getItem(MAP_KEY)!)
+      ).get(data)!.name;
+      if (failure === 'missing') fake.entries.delete(`${DIR}/${name}`);
+      if (failure === 'oversized') fake.write(`${DIR}/${name}`, `${body}x`);
+      if (failure === 'unreadable')
+        fake.failures.openStream = { name: 'IOError' };
+      expect(await storage.retrieveFile(data)).toBeUndefined();
+      expect(
+        new Map(JSON.parse(localStorage.getItem(MAP_KEY)!)).has(data)
+      ).toBe(false);
+    }
+  );
+
+  it('does not double-count replacements and resets the budget after clearing', async () => {
+    const body = 'a'.repeat(MAX_PERSISTED_TEXT_BYTES);
+    http.set(data, body);
+    http.set(code, body);
+    const first = await storage.storeFile(data, { type: ItemType.Data });
+    const second = await storage.storeFile(code, { type: ItemType.Code });
+    await storage.storeFile(data, { type: ItemType.Data });
+    expect(revoke).toHaveBeenCalledWith(first.item?.url);
+    expect(revoke).not.toHaveBeenCalledWith(second.item?.url);
+    await storage.deleteAllFiles();
+    const fresh = await storage.storeFile(data, { type: ItemType.Data });
+    await storage.storeFile(code, { type: ItemType.Code });
+    expect(revoke).not.toHaveBeenCalledWith(fresh.item?.url);
   });
 
   it('replaces older persisted copies', async () => {

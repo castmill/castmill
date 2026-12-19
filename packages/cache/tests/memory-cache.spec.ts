@@ -88,6 +88,36 @@ describe('MemoryCache', () => {
     expect(await cache.count(ItemType.Code)).toBe(1);
   });
 
+  it('optionally resolves evicted URLs on access and deletes by source URL', async () => {
+    const url = 'https://castmill.test/data';
+    const storage = new StorageMockup({ [url]: 'data' });
+    const cache = new MemoryCache(storage, 1000, true);
+    await cache.init();
+    await cache.set(url, ItemType.Data, 'text/plain');
+    const retrieve = vi
+      .spyOn(storage, 'retrieveFile')
+      .mockResolvedValue('blob:reloaded');
+    expect((await cache.get(url))?.cachedUrl).toBe('blob:reloaded');
+    expect(retrieve).toHaveBeenCalledWith(url);
+    const remove = vi.spyOn(storage, 'deleteFile').mockResolvedValue();
+    await cache.del(url);
+    expect(remove).toHaveBeenCalledWith(url);
+    await cache.set(url, ItemType.Data, 'text/plain');
+    await cache.invalidate(url);
+    expect(remove).toHaveBeenLastCalledWith(url);
+  });
+
+  it('drops metadata for evicted session-only resources when URL resolution is enabled', async () => {
+    const url = 'https://castmill.test/data';
+    const storage = new StorageMockup({ [url]: 'data' });
+    const cache = new MemoryCache(storage, 1000, true);
+    await cache.init();
+    await cache.set(url, ItemType.Data, 'text/plain');
+    vi.spyOn(storage, 'retrieveFile').mockResolvedValue(undefined);
+    expect(await cache.get(url)).toBeUndefined();
+    expect(await cache.hasUrl(url)).toBe(false);
+  });
+
   it('keeps a previous entry when a forced refresh fails', async () => {
     const url = 'https://castmill.test/data';
     const storage = new StorageMockup({ [url]: 'old' });
