@@ -6,7 +6,7 @@
  */
 // import "whatwg-fetch";
 
-import { ItemType } from './cache';
+import { ItemType, type SetItemCacheOptions } from './cache';
 import type { CacheBackend } from './cache-backend';
 
 let resourceManager: ResourceManager;
@@ -140,11 +140,16 @@ export class ResourceManager {
     for (const codeResource of codeResources) {
       const newCode = await this.fetchCode(codeResource.url);
       if (newCode) {
-        const cachedItem = await this.cache.get(codeResource.url);
+        const cachedItem = await this.getRetained(codeResource.url);
         if (cachedItem === null) continue;
-        const oldCode = cachedItem
-          ? await this.fetchCode(cachedItem.cachedUrl)
-          : undefined;
+        let oldCode: string | undefined;
+        try {
+          oldCode = cachedItem
+            ? await this.fetchCode(cachedItem.cachedUrl)
+            : undefined;
+        } finally {
+          this.releaseItem(cachedItem);
+        }
 
         if (oldCode !== newCode) {
           await this.cache.set(
@@ -174,23 +179,26 @@ export class ResourceManager {
    */
   // https://stackoverflow.com/questions/47978809/how-to-dynamically-execute-eval-javascript-code-that-contains-an-es6-module-re
   async import<T = any>(url: string): Promise<T | void> {
-    let item = await this.cache.get(url);
-
-    if (!item) {
-      item = await this.cache.set(url, ItemType.Code, 'text/javascript', {
-        headers: this.getAuthHeader(url),
-        force: false,
-      });
-    }
-
-    if (item) {
-      const uri = await this.buildCodeDataUri(item.cachedUrl);
-
-      if (uri) {
-        // Important to have an if statement here, otherwise the code will be compiled to import(await this.buildCodeDataUri(item.cachedUrl));
-        // await inside an import doen't work on older browsers.
-        return import(/* @vite-ignore */ uri) as Promise<T>;
+    let item = await this.getRetained(url);
+    try {
+      if (!item) {
+        item = await this.setRetained(url, ItemType.Code, 'text/javascript', {
+          headers: this.getAuthHeader(url),
+          force: false,
+        });
       }
+
+      if (item) {
+        const uri = await this.buildCodeDataUri(item.cachedUrl);
+
+        if (uri) {
+          // Important to have an if statement here, otherwise the code will be compiled to import(await this.buildCodeDataUri(item.cachedUrl));
+          // await inside an import doen't work on older browsers.
+          return import(/* @vite-ignore */ uri) as Promise<T>;
+        }
+      }
+    } finally {
+      this.releaseItem(item);
     }
   }
 
@@ -214,38 +222,50 @@ export class ResourceManager {
    * @returns
    */
   async getData<T = any>(url: string, freshness: number): Promise<T | void> {
-    let item = await this.cache.get(url);
-    // Entries without storedAt predate download-time tracking; their
-    // timestamp is the last access time, so treat them as stale.
-    const age =
-      item?.storedAt !== undefined ? Date.now() - item.storedAt : Infinity;
+    let item = await this.getRetained(url);
+    try {
+      // Entries without storedAt predate download-time tracking; their
+      // timestamp is the last access time, so treat them as stale.
+      const age =
+        item?.storedAt !== undefined ? Date.now() - item.storedAt : Infinity;
 
-    // A negative age means the clock moved backwards since the download (for
-    // example a player without a real-time clock that boots at its epoch
-    // before network time sync). Treat it as stale, otherwise the entry would
-    // stay "fresh" until the clock catches up with the download time.
-    if (!item || age < 0 || age >= freshness) {
-      try {
-        const freshItem = await this.cache.set(
-          url,
-          ItemType.Data,
-          'application/json',
-          {
-            headers: this.getAuthHeader(url),
-            force: true,
+      // A negative age means the clock moved backwards since the download (for
+      // example a player without a real-time clock that boots at its epoch
+      // before network time sync). Treat it as stale, otherwise the entry would
+      // stay "fresh" until the clock catches up with the download time.
+      if (!item || age < 0 || age >= freshness) {
+        try {
+          const freshItem = await this.setRetained(
+            url,
+            ItemType.Data,
+            'application/json',
+            {
+              headers: this.getAuthHeader(url),
+              force: true,
+            }
+          );
+          if (freshItem) {
+            this.releaseItem(item);
+            item = freshItem;
           }
-        );
-        if (freshItem) {
-          item = freshItem;
+        } catch (err) {
+          // Network fetch failed — fall back to stale cached data if available.
+          if (item && this.cache.release) {
+            if (!(await this.cache.hasUrl(url))) {
+              this.releaseItem(item);
+              item = undefined;
+            }
+          } else {
+            this.releaseItem(item);
+            item = await this.getRetained(url);
+          }
         }
-      } catch (err) {
-        // Network fetch failed — fall back to stale cached data if available.
-        // Its blob may have been evicted while the refresh was pending.
-        item = await this.cache.get(url);
       }
-    }
-    if (item) {
-      return this.fetchJson(item.cachedUrl) as Promise<T>;
+      if (item) {
+        return (await this.fetchJson(item.cachedUrl)) as T;
+      }
+    } finally {
+      this.releaseItem(item);
     }
   }
 
@@ -260,14 +280,21 @@ export class ResourceManager {
    * @returns
    */
   async getFreshData<T = any>(url: string): Promise<T | void> {
-    const item = await this.cache
-      .set(url, ItemType.Data, 'application/json', {
+    const item = await this.setRetained(
+      url,
+      ItemType.Data,
+      'application/json',
+      {
         headers: this.getAuthHeader(url),
         force: true,
-      })
-      .catch(() => undefined);
+      }
+    ).catch(() => undefined);
     if (item) {
-      return this.fetchJson(item.cachedUrl) as Promise<T>;
+      try {
+        return (await this.fetchJson(item.cachedUrl)) as T;
+      } finally {
+        this.releaseItem(item);
+      }
     }
   }
 
@@ -386,6 +413,32 @@ export class ResourceManager {
       }
     } catch (err) {
       console.error(err);
+    }
+  }
+
+  private getRetained(url: string) {
+    return this.cache.release
+      ? this.cache.get(url, { retain: true })
+      : this.cache.get(url);
+  }
+
+  private setRetained(
+    url: string,
+    type: ItemType,
+    mimeType: string,
+    opts: SetItemCacheOptions
+  ) {
+    return this.cache.set(
+      url,
+      type,
+      mimeType,
+      this.cache.release ? { ...opts, retain: true } : opts
+    );
+  }
+
+  private releaseItem(item: { cachedUrl: string } | null | undefined): void {
+    if (item?.cachedUrl) {
+      this.cache.release?.(item.cachedUrl);
     }
   }
 

@@ -1,5 +1,6 @@
 import {
   ItemType,
+  type RetrieveOptions,
   type StorageIntegration,
   type StorageInfo,
   type StorageItem,
@@ -131,6 +132,10 @@ export class TizenFileStorage implements StorageIntegration {
   /** Retained data/code blobs, ordered least recently used first. */
   private textUrls = new Map<string, string>();
   private textSizes = new Map<string, number>();
+  /** Active reader counts for data/code blob URLs. */
+  private pinnedText = new Map<string, number>();
+  /** Evicted or replaced data/code blob URLs awaiting final releaseFile(). */
+  private evictedTextUrls = new Set<string>();
   private textWork: Promise<unknown> = Promise.resolve();
   private root?: TizenFile;
   private directory?: TizenFile;
@@ -306,8 +311,10 @@ export class TizenFileStorage implements StorageIntegration {
       }));
     const memory = (await this.browser.listFiles()).filter(
       (file) =>
-        !file.sourceUrl ||
-        (!this.files.has(file.sourceUrl) && !this.textUrls.has(file.sourceUrl))
+        !this.evictedTextUrls.has(file.url) &&
+        (!file.sourceUrl ||
+          (!this.files.has(file.sourceUrl) &&
+            !this.textUrls.has(file.sourceUrl)))
     );
     return [...persisted, ...sessionText, ...memory];
   }
@@ -326,10 +333,13 @@ export class TizenFileStorage implements StorageIntegration {
             return { result: { code: 'FAILURE', error: 'TOO_LARGE' } };
           }
           if (previousUrl && previousUrl !== response.item.url) {
-            this.revokeText(previousUrl);
+            this.scheduleRevokeText(previousUrl);
           }
           this.textUrls.delete(url);
           this.textSizes.delete(url);
+          if (opts.retain) {
+            this.pinText(response.item.url);
+          }
           this.retainText(url, response.item.url, response.item.size);
           await this.persistText(url, opts.type as TextType, response.item);
         }
@@ -473,9 +483,45 @@ export class TizenFileStorage implements StorageIntegration {
     }
   }
 
+  private pinText(blobUrl: string): void {
+    this.pinnedText.set(blobUrl, (this.pinnedText.get(blobUrl) ?? 0) + 1);
+  }
+
+  private scheduleRevokeText(blobUrl: string): void {
+    if ((this.pinnedText.get(blobUrl) ?? 0) > 0) {
+      this.evictedTextUrls.add(blobUrl);
+      return;
+    }
+    this.evictedTextUrls.delete(blobUrl);
+    this.revokeText(blobUrl);
+  }
+
   private revokeText(blobUrl: string): void {
     URL.revokeObjectURL(blobUrl);
     void this.browser.deleteFile(blobUrl);
+  }
+
+  retainFile(cachedUrl: string): void {
+    if (
+      this.pinnedText.has(cachedUrl) ||
+      this.evictedTextUrls.has(cachedUrl) ||
+      Array.from(this.textUrls.values()).includes(cachedUrl)
+    ) {
+      this.pinText(cachedUrl);
+    }
+  }
+
+  releaseFile(cachedUrl: string): void {
+    const count = this.pinnedText.get(cachedUrl);
+    if (!count) return;
+    if (count > 1) {
+      this.pinnedText.set(cachedUrl, count - 1);
+      return;
+    }
+    this.pinnedText.delete(cachedUrl);
+    if (this.evictedTextUrls.delete(cachedUrl)) {
+      this.revokeText(cachedUrl);
+    }
   }
 
   private queueText<T>(work: () => Promise<T>): Promise<T> {
@@ -486,15 +532,18 @@ export class TizenFileStorage implements StorageIntegration {
 
   /** Evict only session blobs; persisted copies remain available on demand. */
   private retainText(sourceUrl: string, blobUrl: string, size: number): void {
+    this.evictedTextUrls.delete(blobUrl);
     let used = Array.from(this.textSizes.values()).reduce(
       (sum, bytes) => sum + bytes,
       0
     );
-    while (used + size > MAX_RUNTIME_TEXT_BYTES) {
-      const oldest = this.textUrls.keys().next().value;
-      if (oldest === undefined) break;
+    while (used + size > MAX_RUNTIME_TEXT_BYTES && this.textUrls.size > 0) {
+      const oldest =
+        Array.from(this.textUrls.entries()).find(
+          ([, url]) => !this.pinnedText.has(url)
+        )?.[0] ?? this.textUrls.keys().next().value!;
       used -= this.textSizes.get(oldest) ?? 0;
-      this.revokeText(this.textUrls.get(oldest)!);
+      this.scheduleRevokeText(this.textUrls.get(oldest)!);
       this.textUrls.delete(oldest);
       this.textSizes.delete(oldest);
     }
@@ -506,21 +555,34 @@ export class TizenFileStorage implements StorageIntegration {
     return `${this.prefix}${file.name}`;
   }
 
-  async retrieveFile(url: string): Promise<string | void> {
+  private async retrieveBrowserFile(url: string): Promise<string | void> {
+    const cachedUrl = await this.browser.retrieveFile(url);
+    if (cachedUrl && this.evictedTextUrls.has(cachedUrl)) {
+      return undefined;
+    }
+    return cachedUrl;
+  }
+
+  async retrieveFile(
+    url: string,
+    opts?: RetrieveOptions
+  ): Promise<string | void> {
     const file = this.files.get(url);
     if (file && !file.type) return this.urlOf(file);
     const retained = this.textUrls.get(url);
     if (retained) {
       this.textUrls.delete(url);
       this.textUrls.set(url, retained);
+      if (opts?.retain) this.pinText(retained);
       return retained;
     }
-    if (!file?.type || !this.directory) return this.browser.retrieveFile(url);
+    if (!file?.type || !this.directory) return this.retrieveBrowserFile(url);
     return this.queueText(async () => {
       const current = this.textUrls.get(url);
       if (current) {
         this.textUrls.delete(url);
         this.textUrls.set(url, current);
+        if (opts?.retain) this.pinText(current);
         return current;
       }
       const saved = this.files.get(url);
@@ -542,6 +604,7 @@ export class TizenFileStorage implements StorageIntegration {
           if (blob.size > size)
             throw new Error('Cached data has an invalid size');
           const blobUrl = URL.createObjectURL(blob);
+          if (opts?.retain) this.pinText(blobUrl);
           this.retainText(url, blobUrl, blob.size);
           return blobUrl;
         } catch (error) {
@@ -552,7 +615,7 @@ export class TizenFileStorage implements StorageIntegration {
           await this.forget(url, saved);
         }
       }
-      return this.browser.retrieveFile(url);
+      return this.retrieveBrowserFile(url);
     });
   }
 
@@ -568,9 +631,15 @@ export class TizenFileStorage implements StorageIntegration {
         ([source, blobUrl]) => source === url || blobUrl === url
       )?.[0];
       if (sourceUrl) {
-        this.revokeText(this.textUrls.get(sourceUrl)!);
+        const blobUrl = this.textUrls.get(sourceUrl)!;
         this.textUrls.delete(sourceUrl);
         this.textSizes.delete(sourceUrl);
+        this.scheduleRevokeText(blobUrl);
+        return;
+      }
+      if (this.pinnedText.has(url) || this.evictedTextUrls.has(url)) {
+        this.scheduleRevokeText(url);
+        return;
       }
       await this.browser.deleteFile(url);
       return;
@@ -580,7 +649,7 @@ export class TizenFileStorage implements StorageIntegration {
       const blobUrl = this.textUrls.get(sourceUrl);
       this.textUrls.delete(sourceUrl);
       this.textSizes.delete(sourceUrl);
-      if (blobUrl) this.revokeText(blobUrl);
+      if (blobUrl) this.scheduleRevokeText(blobUrl);
     }
     await this.forget(sourceUrl, file);
   }
@@ -609,8 +678,11 @@ export class TizenFileStorage implements StorageIntegration {
 
   private revokeRestoredText(): void {
     for (const url of this.textUrls.values()) URL.revokeObjectURL(url);
+    for (const url of this.evictedTextUrls) URL.revokeObjectURL(url);
     this.textUrls.clear();
     this.textSizes.clear();
+    this.pinnedText.clear();
+    this.evictedTextUrls.clear();
   }
 
   private save(files: Map<string, CachedFile>): void {

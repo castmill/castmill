@@ -525,4 +525,151 @@ describe('MemoryCache', () => {
     expect(usage).toEqual({ items: 5, bytes: 150 });
     expect(await cache.usage(ItemType.Data)).toEqual({ items: 0, bytes: 0 });
   });
+
+  it('retains and releases URLs across resolved reads, races, and coalesced writes', async () => {
+    const url = 'https://castmill.test/channels';
+    const storage = new StorageMockup({ [url]: '{"ok":true}' });
+    const pins = new Map<string, number>();
+    const retainFile = vi.fn((cachedUrl: string) => {
+      pins.set(cachedUrl, (pins.get(cachedUrl) ?? 0) + 1);
+    });
+    const releaseFile = vi.fn((cachedUrl: string) => {
+      const next = (pins.get(cachedUrl) ?? 0) - 1;
+      if (next > 0) pins.set(cachedUrl, next);
+      else pins.delete(cachedUrl);
+    });
+    Object.assign(storage, { retainFile, releaseFile });
+    const baseStore = storage.storeFile.bind(storage);
+    vi.spyOn(storage, 'storeFile').mockImplementation(async (target, opts) => {
+      const response = await baseStore(target, opts);
+      if (opts?.retain && response.item?.url) {
+        retainFile(response.item.url);
+      }
+      return response;
+    });
+    vi.spyOn(storage, 'retrieveFile').mockImplementation(
+      async (target, opts) => {
+        const cachedUrl = storage.files[target]?.url;
+        if (opts?.retain && cachedUrl) {
+          retainFile(cachedUrl);
+        }
+        return cachedUrl;
+      }
+    );
+
+    const cache = new MemoryCache(storage, 1000, true);
+    await cache.init();
+
+    // Unretained write acquires and immediately releases its temporary pin.
+    const initial = await cache.set(url, ItemType.Data, 'application/json');
+    expect(pins.get(initial!.cachedUrl)).toBeUndefined();
+
+    // Retained read pins once until cache.release() is called.
+    const hit = await cache.get(url, { retain: true });
+    expect(pins.get(hit!.cachedUrl)).toBe(1);
+    cache.release(hit!.cachedUrl);
+    expect(pins.get(hit!.cachedUrl)).toBeUndefined();
+
+    // Coalesced writes grant one pin per retaining caller and zero to unretained callers.
+    let finishStore!: () => void;
+    vi.spyOn(storage, 'storeFile').mockImplementationOnce(
+      (_target, opts) =>
+        new Promise((done) => {
+          finishStore = () => {
+            if (opts?.retain) retainFile('blob:coalesced');
+            done({
+              result: { code: 'SUCCESS' },
+              item: { url: 'blob:coalesced', size: 11 },
+            });
+          };
+        })
+    );
+    const writeA = cache.set(url, ItemType.Data, 'application/json', {
+      force: true,
+      retain: true,
+    });
+    const writeB = cache.set(url, ItemType.Data, 'application/json', {
+      force: true,
+      retain: true,
+    });
+    const writeUnretained = cache.set(url, ItemType.Data, 'application/json', {
+      force: true,
+    });
+    finishStore();
+    const [itemA, itemB] = await Promise.all([writeA, writeB, writeUnretained]);
+    expect(itemA?.cachedUrl).toBe('blob:coalesced');
+    expect(itemB?.cachedUrl).toBe('blob:coalesced');
+    expect(pins.get('blob:coalesced')).toBe(2);
+    cache.release('blob:coalesced');
+    expect(pins.get('blob:coalesced')).toBe(1);
+    cache.release('blob:coalesced');
+    expect(pins.get('blob:coalesced')).toBeUndefined();
+
+    // Retained read invalidated during retrieveFile releases its pin instead of leaking.
+    let finishRetrieve!: (resolved: string) => void;
+    vi.spyOn(storage, 'retrieveFile').mockImplementationOnce(
+      (_target, opts) =>
+        new Promise((done) => {
+          finishRetrieve = (resolved) => {
+            if (opts?.retain) retainFile(resolved);
+            done(resolved);
+          };
+        })
+    );
+    const invalidatedRead = cache.get(url, { retain: true });
+    await cache.del(url);
+    finishRetrieve('blob:orphaned');
+    expect(await invalidatedRead).toBeUndefined();
+    expect(pins.get('blob:orphaned')).toBeUndefined();
+
+    // Retained read superseded by a pending write during retrieveFile also releases its pin.
+    await cache.set(url, ItemType.Data, 'application/json', { force: true });
+    let finishSupersededRetrieve!: (resolved: string) => void;
+    vi.spyOn(storage, 'retrieveFile').mockImplementationOnce(
+      (_target, opts) =>
+        new Promise((done) => {
+          finishSupersededRetrieve = (resolved) => {
+            if (opts?.retain) retainFile(resolved);
+            done(resolved);
+          };
+        })
+    );
+    let finishRefresh!: () => void;
+    vi.spyOn(storage, 'storeFile').mockImplementationOnce(
+      (_target, opts) =>
+        new Promise((done) => {
+          finishRefresh = () => {
+            if (opts?.retain) retainFile('blob:next');
+            done({
+              result: { code: 'SUCCESS' },
+              item: { url: 'blob:next', size: 2 },
+            });
+          };
+        })
+    );
+    const supersededRead = cache.get(url, { retain: true });
+    const pendingRefresh = cache.set(url, ItemType.Data, 'application/json', {
+      force: true,
+    });
+    finishSupersededRetrieve('blob:superseded');
+    expect(await supersededRead).toBeNull();
+    expect(pins.get('blob:superseded')).toBeUndefined();
+    finishRefresh();
+    await pendingRefresh;
+    expect(pins.size).toBe(0);
+
+    // Direct MemoryCache (resolveCachedUrls = false) delegates retained gets to retainFile.
+    const directCache = new MemoryCache(storage, 1000, false);
+    await directCache.init();
+    const directItem = await directCache.set(
+      url,
+      ItemType.Data,
+      'application/json',
+      { force: true }
+    );
+    const retainedDirect = await directCache.get(url, { retain: true });
+    expect(pins.get(directItem!.cachedUrl)).toBe(1);
+    directCache.release(retainedDirect!.cachedUrl);
+    expect(pins.size).toBe(0);
+  });
 });

@@ -1,6 +1,8 @@
+import { Blob as NodeBlob } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ItemType, MemoryCache } from '@castmill/cache';
+import { ItemType, MemoryCache, ResourceManager } from '@castmill/cache';
 import { sha256 } from 'js-sha256';
+import '../polyfills/blob-fetch';
 import {
   CACHE_DIRECTORY,
   MAX_PERSISTED_TEXT_BYTES,
@@ -9,6 +11,8 @@ import {
   TizenFileStorage,
 } from './file-storage';
 import { FakeTizen, PRIVATE_URI } from '../test-utils/fake-tizen';
+
+const blobFetch = window.fetch;
 
 const MAP_KEY = 'castmill-tizen-file-map';
 const DIR = `wgt-private/${CACHE_DIRECTORY}`;
@@ -22,6 +26,8 @@ const prot = 'https://api.test/api/protected.mp4';
 /** Bodies served over HTTP, and the text of each created blob URL. */
 const http = new Map<string, string>();
 const blobs = new Map<string, string>();
+const pendingBlobs = new Map<string, Promise<void>>();
+const revokedBlobs = new Set<string>();
 const blobText = new WeakMap<Blob, string>();
 
 class MockXHR {
@@ -41,14 +47,19 @@ class MockXHR {
     this.headers[key] = value;
   }
   send() {
-    queueMicrotask(() => {
+    queueMicrotask(async () => {
       if (this.url.startsWith('blob:')) {
+        const pending = pendingBlobs.get(this.url);
+        if (pending) await pending;
         const text = blobs.get(this.url);
         if (text === undefined) {
           this.onerror?.();
           return;
         }
         this.responseText = text;
+        if (this.responseType === 'blob') {
+          this.response = new NodeBlob([text]);
+        }
         this.onload?.();
         return;
       }
@@ -82,9 +93,15 @@ describe('TizenFileStorage', () => {
     localStorage.clear();
     http.clear();
     blobs.clear();
+    pendingBlobs.clear();
+    revokedBlobs.clear();
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    revoke = vi.fn();
+    revoke = vi.fn((url: string) => {
+      revokedBlobs.add(url);
+      blobs.delete(url);
+      pendingBlobs.delete(url);
+    });
     let nextBlob = 0;
     class TestURL extends URL {
       static createObjectURL = vi.fn((blob: Blob) => {
@@ -92,9 +109,18 @@ describe('TizenFileStorage', () => {
         const known = blobText.get(blob);
         if (known !== undefined) blobs.set(url, known);
         else {
-          const reader = new FileReader();
-          reader.onload = () => blobs.set(url, String(reader.result));
-          reader.readAsText(blob);
+          const pending = new Promise<void>((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+              pendingBlobs.delete(url);
+              if (!revokedBlobs.has(url)) {
+                blobs.set(url, String(reader.result));
+              }
+              resolve();
+            };
+            reader.readAsText(blob);
+          });
+          pendingBlobs.set(url, pending);
         }
         return url;
       });
@@ -708,5 +734,156 @@ describe('TizenFileStorage', () => {
     expect((await storage.info()).total).toBe(50);
     fake.storage = {};
     expect((await storage.info()).total).toBe(0);
+  });
+
+  it('keeps pinned blob URLs readable across evictions, replacements, and deletions until released', async () => {
+    const body = 'a'.repeat(MAX_PERSISTED_TEXT_BYTES);
+    const urlA = 'https://api.test/data/a.json';
+    const urlB = 'https://api.test/data/b.json';
+    const urlC = 'https://api.test/data/c.json';
+    const sessionUrl = 'https://api.test/data/session?token=1';
+    [urlA, urlB, urlC, sessionUrl].forEach((url) => http.set(url, body));
+
+    // Prefer evicting an unpinned entry over an older pinned entry.
+    const itemA = await storage.storeFile(urlA, {
+      type: ItemType.Data,
+      retain: true,
+    });
+    const itemB = await storage.storeFile(urlB, { type: ItemType.Data });
+    await storage.storeFile(urlC, { type: ItemType.Data });
+    expect(revoke).toHaveBeenCalledWith(itemB.item?.url);
+    expect(revoke).not.toHaveBeenCalledWith(itemA.item?.url);
+    expect(blobs.get(itemA.item!.url)).toBe(body);
+
+    // Additional retainFile / releaseFile calls reference-count the same blob;
+    // non-text URLs and extra releases are ignored.
+    storage.retainFile(itemA.item!.url);
+    storage.retainFile(`${PREFIX}${videoName}`);
+    storage.releaseFile(`${PREFIX}${videoName}`);
+
+    // When every entry in the budget is pinned, eviction defers revoking the
+    // oldest blob until its last reader releases it.
+    const pinnedC = await storage.retrieveFile(urlC, { retain: true });
+    const session = await storage.storeFile(sessionUrl, {
+      type: ItemType.Data,
+      retain: true,
+    });
+    expect(revoke).not.toHaveBeenCalledWith(itemA.item?.url);
+    expect(blobs.get(itemA.item!.url)).toBe(body);
+    storage.releaseFile(itemA.item!.url);
+    expect(revoke).not.toHaveBeenCalledWith(itemA.item?.url);
+    storage.releaseFile(itemA.item!.url);
+    expect(revoke).toHaveBeenCalledWith(itemA.item?.url);
+    storage.releaseFile(itemA.item!.url);
+
+    // Deleting a pinned session-only entry hides it immediately from cache
+    // listings and lookups, but defers revoking its blob until released.
+    await storage.deleteFile(sessionUrl);
+    expect(await storage.retrieveFile(sessionUrl)).toBeUndefined();
+    expect(
+      (await storage.listFiles()).some((item) => item.url === session.item?.url)
+    ).toBe(false);
+    expect(revoke).not.toHaveBeenCalledWith(session.item?.url);
+    expect(blobs.get(session.item!.url)).toBe(body);
+    storage.releaseFile(session.item!.url);
+    expect(revoke).toHaveBeenCalledWith(session.item?.url);
+
+    // Replacing a pinned persisted entry defers revoking the previous blob
+    // even when deleteFile(previousUrl) is called by MemoryCache.
+    http.set(urlC, '{"updated":true}');
+    const replacedC = await storage.storeFile(urlC, { type: ItemType.Data });
+    await storage.deleteFile(pinnedC as string);
+    expect(revoke).not.toHaveBeenCalledWith(pinnedC);
+    expect(blobs.get(pinnedC as string)).toBe(body);
+
+    // Clearing all files revokes both active and deferred-eviction blobs.
+    await storage.deleteAllFiles();
+    expect(revoke).toHaveBeenCalledWith(pinnedC);
+    expect(revoke).toHaveBeenCalledWith(replacedC.item?.url);
+  });
+
+  it('does not revoke in-flight offline data or code blobs when concurrent reads exceed the runtime budget', async () => {
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('blob:')) return blobFetch(input, init);
+      const body = http.get(url);
+      if (body === undefined) return Promise.reject(new TypeError('Offline'));
+      return Promise.resolve(new Response(body));
+    });
+
+    const pad = 'x'.repeat(4 * 1024 * 1024);
+    const dataUrls = [1, 2, 3].map(
+      (index) => `https://api.test/channels/${index}.json`
+    );
+    const sessionDataUrl = 'https://api.test/channels/live?session=1';
+    const codeUrls = [1, 2, 3].map(
+      (index) => `https://api.test/widgets/${index}.js`
+    );
+    dataUrls.forEach((url, index) =>
+      http.set(url, JSON.stringify({ id: index + 1, pad }))
+    );
+    http.set(sessionDataUrl, JSON.stringify({ id: 'live', pad }));
+    codeUrls.forEach((url, index) =>
+      http.set(url, `export const id = ${index + 1}; // ${pad}`)
+    );
+
+    const cache = new MemoryCache(storage, 1000, true);
+    const needsRefresh = vi.fn();
+    const resources = new ResourceManager(cache, { needsRefresh });
+    await resources.init();
+
+    // Populate persisted data and widget code.
+    for (const url of dataUrls) {
+      expect(await resources.getData<{ id: number }>(url, 0)).toEqual(
+        expect.objectContaining({ id: expect.any(Number) })
+      );
+    }
+    for (const url of codeUrls) {
+      await cache.set(url, ItemType.Code, 'text/javascript', { force: true });
+    }
+
+    // Revalidate >10 MiB of cached code concurrently with data reads without
+    // revoking an in-flight code blob or triggering a false refresh.
+    await Promise.all([
+      new ResourceManager(cache, { needsRefresh }).init(),
+      ...dataUrls.map((url) => resources.getData(url, 60_000)),
+    ]);
+    expect(needsRefresh).not.toHaveBeenCalled();
+
+    // Populate a session-only feed so it is in the 10 MiB session budget
+    // right before going offline.
+    expect(
+      await resources.getData<{ id: string }>(sessionDataUrl, 0)
+    ).toMatchObject({ id: 'live' });
+
+    // Go offline and hold blob XHR completions until every concurrent stale
+    // fallback and cold reload (16 MiB total) has run through eviction.
+    http.clear();
+    const gatedReads: Array<() => void> = [];
+    const send = MockXHR.prototype.send;
+    vi.spyOn(MockXHR.prototype, 'send').mockImplementation(function (
+      this: MockXHR
+    ) {
+      if (this.url.startsWith('blob:') && this.responseType === 'blob') {
+        gatedReads.push(() => send.call(this));
+        return;
+      }
+      send.call(this);
+    });
+
+    const offlineReads = Promise.all([
+      resources.getData<{ id: string }>(sessionDataUrl, 0),
+      ...dataUrls.map((url) => resources.getData<{ id: number }>(url, 0)),
+    ]);
+    await vi.waitFor(() => expect(gatedReads).toHaveLength(4));
+    gatedReads.splice(0).forEach((resume) => resume());
+
+    const results = await offlineReads;
+    expect(results.map((entry) => entry?.id)).toEqual(['live', 1, 2, 3]);
+    expect(
+      (await storage.listFiles())
+        .filter((item) => item.url.startsWith('blob:'))
+        .reduce((sum, item) => sum + item.size, 0)
+    ).toBeLessThanOrEqual(MAX_RUNTIME_TEXT_BYTES);
   });
 });
