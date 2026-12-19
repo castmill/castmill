@@ -1,6 +1,6 @@
-# Player updates (Android, webOS and Electron)
+# Player updates (Android, webOS, Samsung Tizen and Electron)
 
-Android, webOS and Electron players update their app, and webOS displays their firmware,
+Android, webOS, Samsung Tizen and Electron players update their app, and webOS displays their firmware,
 from the installation's **update host**: an S3-compatible bucket (for example
 Cloudflare R2) served over HTTPS. Nothing updates by itself. The dashboard
 shows when a newer version exists, and the **Update App** and **Update
@@ -19,6 +19,8 @@ android/andromote/{version}/manifest.json   # uploaded last
 webos/app/{version}/castmill-player-{version}.ipk
 webos/app/{version}/manifest.json           # uploaded last
 webos/firmware/{series}/{firmware version}.epk
+tizen/app/{version}/CastmillPlayer.wgt
+tizen/app/{version}/sssp_config.xml        # uploaded last
 electron/app/{platform}/{version}/castmill-player-{version}-{arch}.{AppImage|exe}
 electron/app/{platform}/{version}/latest-linux.yml | latest-linux-arm64.yml | latest.yml
 electron/app/{platform}/{version}/manifest.json   # uploaded last
@@ -30,6 +32,9 @@ electron/app/{platform}/{version}/manifest.json   # uploaded last
   updater reads (`versionCode`, a `url` relative to the manifest and
   `sha256`). The webOS target is the first `.ipk` directly in the version
   folder.
+- A Samsung Tizen version counts once its `sssp_config.xml` exists and its
+  `CastmillPlayer.wgt` is next to it; versions must be `x.y.z` (the URL
+  Launcher format). The target is the `sssp_config.xml`.
 - Electron builds are per platform: `{platform}` is `linux-x64`,
   `linux-arm64` or `windows-x64` (`{os}-{arch}`, matching
   `^(linux|windows|mac)-(x64|arm64)$`). The target is the version's
@@ -53,7 +58,8 @@ electron/app/{platform}/{version}/manifest.json   # uploaded last
   App** then rolls a display back (the dashboard shows it as up to date, since
   it only flags newer versions). Electron players also install a lower
   version. Android only installs a higher
-  `versionCode`, so roll Android back by releasing a new version.
+  `versionCode`, and the Samsung URL Launcher only a higher widget version,
+  so roll those back by releasing a new version.
 
 ## Server
 
@@ -79,8 +85,9 @@ config :castmill, Castmill.PlayerUpdates,
 `PLAYER_UPDATES_URL` and a bucket, no updates are known.
 
 - The kind of app comes from the device info `appType`: `android`,
-  `LG WebOS` or `Electron`. Electron players also report `appPlatform`
-  (for example `linux-x64`); without a valid one they get no updates. Other
+  `LG WebOS`, `Samsung Tizen` or `Electron`. Electron players also report
+  `appPlatform` (for example `linux-x64`); without a valid one they get no
+  updates. Other
   players (for example legacy adapters) get no updates.
 - `GET /dashboard/devices/:device_id/updates` (devices `:show` permission)
   returns `configured` and, for `app` and `firmware`,
@@ -110,6 +117,9 @@ custom server, or to a server without an update host, cannot update.
   manifest URL.
 - webOS points the display's update server (SCAP FQDN mode) at the IPK URL,
   upgrades and reboots; firmware downloads the EPK URL and installs it.
+- Samsung Tizen checks the target is an `sssp_config.xml`, points the URL
+  Launcher (`b2bcontrol.setURLLauncherAddress`) at its folder and reboots;
+  the display installs the newer `CastmillPlayer.wgt` at startup.
 - Electron reads the manifest, checks its version and platform, points
   electron-updater at the version folder (which verifies the download's
   sha512 from `latest*.yml`), installs and restarts. Only packaged builds that

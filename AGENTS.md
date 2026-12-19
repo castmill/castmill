@@ -158,6 +158,11 @@ widgets or shared player-rendering code.
   workspaces' typecheck and builds. Keep import-boundary and no-SCAP smoke tests.
 - Validate actual visible playback on old signage hardware before release;
   modern-browser tests and media events alone are insufficient.
+- The Samsung Tizen (SSSP) player in `packages/platforms/tizen-player` also
+  imports `@castmill/webos-player/shared` (WebSocket, decoder budget, video
+  recovery). After changing shared code, also run its `test:coverage`,
+  `typecheck`, lint and build. It uses `b2bapis`/`webapis`/`tizen.*` instead
+  of SCAP and must stay Chrome 47 compatible (Tizen 3.0). See its README.
 
 See `packages/platforms/webos-player/README.md` and
 `agents/packages/player/LEGACY-PLAYER-COMPATIBILITY.md` for storage, startup,

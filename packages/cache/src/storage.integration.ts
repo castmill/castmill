@@ -26,6 +26,19 @@ export interface StoreOptions {
   headers?: Record<string, string>;
   data?: any;
   type?: 'code' | 'data' | 'media';
+  /**
+   * Keep a revocable cached URL (such as a session blob URL) alive against
+   * runtime eviction until `releaseFile` is called once.
+   */
+  retain?: boolean;
+}
+
+export interface RetrieveOptions {
+  /**
+   * Keep a revocable cached URL (such as a session blob URL) alive against
+   * runtime eviction until `releaseFile` is called once.
+   */
+  retain?: boolean;
 }
 
 export type StoreResult = 'SUCCESS' | 'FAILURE';
@@ -81,8 +94,21 @@ export interface StorageIntegration {
    *
    * NOTE:  Maybe not needed since we are storing the uri in indexedDB.
    * @param url
+   * @param opts
    */
-  retrieveFile(url: string): Promise<string | void>;
+  retrieveFile(url: string, opts?: RetrieveOptions): Promise<string | void>;
+
+  /**
+   * Increments the active reader count for a revocable cached URL so runtime
+   * eviction defers revoking it until every reader calls `releaseFile`.
+   */
+  retainFile?(cachedUrl: string): void;
+
+  /**
+   * Releases one retained reference acquired via `retain: true` or
+   * `retainFile`, revoking the URL if it was evicted while in use.
+   */
+  releaseFile?(cachedUrl: string): void;
 
   /**
    * Whether the integration can currently tell if the file of a cached URL

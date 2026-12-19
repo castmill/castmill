@@ -12,6 +12,8 @@ enum Key {
   Down = 40,
   // LG webOS remote Back button.
   WebosBack = 461,
+  // Samsung Tizen remote Return button.
+  TizenReturn = 10009,
 }
 
 interface ServerDialogProps {
@@ -88,6 +90,7 @@ export const ServerDialog: Component<ServerDialogProps> = (props) => {
       }
       case Key.Escape:
       case Key.WebosBack:
+      case Key.TizenReturn:
         e.preventDefault();
         cancel();
         break;

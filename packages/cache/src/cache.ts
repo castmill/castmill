@@ -15,7 +15,11 @@
  * this is a separate case from the general case.
  */
 import { Dexie } from 'dexie';
-import { StorageIntegration, StoreOptions } from './storage.integration';
+import {
+  RetrieveOptions,
+  StorageIntegration,
+  StoreOptions,
+} from './storage.integration';
 
 function redactDataUrl(url: string): string {
   return /^data:/i.test(url) ? 'data:[redacted]' : url;
@@ -57,6 +61,7 @@ export interface ItemMetadata {
   mimeType: string;
 }
 
+export type GetItemCacheOptions = RetrieveOptions;
 export type SetItemCacheOptions = StoreOptions & { force: boolean };
 
 export class Cache extends Dexie {
@@ -231,7 +236,7 @@ export class Cache extends Dexie {
    * @param url
    * @returns
    */
-  async get(url: string) {
+  async get(url: string, _opts?: GetItemCacheOptions) {
     if (!this.caching[url]) {
       const item = await this.items.get({ url });
       if (item) {

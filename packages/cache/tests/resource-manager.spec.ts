@@ -4,7 +4,7 @@ import { describe, it, expect, vi } from 'vitest';
 
 import { ResourceManager, urlOrigin } from '../src/resource-manager';
 import type { CacheBackend } from '../src/cache-backend';
-import { Cache } from '../src/cache';
+import { Cache, ItemType } from '../src/cache';
 import { StorageMockup } from './storage.mockup';
 
 import type { Mock } from 'vitest';
@@ -34,6 +34,41 @@ describe('ResourceManager', () => {
   });
 
   describe('code resources', () => {
+    it.each(['file:///cached.js', 'blob:revoked'])(
+      'resolves listed code from %s before comparing its contents',
+      async (cachedUrl) => {
+        const uri = 'https://example.com/code.js';
+        const cache = {
+          init: vi.fn(async () => undefined),
+          list: vi.fn(async () => [{ url: uri, cachedUrl }]),
+          get: vi.fn(async () => ({ url: uri, cachedUrl: 'blob:reloaded' })),
+          set: vi.fn(),
+        } as unknown as CacheBackend;
+        const needsRefresh = vi.fn();
+        const fetchMock = vi.fn(async (url: string) => {
+          if (url !== uri && url !== 'blob:reloaded') {
+            throw new Error('Unreadable cached URL');
+          }
+          return new Response('export const a = 1;');
+        });
+        const originalFetch = global.fetch;
+        global.fetch = fetchMock as unknown as typeof fetch;
+        try {
+          await new ResourceManager(cache, { needsRefresh }).init();
+
+          expect(cache.get).toHaveBeenCalledWith(uri);
+          expect(fetchMock).toHaveBeenLastCalledWith(
+            'blob:reloaded',
+            expect.anything()
+          );
+          expect(cache.set).not.toHaveBeenCalled();
+          expect(needsRefresh).not.toHaveBeenCalled();
+        } finally {
+          global.fetch = originalFetch;
+        }
+      }
+    );
+
     it('should trigger refresh callback if code has been updated', async () => {
       const uri = 'https://app.castmill.com/static/js/doohv2/app.js';
 
@@ -338,6 +373,178 @@ describe('ResourceManager', () => {
   });
 
   describe('getData offline fallback', () => {
+    it.each(['blob:reloaded', undefined, null])(
+      're-resolves stale data to %s after a failed refresh',
+      async (cachedUrl) => {
+        const uri = 'https://example.com/api/data.json';
+        const cache = {
+          get: vi
+            .fn()
+            .mockResolvedValueOnce({
+              url: uri,
+              cachedUrl: 'blob:revoked',
+              storedAt: 0,
+            })
+            .mockResolvedValueOnce(
+              cachedUrl ? { url: uri, cachedUrl } : cachedUrl
+            ),
+          set: vi.fn().mockRejectedValue(new Error('Offline')),
+        } as unknown as CacheBackend;
+        const originalFetch = global.fetch;
+        const fetchMock = vi.fn(async (url: string) => {
+          if (url !== 'blob:reloaded') throw new Error('Revoked blob');
+          return new Response('{"status":"cached"}');
+        });
+        global.fetch = fetchMock as unknown as typeof fetch;
+        try {
+          expect(await new ResourceManager(cache).getData(uri, 0)).toEqual(
+            cachedUrl ? { status: 'cached' } : undefined
+          );
+          expect(cache.get).toHaveBeenCalledTimes(2);
+          expect(cache.get).toHaveBeenLastCalledWith(uri);
+          expect(cache.set).toHaveBeenCalledWith(
+            uri,
+            ItemType.Data,
+            'application/json',
+            expect.objectContaining({ force: true })
+          );
+          expect(fetchMock).toHaveBeenCalledTimes(cachedUrl ? 1 : 0);
+        } finally {
+          global.fetch = originalFetch;
+        }
+      }
+    );
+
+    it('keeps a retained cached URL alive until an offline fallback read finishes', async () => {
+      const uri = 'https://example.com/api/data.json';
+      let released = false;
+      let finishBody!: () => void;
+      const release = vi.fn((url: string) => {
+        if (url === 'blob:retained') released = true;
+      });
+      const cache = {
+        get: vi.fn(async (_url: string, opts?: { retain?: boolean }) => {
+          expect(opts).toEqual({ retain: true });
+          return { url: uri, cachedUrl: 'blob:retained', storedAt: 0 };
+        }),
+        hasUrl: vi.fn(async () => true),
+        set: vi.fn(
+          async (
+            _url: string,
+            _type: ItemType,
+            _mime: string,
+            opts?: { retain?: boolean }
+          ) => {
+            expect(opts).toMatchObject({ force: true, retain: true });
+            throw new Error('Offline');
+          }
+        ),
+        release,
+      } as unknown as CacheBackend;
+
+      const originalFetch = global.fetch;
+      global.fetch = vi.fn(async (url: string) => {
+        if (url !== 'blob:retained' || released) {
+          throw new Error('Revoked blob');
+        }
+        return {
+          ok: true,
+          json: () =>
+            new Promise((done) => {
+              finishBody = () => {
+                expect(released).toBe(false);
+                done({ status: 'offline-ok' });
+              };
+            }),
+        } as unknown as Response;
+      }) as unknown as typeof fetch;
+
+      try {
+        const pending = new ResourceManager(cache).getData(uri, 0);
+        await vi.waitFor(() => expect(finishBody).toBeTypeOf('function'));
+        expect(release).not.toHaveBeenCalled();
+        finishBody();
+        expect(await pending).toEqual({ status: 'offline-ok' });
+        expect(release).toHaveBeenCalledOnce();
+        expect(release).toHaveBeenCalledWith('blob:retained');
+      } finally {
+        global.fetch = originalFetch;
+      }
+    });
+
+    it('releases a retained stale URL and returns undefined if deleted during a failed refresh', async () => {
+      const uri = 'https://example.com/api/deleted.json';
+      const release = vi.fn();
+      const cache = {
+        get: vi.fn(async () => ({
+          url: uri,
+          cachedUrl: 'blob:deleted',
+          storedAt: 0,
+        })),
+        hasUrl: vi.fn(async () => false),
+        set: vi.fn().mockRejectedValue(new Error('Offline')),
+        release,
+      } as unknown as CacheBackend;
+      const originalFetch = global.fetch;
+      const fetchMock = vi.fn();
+      global.fetch = fetchMock as unknown as typeof fetch;
+      try {
+        expect(
+          await new ResourceManager(cache).getData(uri, 0)
+        ).toBeUndefined();
+        expect(release).toHaveBeenCalledOnce();
+        expect(release).toHaveBeenCalledWith('blob:deleted');
+        expect(fetchMock).not.toHaveBeenCalled();
+      } finally {
+        global.fetch = originalFetch;
+      }
+    });
+
+    it('releases the previous retained URL when a refresh succeeds and holds the new URL until read', async () => {
+      const uri = 'https://example.com/api/refreshed.json';
+      const released: string[] = [];
+      let finishBody!: () => void;
+      const cache = {
+        get: vi.fn(async () => ({
+          url: uri,
+          cachedUrl: 'blob:old',
+          storedAt: 0,
+        })),
+        set: vi.fn(async () => ({
+          url: uri,
+          cachedUrl: 'blob:new',
+          storedAt: 100,
+        })),
+        release: vi.fn((url: string) => {
+          released.push(url);
+        }),
+      } as unknown as CacheBackend;
+      const originalFetch = global.fetch;
+      global.fetch = vi.fn(async (url: string) => {
+        expect(url).toBe('blob:new');
+        expect(released).toEqual(['blob:old']);
+        return {
+          ok: true,
+          json: () =>
+            new Promise((done) => {
+              finishBody = () => {
+                expect(released).toEqual(['blob:old']);
+                done({ version: 2 });
+              };
+            }),
+        } as unknown as Response;
+      }) as unknown as typeof fetch;
+      try {
+        const pending = new ResourceManager(cache).getData(uri, 0);
+        await vi.waitFor(() => expect(finishBody).toBeTypeOf('function'));
+        finishBody();
+        expect(await pending).toEqual({ version: 2 });
+        expect(released).toEqual(['blob:old', 'blob:new']);
+      } finally {
+        global.fetch = originalFetch;
+      }
+    });
+
     it('should fall back to stale cached data when network fetch fails', async () => {
       const uri = 'https://example.com/api/data.json';
       const cachedData = JSON.stringify({ status: 'cached' });

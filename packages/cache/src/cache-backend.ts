@@ -13,4 +13,6 @@ export type CacheBackend = Pick<
   | 'invalidate'
   | 'clean'
   | 'close'
->;
+> & {
+  release?(cachedUrl: string): void;
+};

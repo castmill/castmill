@@ -237,6 +237,8 @@ jobs:
             dir: ./packages/platforms/android-player
           - name: webos-player
             dir: ./packages/platforms/webos-player
+          - name: tizen-player
+            dir: ./packages/platforms/tizen-player
           - name: electron-player
             dir: ./packages/platforms/electron-player
           - name: legacy-adapter-player

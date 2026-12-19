@@ -126,6 +126,18 @@ describe('BaseMenu component', () => {
     expect(queryByRole('menu')).not.toBeInTheDocument();
   });
 
+  it('hides the menu with the Samsung Tizen remote Return key', () => {
+    const { queryByRole } = render(() => (
+      <BaseMenu header={<div>Menu Header</div>} entries={mockEntries} />
+    ));
+
+    fireEvent.keyDown(window, { keyCode: 13 });
+    expect(queryByRole('menu')).toBeVisible();
+
+    fireEvent.keyDown(window, { keyCode: 10009 });
+    expect(queryByRole('menu')).not.toBeInTheDocument();
+  });
+
   it('renders with provided header and entries', () => {
     const { queryByText } = render(() => (
       <BaseMenu header={<div>Menu Header</div>} entries={mockEntries} />

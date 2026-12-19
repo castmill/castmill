@@ -1,5 +1,6 @@
 import {
   CacheTypeUsage,
+  GetItemCacheOptions,
   ItemMetadata,
   ItemType,
   SetItemCacheOptions,
@@ -21,13 +22,15 @@ export class MemoryCache implements CacheBackend {
   private readonly items = new Map<string, ItemMetadata>();
   private readonly caching = new Map<
     string,
-    Promise<ItemMetadata | undefined>
+    { promise: Promise<ItemMetadata | undefined>; retainers: number }
   >();
   private initialized?: Promise<void>;
 
   constructor(
     private readonly integration: StorageIntegration,
-    private readonly maxItems = 1000
+    private readonly maxItems = 1000,
+    /** Resolve URLs on access when storage can evict and lazily reload blobs. */
+    private readonly resolveCachedUrls = false
   ) {}
 
   init(): Promise<void> {
@@ -86,16 +89,47 @@ export class MemoryCache implements CacheBackend {
     return usage;
   }
 
-  async get(url: string): Promise<ItemMetadata | null | undefined> {
+  async get(
+    url: string,
+    opts?: GetItemCacheOptions
+  ): Promise<ItemMetadata | null | undefined> {
     if (this.caching.has(url)) return null;
     const item = this.items.get(url);
     if (!item) return item;
+    if (this.resolveCachedUrls) {
+      const cachedUrl = opts
+        ? await this.integration.retrieveFile(url, opts)
+        : await this.integration.retrieveFile(url);
+      if (this.caching.has(url)) {
+        if (opts?.retain && cachedUrl) {
+          this.integration.releaseFile?.(cachedUrl);
+        }
+        return null;
+      }
+      if (this.items.get(url) !== item) {
+        if (opts?.retain && cachedUrl) {
+          this.integration.releaseFile?.(cachedUrl);
+        }
+        return undefined;
+      }
+      if (!cachedUrl) {
+        this.items.delete(url);
+        return undefined;
+      }
+      item.cachedUrl = cachedUrl;
+    } else if (opts?.retain) {
+      this.integration.retainFile?.(item.cachedUrl);
+    }
     // Return the pre-access snapshot, matching Cache.get().
     const snapshot = { ...item };
     item.timestamp = Date.now();
     item.accessed++;
     this.touch(item);
     return snapshot;
+  }
+
+  release(cachedUrl: string): void {
+    this.integration.releaseFile?.(cachedUrl);
   }
 
   async hasUrl(url: string): Promise<boolean> {
@@ -108,18 +142,49 @@ export class MemoryCache implements CacheBackend {
     mimeType: string,
     opts: SetItemCacheOptions = { force: false }
   ): Promise<ItemMetadata | undefined> {
+    const canRetain = !!this.integration.releaseFile;
     const pending = this.caching.get(url);
-    if (pending) return pending;
+    if (pending) {
+      if (canRetain && opts.retain) {
+        pending.retainers++;
+      }
+      return pending.promise;
+    }
     const previous = this.items.get(url);
     if (previous && !opts.force) return;
 
-    const work = this.storeFile(url, type, mimeType, opts, previous);
-    this.caching.set(url, work);
-    try {
-      return await work;
-    } finally {
-      this.caching.delete(url);
-    }
+    const entry = {
+      promise: undefined as unknown as Promise<ItemMetadata | undefined>,
+      retainers: canRetain && opts.retain ? 1 : 0,
+    };
+    const promise = this.storeFile(
+      url,
+      type,
+      mimeType,
+      canRetain ? { ...opts, retain: true } : opts,
+      previous
+    ).then(
+      (item) => {
+        this.caching.delete(url);
+        if (canRetain) {
+          if (entry.retainers === 0) {
+            this.integration.releaseFile!(item.cachedUrl);
+          } else {
+            for (let i = 1; i < entry.retainers; i++) {
+              this.integration.retainFile?.(item.cachedUrl);
+            }
+          }
+        }
+        return item;
+      },
+      (error: unknown) => {
+        this.caching.delete(url);
+        throw error;
+      }
+    );
+    entry.promise = promise;
+    this.caching.set(url, entry);
+    return promise;
   }
 
   private async storeFile(
@@ -139,33 +204,40 @@ export class MemoryCache implements CacheBackend {
         `Unable to cache resource: ${result.error ?? result.code}`
       );
     }
-    const now = Date.now();
-    const item: ItemMetadata = {
-      url,
-      cachedUrl: file.url,
-      size: file.size,
-      type,
-      mimeType,
-      timestamp: now,
-      storedAt: now,
-      accessed: 0,
-    };
-    this.touch(item);
-    if (previous && previous.cachedUrl !== item.cachedUrl) {
-      try {
-        await this.integration.deleteFile(previous.cachedUrl);
-      } catch (error) {
-        console.error('MemoryCache: Failed to remove replaced file', error);
+    try {
+      const now = Date.now();
+      const item: ItemMetadata = {
+        url,
+        cachedUrl: file.url,
+        size: file.size,
+        type,
+        mimeType,
+        timestamp: now,
+        storedAt: now,
+        accessed: 0,
+      };
+      this.touch(item);
+      if (previous && previous.cachedUrl !== item.cachedUrl) {
+        try {
+          await this.integration.deleteFile(previous.cachedUrl);
+        } catch (error) {
+          console.error('MemoryCache: Failed to remove replaced file', error);
+        }
       }
+      while (this.maxItems && this.items.size > this.maxItems) {
+        const oldest = this.items.values().next().value;
+        if (!oldest) throw new Error('MemoryCache: No item to evict');
+        // Drop the metadata even when the delete fails, so a file that cannot
+        // be removed neither blocks eviction nor lets the map grow unbounded.
+        await this.invalidate(oldest.url);
+      }
+      return item;
+    } catch (error) {
+      if (opts.retain) {
+        this.integration.releaseFile?.(file.url);
+      }
+      throw error;
     }
-    while (this.maxItems && this.items.size > this.maxItems) {
-      const oldest = this.items.values().next().value;
-      if (!oldest) throw new Error('MemoryCache: No item to evict');
-      // Drop the metadata even when the delete fails, so a file that cannot
-      // be removed neither blocks eviction nor lets the map grow unbounded.
-      await this.invalidate(oldest.url);
-    }
-    return item;
   }
 
   private touch(item: ItemMetadata): void {
@@ -231,7 +303,9 @@ export class MemoryCache implements CacheBackend {
   async del(url: string): Promise<void> {
     const item = this.items.get(url);
     if (!item) return;
-    await this.integration.deleteFile(item.cachedUrl);
+    await this.integration.deleteFile(
+      this.resolveCachedUrls ? url : item.cachedUrl
+    );
     this.items.delete(url);
   }
 
@@ -240,7 +314,9 @@ export class MemoryCache implements CacheBackend {
     this.items.delete(url);
     if (!item) return;
     try {
-      await this.integration.deleteFile(item.cachedUrl);
+      await this.integration.deleteFile(
+        this.resolveCachedUrls ? url : item.cachedUrl
+      );
     } catch (error) {
       console.error('MemoryCache: Failed to remove invalid file', url, error);
     }
