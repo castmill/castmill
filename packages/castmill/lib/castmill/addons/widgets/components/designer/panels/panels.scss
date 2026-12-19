@@ -1,0 +1,137 @@
+.designer-panels {
+  min-width: 0;
+}
+
+.designer-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75em;
+  padding: 0.75em 0;
+  min-width: 0;
+
+  &__empty {
+    margin: 0.5em 0;
+    color: var(--cm-text-secondary);
+  }
+
+  &__subtitle {
+    margin: 0.5em 0 0;
+    font-size: 0.9em;
+    color: var(--cm-text-primary);
+  }
+
+  &__row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.5em;
+
+    > .designer-field {
+      flex: 1 1 10em;
+    }
+  }
+
+  &__file {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+
+  &__list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25em;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  &__item {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+    min-width: 0;
+    padding: 0.25em 0.5em;
+    border: 1px solid var(--cm-border-subtle);
+    border-radius: 0.375em;
+    background: var(--cm-bg-secondary);
+  }
+
+  &__item-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--cm-text-primary);
+  }
+
+  &__item-meta {
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.8em;
+    color: var(--cm-text-tertiary);
+  }
+
+  &__thumb {
+    flex-shrink: 0;
+    width: 2em;
+    height: 2em;
+    object-fit: contain;
+    border-radius: 0.25em;
+    background: var(--cm-bg-tertiary);
+  }
+
+  &__chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5em;
+  }
+
+  &__chip {
+    min-height: 2em;
+    padding: 0.25em 0.75em;
+    border: 1px solid var(--cm-border-color);
+    border-radius: 1em;
+    background: var(--cm-bg-secondary);
+    color: var(--cm-text-secondary);
+    font: inherit;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--cm-bg-hover);
+    }
+
+    &.is-active {
+      border-color: var(--cm-primary);
+      background: rgba(var(--cm-primary-rgb), 0.15);
+      color: var(--cm-text-primary);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--cm-focus-ring);
+      outline-offset: 1px;
+    }
+
+    @media (pointer: coarse) {
+      min-height: 2.75em;
+    }
+  }
+}
+
+.designer-json {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85em;
+}
+
+.designer-field__error {
+  margin: 0;
+  font-size: 0.8em;
+  color: var(--cm-error);
+}

@@ -53,6 +53,16 @@ interface WidgetViewProps {
    * when neither a layout option nor the widget fixes an aspect ratio.
    */
   fallbackAspectRatio?: number;
+  /**
+   * Renders `data-cm-id` attributes from the template's draft node `$id`s
+   * (the player's `designer` global), for the widget designer.
+   */
+  designer?: boolean;
+  /**
+   * Called with the root element of each new render once it is shown (after
+   * every rebuild), e.g. to map rendered elements to template nodes.
+   */
+  onRendered?: (element: HTMLElement) => void;
 }
 
 /**
@@ -214,6 +224,10 @@ export const WidgetView: Component<WidgetViewProps> = (props) => {
   let notificationChannel: Channel | null = null;
   let integrationUpdateRef: number | null = null;
   let containerRef: HTMLDivElement | undefined;
+  // Element refs, not ids, so several previews can share a page.
+  let playerRef!: HTMLDivElement;
+  let controlsRef!: HTMLDivElement;
+  let shownSubscription: { unsubscribe(): void } | undefined;
   let resizeObserver: ResizeObserver | undefined;
 
   // Signal for calculated dimensions based on container and aspect ratio
@@ -442,9 +456,8 @@ export const WidgetView: Component<WidgetViewProps> = (props) => {
       freezePreviewDuringLoad: true,
       // Paused, a widget parked at 0:00 shows its settled preview frame.
       showPreviewFrames: () => !playerUI?.isPlaying,
-      screenScale: previewScreenScale(() =>
-        document.getElementById('player-widget')
-      ),
+      screenScale: previewScreenScale(() => playerRef),
+      designer: props.designer,
     });
 
     // Preserve current playback position before swapping instances
@@ -459,7 +472,7 @@ export const WidgetView: Component<WidgetViewProps> = (props) => {
     const previousPlayerUI = playerUI;
     const previousControls = controls;
 
-    controls = new PlayerUIControls('controls-widget', {
+    controls = new PlayerUIControls(controlsRef, {
       position: {
         bottom: '0',
       },
@@ -469,11 +482,17 @@ export const WidgetView: Component<WidgetViewProps> = (props) => {
     const initialPosition = isFirstRender ? 0 : currentSeekPosition;
     isFirstRender = false;
 
-    playerUI = new PlayerUI('player-widget', playlist, {
+    playerUI = new PlayerUI(playerRef, playlist, {
       controls,
       controlsMaster: true,
       initialSeekPosition: initialPosition,
     });
+
+    shownSubscription?.unsubscribe();
+    const shownPlayer = playerUI;
+    shownSubscription = shownPlayer.shown$?.subscribe(() =>
+      untrack(() => props.onRendered)?.(shownPlayer.ui)
+    );
 
     // After seek completes, clean up old instances
     if (untrack(() => props.paused)) {
@@ -498,6 +517,8 @@ export const WidgetView: Component<WidgetViewProps> = (props) => {
   });
 
   onCleanup(() => {
+    shownSubscription?.unsubscribe();
+
     // Remove widget config data update listener
     if (notificationChannel && integrationUpdateRef !== null) {
       notificationChannel.off(
@@ -578,8 +599,16 @@ export const WidgetView: Component<WidgetViewProps> = (props) => {
         class={styles.widgetFrame}
         style={containerStyle()}
       >
-        <div id="player-widget" class={styles.widgetPlayer}></div>
-        <div id="controls-widget" class={styles.widgetControls}></div>
+        <div
+          ref={playerRef}
+          class={styles.widgetPlayer}
+          data-preview-player=""
+        ></div>
+        <div
+          ref={controlsRef}
+          class={styles.widgetControls}
+          data-preview-controls=""
+        ></div>
       </div>
     </div>
   );

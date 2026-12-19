@@ -40,3 +40,23 @@ describe('PlayerUIControls', () => {
     });
   });
 });
+
+describe('PlayerUIControls host', () => {
+  it('mounts into an element, with ids unique per player', () => {
+    withDom(() => {
+      const first = document.createElement('div');
+      const second = document.createElement('div');
+      document.body.append(first, second);
+      const a = new PlayerUIControls(first);
+      const b = new PlayerUIControls(second);
+
+      expect(first.querySelector('.playerui-controls')).to.equal(
+        a.elements.controls
+      );
+      expect(second.querySelector('.playerui-seek')).to.equal(b.elements.seek);
+      expect(a.elements.seek.id).to.not.equal(b.elements.seek.id);
+      a.destroy();
+      b.destroy();
+    });
+  });
+});

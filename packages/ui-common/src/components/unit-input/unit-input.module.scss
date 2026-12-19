@@ -1,0 +1,48 @@
+@use '../field-control' as field;
+
+.unit-input {
+  @include field.field;
+}
+
+.label {
+  @include field.label;
+}
+
+.control {
+  @include field.control;
+}
+
+.input {
+  @include field.input;
+  text-align: end;
+}
+
+.unit {
+  flex-shrink: 0;
+  padding-inline-end: 0.6em;
+  color: var(--cm-text-secondary);
+  font-size: 0.85em;
+}
+
+.unit-select {
+  flex-shrink: 0;
+  min-height: 100%;
+  padding: 0 0.4em;
+  border: none;
+  border-inline-start: 1px solid var(--cm-border-color);
+  background: transparent;
+  color: var(--cm-text-secondary);
+  font: inherit;
+  font-size: 0.85em;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--cm-focus-ring);
+    outline-offset: -2px;
+  }
+
+  option {
+    background-color: var(--cm-bg-primary);
+    color: var(--cm-text-primary);
+  }
+}

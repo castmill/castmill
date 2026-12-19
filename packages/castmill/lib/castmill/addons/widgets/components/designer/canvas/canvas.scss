@@ -1,0 +1,143 @@
+.designer-canvas {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--cm-bg-sunken);
+
+  &__toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25em;
+    padding: 0.375em 0.5em;
+    border-block-end: 1px solid var(--cm-border-subtle);
+    background: var(--cm-bg-secondary);
+  }
+
+  &__zoom {
+    min-width: 3.5em;
+    text-align: center;
+    font-size: 0.85em;
+    color: var(--cm-text-secondary);
+  }
+
+  &__viewport {
+    position: relative;
+    flex: 1;
+    min-height: 12em;
+    overflow: auto;
+    padding: 1em 1em 2.5em;
+    box-sizing: border-box;
+  }
+
+  &__stage {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+
+    &.is-zoomed {
+      width: calc(100% * var(--canvas-zoom, 1));
+      height: calc(100% * var(--canvas-zoom, 1));
+    }
+  }
+
+  &__overlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+  }
+
+  &__outline,
+  &__ghost,
+  &__handles {
+    position: absolute;
+    box-sizing: border-box;
+  }
+
+  &__outline {
+    &.is-hover {
+      outline: 1px dashed var(--cm-primary);
+    }
+
+    &.is-selected {
+      outline: 2px solid var(--cm-primary);
+    }
+
+    &.is-remote {
+      outline: 2px solid var(--cm-warning);
+      background: rgba(var(--cm-warning-rgb), 0.15);
+      animation: designer-remote-flash 1.5s ease-out forwards;
+    }
+  }
+
+  &__ghost {
+    border: 2px dashed var(--cm-primary);
+    background: rgba(var(--cm-primary-rgb), 0.12);
+  }
+
+  &__handle {
+    position: absolute;
+    width: 0.75em;
+    height: 0.75em;
+    margin: -0.375em;
+    border: 2px solid var(--cm-primary);
+    border-radius: 2px;
+    background: var(--cm-bg-elevated);
+    pointer-events: auto;
+    box-sizing: border-box;
+
+    &.is-nw {
+      left: 0;
+      top: 0;
+      cursor: nwse-resize;
+    }
+    &.is-n {
+      left: 50%;
+      top: 0;
+      cursor: ns-resize;
+    }
+    &.is-ne {
+      left: 100%;
+      top: 0;
+      cursor: nesw-resize;
+    }
+    &.is-e {
+      left: 100%;
+      top: 50%;
+      cursor: ew-resize;
+    }
+    &.is-se {
+      left: 100%;
+      top: 100%;
+      cursor: nwse-resize;
+    }
+    &.is-s {
+      left: 50%;
+      top: 100%;
+      cursor: ns-resize;
+    }
+    &.is-sw {
+      left: 0;
+      top: 100%;
+      cursor: nesw-resize;
+    }
+    &.is-w {
+      left: 0;
+      top: 50%;
+      cursor: ew-resize;
+    }
+  }
+}
+
+@keyframes designer-remote-flash {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}

@@ -26,7 +26,7 @@
 }
 
 // Playback is paused while editing: the play button overlay would cover the texts.
-.editing :global(#play-controls-widget) {
+.editing :global(.playerui-play) {
   display: none !important;
 }
 

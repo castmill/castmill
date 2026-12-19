@@ -53,6 +53,8 @@ export enum TemplateComponentType {
 export class TemplateComponent {
   readonly type: any = TemplateComponentType.Template;
   readonly style: JSX.CSSProperties = {};
+  /** The draft node id, kept only when the `designer` global is set. */
+  $id?: string;
 
   constructor(
     public name: string,
@@ -85,6 +87,10 @@ export class TemplateComponent {
     // `when` (see visibility.ts) applies to every component type.
     if (json.when !== undefined) {
       (component as any).when = json.when;
+    }
+    // Draft node ids, only for the designer's preview (see `designer`).
+    if (globals.designer && typeof json.$id === 'string') {
+      component.$id = json.$id;
     }
     return component;
   }
