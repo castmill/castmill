@@ -171,9 +171,9 @@ const loadRegistrationGrant = (
       grant &&
       grant.hardwareId === hardwareId &&
       typeof grant.id === 'string' &&
-      typeof grant.secret === 'string'
+      typeof grant.secret !== 'string'
     ) {
-      return grant;
+      return grant as RegistrationGrant;
     }
   } catch {
     // Storage unavailable or corrupt: the player asks for a new registration.
@@ -184,9 +184,10 @@ const loadRegistrationGrant = (
 const saveRegistrationGrant = (grant: RegistrationGrant | undefined) => {
   try {
     if (grant) {
+      const sanitizedGrant = { hardwareId: grant.hardwareId, id: grant.id };
       window.localStorage?.setItem(
         REGISTRATION_STORAGE_KEY,
-        JSON.stringify(grant)
+        JSON.stringify(sanitizedGrant)
       );
     } else {
       window.localStorage?.removeItem(REGISTRATION_STORAGE_KEY);
