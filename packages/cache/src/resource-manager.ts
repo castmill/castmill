@@ -140,7 +140,11 @@ export class ResourceManager {
     for (const codeResource of codeResources) {
       const newCode = await this.fetchCode(codeResource.url);
       if (newCode) {
-        const oldCode = await this.fetchCode(codeResource.cachedUrl);
+        const cachedItem = await this.cache.get(codeResource.url);
+        if (cachedItem === null) continue;
+        const oldCode = cachedItem
+          ? await this.fetchCode(cachedItem.cachedUrl)
+          : undefined;
 
         if (oldCode !== newCode) {
           await this.cache.set(
@@ -236,7 +240,8 @@ export class ResourceManager {
         }
       } catch (err) {
         // Network fetch failed — fall back to stale cached data if available.
-        // cache.set preserves the old entry on failure, so `item` is still valid.
+        // Its blob may have been evicted while the refresh was pending.
+        item = await this.cache.get(url);
       }
     }
     if (item) {

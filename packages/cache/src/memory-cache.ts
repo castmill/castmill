@@ -27,7 +27,9 @@ export class MemoryCache implements CacheBackend {
 
   constructor(
     private readonly integration: StorageIntegration,
-    private readonly maxItems = 1000
+    private readonly maxItems = 1000,
+    /** Resolve URLs on access when storage can evict and lazily reload blobs. */
+    private readonly resolveCachedUrls = false
   ) {}
 
   init(): Promise<void> {
@@ -90,6 +92,16 @@ export class MemoryCache implements CacheBackend {
     if (this.caching.has(url)) return null;
     const item = this.items.get(url);
     if (!item) return item;
+    if (this.resolveCachedUrls) {
+      const cachedUrl = await this.integration.retrieveFile(url);
+      if (this.caching.has(url)) return null;
+      if (this.items.get(url) !== item) return undefined;
+      if (!cachedUrl) {
+        this.items.delete(url);
+        return undefined;
+      }
+      item.cachedUrl = cachedUrl;
+    }
     // Return the pre-access snapshot, matching Cache.get().
     const snapshot = { ...item };
     item.timestamp = Date.now();
@@ -231,7 +243,9 @@ export class MemoryCache implements CacheBackend {
   async del(url: string): Promise<void> {
     const item = this.items.get(url);
     if (!item) return;
-    await this.integration.deleteFile(item.cachedUrl);
+    await this.integration.deleteFile(
+      this.resolveCachedUrls ? url : item.cachedUrl
+    );
     this.items.delete(url);
   }
 
@@ -240,7 +254,9 @@ export class MemoryCache implements CacheBackend {
     this.items.delete(url);
     if (!item) return;
     try {
-      await this.integration.deleteFile(item.cachedUrl);
+      await this.integration.deleteFile(
+        this.resolveCachedUrls ? url : item.cachedUrl
+      );
     } catch (error) {
       console.error('MemoryCache: Failed to remove invalid file', url, error);
     }

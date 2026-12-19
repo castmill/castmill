@@ -398,6 +398,8 @@ export const BaseMenu: Component<BaseMenuProps> = (props) => {
     Escape = 27,
     // LG webOS remote Back button.
     WebosBack = 461,
+    // Samsung Tizen remote Return button.
+    TizenReturn = 10009,
   }
 
   // register event listeners. We may need more generic key events in the future to
@@ -409,7 +411,12 @@ export const BaseMenu: Component<BaseMenuProps> = (props) => {
       const currentItems = items();
 
       if (currentItems.length === 0) {
-        if (e.keyCode === Key.Escape || e.keyCode === Key.WebosBack) hideMenu();
+        if (
+          e.keyCode === Key.Escape ||
+          e.keyCode === Key.WebosBack ||
+          e.keyCode === Key.TizenReturn
+        )
+          hideMenu();
         return;
       }
 
@@ -430,6 +437,7 @@ export const BaseMenu: Component<BaseMenuProps> = (props) => {
           break;
         case Key.Escape:
         case Key.WebosBack:
+        case Key.TizenReturn:
           hideMenu();
           break;
       }
