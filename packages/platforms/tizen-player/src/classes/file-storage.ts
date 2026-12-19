@@ -509,6 +509,13 @@ export class TizenFileStorage implements StorageIntegration {
   async retrieveFile(url: string): Promise<string | void> {
     const file = this.files.get(url);
     if (file && !file.type) return this.urlOf(file);
+    const retained = this.textUrls.get(url);
+    if (retained) {
+      this.textUrls.delete(url);
+      this.textUrls.set(url, retained);
+      return retained;
+    }
+    if (!file?.type || !this.directory) return this.browser.retrieveFile(url);
     return this.queueText(async () => {
       const current = this.textUrls.get(url);
       if (current) {

@@ -415,6 +415,40 @@ describe('TizenFileStorage', () => {
     expect(JSON.parse(localStorage.getItem(MAP_KEY)!)).toHaveLength(3);
   });
 
+  it('serves retained text and protected media while a text download is pending', async () => {
+    const saved = await storage.storeFile(data, { type: ItemType.Data });
+    const widget = await storage.storeFile(code, { type: ItemType.Code });
+    const media = await storage.storeFile(prot, { type: ItemType.Media });
+    const slow = 'https://api.test/slow.json';
+    let failDownload: (() => void) | undefined;
+    const send = MockXHR.prototype.send;
+    vi.spyOn(MockXHR.prototype, 'send').mockImplementation(function (
+      this: MockXHR
+    ) {
+      if (this.url === slow) failDownload = () => this.onerror?.();
+      else send.call(this);
+    });
+    const download = storage.storeFile(slow, { type: ItemType.Data });
+    try {
+      await vi.waitFor(() => expect(failDownload).toBeDefined());
+      const hits = Promise.all(
+        [data, code, prot].map((url) => storage.retrieveFile(url))
+      );
+      let resolved: Array<string | void> | undefined;
+      void hits.then((urls) => (resolved = urls));
+      await vi.waitFor(() =>
+        expect(resolved).toEqual([
+          saved.item?.url,
+          widget.item?.url,
+          media.item?.url,
+        ])
+      );
+    } finally {
+      failDownload?.();
+      await expect(download).rejects.toThrow('network error');
+    }
+  });
+
   it.each(['session-only', 'persistence failure'])(
     'includes %s text in the runtime budget',
     async (mode) => {

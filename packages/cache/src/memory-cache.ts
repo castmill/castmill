@@ -94,6 +94,8 @@ export class MemoryCache implements CacheBackend {
     if (!item) return item;
     if (this.resolveCachedUrls) {
       const cachedUrl = await this.integration.retrieveFile(url);
+      if (this.caching.has(url)) return null;
+      if (this.items.get(url) !== item) return undefined;
       if (!cachedUrl) {
         this.items.delete(url);
         return undefined;

@@ -118,6 +118,87 @@ describe('MemoryCache', () => {
     expect(await cache.hasUrl(url)).toBe(false);
   });
 
+  it.each(['del', 'invalidate', 'clean'] as const)(
+    'does not resurrect an entry removed by %s during URL resolution',
+    async (operation) => {
+      const url = 'https://castmill.test/data';
+      const storage = new StorageMockup({ [url]: 'data' });
+      const cache = new MemoryCache(storage, 1000, true);
+      await cache.init();
+      await cache.set(url, ItemType.Data, 'text/plain');
+      let resolve!: (url: string) => void;
+      vi.spyOn(storage, 'retrieveFile').mockReturnValueOnce(
+        new Promise((done) => (resolve = done))
+      );
+
+      const read = cache.get(url);
+      await cache[operation](url);
+      resolve('blob:deleted');
+
+      expect(await read).toBeUndefined();
+      expect(await cache.hasUrl(url)).toBe(false);
+      expect(await cache.count(ItemType.Data)).toBe(0);
+    }
+  );
+
+  it('returns pending-write status if a refresh starts during URL resolution', async () => {
+    const url = 'https://castmill.test/data';
+    const storage = new StorageMockup({ [url]: 'data' });
+    const cache = new MemoryCache(storage, 1000, true);
+    await cache.init();
+    const previous = await cache.set(url, ItemType.Data, 'text/plain');
+    let resolve!: (url: string | void) => void;
+    vi.spyOn(storage, 'retrieveFile').mockReturnValueOnce(
+      new Promise((done) => (resolve = done))
+    );
+    let finish!: () => void;
+    vi.spyOn(storage, 'storeFile').mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          finish = () =>
+            done({
+              result: { code: 'SUCCESS' },
+              item: { url: 'blob:refreshed', size: 4 },
+            });
+        })
+    );
+
+    const read = cache.get(url);
+    const refresh = cache.set(url, ItemType.Data, 'text/plain', {
+      force: true,
+    });
+    resolve(undefined);
+
+    expect(await read).toBeNull();
+    expect(await cache.list(ItemType.Data)).toEqual([previous]);
+    finish();
+    await refresh;
+  });
+
+  it.each(['blob:stale', undefined])(
+    'does not overwrite or delete refreshed metadata after resolving %s',
+    async (resolvedUrl) => {
+      const url = 'https://castmill.test/data';
+      const storage = new StorageMockup({ [url]: 'data' });
+      const cache = new MemoryCache(storage, 1000, true);
+      await cache.init();
+      await cache.set(url, ItemType.Data, 'text/plain');
+      let resolve!: (url: string | void) => void;
+      vi.spyOn(storage, 'retrieveFile').mockReturnValueOnce(
+        new Promise((done) => (resolve = done))
+      );
+
+      const read = cache.get(url);
+      const refreshed = await cache.set(url, ItemType.Data, 'text/plain', {
+        force: true,
+      });
+      resolve(resolvedUrl);
+
+      expect(await read).toBeUndefined();
+      expect(await cache.list(ItemType.Data)).toEqual([refreshed]);
+    }
+  );
+
   it('keeps a previous entry when a forced refresh fails', async () => {
     const url = 'https://castmill.test/data';
     const storage = new StorageMockup({ [url]: 'old' });
