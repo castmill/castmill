@@ -171,7 +171,7 @@ const loadRegistrationGrant = (
       grant &&
       grant.hardwareId === hardwareId &&
       typeof grant.id === 'string' &&
-      typeof grant.secret !== 'string'
+      typeof grant.secret === 'string'
     ) {
       return grant as RegistrationGrant;
     }
@@ -184,7 +184,11 @@ const loadRegistrationGrant = (
 const saveRegistrationGrant = (grant: RegistrationGrant | undefined) => {
   try {
     if (grant) {
-      const sanitizedGrant = { hardwareId: grant.hardwareId, id: grant.id };
+      const sanitizedGrant = {
+        hardwareId: grant.hardwareId,
+        id: grant.id,
+        secret: grant.secret,
+      };
       window.localStorage?.setItem(
         REGISTRATION_STORAGE_KEY,
         JSON.stringify(sanitizedGrant)
