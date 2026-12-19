@@ -1,4 +1,5 @@
 import './index.css';
+import './polyfills/blob-fetch';
 import { render } from 'solid-js/web';
 import { PlayerFrame } from './components/player-frame';
 
