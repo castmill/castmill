@@ -319,6 +319,7 @@ defmodule Castmill.Devices do
   defp upsert_registration(attrs, opts) do
     hardware_id = attrs.hardware_id
     now = DateTime.utc_now() |> DateTime.truncate(:second)
+    lock_registration_hardware_id(hardware_id)
 
     existing =
       DevicesRegistrations
@@ -329,6 +330,9 @@ defmodule Castmill.Devices do
     cond do
       # R1
       not registration_in_use?(existing, now) ->
+        if live_registration_claim?(hardware_id, now),
+          do: Repo.rollback({:registration_in_use, DevicesRegistrations.grace_seconds()})
+
         if existing, do: Repo.delete!(existing)
         # No device has this hardware id (it was removed, or never claimed):
         # an older claim of it no longer applies.
@@ -587,11 +591,21 @@ defmodule Castmill.Devices do
       # Make pincode comparison case-insensitive
       normalized_pincode = String.upcase(pincode)
 
-      devices_registration =
+      candidate =
         DevicesRegistrations
         |> where([r], r.pincode == ^normalized_pincode)
-        |> lock("FOR UPDATE")
         |> Repo.one()
+
+      if candidate,
+        do: lock_registration_hardware_id(candidate.hardware_id)
+
+      devices_registration =
+        if candidate do
+          DevicesRegistrations
+          |> where([r], r.pincode == ^normalized_pincode)
+          |> lock("FOR UPDATE")
+          |> Repo.one()
+        end
 
       if devices_registration do
         case DateTime.compare(devices_registration.expires_at, DateTime.utc_now()) do
@@ -690,6 +704,26 @@ defmodule Castmill.Devices do
     DevicesRegistrationClaim
     |> where([c], c.hardware_id == ^hardware_id)
     |> Repo.delete_all()
+  end
+
+  defp lock_registration_hardware_id(hardware_id) do
+    Repo.query!(
+      "SELECT pg_advisory_xact_lock(hashtext($1))",
+      ["device-registration:" <> hardware_id]
+    )
+  end
+
+  defp live_registration_claim?(hardware_id, now) do
+    oldest =
+      now
+      |> DateTime.add(-DevicesRegistrationClaim.handoff_seconds())
+      |> DateTime.truncate(:second)
+
+    DevicesRegistrationClaim
+    |> where([c], c.hardware_id == ^hardware_id and c.claimed_at > ^oldest)
+    |> lock("FOR UPDATE")
+    |> Repo.one()
+    |> is_struct()
   end
 
   @doc """

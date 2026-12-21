@@ -266,6 +266,29 @@ defmodule Castmill.DevicesTest do
       assert Devices.get_devices_registration(first.hardware_id, second.pincode)
     end
 
+    test "create_device_registration/2 preserves a handoff claim when claiming commits first" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      {:ok, registration} = device_registration_fixture()
+
+      assert {:ok, {_device, _token}} =
+               Devices.register_device(organization.id, registration.pincode, %{name: "Claimed"})
+
+      assert {:error, {:registration_in_use, retry_after}} =
+               Devices.create_device_registration(
+                 registration_attrs(registration),
+                 registration_id: registration.id,
+                 registration_secret: registration.secret
+               )
+
+      assert retry_after in 1..DevicesRegistrations.grace_seconds()
+
+      assert {:ok, _} =
+               Devices.reissue_claimed_registration(
+                 {:secret, registration.id, registration.secret}
+               )
+    end
+
     test "create_device_registration/2 (R1) replaces a registration past its maximum age" do
       {:ok, first} = device_registration_fixture()
       assert :ok = Devices.extend_device_registration_by_id(first.id, max_age: false)
