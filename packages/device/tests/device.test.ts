@@ -2420,14 +2420,63 @@ describe('Device - Registration secrets', () => {
     const pincode = device['requestPincode']('hw-1');
     await vi.advanceTimersByTimeAsync(0);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
-    // The stored registration isn't the live one.
-    expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY)!)).toEqual({
+      hardwareId: 'hw-1',
+      id: 'stale',
+      secret: 'old',
+    });
 
     await vi.advanceTimersByTimeAsync(89_999);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
     await expect(pincode).resolves.toBe('CODE444444');
-    expect(body(1).registration_id).toBeUndefined();
+    expect(body(1)).toMatchObject({
+      registration_id: 'stale',
+      registration_secret: 'old',
+    });
+    expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY)!)).toEqual({
+      hardwareId: 'hw-1',
+      id: 'reg-2',
+      secret: 'new',
+    });
+  });
+
+  it('keeps handoff proof after a claim races with registration', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ hardwareId: 'hw-1', id: 'reg-1', secret: 's3cret' })
+    );
+    fetchSpy
+      .mockResolvedValueOnce({
+        status: 409,
+        headers: { get: () => '1' },
+        json: async () => ({ error_code: 'registration_in_use' }),
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        json: async () => ({
+          data: { id: 'device-1', name: 'Lobby', token: 'token-1' },
+        }),
+      });
+
+    const request = device['requestPincode']('hw-1').catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(body(1)).toMatchObject({
+      registration_id: 'reg-1',
+      registration_secret: 's3cret',
+    });
+    expect(mockIntegration.storeCredentials).toHaveBeenCalledWith(
+      expect.stringContaining('"token":"token-1"')
+    );
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(window.location.reload).toHaveBeenCalledOnce();
+    device['closing'] = true;
+    await vi.advanceTimersByTimeAsync(1_000);
+    await request;
   });
 
   it('backs off on 429', async () => {

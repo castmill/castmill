@@ -1442,14 +1442,9 @@ export class Device extends EventEmitter {
           pincodeResponse.status === 409 ||
           pincodeResponse.status === 429
         ) {
-          // 409: another player (or this one before a reload that lost its
-          // registration) still shows a pincode for this hardware id.
+          // 409: a registration or a recently claimed handoff is in use.
           // 429: too many requests from this network.
           waitMs = await retryAfterMs(pincodeResponse);
-          if (pincodeResponse.status === 409 && grant) {
-            // The stored registration is not the live one.
-            saveRegistrationGrant(undefined);
-          }
           throw new Error(`Invalid status ${pincodeResponse.status}`);
         } else {
           throw new Error(`Invalid status ${pincodeResponse.status}`);
