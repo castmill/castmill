@@ -18,7 +18,7 @@ defmodule Castmill.DevicesJoinLockingTest do
   setup do
     :ok = Sandbox.checkout(Repo, sandbox: false)
     network = network_fixture()
-    organization = organization_fixture(%{network_id: network.id})
+    organization = organization_fixture(%{network: network})
     {:ok, registration} = device_registration_fixture()
 
     {:ok, {device, token}} =
@@ -56,6 +56,10 @@ defmodule Castmill.DevicesJoinLockingTest do
       Repo.config()
       |> Keyword.take([:hostname, :port, :username, :password, :database])
       |> Postgrex.start_link()
+
+    # Otherwise it dies with the test process and stopping it below exits,
+    # which skips the cleanup of the unsandboxed rows.
+    Process.unlink(holder)
 
     on_exit(fn ->
       if Process.alive?(holder), do: GenServer.stop(holder)
