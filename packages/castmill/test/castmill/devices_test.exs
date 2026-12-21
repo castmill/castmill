@@ -591,6 +591,7 @@ defmodule Castmill.DevicesTest do
       assert length(notifications(organization, "device_recovered")) == 2
 
       {:ok, stale_join} = Devices.verify_device_token(device.id, recovered.token)
+
       assert {:ok, latest_recovery} =
                Devices.recover_device(device.hardware_id, ip: "128.2.3.1")
 
@@ -768,6 +769,7 @@ defmodule Castmill.DevicesTest do
     test "recover_device/2 closes the sockets joined with the old token" do
       %{device: device, user: user} = registered_device()
       {:ok, _} = Devices.open_recovery_window(device, user, 60)
+
       Phoenix.PubSub.subscribe(
         Castmill.PubSub,
         Devices.credentials_revocation_topic(device.id)

@@ -734,7 +734,7 @@ defmodule Castmill.Devices do
                %DevicesRegistrationClaim{} = claim <- claim,
                true <- claim.device_id == device.id,
                true <- claim_proof_matches?(claim, proof),
-          true <- is_binary(claim.token_hash) and claim.token_hash == device.token_hash do
+               true <- is_binary(claim.token_hash) and claim.token_hash == device.token_hash do
             previous_token_hash = device.token_hash
             Repo.delete!(claim)
             token = generate_token()
