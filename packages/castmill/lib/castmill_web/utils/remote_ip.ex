@@ -7,6 +7,7 @@ defmodule Utils.RemoteIp do
   """
 
   import Bitwise
+  require Logger
 
   @behaviour Plug
 
@@ -36,6 +37,7 @@ defmodule Utils.RemoteIp do
         |> Enum.reverse()
         |> resolve_hop(remote, trusted)
       else
+        if trusted == [], do: warn_untrusted_forwarding(conn)
         remote
       end
     end
@@ -97,6 +99,23 @@ defmodule Utils.RemoteIp do
   end
 
   def parse_ip(_), do: :error
+
+  # A request forwarded by a proxy that isn't configured: every client behind
+  # it shares the proxy's address (per-address rate limits, devices'
+  # last_ip). Logged once per node.
+  defp warn_untrusted_forwarding(conn) do
+    if Plug.Conn.get_req_header(conn, "x-forwarded-for") != [] and
+         not :persistent_term.get({__MODULE__, :warned}, false) do
+      :persistent_term.put({__MODULE__, :warned}, true)
+
+      Logger.warning(
+        "Requests arrive with X-Forwarded-For but no trusted proxies are configured: " <>
+          "client addresses are the proxy's. Set TRUSTED_PROXIES."
+      )
+    end
+
+    :ok
+  end
 
   defp configured_trusted_proxies do
     :castmill

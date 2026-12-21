@@ -97,7 +97,12 @@ config :phoenix, :filter_parameters, [
   "password",
   # Substring match: also covers device_token and enrollment_secret.
   "token",
+  # Also registration_secret.
   "secret",
+  # Device registrations: a pincode claims a screen, and hardware ids are
+  # guessable on some platforms.
+  "pincode",
+  "hardware_id",
   "signature",
   "client_data",
   "attestation_object",

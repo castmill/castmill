@@ -41,6 +41,7 @@ defmodule Castmill.Notifications.EmailTest do
 
   test "levels" do
     assert Email.level("device_removal") == :security
+    assert Email.level("device_recovered") == :security
     assert Email.level("invitation_accepted") == :security
     assert Email.level("device_offline_alert") == :alert
     assert Email.level("media_transcoded") == :info
@@ -59,6 +60,27 @@ defmodule Castmill.Notifications.EmailTest do
     end
 
     refute_email_sent()
+  end
+
+  test "a recovered screen is emailed to the admins", %{org: org} do
+    device_id = Ecto.UUID.generate()
+    {:ok, _} = Events.notify_device_recovered("Lobby screen", device_id, org.id)
+
+    emails = sent_emails(2)
+
+    for to <- ["admin@example.com", "admin2@example.com"] do
+      email = Map.fetch!(emails, to)
+      assert email.subject == "A screen was recovered in Lobby Org"
+      assert email.text_body =~ "recovered by a player that had lost its credentials"
+      assert email.text_body =~ "Lobby screen"
+    end
+
+    refute_email_sent()
+
+    assert [%{type: "device_recovered", roles: ["admin", "device_manager"]}] =
+             Notifications.list_organization_notifications(org.id)
+
+    assert Email.subject("device_recovered", org, 3) == "3 screens were recovered in Lobby Org"
   end
 
   test "the admin who made the change isn't emailed about it", %{org: org, admin: admin} do

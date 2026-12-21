@@ -1535,16 +1535,16 @@
       "upToDate": "최신 버전 ({{version}})",
       "actionNotSupported": "지원되지 않음.",
       "offlineMessage": "기기가 오프라인 상태이므로 명령을 보낼 수 없습니다",
-      "autorecoveryUpdated": "자동 복구가 업데이트되었습니다",
-      "autorecoveryUpdateFailed": "자동 복구 업데이트에 실패했습니다",
+      "autorecoveryUpdated": "복구 설정이 업데이트되었습니다",
+      "autorecoveryUpdateFailed": "복구 설정을 업데이트할 수 없습니다",
       "edit": "편집",
-      "enableForOneHour": "1시간 동안 활성화",
-      "enableForever": "영구 활성화",
-      "disable": "비활성화",
-      "recoverLostSettingsLabel": "분실 설정 복구",
-      "disabled": "비활성화됨",
-      "enabledMinutesRemaining": "활성화됨 ({{minutes}}분 남음)",
-      "enabledForever": "영구 활성화됨",
+      "enableForOneHour": "1시간 허용",
+      "enableForOneDay": "24시간 허용",
+      "disable": "닫기",
+      "recoverLostSettingsLabel": "복구 허용",
+      "disabled": "허용 안 함",
+      "enabledMinutesRemaining": "허용됨 ({{minutes}}분 남음)",
+      "enabledHoursRemaining": "허용됨 ({{hours}}시간 남음)",
       "run": "실행",
       "commandSent": "기기에 명령을 보냈습니다",
       "commandFailed": "명령을 보내지 못했습니다: {{error}}",
@@ -1552,7 +1552,8 @@
       "contentGroupDescription": "하드웨어를 재시작하지 않고 재생을 복구합니다.",
       "systemGroup": "시스템",
       "systemGroupDescription": "업데이트 및 재시작. 화면이 잠시 꺼질 수 있습니다.",
-      "recoverLostSettingsDescription": "자격 증명을 잃은 경우 이 플레이어가 다른 IP 주소에서 다시 연결할 수 있도록 허용합니다."
+      "recoverLostSettingsDescription": "앱을 다시 설치한 경우처럼 플레이어가 저장된 자격 증명을 잃었을 때 이 화면이 다시 연결되도록 합니다. 첫 복구 후 또는 시간이 지나면 닫힙니다.",
+      "recoveryNotPermitted": "조직 관리자와 기기 관리자만 복구를 허용할 수 있습니다."
     },
     "cache": {
       "title": "기기 캐시",
@@ -2042,6 +2043,10 @@
         "deviceRemoval": {
           "title": "기기 제거됨",
           "description": "'{{device_name}}' 기기가 제거되었습니다"
+        },
+        "deviceRecovered": {
+          "title": "화면 복구됨",
+          "description": "자격 증명을 잃은 플레이어가 화면 '{{device_name}}'을(를) 복구했습니다"
         },
         "mediaTranscoded": {
           "title": "미디어 트랜스코딩 완료",

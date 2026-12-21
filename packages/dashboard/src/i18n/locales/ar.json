@@ -1535,16 +1535,16 @@
       "upToDate": "محدّث ({{version}})",
       "actionNotSupported": "غير مدعوم.",
       "offlineMessage": "الجهاز غير متصل بالإنترنت، لذا لا يمكن إرسال أوامر إليه",
-      "autorecoveryUpdated": "تم تحديث الاسترداد التلقائي",
-      "autorecoveryUpdateFailed": "فشل تحديث الاسترداد التلقائي",
+      "autorecoveryUpdated": "تم تحديث إعداد الاستعادة",
+      "autorecoveryUpdateFailed": "تعذّر تحديث إعداد الاستعادة",
       "edit": "تعديل",
-      "enableForOneHour": "تفعيل لمدة ساعة",
-      "enableForever": "تفعيل دائم",
-      "disable": "تعطيل",
-      "recoverLostSettingsLabel": "استعادة الإعدادات المفقودة",
-      "disabled": "معطل",
-      "enabledMinutesRemaining": "مفعل (متبقي {{minutes}} دقيقة)",
-      "enabledForever": "مفعل دائمًا",
+      "enableForOneHour": "السماح لمدة ساعة واحدة",
+      "enableForOneDay": "السماح لمدة 24 ساعة",
+      "disable": "إغلاق",
+      "recoverLostSettingsLabel": "السماح بالاستعادة",
+      "disabled": "غير مسموح",
+      "enabledMinutesRemaining": "مسموح (متبقٍ {{minutes}} دقيقة)",
+      "enabledHoursRemaining": "مسموح (متبقٍ {{hours}} ساعة)",
       "run": "تشغيل",
       "commandSent": "تم إرسال الأمر إلى الجهاز",
       "commandFailed": "تعذر إرسال الأمر: {{error}}",
@@ -1552,7 +1552,8 @@
       "contentGroupDescription": "استعادة التشغيل دون إعادة تشغيل الجهاز.",
       "systemGroup": "النظام",
       "systemGroupDescription": "التحديثات وإعادة التشغيل. قد تبقى الشاشة فارغة لبعض الوقت.",
-      "recoverLostSettingsDescription": "يسمح لهذا المشغل بإعادة الاتصال من عنوان IP مختلف إذا فقد بيانات الاعتماد الخاصة به."
+      "recoverLostSettingsDescription": "يسمح لهذه الشاشة بإعادة الاتصال إذا فقد مشغّلها بيانات الاعتماد المحفوظة، مثلاً بعد إعادة تثبيت التطبيق. يُغلق بعد أول استعادة أو عند انتهاء الوقت.",
+      "recoveryNotPermitted": "لا يمكن السماح بالاستعادة إلا لمسؤولي المؤسسة ومديري الأجهزة."
     },
     "cache": {
       "title": "ذاكرة التخزين المؤقت للجهاز",
@@ -2042,6 +2043,10 @@
         "deviceRemoval": {
           "title": "تمت إزالة الجهاز",
           "description": "تمت إزالة الجهاز '{{device_name}}'"
+        },
+        "deviceRecovered": {
+          "title": "تمت استعادة الشاشة",
+          "description": "استعاد مشغّل فقد بيانات اعتماده الشاشة '{{device_name}}'"
         },
         "mediaTranscoded": {
           "title": "اكتمل ترميز الوسائط",

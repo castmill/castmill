@@ -1547,16 +1547,16 @@
       "upToDate": "À jour ({{version}})",
       "actionNotSupported": "Non pris en charge.",
       "offlineMessage": "L'appareil est hors ligne, aucune commande ne peut donc lui être envoyée",
-      "autorecoveryUpdated": "La récupération automatique a été mise à jour",
-      "autorecoveryUpdateFailed": "Échec de la mise à jour de la récupération automatique",
+      "autorecoveryUpdated": "Récupération mise à jour",
+      "autorecoveryUpdateFailed": "Impossible de mettre à jour la récupération",
       "edit": "Modifier",
-      "enableForOneHour": "Activer pendant une heure",
-      "enableForever": "Activer pour toujours",
-      "disable": "Désactiver",
-      "recoverLostSettingsLabel": "Récupérer les paramètres perdus",
-      "disabled": "Désactivé",
-      "enabledMinutesRemaining": "Activé ({{minutes}} minutes restantes)",
-      "enabledForever": "Activé pour toujours",
+      "enableForOneHour": "Autoriser pendant 1 heure",
+      "enableForOneDay": "Autoriser pendant 24 heures",
+      "disable": "Fermer",
+      "recoverLostSettingsLabel": "Autoriser la récupération",
+      "disabled": "Non autorisée",
+      "enabledMinutesRemaining": "Autorisée ({{minutes}} minutes restantes)",
+      "enabledHoursRemaining": "Autorisée ({{hours}} heures restantes)",
       "run": "Exécuter",
       "commandSent": "Commande envoyée à l’appareil",
       "commandFailed": "Impossible d’envoyer la commande : {{error}}",
@@ -1564,7 +1564,8 @@
       "contentGroupDescription": "Rétablir la lecture sans redémarrer le matériel.",
       "systemGroup": "Système",
       "systemGroupDescription": "Mises à jour et redémarrages. L’écran peut rester noir un moment.",
-      "recoverLostSettingsDescription": "Permet à ce lecteur de se reconnecter depuis une autre adresse IP s’il perd ses identifiants."
+      "recoverLostSettingsDescription": "Permet à cet écran de se reconnecter si son lecteur a perdu ses identifiants enregistrés, par exemple après une réinstallation de l'application. Se ferme après la première récupération ou à la fin du délai.",
+      "recoveryNotPermitted": "Seuls les administrateurs de l'organisation et les gestionnaires d'appareils peuvent autoriser la récupération."
     },
     "cache": {
       "title": "Cache de l'Appareil",
@@ -2054,6 +2055,10 @@
         "deviceRemoval": {
           "title": "Périphérique Supprimé",
           "description": "Le périphérique '{{device_name}}' a été supprimé"
+        },
+        "deviceRecovered": {
+          "title": "Écran récupéré",
+          "description": "L'écran '{{device_name}}' a été récupéré par un lecteur qui avait perdu ses identifiants"
         },
         "mediaTranscoded": {
           "title": "Transcodage Média Terminé",

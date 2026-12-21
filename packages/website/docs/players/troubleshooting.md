@@ -25,11 +25,17 @@ If the dashboard rejects a valid pincode, check that you are registering the dev
 
 If the QR code opens the wrong address, type the pincode in the dashboard instead. The QR code opens the dashboard address compiled into the player.
 
+After a player restarts while it shows a pincode, it can take about two minutes to show a new one: the server keeps the previous pincode reserved for the player that showed it for a short while, so that nobody else can take over the registration.
+
 ## The screen shows "Automatic recovery is blocked"
 
-The player lost its credentials and requested a new pincode, and the server recognized it as an existing device but could not confirm that it is the same device because its IP address changed.
+The player lost its credentials (for example, its app was reinstalled or its data was cleared) and requested a new pincode, and the server recognized it as an existing device. Anyone who knows a screen's hardware ID could ask for the same, so the server only restores a device while its owner allows it.
 
-Open the device in the dashboard, select the **Maintenance** tab, and enable **Recover lost settings**. The screen checks again automatically and reconnects with its existing registration.
+Ask an organization admin or device manager to open the device in the dashboard, select the **Maintenance** tab, and choose **Allow for 1 hour** or **Allow for 24 hours** under **Allow recovery**. The screen checks again every 20 seconds or so and reconnects with its existing registration. Recovery works once: it closes when the recovered screen connects, or when the time runs out. The organization's admins are notified when a screen is recovered.
+
+While a screen waits, its **Events** tab shows "A player asked to recover this screen" (at most once an hour). Players older than March 2026 do not show this message; they show **Connecting to server** and keep retrying until recovery is allowed.
+
+If you did not expect a screen to be recovered, check it: the player that held its previous credentials is disconnected when another player recovers the screen.
 
 ## The device is offline
 

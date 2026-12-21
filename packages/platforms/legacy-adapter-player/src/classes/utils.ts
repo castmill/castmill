@@ -23,3 +23,29 @@ export function simpleHash(message: string): string {
   }
   return (hash >>> 0).toString(16); // Convert to hexadecimal string
 }
+
+/**
+ * The web platform features this player has, reported in its device info to
+ * plan device keys: whether WebCrypto (`crypto.subtle`) and IndexedDB exist,
+ * and whether the page is a secure context. A check that throws (some old
+ * WebViews throw on `indexedDB` access) counts as missing.
+ */
+export function webPlatformSupport(): {
+  cryptoSubtle: boolean;
+  indexedDB: boolean;
+  secureContext: boolean;
+} {
+  const has = (check: () => unknown) => {
+    try {
+      return !!check();
+    } catch {
+      return false;
+    }
+  };
+
+  return {
+    cryptoSubtle: has(() => window.crypto && window.crypto.subtle),
+    indexedDB: has(() => window.indexedDB),
+    secureContext: has(() => window.isSecureContext === true),
+  };
+}

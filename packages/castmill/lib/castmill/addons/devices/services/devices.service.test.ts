@@ -449,3 +449,59 @@ describe('DevicesService - Andromote', () => {
     ).rejects.toMatchObject({ status: 403 });
   });
 });
+
+describe('DevicesService - Recovery windows', () => {
+  const baseUrl = 'http://test.com';
+  const deviceId = 'device-1';
+  const url = `${baseUrl}/dashboard/devices/${deviceId}/recovery`;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('opens a recovery window for some minutes', async () => {
+    const until = '2026-12-16T12:00:00Z';
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ autorecover_until: until }), {
+        status: 200,
+      })
+    );
+
+    expect(
+      await DevicesService.openRecoveryWindow(baseUrl, deviceId, 1440)
+    ).toEqual({ autorecover_until: until });
+    expect(fetch).toHaveBeenCalledWith(
+      url,
+      expect.objectContaining({
+        method: 'PUT',
+        body: JSON.stringify({ minutes: 1440 }),
+      })
+    );
+  });
+
+  it('closes it', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ autorecover_until: null }), {
+        status: 200,
+      })
+    );
+
+    expect(await DevicesService.closeRecoveryWindow(baseUrl, deviceId)).toEqual(
+      { autorecover_until: null }
+    );
+    expect(fetch).toHaveBeenCalledWith(
+      url,
+      expect.objectContaining({ method: 'DELETE' })
+    );
+  });
+
+  it('rejects when the user may not allow recovery', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ message: 'forbidden' }), { status: 403 })
+    );
+
+    await expect(
+      DevicesService.openRecoveryWindow(baseUrl, deviceId, 60)
+    ).rejects.toThrow();
+  });
+});

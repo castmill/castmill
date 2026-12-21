@@ -1557,16 +1557,16 @@
       "upToDate": "Aktuell ({{version}})",
       "actionNotSupported": "Nicht unterstützt.",
       "offlineMessage": "Gerät ist offline, daher können keine Befehle gesendet werden",
-      "autorecoveryUpdated": "Automatische Wiederherstellung wurde aktualisiert",
-      "autorecoveryUpdateFailed": "Automatische Wiederherstellung konnte nicht aktualisiert werden",
+      "autorecoveryUpdated": "Wiederherstellung aktualisiert",
+      "autorecoveryUpdateFailed": "Wiederherstellung konnte nicht aktualisiert werden",
       "edit": "Bearbeiten",
-      "enableForOneHour": "Für eine Stunde aktivieren",
-      "enableForever": "Für immer aktivieren",
-      "disable": "Deaktivieren",
-      "recoverLostSettingsLabel": "Verlorene Einstellungen wiederherstellen",
-      "disabled": "Deaktiviert",
-      "enabledMinutesRemaining": "Aktiviert (noch {{minutes}} Minuten)",
-      "enabledForever": "Für immer aktiviert",
+      "enableForOneHour": "1 Stunde erlauben",
+      "enableForOneDay": "24 Stunden erlauben",
+      "disable": "Schließen",
+      "recoverLostSettingsLabel": "Wiederherstellung erlauben",
+      "disabled": "Nicht erlaubt",
+      "enabledMinutesRemaining": "Erlaubt (noch {{minutes}} Minuten)",
+      "enabledHoursRemaining": "Erlaubt (noch {{hours}} Stunden)",
       "run": "Ausführen",
       "commandSent": "Befehl an das Gerät gesendet",
       "commandFailed": "Befehl konnte nicht gesendet werden: {{error}}",
@@ -1574,7 +1574,8 @@
       "contentGroupDescription": "Wiedergabe wiederherstellen, ohne die Hardware neu zu starten.",
       "systemGroup": "System",
       "systemGroupDescription": "Updates und Neustarts. Der Bildschirm kann eine Weile schwarz bleiben.",
-      "recoverLostSettingsDescription": "Erlaubt diesem Player, sich von einer anderen IP-Adresse erneut zu verbinden, wenn er seine Zugangsdaten verliert."
+      "recoverLostSettingsDescription": "Lässt diesen Bildschirm wieder verbinden, wenn sein Player die gespeicherten Zugangsdaten verloren hat, z. B. nach einer Neuinstallation der App. Endet nach der ersten Wiederherstellung oder wenn die Zeit abgelaufen ist.",
+      "recoveryNotPermitted": "Nur Organisationsadministratoren und Geräteverwalter können die Wiederherstellung erlauben."
     },
     "cache": {
       "title": "Geräte-Cache",
@@ -2037,6 +2038,10 @@
         "deviceRemoval": {
           "title": "Gerät Entfernt",
           "description": "Gerät '{{device_name}}' wurde entfernt"
+        },
+        "deviceRecovered": {
+          "title": "Bildschirm wiederhergestellt",
+          "description": "Bildschirm '{{device_name}}' wurde von einem Player wiederhergestellt, der seine Zugangsdaten verloren hatte"
         },
         "mediaTranscoded": {
           "title": "Medien-Transkodierung Abgeschlossen",

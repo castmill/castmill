@@ -14,7 +14,8 @@ vi.mock('../electron-legacy-api', () => ({
   sendPlayerReady: vi.fn(),
 }));
 
-vi.mock('./utils', () => ({
+vi.mock('./utils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./utils')>()),
   simpleHash: vi.fn((text: string) => Promise.resolve('hashed_' + text)),
 }));
 
@@ -51,8 +52,24 @@ describe('ElectronLegacyMachine', () => {
       hardware: 'mocked_model',
       chromiumVersion: undefined, // Since userAgent is not mocked in the test environment
       userAgent: navigator.userAgent,
+      cryptoSubtle: expect.any(Boolean),
+      indexedDB: expect.any(Boolean),
+      secureContext: expect.any(Boolean),
     });
     expect(getEnvironment).toHaveBeenCalled();
+  });
+
+  it('reports crypto.subtle and logs no device id', async () => {
+    const log = vi.spyOn(console, 'log');
+    vi.stubGlobal('crypto', { subtle: {} });
+    try {
+      expect((await machine.getDeviceInfo()).cryptoSubtle).toBe(true);
+      await machine.getMachineGUID();
+      expect(JSON.stringify(log.mock.calls)).not.toContain('mocked_device_id');
+    } finally {
+      log.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('should restart the application', async () => {

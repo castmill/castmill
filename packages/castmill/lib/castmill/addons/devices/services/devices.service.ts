@@ -613,6 +613,36 @@ export const DevicesService = {
     });
   },
 
+  /**
+   * Lets a player that lost its credentials recover the device for
+   * `minutes` (at most 24 hours; admins and device managers only). The
+   * first recovery closes it.
+   */
+  async openRecoveryWindow(baseUrl: string, deviceId: string, minutes: number) {
+    const response = await authFetch(
+      `${baseUrl}/dashboard/devices/${deviceId}/recovery`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ minutes }),
+      }
+    );
+    return handleResponse<{ autorecover_until: string | null }>(response, {
+      parse: true,
+    });
+  },
+
+  /** Closes a device's recovery window. */
+  async closeRecoveryWindow(baseUrl: string, deviceId: string) {
+    const response = await authFetch(
+      `${baseUrl}/dashboard/devices/${deviceId}/recovery`,
+      { method: 'DELETE' }
+    );
+    return handleResponse<{ autorecover_until: string | null }>(response, {
+      parse: true,
+    });
+  },
+
   /** Castmill OS: sets a device's OS version override. */
   async setDeviceOsUpdate(
     baseUrl: string,

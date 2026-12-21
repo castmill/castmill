@@ -42,6 +42,7 @@ Castmill has seven organization roles. Pick the one with the least access that s
 Some pages have extra rules on top of the matrix:
 
 - **Agents** (AI assistants) can only be managed by admins and managers.
+- **Allow recovery** on a device's Maintenance tab: only admins and device managers.
 - Network pages are only shown to [network administrators](../administration/network-administration.md).
 
 The server enforces every permission. The dashboard also hides actions you cannot perform, so two users can see different buttons on the same page.

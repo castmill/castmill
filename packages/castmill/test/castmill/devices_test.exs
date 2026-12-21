@@ -9,6 +9,7 @@ defmodule Castmill.DevicesTest do
     @describetag :devices
 
     alias Castmill.Devices
+    alias Castmill.Devices.DevicesRegistrations
 
     import Castmill.NetworksFixtures
     import Castmill.OrganizationsFixtures
@@ -30,8 +31,9 @@ defmodule Castmill.DevicesTest do
                })
 
       assert Devices.list_devices(%{organization_id: organization.id}) == [device]
-      assert Devices.get_device(device.id).autorecover_until == ~U[9999-12-31 23:59:59Z]
-      assert {:ok, _} = Devices.recover_device(device.hardware_id, "128.2.3.1")
+      # Recovery is closed until an admin or device manager opens it.
+      assert Devices.get_device(device.id).autorecover_until == nil
+      assert {:error, :recovery_blocked} = Devices.recover_device(device.hardware_id)
     end
 
     for availability <- [:available, :restricted, :hidden, :missing] do
@@ -192,13 +194,252 @@ defmodule Castmill.DevicesTest do
       assert Devices.device_with_hardware_id?(registration.hardware_id)
     end
 
-    test "create_device_registration/1 replaces the pincode of the same hardware id" do
-      {:ok, first} = device_registration_fixture()
-      {:ok, second} = device_registration_fixture(%{hardware_id: first.hardware_id})
+    test "create_device_registration/2 returns an id and secret with the pincode" do
+      {:ok, registration} = device_registration_fixture()
 
+      assert {:ok, _} = Ecto.UUID.cast(registration.id)
+      assert byte_size(registration.secret) == 43
+      assert Devices.get_device_registration_by_secret(registration.id, registration.secret)
+      refute Devices.get_device_registration_by_secret(registration.id, "wrong")
+      refute Devices.get_device_registration_by_secret("not-a-uuid", registration.secret)
+
+      stored = Repo.get_by(DevicesRegistrations, id: registration.id)
+      assert stored.secret == nil
+      assert stored.secret_hash == :crypto.hash(:sha256, registration.secret)
+    end
+
+    test "create_device_registration/2 (R3) refuses a live registration without its secret" do
+      {:ok, first} = device_registration_fixture()
+
+      assert {:error, {:registration_in_use, retry_after}} =
+               device_registration_fixture(%{hardware_id: first.hardware_id})
+
+      assert retry_after in 1..DevicesRegistrations.grace_seconds()
+
+      wrong = [registration_id: first.id, registration_secret: "guess"]
+
+      assert {:error, {:registration_in_use, _}} =
+               Devices.create_device_registration(registration_attrs(first), wrong)
+
+      # Untouched: the device still shows the same, valid pincode.
+      assert Devices.get_devices_registration(first.hardware_id, first.pincode)
+    end
+
+    test "create_device_registration/2 (R2) renews a live registration with its secret" do
+      {:ok, first} = device_registration_fixture()
+      old = DateTime.utc_now() |> DateTime.add(-3600) |> DateTime.truncate(:second)
+      set_registration(first, inserted_at: old)
+
+      opts = [registration_id: first.id, registration_secret: first.secret]
+      assert {:ok, renewed} = Devices.create_device_registration(registration_attrs(first), opts)
+
+      assert renewed.id == first.id
+      assert renewed.secret == first.secret
+      assert renewed.pincode != first.pincode
+      assert Devices.get_devices_registration(first.hardware_id, first.pincode) == nil
+      stored = Devices.get_devices_registration(first.hardware_id, renewed.pincode)
+      # Its issue time stays (the maximum age counts from it), and it stays
+      # valid for the TTL.
+      assert stored.inserted_at == old
+      assert DateTime.diff(stored.expires_at, DateTime.utc_now()) > 59 * 60
+
+      # A retry after a lost response still matches.
+      assert {:ok, %{id: id}} =
+               Devices.create_device_registration(registration_attrs(first), opts)
+
+      assert id == first.id
+    end
+
+    test "create_device_registration/2 (R1) replaces a registration that is no longer live" do
+      {:ok, first} = device_registration_fixture()
+
+      set_registration(first,
+        expires_at: DateTime.utc_now() |> DateTime.add(-1) |> DateTime.truncate(:second)
+      )
+
+      assert {:ok, second} = device_registration_fixture(%{hardware_id: first.hardware_id})
+
+      assert second.id != first.id
+      assert second.secret != first.secret
       assert first.pincode != second.pincode
       assert Devices.get_devices_registration(first.hardware_id, first.pincode) == nil
       assert Devices.get_devices_registration(first.hardware_id, second.pincode)
+    end
+
+    test "create_device_registration/2 preserves a handoff claim when claiming commits first" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      {:ok, registration} = device_registration_fixture()
+
+      assert {:ok, {_device, _token}} =
+               Devices.register_device(organization.id, registration.pincode, %{name: "Claimed"})
+
+      assert {:error, {:registration_in_use, retry_after}} =
+               Devices.create_device_registration(
+                 registration_attrs(registration),
+                 registration_id: registration.id,
+                 registration_secret: registration.secret
+               )
+
+      assert retry_after in 1..DevicesRegistrations.grace_seconds()
+
+      assert {:ok, _} =
+               Devices.reissue_claimed_registration(
+                 {:secret, registration.id, registration.secret}
+               )
+    end
+
+    test "create_device_registration/2 (R1) replaces a registration past its maximum age" do
+      {:ok, first} = device_registration_fixture()
+      assert :ok = Devices.extend_device_registration_by_id(first.id, max_age: false)
+
+      set_registration(first,
+        inserted_at:
+          DateTime.utc_now()
+          |> DateTime.add(-DevicesRegistrations.max_age_seconds() - 1)
+          |> DateTime.truncate(:second)
+      )
+
+      # Its holder's secret doesn't keep it: the holder gets a new one too.
+      opts = [registration_id: first.id, registration_secret: first.secret]
+      assert {:ok, renewed} = Devices.create_device_registration(registration_attrs(first), opts)
+      assert renewed.id != first.id
+
+      assert {:ok, second} = device_registration_fixture(%{hardware_id: "hw-aged"})
+      set_registration(second, inserted_at: ~U[2020-01-01 00:00:00Z])
+      assert {:ok, third} = device_registration_fixture(%{hardware_id: "hw-aged"})
+      assert third.id != second.id
+    end
+
+    test "create_device_registration/2 (R1) replaces a registration nobody keeps alive" do
+      {:ok, first} = device_registration_fixture()
+      assert :ok = Devices.extend_device_registration_by_id(first.id)
+
+      # Valid for another hour (the node holding its socket died without
+      # releasing it), but not refreshed for 151 s.
+      set_registration(first,
+        updated_at: DateTime.utc_now() |> DateTime.add(-151) |> DateTime.truncate(:second)
+      )
+
+      assert {:ok, second} = device_registration_fixture(%{hardware_id: first.hardware_id})
+      assert second.id != first.id
+    end
+
+    test "create_device_registration/2 retries when the pincode is taken" do
+      {:ok, taken} = device_registration_fixture(%{pincode: "TAKEN12345"})
+
+      # The first pincode collides; the retry draws a new one.
+      attrs = registration_attrs(%{hardware_id: "hw-collide", pincode: taken.pincode})
+      assert {:ok, registration} = Devices.create_device_registration(attrs)
+      assert registration.pincode != taken.pincode
+      assert byte_size(registration.pincode) == 10
+    end
+
+    test "create_device_registration/2 refuses an overlong hardware id" do
+      attrs = registration_attrs(%{hardware_id: String.duplicate("a", 256)})
+      assert {:error, %Ecto.Changeset{} = changeset} = Devices.create_device_registration(attrs)
+      assert changeset.errors[:hardware_id]
+    end
+
+    test "random_pincode/0 draws 10 symbols uniformly from the alphabet" do
+      symbols = ~c"123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+      draws = for _ <- 1..1000, do: Devices.random_pincode()
+
+      assert Enum.all?(draws, &(byte_size(&1) == 10))
+      assert Enum.all?(draws, fn p -> Enum.all?(String.to_charlist(p), &(&1 in symbols)) end)
+
+      # 10_000 symbols over 35 buckets: about 286 each. Loose chi-square bound
+      # (34 degrees of freedom; 100 is far beyond p = 0.0001).
+      counts = draws |> Enum.flat_map(&String.to_charlist/1) |> Enum.frequencies()
+      assert map_size(counts) == 35
+      expected = 10_000 / 35
+
+      chi2 =
+        Enum.reduce(counts, 0, fn {_, n}, acc -> acc + :math.pow(n - expected, 2) / expected end)
+
+      assert chi2 < 100
+    end
+
+    test "pincodes come from :crypto, not :rand" do
+      source = File.read!(Path.expand("../../lib/castmill/devices.ex", __DIR__))
+      refute source =~ ":rand."
+      assert source =~ ":crypto.strong_rand_bytes"
+    end
+
+    test "release_device_registration/1 leaves a short grace, which a rejoin undoes" do
+      {:ok, registration} = device_registration_fixture()
+      assert :ok = Devices.extend_device_registration_by_id(registration.id)
+
+      assert :ok = Devices.release_device_registration({:id, registration.id})
+      stored = Repo.get_by(DevicesRegistrations, id: registration.id)
+      assert DateTime.diff(stored.expires_at, DateTime.utc_now()) <= 120
+
+      assert :ok = Devices.extend_device_registration_by_id(registration.id)
+      stored = Repo.get_by(DevicesRegistrations, id: registration.id)
+      assert DateTime.diff(stored.expires_at, DateTime.utc_now()) > 59 * 60
+
+      assert :ok =
+               Devices.release_device_registration(
+                 {:pincode, registration.hardware_id, String.downcase(registration.pincode)}
+               )
+
+      stored = Repo.get_by(DevicesRegistrations, id: registration.id)
+      assert DateTime.diff(stored.expires_at, DateTime.utc_now()) <= 120
+    end
+
+    test "register_device/4 sends the token only after the commit, to the requester's topic" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      {:ok, registration} = device_registration_fixture()
+
+      CastmillWeb.Endpoint.subscribe("registration:#{registration.id}")
+      CastmillWeb.Endpoint.subscribe("register:#{registration.hardware_id}")
+
+      assert {:ok, {device, token}} =
+               Devices.register_device(organization.id, registration.pincode, %{name: "d"})
+
+      assert_receive %Phoenix.Socket.Broadcast{
+        topic: "registration:" <> _,
+        event: "device:registered",
+        payload: %{device: %{id: id, token: ^token}}
+      }
+
+      assert id == device.id
+
+      # Not bound yet: older players may listen on the hardware id topic.
+      pincode = registration.pincode
+
+      assert_receive %Phoenix.Socket.Broadcast{
+        topic: "register:" <> _,
+        payload: %{__pincode: ^pincode, device: %{token: ^token}}
+      }
+    end
+
+    test "register_device/4 sends nothing on the hardware id topic once bound" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      {:ok, registration} = device_registration_fixture()
+      :ok = Devices.bind_device_registration(registration)
+
+      CastmillWeb.Endpoint.subscribe("register:#{registration.hardware_id}")
+      CastmillWeb.Endpoint.subscribe("registration:#{registration.id}")
+
+      assert {:ok, _} =
+               Devices.register_device(organization.id, registration.pincode, %{name: "d"})
+
+      assert_receive %Phoenix.Socket.Broadcast{topic: "registration:" <> _}
+      refute_receive %Phoenix.Socket.Broadcast{topic: "register:" <> _}, 50
+    end
+
+    test "register_device/4 sends nothing when the claim is rolled back" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      {:ok, registration} = device_registration_fixture()
+      CastmillWeb.Endpoint.subscribe("registration:#{registration.id}")
+
+      # No name: the device can't be created.
+      assert {:error, _} = Devices.register_device(organization.id, registration.pincode, %{})
+      refute_receive %Phoenix.Socket.Broadcast{}, 50
     end
 
     test "register_device/1 cannot register the same device twice" do
@@ -324,85 +565,275 @@ defmodule Castmill.DevicesTest do
                })
 
       assert {:ok, _device} = Devices.verify_device_token(device.id, token)
+
+      assert {:error, changeset} = Devices.update_device(device, %{token: "replacement"})
+      assert Keyword.has_key?(changeset.errors, :token)
+      assert {:ok, _device} = Devices.verify_device_token(device.id, token)
+      assert {:error, _} = Devices.verify_device_token(device.id, "replacement")
     end
 
-    test "recover_device/2 recovers a device when IP matches even without autorecover_until" do
-      network = network_fixture()
-      organization = organization_fixture(%{network_id: network.id})
+    test "recover_device/2 is blocked on the device's own IP while recovery is closed" do
+      %{device: device} = registered_device()
 
-      {:ok, devices_registration} =
-        device_registration_fixture(%{hardware_id: "some hardware id", pincode: "some pincode"})
-
-      assert {:ok, {device, _token}} =
-               Devices.register_device(organization.id, devices_registration.pincode, %{
-                 name: "some device",
-                 autorecover_until: nil
-               })
-
-      assert {:ok, _} = Devices.recover_device(device.hardware_id, device.last_ip)
+      assert {:error, :recovery_blocked} =
+               Devices.recover_device(device.hardware_id, ip: device.last_ip)
     end
 
     test "recover_device/2 returns a device with a valid token so the player can reconnect" do
-      network = network_fixture()
-      organization = organization_fixture(%{network_id: network.id})
+      %{device: device, token: old_token, user: user} = registered_device()
+      {:ok, _} = Devices.open_recovery_window(device, user, 60)
 
-      {:ok, devices_registration} =
-        device_registration_fixture(%{hardware_id: "some hardware id", pincode: "some pincode"})
-
-      assert {:ok, {device, _original_token}} =
-               Devices.register_device(organization.id, devices_registration.pincode, %{
-                 name: "some device"
-               })
-
-      assert {:ok, recovered_device} =
-               Devices.recover_device(device.hardware_id, device.last_ip)
+      assert {:ok, recovered_device} = Devices.recover_device(device.hardware_id, ip: "128.2.3.1")
 
       # The recovered device MUST carry a plain-text token so the controller can
       # include it in the HTTP response and the player can authenticate with it.
-      assert is_binary(recovered_device.token),
-             "recover_device/2 must return a device with a non-nil plain-text token"
-
+      assert is_binary(recovered_device.token)
       assert String.length(recovered_device.token) > 0
-
-      # The returned token must be valid for the device (i.e. it was actually
-      # persisted as the new token hash for this device).
       assert {:ok, _} = Devices.verify_device_token(device.id, recovered_device.token)
+      # The old token stops working.
+      assert {:error, _} = Devices.verify_device_token(device.id, old_token)
     end
 
-    test "recover_device/2 blocks recovery for different IP when autorecover_until is inactive" do
-      network = network_fixture()
-      organization = organization_fixture(%{network_id: network.id})
+    test "recover_device/2 works once per window: it closes when the player connects" do
+      %{device: device, user: user, organization: organization} = registered_device()
+      {:ok, _} = Devices.open_recovery_window(device, user, 60)
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "device_updates:#{device.id}")
 
-      {:ok, devices_registration} =
-        device_registration_fixture(%{hardware_id: "some hardware id", pincode: "some pincode"})
+      assert {:ok, _} = Devices.recover_device(device.hardware_id, ip: "128.2.3.1")
+      assert "recovery_used" in event_codes(device)
 
-      assert {:ok, {device, _token}} =
-               Devices.register_device(organization.id, devices_registration.pincode, %{
-                 name: "some device",
-                 autorecover_until: nil
-               })
+      assert [%{metadata: %{"device_id" => device_id}, link: link}] =
+               notifications(organization, "device_recovered")
 
-      assert {:error, :recovery_blocked} = Devices.recover_device(device.hardware_id, "128.2.3.1")
+      assert device_id == device.id
+      assert link == "/org/#{organization.id}/devices?itemId=#{device.id}"
+
+      # The response may be lost: until the player connects it can ask again.
+      assert {:ok, recovered} = Devices.recover_device(device.hardware_id, ip: "128.2.3.1")
+      assert Devices.get_device(device.id).autorecover_until
+      assert length(notifications(organization, "device_recovered")) == 2
+
+      {:ok, stale_join} = Devices.verify_device_token(device.id, recovered.token)
+
+      assert {:ok, latest_recovery} =
+               Devices.recover_device(device.hardware_id, ip: "128.2.3.1")
+
+      # A token from the prior issuance cannot complete the newer recovery.
+      assert :ok = Devices.complete_recovery(stale_join)
+      assert Devices.get_device(device.id).autorecover_until
+
+      {:ok, joined} = Devices.verify_device_token(device.id, latest_recovery.token)
+      assert :ok = Devices.complete_recovery(joined)
+      assert_receive %{autorecover_until: nil}
+
+      stored = Devices.get_device(device.id)
+      assert stored.autorecover_until == nil
+      assert stored.recovery_issued_at == nil
+      assert "recovery_completed" in event_codes(device)
+
+      assert {:error, :recovery_blocked} =
+               Devices.recover_device(device.hardware_id, ip: "128.2.3.1")
+
+      assert length(notifications(organization, "device_recovered")) == 3
+
+      # A later join is an ordinary one.
+      assert :ok = Devices.complete_recovery(stored)
+      assert length(notifications(organization, "device_recovered")) == 3
     end
 
-    test "recover_device/2 allows different IP when autorecover_until is active" do
+    test "recover_device/2 refuses a window longer than 24 hours" do
+      %{device: device} = registered_device()
+
+      # Written by an older release (its default) during a rolling deploy.
+      from(d in Devices.Device, where: d.id == ^device.id)
+      |> Repo.update_all(set: [autorecover_until: ~U[9999-12-31 23:59:59Z]])
+
+      assert {:error, :recovery_blocked} =
+               Devices.recover_device(device.hardware_id, ip: "1.2.3.4")
+
+      assert Devices.expire_recovery_windows() == 1
+      assert Devices.get_device(device.id).autorecover_until == nil
+      assert "recovery_window_capped" in event_codes(device)
+    end
+
+    test "reissue_claimed_registration/1 needs the requester's proof, once, in time" do
       network = network_fixture()
       organization = organization_fixture(%{network_id: network.id})
+      {:ok, registration} = device_registration_fixture()
 
-      {:ok, devices_registration} =
-        device_registration_fixture(%{hardware_id: "some hardware id", pincode: "some pincode"})
+      {:ok, {device, claim_token}} =
+        Devices.register_device(organization.id, registration.pincode, %{name: "d"})
 
-      assert {:ok, {device, _token}} =
-               Devices.register_device(organization.id, devices_registration.pincode, %{
-                 name: "some device"
-               })
+      assert :error = Devices.reissue_claimed_registration({:secret, registration.id, "wrong"})
 
-      future_time = DateTime.utc_now() |> DateTime.add(1, :hour) |> DateTime.truncate(:second)
+      assert :error =
+               Devices.reissue_claimed_registration(
+                 {:pincode, registration.hardware_id, "WRONGCODE1"}
+               )
+
+      Phoenix.PubSub.subscribe(
+        Castmill.PubSub,
+        Devices.credentials_revocation_topic(device.id)
+      )
+
+      assert {:ok, reissued} =
+               Devices.reissue_claimed_registration(
+                 {:secret, registration.id, registration.secret}
+               )
+
+      assert reissued.id == device.id
+      assert {:ok, _} = Devices.verify_device_token(device.id, reissued.token)
+      assert {:error, _} = Devices.verify_device_token(device.id, claim_token)
+      assert_receive %{event: "credentials_revoked"}
+      assert "registration_resent" in event_codes(device)
+
+      assert :error =
+               Devices.reissue_claimed_registration(
+                 {:secret, registration.id, registration.secret}
+               )
+
+      assert :error =
+               Devices.reissue_claimed_registration(
+                 {:pincode, registration.hardware_id, registration.pincode}
+               )
+    end
+
+    test "an authenticated device join retires its registration claim" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      {:ok, registration} = device_registration_fixture()
+
+      {:ok, {device, token}} =
+        Devices.register_device(organization.id, registration.pincode, %{name: "d"})
+
+      assert {:ok, joined} = Devices.authenticate_device_join(device.id, token)
+      assert joined.token_hash == Devices.get_device(device.id).token_hash
+
+      assert :error =
+               Devices.reissue_claimed_registration(
+                 {:secret, registration.id, registration.secret}
+               )
+
+      assert :error =
+               Devices.reissue_claimed_registration(
+                 {:pincode, registration.hardware_id, registration.pincode}
+               )
+    end
+
+    test "claim reissue is bound to the token generation created by the claim" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      {:ok, registration} = device_registration_fixture()
+
+      {:ok, {device, _token}} =
+        Devices.register_device(organization.id, registration.pincode, %{name: "d"})
 
       from(d in Devices.Device, where: d.id == ^device.id)
-      |> Repo.update_all(set: [autorecover_until: future_time])
+      |> Repo.update_all(set: [token_hash: "a-different-token-generation"])
 
-      assert {:ok, _} = Devices.recover_device(device.hardware_id, "128.2.3.1")
+      assert :error =
+               Devices.reissue_claimed_registration(
+                 {:secret, registration.id, registration.secret}
+               )
+    end
+
+    test "recovery retires a pending registration claim" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      {:ok, registration} = device_registration_fixture()
+
+      {:ok, {device, _token}} =
+        Devices.register_device(organization.id, registration.pincode, %{name: "d"})
+
+      user = user_fixture()
+      {:ok, _} = Devices.open_recovery_window(device, user, 60)
+      assert {:ok, _} = Devices.recover_device(device.hardware_id)
+
+      assert :error =
+               Devices.reissue_claimed_registration(
+                 {:secret, registration.id, registration.secret}
+               )
+    end
+
+    test "purge_registration_claims/1 deletes claims past the handoff time" do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      {:ok, registration} = device_registration_fixture()
+      {:ok, _} = Devices.register_device(organization.id, registration.pincode, %{name: "d"})
+
+      assert Devices.purge_registration_claims() == 0
+
+      later =
+        DateTime.add(DateTime.utc_now(), Devices.DevicesRegistrationClaim.handoff_seconds() + 1)
+
+      assert Devices.purge_registration_claims(later) == 1
+    end
+
+    test "recover_device/2 is blocked once the window ended" do
+      %{device: device} = registered_device()
+      past = DateTime.utc_now() |> DateTime.add(-1) |> DateTime.truncate(:second)
+
+      from(d in Devices.Device, where: d.id == ^device.id)
+      |> Repo.update_all(set: [autorecover_until: past])
+
+      assert {:error, :recovery_blocked} =
+               Devices.recover_device(device.hardware_id, ip: "1.2.3.4")
+    end
+
+    test "recover_device/2 records a blocked attempt at most once an hour" do
+      Castmill.RateLimiter.clear()
+      %{device: device} = registered_device()
+
+      for _ <- 1..3, do: Devices.recover_device(device.hardware_id, ip: "1.2.3.4")
+
+      assert Enum.count(event_codes(device), &(&1 == "recovery_blocked")) == 1
+    end
+
+    test "recover_device/2 closes the sockets joined with the old token" do
+      %{device: device, user: user} = registered_device()
+      {:ok, _} = Devices.open_recovery_window(device, user, 60)
+
+      Phoenix.PubSub.subscribe(
+        Castmill.PubSub,
+        Devices.credentials_revocation_topic(device.id)
+      )
+
+      assert {:ok, _} = Devices.recover_device(device.hardware_id, ip: "1.2.3.4")
+      assert_receive %{event: "credentials_revoked", token_hash: hash}
+      assert is_binary(hash)
+    end
+
+    test "recover_device/2 with an unknown hardware id" do
+      assert {:error, :not_found} = Devices.recover_device("unknown-hw", ip: "1.2.3.4")
+    end
+
+    test "open_recovery_window/3 allows 1 minute to 24 hours, and records who" do
+      %{device: device, user: user} = registered_device()
+
+      assert {:error, :invalid_duration} = Devices.open_recovery_window(device, user, 0)
+      assert {:error, :invalid_duration} = Devices.open_recovery_window(device, user, 1441)
+      assert {:error, :invalid_duration} = Devices.open_recovery_window(device, user, "60")
+
+      assert {:ok, device} = Devices.open_recovery_window(device, user, 1440)
+      assert_in_delta DateTime.diff(device.autorecover_until, DateTime.utc_now()), 86_400, 5
+
+      assert {:ok, device} = Devices.close_recovery_window(device, user)
+      assert device.autorecover_until == nil
+
+      assert ["recovery_window_closed", "recovery_window_opened"] =
+               device |> event_codes() |> Enum.filter(&String.starts_with?(&1, "recovery_window"))
+    end
+
+    test "expire_recovery_windows/1 closes ended windows and records it" do
+      %{device: device, user: user} = registered_device()
+      {:ok, _} = Devices.open_recovery_window(device, user, 1)
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "device_updates:#{device.id}")
+
+      assert Devices.expire_recovery_windows(DateTime.utc_now()) == 0
+      assert Devices.expire_recovery_windows(DateTime.add(DateTime.utc_now(), 120)) == 1
+      assert Devices.get_device(device.id).autorecover_until == nil
+      assert "recovery_window_expired" in event_codes(device)
+      assert_receive %{autorecover_until: nil}
     end
 
     test "add_channel/2 adds a channel to a device" do
@@ -850,6 +1281,51 @@ defmodule Castmill.DevicesTest do
       assert channel1.id in channel_ids
       assert channel3.id in channel_ids
       refute channel2.id in channel_ids
+    end
+
+    defp registered_device do
+      network = network_fixture()
+      organization = organization_fixture(%{network_id: network.id})
+      user = user_fixture()
+      {:ok, registration} = device_registration_fixture()
+
+      {:ok, {device, token}} =
+        Devices.register_device(organization.id, registration.pincode, %{name: "some device"})
+
+      %{device: device, token: token, user: user, organization: organization}
+    end
+
+    defp event_codes(device) do
+      Devices.list_devices_events(%{
+        device_id: device.id,
+        page: 1,
+        page_size: 100,
+        key: "timestamp",
+        direction: "descending"
+      })
+      |> Enum.map(& &1.code)
+      |> Enum.reject(&is_nil/1)
+    end
+
+    defp notifications(organization, type) do
+      Castmill.Notifications.list_organization_notifications(organization.id)
+      |> Enum.filter(&(&1.type == type))
+    end
+
+    defp registration_attrs(registration) do
+      %{
+        version: "1.0.0",
+        device_ip: "192.168.1.2",
+        hardware_id: registration.hardware_id,
+        timezone: "Europe/Amsterdam",
+        user_agent: "some user agent"
+      }
+      |> Map.merge(Map.take(registration, [:pincode]))
+    end
+
+    defp set_registration(registration, fields) do
+      from(r in DevicesRegistrations, where: r.hardware_id == ^registration.hardware_id)
+      |> Repo.update_all(set: fields)
     end
   end
 

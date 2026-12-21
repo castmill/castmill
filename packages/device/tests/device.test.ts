@@ -2272,6 +2272,280 @@ describe('Device - Registration pincode renewal', () => {
   });
 });
 
+describe('Device - Registration secrets', () => {
+  let device: Device;
+  let mockIntegration: any;
+  let fetchSpy: ReturnType<typeof vi.fn>;
+  let originalLocation: Location;
+
+  const STORAGE_KEY = 'castmill.registration';
+  const created = (pincode: string, id?: string, secret?: string) => ({
+    status: 201,
+    json: async () => ({
+      data: {
+        pincode,
+        ...(id ? { registration_id: id, registration_secret: secret } : {}),
+      },
+    }),
+  });
+  const body = (call: number) => JSON.parse(fetchSpy.mock.calls[call][1].body);
+  const handler = (channel: any, event: string) =>
+    channel.on.mock.calls.find((call: any[]) => call[0] === event)?.[1];
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    mockIntegration = {
+      getCredentials: vi.fn(),
+      getSetting: vi.fn(),
+      getMachineGUID: vi.fn().mockResolvedValue('hw-1'),
+      storeCredentials: vi.fn(),
+      getLocation: vi.fn().mockResolvedValue(undefined),
+      getTimezone: vi.fn().mockResolvedValue('UTC'),
+    };
+    device = new Device(mockIntegration, {} as any, {
+      cache: { maxItems: 100 },
+    });
+    device['baseUrl'] = 'http://localhost:4000';
+    fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    originalLocation = window.location;
+    delete (window as any).location;
+    window.location = { reload: vi.fn() } as any;
+  });
+
+  afterEach(() => {
+    window.location = originalLocation as any;
+    window.localStorage.clear();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('listens on registration:<id> with its secret, not on the hardware id', async () => {
+    fetchSpy.mockResolvedValueOnce(created('CODE111111', 'reg-1', 's3cret'));
+    const { mockSocket } = installPhoenixMocks();
+    vi.mocked(Socket).mockClear();
+
+    await expect(device.register('hw-1')).resolves.toBe('CODE111111');
+
+    expect(mockSocket.channel).toHaveBeenCalledWith('registration:reg-1', {
+      secret: 's3cret',
+      renews: true,
+    });
+    // No pincode or token in the socket URL.
+    expect(vi.mocked(Socket).mock.calls[0][1]).not.toHaveProperty('params');
+    expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY)!)).toEqual({
+      hardwareId: 'hw-1',
+      id: 'reg-1',
+      secret: 's3cret',
+    });
+  });
+
+  it('falls back to register:<hardware id> on servers without secrets', async () => {
+    fetchSpy.mockResolvedValueOnce(created('CODE222222'));
+    const { mockSocket } = installPhoenixMocks();
+
+    await device.register('hw-1');
+
+    expect(mockSocket.channel).toHaveBeenCalledWith('register:hw-1', {
+      pincode: 'CODE222222',
+      renews: true,
+    });
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+
+  it('presents its registration after a reload, and to renew', async () => {
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ hardwareId: 'hw-1', id: 'reg-1', secret: 's3cret' })
+    );
+    fetchSpy
+      .mockResolvedValueOnce(created('CODE111111', 'reg-1', 's3cret'))
+      .mockResolvedValueOnce(created('CODE333333', 'reg-1', 's3cret'));
+    const { mockPhoenixChannel: first, mockSocket } = installPhoenixMocks();
+    const second = createMockPhoenixChannel();
+    mockSocket.channel.mockReturnValueOnce(first).mockReturnValueOnce(second);
+    const pincodes: string[] = [];
+    device.on('pincode', (pincode) => pincodes.push(pincode));
+
+    await device.register('hw-1');
+    expect(body(0)).toMatchObject({
+      hardware_id: 'hw-1',
+      registration_id: 'reg-1',
+      registration_secret: 's3cret',
+    });
+
+    handler(first, 'registration:expired')({});
+    await vi.waitFor(() => expect(pincodes).toEqual(['CODE333333']));
+    expect(body(1)).toMatchObject({
+      registration_id: 'reg-1',
+      registration_secret: 's3cret',
+    });
+    expect(mockSocket.channel).toHaveBeenLastCalledWith('registration:reg-1', {
+      secret: 's3cret',
+      renews: true,
+    });
+  });
+
+  it('ignores a stored registration of another hardware id', async () => {
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ hardwareId: 'hw-other', id: 'reg-9', secret: 'x' })
+    );
+    fetchSpy.mockResolvedValueOnce(created('CODE111111', 'reg-1', 's3cret'));
+    installPhoenixMocks();
+
+    await device.register('hw-1');
+    expect(body(0).registration_id).toBeUndefined();
+  });
+
+  it('waits as long as the server asks while another registration is live', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ hardwareId: 'hw-1', id: 'stale', secret: 'old' })
+    );
+    fetchSpy
+      .mockResolvedValueOnce({
+        status: 409,
+        headers: { get: () => null },
+        json: async () => ({
+          error_code: 'registration_in_use',
+          retry_after: 90,
+        }),
+      })
+      .mockResolvedValueOnce(created('CODE444444', 'reg-2', 'new'));
+
+    const pincode = device['requestPincode']('hw-1');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY)!)).toEqual({
+      hardwareId: 'hw-1',
+      id: 'stale',
+      secret: 'old',
+    });
+
+    await vi.advanceTimersByTimeAsync(89_999);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(pincode).resolves.toBe('CODE444444');
+    expect(body(1)).toMatchObject({
+      registration_id: 'stale',
+      registration_secret: 'old',
+    });
+    expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY)!)).toEqual({
+      hardwareId: 'hw-1',
+      id: 'reg-2',
+      secret: 'new',
+    });
+  });
+
+  it('keeps handoff proof after a claim races with registration', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ hardwareId: 'hw-1', id: 'reg-1', secret: 's3cret' })
+    );
+    fetchSpy
+      .mockResolvedValueOnce({
+        status: 409,
+        headers: { get: () => '1' },
+        json: async () => ({ error_code: 'registration_in_use' }),
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        json: async () => ({
+          data: { id: 'device-1', name: 'Lobby', token: 'token-1' },
+        }),
+      });
+
+    const request = device['requestPincode']('hw-1').catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(body(1)).toMatchObject({
+      registration_id: 'reg-1',
+      registration_secret: 's3cret',
+    });
+    expect(mockIntegration.storeCredentials).toHaveBeenCalledWith(
+      expect.stringContaining('"token":"token-1"')
+    );
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(window.location.reload).toHaveBeenCalledOnce();
+    device['closing'] = true;
+    await vi.advanceTimersByTimeAsync(1_000);
+    await request;
+  });
+
+  it('backs off on 429', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    fetchSpy
+      .mockResolvedValueOnce({
+        status: 429,
+        headers: {
+          get: (name: string) => (name === 'retry-after' ? '60' : null),
+        },
+        json: async () => ({ error_code: 'rate_limited' }),
+      })
+      .mockResolvedValueOnce(created('CODE555555'));
+
+    const pincode = device['requestPincode']('hw-1');
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(pincode).resolves.toBe('CODE555555');
+  });
+
+  it('forgets its registration once registered', async () => {
+    fetchSpy.mockResolvedValueOnce(created('CODE111111', 'reg-1', 's3cret'));
+    const { mockPhoenixChannel } = installPhoenixMocks();
+
+    await device.register('hw-1');
+    await handler(
+      mockPhoenixChannel,
+      'device:registered'
+    )({
+      device: { id: 'd-1', name: 'Lobby', token: 'tok' },
+    });
+
+    expect(mockIntegration.storeCredentials).toHaveBeenCalledWith(
+      expect.stringContaining('"token":"tok"')
+    );
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(window.location.reload).toHaveBeenCalled();
+  });
+
+  it('a waiting recovery checks every 20 seconds or more', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    fetchSpy.mockResolvedValue({
+      status: 403,
+      json: async () => ({ error_code: 'recovery_blocked' }),
+    });
+
+    void device['startRecoveryBlockedWatcher']('hw-1');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    // Allowed back into registration: the reloaded player keeps the new
+    // registration.
+    fetchSpy.mockResolvedValueOnce(created('CODE666666', 'reg-3', 'sec'));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(window.location.reload).toHaveBeenCalled();
+    expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY)!)).toMatchObject(
+      { id: 'reg-3', secret: 'sec' }
+    );
+    device['closing'] = true;
+  });
+});
+
 describe('Device - loginOrRegister (non-blocking login)', () => {
   let device: Device;
   let mockIntegration: any;
@@ -3031,9 +3305,11 @@ describe('Device - Progress Events', () => {
 
       const alert = screen.getByRole('alert');
       expect(alert).toHaveTextContent('lost its stored credentials');
-      expect(alert).toHaveTextContent('Castmill dashboard');
+      expect(alert).toHaveTextContent(
+        'Ask an organization admin or device manager to allow recovery'
+      );
       expect(alert).toHaveTextContent('Maintenance tab');
-      expect(alert).toHaveTextContent('enable Recover lost settings');
+      expect(alert).toHaveTextContent('at most 24 hours and works once');
       expect(
         screen.getByRole('link', { name: 'docs.castmill.io' })
       ).toHaveAttribute(

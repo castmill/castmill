@@ -77,7 +77,8 @@ defmodule CastmillWeb.PermissionsControllerTest do
                "create",
                "update",
                "delete",
-               "remote_access"
+               "remote_access",
+               "recover"
              ]
 
       assert permissions["teams"] == ["list", "show", "create", "update", "delete"]

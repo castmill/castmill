@@ -6,7 +6,7 @@ defmodule Castmill.Notifications.Email do
   Every notification type has a level:
 
     * `:security`: changes to who and what belongs to the organization
-      (screens added or removed, members joining or removed). Emailed to the
+      (screens added, removed or recovered, members joining or removed). Emailed to the
       organization's admins.
     * `:alert`: problems to act on (screens offline). Emailed to the
       notification's roles: admins and device managers by default.
@@ -38,6 +38,7 @@ defmodule Castmill.Notifications.Email do
   @levels %{
     "device_registration" => :security,
     "device_removal" => :security,
+    "device_recovered" => :security,
     "invitation_accepted" => :security,
     "member_removed" => :security,
     "support_access_granted" => :security,
@@ -316,6 +317,7 @@ defmodule Castmill.Notifications.Email do
        when type in [
               "device_registration",
               "device_removal",
+              "device_recovered",
               "invitation_accepted",
               "member_removed",
               "support_access_granted",
@@ -445,6 +447,11 @@ defmodule Castmill.Notifications.Email do
           do: "A screen was removed from #{org}",
           else: "#{count} screens were removed from #{org}"
 
+      "device_recovered" ->
+        if one?,
+          do: "A screen was recovered in #{org}",
+          else: "#{count} screens were recovered in #{org}"
+
       "invitation_accepted" ->
         if one?, do: "A member joined #{org}", else: "#{count} members joined #{org}"
 
@@ -535,6 +542,13 @@ defmodule Castmill.Notifications.Email do
 
       "device_removal" ->
         ["These screens were removed from ", {:strong, org}, " and no longer play its content:"]
+
+      "device_recovered" ->
+        [
+          "These screens of ",
+          {:strong, org},
+          " were recovered by a player that had lost its credentials. If nobody in your organization reinstalled them, check them now:"
+        ]
 
       "invitation_accepted" ->
         ["These people joined ", {:strong, org}, ":"]

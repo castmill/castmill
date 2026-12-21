@@ -255,6 +255,42 @@ defmodule CastmillWeb.DeviceControllerTest do
     end
   end
 
+  describe "info as device: web platform support" do
+    test "keeps the boolean feature flags and drops other values", %{organization: organization} do
+      {:ok, devices_registration} =
+        device_registration_fixture(%{hardware_id: "web-hw-id", pincode: "webinfo1"})
+
+      {:ok, {device, token}} =
+        Castmill.Devices.register_device(organization.id, devices_registration.pincode, %{
+          name: "Web Device"
+        })
+
+      post_info = fn info ->
+        build_conn()
+        |> put_req_header("accept", "application/json")
+        |> put_req_header("authorization", Enum.join(["Bearer", token], " "))
+        |> post("/devices/#{device.id}/info", %{"info" => info})
+      end
+
+      info = %{
+        "userAgent" => "Mozilla/5.0 (Linux; Android 5.1.1) Chrome/38.0",
+        "cryptoSubtle" => false,
+        "indexedDB" => true,
+        "secureContext" => true
+      }
+
+      assert response(post_info.(info), 204)
+      assert Castmill.Devices.get_device(device.id).info == info
+
+      assert response(
+               post_info.(%{"cryptoSubtle" => "yes", "indexedDB" => 1, "secureContext" => nil}),
+               204
+             )
+
+      assert Castmill.Devices.get_device(device.id).info == %{}
+    end
+  end
+
   describe "schedule as device" do
     test "returns authoritative empty timers for an always-on schedule", %{
       organization: organization
