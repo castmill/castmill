@@ -7,7 +7,7 @@ defmodule Castmill.Workers.ImageTranscoderTest do
 
   alias Castmill.{Quotas, Resources}
   alias Castmill.Resources.Media
-  alias Castmill.Workers.{Helpers, ImageTranscoder}
+  alias Castmill.Workers.{Helpers, ImageTranscoder, MultipartS3Fake}
 
   @reserved 5 * 1024 * 1024
 
@@ -59,6 +59,43 @@ defmodule Castmill.Workers.ImageTranscoderTest do
     assert Repo.get!(Media, media.id).status == :ready
     assert length(Castmill.Files.get_media_files(media.id)) == 3
     assert Quotas.get_quota_used_for_organization(organization.id, :storage) == size
+  end
+
+  describe "S3 output" do
+    setup do
+      MultipartS3Fake.install()
+      :ok
+    end
+
+    for {extension, content_type, signature} <- [
+          {"png", "image/png", <<137, 80, 78, 71, 13, 10, 26, 10>>},
+          {"jpg", "image/jpeg", <<255, 216, 255>>}
+        ] do
+      test "uploads #{extension} bytes with the matching content type", %{
+        media: media
+      } do
+        extension = unquote(extension)
+        content_type = unquote(content_type)
+        signature = unquote(signature)
+        signature_size = byte_size(signature)
+        path = Path.join(System.tmp_dir!(), "s3_image_#{media.id}.#{extension}")
+        on_exit(fn -> File.rm(path) end)
+        Image.new!(64, 64, color: :red) |> Image.write!(path)
+
+        job = job(media, "file://" <> path)
+        job = %{job | data: Map.put(job.data, "mime_type", content_type)}
+
+        assert {:ok, %{"status" => "ready"}} = ImageTranscoder.process(job)
+
+        for context <- ["thumbnail", "preview", "poster"] do
+          key = "#{media.organization_id}/#{media.id}/#{context}.#{extension}"
+          assert_received {:s3_upload_started, ^key, ^content_type}
+
+          assert_received {:s3_upload_part, ^key,
+                           <<^signature::binary-size(signature_size), _::binary>>}
+        end
+      end
+    end
   end
 
   test "a failed job marks the media failed and releases its reservation", %{
