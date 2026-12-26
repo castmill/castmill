@@ -92,7 +92,7 @@ defmodule Castmill.Workers.ImageTranscoderTest do
           assert_received {:s3_upload_started, ^key, ^content_type}
 
           assert_received {:s3_upload_part, ^key,
-                           <<^signature::binary-size(signature_size), _::binary>>}
+                           <<^signature::binary-size(^signature_size), _::binary>>}
         end
       end
     end
