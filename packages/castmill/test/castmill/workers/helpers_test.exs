@@ -1,7 +1,33 @@
 defmodule Castmill.Workers.HelpersTest do
   use ExUnit.Case, async: false
 
-  alias Castmill.Workers.Helpers
+  alias Castmill.Workers.{Helpers, MultipartS3Fake}
+
+  describe "upload_to_s3/2" do
+    @describetag :tmp_dir
+
+    setup do
+      MultipartS3Fake.install()
+      :ok
+    end
+
+    for {extension, content_type} <- [
+          {"jpg", "image/jpeg"},
+          {"png", "image/png"},
+          {"mp4", "video/mp4"}
+        ] do
+      test "sets the multipart content type for a .#{extension} destination", %{tmp_dir: dir} do
+        path = Path.join(dir, "source.bin")
+        key = "org/media/output.#{unquote(extension)}"
+        content_type = unquote(content_type)
+        File.write!(path, "media payload")
+
+        Helpers.upload_to_s3(path, key)
+
+        assert_received {:s3_upload_started, ^key, ^content_type}
+      end
+    end
+  end
 
   # ---------------------------------------------------------------------------
   # get_s3_uri/2

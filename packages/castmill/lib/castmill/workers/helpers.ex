@@ -247,7 +247,10 @@ defmodule Castmill.Workers.Helpers do
     %{size: size} = File.stat!(local_path)
 
     File.stream!(local_path, @chunk_size)
-    |> ExAws.S3.upload(bucket, dst_path, part_size: @chunk_size)
+    |> ExAws.S3.upload(bucket, dst_path,
+      part_size: @chunk_size,
+      content_type: MIME.from_path(dst_path)
+    )
     |> ExAws.request!()
 
     uri = get_s3_uri(bucket, dst_path)

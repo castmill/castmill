@@ -202,8 +202,8 @@ defmodule Castmill.Workers.ImageTranscoder do
 
         {:ok, _response} =
           image
-          |> Image.stream!(suffix: ".jpg", buffer_size: 5_242_880)
-          |> ExAws.S3.upload(bucket, filepath)
+          |> Image.stream!(suffix: Path.extname(filename), buffer_size: 5_242_880)
+          |> ExAws.S3.upload(bucket, filepath, content_type: MIME.from_path(filename))
           |> ExAws.request()
 
         # Get the size from the remote location
