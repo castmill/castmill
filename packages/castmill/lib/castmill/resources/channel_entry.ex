@@ -91,10 +91,11 @@ defmodule Castmill.Resources.ChannelEntry do
     start_date = get_field(changeset, start_field)
     end_date = get_field(changeset, end_field)
 
-    if start_date < end_date do
-      changeset
-    else
+    # Not `<`, which compares structs field by field (the day before the month).
+    if start_date && end_date && DateTime.compare(start_date, end_date) != :lt do
       add_error(changeset, start_field, "must be before the end date")
+    else
+      changeset
     end
   end
 

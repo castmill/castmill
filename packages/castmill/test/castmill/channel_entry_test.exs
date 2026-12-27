@@ -64,6 +64,23 @@ defmodule Castmill.Resources.ChannelEntryTest do
       assert [start: {"must be before the end date", []}] == changeset.errors
     end
 
+    test "compares dates across months and years", %{channel: channel} do
+      common_attrs = %{playlist_id: 1, channel_id: channel.id}
+
+      # Each pair is in the same ISO week.
+      for {first, last} <- [
+            {~U[2023-08-31 20:00:00Z], ~U[2023-09-01 08:00:00Z]},
+            {~U[2024-12-31 20:00:00Z], ~U[2025-01-01 08:00:00Z]}
+          ] do
+        entry = &ChannelEntry.changeset(%ChannelEntry{}, Map.merge(&1, common_attrs))
+
+        assert entry.(%{start: first, end: last}).valid?
+
+        assert [start: {"must be before the end date", []}] ==
+                 entry.(%{start: last, end: first}).errors
+      end
+    end
+
     test "validates repeat_weekly_until is in the future or nil", %{channel: channel} do
       today = ~U[2023-08-09 19:59:03Z]
       tomorrow = ~U[2023-08-10 19:59:03Z]
