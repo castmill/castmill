@@ -966,6 +966,54 @@ describe('WebosVideoPlayback', () => {
       second.playback.dispose();
     });
 
+    it('lets decorative requests reclaim detached sources only', async () => {
+      const budget = new WebosDecoderBudget(3);
+      const required = await playedController(budget);
+      const preload = newController(budget);
+      await preload.whenLoadable;
+      preload.element.src = NATIVE;
+      preload.element.loaded();
+      await vi.advanceTimersByTimeAsync(1);
+      const detached = await playedController(budget);
+      vi.spyOn(required.playback, 'isAttached').mockReturnValue(true);
+      vi.spyOn(preload.playback, 'isAttached').mockReturnValue(true);
+      detached.playback.pause();
+      vi.spyOn(detached.playback, 'isAttached').mockReturnValue(false);
+
+      const element = new TestVideo();
+      element.readyState = 0;
+      const onPreempt = vi.fn();
+      const decorative = new WebosVideoPlayback(
+        element,
+        report,
+        undefined,
+        budget,
+        undefined,
+        undefined,
+        onPreempt
+      );
+      let loadable = false;
+      void decorative.whenLoadable().then(() => {
+        loadable = true;
+      });
+      await flush();
+
+      expect(loadable).toBe(true);
+      expect(detached.element.removeAttribute).toHaveBeenCalledWith('src');
+      expect(required.element.removeAttribute).not.toHaveBeenCalled();
+      expect(preload.element.removeAttribute).not.toHaveBeenCalled();
+      expect(required.element.paused).toBe(false);
+      expect(preload.element.src).toBe(NATIVE);
+      expect(onPreempt).not.toHaveBeenCalled();
+      expect(budget.size).toBe(3);
+      [
+        required.playback,
+        preload.playback,
+        detached.playback,
+        decorative,
+      ].forEach((playback) => playback.dispose());
+    });
+
     it('keeps at most two sources, releasing the least recent paused video first', async () => {
       const budget = new WebosDecoderBudget();
       const first = await playedController(budget);

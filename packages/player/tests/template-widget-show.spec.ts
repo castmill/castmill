@@ -147,6 +147,56 @@ describe('TemplateWidget.show', () => {
     }
   });
 
+  it('shows an optional image immediately while its cache lookup continues', async () => {
+    let finishLookup!: (url: string) => void;
+    let finishLoad!: () => void;
+    globals.Image = class {
+      onload: (() => void) | null = null;
+      set src(url: string) {
+        if (url) finishLoad = () => this.onload?.();
+      }
+    };
+    const widget = new TemplateWidget(
+      {
+        getMedia: () =>
+          new Promise<string>((resolve) => {
+            finishLookup = resolve;
+          }),
+      } as any,
+      {
+        widget: {
+          name: 'photo',
+          template: {
+            type: 'image',
+            opts: { url: 'https://example.com/optional.png', optional: true },
+          },
+        } as any,
+        config: { options: {}, data: {} } as any,
+        globals: { target: 'poster' },
+      }
+    );
+    const onReady = spy();
+    const root = dom.window.document.getElementById('root');
+    const subscription = widget.show(root, 0).subscribe(onReady);
+    try {
+      await flush();
+      expect(onReady.calledOnce).to.equal(true);
+      expect(widget.samplePlayback()[0].pending).to.equal('Image cache lookup');
+      finishLookup('https://example.com/optional.png');
+      await flush();
+      finishLoad();
+      await flush();
+      expect(widget.samplePlayback()).to.deep.equal([]);
+      expect(
+        root.querySelector('[data-component=image]').style.backgroundImage
+      ).to.contain('optional.png');
+    } finally {
+      finishLookup('https://example.com/optional.png');
+      subscription.unsubscribe();
+      await widget.unload();
+    }
+  });
+
   it('reports an image ready from its original source after five seconds of waiting for the cache', async () => {
     const sourceUrl = 'https://example.com/original.png';
     const cachedUrl = 'https://example.com/cached.png';

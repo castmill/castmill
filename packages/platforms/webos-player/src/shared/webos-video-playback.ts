@@ -207,15 +207,20 @@ export class WebosDecoderBudget {
 
   private makeRoom(exclude: WebosVideoPlayback, forPlayback: boolean): boolean {
     if (this.holders.length < this.limit) return true;
-    if (exclude.onPreempt) return false;
-    const background = this.holders.find((holder) => holder.onPreempt);
-    if (background) {
-      background.onPreempt?.();
-      if (this.holders.length < this.limit) return true;
+    const decorative = !!exclude.onPreempt;
+    if (!decorative) {
+      const background = this.holders.find((holder) => holder.onPreempt);
+      if (background) {
+        background.onPreempt?.();
+        if (this.holders.length < this.limit) return true;
+      }
     }
     const candidates = this.holders
       .filter(
-        (holder) => holder !== exclude && holder.isReleasable(forPlayback)
+        (holder) =>
+          holder !== exclude &&
+          (!decorative || !holder.isAttached()) &&
+          holder.isReleasable(forPlayback)
       )
       .sort(
         (a, b) =>

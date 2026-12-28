@@ -9,9 +9,9 @@ import { Schema } from './schema.interface';
 import { JsonWidgetTemplate } from './json-widget-template';
 
 /**
- * A custom font loaded with the widget. Every font must load before the widget
- * renders, unless it is `optional`: a failed optional font is logged and the
- * widget renders with its CSS fallback families.
+ * A custom font loaded with the widget. Required fonts must load before the
+ * widget renders. Optional fonts load in the background; failures are logged
+ * and the widget uses its CSS fallback families.
  */
 export interface JsonWidgetFont {
   url: string;

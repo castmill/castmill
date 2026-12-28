@@ -308,6 +308,49 @@ describe('Device programming queue', () => {
     await queued;
   });
 
+  it('waits for both default and poster files of required media', async () => {
+    const device = new Device({} as Machine, {} as StorageIntegration);
+    const internals = device as any;
+    let finishDefault!: () => void;
+    const cacheMedia = vi.fn((url: string) =>
+      url === 'original'
+        ? new Promise<void>((resolve) => (finishDefault = resolve))
+        : Promise.resolve()
+    );
+    internals.resourceManager = { cacheMedia };
+    let done = false;
+    const queued = internals
+      .cachePlaylistMedias({
+        items: [
+          {
+            widget: {
+              options_schema: {
+                clip: { type: 'ref', collection: 'medias|type:video' },
+              },
+            },
+            config: {
+              options: {
+                clip: {
+                  files: {
+                    default: { uri: 'original' },
+                    poster: { uri: 'poster' },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      })
+      .then(() => (done = true));
+    await Promise.resolve();
+    expect(cacheMedia).toHaveBeenCalledWith('original');
+    expect(cacheMedia).toHaveBeenCalledWith('poster');
+    expect(done).toBe(false);
+    finishDefault();
+    await queued;
+    expect(done).toBe(true);
+  });
+
   it('waits a bounded time for widget template media before queueing', async () => {
     vi.useFakeTimers();
     try {

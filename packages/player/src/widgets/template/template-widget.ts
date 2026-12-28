@@ -23,6 +23,7 @@ import { TimelineWidget } from '../timeline-widget';
 import { render } from 'solid-js/web';
 import { Template, TemplateComponent } from './template';
 import { TemplateConfig } from './binding';
+import { notifyFontMetricsChanged } from './font-events';
 import { JsonWidget, JsonWidgetFont } from '../../interfaces';
 import { resolveServerUrl } from '../../utils';
 import { JsonWidgetConfig } from '../../interfaces/json-widget-config.interface';
@@ -263,12 +264,14 @@ export class TemplateWidget extends TimelineWidget {
     return from(this.opts.fonts).pipe(
       mergeMap((font) => {
         const fontUrl = resolveServerUrl(font.url, baseUrl);
-        return from(this.resourceManager.getMedia(fontUrl)).pipe(
+        const loading = from(this.resourceManager.getMedia(fontUrl)).pipe(
           mergeMap((url) => {
+            if (this.fontFaces !== fontFaces) return of('font:cancelled');
             if (!fontFaces[font.name]) {
               fontFaces[font.name] = this.loadFont(
                 font.name,
-                url || fontUrl
+                url || fontUrl,
+                fontFaces
               ).catch((error) => {
                 delete fontFaces[font.name];
                 throw error;
@@ -280,19 +283,33 @@ export class TemplateWidget extends TimelineWidget {
           // the fallback families of its CSS instead.
           catchError((error) => {
             if (!font.optional) throw error;
-            console.warn(`Optional font ${font.name} failed to load`, error);
+            if (this.fontFaces === fontFaces) {
+              console.warn(`Optional font ${font.name} failed to load`, error);
+            }
             return of('font:optional-failed');
           })
         );
+        if (font.optional) {
+          loading.subscribe();
+          return of('font:optional-loading');
+        }
+        return loading;
       })
     );
   }
 
-  private loadFont(name: string, url: string) {
+  private loadFont(
+    name: string,
+    url: string,
+    fontFaces: { [key: string]: Promise<FontFace> }
+  ) {
     const fontFace = new FontFace(name, `url(${url})`);
 
     return fontFace.load().then((loadedFace) => {
-      (document.fonts as any).add(loadedFace);
+      if (this.fontFaces === fontFaces) {
+        (document.fonts as any).add(loadedFace);
+        notifyFontMetricsChanged();
+      }
       return loadedFace;
     });
   }
@@ -333,10 +350,12 @@ export class TemplateWidget extends TimelineWidget {
     const fontFaces = this.fontFaces;
     this.fontFaces = {};
     const fontFaceSet = document.fonts;
-    await Promise.all(
+    void Promise.all(
       Object.keys(fontFaces).map((name) =>
         fontFaces[name].then(
-          (face) => (fontFaceSet as any).delete(face),
+          (face) => {
+            if ((fontFaceSet as any).delete(face)) notifyFontMetricsChanged();
+          },
           // Font load failures are reported by load(); no face was added.
           () => undefined
         )

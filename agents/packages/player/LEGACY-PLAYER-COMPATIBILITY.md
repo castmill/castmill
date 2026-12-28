@@ -79,9 +79,11 @@ fails, it releases the source and leaves the theme visible. Do not use this
 for required video. Update both the device and embedded player before using
 these options: older versions can wait for the media or skip a blocked item.
 
-All declared fonts must finish loading and join `document.fonts` before rendering
-the template. The renderer keeps the outgoing layer until the incoming layer
-emits readiness; cancellation must not commit an unfinished handoff.
+Required fonts must finish loading and join `document.fonts` before rendering
+the template. Optional fonts load in the background; when a face is added or
+removed, fitted text and scrollers remeasure even if their containers did not
+resize. The renderer keeps the outgoing layer until the incoming layer emits
+readiness; cancellation must not commit an unfinished handoff.
 
 Playlists with multiple items set `loopPlaylistItem: false` on their widgets.
 Carousels hold the last image instead of fading back to the first, keeping the
@@ -127,11 +129,11 @@ add no browser APIs (the observer falls back to window resize plus a style
 styles and `switch` defaults. The first value is set while the layer is still
 hidden, so the default-to-real switch is not visible.
 
-Widget fonts marked `"optional": true` never block an item: a failed load (or
-cache fetch) is logged with `console.warn` and the text uses the CSS fallback
-families. Required fonts still block. Older player builds ignore the flag, so
-keep an optional font's file small and reachable over the legacy XHR and
-`file://` paths (CORS) before relying on it.
+Widget fonts marked `"optional": true` never block an item, including while
+loading or fetching from cache. A failure is logged with `console.warn` and
+the text uses the CSS fallback families. Required fonts still block. Older
+player builds ignore the flag, so keep an optional font's file small and
+reachable over the legacy XHR and `file://` paths (CORS) before relying on it.
 
 The legacy adapter player displays English-only UI on Android, WebOS, and
 Electron. Keep startup and diagnostics strings in English; do not add locale

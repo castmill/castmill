@@ -18,6 +18,7 @@ import { TimelineItem } from './timeline';
 import { ComponentAnimation, applyAnimations } from './animation';
 import { BaseComponentProps } from './interfaces/base-component-props';
 import { PlayerGlobals } from '../../interfaces/player-globals.interface';
+import { observeFontMetricsChanged } from './font-events';
 import {
   AutoFitOpts,
   AutoScrollOpts,
@@ -351,6 +352,7 @@ export const Text: Component<TextProps> = (input) => {
       }
     | undefined;
   let stopObservingResize: (() => void) | undefined;
+  let stopObservingFonts: (() => void) | undefined;
   let contentObserver: MutationObserver | null = null;
   let animationFrame: number | undefined;
 
@@ -384,6 +386,7 @@ export const Text: Component<TextProps> = (input) => {
     resetScrollTimeline();
     resetAutoScroll();
     stopObservingResize?.();
+    stopObservingFonts?.();
     contentObserver?.disconnect();
     if (animationFrame !== undefined) {
       cancelAnimationFrame(animationFrame);
@@ -692,6 +695,7 @@ export const Text: Component<TextProps> = (input) => {
       };
       requestFit();
       stopObservingResize = observeTextContainerResize(textRef, requestFit);
+      stopObservingFonts = observeFontMetricsChanged(requestFit);
       contentObserver = observeTextContentChanges(textRef, requestFit);
     }
 
