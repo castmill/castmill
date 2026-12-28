@@ -164,11 +164,11 @@ const template = {
   ],
 };
 
-const json = JSON.stringify(template) + '\n';
-for (const file of [
-  '../priv/repo/migrations/data/20261227090000_messages_template.json',
-  '../../player/tests/fixtures/messages-template.json',
+for (const [file, indent] of [
+  ['../priv/repo/migrations/data/20261227090000_messages_template.json', 0],
+  ['../../player/tests/fixtures/messages-template.json', 2],
 ]) {
+  const json = JSON.stringify(template, null, indent) + '\n';
   const output = path.resolve(__dirname, file);
   if (!process.argv.includes('--check')) fs.writeFileSync(output, json);
   else if (!fs.existsSync(output) || fs.readFileSync(output, 'utf8') !== json) {
