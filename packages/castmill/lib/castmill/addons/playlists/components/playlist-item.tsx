@@ -25,6 +25,7 @@ import {
 
 import { DEFAULT_WIDGET_ICON } from '../../common/constants';
 import { hasDynamicDuration } from '../utils/duration-utils';
+import { isMessagesWidget } from '../utils/messages';
 import {
   getTranslatedWidgetName,
   getTranslatedWidgetDescription,
@@ -107,6 +108,11 @@ const getWidgetSubtitle = (item: JsonPlaylistItem): string | null => {
 
   if (!options || Object.keys(options).length === 0) {
     return null;
+  }
+
+  if (isMessagesWidget(item.widget)) {
+    const first = Array.isArray(options.messages) && options.messages[0];
+    return typeof first?.text === 'string' ? first.text.trim() : null;
   }
 
   // Special handling for layout-widget: show aspect ratio and zone count
@@ -206,7 +212,7 @@ const Thumbnail: Component<{
 }> = (props) => {
   const thumbnailUri = getThumbnailUri(props.item);
   const widgetName = getTranslatedWidgetName(props.item.widget, props.locale);
-  const widgetSubtitle =
+  const widgetSubtitle = () =>
     getWidgetSubtitle(props.item) ||
     getTranslatedWidgetDescription(props.item.widget, props.locale);
   const widgetIcon = props.item.widget.icon;
@@ -265,8 +271,8 @@ const Thumbnail: Component<{
           </Show>
           {widgetName}
         </div>
-        <Show when={widgetSubtitle && !integrationError()}>
-          <div class={styles.widgetSubtitle}>{widgetSubtitle}</div>
+        <Show when={!integrationError() && widgetSubtitle()}>
+          {(subtitle) => <div class={styles.widgetSubtitle}>{subtitle()}</div>}
         </Show>
         <Show when={integrationError()}>
           <div class={styles.integrationError} title={integrationError()}>

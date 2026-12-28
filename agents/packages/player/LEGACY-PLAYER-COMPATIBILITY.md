@@ -65,6 +65,17 @@ playlist widget's fonts and literal template image/video URLs (for example a
 widget-asset logo) with its option media, so content fetched online can
 cold-start offline before it has been shown. Data-bound URLs are only cached
 when rendered.
+
+For decorative backgrounds, pair `"optional_playback": true` on the media
+reference with `"optional": true` on the video component. The device prefetches
+the poster variant without waiting for it; required references still take
+precedence for the same file. Optional video reports ready immediately, joins
+the foreground timeline at its current position, and never sets its duration.
+If no decoder is available, no frame arrives within 15 seconds, or playback
+fails, it releases the source and leaves the theme visible. Do not use this
+for required video. Update both the device and embedded player before using
+these options: older versions can wait for the media or skip a blocked item.
+
 All declared fonts must finish loading and join `document.fonts` before rendering
 the template. The renderer keeps the outgoing layer until the incoming layer
 emits readiness; cancellation must not commit an unfinished handoff.

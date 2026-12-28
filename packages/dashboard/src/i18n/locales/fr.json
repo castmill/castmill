@@ -1102,6 +1102,13 @@
     }
   },
   "playlists": {
+    "messages": {
+      "text": "Message",
+      "support": "Ligne complémentaire (facultatif)",
+      "add": "Ajouter un message",
+      "dense": "Ce message défile rapidement. Scindez-le ou augmentez la durée par message.",
+      "durationRange": "Saisissez une durée comprise entre 5 et 60 secondes."
+    },
     "title": "Playlists",
     "addPlaylist": "Ajouter une playlist",
     "createNewPlaylist": "Créer une nouvelle playlist",

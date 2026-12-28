@@ -52,6 +52,7 @@ import { AddonStore } from '../../common/interfaces/addon-store';
 import { getDefaultDataFromSchema } from '../utils/schema-utils';
 import { containsDynamicDurationComponent } from '../utils/duration-utils';
 import { resolveVideoWidgetDuration } from '../utils/video-duration';
+import { isMessagesWidget, messagesDuration } from '../utils/messages';
 import {
   ASPECT_RATIO_OPTIONS,
   DEFAULT_TRANSITION_DURATION,
@@ -395,8 +396,8 @@ export const PlaylistView: Component<{
         }
       );
 
-      // If duration changed, update it on the server
-      if (newDuration !== item.duration) {
+      // Messages saves the derived duration in the config transaction.
+      if (newDuration !== item.duration && !isMessagesWidget(item.widget)) {
         await PlaylistsService.updateItemInPlaylist(
           props.baseUrl,
           props.organizationId,
@@ -441,6 +442,8 @@ export const PlaylistView: Component<{
     widget: JsonWidget,
     config: OptionsDict
   ): Promise<number> => {
+    if (isMessagesWidget(widget)) return messagesDuration(config);
+
     // Check for explicit duration settings in config options
     // Common duration option names: duration, display_duration
     const durationFromConfig =

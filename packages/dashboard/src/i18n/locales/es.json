@@ -1118,6 +1118,13 @@
     "showingPage": "Mostrando página {{page}} de {{total}}"
   },
   "playlists": {
+    "messages": {
+      "text": "Mensaje",
+      "support": "Línea de apoyo (opcional)",
+      "add": "Añadir mensaje",
+      "dense": "Este mensaje se desplaza rápidamente. Divídelo o aumenta la duración por mensaje.",
+      "durationRange": "Introduce una duración de entre 5 y 60 segundos."
+    },
     "title": "Listas de reproducción",
     "addPlaylist": "Añadir lista de reproducción",
     "createNewPlaylist": "Crear nueva lista de reproducción",

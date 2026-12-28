@@ -76,6 +76,7 @@ agents/
 - **[DEVICE-ERROR-REPORTING.md](./systems/DEVICE-ERROR-REPORTING.md)** - Bounded offline-capable player error diagnostics
 - **[SPOTIFY-WIDGET-POC.md](./systems/SPOTIFY-WIDGET-POC.md)** - Spotify "Now Playing" widget proof of concept
 - **[RSS-NEWS-WIDGET.md](./systems/RSS-NEWS-WIDGET.md)** - The system RSS News widget: layouts, text fitting, feed data contract and old-player fallbacks
+- **[MESSAGES-WIDGET.md](./systems/MESSAGES-WIDGET.md)** - Messages: ordered announcements, adaptive typography, shared backgrounds and playlist timing
 - **[WEATHER-WIDGET.md](./systems/WEATHER-WIDGET.md)** - The system weather widget: Open-Meteo data contract, responsive template rules and performance budget
 - **[TEMPLATE-VALUE-FORMATTING.md](./systems/TEMPLATE-VALUE-FORMATTING.md)** - Number, date and list formatting in widget templates (`fmt`, `list`, `first`)
 - **[IN-PLACE-TEXT-EDITING.md](./systems/IN-PLACE-TEXT-EDITING.md)** - Editable template texts and per-item text overrides

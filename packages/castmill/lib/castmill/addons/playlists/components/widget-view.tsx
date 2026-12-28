@@ -28,6 +28,7 @@ import { ResourceManager, Cache, StorageDummy } from '@castmill/cache';
 import styles from './widget-view.module.scss';
 import { safeStringify } from './utils';
 import { getDefaultDataFromSchema } from '../utils/schema-utils';
+import { isMessagesWidget, messagesDuration } from '../utils/messages';
 
 interface WidgetViewProps {
   widget: JsonWidget;
@@ -48,6 +49,7 @@ interface WidgetViewProps {
   previewData?: Record<string, any> | null;
   /** Stops playback, e.g. while texts are edited in the preview. */
   paused?: boolean;
+  messageIndex?: number;
   /**
    * Width / height of the screen the item plays on (the playlist's), used
    * when neither a layout option nor the widget fixes an aspect ratio.
@@ -411,8 +413,12 @@ export const WidgetView: Component<WidgetViewProps> = (props) => {
     // Convert from seconds to milliseconds, default to 10 seconds
     const durationFromOptions =
       currentOptions.duration ?? currentOptions.display_duration ?? null;
-    const previewDuration =
-      typeof durationFromOptions === 'number' ? durationFromOptions * 1000 : 0;
+    const messages = isMessagesWidget(currentWidget);
+    const previewDuration = messages
+      ? messagesDuration(currentOptions)
+      : typeof durationFromOptions === 'number'
+        ? durationFromOptions * 1000
+        : 0;
 
     const dummyJsonPlaylistItem: JsonPlaylistItem = {
       id: 123, // Dummy ID
@@ -465,8 +471,11 @@ export const WidgetView: Component<WidgetViewProps> = (props) => {
       },
     });
 
-    // On first render start at 0; on subsequent renders (option edits) restore saved position
-    const initialPosition = isFirstRender ? 0 : currentSeekPosition;
+    const initialPosition = messages
+      ? messagesDuration(currentOptions, props.messageIndex ?? 0)
+      : isFirstRender
+        ? 0
+        : currentSeekPosition;
     isFirstRender = false;
 
     playerUI = new PlayerUI('player-widget', playlist, {

@@ -257,6 +257,57 @@ describe('Device programming queue', () => {
     }
   });
 
+  it('prefetches optional backgrounds without waiting but still waits for a shared required file', async () => {
+    const device = new Device({} as Machine, {} as StorageIntegration);
+    const internals = device as unknown as Internals & {
+      cachePlaylistMedias(json: unknown): Promise<void>;
+    };
+    const item = (uri: string, optional_playback: boolean) => ({
+      widget: {
+        options_schema: {
+          clip: {
+            type: 'ref',
+            collection: 'medias|type:video',
+            optional_playback,
+          },
+        },
+      },
+      config: {
+        options: {
+          clip: {
+            files: optional_playback
+              ? { poster: { uri }, default: { uri: 'original' } }
+              : { default: { uri } },
+          },
+        },
+      },
+    });
+    let finish!: () => void;
+    const cacheMedia = vi.fn(
+      (url: string) =>
+        new Promise<void>((resolve) => {
+          if (url === 'shared') finish = resolve;
+        })
+    );
+    internals.resourceManager = { cacheMedia };
+    let done = false;
+    const queued = internals
+      .cachePlaylistMedias({
+        items: [
+          item('missing', true),
+          item('shared', true),
+          item('shared', false),
+        ],
+      })
+      .then(() => (done = true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(done).toBe(false);
+    expect(cacheMedia).toHaveBeenCalledWith('missing');
+    expect(cacheMedia).toHaveBeenCalledTimes(2);
+    finish();
+    await queued;
+  });
+
   it('waits a bounded time for widget template media before queueing', async () => {
     vi.useFakeTimers();
     try {

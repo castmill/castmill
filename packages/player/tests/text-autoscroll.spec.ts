@@ -7,9 +7,21 @@ import { expect } from 'chai';
 import { afterEach, beforeEach, describe, it } from 'mocha';
 // @ts-ignore jsdom is hoisted from other workspaces without type declarations.
 import { JSDOM } from 'jsdom';
+// @ts-ignore Node built-ins have no type declarations in this package.
+import { readFileSync } from 'node:fs';
 import { firstValueFrom } from 'rxjs';
 
 import { TemplateWidget } from '../dist/index.js';
+import { lintTemplate } from '../dist/lint.js';
+import { resolveOption } from '../src/widgets/template/binding';
+import { balanceCaption } from '../src/widgets/template/text-autofit';
+
+const messagesTemplate = JSON.parse(
+  readFileSync(
+    new URL('./fixtures/messages-template.json', import.meta.url),
+    'utf8'
+  )
+);
 
 const BOX = 100;
 
@@ -37,6 +49,7 @@ describe('text autoscroll', function () {
   let heightPerEm = 0;
   // The text's width per em, unless it wraps in the box (0: the box's width).
   let widthPerEm = 0;
+  let boxWidth = BOX;
 
   const isText = (el: HTMLElement) =>
     el.parentElement?.getAttribute('data-component') === 'text';
@@ -67,6 +80,7 @@ describe('text autoscroll', function () {
       },
     },
     clientHeight: { configurable: true, get: () => BOX },
+    clientWidth: { configurable: true, get: () => boxWidth },
     offsetHeight: {
       configurable: true,
       get(this: HTMLElement) {
@@ -100,6 +114,7 @@ describe('text autoscroll', function () {
 
   beforeEach(() => {
     widthPerEm = 0;
+    boxWidth = BOX;
     dom = new JSDOM('<!doctype html><div id="root"></div>');
     keys.forEach((key) => {
       saved[key] = g[key];
@@ -192,6 +207,179 @@ describe('text autoscroll', function () {
     );
     return match ? parseFloat(match[1]) : 0;
   };
+
+  describe('Messages system template', () => {
+    it('balances short captions without adding lines or splitting a long word', () => {
+      const line = document.createElement('span');
+      line.textContent = 'Announcements this week';
+      line.style.lineHeight = '20px';
+      line.style.width = '100%';
+      const width = () => parseFloat(line.style.width);
+      Object.defineProperties(line, {
+        offsetHeight: { get: () => (width() >= 55 ? 40 : 60) },
+        clientWidth: { get: width },
+        scrollWidth: { get: () => Math.max(68, width()) },
+      });
+      balanceCaption(line);
+      expect(width()).to.be.within(68, 70);
+      expect(line.style.wordWrap).to.equal('');
+      line.textContent = 'Announcements\nthis week';
+      line.style.width = '100%';
+      balanceCaption(line);
+      expect(width()).to.equal(100);
+    });
+
+    it('preserves theme colours while shading only the selected media and layout', () => {
+      const contrast = messagesTemplate.components.find(
+        (node: { name: string }) => node.name === 'contrast'
+      ).style.background;
+      const shade = (options: Record<string, string>) =>
+        resolveOption(contrast, { options, data: {} }, {}, {});
+      for (const theme of ['night', 'poster', 'brand']) {
+        const plain = shade({ theme });
+        expect(shade({ theme, background: 'none', overlay: 'none' })).to.equal(
+          plain
+        );
+        for (const background of ['image', 'video']) {
+          const media = { theme, background };
+          expect(shade(media)).to.equal(plain);
+          expect(shade({ ...media, overlay: 'themed' })).to.equal(plain);
+          expect(shade({ ...media, overlay: 'none' })).to.equal('none');
+          const subtle = { ...media, overlay: 'subtle' };
+          const rgb = theme === 'poster' ? '255,255,255' : '0,0,0';
+          expect(shade(subtle))
+            .to.include('radial-gradient')
+            .and.include(`rgba(${rgb},`);
+          expect(shade({ ...subtle, layout: 'editorial' }))
+            .to.include('linear-gradient(to top')
+            .and.include(`rgba(${rgb},`);
+        }
+      }
+    });
+
+    const showMessages = async (options: Record<string, unknown>) => {
+      widget = new TemplateWidget({ getMedia: async () => undefined } as any, {
+        widget: {
+          name: 'Messages',
+          slug: 'messages',
+          template: messagesTemplate,
+        },
+        config: { options, data: {} } as any,
+        globals: {
+          target: 'preview',
+          showPreviewFrames: true,
+          freezePreviewDuringLoad: true,
+        },
+      });
+      await firstValueFrom(
+        widget.show(dom.window.document.getElementById('root'), 0)
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return widget;
+    };
+    const copy = () =>
+      dom.window.document.querySelector(
+        '[data-name="message-copy"] > span'
+      ) as HTMLElement;
+
+    for (const ratio of [3, 16 / 3]) {
+      it(`centers editorial copy around a divider at ${ratio}:1 only with support`, async () => {
+        boxWidth = BOX * ratio;
+        heightPerEm = 1;
+        const current = await showMessages({
+          messages: [
+            {
+              text: 'Welcome to Design Week',
+              support: 'Check in at the main entrance',
+            },
+            { text: 'Welcome' },
+          ],
+          layout: 'editorial',
+          motion: 'still',
+        });
+        // The template root may come from a previously rendered jsdom window.
+        dom.window.dispatchEvent(new dom.window.Event('resize'));
+        const area = dom.window.document.querySelector(
+          '[data-name="safe-area"]'
+        );
+        expect(
+          parseFloat(area.style.top) * 2 + parseFloat(area.style.height)
+        ).to.equal(100);
+        expect(copy().style.marginTop).to.equal(copy().style.marginBottom);
+        expect(copy().children[1].getAttribute('aria-hidden')).to.equal('true');
+        expect(copy().children[2].textContent).to.equal(
+          'Check in at the main entrance'
+        );
+        await firstValueFrom(current.seek(10000));
+        expect(copy().children).to.have.length(1);
+        expect(copy().querySelector('[aria-hidden]')).to.equal(null);
+      });
+    }
+
+    it('seeks to a settled preview for every message, including missing background video', async () => {
+      expect(lintTemplate({ template: messagesTemplate })).to.deep.equal([]);
+      heightPerEm = 1;
+      const current = await showMessages({
+        background: 'video',
+        video: { files: { preview: { uri: 'offline.mp4' } } },
+        messages: [
+          { text: '<b>Hello</b>', support: 'Team' },
+          { text: 'مرحبا' },
+          { text: '歓迎' },
+        ],
+        motion: 'full',
+      });
+      expect(current.duration()).to.equal(30000);
+      expect(copy().querySelector('b')).to.equal(null);
+      expect(copy().children).to.have.length(2);
+      for (const [index, text] of [
+        '<b>Hello</b>Team',
+        'مرحبا',
+        '歓迎',
+      ].entries()) {
+        await firstValueFrom(current.seek(index * 10000));
+        expect(copy().textContent).to.equal(text);
+        expect(
+          (copy().firstElementChild as HTMLElement).style.opacity
+        ).to.equal('1');
+      }
+      expect(copy().children).to.have.length(1);
+      await firstValueFrom(current.seek(0));
+      expect(copy().textContent).to.equal('<b>Hello</b>Team');
+    });
+
+    it('scrolls both lines as one surface and clears the density warning after resize', async () => {
+      heightPerEm = 100;
+      const reports: unknown[] = [];
+      dom.window.document.addEventListener(
+        'castmill-message-density',
+        (event: CustomEvent) => reports.push(event.detail)
+      );
+      const current = await showMessages({
+        messages: [{ text: 'Greeting', support: 'From all of us' }],
+        page_duration: 5.5,
+        layout: 'editorial',
+        theme: 'brand',
+        motion: 'still',
+      });
+      expect(current.duration()).to.equal(5500);
+      expect(reports).to.deep.include({ text: 'Greeting', dense: true });
+      await firstValueFrom(current.seek(5200));
+      expect(translateY(copy())).to.be.lessThan(-400);
+      expect(copy().children).to.have.length(2);
+      expect((copy().firstElementChild as HTMLElement).style.opacity).to.equal(
+        ''
+      );
+      heightPerEm = 1;
+      dom.window.dispatchEvent(new dom.window.Event('resize'));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(reports[reports.length - 1]).to.deep.equal({
+        text: 'Greeting',
+        dense: false,
+      });
+      expect(translateY(copy())).to.equal(0);
+    });
+  });
 
   it('stops shrinking at minSize and scrolls the rest into view', async () => {
     // 400px at 1em in a 100px box: it never fits.

@@ -33,6 +33,36 @@ const limits = {
 const maxNumIterations = 10;
 const tolerance = 0.001;
 
+// Use the same balancing algorithm on Chrome 38 and modern browsers. Narrow
+// short captions only while the line count and whole-word breaks still fit.
+export function balanceCaption(line: HTMLElement): void {
+  const height = line.offsetHeight;
+  if (!height) return;
+  const leading = parseFloat(getComputedStyle(line).lineHeight);
+  if (
+    !leading ||
+    height < leading * 1.5 ||
+    height > leading * 6.5 ||
+    line.textContent?.includes('\n')
+  )
+    return;
+
+  line.style.wordWrap = 'normal';
+  let low = 0;
+  let high = 100;
+  for (let i = 0; i < 7; i++) {
+    const width = (low + high) / 2;
+    line.style.width = `${width}%`;
+    if (line.offsetHeight <= height && line.scrollWidth <= line.clientWidth) {
+      high = width;
+    } else {
+      low = width;
+    }
+  }
+  line.style.wordWrap = '';
+  line.style.width = `${Math.min(100, high + 1)}%`;
+}
+
 export function autoFitText(div: HTMLDivElement, options: AutoFitOpts): number {
   if (!div || !div.textContent) {
     return 0;

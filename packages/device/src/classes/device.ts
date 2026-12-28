@@ -1205,36 +1205,29 @@ export class Device extends EventEmitter {
 
   // TODO: We shall get medias both from options and from the data.
   // TODO: If the widget includes a playlist, we shall get the medias from the playlist recursively.
-  private getWidgetMedias(
+  private collectWidgetMedias(
     schema: Schema,
     data: { [index: string]: any },
-    opts: { context: string } = { context: 'default' }
-  ): string[] {
-    const str = 'medias|type:image';
-    const regex = /([^|]+)\|([^|]+)/; // A regular expression to capture two groups separated by a pipe character
-
-    // Find all the keys in the schema that are references to media.
-    const mediaKeys = Object.keys(schema).filter((key) => {
+    required: Set<string>,
+    optional: Set<string>
+  ) {
+    Object.keys(schema).forEach((key) => {
       const field = schema[key];
-      if (typeof field !== 'string' && field.type === 'ref') {
-        const match = field.collection.match(regex);
-        if (match) {
-          const [, collection, filter] = match;
-          return collection === 'medias';
+      if (
+        typeof field !== 'string' &&
+        field.type === 'ref' &&
+        /^medias\|[^|]+/.test(field.collection)
+      ) {
+        const files = (data[key] as JsonMedia)?.files;
+        if (field.optional_playback === true) {
+          // Bound backgrounds use files[@target] (poster on devices).
+          const url = files?.poster?.uri || files?.default?.uri;
+          if (url) optional.add(url);
+        } else if (files?.default?.uri) {
+          required.add(files.default.uri);
         }
       }
     });
-
-    // For each media key, get the media from the data, and specifically the file url for the given context.
-    return mediaKeys
-      .map((key) => {
-        // We can assume that the data matches the schema and that the media is a valid reference.
-        const media = data[key] as JsonMedia;
-
-        const file = media?.files[opts.context];
-        return file?.uri;
-      })
-      .filter((uri) => typeof uri !== 'undefined') as string[];
   }
 
   /**
@@ -1242,24 +1235,33 @@ export class Device extends EventEmitter {
    * options, and for a bounded time the fixed media of the widget templates.
    */
   private async cachePlaylistMedias(playlist: JsonPlaylist) {
-    const options: string[] = [];
-    const templates: string[] = [];
-    const add = (list: string[], url: string) => {
-      if (options.indexOf(url) === -1 && templates.indexOf(url) === -1) {
-        list.push(url);
-      }
-    };
+    const options = new Set<string>();
+    const templates = new Set<string>();
+    const optional = new Set<string>();
     playlist.items.forEach((item: JsonPlaylistItem) => {
       const widget = item.widget;
       if (widget.options_schema) {
-        this.getWidgetMedias(
+        this.collectWidgetMedias(
           widget.options_schema,
-          item.config.options
-        ).forEach((url) => add(options, url));
+          item.config.options,
+          options,
+          optional
+        );
       }
       getWidgetTemplateMedias(widget, this.baseUrl).forEach((url) =>
-        add(templates, url)
+        templates.add(url)
       );
+    });
+
+    // Queue optional backgrounds without waiting, unless another item
+    // already needs that same file for playback.
+    options.forEach((url) => {
+      templates.delete(url);
+      optional.delete(url);
+    });
+    templates.forEach((url) => optional.delete(url));
+    void this.cacheMedias(optional).catch(() => {
+      this.logger.error('Unable to cache optional widget media');
     });
 
     // Template media are also cached when shown, so a slow host must not
@@ -1280,9 +1282,9 @@ export class Device extends EventEmitter {
     }
   }
 
-  private cacheMedias(medias: string[]) {
+  private cacheMedias(medias: Set<string>) {
     return Promise.all(
-      medias.map((url) => this.resourceManager?.cacheMedia(url))
+      Array.from(medias).map((url) => this.resourceManager?.cacheMedia(url))
     );
   }
 

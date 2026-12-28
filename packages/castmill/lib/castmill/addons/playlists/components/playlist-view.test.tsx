@@ -1026,6 +1026,42 @@ describe('PlaylistView Component', () => {
       return playlistItemsProps.current;
     };
 
+    it('uses message timing instead of the video length when adding and editing', async () => {
+      vi.mocked(PlaylistsService.insertWidgetIntoPlaylist).mockResolvedValue({
+        id: 10,
+        widget_config_id: 'config-1',
+      } as any);
+      (PlaylistsService as any).fetchWidgetConfigData = vi
+        .fn()
+        .mockResolvedValue(null);
+      const props = await renderView();
+      const widget = { ...videoWidget, slug: 'messages' };
+      const options = {
+        messages: [{ text: 'A' }, { text: 'B' }],
+        video: 90000,
+      };
+      const expandedOptions = { ...options, video: video(90000) };
+      await props.onInsertItem(widget, 0, {
+        config: { options },
+        expandedOptions,
+      });
+      expect(PlaylistsService.insertWidgetIntoPlaylist).toHaveBeenCalledWith(
+        baseUrl,
+        organizationId,
+        playlistId,
+        expect.objectContaining({ duration: 20000 })
+      );
+      await props.onEditItem(
+        { id: 10, widget, duration: 20000, config: { options } },
+        {
+          config: { options: { ...options, page_duration: 6.5 } },
+          expandedOptions: { ...expandedOptions, page_duration: 6.5 },
+        }
+      );
+      expect(playlistItemsProps.current.items[0].duration).toBe(13000);
+      expect(PlaylistsService.updateItemInPlaylist).not.toHaveBeenCalled();
+    });
+
     it('stores the video duration when inserting a video item', async () => {
       vi.mocked(PlaylistsService.insertWidgetIntoPlaylist).mockResolvedValue({
         id: 10,

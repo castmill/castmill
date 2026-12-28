@@ -407,6 +407,46 @@ defmodule CastmillWeb.ResourceController.PlaylistsTest do
   end
 
   describe "update playlist items" do
+    test "Messages owns the whole slot on creation, config edits and timing overrides", %{
+      conn: conn,
+      organization: organization,
+      user: user
+    } do
+      {:ok, _} = Castmill.Organizations.set_user_role(organization.id, user.id, :manager)
+      conn = assign(conn, :current_user, user)
+      playlist = playlist_fixture(%{organization_id: organization.id})
+      widget = Castmill.Widgets.get_widget_by_slug("messages")
+      path = "/dashboard/organizations/#{organization.id}/playlists/#{playlist.id}/items"
+      body = %{"widget_id" => widget.id, "offset" => 500, "duration" => 90_000, "options" => %{}}
+      assert json_response(post(conn, path, body), 422)
+      messages = for text <- ~w(one two three), do: %{"text" => text}
+      options = %{"messages" => messages}
+      response = post(conn, path, %{body | "options" => options}) |> json_response(201)
+      assert %{"id" => id, "duration" => 30_000, "offset" => 0} = response["data"]
+
+      item_path = "#{path}/#{id}"
+      updated = %{"messages" => tl(messages), "page_duration" => 5.1234}
+
+      assert response(
+               patch(conn, "#{item_path}/config", %{"config" => %{"options" => updated}}),
+               204
+             )
+
+      assert json_response(
+               patch(conn, "#{item_path}/config", %{"config" => %{"options" => %{}}}),
+               422
+             )
+
+      response =
+        patch(conn, item_path, %{"options" => %{"duration" => 1, "offset" => 500}})
+        |> json_response(200)
+
+      assert %{"duration" => 10_247, "offset" => 0} = response["data"]
+      assert [item] = Castmill.Resources.get_playlist(playlist.id).items
+      assert item.duration == 10_247
+      assert item.config.options["messages"] == tl(messages)
+    end
+
     test "overrides the transition into an item and resets it with null", %{
       conn: conn,
       organization: organization,

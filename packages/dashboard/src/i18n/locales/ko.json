@@ -1090,6 +1090,13 @@
     }
   },
   "playlists": {
+    "messages": {
+      "text": "메시지",
+      "support": "보조 문구(선택 사항)",
+      "add": "메시지 추가",
+      "dense": "메시지가 빠르게 스크롤됩니다. 메시지를 나누거나 메시지당 표시 시간을 늘리세요.",
+      "durationRange": "5초에서 60초 사이의 시간을 입력하세요."
+    },
     "title": "재생목록",
     "addPlaylist": "재생목록 추가",
     "createNewPlaylist": "새 재생목록 만들기",

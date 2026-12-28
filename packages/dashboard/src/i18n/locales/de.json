@@ -1112,6 +1112,13 @@
     "authenticationError": "Authentifizierungsfehler: {{message}}"
   },
   "playlists": {
+    "messages": {
+      "text": "Mitteilung",
+      "support": "Zusatzzeile (optional)",
+      "add": "Mitteilung hinzufügen",
+      "dense": "Diese Mitteilung scrollt schnell. Teilen Sie sie auf oder erhöhen Sie die Anzeigedauer pro Mitteilung.",
+      "durationRange": "Geben Sie eine Dauer zwischen 5 und 60 Sekunden ein."
+    },
     "title": "Playlists",
     "addPlaylist": "Playlist hinzufügen",
     "createNewPlaylist": "Neue Playlist erstellen",

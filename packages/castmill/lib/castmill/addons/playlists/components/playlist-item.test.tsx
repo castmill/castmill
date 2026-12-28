@@ -305,6 +305,36 @@ describe('PlaylistItem Widget Info', () => {
     expect(screen.getByText('My Custom Widget')).toBeInTheDocument();
   });
 
+  it.each(['image', 'video'])(
+    'shows the first message instead of the %s name',
+    (background) => {
+      const [messages, setMessages] = createSignal([
+        { text: 'Doors open' },
+        { text: 'Show starts' },
+      ]);
+      const item = () =>
+        createMockItem({
+          widget: {
+            name: 'Messages',
+            slug: 'messages',
+            options_schema: { [background]: { type: 'ref' } },
+          },
+          config: {
+            options: {
+              messages: messages(),
+              background,
+              [background]: { name: 'Backdrop' },
+            },
+          },
+        });
+      render(() => <PlaylistItem item={item()} {...defaultProps} />);
+      expect(screen.getByText('Doors open')).toBeInTheDocument();
+      expect(screen.queryByText('Backdrop')).toBeNull();
+      setMessages((entries) => [...entries].reverse());
+      expect(screen.getByText('Show starts')).toBeInTheDocument();
+    }
+  );
+
   it('displays subtitle from widget options', () => {
     const item = createMockItem({
       config: {

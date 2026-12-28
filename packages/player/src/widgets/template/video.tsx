@@ -20,7 +20,7 @@ import {
   timeout,
 } from 'rxjs';
 import { TemplateComponent, TemplateComponentType } from './template';
-import { Timeline, TimelineItem } from './timeline';
+import { TimelineItem } from './timeline';
 import { ComponentAnimation } from './animation';
 import { BaseComponentProps } from './interfaces/base-component-props';
 import { ResourceManager } from '@castmill/cache';
@@ -42,6 +42,8 @@ export interface VideoComponentOptions {
   size: 'cover' | 'contain';
   muted?: boolean;
   loop?: boolean;
+  /** Decorative video: never waits for a decoder or sets the item's length. */
+  optional?: boolean;
 }
 
 export class VideoComponent implements TemplateComponent {
@@ -80,7 +82,7 @@ export class VideoComponent implements TemplateComponent {
     // Return a default fallback duration. The actual video duration is determined
     // dynamically when the video loads and is added to the timeline.
     // This fallback is only used if the video hasn't loaded yet.
-    return 10000;
+    return this.opts.optional === true ? 0 : 10000;
   }
 
   static fromJSON(json: any): VideoComponent {
@@ -106,6 +108,9 @@ export class VideoComponent implements TemplateComponent {
       size: resolveOption(opts.size, config, context, globals),
       muted: resolveOption(opts.muted, config, context, globals),
       loop: resolveOption(opts.loop, config, context, globals),
+      optional:
+        String(resolveOption(opts.optional, config, context, globals)) ===
+        'true',
     };
   }
 }
@@ -129,7 +134,7 @@ export const Video: Component<VideoProps> = (props) => {
   };
 
   createEffect(() => {
-    if (!props.opts.url) reportReady();
+    if (!props.opts.url || props.opts.optional) reportReady();
   });
 
   return (
@@ -139,7 +144,7 @@ export const Video: Component<VideoProps> = (props) => {
           <VideoSource {...props} onReady={reportReady} sourceUrl={sourceUrl} />
         )}
       </Show>
-      <Show when={!props.opts.url}>
+      <Show when={!props.opts.url && !props.opts.optional}>
         <div
           data-component="video-placeholder"
           data-name={props.name}
@@ -188,8 +193,9 @@ export function playVideo(
 const VideoSource: Component<VideoSourceProps> = (props) => {
   let videoRef: HTMLVideoElement | undefined;
 
-  let timeline: Timeline;
   let timelineItem: TimelineItem;
+  const optional = props.opts.optional;
+  const [visible, setVisible] = createSignal(!optional);
 
   const merged = createMemo(() =>
     mergeProps(
@@ -206,11 +212,21 @@ const VideoSource: Component<VideoSourceProps> = (props) => {
   let playbackController: VideoPlaybackController | undefined;
   let disposed = false;
   const blockSource = {};
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  const showFrame = () => {
+    clearTimeout(deadline);
+    setVisible(true);
+  };
 
-  onCleanup(() => {
+  const release = () => {
+    if (disposed) return;
     disposed = true;
+    clearTimeout(deadline);
+    videoRef?.removeEventListener('loadeddata', showFrame);
+    videoRef?.removeEventListener('playing', showFrame);
+    videoRef?.removeEventListener('error', release);
     playbackController?.dispose();
-    props.globals.setPlaybackBlocked?.(blockSource);
+    if (!optional) props.globals.setPlaybackBlocked?.(blockSource);
     seekingVideoSubscription?.unsubscribe();
     loadingSubscription?.unsubscribe();
     if (!playbackController && videoRef?.hasAttribute('src')) {
@@ -221,15 +237,30 @@ const VideoSource: Component<VideoSourceProps> = (props) => {
     if (timelineItem) {
       props.timeline.remove(timelineItem);
     }
-    // timeline?.kill();
-  });
+    if (optional) setVisible(false);
+  };
+  onCleanup(release);
 
-  onMount(async () => {
+  const reportError: PlayerGlobals['reportError'] = (report) => {
+    if (disposed) return;
+    // A seek or pause can interrupt an outstanding play() without a fault.
+    if (
+      report.code === 'video-play-rejected' &&
+      (report.error as Error | undefined)?.name === 'AbortError'
+    )
+      return;
+    release();
+    props.globals.reportError?.(report);
+  };
+  const playbackError = optional ? reportError : props.globals.reportError;
+
+  const load = async () => {
     if (videoRef) {
       const videoUrl = await props.resourceManager.getMedia(props.sourceUrl);
       if (disposed) return;
       if (!videoUrl) {
-        console.warn(`[Video] Video ${props.sourceUrl} not found in cache`);
+        if (optional) release();
+        else console.warn('[Video] Video not found in cache');
         props.onReady();
         return;
       }
@@ -237,11 +268,15 @@ const VideoSource: Component<VideoSourceProps> = (props) => {
       playbackController = props.globals.createVideoPlaybackController?.(
         videoRef,
         {
-          reportError: props.globals.reportError,
+          reportError: playbackError,
           refreshMedia: () =>
             props.resourceManager.refreshMedia(props.sourceUrl),
-          setBlocked: (block) =>
-            props.globals.setPlaybackBlocked?.(blockSource, block),
+          setBlocked: (block) => {
+            if (!optional)
+              props.globals.setPlaybackBlocked?.(blockSource, block);
+            // Let the controller finish queueing before disposing it.
+            else if (block) void Promise.resolve().then(release);
+          },
         }
       );
 
@@ -287,8 +322,6 @@ const VideoSource: Component<VideoSourceProps> = (props) => {
         if (timelineAdded || !videoRef) return;
         timelineAdded = true;
 
-        timeline = new Timeline('video');
-
         const child = {
           seek: (time: number) => {
             if (playbackController) {
@@ -311,7 +344,7 @@ const VideoSource: Component<VideoSourceProps> = (props) => {
               const targetTime = offset / 1000;
               videoRef!.currentTime = targetTime;
             }
-            playVideo(videoRef!, props.globals.reportError);
+            playVideo(videoRef!, playbackError);
           },
           pause: () => {
             if (playbackController) {
@@ -326,9 +359,11 @@ const VideoSource: Component<VideoSourceProps> = (props) => {
         };
 
         timelineItem = {
-          start: props.timeline.isRunning() ? props.timeline.time : 0,
+          start:
+            !optional && props.timeline.isRunning() ? props.timeline.time : 0,
           duration: videoRef!.duration * 1000,
           repeat: props.opts.loop === true,
+          decorative: optional,
           child,
         };
         props.timeline.add(timelineItem);
@@ -435,14 +470,22 @@ const VideoSource: Component<VideoSourceProps> = (props) => {
       } else {
         // Video is already loaded, add timeline immediately
         addTimelineItem();
+        if (optional) showFrame();
         loading$ = of('video:loaded');
       }
 
       loadingSubscription = loading$.subscribe({
         next: (ev) => {
+          // During loading, errorHandler must get a chance to refresh a stale
+          // native file before an optional background gives up.
+          if (optional) videoRef?.addEventListener('error', release);
           props.onReady();
         },
         error: (err) => {
+          if (optional) {
+            release();
+            return;
+          }
           console.error('[Video] Error loading video:', err);
           if (playbackController) {
             props.globals.reportError?.({
@@ -455,6 +498,16 @@ const VideoSource: Component<VideoSourceProps> = (props) => {
         },
       });
     }
+  };
+
+  onMount(() => {
+    if (!optional) return load();
+    // Keep the theme visible until a frame exists. Bound cache lookup,
+    // decoder acquisition and first-frame loading with a single deadline.
+    deadline = setTimeout(release, 15000);
+    videoRef?.addEventListener('loadeddata', showFrame);
+    videoRef?.addEventListener('playing', showFrame);
+    return load().catch(release);
   });
 
   return (
@@ -467,6 +520,8 @@ const VideoSource: Component<VideoSourceProps> = (props) => {
         data-name={props.name}
         style={{
           ...merged(),
+          ...(optional && { 'object-fit': props.opts.size }),
+          ...(!visible() && { visibility: 'hidden' }),
           display: 'block',
         }}
         playsinline

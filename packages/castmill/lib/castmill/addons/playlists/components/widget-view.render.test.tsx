@@ -1,5 +1,7 @@
 import { cleanup, render, waitFor } from '@solidjs/testing-library';
+import { createSignal } from 'solid-js';
 import type { JsonPlaylist, PlayerGlobals } from '@castmill/player';
+import { TemplateComponentType } from '@castmill/player';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WidgetView } from './widget-view';
 
@@ -12,6 +14,7 @@ const mocks = vi.hoisted(() => ({
     ) => ({})
   ),
   cacheInit: vi.fn(async () => {}),
+  seek: vi.fn(),
 }));
 
 vi.mock('@castmill/cache', () => ({
@@ -34,7 +37,8 @@ vi.mock('@castmill/player', async () => {
       destroy() {}
     },
     PlayerUI: class {
-      seek() {
+      seek(position: number) {
+        mocks.seek(position);
         return {
           subscribe: ({ complete }: { complete: () => void }) => complete(),
         };
@@ -53,6 +57,36 @@ afterEach(() => {
 });
 
 describe('WidgetView', () => {
+  it('uses the entire Messages pass and seeks to the selected page', () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+    const [index, select] = createSignal(0);
+    const options = {
+      messages: [{ text: 'A' }, { text: 'B' }, { text: 'C' }],
+      page_duration: 7.5,
+    };
+    render(() => (
+      <WidgetView
+        widget={{
+          name: 'Messages',
+          slug: 'messages',
+          template: {
+            type: TemplateComponentType.Group,
+            name: 'messages',
+            previewTime: 1500,
+            opts: {},
+          },
+        }}
+        config={{ widget_id: 1, data: {}, options }}
+        options={options}
+        messageIndex={index()}
+      />
+    ));
+    expect(mocks.fromJSON.mock.calls[0][0].items[0].duration).toBe(22500);
+    expect(mocks.seek).toHaveBeenLastCalledWith(0);
+    select(2);
+    expect(mocks.seek).toHaveBeenLastCalledWith(15000);
+  });
+
   it.each([
     { id: 1, name: 'Image', template: {}, options_schema: {} },
     {
