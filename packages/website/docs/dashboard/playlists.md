@@ -105,6 +105,8 @@ New items play for 10 seconds by default. Change the duration per item with the 
 
 Some widgets have a dynamic duration: a video plays for its full length and some animated widgets run until they finish. Their duration shows **Auto** until the real length is known.
 
+For [Messages](./widgets.md#messages), click **Edit item** and change **Seconds per message**. The item duration is the number of messages multiplied by the time per message, regardless of the length of a background video.
+
 ## Widget settings
 
 The settings dialog, **Widget "name"**, is generated from the options that the widget declares. Typical fields are:

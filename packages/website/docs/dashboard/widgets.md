@@ -34,6 +34,7 @@ Castmill includes these system widgets:
 | --- | --- |
 | Image | An image from your media library |
 | Video | A video from your media library |
+| [Messages](#messages) | One announcement or a sequence of up to 10 messages, with an optional photo or video background |
 | Web | A web page |
 | Weather | Current weather, the next hours and the week from Open-Meteo, coloured by temperature (see [Weather](#weather)) |
 | QR Code | A QR code for a URL or text |
@@ -45,6 +46,45 @@ Castmill includes these system widgets:
 | Intro | The welcome content placed on newly registered devices |
 
 Your network administrator decides which widgets your organization can use, so your list can differ. Image, Video and Layout Widget are core widgets and are always available, because media and layouts depend on them.
+
+### Messages
+
+Use **Messages** to show an announcement or several notices in one playlist item. Each message has a headline and an optional supporting line. All messages share the same background, styling and time on screen. Use separate playlist items if you want a different background or duration for each notice.
+
+<figure style={{margin: '1em 0'}}>
+  <div style={{display: 'grid', gridTemplateColumns: '30% 68%', gap: '2%'}}>
+    <img src="/img/messages-portrait.webp" width="540" height="960" style={{height: 'auto'}} loading="lazy" alt="Centered portrait announcement on Paper: Welcome to Design Week. Check in at the main entrance." />
+    <div style={{display: 'flex', flexDirection: 'column', justifyContent: 'space-between'}}>
+      <img src="/img/messages-landscape.webp" width="1200" height="675" style={{height: 'auto'}} loading="lazy" alt="Editorial landscape layout with the check-in instructions below the headline over a background image." />
+      <img src="/img/messages-banner.webp" width="1200" height="225" style={{height: 'auto'}} loading="lazy" alt="Editorial banner with the headline and check-in instructions on opposite sides of a vertical divider." />
+    </div>
+  </div>
+  <figcaption>The same announcement in three formats: **Centered** with **Paper** in portrait, **Editorial** with **Night** and an image in landscape, and **Editorial** with **Brand** on a wide banner.</figcaption>
+</figure>
+
+1. Open a playlist in **Content → Playlists** and [add the Messages widget](./playlists.md#adding-items).
+2. In **Message**, enter the main announcement, such as “Welcome to Design Week”. Use **Supporting line (optional)** for a detail such as “Check in at the main entrance”.
+3. For a sequence, click **Add message**. Select a numbered row to edit and preview that message. Use **Move up** and **Move down** to change the order.
+4. Set **Seconds per message** to a value from 5 to 60. The default is 10. Three messages at 10 seconds each play once in order for 30 seconds before the playlist advances.
+5. Choose the appearance, check the preview and click **Add to playlist**. The first message identifies the item in the playlist. To change it later, click **Edit item**.
+
+#### Appearance and motion
+
+| Setting | What to choose |
+| --- | --- |
+| **Layout** | **Editorial** (default) aligns the headline to the leading edge and adds an accent line. On wide banners, the headline and supporting line sit side by side. **Centered** places the text in the middle. |
+| **Theme** | **Night** (default) uses light text on a dark background. **Paper** uses dark text on a light background. **Brand** lets you choose an **Accent colour** for the decorative line. |
+| **Background** | Keep **Theme only** (default), or choose **Image** or **Video** and select a file from your [media library](./media.md). The media fills the available space, so the edges may be cropped. |
+| **Background overlay** | With a photo or video, **Subtle** (default) shades the area behind the text. Choose **Themed** for a full-screen gradient or **None** to show the original colours without shading. |
+| **Text motion** | **Calm** (default) fades the text in. **Full** adds a slight rise and brings in the supporting line a moment later. **Still** shows the text immediately. |
+
+**Gentle photo motion** is on by default for images. Turn it off and set **Text motion** to **Still** for a static photo with no entrance animation. A background video plays muted and continues across messages. It loops if it is shorter than the sequence and stops when the item ends. If the media cannot load, the messages still play over the theme.
+
+#### Longer messages and different screen shapes
+
+Check the preview at the [aspect ratio](./playlists.md#aspect-ratios) of your screen or layout zone. Let the text wrap naturally: a line break you enter for a landscape screen also appears in portrait.
+
+The widget reduces the text size to fit. If the text still needs more space at the minimum size, the headline and supporting line scroll together, even with **Still** selected. If the preview warns that the text scrolls too quickly, split the announcement with **Add message** or increase **Seconds per message** for the whole sequence.
 
 ### Weather
 

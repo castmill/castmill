@@ -39,7 +39,7 @@ and shows a settled frame when a paused preview seeks to a page boundary.
   other scripts fall back to device fonts. All players balance short captions
   by narrowing the text without adding lines. Explicit line breaks are preserved.
   At the readable floor, `autoscroll` moves the entire caption once. A
-  bubbling `castmill-message-density` event with `{text, dense}` lets the
+  bubbling `castmill-message-density` event with `{index, text, support, dense}` lets the
   editor recommend splitting the copy or increasing the slot when scrolling
   would exceed 0.5 em/s. It does not truncate or extend playback.
 - Still cuts between pages. Calm fades in; Full adds a rise and slight delay
