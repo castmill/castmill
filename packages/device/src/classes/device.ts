@@ -1219,13 +1219,10 @@ export class Device extends EventEmitter {
         /^medias\|[^|]+/.test(field.collection)
       ) {
         const files = (data[key] as JsonMedia)?.files;
-        if (field.optional_playback === true) {
-          // Bound backgrounds use files[@target] (poster on devices).
-          const url = files?.poster?.uri || files?.default?.uri;
-          if (url) optional.add(url);
-        } else if (files?.default?.uri) {
-          required.add(files.default.uri);
-        }
+        // Both required and decorative references bind files[@target].
+        const url = files?.poster?.uri || files?.default?.uri;
+        if (url)
+          (field.optional_playback === true ? optional : required).add(url);
       }
     });
   }

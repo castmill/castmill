@@ -65,8 +65,8 @@ let nextVideoId = 0;
 
 // Tracks which WebOS videos hold a media source so at most `limit` keep a
 // decoder. Paused videos that were claimed least recently are released first,
-// preferring videos that are no longer attached to the document. Playing and
-// loading videos are never released: a video that cannot get a decoder waits
+// preferring videos that are no longer attached to the document. Decorative
+// sources yield to required videos, even during playback. A video that cannot get a decoder waits
 // in a queue, marked as blocked, until a holder pauses or finishes
 // loading. Play requests are served first, then larger videos, then FIFO.
 // Queued videos of layers that are no longer in the document are skipped.
@@ -207,6 +207,12 @@ export class WebosDecoderBudget {
 
   private makeRoom(exclude: WebosVideoPlayback, forPlayback: boolean): boolean {
     if (this.holders.length < this.limit) return true;
+    if (exclude.onPreempt) return false;
+    const background = this.holders.find((holder) => holder.onPreempt);
+    if (background) {
+      background.onPreempt?.();
+      if (this.holders.length < this.limit) return true;
+    }
     const candidates = this.holders
       .filter(
         (holder) => holder !== exclude && holder.isReleasable(forPlayback)
@@ -272,7 +278,8 @@ export class WebosVideoPlayback implements VideoPlaybackController {
     private refreshMedia?: () => Promise<string | void>,
     private readonly budget: WebosDecoderBudget = webosDecoderBudget,
     private readonly setBlocked?: (block?: PlayerRuntimeError) => void,
-    private readonly isNativeUrl: (url: string) => boolean = isWebosNativeUrl
+    private readonly isNativeUrl: (url: string) => boolean = isWebosNativeUrl,
+    readonly onPreempt?: () => void
   ) {
     this.video.addEventListener('error', this.handlePlaybackError);
     MEDIA_EVENTS.forEach((event) =>
@@ -618,8 +625,12 @@ export class WebosVideoPlayback implements VideoPlaybackController {
     );
   };
 
+  get handlesPlaybackErrors(): boolean {
+    return this.hasPlayed && !!this.request?.play && !this.disposed;
+  }
+
   private handlePlaybackError = (): void => {
-    if (!this.hasPlayed || !this.request?.play || this.disposed) return;
+    if (!this.handlesPlaybackErrors) return;
     if (
       this.recovered ||
       !this.isNativeUrl(this.video.src) ||
@@ -969,14 +980,15 @@ export const createWebosVideoPlaybackFactory =
       budget?: WebosDecoderBudget;
     } = {}
   ): VideoPlaybackControllerFactory =>
-  (video, { reportError, refreshMedia, setBlocked }) =>
+  (video, { reportError, refreshMedia, setBlocked, onPreempt }) =>
     new WebosVideoPlayback(
       video,
       reportError,
       refreshMedia,
       options.budget ?? webosDecoderBudget,
       setBlocked,
-      options.isNativeUrl ?? isWebosNativeUrl
+      options.isNativeUrl ?? isWebosNativeUrl,
+      onPreempt
     );
 
 export const createWebosVideoPlayback = createWebosVideoPlaybackFactory();

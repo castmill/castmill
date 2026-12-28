@@ -363,7 +363,12 @@ describe('text autoscroll', function () {
         motion: 'still',
       });
       expect(current.duration()).to.equal(5500);
-      expect(reports).to.deep.include({ text: 'Greeting', dense: true });
+      expect(reports).to.deep.include({
+        index: 0,
+        text: 'Greeting',
+        support: 'From all of us',
+        dense: true,
+      });
       await firstValueFrom(current.seek(5200));
       expect(translateY(copy())).to.be.lessThan(-400);
       expect(copy().children).to.have.length(2);
@@ -374,7 +379,9 @@ describe('text autoscroll', function () {
       dom.window.dispatchEvent(new dom.window.Event('resize'));
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(reports[reports.length - 1]).to.deep.equal({
+        index: 0,
         text: 'Greeting',
+        support: 'From all of us',
         dense: false,
       });
       expect(translateY(copy())).to.equal(0);

@@ -570,6 +570,7 @@ describe('TemplateWidget blocked state', () => {
       } = {}
     ) => {
       const controller = {
+        handlesPlaybackErrors: false,
         seek: spy(),
         play: spy(),
         pause: spy(),
@@ -676,6 +677,17 @@ describe('TemplateWidget blocked state', () => {
       expect(controller.dispose.called).to.equal(false);
       video.dispatchEvent(new dom.window.Event('loadeddata'));
       expect(video.style.visibility).to.equal('');
+    });
+
+    it('keeps the controller alive during post-load playback recovery', async () => {
+      const { video, controller } = await show();
+      video.dispatchEvent(new dom.window.Event('canplaythrough'));
+      controller.handlesPlaybackErrors = true;
+      video.dispatchEvent(new dom.window.Event('error'));
+      expect(controller.dispose.called).to.equal(false);
+      controller.handlesPlaybackErrors = false;
+      video.dispatchEvent(new dom.window.Event('error'));
+      expect(controller.dispose.calledOnce).to.equal(true);
     });
 
     it('releases the decoder if the refreshed background also fails', async () => {

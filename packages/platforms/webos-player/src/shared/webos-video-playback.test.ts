@@ -939,6 +939,33 @@ describe('WebosVideoPlayback', () => {
       playback.dispose();
     });
 
+    it('preempts a playing background rather than blocking a required video', async () => {
+      const budget = new WebosDecoderBudget();
+      const first = await playedController(budget);
+      const clip = new TestVideo();
+      clip.src = NATIVE;
+      clip.readyState = 4;
+      const background = createWebosVideoPlaybackFactory({ budget })(
+        clip as HTMLVideoElement,
+        {
+          refreshMedia: async () => undefined,
+          onPreempt: () => background.dispose(),
+        }
+      );
+      background.play(0);
+      await flush();
+      expect(clip.play).toHaveBeenCalledOnce();
+      expect(background.handlesPlaybackErrors).toBe(true);
+      const second = await playedController(budget);
+      expect(clip.src).toBe('');
+      expect(first.element.paused).toBe(false);
+      expect(second.element.play).toHaveBeenCalledOnce();
+      expect(budget.waiting).toBe(0);
+      expect(budget.size).toBe(2);
+      first.playback.dispose();
+      second.playback.dispose();
+    });
+
     it('keeps at most two sources, releasing the least recent paused video first', async () => {
       const budget = new WebosDecoderBudget();
       const first = await playedController(budget);

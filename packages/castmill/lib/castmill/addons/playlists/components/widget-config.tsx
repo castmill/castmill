@@ -826,17 +826,18 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
   const watchDensity = (stage: HTMLDivElement) => {
     if (!messagesWidget) return;
     const onDensity = (event: Event) => {
-      const { text, dense } = (
-        event as CustomEvent<{ text: string; dense: boolean }>
+      const { index, text, support, dense } = (
+        event as CustomEvent<{
+          index: number;
+          text: string;
+          support: string;
+          dense: boolean;
+        }>
       ).detail;
-      if (!text) return;
       const entries = widgetOptions().messages as Message[];
-      const matches = (entry?: Message) => entry?.text === text;
-      // During playback the preview may have advanced past the selected entry.
-      const index = matches(entries[messageIndex()])
-        ? messageIndex()
-        : entries.findIndex(matches);
-      if (index < 0) return;
+      const entry = entries[index];
+      if (!entry || entry.text !== text || (entry.support ?? '') !== support)
+        return;
       setDenseMessages((previous) => {
         if (previous.has(index) === dense) return previous;
         const next = new Set(previous);

@@ -131,7 +131,8 @@ export class TemplateWidget extends TimelineWidget {
     // Keep the shared photo motion and video on the full message sequence,
     // even before media metadata or the first page is ready.
     if (
-      opts.widget.slug === 'messages' &&
+      (opts.widget.slug === 'messages' ||
+        opts.widget.meta?.system_widget === 'messages') &&
       (!opts.widget.scope || opts.widget.scope === 'system') &&
       Array.isArray(options?.messages) &&
       options.messages.length

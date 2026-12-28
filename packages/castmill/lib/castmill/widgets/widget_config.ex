@@ -66,14 +66,15 @@ defmodule Castmill.Widgets.WidgetConfig do
     if (new_options? or changed?(changeset, field)) and get_field(changeset, :widget_id) != nil do
       widget = Castmill.Widgets.get_widget(get_field(changeset, :widget_id))
 
-      case {field, widget} do
-        {_, nil} ->
+      cond do
+        is_nil(widget) ->
           add_error(changeset, :widget_id, "does not exist")
 
-        {:options, %{is_system: true, slug: "messages"}} ->
+        field == :options and widget.is_system and
+            (widget.slug == "messages" or widget.meta["system_widget"] == "messages") ->
           Castmill.Widgets.Messages.configure(changeset, widget.options_schema)
 
-        _ ->
+        true ->
           validate_schema_change(changeset, field, Map.get(widget, schema_field))
       end
     else

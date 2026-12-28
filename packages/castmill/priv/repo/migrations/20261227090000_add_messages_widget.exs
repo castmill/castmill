@@ -95,6 +95,12 @@ defmodule Castmill.Repo.Migrations.AddMessagesWidget do
     now = NaiveDateTime.utc_now() |> NaiveDateTime.truncate(:second)
     translations = translations()
 
+    # Installed packages own their slug and the asset paths derived from it.
+    slug =
+      if repo().exists?(from(w in "widgets", where: w.slug == "messages")),
+        do: "castmill-messages-#{Ecto.UUID.generate()}",
+        else: "messages"
+
     options =
       Map.new(@schema, fn {key, field} ->
         {key, Map.put(field, "description", translations["en"]["options"][key]["description"])}
@@ -102,7 +108,8 @@ defmodule Castmill.Repo.Migrations.AddMessagesWidget do
 
     repo().insert_all("widgets", [
       %{
-        slug: "messages",
+        slug: slug,
+        meta: %{"system_widget" => "messages"},
         name: translations["en"]["name"],
         description: translations["en"]["description"],
         is_system: true,
@@ -137,7 +144,13 @@ defmodule Castmill.Repo.Migrations.AddMessagesWidget do
   end
 
   def down do
-    repo().delete_all(from(w in "widgets", where: w.slug == "messages" and w.is_system))
+    repo().delete_all(
+      from(w in "widgets",
+        where:
+          w.is_system and w.icon == "/widgets/messages/icon.svg" and
+            (w.slug == "messages" or fragment("?->>'system_widget' = 'messages'", w.meta))
+      )
+    )
   end
 
   defp option(label, description), do: %{"label" => label, "description" => description}

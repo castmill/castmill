@@ -8,6 +8,11 @@ over manual line breaks when the same copy will play in several shapes.
 
 ## Authoring and timing
 
+The system widget normally uses the `messages` slug. If an installed package
+already owns it, the migration keeps that package intact and assigns the new
+widget a unique slug. `meta.system_widget` identifies it as `messages` within
+system scope. Playlist responses include scope to distinguish custom widgets.
+
 The playlists addon's `messages-editor.tsx` edits 1–10 entries. Select a
 numbered summary to edit and preview that message. New instances use Editorial,
 gentle photo motion and a Subtle overlay. The schema supplies defaults on create;

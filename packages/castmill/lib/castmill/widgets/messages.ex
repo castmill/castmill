@@ -66,7 +66,9 @@ defmodule Castmill.Widgets.Messages do
   defp messages_item?(item_id) do
     from(c in WidgetConfig,
       join: w in assoc(c, :widget),
-      where: c.playlist_item_id == ^item_id and w.is_system and w.slug == "messages"
+      where:
+        c.playlist_item_id == ^item_id and w.is_system and
+          (w.slug == "messages" or w.meta["system_widget"] == "messages")
     )
     |> Repo.exists?()
   end

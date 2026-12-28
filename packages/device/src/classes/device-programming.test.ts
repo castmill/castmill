@@ -277,7 +277,7 @@ describe('Device programming queue', () => {
           clip: {
             files: optional_playback
               ? { poster: { uri }, default: { uri: 'original' } }
-              : { default: { uri } },
+              : { poster: { uri } },
           },
         },
       },

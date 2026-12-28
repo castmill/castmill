@@ -24,6 +24,8 @@ export interface VideoPlaybackController {
   pause(): void;
   dispose(): void;
   recoverMedia?(): Promise<string | void>;
+  /** The controller owns errors while playing, including asynchronous recovery. */
+  readonly handlesPlaybackErrors?: boolean;
   /**
    * Resolves when the element may load its source. Platforms with a limited
    * number of hardware decoders delay loading until one is free.
@@ -36,6 +38,8 @@ export type VideoPlaybackControllerFactory = (
   context: {
     reportError?: (input: PlayerRuntimeError) => void;
     refreshMedia: () => Promise<string | void>;
+    /** Decorative videos must give up their decoder when required playback needs it. */
+    onPreempt?: () => void;
     /**
      * Signals that the video cannot play right now (e.g. no free hardware
      * decoder), or that it can again when called without a block. Playlists

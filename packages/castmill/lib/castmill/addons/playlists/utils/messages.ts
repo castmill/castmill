@@ -8,7 +8,8 @@ export interface Message {
 export const MAX_MESSAGES = 10;
 
 export const isMessagesWidget = (widget: JsonWidget) =>
-  widget.slug === 'messages' && (!widget.scope || widget.scope === 'system');
+  (widget.slug === 'messages' || widget.meta?.system_widget === 'messages') &&
+  (!widget.scope || widget.scope === 'system');
 
 export const validPageDuration = (seconds: unknown): seconds is number =>
   typeof seconds === 'number' && seconds >= 5 && seconds <= 60;

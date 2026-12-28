@@ -224,7 +224,7 @@ const VideoSource: Component<VideoSourceProps> = (props) => {
     clearTimeout(deadline);
     videoRef?.removeEventListener('loadeddata', showFrame);
     videoRef?.removeEventListener('playing', showFrame);
-    videoRef?.removeEventListener('error', release);
+    videoRef?.removeEventListener('error', onPlaybackError);
     playbackController?.dispose();
     if (!optional) props.globals.setPlaybackBlocked?.(blockSource);
     seekingVideoSubscription?.unsubscribe();
@@ -238,6 +238,9 @@ const VideoSource: Component<VideoSourceProps> = (props) => {
       props.timeline.remove(timelineItem);
     }
     if (optional) setVisible(false);
+  };
+  const onPlaybackError = () => {
+    if (!playbackController?.handlesPlaybackErrors) release();
   };
   onCleanup(release);
 
@@ -269,6 +272,7 @@ const VideoSource: Component<VideoSourceProps> = (props) => {
         videoRef,
         {
           reportError: playbackError,
+          onPreempt: optional ? release : undefined,
           refreshMedia: () =>
             props.resourceManager.refreshMedia(props.sourceUrl),
           setBlocked: (block) => {
@@ -478,7 +482,7 @@ const VideoSource: Component<VideoSourceProps> = (props) => {
         next: (ev) => {
           // During loading, errorHandler must get a chance to refresh a stale
           // native file before an optional background gives up.
-          if (optional) videoRef?.addEventListener('error', release);
+          if (optional) videoRef?.addEventListener('error', onPlaybackError);
           props.onReady();
         },
         error: (err) => {

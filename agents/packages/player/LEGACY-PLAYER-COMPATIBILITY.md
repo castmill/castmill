@@ -71,6 +71,9 @@ reference with `"optional": true` on the video component. The device prefetches
 the poster variant without waiting for it; required references still take
 precedence for the same file. Optional video reports ready immediately, joins
 the foreground timeline at its current position, and never sets its duration.
+Required videos can reclaim a decorative decoder even while it is playing.
+Let the WebOS controller complete native file recovery before treating a
+playback error as terminal.
 If no decoder is available, no frame arrives within 15 seconds, or playback
 fails, it releases the source and leaves the theme visible. Do not use this
 for required video. Update both the device and embedded player before using

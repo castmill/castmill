@@ -53,6 +53,32 @@ defmodule Castmill.Widgets.MessagesWidgetTest do
     assert restored.translations == widget.translations
   end
 
+  test "an installed package keeps its slug and the system widget still owns its timing" do
+    migrate(:backward, :down)
+    network = network_fixture()
+    custom = widget_fixture(%{slug: "messages", network_id: network.id, is_system: false})
+    migrate(:forward, :up)
+    assert Widgets.get_widget_by_slug("messages").id == custom.id
+
+    system =
+      Repo.get_by!(Castmill.Widgets.Widget,
+        is_system: true,
+        meta: %{"system_widget" => "messages"}
+      )
+
+    org = organization_fixture(%{network_id: network.id})
+    playlist = playlist_fixture(%{organization_id: org.id})
+
+    assert {:ok, item} =
+             Resources.insert_item_into_playlist(playlist.id, nil, system.id, 0, 1, %{
+               "messages" => @copy
+             })
+
+    assert item.duration == 10_000
+    assert [resolved] = Resources.get_playlist(playlist.id).items
+    assert resolved.widget.scope == "system"
+  end
+
   defp migrate(direction, op) do
     Ecto.Migration.Runner.run(
       Repo,

@@ -187,7 +187,10 @@ defmodule Castmill.Resources do
     merged_options = Map.merge(original_options, resolved_refs)
 
     # Drop the :widget key from widget_config
-    sanitized_widget = Castmill.Widgets.sanitize_widget_assets(item.widget_config.widget)
+    sanitized_widget =
+      item.widget_config.widget
+      |> Castmill.Widgets.sanitize_widget_assets()
+      |> Map.put(:scope, Castmill.Widgets.scope(item.widget_config.widget))
 
     modified_widget_config = Map.drop(item.widget_config, [:widget])
 

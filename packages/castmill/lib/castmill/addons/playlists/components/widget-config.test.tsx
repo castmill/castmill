@@ -196,6 +196,21 @@ describe('Messages editor', () => {
     expect(button('common.save')).toBeEnabled();
   });
 
+  it('recognizes a system widget registered around an existing custom slug', () => {
+    const item = messagesItem();
+    renderConfig({
+      item: {
+        ...item,
+        widget: {
+          ...item.widget,
+          slug: 'castmill-messages-123',
+          meta: { system_widget: 'messages' },
+        },
+      },
+    });
+    expect(text(0)).toBeVisible();
+  });
+
   it('keeps saved settings even when they differ from the defaults', () => {
     renderConfig({
       item: messagesItem(
@@ -296,27 +311,27 @@ describe('Messages editor', () => {
   it('reports measured density without blocking save and clears advice on edits', () => {
     renderConfig({
       item: messagesItem({
-        messages: [{ text: 'One', support: 'Dense' }, { text: 'Two' }],
+        messages: [{ text: 'Hours' }, { text: 'Hours', support: 'Dense' }],
       }),
     });
     const preview = screen.getByTestId('widget-view');
-    const report = (text: string, dense: boolean) =>
+    const report = (index: number, support: string, dense: boolean) =>
       fireEvent(
         preview,
         new CustomEvent('castmill-message-density', {
           bubbles: true,
-          detail: { text, dense },
+          detail: { index, text: 'Hours', support, dense },
         })
       );
-    report('Dense', true);
+    report(1, 'Stale', true);
     expect(screen.queryByText('playlists.messages.dense')).toBeNull();
-    report('Two', true);
+    report(1, 'Dense', true);
     expect(
       screen.getByText('playlists.messages.dense').closest('fieldset')
     ).toContainElement(text(1));
-    report('Two', false);
+    report(1, 'Dense', false);
     expect(screen.queryByText('playlists.messages.dense')).toBeNull();
-    report('One', true);
+    report(0, '', true);
     expect(screen.getByText('playlists.messages.dense')).toBeInTheDocument();
     expect(addToPlaylist()).toBeEnabled();
     edit(text(0), 'Revised');

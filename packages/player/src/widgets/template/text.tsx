@@ -118,6 +118,7 @@ export interface TextComponentOptions {
   text: string;
   /** Fit and scroll both lines as one reading surface. `text` is the legacy fallback. */
   caption?: {
+    index: number;
     title: string;
     support: string;
     inline: boolean;
@@ -213,6 +214,9 @@ export class TextComponent implements TemplateComponent {
       caption:
         opts.caption && !override
           ? {
+              index: Array.isArray(config.options?.messages)
+                ? config.options.messages.indexOf(context)
+                : -1,
               title: resolveOption(
                 opts.caption.title,
                 config,
@@ -440,7 +444,9 @@ export const Text: Component<TextProps> = (input) => {
       if (!caption) return;
       const event = element.ownerDocument.createEvent('CustomEvent');
       event.initCustomEvent('castmill-message-density', true, false, {
+        index: caption.index,
         text: caption.title,
+        support: caption.support || '',
         dense,
       });
       element.dispatchEvent(event);
