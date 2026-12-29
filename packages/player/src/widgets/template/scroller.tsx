@@ -21,6 +21,7 @@ import { Timeline, TimelineItem } from './timeline';
 import { ComponentAnimation } from './animation';
 import { BaseComponentProps } from './interfaces/base-component-props';
 import { PlayerGlobals } from '../../interfaces/player-globals.interface';
+import { observeFontMetricsChanged } from './font-events';
 
 export type ScrollDirection = 'left' | 'right' | 'up' | 'down';
 
@@ -306,6 +307,7 @@ export const Scroller: Component<ScrollerProps> = (props) => {
   let disposed = false;
   let timelineItem: TimelineItem | undefined;
   let optionsFrame: number | undefined;
+  let stopObservingFonts: (() => void) | undefined;
 
   // Track ready state for all items (original + duplicates)
   let readyEntries = new Set<object>();
@@ -481,6 +483,7 @@ export const Scroller: Component<ScrollerProps> = (props) => {
 
   onMount(() => {
     window.addEventListener('resize', onResize);
+    stopObservingFonts = observeFontMetricsChanged(onResize);
   });
 
   onCleanup(() => {
@@ -488,6 +491,7 @@ export const Scroller: Component<ScrollerProps> = (props) => {
     resizeObserver?.disconnect();
     generation++;
     window.removeEventListener('resize', onResize);
+    stopObservingFonts?.();
     if (optionsFrame !== undefined) {
       cancelAnimationFrame(optionsFrame);
     }

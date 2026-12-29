@@ -12,6 +12,7 @@ defmodule Castmill.Widgets.WidgetConfig do
   # Note: Custom Jason.Encoder is implemented below to include integration data
   schema "widgets_config" do
     field(:options, :map, default: %{})
+    field(:derived_duration, :integer, virtual: true)
     field(:data, :map, default: %{})
 
     # Virtual field to hold integration data when loaded
@@ -59,12 +60,31 @@ defmodule Castmill.Widgets.WidgetConfig do
   end
 
   def validate_data(changeset, field, schema_field) when is_atom(field) do
+    # validate_change skips empty options on insert because %{} is the field default.
+    new_options? = field == :options and is_nil(changeset.data.id)
+
+    if (new_options? or changed?(changeset, field)) and get_field(changeset, :widget_id) != nil do
+      widget = Castmill.Widgets.get_widget(get_field(changeset, :widget_id))
+
+      cond do
+        is_nil(widget) ->
+          add_error(changeset, :widget_id, "does not exist")
+
+        field == :options and widget.is_system and
+            (widget.slug == "messages" or widget.meta["system_widget"] == "messages") ->
+          Castmill.Widgets.Messages.configure(changeset, widget.options_schema)
+
+        true ->
+          validate_schema_change(changeset, field, Map.get(widget, schema_field))
+      end
+    else
+      changeset
+    end
+  end
+
+  defp validate_schema_change(changeset, field, schema) do
     validate_change(changeset, field, fn field, data ->
-      widget_id = Map.get(changeset.changes, :widget_id) || changeset.data.widget_id
-
-      widget = Castmill.Widgets.get_widget(widget_id)
-
-      case Castmill.Widgets.Schema.validate_data(Map.get(widget, schema_field), data) do
+      case Castmill.Widgets.Schema.validate_data(schema, data) do
         {:ok, _} ->
           []
 

@@ -1,9 +1,11 @@
 import { expect } from 'chai';
 import { afterEach, beforeEach, describe, it } from 'mocha';
+import { firstValueFrom } from 'rxjs';
 // @ts-ignore jsdom is hoisted from other workspaces without type declarations.
 import { JSDOM } from 'jsdom';
 
 import { Layer, Renderer, TemplateWidget } from '../dist/index.js';
+import { stubScrollerLayout } from './scroller-layout';
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -16,6 +18,7 @@ describe('TemplateWidget optional fonts', () => {
     'HTMLElement',
     'Element',
     'MutationObserver',
+    'ResizeObserver',
     'getComputedStyle',
     'requestAnimationFrame',
     'cancelAnimationFrame',
@@ -77,12 +80,17 @@ describe('TemplateWidget optional fonts', () => {
   const render = async (
     fonts: { name: string; url: string; optional?: boolean }[],
     getMedia = async (url: string) => url,
-    globals: Record<string, unknown> = {}
+    globals: Record<string, unknown> = {},
+    template: any = {
+      type: 'text',
+      name: 'text',
+      opts: { text: 'Ready' },
+    }
   ) => {
     const widget = new TemplateWidget({ getMedia } as any, {
       widget: {
         name: 'fonts',
-        template: { type: 'text', name: 'text', opts: { text: 'Ready' } },
+        template,
       } as any,
       fonts,
       config: { options: {}, data: {} } as any,
@@ -139,6 +147,179 @@ describe('TemplateWidget optional fonts', () => {
       expect(shown.blocks).to.have.length(0);
       expect(warnings).to.have.length(1);
     } finally {
+      await shown.dispose();
+    }
+  });
+
+  it('does not wait for an optional cache lookup, but still waits for required fonts', async () => {
+    let finishOptional!: (url: string) => void;
+    let finishRequired!: (url: string) => void;
+    const shown = await render(
+      [
+        { name: 'optional', url: '/optional', optional: true },
+        { name: 'required', url: '/required' },
+      ],
+      (url) =>
+        new Promise<string>((resolve) => {
+          if (url === '/optional') finishOptional = resolve;
+          else finishRequired = resolve;
+        })
+    );
+    try {
+      expect(shown.isReady()).to.equal(false);
+      finishRequired('/required');
+      await flush();
+      expect(shown.isReady()).to.equal(true);
+      expect(added).to.deep.equal(['required']);
+      await shown.dispose();
+      finishOptional('/optional');
+      await flush();
+      expect(added).to.deep.equal(['required']);
+    } finally {
+      finishOptional('/optional');
+      finishRequired('/required');
+      await shown.dispose();
+    }
+  });
+
+  it('does not wait for an optional font load or add it after unload', async () => {
+    let finishFont!: () => void;
+    g.FontFace = class {
+      family = 'optional';
+      load() {
+        return new Promise((resolve) => {
+          finishFont = () => resolve(this);
+        });
+      }
+    };
+    const shown = await render([
+      { name: 'optional', url: '/optional', optional: true },
+    ]);
+    try {
+      expect(shown.isReady()).to.equal(true);
+      await shown.dispose();
+      finishFont();
+      await flush();
+      expect(added).to.deep.equal([]);
+    } finally {
+      finishFont();
+      await shown.dispose();
+    }
+  });
+
+  it('installs a late optional font and refits text even with ResizeObserver', async () => {
+    let finishFont!: () => void;
+    g.ResizeObserver = class {
+      observe() {}
+      disconnect() {}
+    };
+    g.FontFace = class {
+      family = 'optional';
+      load() {
+        return new Promise((resolve) => {
+          finishFont = () => resolve(this);
+        });
+      }
+    };
+    const shown = await render(
+      [{ name: 'optional', url: '/optional', optional: true }],
+      undefined,
+      {},
+      {
+        type: 'text',
+        name: 'text',
+        opts: { text: 'Ready', autofit: { maxSize: 2 } },
+      }
+    );
+    try {
+      expect(shown.isReady()).to.equal(true);
+      const span = shown.root.querySelector('span') as HTMLSpanElement;
+      const box = span.parentElement!;
+      box.getBoundingClientRect = () => ({ width: 100, height: 100 }) as any;
+      span.getBoundingClientRect = () =>
+        ({
+          width: 100,
+          height: parseFloat(span.style.fontSize || '1') * 200,
+        }) as any;
+      finishFont();
+      await flush();
+      await flush();
+      expect(added).to.deep.equal(['optional']);
+      expect(parseFloat(span.style.fontSize)).to.be.closeTo(0.5, 0.01);
+      expect(shown.root.textContent).to.equal('Ready');
+    } finally {
+      finishFont();
+      await shown.dispose();
+    }
+  });
+
+  it('remeasures a scroller when a late optional font changes item widths', async () => {
+    let finishFont!: () => void;
+    g.FontFace = class {
+      family = 'optional';
+      load() {
+        return new Promise((resolve) => {
+          finishFont = () => resolve(this);
+        });
+      }
+    };
+    const widget = new TemplateWidget(
+      { getMedia: async (url: string) => url } as any,
+      {
+        widget: {
+          name: 'ticker',
+          template: {
+            type: 'scroller',
+            opts: { items: ['text'], speed: 100 },
+            component: { type: 'text', opts: { text: 'Ready' } },
+          },
+        } as any,
+        fonts: [{ name: 'optional', url: '/optional', optional: true }],
+        config: { options: {}, data: {} } as any,
+        globals: { target: 'poster' },
+      }
+    );
+    const root = dom.window.document.getElementById('root');
+    let width = 100;
+    const showing = firstValueFrom(widget.show(root, 0));
+    try {
+      await stubScrollerLayout(root, () => width);
+      await showing;
+      expect(widget.duration()).to.equal(1000);
+      width = 300;
+      finishFont();
+      await flush();
+      expect(added).to.deep.equal(['optional']);
+      expect(widget.duration()).to.equal(3000);
+    } finally {
+      finishFont();
+      await widget.unload();
+    }
+  });
+
+  it('uses an optional font that finishes before a required font', async () => {
+    let finishRequired!: (url: string) => void;
+    const shown = await render(
+      [
+        { name: 'optional', url: '/optional', optional: true },
+        { name: 'required', url: '/required' },
+      ],
+      (url) =>
+        url === '/required'
+          ? new Promise<string>((resolve) => {
+              finishRequired = resolve;
+            })
+          : Promise.resolve(url)
+    );
+    try {
+      expect(shown.isReady()).to.equal(false);
+      expect(added).to.deep.equal(['optional']);
+      finishRequired('/required');
+      await flush();
+      expect(shown.isReady()).to.equal(true);
+      expect(added).to.deep.equal(['optional', 'required']);
+    } finally {
+      finishRequired('/required');
       await shown.dispose();
     }
   });

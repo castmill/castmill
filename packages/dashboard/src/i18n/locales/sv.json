@@ -1085,6 +1085,13 @@
     }
   },
   "playlists": {
+    "messages": {
+      "text": "Meddelande",
+      "support": "Underrad (valfri)",
+      "add": "Lägg till meddelande",
+      "dense": "Det här meddelandet rullar snabbt. Dela upp det eller öka visningstiden per meddelande.",
+      "durationRange": "Ange en visningstid mellan 5 och 60 sekunder."
+    },
     "title": "Spellistor",
     "addPlaylist": "Lägg till spellista",
     "createNewPlaylist": "Skapa en ny spellista",

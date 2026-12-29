@@ -3,6 +3,13 @@
 Utility scripts for the Elixir/Phoenix package. They are plain Node.js
 CommonJS (`.cjs`) and need no dependencies beyond Node itself.
 
+## `build-messages-template.cjs`
+
+Run `yarn build:messages-template` at the repository root to generate the
+Messages migration snapshot and player fixture. Pass `--check` to check both
+without writing. After release, change the migration filename in the builder
+and ship a new migration rather than editing a frozen snapshot.
+
 ## `build-rss-news-template.cjs`
 
 Generates the template of the `rss-news` system widget (see

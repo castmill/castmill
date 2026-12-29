@@ -469,23 +469,24 @@ defmodule Castmill.Widgets.Schema do
     do: {:halt, {:error, "Field #{inspect(field)} has no type"}}
 
   defp validate_complex_field(map, field, validator, expected_type, required_keys \\ []) do
-    optional_keys = [
-      "type",
-      "required",
-      "default",
-      "description",
-      "help",
-      "placeholder",
-      "min",
-      "max",
-      "order",
-      # Enum options for string fields
-      "enum",
-      # Layout-specific options
-      "aspectRatios",
-      # Location-specific options
-      "defaultZoom" | required_keys
-    ]
+    optional_keys =
+      [
+        "type",
+        "required",
+        "default",
+        "description",
+        "help",
+        "placeholder",
+        "min",
+        "max",
+        "order",
+        # Enum options for string fields
+        "enum",
+        # Layout-specific options
+        "aspectRatios",
+        # Location-specific options
+        "defaultZoom"
+      ] ++ required_keys ++ extra_keys(map["type"])
 
     keys = Map.keys(map)
 
@@ -500,6 +501,9 @@ defmodule Castmill.Widgets.Schema do
         {:halt, {:error, "Missing key #{inspect(missing_key)} in field #{inspect(field)}"}}
       else
         cond do
+          (bad = Enum.find(extra_keys(map["type"]), &non_boolean?(map, &1))) != nil ->
+            {:halt, {:error, "Field #{inspect(field)}: #{bad} must be a boolean"}}
+
           Map.has_key?(map, "required") and not is_boolean(map["required"]) ->
             {:halt, {:error, "Field 'required' should be a boolean in field #{inspect(field)}"}}
 
@@ -534,6 +538,10 @@ defmodule Castmill.Widgets.Schema do
       end
     end
   end
+
+  defp extra_keys("ref"), do: ["optional_playback"]
+  defp extra_keys("string"), do: ["nonblank", "strict_enum"]
+  defp extra_keys(_), do: []
 
   defp valid_data?(schema, data) do
     case validate_data(schema, data) do
@@ -642,6 +650,20 @@ defmodule Castmill.Widgets.Schema do
   defp validate_data_field(value, "string", field, acc_data, _opts) when is_binary(value),
     do: {:cont, {:ok, Map.put(acc_data, field, value)}}
 
+  defp validate_data_field(value, %{"type" => "string"} = schema, field, acc_data, _opts)
+       when is_binary(value) do
+    cond do
+      schema["nonblank"] == true and String.trim(value) == "" ->
+        {:halt, {:error, "Field #{inspect(field)} must not be blank"}}
+
+      schema["strict_enum"] == true and value not in List.wrap(schema["enum"]) ->
+        {:halt, {:error, "Invalid choice for field #{inspect(field)}"}}
+
+      true ->
+        {:cont, {:ok, Map.put(acc_data, field, value)}}
+    end
+  end
+
   defp validate_data_field(value, "number", field, acc_data, _opts) when is_number(value),
     do: {:cont, {:ok, Map.put(acc_data, field, value)}}
 
@@ -695,6 +717,14 @@ defmodule Castmill.Widgets.Schema do
       {:error, _} = error -> {:halt, error}
     end
   end
+
+  defp validate_data_field(value, %{"type" => "list", "min" => min}, field, _, _)
+       when is_list(value) and is_integer(min) and length(value) < min,
+       do: {:halt, {:error, "Field #{inspect(field)} requires at least #{min} items"}}
+
+  defp validate_data_field(value, %{"type" => "list", "max" => max}, field, _, _)
+       when is_list(value) and is_integer(max) and length(value) > max,
+       do: {:halt, {:error, "Field #{inspect(field)} allows at most #{max} items"}}
 
   defp validate_data_field(
          value,

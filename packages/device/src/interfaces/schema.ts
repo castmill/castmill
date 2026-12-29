@@ -41,12 +41,15 @@ interface BaseAttributes {
 
 interface FieldAttributes extends BaseAttributes {
   type: SimpleType;
+  strict_enum?: boolean;
+  nonblank?: boolean;
   default?: string | number | boolean;
 }
 
 interface ReferenceAttributes extends BaseAttributes {
   type: 'ref';
   collection: string;
+  optional_playback?: boolean;
 }
 
 interface ComplexFieldAttributes extends BaseAttributes {
@@ -56,12 +59,14 @@ interface ComplexFieldAttributes extends BaseAttributes {
 }
 
 /**
- * A list of simple values, e.g. picked from an integration's choices.
+ * A list of simple values or structured entries.
  * Mirrors the player's ListFieldAttributes.
  */
 interface ListFieldAttributes extends BaseAttributes {
   type: 'list';
-  items: SimpleType | { type: SimpleType };
+  items: SimpleType | FieldAttributes | { type: 'map'; schema: Schema };
+  min?: number;
+  max?: number;
   default?: any[];
   description?: string;
   order?: number;

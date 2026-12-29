@@ -18,10 +18,12 @@ import { TimelineItem } from './timeline';
 import { ComponentAnimation, applyAnimations } from './animation';
 import { BaseComponentProps } from './interfaces/base-component-props';
 import { PlayerGlobals } from '../../interfaces/player-globals.interface';
+import { observeFontMetricsChanged } from './font-events';
 import {
   AutoFitOpts,
   AutoScrollOpts,
   autoFitText,
+  balanceCaption,
   observeTextContainerResize,
   observeTextContentChanges,
 } from './text-autofit';
@@ -115,6 +117,15 @@ export const getTextOverride = (
 
 export interface TextComponentOptions {
   text: string;
+  /** Fit and scroll both lines as one reading surface. `text` is the legacy fallback. */
+  caption?: {
+    index: number;
+    title: string;
+    support: string;
+    inline: boolean;
+    rule: string;
+    motion: 'still' | 'calm' | 'full';
+  };
   /**
    * Fits the text to its container. Without it the text keeps its own size
    * (in `em`, which follows the widget's size) and is never measured.
@@ -201,6 +212,39 @@ export class TextComponent implements TemplateComponent {
     return {
       text,
       editable,
+      caption:
+        opts.caption && !override
+          ? {
+              index: Array.isArray(config.options?.messages)
+                ? config.options.messages.indexOf(context)
+                : -1,
+              title: resolveOption(
+                opts.caption.title,
+                config,
+                context,
+                globals
+              ),
+              support: resolveOption(
+                opts.caption.support,
+                config,
+                context,
+                globals
+              ),
+              inline: resolveOption(
+                opts.caption.inline,
+                config,
+                context,
+                globals
+              ),
+              rule: resolveOption(opts.caption.rule, config, context, globals),
+              motion: resolveOption(
+                opts.caption.motion,
+                config,
+                context,
+                globals
+              ),
+            }
+          : undefined,
       autofit: opts.autofit
         ? {
             maxSize: resolveOption(
@@ -308,6 +352,7 @@ export const Text: Component<TextProps> = (input) => {
       }
     | undefined;
   let stopObservingResize: (() => void) | undefined;
+  let stopObservingFonts: (() => void) | undefined;
   let contentObserver: MutationObserver | null = null;
   let animationFrame: number | undefined;
 
@@ -341,6 +386,7 @@ export const Text: Component<TextProps> = (input) => {
     resetScrollTimeline();
     resetAutoScroll();
     stopObservingResize?.();
+    stopObservingFonts?.();
     contentObserver?.disconnect();
     if (animationFrame !== undefined) {
       cancelAnimationFrame(animationFrame);
@@ -395,7 +441,23 @@ export const Text: Component<TextProps> = (input) => {
     // Layout sizes: unaffected by the widget's scale or the screen rotation.
     const boxHeight = box.clientHeight;
     const textHeight = element.offsetHeight;
-    if (!boxHeight || textHeight <= boxHeight + 1) return;
+    if (!boxHeight) return;
+    const reportDensity = (dense: boolean) => {
+      const caption = props.opts.caption;
+      if (!caption) return;
+      const event = element.ownerDocument.createEvent('CustomEvent');
+      event.initCustomEvent('castmill-message-density', true, false, {
+        index: caption.index,
+        text: caption.title,
+        support: caption.support || '',
+        dense,
+      });
+      element.dispatchEvent(event);
+    };
+    if (textHeight <= boxHeight + 1) {
+      reportDensity(false);
+      return;
+    }
 
     const fontSize = parseFloat(getComputedStyle(element).fontSize) || 16;
     const fade = Math.min(boxHeight / 4, seconds(opts.fade, 1.5) * fontSize);
@@ -410,6 +472,9 @@ export const Text: Component<TextProps> = (input) => {
       hold *= scale;
     }
     let speed = Math.max(0.05, seconds(opts.speed, 1)) * fontSize;
+    reportDensity(
+      available > 0 && distance > speed * (available - delay - hold)
+    );
     if (available > 0) {
       speed = Math.max(speed, distance / (available - delay - hold));
     }
@@ -500,7 +565,7 @@ export const Text: Component<TextProps> = (input) => {
     const chars = props.opts.chars;
     const perspective = props.opts.perspective;
     const element = textElement();
-    if (!element || !animations) {
+    if (!element || !animations || props.opts.caption) {
       return;
     }
 
@@ -557,6 +622,37 @@ export const Text: Component<TextProps> = (input) => {
     }
     setTextElement(textRef);
 
+    const caption = props.opts.caption;
+    if (caption && caption.motion !== 'still') {
+      const full = caption.motion === 'full';
+      // Animate the lines, not their scrolling parent. Keep the final pose
+      // through the slot so the active page's looping timeline won't restart.
+      cleanUpAnimations = applyAnimations(
+        props.timeline,
+        [
+          {
+            keyframes: [
+              {
+                from: {
+                  opacity: 0,
+                  duration: 0.75,
+                  ease: 'power2.out',
+                  ...(full ? { y: '0.25em', stagger: 0.16 } : {}),
+                },
+              },
+              {
+                set: {
+                  opacity: 1,
+                  delay: props.opts.autoscroll?.duration || 10,
+                },
+              },
+            ],
+          },
+        ],
+        Array.from(textRef.children) as HTMLElement[]
+      );
+    }
+
     // Only texts that ask to be fitted are measured; others keep their `em`
     // size, which already follows the widget's size (the template's base).
     if (props.opts?.autofit) {
@@ -564,6 +660,10 @@ export const Text: Component<TextProps> = (input) => {
         const el = textRef;
         if (!el) return;
         const autoscroll = props.opts.autoscroll;
+        const lines = caption
+          ? el.querySelectorAll<HTMLElement>('[data-caption-line]')
+          : [];
+        for (let i = 0; i < lines.length; i++) lines[i].style.width = '100%';
         if (autoscroll) wrapLongWords(el, false);
         const size = autoFitText(
           el,
@@ -571,6 +671,7 @@ export const Text: Component<TextProps> = (input) => {
             ? { ...props.opts.autofit, minSize: autoscroll.minSize }
             : props.opts.autofit || {}
         );
+        for (let i = 0; i < lines.length; i++) balanceCaption(lines[i]);
         if (autoscroll) {
           // A word wider than the box at minSize (e.g. a URL) can't be
           // scrolled into view: break it so only the height overflows.
@@ -594,6 +695,7 @@ export const Text: Component<TextProps> = (input) => {
       };
       requestFit();
       stopObservingResize = observeTextContainerResize(textRef, requestFit);
+      stopObservingFonts = observeFontMetricsChanged(requestFit);
       contentObserver = observeTextContentChanges(textRef, requestFit);
     }
 
@@ -602,7 +704,27 @@ export const Text: Component<TextProps> = (input) => {
 
   // Line breaks typed into multiline overrides are kept.
   // A scrolling text is an inline block: inline boxes can't be transformed.
+  const lineStyle = {
+    display: 'inline-block',
+    width: '100%',
+    'vertical-align': 'top',
+  } as const;
+  const divided = () => {
+    const caption = props.opts.caption;
+    return !!(caption?.inline && caption.rule && caption.support);
+  };
   const textStyle = () => {
+    if (props.opts.caption) {
+      return {
+        ...spanStyle(),
+        display: props.opts.caption.inline ? 'flex' : 'block',
+        'align-items': 'center',
+        'flex-shrink': 0,
+        'margin-top': 'auto',
+        'margin-bottom':
+          props.opts.caption.rule && !props.opts.caption.inline ? '0' : 'auto',
+      } as JSX.CSSProperties;
+    }
     const style: JSX.CSSProperties =
       props.opts.editable?.multiline && props.opts.editable.overridden
         ? { ...spanStyle(), 'white-space': 'pre-line' }
@@ -626,8 +748,76 @@ export const Text: Component<TextProps> = (input) => {
       data-editable-overridden={props.opts.editable?.overridden}
       style={merged()}
     >
-      <span ref={textRef} style={textStyle()}>
-        {props.opts.text}
+      <span
+        ref={textRef}
+        style={textStyle()}
+        dir={props.opts.caption ? 'auto' : undefined}
+      >
+        {props.opts.caption ? (
+          <>
+            <span
+              style={{
+                display: 'block',
+                flex: '1 1 0%',
+                'text-align': divided() ? 'end' : 'inherit',
+                'min-width': 0,
+                'word-wrap': 'break-word',
+              }}
+            >
+              {props.opts.caption.rule && !divided() && (
+                <span
+                  style={{
+                    display: 'block',
+                    width: '1.2em',
+                    height: '0.045em',
+                    'margin-bottom': '0.28em',
+                    background: props.opts.caption.rule,
+                  }}
+                />
+              )}
+              <span data-caption-line="" style={lineStyle}>
+                {props.opts.caption.title}
+              </span>
+            </span>
+            {divided() && (
+              <span
+                aria-hidden="true"
+                style={{
+                  flex: '0 0 0.045em',
+                  height: '1.55em',
+                  margin: '0 4%',
+                  background: props.opts.caption.rule,
+                }}
+              />
+            )}
+            {props.opts.caption.support && (
+              <span
+                dir="auto"
+                style={{
+                  display: 'block',
+                  'font-size': '0.54em',
+                  'font-weight': '400',
+                  'font-family':
+                    'CastmillMessageRegular, "Noto Sans", Roboto, Arial, sans-serif',
+                  'line-height': '1.3',
+                  'word-wrap': 'break-word',
+                  'min-width': 0,
+                  ...(divided()
+                    ? { flex: '0 0 36%' }
+                    : props.opts.caption.inline
+                      ? { flex: '0 0 30%', padding: '0 4%' }
+                      : { 'margin-top': '0.8em' }),
+                }}
+              >
+                <span data-caption-line="" style={lineStyle}>
+                  {props.opts.caption.support}
+                </span>
+              </span>
+            )}
+          </>
+        ) : (
+          props.opts.text
+        )}
       </span>
     </div>
   );

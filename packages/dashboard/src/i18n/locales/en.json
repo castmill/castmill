@@ -1127,6 +1127,13 @@
     "authenticationError": "Authentication error: {{message}}"
   },
   "playlists": {
+    "messages": {
+      "text": "Message",
+      "support": "Supporting line (optional)",
+      "add": "Add message",
+      "dense": "This message scrolls quickly. Split it or allow more time per message.",
+      "durationRange": "Enter a duration between 5 and 60 seconds."
+    },
     "title": "Playlists",
     "addPlaylist": "Add Playlist",
     "createNewPlaylist": "Create a new playlist",

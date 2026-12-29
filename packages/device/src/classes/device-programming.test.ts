@@ -257,6 +257,109 @@ describe('Device programming queue', () => {
     }
   });
 
+  it('prefetches optional backgrounds without waiting but still waits for a shared required file', async () => {
+    const device = new Device({} as Machine, {} as StorageIntegration);
+    const internals = device as unknown as Internals & {
+      cachePlaylistMedias(json: unknown): Promise<void>;
+    };
+    const item = (uri: string, optional_playback: boolean) => ({
+      widget: {
+        options_schema: {
+          clip: {
+            type: 'ref',
+            collection: 'medias|type:video',
+            optional_playback,
+          },
+        },
+      },
+      config: {
+        options: {
+          clip: {
+            files: optional_playback
+              ? { poster: { uri }, default: { uri: 'original' } }
+              : { poster: { uri } },
+          },
+        },
+      },
+    });
+    let finish!: () => void;
+    let finishOptional!: () => void;
+    const cacheMedia = vi.fn(
+      (url: string) =>
+        new Promise<void>((resolve) => {
+          if (url === 'shared') finish = resolve;
+          if (url === 'missing') finishOptional = resolve;
+        })
+    );
+    internals.resourceManager = { cacheMedia };
+    let done = false;
+    const queued = internals
+      .cachePlaylistMedias({
+        items: [
+          item('missing', true),
+          item('obsolete', true),
+          item('shared', true),
+          item('shared', false),
+        ],
+      })
+      .then(() => (done = true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(done).toBe(false);
+    expect(cacheMedia.mock.calls).toEqual([['shared']]);
+    finish();
+    await queued;
+    expect(cacheMedia.mock.calls).toEqual([['shared'], ['missing']]);
+    internals.clearPlayback();
+    await internals.cachePlaylistMedias({ items: [item('new', true)] });
+    expect(cacheMedia).toHaveBeenCalledTimes(2);
+    finishOptional();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(cacheMedia.mock.calls).toEqual([['shared'], ['missing'], ['new']]);
+  });
+
+  it('waits for both default and poster files of required media', async () => {
+    const device = new Device({} as Machine, {} as StorageIntegration);
+    const internals = device as any;
+    let finishDefault!: () => void;
+    const cacheMedia = vi.fn((url: string) =>
+      url === 'original'
+        ? new Promise<void>((resolve) => (finishDefault = resolve))
+        : Promise.resolve()
+    );
+    internals.resourceManager = { cacheMedia };
+    let done = false;
+    const queued = internals
+      .cachePlaylistMedias({
+        items: [
+          {
+            widget: {
+              options_schema: {
+                clip: { type: 'ref', collection: 'medias|type:video' },
+              },
+            },
+            config: {
+              options: {
+                clip: {
+                  files: {
+                    default: { uri: 'original' },
+                    poster: { uri: 'poster' },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      })
+      .then(() => (done = true));
+    await Promise.resolve();
+    expect(cacheMedia).toHaveBeenCalledWith('original');
+    expect(cacheMedia).toHaveBeenCalledWith('poster');
+    expect(done).toBe(false);
+    finishDefault();
+    await queued;
+    expect(done).toBe(true);
+  });
+
   it('waits a bounded time for widget template media before queueing', async () => {
     vi.useFakeTimers();
     try {

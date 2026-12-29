@@ -22,9 +22,10 @@
     },
     "text": {
       "keys": ["editable"],
-      "opts": ["text", "autofit", "autoscroll"],
+      "opts": ["text", "autofit", "autoscroll", "caption"],
       "keyEntries": { "editable": ["key", "label"] },
       "optEntries": {
+        "caption": ["title", "support", "inline", "rule", "motion"],
         "autofit": ["maxSize", "minSize", "baseSize"],
         "autoscroll": ["minSize", "speed", "delay", "hold", "duration", "fade"]
       },
@@ -42,13 +43,14 @@
         "autozoom",
         "duration",
         "motion",
-        "optional"
+        "optional",
+        "retryOptional"
       ],
       "requiresOpts": true,
       "animations": true
     },
     "video": {
-      "opts": ["url", "size", "muted", "loop"],
+      "opts": ["url", "size", "muted", "loop", "optional"],
       "optTypes": { "url": "string" },
       "requiresOpts": true,
       "video": true

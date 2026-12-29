@@ -62,6 +62,8 @@ export interface FieldAttributes {
   order?: number;
   /** Only on string fields: the allowed values, shown as a select. */
   enum?: string[];
+  strict_enum?: boolean;
+  nonblank?: boolean;
   /** Only on string fields. */
   choices?: ChoicesAttributes;
   visible_when?: VisibleWhen;
@@ -70,6 +72,8 @@ export interface FieldAttributes {
 export interface ReferenceAttributes {
   type: 'ref';
   required?: boolean;
+  /** A selected media file may be unavailable without holding playback. */
+  optional_playback?: boolean;
   collection: string;
   description?: string;
   visible_when?: VisibleWhen;
@@ -88,7 +92,9 @@ export interface ComplexFieldAttributes {
  */
 export interface ListFieldAttributes {
   type: 'list';
-  items: SimpleType | { type: SimpleType };
+  items: SimpleType | FieldAttributes | { type: 'map'; schema: Schema };
+  min?: number;
+  max?: number;
   required?: boolean;
   default?: any[];
   description?: string;

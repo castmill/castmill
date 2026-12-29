@@ -546,6 +546,221 @@ describe('TemplateWidget blocked state', () => {
     });
   });
 
+  describe('optional video backgrounds', () => {
+    let widget: TemplateWidget;
+    let clock: SinonFakeTimers;
+    const root = () => dom.window.document.getElementById('root');
+    beforeEach(() => {
+      clock = useFakeTimers();
+    });
+    afterEach(async () => {
+      widget.stop();
+      await widget.unload();
+      clock.restore();
+    });
+
+    const show = async (
+      options: {
+        url?: string;
+        getMedia?: () => Promise<string | void>;
+        blocked?: boolean;
+        duration?: number;
+        native?: boolean;
+        recoverMedia?: () => Promise<string | void>;
+      } = {}
+    ) => {
+      const controller = {
+        handlesPlaybackErrors: false,
+        seek: spy(),
+        play: spy(),
+        pause: spy(),
+        dispose: spy(),
+        whenLoadable: async () => {},
+        recoverMedia: options.recoverMedia,
+      };
+      const blocks: unknown[] = [];
+      widget = new TemplateWidget(
+        { getMedia: options.getMedia ?? (async () => 'blob:clip') } as any,
+        {
+          widget: {
+            name: 'background',
+            template: {
+              type: 'group',
+              animations: [
+                { keyframes: [{ to: { opacity: 1, duration: 30 } }] },
+              ],
+              components: [
+                {
+                  type: 'video',
+                  opts: {
+                    url: options.url ?? 'clip',
+                    optional: true,
+                    muted: true,
+                    loop: true,
+                    size: 'cover',
+                  },
+                },
+              ],
+            },
+          } as any,
+          config: { options: {}, data: {} } as any,
+          globals: {
+            target: 'poster',
+            createVideoPlaybackController: options.native
+              ? undefined
+              : (video, { setBlocked }) => {
+                  video.load = () => {};
+                  Object.defineProperty(video, 'duration', {
+                    value: options.duration ?? 4,
+                  });
+                  if (options.blocked) {
+                    controller.whenLoadable = () => {
+                      setBlocked?.(BLOCK);
+                      return new Promise<void>(() => {});
+                    };
+                  }
+                  return controller;
+                },
+          },
+        }
+      );
+      widget.blocked$().subscribe((block) => blocks.push(block));
+      const ready = spy();
+      widget.show(root(), 0).subscribe(ready);
+      await clock.tickAsync(0);
+      expect(ready.calledOnce).to.equal(true);
+      expect(blocks).to.deep.equal([undefined]);
+      return {
+        controller,
+        video: root().querySelector('video') as HTMLVideoElement,
+      };
+    };
+
+    it('does not draw a placeholder for a missing binding', async () => {
+      await show({ url: '' });
+      expect(
+        root().querySelector('video,[data-component="video-placeholder"]')
+      ).to.equal(null);
+    });
+
+    it('leaves the theme visible on offline cache failure', async () => {
+      const { video } = await show({
+        getMedia: async () => {
+          throw new Error('offline');
+        },
+      });
+      expect(video.style.visibility).to.equal('hidden');
+      expect(video.hasAttribute('src')).to.equal(false);
+    });
+
+    it('withdraws a queued decoder request without blocking the layer', async () => {
+      const { controller, video } = await show({ blocked: true });
+      expect(video.hasAttribute('src')).to.equal(false);
+      expect(controller.dispose.calledOnce).to.equal(true);
+    });
+
+    it('releases a decoder that never produces a frame', async () => {
+      const { controller, video } = await show();
+      await clock.tickAsync(15000);
+      expect(controller.dispose.calledOnce).to.equal(true);
+      video.dispatchEvent(new dom.window.Event('loadeddata'));
+      expect(video.style.visibility).to.equal('hidden');
+    });
+
+    it('lets WebOS refresh a broken cached background before giving up', async () => {
+      const { video, controller } = await show({
+        recoverMedia: async () => 'blob:refreshed',
+      });
+      video.dispatchEvent(new dom.window.Event('error'));
+      await clock.tickAsync(0);
+      expect(video.src).to.equal('blob:refreshed');
+      expect(controller.dispose.called).to.equal(false);
+      video.dispatchEvent(new dom.window.Event('loadeddata'));
+      expect(video.style.visibility).to.equal('');
+    });
+
+    it('keeps the controller alive during post-load playback recovery', async () => {
+      const { video, controller } = await show();
+      video.dispatchEvent(new dom.window.Event('canplaythrough'));
+      controller.handlesPlaybackErrors = true;
+      video.dispatchEvent(new dom.window.Event('error'));
+      expect(controller.dispose.called).to.equal(false);
+      controller.handlesPlaybackErrors = false;
+      video.dispatchEvent(new dom.window.Event('error'));
+      expect(controller.dispose.calledOnce).to.equal(true);
+    });
+
+    it('releases the decoder if the refreshed background also fails', async () => {
+      const { video, controller } = await show({
+        recoverMedia: async () => 'blob:refreshed',
+      });
+      video.dispatchEvent(new dom.window.Event('error'));
+      await clock.tickAsync(0);
+      video.dispatchEvent(new dom.window.Event('error'));
+      expect(controller.dispose.calledOnce).to.equal(true);
+      expect(video.style.visibility).to.equal('hidden');
+    });
+
+    it('ignores a superseded native play but releases the source on a terminal rejection', async () => {
+      const { video } = await show({
+        native: true,
+        getMedia: async () => {
+          const element = root().querySelector('video');
+          element.load = element.pause = () => {};
+          Object.defineProperty(element, 'duration', { value: 4 });
+          return 'blob:video';
+        },
+      });
+      const log = console.error;
+      try {
+        console.error = () => {};
+        video.dispatchEvent(new dom.window.Event('loadedmetadata'));
+        video.dispatchEvent(new dom.window.Event('loadeddata'));
+        video.play = async () => {
+          throw new dom.window.DOMException('paused', 'AbortError');
+        };
+        widget.play(of(0)).subscribe();
+        widget.stop();
+        await clock.tickAsync(0);
+        expect(video.style.visibility).to.equal('');
+        video.play = async () => {
+          throw new Error('play failed');
+        };
+        widget.play(of(0)).subscribe();
+        await clock.tickAsync(0);
+        expect(video.hasAttribute('src')).to.equal(false);
+        expect(video.style.visibility).to.equal('hidden');
+      } finally {
+        console.error = log;
+      }
+    });
+
+    for (const duration of [4, 90]) {
+      it(`keeps one ${duration}s clip running across the 30s foreground and drops it on failure`, async () => {
+        const { video, controller } = await show({ duration });
+        expect(video.muted && video.loop).to.equal(true);
+        expect(video.style.objectFit).to.equal('cover');
+        widget.play(of(0)).subscribe();
+        await clock.tickAsync(10500);
+        video.dispatchEvent(new dom.window.Event('loadedmetadata'));
+        video.dispatchEvent(new dom.window.Event('loadeddata'));
+        video.dispatchEvent(new dom.window.Event('canplaythrough'));
+        expect(video.style.visibility).to.equal('');
+        expect(widget.duration()).to.equal(30000);
+        await clock.tickAsync(10000);
+        expect(
+          controller.play.calledOnceWithExactly(10600 % (duration * 1000))
+        ).to.equal(true);
+        await clock.tickAsync(9500);
+        expect(controller.play.lastCall.args).to.deep.equal([0]);
+        video.dispatchEvent(new dom.window.Event('error'));
+        expect(controller.dispose.calledOnce).to.equal(true);
+        expect(video.style.visibility).to.equal('hidden');
+        expect(widget.duration()).to.equal(30000);
+      });
+    }
+  });
+
   it('marks the layer blocked while one of its videos is blocked', async () => {
     let setBlocked: ((block?: typeof BLOCK) => void) | undefined;
     const widget = new TemplateWidget(

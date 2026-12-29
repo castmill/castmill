@@ -65,9 +65,26 @@ playlist widget's fonts and literal template image/video URLs (for example a
 widget-asset logo) with its option media, so content fetched online can
 cold-start offline before it has been shown. Data-bound URLs are only cached
 when rendered.
-All declared fonts must finish loading and join `document.fonts` before rendering
-the template. The renderer keeps the outgoing layer until the incoming layer
-emits readiness; cancellation must not commit an unfinished handoff.
+
+For decorative backgrounds, pair `"optional_playback": true` on the media
+reference with `"optional": true` on the video component. The device prefetches
+the poster variant one background at a time after required prefetches finish.
+Changing channels drops queued backgrounds; a native write in progress finishes.
+Optional video reports ready immediately, joins
+the foreground timeline at its current position, and never sets its duration.
+Required videos can reclaim a decorative decoder even while it is playing.
+Let the WebOS controller complete native file recovery before treating a
+playback error as terminal.
+If no decoder is available, no frame arrives within 15 seconds, or playback
+fails, it releases the source and leaves the theme visible. Do not use this
+for required video. Update both the device and embedded player before using
+these options: older versions can wait for the media or skip a blocked item.
+
+Required fonts must finish loading and join `document.fonts` before rendering
+the template. Optional fonts load in the background; when a face is added or
+removed, fitted text and scrollers remeasure even if their containers did not
+resize. The renderer keeps the outgoing layer until the incoming layer emits
+readiness; cancellation must not commit an unfinished handoff.
 
 Playlists with multiple items set `loopPlaylistItem: false` on their widgets.
 Carousels hold the last image instead of fading back to the first, keeping the
@@ -113,11 +130,11 @@ add no browser APIs (the observer falls back to window resize plus a style
 styles and `switch` defaults. The first value is set while the layer is still
 hidden, so the default-to-real switch is not visible.
 
-Widget fonts marked `"optional": true` never block an item: a failed load (or
-cache fetch) is logged with `console.warn` and the text uses the CSS fallback
-families. Required fonts still block. Older player builds ignore the flag, so
-keep an optional font's file small and reachable over the legacy XHR and
-`file://` paths (CORS) before relying on it.
+Widget fonts marked `"optional": true` never block an item, including while
+loading or fetching from cache. A failure is logged with `console.warn` and
+the text uses the CSS fallback families. Required fonts still block. Older
+player builds ignore the flag, so keep an optional font's file small and
+reachable over the legacy XHR and `file://` paths (CORS) before relying on it.
 
 The legacy adapter player displays English-only UI on Android, WebOS, and
 Electron. Keep startup and diagnostics strings in English; do not add locale

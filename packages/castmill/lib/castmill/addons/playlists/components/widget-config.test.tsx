@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@solidjs/testing-library';
+import {
+  cleanup,
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from '@solidjs/testing-library';
 import { createSignal } from 'solid-js';
 import { readFileSync } from 'node:fs';
 import { compileString } from 'sass';
@@ -9,9 +16,13 @@ import { WidgetConfig, savedDurationOption } from './widget-config';
 
 // The preview shows an editable text, except when rotating through listings.
 vi.mock('./widget-view', () => ({
-  WidgetView: (props: { options?: Record<string, unknown> }) => (
+  WidgetView: (props: {
+    options?: Record<string, unknown>;
+    messageIndex?: number;
+  }) => (
     <div
       data-testid="widget-view"
+      data-index={props.messageIndex}
       data-options={JSON.stringify(props.options || {})}
     >
       {props.options?.mode === 'listing' && (
@@ -66,6 +77,267 @@ const renderConfig = (overrides: Record<string, unknown> = {}) => {
 };
 
 const button = (name: string) => screen.getByRole('button', { name });
+
+describe('Messages editor', () => {
+  const messagesItem = (
+    options: Record<string, unknown> = {},
+    id?: number
+  ) => ({
+    id,
+    widget: {
+      slug: 'messages',
+      scope: 'system',
+      options_schema: {
+        messages: { type: 'list', required: true },
+        page_duration: { type: 'number', min: 5, max: 60, default: 10 },
+        layout: {
+          type: 'string',
+          enum: ['centered', 'editorial'],
+          default: 'editorial',
+        },
+        theme: {
+          type: 'string',
+          enum: ['night', 'poster', 'brand'],
+          default: 'night',
+        },
+        background: {
+          type: 'string',
+          enum: ['none', 'image', 'video'],
+          default: 'none',
+        },
+        overlay: {
+          type: 'string',
+          enum: ['themed', 'subtle', 'none'],
+          default: 'subtle',
+          visible_when: { background: ['image', 'video'] },
+        },
+        image: {
+          type: 'ref',
+          collection: 'medias|type:image',
+          visible_when: { background: ['image'] },
+        },
+        photo_motion: {
+          type: 'boolean',
+          default: true,
+          visible_when: { background: ['image'] },
+        },
+        video: {
+          type: 'ref',
+          collection: 'medias|type:video',
+          visible_when: { background: ['video'] },
+        },
+      },
+    },
+    config: { options },
+  });
+  const addToPlaylist = () => button('playlists.editor.addToPlaylist');
+  const addMessage = () => button('playlists.messages.add');
+  const edit = (input: HTMLElement, value: string) =>
+    fireEvent.input(input, { target: { value } });
+  const text = (index: number) =>
+    screen.getAllByLabelText('playlists.messages.text')[index];
+  const choice = (group: string, name: string) =>
+    within(screen.getByRole('group', { name: group })).getByRole('radio', {
+      name,
+    });
+
+  beforeEach(() => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        status: 200,
+        json: async () => ({ data: [], count: 0 }),
+      })
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('preserves authored text through reorder, preview, save and reopen', async () => {
+    const { onSubmit } = renderConfig({ item: messagesItem() });
+    expect(addToPlaylist()).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'common.remove' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(addMessage()).toBeDisabled();
+    edit(text(0), ' \n ');
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(addToPlaylist()).toBeDisabled();
+    edit(text(0), 'مرحبا\n世界');
+    edit(screen.getByLabelText('playlists.messages.support'), 'From us');
+    fireEvent.click(addMessage());
+    await waitFor(() => expect(text(1)).toHaveFocus());
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(text(0)).not.toBeVisible();
+    expect(addToPlaylist()).toBeDisabled();
+    edit(text(1), 'Second');
+    fireEvent.click(button('playlists.editor.moveUp'));
+    expect(text(0)).toHaveValue('Second');
+    expect(text(1)).toHaveValue('مرحبا\n世界');
+    fireEvent.click(screen.getByRole('button', { name: /مرحبا/ }));
+    expect(text(1)).toBeVisible();
+    expect(text(0)).not.toBeVisible();
+    expect(screen.getByTestId('widget-view')).toHaveAttribute(
+      'data-index',
+      '1'
+    );
+    fireEvent.click(addToPlaylist());
+    const saved = onSubmit.mock.calls[0][0].config.options;
+    expect(saved.messages).toEqual([
+      { text: 'Second' },
+      { text: 'مرحبا\n世界', support: 'From us' },
+    ]);
+    cleanup();
+    renderConfig({ item: messagesItem(saved, 4) });
+    expect(text(1)).toHaveValue('مرحبا\n世界');
+    expect(screen.getByDisplayValue('From us')).toBeInTheDocument();
+    expect(button('common.save')).toBeDisabled();
+    fireEvent.click(button('playlists.editor.moveDown'));
+    fireEvent.click(button('common.remove'));
+    expect(text(0)).toHaveValue('مرحبا\n世界');
+    expect(button('common.save')).toBeEnabled();
+  });
+
+  it('recognizes a system widget registered around an existing custom slug', () => {
+    const item = messagesItem();
+    renderConfig({
+      item: {
+        ...item,
+        widget: {
+          ...item.widget,
+          slug: 'castmill-messages-123',
+          meta: { system_widget: 'messages' },
+        },
+      },
+    });
+    expect(text(0)).toBeVisible();
+  });
+
+  it('keeps saved settings even when they differ from the defaults', () => {
+    renderConfig({
+      item: messagesItem(
+        {
+          messages: [{ text: 'News' }],
+          background: 'image',
+          image: 42,
+          layout: 'centered',
+          photo_motion: false,
+          overlay: 'themed',
+        },
+        4
+      ),
+    });
+    expect(choice('layout', 'centered')).toBeChecked();
+    expect(choice('overlay', 'themed')).toBeChecked();
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+    expect(button('common.save')).toBeDisabled();
+    fireEvent.click(choice('layout', 'editorial'));
+    expect(button('common.save')).toBeEnabled();
+  });
+
+  it('bounds list size and duration and shows the computed total', () => {
+    renderConfig({
+      item: messagesItem({
+        messages: Array.from({ length: 10 }, (_, i) => ({ text: `${i}` })),
+      }),
+      store: {
+        i18n: {
+          t: (key: string, params?: { duration: string }) =>
+            params?.duration ?? key,
+          locale: () => 'en',
+        },
+      },
+    });
+    expect(addMessage()).toBeDisabled();
+    expect(screen.getByText('1:40')).toBeInTheDocument();
+    const seconds = screen.getByRole('spinbutton');
+    for (const value of ['4', '', '61']) {
+      edit(seconds, value);
+      expect(addToPlaylist()).toBeDisabled();
+      expect(
+        screen.getByText('playlists.messages.durationRange')
+      ).toBeInTheDocument();
+    }
+    edit(seconds, '5');
+    expect(addToPlaylist()).toBeEnabled();
+    expect(screen.getByText('0:50')).toBeInTheDocument();
+    edit(seconds, '60');
+    expect(screen.getByText('10:00')).toBeInTheDocument();
+  });
+
+  it('requires matching media and omits inactive refs without losing unsaved copy', () => {
+    const { onSubmit } = renderConfig({
+      item: messagesItem(),
+      store: {
+        i18n: { t: (key: string) => key, locale: () => 'en' },
+        permissions: { matrix: { medias: ['create'] } },
+      },
+    });
+    edit(text(0), 'New copy');
+    expect(choice('layout', 'editorial')).toBeChecked();
+    expect(screen.queryByRole('group', { name: 'overlay' })).toBeNull();
+    fireEvent.click(choice('background', 'image'));
+    expect(choice('overlay', 'subtle')).toBeChecked();
+    expect(screen.getByRole('checkbox')).toBeChecked();
+    fireEvent.click(choice('overlay', 'none'));
+    expect(addToPlaylist()).toBeDisabled();
+    const image = { id: 42, name: 'Image', mimetype: 'image/png', files: {} };
+    mediaUploadProps.current.onUpload(image);
+    expect(addToPlaylist()).toBeEnabled();
+    fireEvent.click(choice('background', 'video'));
+    expect(choice('overlay', 'none')).toBeChecked();
+    mediaUploadProps.current.onUpload(image);
+    expect(addToPlaylist()).toBeDisabled();
+    mediaUploadProps.current.onUpload({
+      ...image,
+      id: 24,
+      mimetype: 'video/mp4',
+    });
+    fireEvent.click(choice('theme', 'poster'));
+    expect(text(0)).toHaveValue('New copy');
+    fireEvent.click(addToPlaylist());
+    const { config, expandedOptions } = onSubmit.mock.calls[0][0];
+    expect(config.options).toEqual({
+      background: 'video',
+      layout: 'editorial',
+      overlay: 'none',
+      messages: [{ text: 'New copy' }],
+      theme: 'poster',
+      page_duration: 10,
+      video: 24,
+    });
+    expect(expandedOptions).not.toHaveProperty('image');
+    expect(expandedOptions.video.id).toBe(24);
+  });
+
+  it('reports measured density without blocking save and clears advice on edits', () => {
+    renderConfig({
+      item: messagesItem({
+        messages: [{ text: 'Hours' }, { text: 'Hours', support: 'Dense' }],
+      }),
+    });
+    const preview = screen.getByTestId('widget-view');
+    const report = (index: number, support: string, dense: boolean) =>
+      fireEvent(
+        preview,
+        new CustomEvent('castmill-message-density', {
+          bubbles: true,
+          detail: { index, text: 'Hours', support, dense },
+        })
+      );
+    report(1, 'Stale', true);
+    expect(screen.queryByText('playlists.messages.dense')).toBeNull();
+    report(1, 'Dense', true);
+    expect(
+      screen.getByText('playlists.messages.dense').closest('fieldset')
+    ).toContainElement(text(1));
+    report(1, 'Dense', false);
+    expect(screen.queryByText('playlists.messages.dense')).toBeNull();
+    report(0, '', true);
+    expect(screen.getByText('playlists.messages.dense')).toBeInTheDocument();
+    expect(addToPlaylist()).toBeEnabled();
+    edit(text(0), 'Revised');
+    expect(screen.queryByText('playlists.messages.dense')).toBeNull();
+  });
+});
 
 describe('WidgetConfig errors', () => {
   it('only renders a validation error while the field is invalid', () => {

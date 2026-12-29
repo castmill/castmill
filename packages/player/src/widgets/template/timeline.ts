@@ -65,7 +65,7 @@ export class Timeline implements TimelineBasic {
 
   private playbackDurationProvider?: () => number;
 
-  // Any item has repeat enabled.
+  // A repeating background must not prevent foreground content wrapping.
   private hasRepeat: boolean = false;
 
   constructor(
@@ -389,7 +389,7 @@ export class Timeline implements TimelineBasic {
   }
 
   add(item: TimelineItem) {
-    if (item.repeat) {
+    if (item.repeat && !item.decorative) {
       this.hasRepeat = true;
     }
     this.items.push(item);
@@ -447,8 +447,8 @@ export class Timeline implements TimelineBasic {
 
     this.nextEndTick = 0;
     this.hasRepeat =
-      this.items.some((item) => item.repeat) ||
-      [...this.playing].some((item) => item.repeat);
+      this.items.some((item) => item.repeat && !item.decorative) ||
+      [...this.playing].some((item) => item.repeat && !item.decorative);
   }
 
   isPlaying(item: TimelineItem) {

@@ -23,6 +23,7 @@ import { TimelineWidget } from '../timeline-widget';
 import { render } from 'solid-js/web';
 import { Template, TemplateComponent } from './template';
 import { TemplateConfig } from './binding';
+import { notifyFontMetricsChanged } from './font-events';
 import { JsonWidget, JsonWidgetFont } from '../../interfaces';
 import { resolveServerUrl } from '../../utils';
 import { JsonWidgetConfig } from '../../interfaces/json-widget-config.interface';
@@ -65,6 +66,7 @@ export class TemplateWidget extends TimelineWidget {
   private template: TemplateComponent;
   private config: TemplateConfig;
   private displayDuration?: number;
+  private messagePageMs?: number;
   private lastRuntimeDuration?: number;
   /** How long the playlist item shows this widget, when the item fixes it. */
   private itemDuration?: number;
@@ -126,10 +128,24 @@ export class TemplateWidget extends TimelineWidget {
       this.config
     );
 
-    // Check for display_duration or duration option and set timeline duration
-    // This prevents animations from looping when a fixed duration is specified
-    const durationOption =
-      opts.config.options?.display_duration ?? opts.config.options?.duration;
+    const options = opts.config.options;
+    // Keep the shared photo motion and video on the full message sequence,
+    // even before media metadata or the first page is ready.
+    if (
+      (opts.widget.slug === 'messages' ||
+        opts.widget.meta?.system_widget === 'messages') &&
+      (!opts.widget.scope || opts.widget.scope === 'system') &&
+      Array.isArray(options?.messages) &&
+      options.messages.length
+    ) {
+      this.messagePageMs = Number(options.page_duration ?? 10) * 1000;
+      this.displayDuration = Math.round(
+        options.messages.length * this.messagePageMs
+      );
+      this.timeline.setDuration(this.displayDuration);
+      return;
+    }
+    const durationOption = options?.display_duration ?? options?.duration;
     if (typeof durationOption === 'number' && durationOption > 0) {
       this.displayDuration = durationOption * 1000; // Convert seconds to ms
       this.timeline.setDuration(this.displayDuration);
@@ -248,12 +264,14 @@ export class TemplateWidget extends TimelineWidget {
     return from(this.opts.fonts).pipe(
       mergeMap((font) => {
         const fontUrl = resolveServerUrl(font.url, baseUrl);
-        return from(this.resourceManager.getMedia(fontUrl)).pipe(
+        const loading = from(this.resourceManager.getMedia(fontUrl)).pipe(
           mergeMap((url) => {
+            if (this.fontFaces !== fontFaces) return of('font:cancelled');
             if (!fontFaces[font.name]) {
               fontFaces[font.name] = this.loadFont(
                 font.name,
-                url || fontUrl
+                url || fontUrl,
+                fontFaces
               ).catch((error) => {
                 delete fontFaces[font.name];
                 throw error;
@@ -265,19 +283,33 @@ export class TemplateWidget extends TimelineWidget {
           // the fallback families of its CSS instead.
           catchError((error) => {
             if (!font.optional) throw error;
-            console.warn(`Optional font ${font.name} failed to load`, error);
+            if (this.fontFaces === fontFaces) {
+              console.warn(`Optional font ${font.name} failed to load`, error);
+            }
             return of('font:optional-failed');
           })
         );
+        if (font.optional) {
+          loading.subscribe();
+          return of('font:optional-loading');
+        }
+        return loading;
       })
     );
   }
 
-  private loadFont(name: string, url: string) {
+  private loadFont(
+    name: string,
+    url: string,
+    fontFaces: { [key: string]: Promise<FontFace> }
+  ) {
     const fontFace = new FontFace(name, `url(${url})`);
 
     return fontFace.load().then((loadedFace) => {
-      (document.fonts as any).add(loadedFace);
+      if (this.fontFaces === fontFaces) {
+        (document.fonts as any).add(loadedFace);
+        notifyFontMetricsChanged();
+      }
       return loadedFace;
     });
   }
@@ -318,10 +350,12 @@ export class TemplateWidget extends TimelineWidget {
     const fontFaces = this.fontFaces;
     this.fontFaces = {};
     const fontFaceSet = document.fonts;
-    await Promise.all(
+    void Promise.all(
       Object.keys(fontFaces).map((name) =>
         fontFaces[name].then(
-          (face) => (fontFaceSet as any).delete(face),
+          (face) => {
+            if ((fontFaceSet as any).delete(face)) notifyFontMetricsChanged();
+          },
           // Font load failures are reported by load(); no face was added.
           () => undefined
         )
@@ -391,11 +425,18 @@ export class TemplateWidget extends TimelineWidget {
 
   /**
    * The frame a paused preview shows for `offset`: the template's
-   * `previewTime` when parked at the start of the item, else `offset`.
+   * `previewTime` when parked at the start of the item or message.
    */
   private previewFrame(offset: number): number {
     const show = this.opts.globals.showPreviewFrames;
-    if (offset !== 0 || !(typeof show === 'function' ? show() : show)) {
+    const page = this.messagePageMs;
+    if (
+      offset !== 0 &&
+      (!page || Math.round(Math.round(offset / page) * page) !== offset)
+    ) {
+      return offset;
+    }
+    if (!(typeof show === 'function' ? show() : show)) {
       return offset;
     }
     const time = this.opts.widget.template.previewTime;
@@ -403,7 +444,7 @@ export class TemplateWidget extends TimelineWidget {
     // The item's own length, not the content's: entrances alone may end
     // long before a fixed-length item does.
     const duration = this.itemDuration || this.duration();
-    return duration > 0 && time >= duration ? offset : time;
+    return duration > 0 && offset + time >= duration ? offset : offset + time;
   }
 
   seek(offset: number): Observable<[number, number]> {

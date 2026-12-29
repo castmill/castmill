@@ -1,6 +1,7 @@
 import {
   Component,
   For,
+  batch,
   createEffect,
   createMemo,
   createSignal,
@@ -73,6 +74,15 @@ import {
 import { LayoutEditor } from '../../common/components/layout-editor';
 import { LayoutRefEditor } from '../../common/components/layout-ref-editor';
 import { MediaUpload } from './media-upload';
+import { MessagesEditor } from './messages-editor';
+import {
+  isMessagesWidget,
+  messagesDuration,
+  validMessageMedia,
+  validMessages,
+  validPageDuration,
+  type Message,
+} from '../utils/messages';
 
 /**
  * WidgetConfig
@@ -735,8 +745,17 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
   });
 
   const rawOptionsSchema = props.item.widget.options_schema || {};
+  const messagesWidget = isMessagesWidget(props.item.widget);
 
   const schemaEntries = normalizeSchemaEntries(rawOptionsSchema);
+  if (messagesWidget) {
+    // Keep text motion with typography, before the media controls.
+    const motion = schemaEntries.findIndex(([key]) => key === 'motion');
+    const background = schemaEntries.findIndex(([key]) => key === 'background');
+    if (background >= 0 && motion > background) {
+      schemaEntries.splice(background, 0, ...schemaEntries.splice(motion, 1));
+    }
+  }
   const textOverridesEnabled = supportsTextOverrides(props.item.widget);
   const showTextOverrides = shouldShowTextOverrides(
     props.item.widget,
@@ -783,9 +802,55 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
   const originalOptions = setDefaultOptions(
     copyOptions(props.item.config.options || {})
   );
+  if (messagesWidget) {
+    const entries = originalOptions.messages;
+    originalOptions.messages =
+      Array.isArray(entries) && entries.length
+        ? entries.map((entry) => ({
+            text: typeof entry?.text === 'string' ? entry.text : '',
+            ...(typeof entry?.support === 'string' && {
+              support: entry.support,
+            }),
+          }))
+        : [{ text: '' }];
+  }
 
   const [widgetOptions, setWidgetOptions] =
     createSignal<OptionsDict>(originalOptions);
+
+  const [messageIndex, setMessageIndex] = createSignal(0, { equals: false });
+  const [denseMessages, setDenseMessages] = createSignal(new Set<number>());
+  if (messagesWidget) {
+    createEffect(on(widgetOptions, () => setDenseMessages(new Set<number>())));
+  }
+  const watchDensity = (stage: HTMLDivElement) => {
+    if (!messagesWidget) return;
+    const onDensity = (event: Event) => {
+      const { index, text, support, dense } = (
+        event as CustomEvent<{
+          index: number;
+          text: string;
+          support: string;
+          dense: boolean;
+        }>
+      ).detail;
+      const entries = widgetOptions().messages as Message[];
+      const entry = entries[index];
+      if (!entry || entry.text !== text || (entry.support ?? '') !== support)
+        return;
+      setDenseMessages((previous) => {
+        if (previous.has(index) === dense) return previous;
+        const next = new Set(previous);
+        if (dense) next.add(index);
+        else next.delete(index);
+        return next;
+      });
+    };
+    stage.addEventListener('castmill-message-density', onDensity);
+    onCleanup(() =>
+      stage.removeEventListener('castmill-message-density', onDensity)
+    );
+  };
 
   createEffect(() => {
     const processedMedias = props.processedMedias?.();
@@ -928,9 +993,18 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
   const checkFormValidity = () => {
     const entries = schemaEntries;
     const options = widgetOptions();
+    if (messagesWidget && !validMessages(options)) return false;
 
     for (const [key, schema] of entries) {
       if (!isFieldVisible(schema, entries, options)) continue;
+      if (
+        messagesWidget &&
+        typeof schema === 'object' &&
+        'enum' in schema &&
+        Array.isArray(schema.enum) &&
+        !schema.enum.some((value) => value === options[key])
+      )
+        return false;
 
       // Check layout-ref fields have all zones assigned
       const fieldType = getFormType(schema);
@@ -998,7 +1072,13 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
       case 'text':
         break;
       case 'number':
-        if (isNaN(value)) {
+        if (
+          messagesWidget &&
+          key === 'page_duration' &&
+          !validPageDuration(value)
+        ) {
+          errorMessage = t('playlists.messages.durationRange');
+        } else if (isNaN(value)) {
           errorMessage = 'This field must be a number';
         } else if (fieldAttrs.min && value < fieldAttrs.min) {
           errorMessage = `This field must be greater than ${fieldAttrs.min}`;
@@ -1182,6 +1262,26 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
       | ListFieldAttributes
   ) {
     const type = getType(schema);
+    if (messagesWidget && key === 'messages') {
+      return (
+        <MessagesEditor
+          label={translateWidgetOptionLabel(key, key)}
+          messages={widgetOptions().messages as Message[]}
+          duration={messagesDuration(widgetOptions())}
+          selected={messageIndex()}
+          dense={denseMessages()}
+          t={t}
+          onPreview={setMessageIndex}
+          onChange={(messages, index) => {
+            batch(() => {
+              setMessageIndex(index);
+              setWidgetOptions({ ...widgetOptions(), messages });
+              setIsFormModified(true);
+            });
+          }}
+        />
+      );
+    }
     switch (type) {
       case 'text':
       case 'number':
@@ -1198,6 +1298,7 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
             label={translateWidgetOptionLabel(key, fieldSchema.title || key)}
             id={key}
             type={type}
+            step={messagesWidget && key === 'page_duration' ? 'any' : undefined}
             value={normalizeFormValue(formValue)}
             placeholder={translateWidgetOptionPlaceholder(
               key,
@@ -1229,6 +1330,49 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
         };
         const enumOptions = enumSchema.enum || [];
         const currentValue = getValue(key, enumSchema) as string;
+
+        if (messagesWidget) {
+          return (
+            <fieldset class="message-options">
+              <legend>{translateWidgetOptionLabel(key, key)}</legend>
+              <div class="message-choices">
+                <For each={enumOptions}>
+                  {(option) => (
+                    <label>
+                      <input
+                        type="radio"
+                        name={key}
+                        value={option}
+                        checked={widgetOptions()[key] === option}
+                        onChange={() => {
+                          setWidgetOptions({
+                            ...widgetOptions(),
+                            [key]: option,
+                          });
+                          setIsFormModified(true);
+                        }}
+                      />
+                      <span>
+                        <Show when={key === 'theme'}>
+                          <i aria-hidden="true" data-palette={option} />
+                        </Show>
+                        {translateWidgetOptionValue(key, option)}
+                      </span>
+                    </label>
+                  )}
+                </For>
+              </div>
+              <Show when={key === 'overlay' || key === 'motion'}>
+                <div class="description">
+                  {translateWidgetOptionDescription(
+                    key,
+                    enumSchema.description
+                  )}
+                </div>
+              </Show>
+            </fieldset>
+          );
+        }
 
         return (
           <div class="form-item-wrapper">
@@ -1329,6 +1473,13 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
                     />
                   )}
                 </For>
+                <Show
+                  when={messagesWidget && !validMessageMedia(widgetOptions())}
+                >
+                  <div class="error" role="alert">
+                    {placeholderText}
+                  </div>
+                </Show>
                 <Show when={canUploadMedias()}>
                   <MediaUpload
                     store={props.store}
@@ -1812,7 +1963,7 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
             </Show>
           </div>
         </Show>
-        <div class="preview-stage">
+        <div class="preview-stage" ref={watchDensity}>
           <EditableTextStage
             active={editingTexts()}
             overrides={overrides()}
@@ -1832,6 +1983,7 @@ export const WidgetConfig: Component<WidgetConfigProps> = (props) => {
               baseUrl={props.baseUrl}
               socket={props.store.socket}
               paused={editingTexts()}
+              messageIndex={messagesWidget ? messageIndex() : undefined}
               fallbackAspectRatio={props.aspectRatio}
             />
           </EditableTextStage>

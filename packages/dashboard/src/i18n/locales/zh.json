@@ -1090,6 +1090,13 @@
     }
   },
   "playlists": {
+    "messages": {
+      "text": "消息",
+      "support": "补充说明（可选）",
+      "add": "添加消息",
+      "dense": "此消息滚动过快。请拆分消息或延长每条消息的显示时间。",
+      "durationRange": "请输入 5 到 60 秒之间的时长。"
+    },
     "title": "播放列表",
     "addPlaylist": "添加播放列表",
     "createNewPlaylist": "创建新播放列表",

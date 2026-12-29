@@ -187,7 +187,10 @@ defmodule Castmill.Resources do
     merged_options = Map.merge(original_options, resolved_refs)
 
     # Drop the :widget key from widget_config
-    sanitized_widget = Castmill.Widgets.sanitize_widget_assets(item.widget_config.widget)
+    sanitized_widget =
+      item.widget_config.widget
+      |> Castmill.Widgets.sanitize_widget_assets()
+      |> Map.put(:scope, Castmill.Widgets.scope(item.widget_config.widget))
 
     modified_widget_config = Map.drop(item.widget_config, [:widget])
 
@@ -1160,6 +1163,8 @@ defmodule Castmill.Resources do
     Update a Playlist item
   """
   def update_playlist_item(%PlaylistItem{} = playlist_item, attrs) do
+    attrs = Castmill.Widgets.Messages.protect_timing(playlist_item, attrs)
+
     playlist_item
     |> PlaylistItem.changeset(attrs)
     |> Repo.update()
@@ -1219,6 +1224,11 @@ defmodule Castmill.Resources do
              :ok <- link_playlist_items(prev_item, item) do
           # Return both item and widget_config_id for the frontend
           # Use Map.put since PlaylistItem struct doesn't have widget_config_id field
+          item =
+            if widget_config.derived_duration,
+              do: %{item | duration: widget_config.derived_duration, offset: 0},
+              else: item
+
           Map.put(item, :widget_config_id, widget_config.id)
         else
           {:error, reason} -> Repo.rollback(reason)
