@@ -861,7 +861,7 @@ defmodule Castmill.Accounts do
   # dashboard language, also used for emails that are localized.
   @preference_values %{
     "theme" => ["light", "dark"],
-    "locale" => ~w(en es sv de fr zh ar ko ja)
+    "locale" => ~w(en es sv de fr zh ar ko ja he)
   }
   @preference_keys Map.keys(@preference_values)
 

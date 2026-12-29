@@ -15,8 +15,9 @@ interface LanguageSelectorProps {
   onLanguageChange?: (locale: Locale) => void;
 }
 
-// Flag emoji mapping for each language
-const LANGUAGE_FLAGS: Record<string, string> = {
+// Flag emoji for each supported language. Typed by `Locale`, so a language
+// added to SUPPORTED_LOCALES without a flag fails to compile.
+export const LANGUAGE_FLAGS: Record<Locale, string> = {
   en: '🇬🇧',
   es: '🇪🇸',
   sv: '🇸🇪',
@@ -26,6 +27,7 @@ const LANGUAGE_FLAGS: Record<string, string> = {
   ar: '🇸🇦',
   ko: '🇰🇷',
   ja: '🇯🇵',
+  he: '🇮🇱',
 };
 
 const LanguageSelector: Component<LanguageSelectorProps> = (props) => {
