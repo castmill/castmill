@@ -283,10 +283,12 @@ describe('Device programming queue', () => {
       },
     });
     let finish!: () => void;
+    let finishOptional!: () => void;
     const cacheMedia = vi.fn(
       (url: string) =>
         new Promise<void>((resolve) => {
           if (url === 'shared') finish = resolve;
+          if (url === 'missing') finishOptional = resolve;
         })
     );
     internals.resourceManager = { cacheMedia };
@@ -295,6 +297,7 @@ describe('Device programming queue', () => {
       .cachePlaylistMedias({
         items: [
           item('missing', true),
+          item('obsolete', true),
           item('shared', true),
           item('shared', false),
         ],
@@ -302,10 +305,16 @@ describe('Device programming queue', () => {
       .then(() => (done = true));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(done).toBe(false);
-    expect(cacheMedia).toHaveBeenCalledWith('missing');
-    expect(cacheMedia).toHaveBeenCalledTimes(2);
+    expect(cacheMedia.mock.calls).toEqual([['shared']]);
     finish();
     await queued;
+    expect(cacheMedia.mock.calls).toEqual([['shared'], ['missing']]);
+    internals.clearPlayback();
+    await internals.cachePlaylistMedias({ items: [item('new', true)] });
+    expect(cacheMedia).toHaveBeenCalledTimes(2);
+    finishOptional();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(cacheMedia.mock.calls).toEqual([['shared'], ['missing'], ['new']]);
   });
 
   it('waits for both default and poster files of required media', async () => {

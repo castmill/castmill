@@ -62,6 +62,7 @@ const media = (type) => ({
     ...(type === 'video'
       ? { muted: true, loop: true }
       : {
+          retryOptional: true,
           motion: select(
             'options.photo_motion',
             { true: { effect: 'ken-burns', scale: 1.07 } },

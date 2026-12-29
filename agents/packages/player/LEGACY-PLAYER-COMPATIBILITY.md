@@ -68,8 +68,9 @@ when rendered.
 
 For decorative backgrounds, pair `"optional_playback": true` on the media
 reference with `"optional": true` on the video component. The device prefetches
-the poster variant without waiting for it; required references still take
-precedence for the same file. Optional video reports ready immediately, joins
+the poster variant one background at a time after required prefetches finish.
+Changing channels drops queued backgrounds; a native write in progress finishes.
+Optional video reports ready immediately, joins
 the foreground timeline at its current position, and never sets its duration.
 Required videos can reclaim a decorative decoder even while it is playing.
 Let the WebOS controller complete native file recovery before treating a

@@ -144,13 +144,28 @@ defmodule Castmill.Repo.Migrations.AddMessagesWidget do
   end
 
   def down do
-    repo().delete_all(
+    widgets =
       from(w in "widgets",
         where:
           w.is_system and w.icon == "/widgets/messages/icon.svg" and
-            (w.slug == "messages" or fragment("?->>'system_widget' = 'messages'", w.meta))
+            (w.slug == "messages" or fragment("?->>'system_widget' = 'messages'", w.meta)),
+        select: w.id
       )
-    )
+
+    # Cascading widget deletion drops the config, not the linked playlist item.
+    items =
+      from(i in "playlists_items",
+        join: c in "widgets_config",
+        on: c.playlist_item_id == i.id,
+        where: c.widget_id in subquery(widgets),
+        select: {i.playlist_id, i.id}
+      )
+
+    for {playlist_id, item_id} <- repo().all(items) do
+      {:ok, {:ok, _}} = Castmill.Resources.remove_item_from_playlist(playlist_id, item_id)
+    end
+
+    repo().delete_all(from(w in "widgets", where: w.id in subquery(widgets)))
   end
 
   defp option(label, description), do: %{"label" => label, "description" => description}

@@ -53,6 +53,37 @@ defmodule Castmill.Widgets.MessagesWidgetTest do
     assert restored.translations == widget.translations
   end
 
+  test "rollback unlinks first, adjacent and last Messages items", %{widget: widget} do
+    org = organization_fixture(%{network_id: network_fixture().id})
+    playlist = playlist_fixture(%{organization_id: org.id})
+    other = widget_fixture()
+
+    add = fn prev, w ->
+      options = if w == widget, do: %{"messages" => @copy}, else: %{}
+      {:ok, item} = Resources.insert_item_into_playlist(playlist.id, prev, w.id, 0, 1000, options)
+      item.id
+    end
+
+    first = add.(nil, widget)
+    a = add.(first, other)
+    middle = add.(a, widget)
+    b = add.(add.(middle, widget), other)
+    add.(b, widget)
+
+    migrate(:backward, :down)
+
+    assert [
+             %{id: ^a, prev_item_id: nil, next_item_id: ^b},
+             %{id: ^b, prev_item_id: ^a, next_item_id: nil}
+           ] =
+             Resources.get_playlist_items(playlist.id)
+
+    assert Repo.aggregate(
+             from(i in Castmill.Resources.PlaylistItem, where: i.playlist_id == ^playlist.id),
+             :count
+           ) == 2
+  end
+
   test "an installed package keeps its slug and the system widget still owns its timing" do
     migrate(:backward, :down)
     network = network_fixture()

@@ -58,6 +58,7 @@
         },
         "size": "cover",
         "optional": true,
+        "retryOptional": true,
         "motion": {
           "switch": {
             "key": "options.photo_motion",

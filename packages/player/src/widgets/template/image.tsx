@@ -42,6 +42,8 @@ export interface ImageComponentOptions {
    * tried again this session.
    */
   optional?: boolean;
+  /** Retry a library background with backoff instead of skipping it for the session. */
+  retryOptional?: boolean;
 }
 
 const DEFAULT_IMAGE_DURATION = 10000;
@@ -109,6 +111,7 @@ export class ImageComponent implements TemplateComponent {
       optional:
         String(resolveOption(opts.optional, config, context, globals)) ===
         'true',
+      retryOptional: opts.retryOptional === true,
     };
   }
 }
@@ -259,7 +262,8 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
       reportReady();
     };
     const optional = !!props.opts.optional;
-    if (optional && failedOptionalImages.has(sourceUrl)) {
+    const skipOnFailure = optional && !props.opts.retryOptional;
+    if (skipOnFailure && failedOptionalImages.has(sourceUrl)) {
       giveUp();
       return;
     }
@@ -307,6 +311,7 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
           }
           if (currentLoad !== loadId) return;
           pending = undefined;
+          setFailed(false);
           loading.release();
           preparation = undefined;
           if (retries) props.globals.setPlaybackBlocked?.(loadBlock);
@@ -322,14 +327,17 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
             props.globals.reportError?.({ category: 'media-load', error });
           }
           if (optional) {
-            failedOptionalImages.add(sourceUrl);
             giveUp();
-            return;
+            if (skipOnFailure) {
+              failedOptionalImages.add(sourceUrl);
+              return;
+            }
+          } else {
+            props.globals.setPlaybackBlocked?.(loadBlock, {
+              category: 'media-load',
+              error,
+            });
           }
-          props.globals.setPlaybackBlocked?.(loadBlock, {
-            category: 'media-load',
-            error,
-          });
           // The image may become available later, e.g. when a player that
           // started offline reconnects. Without a retry the item stays
           // blocked, which leaves a single-item playlist blank.

@@ -386,6 +386,9 @@ export class Device extends EventEmitter {
   private channels: Channel[] = [];
   private channelIndex = 0;
   private channelGeneration = 0; // Incremented when channels change, used to invalidate in-flight operations
+  private optionalMediaQueue = new Set<string>();
+  private optionalMediaActive = false;
+  private pendingPlaylistCaches = 0;
   private initialChannelsLoad?: Promise<void>;
   private channelSync?: Promise<void>;
   private channelSyncQueued = false;
@@ -1149,6 +1152,7 @@ export class Device extends EventEmitter {
 
   async stop() {
     this.closing = true;
+    this.optionalMediaQueue.clear();
     this.controlConnection?.stop();
     this.cancelLogin?.();
     clearTimeout(this.osUpdateRetry);
@@ -1235,6 +1239,7 @@ export class Device extends EventEmitter {
    * options, and for a bounded time the fixed media of the widget templates.
    */
   private async cachePlaylistMedias(playlist: JsonPlaylist) {
+    const generation = this.channelGeneration;
     const options = new Set<string>();
     const templates = new Set<string>();
     const optional = new Set<string>();
@@ -1253,16 +1258,17 @@ export class Device extends EventEmitter {
       );
     });
 
-    // Queue optional backgrounds without waiting, unless another item
-    // already needs that same file for playback.
+    // Required files take precedence, including ones queued by another playlist.
     options.forEach((url) => {
       templates.delete(url);
       optional.delete(url);
+      this.optionalMediaQueue.delete(url);
     });
-    templates.forEach((url) => optional.delete(url));
-    void this.cacheMedias(optional).catch(() => {
-      this.logger.error('Unable to cache optional widget media');
+    templates.forEach((url) => {
+      optional.delete(url);
+      this.optionalMediaQueue.delete(url);
     });
+    this.pendingPlaylistCaches++;
 
     // Template media are also cached when shown, so a slow host must not
     // keep the playlist from starting.
@@ -1277,8 +1283,37 @@ export class Device extends EventEmitter {
     ]);
     try {
       await Promise.all([this.cacheMedias(options), templateMedias]);
+      if (!this.closing && generation === this.channelGeneration) {
+        optional.forEach((url) => this.optionalMediaQueue.add(url));
+      }
     } finally {
       clearTimeout(timeout);
+      this.pendingPlaylistCaches--;
+      void this.prefetchOptionalMedia();
+    }
+  }
+
+  private async prefetchOptionalMedia() {
+    if (this.optionalMediaActive) return;
+    this.optionalMediaActive = true;
+    try {
+      // Native cache writes cannot be aborted. Let at most one finish after
+      // a channel change and discard the remaining work on queue reset.
+      while (
+        !this.closing &&
+        !this.pendingPlaylistCaches &&
+        this.optionalMediaQueue.size
+      ) {
+        const url = this.optionalMediaQueue.values().next().value!;
+        this.optionalMediaQueue.delete(url);
+        try {
+          await this.resourceManager?.cacheMedia(url);
+        } catch {
+          this.logger.error('Unable to cache optional widget media');
+        }
+      }
+    } finally {
+      this.optionalMediaActive = false;
     }
   }
 
@@ -1746,6 +1781,7 @@ export class Device extends EventEmitter {
     if (this.automationPlayback?.interrupted) {
       // Keep the interruption; programming restarts fresh after it.
       this.channelGeneration++;
+      this.optionalMediaQueue.clear();
       this.automationPlayback.invalidateResume();
       return;
     }
@@ -1754,6 +1790,7 @@ export class Device extends EventEmitter {
 
   private clearPlayback() {
     this.channelGeneration++;
+    this.optionalMediaQueue.clear();
     const currentLayer = this.player?.getCurrentLayer?.();
     this.player?.clear();
 

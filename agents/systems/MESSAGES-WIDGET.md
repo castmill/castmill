@@ -46,6 +46,8 @@ and shows a settled frame when a paused preview seeks to a page boundary.
   on the supporting line. Overflow scrolling, `photo_motion` and muted video
   are independent of this setting.
 - A single optional cover image or looping video sits behind the paginator.
+  `retryOptional` retries failed library photos with backoff without blocking
+  the message. RSS photos retain their session-wide failure policy.
   With media selected, `themed` applies the original full-frame gradient.
   `none` leaves the media untouched. `subtle` adds neutral shading at the
   center or along the lower edge for Editorial, white for Paper and black

@@ -43,7 +43,8 @@
         "autozoom",
         "duration",
         "motion",
-        "optional"
+        "optional",
+        "retryOptional"
       ],
       "requiresOpts": true,
       "animations": true

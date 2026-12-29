@@ -197,6 +197,53 @@ describe('TemplateWidget.show', () => {
     }
   });
 
+  it('recovers an optional library photo after an outage without blocking the message', async () => {
+    const url = 'https://example.com/library.jpg';
+    const getMedia = spy(async () => url);
+    const blocked = spy();
+    let online = false;
+    globals.Image = class {
+      onload?: () => void;
+      onerror?: () => void;
+      set src(value: string) {
+        if (value) (online ? this.onload : this.onerror)?.();
+      }
+    };
+    const widget = new TemplateWidget({ getMedia } as any, {
+      widget: {
+        name: 'photo',
+        template: {
+          type: 'image',
+          opts: { url, optional: true, retryOptional: true },
+        },
+      } as any,
+      config: { options: {}, data: {} } as any,
+      globals: { target: 'poster', setPlaybackBlocked: blocked },
+    });
+    const clock = useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const onReady = spy();
+    const root = dom.window.document.getElementById('root');
+    const subscription = widget.show(root, 0).subscribe(onReady);
+    try {
+      await clock.tickAsync(4999);
+      const photo = root.querySelector('[data-component=image]');
+      expect(photo.style.backgroundImage).to.equal('');
+      expect(onReady.calledOnce).to.equal(true);
+      expect(getMedia.calledOnce).to.equal(true);
+      online = true;
+      await clock.tickAsync(1);
+      expect(photo.style.backgroundImage).to.contain(url);
+      await clock.tickAsync(60000);
+      expect(getMedia.calledTwice).to.equal(true);
+      expect(blocked.args.some(([, reason]) => !!reason)).to.equal(false);
+      expect(onReady.calledOnce).to.equal(true);
+    } finally {
+      subscription.unsubscribe();
+      await widget.unload();
+      clock.restore();
+    }
+  });
+
   it('reports an image ready from its original source after five seconds of waiting for the cache', async () => {
     const sourceUrl = 'https://example.com/original.png';
     const cachedUrl = 'https://example.com/cached.png';
