@@ -50,7 +50,10 @@ export class TimerManager {
       const wasOff = await this.isTimerOff();
       this.appliedSchedule = undefined;
       await this.setTimers(timers);
-      this.appliedSchedule = key;
+      // A software fallback is provisional: retry native timers on rejoin.
+      if (!this.integration.setTimers || this.mode === 'hardware') {
+        this.appliedSchedule = key;
+      }
       return wasOff !== (await this.isTimerOff());
     };
     this.pendingSchedule = this.pendingSchedule.then(apply, apply);
@@ -133,16 +136,42 @@ export class TimerManager {
   async setTimers(timers: Timers): Promise<void> {
     let hardware = false;
     if (this.integration.setTimers) {
+      this.dispose();
       try {
         await this.integration.setTimers(timers);
         hardware = true;
       } catch (error) {
-        console.warn('Hardware setTimers failed, using fallback:', error);
+        console.warn(
+          'Hardware setTimers failed, clearing native timers:',
+          error
+        );
+        try {
+          // A failed rebuild can leave native alarms active. Read the device
+          // directly: getTimers() here could return cached software timers.
+          await this.integration.setTimers({ on: [], off: [] });
+          const remaining = await this.integration.getTimers?.();
+          if (
+            !Array.isArray(remaining?.on) ||
+            !Array.isArray(remaining?.off) ||
+            remaining.on.length ||
+            remaining.off.length
+          ) {
+            throw new Error('Could not verify hardware timer cleanup');
+          }
+        } catch (cleanupError) {
+          // A previous fallback must not resume alongside partial native
+          // alarms, even after an offline restart.
+          await this.restoreMode();
+          if (this.appliedMode === 'software') {
+            this.appliedMode = undefined;
+            await this.integration.setSetting('TIMERS', '');
+          }
+          throw cleanupError;
+        }
       }
     }
 
     this.appliedMode = hardware ? 'hardware' : 'software';
-    if (hardware) this.dispose();
     const stored = this.integration.setTimers
       ? { ...timers, appliedMode: this.appliedMode }
       : timers;

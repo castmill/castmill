@@ -3,6 +3,7 @@ const WINDOW = 30 * 24 * 60;
 const CHUNK = 360;
 const PREFIX = 'castmill.history.v1:';
 const SENSORS = PREFIX + 'sensors';
+const SENT = PREFIX + 'sent';
 // UTF-16 keys + values, leaving room for a replacement chunk and metadata.
 const BUDGET = 448 * 1024;
 const CHUNK_LIMIT = 48 * 1024;
@@ -51,11 +52,17 @@ const key = (base: number) => PREFIX + base;
 const offsets = (object: object) => Object.keys(object).map(Number);
 const spaces = (length: number) => Array(length + 1).join(' ');
 
-function compact(chunk: Chunk, width: 60 | 360) {
+function compact(chunk: Chunk, width: 60 | 360, sentThrough: number) {
   const samples: Chunk['samples'] = {};
   for (const offset of offsets(chunk.samples)) {
     const [minutes, metrics] = chunk.samples[offset];
     const at = floor(offset, width);
+    // A server may already have any sent slot, even after a lost ACK and
+    // restart. Keep that whole target window at its original resolution.
+    if (at < sentThrough) {
+      samples[offset] = chunk.samples[offset];
+      continue;
+    }
     const [, result] = (samples[at] ??= [
       Math.max(minutes, width) as 60 | 360,
       {},
@@ -132,8 +139,12 @@ export class HistoryQueue {
   private incomplete = false;
   private lastMinute?: number;
   private pinned = new Set<number>();
+  private sentThrough = 0;
 
-  constructor(private identity: string) {
+  constructor(
+    private identity: string,
+    private clockTrusted: () => boolean = () => true
+  ) {
     try {
       const storage = window.localStorage;
       if (identity.length > 2048) throw Error();
@@ -145,6 +156,10 @@ export class HistoryQueue {
         if (!name || name.indexOf(PREFIX) !== 0 || name === PREFIX) continue;
         const base = Number(name.slice(PREFIX.length));
         const text = storage.getItem(name);
+        if (same && name === SENT && Number.isSafeInteger(Number(text))) {
+          this.sentThrough = Number(text);
+          continue;
+        }
         if (same && name === SENSORS && text && text.length <= 2560) {
           try {
             const { temps, fans }: SensorSlots = JSON.parse(text);
@@ -196,6 +211,7 @@ export class HistoryQueue {
     try {
       this.storage?.removeItem(PREFIX);
       this.storage?.removeItem(SENSORS);
+      this.storage?.removeItem(SENT);
     } catch {
       /* Storage may be disabled at runtime. */
     }
@@ -255,12 +271,18 @@ export class HistoryQueue {
     for (const base of bases) {
       if (this.pinned.has(base)) continue;
       const chunk = this.chunks.get(base)!;
-      if (base + CHUNK <= minute - WINDOW) this.remove(base);
+      if (this.clockTrusted() && base + CHUNK <= minute - WINDOW)
+        this.remove(base);
       else if (
+        this.clockTrusted() &&
         base + CHUNK <= minute - 48 * 60 &&
-        offsets(chunk.samples).some((at) => chunk.samples[at][0] === 5)
+        offsets(chunk.samples).some(
+          (at) =>
+            base + floor(at, 60) >= this.sentThrough &&
+            chunk.samples[at][0] === 5
+        )
       ) {
-        compact(chunk, 60);
+        compact(chunk, 60, this.sentThrough - base);
         this.save(base, chunk);
       }
     }
@@ -272,12 +294,13 @@ export class HistoryQueue {
         if (!chunk) continue;
         if (action === 'compact') {
           if (
+            base < this.sentThrough ||
             base + CHUNK > minute ||
             !Object.keys(chunk.samples).length ||
             chunk.samples[0]?.[0] === CHUNK
           )
             continue;
-          compact(chunk, 360);
+          compact(chunk, 360, this.sentThrough - base);
         } else if (action === 'metrics') {
           if (!Object.keys(chunk.samples).length) continue;
           chunk.samples = {};
@@ -391,14 +414,21 @@ export class HistoryQueue {
         }
         changed.set(base, source);
       }
-      const slot = n === from ? floor(index, 5) : index;
+      const slot =
+        n === first
+          ? offsets(source.samples).find(
+              (at) => at <= index && index < at + source.samples[at][0]
+            )
+          : index;
+      if (slot === undefined) continue;
       const sample = source.samples[slot];
-      if (sample && (floor(n, 5) === n || n === from)) {
-        const { chunk, at } = destination(floor(n + shift, sample[0]));
+      if (sample) {
+        // Even the partial first bucket is dated by its stored start.
+        const { chunk, at } = destination(
+          floor(base + slot + shift, sample[0])
+        );
         delete source.samples[slot];
-        if (sample[0] === 5 || shift % sample[0] === 0)
-          chunk.samples[at] ??= sample;
-        else this.incomplete = true;
+        chunk.samples[at] ??= sample;
         changed.set(base, source);
       }
     }
@@ -426,11 +456,12 @@ export class HistoryQueue {
       const chunk = this.chunks.get(base)!;
       const start = Math.max(0, minute - WINDOW + 1 - base);
       if (start >= CHUNK || base > minute + 2) {
+        if (!this.clockTrusted()) continue;
         this.incomplete = true;
         this.remove(base);
         continue;
       }
-      if (start) {
+      if (start && this.clockTrusted()) {
         chunk.activity = spaces(start) + chunk.activity.slice(start);
         for (const at of offsets(chunk.samples))
           if (at < start) delete chunk.samples[at];
@@ -468,6 +499,21 @@ export class HistoryQueue {
           !add(base, { at: time, minutes: sample[0], metrics: sample[1] })
         )
           break outer;
+      }
+    }
+    // Batches drain oldest first. Persist the exclusive metric boundary
+    // before transmission, not on ACK, including when a chunk is emptied.
+    let through = this.sentThrough;
+    for (const record of records) {
+      if (record.metrics)
+        through = Math.max(through, record.at / MINUTE + record.minutes);
+    }
+    if (through > this.sentThrough) {
+      this.sentThrough = through;
+      try {
+        this.storage?.setItem(SENT, String(through));
+      } catch {
+        this.incomplete = true;
       }
     }
     return records;

@@ -12,7 +12,8 @@ points; longer views use hourly points. Do not interpolate missing data.
 - `DevicesChannel` records the authenticated topic device's join and first
   heartbeat in each minute. A contact means connected at some point in the
   minute; overlapping sessions union together. Unmodified players provide
-  this track only. There is no backfill from free-text device events.
+  this track only. Last contact uses the full retention period regardless of
+  the selected chart range. There is no backfill from free-text device events.
 - `packages/device/src/classes/device-history.ts` records local activity even
   before the device can log in. Observed playback requires more than queued
   content. A local resource and a progressing player are evidence of cached
@@ -23,7 +24,9 @@ points; longer views use hourly points. Do not interpolate missing data.
   independently of the outer queue. The renderer health monitor reports the
   current unblocked item while its clock advances. Inspect it before a
   transition replaces it; a visible Messages text layer can play even if its
-  optional background fails. A minute with observed playback is not
+  optional background fails. Sample short items on an advancing tick before
+  they finish. Visible rendered QR codes and loaded web frames count as
+  playback, not as evidence of caching. A minute with observed playback is not
   reclassified as stalled by a later missed check in the same minute.
   Offline refers to the Castmill
   connection, not all network traffic.
@@ -45,7 +48,8 @@ points; longer views use hourly points. Do not interpolate missing data.
   Both count equally toward availability.
   Only `t` confirms timer standby, even while online. A disconnected hardware
   timer outside hours is consistent with scheduled off, not proof of power loss.
-  Allow two minutes after a known schedule boundary before flagging mismatches.
+  Allow two minutes after a known schedule boundary before flagging mismatches,
+  including adjacent revisions with the same on/off value.
   During that grace period label a confirmed mismatch as a schedule change
   alongside the observed state, not missing data. For unconfirmed disconnects
   outside scheduled hardware shutdowns, show disconnected and awaiting sync.
@@ -84,7 +88,10 @@ on standby transitions. They also receive explicit schedule clears on rejoin.
 For older players, skip automatic timer replay from the third join within a
 minute since the last device edit; live dashboard edits are unaffected.
 Hardware-capable players persist the applied mode with `TIMERS` so software
-fallback still runs after an offline restart. Dashboard timer requests opt
+fallback still runs after an offline restart. After a failed native write,
+clear and verify both native timer lists before using software timers. Retry
+native writes on the next schedule sync even if the schedule is unchanged.
+Dashboard timer requests opt
 into a separate receipt (`ack_receipt`). Wait up to five seconds for a reply
 and, after receipt, up to fifteen more seconds for application. A receipt alone
 means pending, not success. `timers_sent` requires a positive final reply;
@@ -116,7 +123,12 @@ storage. The recorder skips the live cache aggregates.
 `HistoryQueue` uses device/server-scoped local storage, with a bounded memory
 fallback when persistence fails. Six-hour chunks keep minute activity apart
 from the metric summaries. Stay below 1 MiB including UTF-16 storage and
-replacement headroom. Compact older metrics first; never convert lost
+replacement headroom. Defer age-based expiry until the server clock is trusted.
+Apply deferred clock corrections after the immutable retry is resolved.
+Uploads drain oldest first; persist the end of the last transmitted metric
+before sending. Never compact across that boundary: after an ACK is lost,
+the server must see the original individual slots, not an overlapping aggregate
+whose new readings cannot be separated. Compact older unsent metrics first; never convert lost
 observations into downtime. Offline cold start still depends on the host.
 
 `device_history_days` stores contact bits and activity bytes. Hourly metric

@@ -122,42 +122,16 @@ export const clearAllTimers = () => {
   }
 };
 
-const getOnTimers = async (): Promise<TimerEntry[]> => {
-  try {
-    const { timerList } = await power.getOnTimerList();
-
-    return timerList.map((timer) => {
-      return {
-        hours: timer.hour,
-        minutes: timer.minute,
-        weekDays: toTimerWeekDays(timer.week),
-      };
-    });
-  } catch {
-    return [];
-  }
-};
-
-const getOffTimers = async (): Promise<TimerEntry[]> => {
-  try {
-    const { timerList } = await power.getOffTimerList();
-
-    return timerList.map((timer) => {
-      return {
-        hours: timer.hour,
-        minutes: timer.minute,
-        weekDays: toTimerWeekDays(timer.week),
-      };
-    });
-  } catch {
-    return [];
-  }
-};
+const toTimerEntry = (timer: WebosTimer): TimerEntry => ({
+  hours: timer.hour,
+  minutes: timer.minute,
+  weekDays: toTimerWeekDays(timer.week),
+});
 
 export const getTimers = async (): Promise<Timers> => {
   return {
-    on: await getOnTimers(),
-    off: await getOffTimers(),
+    on: (await power.getOnTimerList()).timerList.map(toTimerEntry),
+    off: (await power.getOffTimerList()).timerList.map(toTimerEntry),
   };
 };
 

@@ -150,6 +150,58 @@ describe('device history', () => {
     expect(next[0]).toMatchObject({ shutdown: true });
   });
 
+  it.each(['ok', 'error'])(
+    'defers an offline clock correction until the immutable retry gets %s',
+    async (reply) => {
+      const { socket, requests } = channel();
+      const history = new DeviceHistory('one', undefined, () => 'p');
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      history.join(socket, { history_v1: true, server_ms: Date.now() });
+      await vi.advanceTimersByTimeAsync(1);
+      const original = JSON.stringify(requests[0].records);
+      history.disconnect();
+      vi.setSystemTime(Date.now() + 70 * MINUTE);
+      await vi.advanceTimersByTimeAsync(2 * MINUTE);
+      history.join(socket, {
+        history_v1: true,
+        server_ms: Date.now() - 70 * MINUTE,
+      });
+      await vi.advanceTimersByTimeAsync(1);
+      requests[0].reply('ok');
+      requests[1].reply('timeout');
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      expect(JSON.stringify(requests[2].records)).toBe(original);
+      requests[2].reply(reply, { permanent: true });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(requests[3].records).toMatchObject([
+        { at: epoch + MINUTE, activity: 'p', incomplete: true },
+        { at: epoch + 2 * MINUTE, activity: 'p' },
+        { at: epoch + 3 * MINUTE, activity: 'p' },
+      ]);
+      requests[3].reply('ok');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(requests[4].through).toBe(epoch + 4 * MINUTE);
+      history.stop();
+    }
+  );
+
+  it('retains recent persisted history when an offline reboot starts 40 days fast', async () => {
+    const { socket, requests } = channel();
+    new HistoryQueue('one').record(start - 5, 'c', {}, { cpu: [9, 1, 9, 9] });
+    vi.setSystemTime(epoch + 40 * 24 * 60 * MINUTE);
+    const history = new DeviceHistory('one', undefined, () => 'i');
+    history.join(socket, { history_v1: true });
+    await vi.advanceTimersByTimeAsync(1);
+    history.checkClock(epoch);
+    requests[0].reply('ok');
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(requests[1].records.slice(0, 2)).toMatchObject([
+      { at: epoch - 5 * MINUTE, activity: 'c' },
+      { at: epoch - 5 * MINUTE, metrics: { cpu: [9, 1, 9, 9] } },
+    ]);
+    history.stop();
+  });
+
   it('sends stable sensor labels only to supporting servers, even after a reordered boot', async () => {
     const { socket, requests } = channel();
     const temperatures = [
@@ -681,6 +733,42 @@ describe('history evidence', () => {
 });
 
 describe('history queue', () => {
+  it.each([63, -2])(
+    'moves a partial first bucket and its neighbour by %i minutes without merging them',
+    (shift) => {
+      const queue = new HistoryQueue('one');
+      queue.record(start + 2, 'p', {}, { cpu: [10, 1, 10, 10] });
+      queue.record(start + 7, 'c', {}, { cpu: [90, 1, 90, 90] });
+      queue.reanchor(start + 2, start + 7, shift);
+      const records = new HistoryQueue('one').batch(start + 15 + shift);
+      const first = epoch + Math.floor(shift / 5) * 5 * MINUTE;
+      expect(records.filter((record) => record.metrics)).toEqual([
+        { at: first, minutes: 5, metrics: { cpu: [10, 1, 10, 10] } },
+        {
+          at: first + 5 * MINUTE,
+          minutes: 5,
+          metrics: { cpu: [90, 1, 90, 90] },
+        },
+      ]);
+    }
+  );
+
+  it('preserves a partial compacted bucket through a non-hour clock shift', () => {
+    const queue = new HistoryQueue('one');
+    queue.record(start + 17, 'p', {}, { cpu: [10, 1, 10, 10] });
+    queue.record(start + 22, 'c', {}, { cpu: [90, 1, 90, 90] });
+    queue.record(start + 54 * 60, 'i');
+    queue.reanchor(start + 17, start + 54 * 60, 63);
+    const records = new HistoryQueue('one').batch(start + 56 * 60);
+    expect(records.filter((record) => record.metrics)).toEqual([
+      {
+        at: epoch + 60 * MINUTE,
+        minutes: 60,
+        metrics: { cpu: [100, 2, 10, 90] },
+      },
+    ]);
+  });
+
   it('retains bounded sensor slots across boots only for the same identity', () => {
     const first = new HistoryQueue('one');
     const data = {

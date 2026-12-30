@@ -35,6 +35,32 @@ defmodule Castmill.Devices.HistoryStore do
     _ in [Postgrex.Error, DBConnection.ConnectionError] -> {:error, :retry}
   end
 
+  @doc "Find the last retained contact when the chart has no recent contact bits."
+  def last_contact(device_id, now) do
+    cutoff = now - @retention
+
+    case Repo.query!(
+           """
+           SELECT day_ms, contacts FROM device_history_days
+           WHERE device_id=$1 AND day_ms >= $2 AND day_ms < $3
+             AND contacts <> decode(repeat('00',180),'hex')
+           ORDER BY day_ms DESC LIMIT 1
+           """,
+           [Ecto.UUID.dump!(device_id), floor_to(cutoff, @day), now]
+         ).rows do
+      [[day, mask]] ->
+        Enum.find_value(1439..0//-1, fn i ->
+          at = day + i * @minute
+          if at >= cutoff and at < now and contact_bit?(mask, i), do: at
+        end)
+
+      [] ->
+        nil
+    end
+  end
+
+  defp contact_bit?(mask, i), do: (:binary.at(mask, div(i, 8)) &&& 1 <<< rem(i, 8)) != 0
+
   @doc "Validate and commit the entire upload before acknowledging it."
   def ingest(device_id, payload) do
     now = System.system_time(:millisecond)
@@ -163,7 +189,7 @@ defmodule Castmill.Devices.HistoryStore do
           at = day + i * @minute
 
           if at >= first and at < to_ms do
-            seen = (:binary.at(mask, div(i, 8)) &&& 1 <<< rem(i, 8)) != 0
+            seen = contact_bit?(mask, i)
             bits = :binary.at(states, i)
             boot = boots[to_string(i)]
 

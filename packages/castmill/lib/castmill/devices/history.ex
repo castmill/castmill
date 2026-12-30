@@ -17,7 +17,7 @@ defmodule Castmill.Devices.History do
     from = now - Map.fetch!(@days, range) * @day
     data = HistoryStore.read(device.id, from, now)
     schedule = HistorySchedule.read(device.id, from, now)
-    last_contact = List.last(data.contacts)
+    last_contact = List.last(data.contacts) || HistoryStore.last_contact(device.id, now)
 
     # The first heartbeat in the current minute may still be due.
     data =

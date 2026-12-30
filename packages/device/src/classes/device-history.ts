@@ -40,6 +40,7 @@ export class DeviceHistory {
   private anchor = this.wall - this.elapsed;
   private lastMinute = this.minute();
   private unanchoredFrom?: number = this.lastMinute;
+  private deferredAnchor?: number;
   private state: Activity = 'i';
   private starting = true;
   private shuttingDown?: number;
@@ -52,7 +53,10 @@ export class DeviceHistory {
     private platform: PlatformRead | undefined,
     private observe: (playback: PlaybackEvidence) => Activity
   ) {
-    this.queue = new HistoryQueue(identity);
+    this.queue = new HistoryQueue(
+      identity,
+      () => this.unanchoredFrom === undefined
+    );
     this.metrics = new HistoryMetrics(this.queue.sensors);
     window.addEventListener('pagehide', this.pageHide);
     this.queue.record(this.lastMinute, this.state, { start: true });
@@ -85,7 +89,10 @@ export class DeviceHistory {
     if (jumped || delta > 90_000 || delta < 0) {
       // Never extrapolate playback through suspension. A platform where
       // performance.now stops in sleep needs a new clock anchor.
-      if (jumped && !this.connected) this.anchor = wall - elapsed;
+      if (jumped && !this.connected) {
+        this.anchor = wall - elapsed;
+        this.deferredAnchor = undefined;
+      }
       this.lastMinute = this.minute();
       this.unanchoredFrom = this.lastMinute;
       this.state = this.playback.resetEvidence();
@@ -188,7 +195,12 @@ export class DeviceHistory {
   }
 
   checkClock(server: number) {
-    if (!this.connected || Math.abs(server - this.now()) <= MINUTE) return;
+    if (
+      !this.connected ||
+      (this.unanchoredFrom === undefined &&
+        Math.abs(server - this.now()) <= MINUTE)
+    )
+      return;
     // Keep in-flight uploads immutable. A clock discontinuity is not proof
     // that playback continued throughout the intervening minutes.
     this.anchorClock(server);
@@ -198,11 +210,23 @@ export class DeviceHistory {
   private anchorClock(server: number) {
     const skew = server - this.now();
     const previous = this.minute();
-    this.anchor = server - monotonic();
+    const anchor = server - monotonic();
+    // Keep recording on the same timeline until the retry is acknowledged.
+    // Store the offset, not the reply time: retries can take several minutes.
+    if (
+      Math.abs(skew) > MINUTE &&
+      this.unanchoredFrom !== undefined &&
+      this.pending?.length
+    ) {
+      this.deferredAnchor = anchor;
+      return;
+    }
+    this.deferredAnchor = undefined;
+    this.anchor = anchor;
     if (Math.abs(skew) > MINUTE) {
       this.state = this.playback.resetEvidence();
       this.lastMinute = this.minute();
-      if (this.unanchoredFrom !== undefined && !this.pending?.length) {
+      if (this.unanchoredFrom !== undefined) {
         this.queue.reanchor(
           this.unanchoredFrom,
           previous,
@@ -292,6 +316,8 @@ export class DeviceHistory {
         this.pending = records.slice(0, Math.floor(records.length / 2));
       } else {
         this.queue.acknowledge(records, status === 'reject');
+        if (this.deferredAnchor !== undefined)
+          this.anchorClock(Math.round(this.deferredAnchor + monotonic()));
         if (status === 'reject') this.queue.record(this.minute(), this.state);
       }
       this.sync(1000 + Math.floor(Math.random() * 1000));

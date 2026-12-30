@@ -78,8 +78,12 @@ export class HistoryMetrics {
   }
 }
 
-function visible(node: HTMLElement, root: HTMLElement) {
-  for (let el: HTMLElement | null = node; el; el = el.parentElement) {
+function visible(node: HTMLElement | SVGElement, root: HTMLElement) {
+  for (
+    let el: HTMLElement | SVGElement | null = node;
+    el;
+    el = el.parentElement
+  ) {
     if (
       el.style.visibility === 'hidden' ||
       el.style.display === 'none' ||
@@ -92,8 +96,12 @@ function visible(node: HTMLElement, root: HTMLElement) {
 }
 
 function isLocal(source: string) {
-  return /^(blob:|file:|https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\/castmill-cache\/)/i.test(
-    source
+  return (
+    /^(blob:|file:|https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\/castmill-cache\/)/i.test(
+      source
+    ) ||
+    /^local:\/\/\/?[^/?#\s]/i.test(source) ||
+    /^https:\/\/localhost\/_capacitor_file_\/[^/?#\s]/.test(source)
   );
 }
 
@@ -150,9 +158,16 @@ export class PlaybackEvidence {
       this.rendered = activity;
       return;
     }
-    const texts = item.querySelectorAll<HTMLElement>('[data-component="text"]');
-    for (let i = 0; i < texts.length; i++) {
-      if (visible(texts[i], item) && texts[i].textContent?.trim()) {
+    const components = item.querySelectorAll<HTMLElement | SVGElement>(
+      '[data-component="text"], [data-component="qr-code"] > svg, iframe[data-component="web"][data-web-ready="true"]'
+    );
+    for (let i = 0; i < components.length; i++) {
+      const component = components[i];
+      if (
+        visible(component, item) &&
+        (component.getAttribute('data-component') !== 'text' ||
+          component.textContent?.trim())
+      ) {
         this.rendered = 'p';
         return;
       }

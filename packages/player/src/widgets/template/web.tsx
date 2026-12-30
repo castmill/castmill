@@ -64,6 +64,7 @@ const WebFrame: Component<WebProps & { url: string }> = (props) => {
   const fail = (code: string, message: string) => {
     if (disposed) return;
     clearTimeout(timeout);
+    frame?.removeAttribute('data-web-ready');
     const error = new Error(message);
     console.warn(message);
     props.globals.reportError?.({ category: 'media-load', code, error });
@@ -97,7 +98,10 @@ const WebFrame: Component<WebProps & { url: string }> = (props) => {
     clearTimeout(timeout);
     disposeAnimations?.();
     props.globals.setPlaybackBlocked?.(loadBlock);
-    if (frame) frame.src = 'about:blank';
+    if (frame) {
+      frame.removeAttribute('data-web-ready');
+      frame.src = 'about:blank';
+    }
   });
 
   return (
@@ -118,6 +122,7 @@ const WebFrame: Component<WebProps & { url: string }> = (props) => {
       onLoad={() => {
         if (disposed) return;
         clearTimeout(timeout);
+        frame?.setAttribute('data-web-ready', 'true');
         props.globals.setPlaybackBlocked?.(loadBlock);
         if (!ready) {
           ready = true;

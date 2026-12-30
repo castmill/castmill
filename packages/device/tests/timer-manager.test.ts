@@ -155,11 +155,14 @@ describe('TimerManager', () => {
       );
     });
 
-    it('should fall back to settings when hardware setTimers throws', async () => {
+    it('clears and verifies partial native timers before running software timers', async () => {
+      let native: Timers = { on: [], off: [] };
       const integration = createMockIntegration({
-        setTimers: vi.fn(async () => {
-          throw new Error('hw error');
+        setTimers: vi.fn(async (timers: Timers) => {
+          native = timers;
+          if (native.on.length) throw new Error('hw error');
         }),
+        getTimers: vi.fn(async () => native),
       });
       const { manager } = createTimerManager(integration);
 
@@ -170,7 +173,8 @@ describe('TimerManager', () => {
 
       await manager.setTimers(timers);
 
-      // Should still persist in settings
+      expect(native).toEqual({ on: [], off: [] });
+      expect(integration.getTimers).toHaveBeenCalledOnce();
       expect(manager.mode).toBe('software');
       await integration.setSetting('TIMER_OFF', 'true');
       await manager.checkTimers(dateForDay(1, 6, 30));
@@ -179,6 +183,83 @@ describe('TimerManager', () => {
         'TIMERS',
         JSON.stringify({ ...timers, appliedMode: 'software' })
       );
+    });
+
+    it.each(['clear failed', 'read failed', 'unavailable', 'remaining'])(
+      'rejects unverified cleanup (%s) and retries the same schedule',
+      async (failure) => {
+        const timers: Timers = {
+          on: [],
+          off: [{ hours: 18, minutes: 0, weekDays: ['ALL'] }],
+        };
+        const setTimers = vi
+          .fn(async () => {})
+          .mockRejectedValueOnce(new Error('partial write'));
+        if (failure === 'clear failed')
+          setTimers.mockRejectedValueOnce(new Error('clear failed'));
+        const integration = createMockIntegration({
+          setTimers,
+          getTimers:
+            failure === 'unavailable'
+              ? undefined
+              : async () => {
+                  if (failure === 'read failed') throw new Error('read failed');
+                  return failure === 'remaining' ? timers : { on: [], off: [] };
+                },
+        });
+        const { manager } = createTimerManager(integration);
+        await expect(manager.applySchedule(timers)).rejects.toThrow();
+        expect(integration.setSetting).not.toHaveBeenCalled();
+        expect(manager.mode).toBeUndefined();
+        expect(vi.getTimerCount()).toBe(0);
+        await manager.applySchedule(timers);
+        expect(manager.mode).toBe('hardware');
+      }
+    );
+
+    it('retries unchanged fallback schedules until hardware recovers in the same session', async () => {
+      const timers: Timers = {
+        on: [{ hours: 8, minutes: 0, weekDays: ['ALL'] }],
+        off: [],
+      };
+      const integration = createMockIntegration({
+        setTimers: vi
+          .fn(async () => {})
+          .mockRejectedValueOnce(new Error('partial write')),
+        getTimers: vi.fn(async () => ({ on: [], off: [] })),
+      });
+      const { manager } = createTimerManager(integration);
+      await manager.applySchedule(timers);
+      expect(manager.mode).toBe('software');
+      expect(await manager.applySchedule(timers)).toBe(false);
+      expect(manager.mode).toBe('hardware');
+      expect(vi.getTimerCount()).toBe(0);
+      await manager.applySchedule(timers);
+      expect(integration.setTimers).toHaveBeenCalledTimes(3);
+    });
+
+    it('does not resume an earlier fallback after a failed native cleanup', async () => {
+      const timers: Timers = {
+        on: [{ hours: 8, minutes: 0, weekDays: ['ALL'] }],
+        off: [],
+      };
+      const integration = createMockIntegration({
+        setTimers: vi.fn(async (schedule: Timers) => {
+          if (schedule.on.length) throw new Error('partial write');
+        }),
+        getTimers: vi
+          .fn(async () => timers)
+          .mockResolvedValueOnce({ on: [], off: [] }),
+      });
+      const { manager } = createTimerManager(integration);
+      await manager.applySchedule(timers);
+      expect(manager.mode).toBe('software');
+      await expect(manager.applySchedule(timers)).rejects.toThrow();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(manager.mode).toBeUndefined();
+      const offline = createTimerManager(integration);
+      await offline.manager.restoreMode();
+      expect(offline.manager.mode).toBeUndefined();
     });
 
     it('resumes software timers offline and stops falling back after hardware recovers', async () => {
@@ -204,10 +285,10 @@ describe('TimerManager', () => {
       expect(offline.callbacks.onTurnOn).toHaveBeenCalledOnce();
       expect(offline.manager.mode).toBe('software');
       expect(await offline.manager.getTimers()).toEqual(timers);
-      expect(integration.getTimers).not.toHaveBeenCalled();
+      expect(integration.getTimers).toHaveBeenCalledOnce();
 
       await offline.manager.applySchedule(timers);
-      expect(integration.setTimers).toHaveBeenCalledTimes(2);
+      expect(integration.setTimers).toHaveBeenCalledTimes(3);
       expect(offline.manager.mode).toBe('hardware');
       const recovered = createTimerManager(integration);
       await recovered.manager.restoreMode();
@@ -814,7 +895,6 @@ describe('TimerManager', () => {
   // ── findPreviousTimer ──────────────────────────────────────
 
   describe('findPreviousTimer', () => {
-    // Run with TZ=Europe/Stockholm to exercise both local clock transitions.
     it('normalizes a missing hour only on the date of the spring gap', async () => {
       const { manager } = createTimerManager();
       const timers: Timers = {
@@ -832,16 +912,16 @@ describe('TimerManager', () => {
       ).toEqual(new Date(2026, 2, 22, 2, 30));
       expect(
         manager.findPreviousTimer(timers.on, new Date(2026, 2, 29, 4))
-      ).toEqual(new Date(2026, 2, 29, 2, 30));
+      ).toEqual(new Date('2026-03-29T03:30:00+02:00'));
     });
 
     it('uses the first occurrence of a repeated autumn hour', () => {
       const { manager } = createTimerManager();
-      const first = new Date(2026, 9, 25, 2, 30);
+      const first = new Date('2026-10-25T02:30:00+02:00');
       expect(
         manager.findPreviousTimer(
           [{ hours: 2, minutes: 30, weekDays: ['ALL'] }],
-          new Date(first.getTime() + 45 * 60_000)
+          new Date('2026-10-25T02:15:00+01:00')
         )
       ).toEqual(first);
     });

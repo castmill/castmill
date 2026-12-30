@@ -75,7 +75,7 @@ export function timeline(data: TelemetryHistory): Row[] {
     const window = schedule?.from <= from ? schedule : undefined;
     const previous = rows.at(-1);
     if (!window) graceUntil = from;
-    else if (previous?.expected != null && previous.expected !== window.on) {
+    else if (previous?.expected != null && window.from === from) {
       graceUntil = from + 2 * minute;
     }
     const row: Row = {

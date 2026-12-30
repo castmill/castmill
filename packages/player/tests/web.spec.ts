@@ -119,9 +119,11 @@ describe('Web template component', () => {
       'allow-top-navigation'
     );
     expect(ready).to.equal(0);
+    expect(frame().hasAttribute('data-web-ready')).to.equal(false);
     frame().dispatchEvent(new dom.window.Event('load'));
     await flush();
     expect(ready).to.equal(1);
+    expect(frame().getAttribute('data-web-ready')).to.equal('true');
     frame().dispatchEvent(new dom.window.Event('load'));
     await flush();
     expect(ready).to.equal(1);
@@ -173,6 +175,9 @@ describe('Web template component', () => {
       .subscribe((block) => blocks.push(block))
       .unsubscribe();
     expect(blocks).to.deep.equal([undefined]);
+    expect(frame().getAttribute('data-web-ready')).to.equal('true');
+    frame().dispatchEvent(new dom.window.Event('error'));
+    expect(frame().hasAttribute('data-web-ready')).to.equal(false);
   });
 
   it('bounds loading time and cancels the timeout when unloaded', async () => {

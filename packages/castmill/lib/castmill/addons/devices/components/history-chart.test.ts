@@ -11,6 +11,28 @@ import {
 import type { TelemetryHistory } from '../interfaces/telemetry-history';
 
 describe('timeline', () => {
+  it('starts grace at a revision even when the device remains scheduled on', () => {
+    const rows = timeline({
+      from: 0,
+      to: 10 * minute,
+      activity: [
+        { from: 0, to: 6 * minute, state: 'idle' },
+        { from: 6 * minute, to: 10 * minute, state: 'stalled' },
+      ],
+      schedule: [
+        { from: 0, to: 5 * minute, on: true, always: true },
+        { from: 5 * minute, to: 10 * minute, on: true },
+      ],
+    } as TelemetryHistory);
+    expect(rows.map(playbackState)).toEqual([
+      'issue',
+      'noData',
+      'noData',
+      'issue',
+    ]);
+    expect(scheduledTotals(rows).interruptions).toBe(8 * minute);
+  });
+
   it('distinguishes offline playback without reducing availability or hiding schedule issues', () => {
     const rows = timeline({
       from: 0,

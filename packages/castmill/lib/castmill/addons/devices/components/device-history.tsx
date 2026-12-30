@@ -428,16 +428,15 @@ function Chart(props: Props & { data: TelemetryHistory }) {
   });
   const reading = (value: number) =>
     `${number(value)}\u00a0${unit(h.metric())}`.trim();
-  let plot: HTMLDivElement | undefined;
-  onMount(() => {
-    if (!plot || typeof ResizeObserver === 'undefined') return;
+  const observePlot = (plot: HTMLDivElement) => {
+    if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(([entry]) => {
       if (entry.contentRect.width)
         setWidth(Math.max(1, Math.round(entry.contentRect.width)));
     });
     observer.observe(plot);
     onCleanup(() => observer.disconnect());
-  });
+  };
   const actual = createMemo(() =>
     props.data.connectionOnly ? undefined : track(rows(), props.data, width())
   );
@@ -830,7 +829,7 @@ function Chart(props: Props & { data: TelemetryHistory }) {
         </div>
         <div classList={{ [styles.withScale]: !!h.metric() }} dir="ltr">
           <div
-            ref={plot}
+            ref={observePlot}
             class={styles.plot}
             dir="ltr"
             tabIndex={0}

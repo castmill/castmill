@@ -1,13 +1,25 @@
 defmodule Castmill.Devices.HistoryTest do
   use Castmill.DataCase, async: true
 
-  alias Castmill.Devices.{History, HistorySchedule}
+  alias Castmill.Devices.{History, HistorySchedule, HistoryStore}
   alias Castmill.Devices
   import Castmill.NetworksFixtures
   import Castmill.OrganizationsFixtures
   import Castmill.DevicesFixtures
 
   @minute 60_000
+
+  test "last contact is independent of chart range and excludes expired days" do
+    org = organization_fixture(%{network_id: network_fixture().id})
+    device = device_fixture(%{organization_id: org.id})
+    now = div(System.system_time(:millisecond), @minute) * @minute
+    last = now - 36 * 60 * @minute
+    assert :ok = HistoryStore.contact(device.id, now - 31 * 24 * 60 * @minute)
+    assert History.read(device, "24h").lastContact == nil
+    assert :ok = HistoryStore.contact(device.id, last - @minute)
+    assert :ok = HistoryStore.contact(device.id, last)
+    for range <- ["24h", "7d", "30d"], do: assert(History.read(device, range).lastContact == last)
+  end
 
   test "actual timer standby is distinct from both connectivity and scheduled intent" do
     data = %{contacts: [0], records: [%{"at" => 0, "activity" => "tt"}], through: nil}
