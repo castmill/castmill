@@ -24,6 +24,23 @@ defmodule Castmill.Devices.HistoryStoreTest do
   defp metric(at, width, stats),
     do: %{"at" => at, "minutes" => width, "metrics" => %{"cpu" => stats}}
 
+  @tag capture_log: true
+  test "history scheduling retries database failures and periodically rechecks after recovery" do
+    for failure <- [
+          fn -> {:error, :unavailable} end,
+          fn -> exit(:timeout) end,
+          fn -> raise "offline" end
+        ] do
+      assert {:noreply, ^failure, 60_000} =
+               DeviceHistoryMaintenance.handle_info(:timeout, failure)
+    end
+
+    register = &DeviceHistoryMaintenance.ensure_scheduled/0
+
+    assert {:noreply, ^register, 900_000} =
+             DeviceHistoryMaintenance.handle_info(:timeout, register)
+  end
+
   test "unions server minutes across midnight independently of device states and late markers", %{
     id: id,
     day: day

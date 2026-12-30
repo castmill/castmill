@@ -40,10 +40,15 @@ export type HistoryRecord = Flags & {
 };
 
 // UTC six-hour chunks. Blanks are absent observations, never assumed idle.
-interface Chunk {
+interface Observations {
   activity: string;
   flags: Record<number, Flags>;
   samples: Record<number, [5 | 60 | 360, Metrics]>;
+}
+
+interface Chunk extends Observations {
+  // Only the running clock epoch may be shifted. Both parts share one budget.
+  current?: Observations;
 }
 
 const floor = (n: number, width: number) => Math.floor(n / width) * width;
@@ -52,7 +57,7 @@ const key = (base: number) => PREFIX + base;
 const offsets = (object: object) => Object.keys(object).map(Number);
 const spaces = (length: number) => Array(length + 1).join(' ');
 
-function compact(chunk: Chunk, width: 60 | 360, sentThrough: number) {
+function compact(chunk: Observations, width: 60 | 360, sentThrough: number) {
   const samples: Chunk['samples'] = {};
   for (const offset of offsets(chunk.samples)) {
     const [minutes, metrics] = chunk.samples[offset];
@@ -84,8 +89,7 @@ function compact(chunk: Chunk, width: 60 | 360, sentThrough: number) {
   chunk.samples = samples;
 }
 
-function decode(text: string): Chunk {
-  const chunk: Chunk = JSON.parse(text);
+function validate(chunk: Observations) {
   const validOffset = (n: number) => Number.isInteger(n) && n >= 0 && n < CHUNK;
   if (
     typeof chunk.activity !== 'string' ||
@@ -126,7 +130,18 @@ function decode(text: string): Chunk {
     )
       throw Error();
   }
-  return chunk;
+}
+
+function writeActivity(chunk: Observations, at: number, activity: Activity) {
+  const padded =
+    chunk.activity + spaces(Math.max(0, at - chunk.activity.length));
+  const previous = padded[at];
+  if (
+    (previous === 'c' || previous === 'p') &&
+    (activity === 's' || activity === 'u' || activity === 'i')
+  )
+    return;
+  chunk.activity = padded.slice(0, at) + activity + padded.slice(at + 1);
 }
 
 export class HistoryQueue {
@@ -140,6 +155,7 @@ export class HistoryQueue {
   private lastMinute?: number;
   private pinned = new Set<number>();
   private sentThrough = 0;
+  blocked = false;
 
   constructor(
     private identity: string,
@@ -188,7 +204,10 @@ export class HistoryQueue {
           this.used + name.length + text.length <= BUDGET
         ) {
           try {
-            this.chunks.set(base, decode(text));
+            const chunk: Chunk = JSON.parse(text);
+            validate(chunk);
+            if (chunk.current) validate(chunk.current);
+            this.chunks.set(base, chunk);
             this.sizes.set(base, name.length + text.length);
             this.used += name.length + text.length;
             continue;
@@ -199,11 +218,20 @@ export class HistoryQueue {
         this.incomplete = true;
         storage.removeItem(name);
       }
+      if (same) this.storage = storage;
       storage.setItem(PREFIX, ':' + identity);
       this.storage = storage;
+      // Reserve space so advancing the boundary need not grow localStorage.
+      if (!this.sentThrough) storage.setItem(SENT, this.boundary(0));
     } catch {
       this.incomplete = true;
     }
+    // An earlier boot's monotonic clock is no longer available.
+    this.reanchor(0);
+  }
+
+  private boundary(minute: number) {
+    return ('0000000000000000' + minute).slice(-16);
   }
 
   clear() {
@@ -232,6 +260,7 @@ export class HistoryQueue {
   private save(base: number, chunk: Chunk) {
     chunk.activity = chunk.activity.replace(/ +$/, '');
     if (
+      !chunk.current &&
       !chunk.activity &&
       !Object.keys(chunk.samples).length &&
       !Object.keys(chunk.flags).length
@@ -271,18 +300,19 @@ export class HistoryQueue {
     for (const base of bases) {
       if (this.pinned.has(base)) continue;
       const chunk = this.chunks.get(base)!;
+      const part = this.clockTrusted() ? chunk : chunk.current;
       if (this.clockTrusted() && base + CHUNK <= minute - WINDOW)
         this.remove(base);
       else if (
-        this.clockTrusted() &&
+        part &&
         base + CHUNK <= minute - 48 * 60 &&
-        offsets(chunk.samples).some(
+        offsets(part.samples).some(
           (at) =>
             base + floor(at, 60) >= this.sentThrough &&
-            chunk.samples[at][0] === 5
+            part.samples[at][0] === 5
         )
       ) {
-        compact(chunk, 60, this.sentThrough - base);
+        compact(part, 60, this.sentThrough - base);
         this.save(base, chunk);
       }
     }
@@ -292,19 +322,26 @@ export class HistoryQueue {
         if (this.pinned.has(base)) continue;
         const chunk = this.chunks.get(base);
         if (!chunk) continue;
+        const parts = chunk.current ? [chunk, chunk.current] : [chunk];
         if (action === 'compact') {
           if (
             base < this.sentThrough ||
             base + CHUNK > minute ||
-            !Object.keys(chunk.samples).length ||
-            chunk.samples[0]?.[0] === CHUNK
+            !parts.some(
+              (part) =>
+                Object.keys(part.samples).length &&
+                part.samples[0]?.[0] !== CHUNK
+            )
           )
             continue;
-          compact(chunk, 360, this.sentThrough - base);
+          for (const part of parts) compact(part, 360, this.sentThrough - base);
         } else if (action === 'metrics') {
-          if (!Object.keys(chunk.samples).length) continue;
-          chunk.samples = {};
-          chunk.flags[0] = { ...chunk.flags[0], incomplete: true };
+          if (!parts.some((part) => Object.keys(part.samples).length)) continue;
+          for (const part of parts) {
+            if (!Object.keys(part.samples).length) continue;
+            part.samples = {};
+            part.flags[0] = { ...part.flags[0], incomplete: true };
+          }
         } else {
           this.remove(base);
           this.incomplete = true;
@@ -330,18 +367,9 @@ export class HistoryQueue {
     this.lastMinute = minute;
     const base = floor(minute, CHUNK);
     const at = minute - base;
-    const chunk = this.chunks.get(base) ?? empty();
-    const padded =
-      chunk.activity + spaces(Math.max(0, at - chunk.activity.length));
-    // A minute records whether playback was observed. A later transition,
-    // missed tick or failed preload must not erase that evidence.
-    const previous = padded[at];
-    if (
-      (previous === 'c' || previous === 'p') &&
-      (activity === 's' || activity === 'u' || activity === 'i')
-    )
-      activity = previous;
-    chunk.activity = padded.slice(0, at) + activity + padded.slice(at + 1);
+    const stored = this.chunks.get(base) ?? empty();
+    const chunk = this.clockTrusted() ? stored : (stored.current ??= empty());
+    writeActivity(chunk, at, activity);
     if (this.incomplete || !this.storage) flags.incomplete = true;
     this.incomplete = false;
     if (Object.keys(flags).length)
@@ -359,22 +387,24 @@ export class HistoryQueue {
       const slot = floor(at, 5);
       if (!chunk.samples[slot]) chunk.samples[slot] = [5, metrics];
     }
-    this.save(base, chunk);
+    this.save(base, stored);
   }
 
   cancelShutdown(minute: number) {
     const base = floor(minute, CHUNK);
     const chunk = this.chunks.get(base);
-    const flags = chunk?.flags[minute - base];
-    if (!chunk || !flags?.shutdown) return;
+    if (!chunk) return;
+    const part = this.clockTrusted() ? chunk : chunk.current;
+    const flags = part?.flags[minute - base];
+    if (!part || !flags?.shutdown) return;
     delete flags.shutdown;
-    if (!Object.keys(flags).length) delete chunk.flags[minute - base];
+    if (!Object.keys(flags).length) delete part.flags[minute - base];
     this.save(base, chunk);
   }
 
   // The first trusted server clock can date observations from this running
   // session, but not those made before a reboot or clock discontinuity.
-  reanchor(from: number, until: number, shift: number) {
+  reanchor(shift: number) {
     const changed = new Map<number, Chunk>();
     const destination = (minute: number) => {
       const base = floor(minute, CHUNK);
@@ -382,54 +412,40 @@ export class HistoryQueue {
       changed.set(base, chunk);
       return { chunk, at: minute - base };
     };
-    // Move in the direction that never overwrites a source still to be read.
-    const step = shift > 0 ? -1 : 1;
-    const first = Math.max(from, until - WINDOW);
-    for (
-      let n = shift > 0 ? until : first;
-      n >= first && n <= until;
-      n += step
-    ) {
-      const base = floor(n, CHUNK);
-      const source = this.chunks.get(base);
+    for (const [base, stored] of this.chunks) {
+      const source = stored.current;
       if (!source) continue;
-      const index = n - base;
-      const state = source.activity[index];
-      if (state?.trim()) {
-        const { chunk, at } = destination(n + shift);
-        source.activity =
-          source.activity.slice(0, index) +
-          ' ' +
-          source.activity.slice(index + 1);
-        chunk.activity =
-          chunk.activity.slice(0, at) +
-          spaces(Math.max(0, at - chunk.activity.length)) +
-          state +
-          chunk.activity.slice(at + 1);
-        const flags = source.flags[index];
-        if (flags) {
-          if (flags.boot) flags.boot += shift * MINUTE;
-          chunk.flags[at] = flags;
-          delete source.flags[index];
-        }
-        changed.set(base, source);
+      delete stored.current;
+      changed.set(base, stored);
+      if (
+        !shift &&
+        !stored.activity &&
+        !offsets(stored.flags).length &&
+        !offsets(stored.samples).length
+      ) {
+        stored.activity = source.activity;
+        stored.flags = source.flags;
+        stored.samples = source.samples;
+        continue;
       }
-      const slot =
-        n === first
-          ? offsets(source.samples).find(
-              (at) => at <= index && index < at + source.samples[at][0]
-            )
-          : index;
-      if (slot === undefined) continue;
-      const sample = source.samples[slot];
-      if (sample) {
-        // Even the partial first bucket is dated by its stored start.
+      for (let i = 0; i < source.activity.length; i++) {
+        const state = source.activity[i];
+        if (state === ' ') continue;
+        const { chunk, at } = destination(base + i + shift);
+        writeActivity(chunk, at, state as Activity);
+      }
+      for (const i of offsets(source.flags)) {
+        const { chunk, at } = destination(base + i + shift);
+        const flags = source.flags[i];
+        if (flags.boot) flags.boot += shift * MINUTE;
+        chunk.flags[at] = { ...chunk.flags[at], ...flags };
+      }
+      for (const slot of offsets(source.samples)) {
+        const sample = source.samples[slot];
         const { chunk, at } = destination(
           floor(base + slot + shift, sample[0])
         );
-        delete source.samples[slot];
         chunk.samples[at] ??= sample;
-        changed.set(base, source);
       }
     }
     // Rewrite existing keys before adding new ones, retaining quota headroom.
@@ -442,6 +458,7 @@ export class HistoryQueue {
   // Only sealed observations can be sent. A retry holds on to the same
   // payload; an ACK removes just its prefix, not a concurrently appended tail.
   batch(minute: number, limit = 512) {
+    this.blocked = false;
     const records: HistoryRecord[] = [];
     let bytes = 64;
     this.pinned.clear();
@@ -509,11 +526,16 @@ export class HistoryQueue {
         through = Math.max(through, record.at / MINUTE + record.minutes);
     }
     if (through > this.sentThrough) {
-      this.sentThrough = through;
       try {
-        this.storage?.setItem(SENT, String(through));
+        this.storage?.setItem(SENT, this.boundary(through));
+        this.sentThrough = through;
       } catch {
-        this.incomplete = true;
+        // Do not expose a persisted slot to the server unless a restart
+        // will still know not to compact it. Activity ACKs can free space.
+        const safe = records.filter((record) => !record.metrics);
+        this.blocked = !safe.length;
+        if (this.blocked) this.pinned.clear();
+        return safe;
       }
     }
     return records;

@@ -185,6 +185,83 @@ describe('device history', () => {
     }
   );
 
+  it('only shifts the new epoch when a slow reboot clock crosses persisted playback', async () => {
+    const { socket, requests } = channel();
+    new HistoryQueue('one').record(
+      start,
+      'c',
+      { start: true, boot: epoch - MINUTE },
+      {
+        cpu: [9, 1, 9, 9],
+      }
+    );
+    vi.setSystemTime(epoch - 5 * MINUTE);
+    const history = new DeviceHistory(
+      'one',
+      new PlatformRead(async () => ({ cpuUsagePercent: 42 })),
+      () => 'i'
+    );
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    history.join(socket, {
+      history_v1: true,
+      server_ms: Date.now() + 120 * MINUTE,
+    });
+    await vi.advanceTimersByTimeAsync(1);
+    const records = requests[0].records;
+    expect(records[0]).toMatchObject({
+      at: epoch,
+      activity: 'c',
+      boot: epoch - MINUTE,
+    });
+    expect(
+      records.filter((r) => r.metrics).map((r) => [r.at, r.metrics!.cpu![0]])
+    ).toEqual([
+      [epoch, 9],
+      [epoch + 115 * MINUTE, 42],
+      [epoch + 120 * MINUTE, 42],
+    ]);
+    expect(records.map((r) => r.activity).join('')).toBe('c' + 'i'.repeat(10));
+    history.stop();
+  });
+
+  it('does not upload metrics or advance the watermark until the sent boundary is durable', async () => {
+    const { socket, requests } = channel();
+    const history = new DeviceHistory(
+      'one',
+      new PlatformRead(async () => ({ cpuUsagePercent: 10 })),
+      () => 'p'
+    );
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    const set = Storage.prototype.setItem;
+    const writes = vi
+      .spyOn(Storage.prototype, 'setItem')
+      .mockImplementation(function (this: Storage, key, value) {
+        if (key === 'castmill.history.v1:sent') throw Error('quota');
+        set.call(this, key, value);
+      });
+    history.join(socket, { history_v1: true, server_ms: Date.now() });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(requests[0].records.every((r) => r.activity)).toBe(true);
+    requests[0].reply('ok');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(requests).toHaveLength(1);
+    writes.mockRestore();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(requests[1].records[0]).toMatchObject({
+      at: epoch,
+      metrics: { cpu: [10, 1, 10, 10] },
+    });
+    history.stop();
+    const restarted = new HistoryQueue('one');
+    restarted.record(start + 72 * 60, 'i');
+    expect(
+      restarted
+        .batch(start + 72 * 60)
+        .filter((r) => r.metrics)
+        .map((r) => r.minutes)
+    ).toEqual([5, 5]);
+  });
+
   it('retains recent persisted history when an offline reboot starts 40 days fast', async () => {
     const { socket, requests } = channel();
     new HistoryQueue('one').record(start - 5, 'c', {}, { cpu: [9, 1, 9, 9] });
@@ -192,10 +269,10 @@ describe('device history', () => {
     const history = new DeviceHistory('one', undefined, () => 'i');
     history.join(socket, { history_v1: true });
     await vi.advanceTimersByTimeAsync(1);
+    expect(requests).toHaveLength(0);
     history.checkClock(epoch);
-    requests[0].reply('ok');
-    await vi.advanceTimersByTimeAsync(5 * MINUTE);
-    expect(requests[1].records.slice(0, 2)).toMatchObject([
+    await vi.advanceTimersByTimeAsync(1);
+    expect(requests[0].records.slice(0, 2)).toMatchObject([
       { at: epoch - 5 * MINUTE, activity: 'c' },
       { at: epoch - 5 * MINUTE, metrics: { cpu: [9, 1, 9, 9] } },
     ]);
@@ -214,14 +291,18 @@ describe('device history', () => {
       fanSpeeds: [{ label: 'case', rpm: 1200 }],
     }));
     const first = new DeviceHistory('one', platform, () => 'p');
-    first.join(socket, { history_v1: true });
+    first.join(socket, { history_v1: true, server_ms: Date.now() });
     await vi.advanceTimersByTimeAsync(10);
     expect(requests[0]).toMatchObject({ through: epoch });
     expect(requests[0]).not.toHaveProperty('sensor_labels', expect.anything());
     first.stop();
     temperatures.reverse();
     const second = new DeviceHistory('one', platform, () => 'p');
-    second.join(socket, { history_v1: true, history_sensor_labels: true });
+    second.join(socket, {
+      history_v1: true,
+      history_sensor_labels: true,
+      server_ms: Date.now(),
+    });
     await vi.advanceTimersByTimeAsync(10);
     expect(requests[1]).toMatchObject({
       records: [],
@@ -288,7 +369,7 @@ describe('device history', () => {
     const { socket, requests } = channel();
     const history = new DeviceHistory('one', undefined, () => 's');
     await vi.advanceTimersByTimeAsync(2 * MINUTE);
-    history.join(socket, { history_v1: true });
+    history.join(socket, { history_v1: true, server_ms: Date.now() });
     await vi.advanceTimersByTimeAsync(1);
     expect(requests[0].records).toHaveLength(2);
     requests[0].reply('error', { permanent: true });
@@ -310,7 +391,7 @@ describe('device history', () => {
     vi.mocked(socket.push).mockImplementationOnce(() => {
       throw Error('disconnected');
     });
-    history.join(socket, { history_v1: true });
+    history.join(socket, { history_v1: true, server_ms: Date.now() });
     await vi.advanceTimersByTimeAsync(2500);
     expect(requests[0]).toMatchObject({ records: [], through: epoch });
     history.disconnect();
@@ -784,10 +865,10 @@ describe('history queue', () => {
   it.each([63, -2])(
     'moves a partial first bucket and its neighbour by %i minutes without merging them',
     (shift) => {
-      const queue = new HistoryQueue('one');
+      const queue = new HistoryQueue('one', () => false);
       queue.record(start + 2, 'p', {}, { cpu: [10, 1, 10, 10] });
       queue.record(start + 7, 'c', {}, { cpu: [90, 1, 90, 90] });
-      queue.reanchor(start + 2, start + 7, shift);
+      queue.reanchor(shift);
       const records = new HistoryQueue('one').batch(start + 15 + shift);
       const first = epoch + Math.floor(shift / 5) * 5 * MINUTE;
       expect(records.filter((record) => record.metrics)).toEqual([
@@ -802,11 +883,11 @@ describe('history queue', () => {
   );
 
   it('preserves a partial compacted bucket through a non-hour clock shift', () => {
-    const queue = new HistoryQueue('one');
+    const queue = new HistoryQueue('one', () => false);
     queue.record(start + 17, 'p', {}, { cpu: [10, 1, 10, 10] });
     queue.record(start + 22, 'c', {}, { cpu: [90, 1, 90, 90] });
     queue.record(start + 54 * 60, 'i');
-    queue.reanchor(start + 17, start + 54 * 60, 63);
+    queue.reanchor(63);
     const records = new HistoryQueue('one').batch(start + 56 * 60);
     expect(records.filter((record) => record.metrics)).toEqual([
       {
@@ -899,8 +980,8 @@ describe('history queue', () => {
     expect(memory.batch(start + 366)[0].incomplete).toBe(true);
   });
 
-  it('keeps 30 days of minute evidence under 1 MiB and drains compacted metrics without double counting', () => {
-    const queue = new HistoryQueue('one');
+  it('keeps 30 days of unanchored minute evidence under 1 MiB and drains compacted metrics without double counting', () => {
+    const queue = new HistoryQueue('one', () => false);
     const duration = 30 * 24 * 60;
     for (let n = 0; n < duration; n++) {
       const values: Metrics = {};

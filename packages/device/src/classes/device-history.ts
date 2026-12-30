@@ -39,7 +39,7 @@ export class DeviceHistory {
   private elapsed = monotonic();
   private anchor = this.wall - this.elapsed;
   private lastMinute = this.minute();
-  private unanchoredFrom?: number = this.lastMinute;
+  private clockTrusted = false;
   private deferredAnchor?: number;
   private state: Activity = 'i';
   private starting = true;
@@ -53,10 +53,7 @@ export class DeviceHistory {
     private platform: PlatformRead | undefined,
     private observe: (playback: PlaybackEvidence) => Activity
   ) {
-    this.queue = new HistoryQueue(
-      identity,
-      () => this.unanchoredFrom === undefined
-    );
+    this.queue = new HistoryQueue(identity, () => this.clockTrusted);
     this.metrics = new HistoryMetrics(this.queue.sensors);
     window.addEventListener('pagehide', this.pageHide);
     this.queue.record(this.lastMinute, this.state, { start: true });
@@ -94,7 +91,8 @@ export class DeviceHistory {
         this.deferredAnchor = undefined;
       }
       this.lastMinute = this.minute();
-      this.unanchoredFrom = this.lastMinute;
+      if (!this.clockTrusted) this.queue.reanchor(0);
+      this.clockTrusted = false;
       this.state = this.playback.resetEvidence();
       this.queue.record(this.lastMinute, this.state, { incomplete: true });
       return;
@@ -203,8 +201,7 @@ export class DeviceHistory {
   checkClock(server: number) {
     if (
       !this.connected ||
-      (this.unanchoredFrom === undefined &&
-        Math.abs(server - this.now()) <= MINUTE)
+      (this.clockTrusted && Math.abs(server - this.now()) <= MINUTE)
     )
       return;
     // Keep in-flight uploads immutable. A clock discontinuity is not proof
@@ -219,30 +216,24 @@ export class DeviceHistory {
     const anchor = server - monotonic();
     // Keep recording on the same timeline until the retry is acknowledged.
     // Store the offset, not the reply time: retries can take several minutes.
-    if (
-      Math.abs(skew) > MINUTE &&
-      this.unanchoredFrom !== undefined &&
-      this.pending?.length
-    ) {
+    if (!this.clockTrusted && this.pending?.length) {
       this.deferredAnchor = anchor;
       return;
     }
     this.deferredAnchor = undefined;
     this.anchor = anchor;
+    if (!this.clockTrusted) {
+      this.queue.reanchor(
+        Math.abs(skew) > MINUTE ? this.minute() - previous : 0
+      );
+      this.clockTrusted = true;
+    }
     if (Math.abs(skew) > MINUTE) {
       this.state = this.playback.resetEvidence();
       this.lastMinute = this.minute();
-      if (this.unanchoredFrom !== undefined) {
-        this.queue.reanchor(
-          this.unanchoredFrom,
-          previous,
-          this.lastMinute - previous
-        );
-      }
       this.nextRead = 0;
       this.queue.record(this.lastMinute, this.state, { incomplete: true });
     }
-    this.unanchoredFrom = undefined;
   }
 
   disconnect() {
@@ -286,6 +277,10 @@ export class DeviceHistory {
   }
 
   private send() {
+    if (!this.clockTrusted && !this.pending?.length) {
+      this.sending = undefined;
+      return;
+    }
     if (this.starting || this.shuttingDown !== undefined) {
       this.sending = undefined;
       if (this.starting) this.sync(1000);
@@ -294,6 +289,11 @@ export class DeviceHistory {
     const generation = ++this.generation;
     const minute = this.minute();
     const records = this.pending ?? this.queue.batch(minute);
+    if (this.queue.blocked) {
+      this.sending = undefined;
+      this.sync(MINUTE + jitter());
+      return;
+    }
     this.pending = records;
     const payload = records.length
       ? { v: 1, records }

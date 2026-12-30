@@ -47,7 +47,6 @@ defmodule Castmill.Application do
           Process.sleep(5_000)
           Castmill.Workers.JobRecovery.recover_all()
           Castmill.Workers.FeedMediaCleanup.ensure_scheduled()
-          Castmill.Workers.DeviceHistoryMaintenance.ensure_scheduled()
           Castmill.Notifications.Email.ensure_scheduled()
           Castmill.Workers.SupportAccessExpiry.ensure_scheduled()
         end)
@@ -190,7 +189,7 @@ defmodule Castmill.Application do
           "Starting BullMQ workers for queues: #{inspect(Enum.map(queue_specs, fn {q, _} -> q end))}"
         )
 
-        build_bullmq_workers(bullmq_config)
+        build_bullmq_workers(bullmq_config) ++ [Castmill.Workers.DeviceHistoryMaintenance]
       else
         []
       end

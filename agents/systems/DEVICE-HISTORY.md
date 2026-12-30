@@ -127,17 +127,24 @@ storage. The recorder skips the live cache aggregates.
 fallback when persistence fails. Six-hour chunks keep minute activity apart
 from the metric summaries. Stay below 1 MiB including UTF-16 storage and
 replacement headroom. Defer age-based expiry until the server clock is trusted.
-Apply deferred clock corrections after the immutable retry is resolved.
+Keep observations from the current untrusted clock separate within each chunk;
+correct only that epoch after the immutable retry is resolved. Never redate
+observations from a prior boot. Wait for server time before sending new batches.
 Uploads drain oldest first; persist the end of the last transmitted metric
 before sending. Never compact across that boundary: after an ACK is lost,
 the server must see the original individual slots, not an overlapping aggregate
-whose new readings cannot be separated. Compact older unsent metrics first; never convert lost
+whose new readings cannot be separated. Reserve a fixed-width boundary in
+storage. If updating it fails, send activity only, retry the metrics later
+and withhold the sync watermark. Compact older unsent metrics first; never convert lost
 observations into downtime. Offline cold start still depends on the host.
 
 `device_history_days` stores contact bits and activity bytes. Hourly metric
 rows are packed by `HistoryStore.Metrics` on the server, never decoded from
 client-provided binaries. `DeviceHistoryMaintenance` runs on the existing
-BullMQ maintenance queue every 15 minutes. It compacts detailed hours older
+BullMQ maintenance queue every 15 minutes. Worker nodes independently supervise
+the schedule, checking at startup and every 15 minutes. They restore missing
+or over-30-minute-late schedules and retry failures after one minute.
+The job compacts detailed hours older
 than 48 hours, expires whole buckets beyond 30 days and prunes revisions.
 Queries enforce the rolling cutoff even between runs. Deploy migrations and
 backend before updating players. Verify that the maintenance worker runs.
