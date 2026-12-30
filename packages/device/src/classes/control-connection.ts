@@ -11,12 +11,19 @@ interface ConnectionOptions {
   createSocket(): Socket;
   deviceId: string;
   token: string;
+  timerMode?(): 'software' | 'hardware' | undefined;
   onJoined(
     channel: Channel,
-    response: { orientation?: unknown },
+    response: {
+      orientation?: unknown;
+      history_v1?: boolean;
+      history_sensor_labels?: boolean;
+      server_ms?: number;
+    },
     fresh: boolean
   ): void;
   onDisconnected(): void;
+  onServerTime?(serverMs: number): void;
   onRecovery(durationMs: number, attempts: number, channel: Channel): void;
   onFatal(reason: string): void;
   onError(error: unknown): void;
@@ -50,6 +57,7 @@ export class ControlConnection {
   private disconnectedAt?: number;
   private attempts = 0;
   private acknowledgedHeartbeat = false;
+  private reportSchedule = false;
   private legacyProbe?: string;
   private confirmed = false;
 
@@ -165,6 +173,8 @@ export class ControlConnection {
         `devices:${this.options.deviceId}`,
         {
           token: this.options.token,
+          history_v1: true,
+          idempotent_timers: true,
         }
       ));
       const current = () =>
@@ -209,6 +219,7 @@ export class ControlConnection {
         .receive('ok', (response = {}) => {
           if (!current()) return;
           this.acknowledgedHeartbeat = response.heartbeat_ack === true;
+          this.reportSchedule = response.schedule_report === true;
           // A successful authenticated join is also a round trip, but recovery
           // is reported only after the independent heartbeat has been answered.
           this.lastAck = Date.now();
@@ -255,7 +266,9 @@ export class ControlConnection {
     const channel = this.channel;
     if (!socket?.isConnected() || channel?.state !== 'joined') return;
     this.lastProbe = Date.now();
-    channel.push('heartbeat', {}, 10_000).receive('ok', () => {
+    const payload = this.reportSchedule ? this.scheduleReport() : {};
+    const sent = this.lastProbe;
+    channel.push('heartbeat', payload, 10_000).receive('ok', (response) => {
       if (
         !this.stopped &&
         this.socket === socket &&
@@ -265,6 +278,15 @@ export class ControlConnection {
         channel.state === 'joined'
       ) {
         this.acknowledge();
+        const elapsed = Date.now() - sent;
+        if (
+          elapsed >= 0 &&
+          elapsed < 10_000 &&
+          response?.server_ms > 0 &&
+          Number.isSafeInteger(response.server_ms)
+        ) {
+          this.options.onServerTime?.(response.server_ms);
+        }
       }
     });
     if (!this.acknowledgedHeartbeat) {
@@ -278,6 +300,21 @@ export class ControlConnection {
         ref: this.legacyProbe,
       });
     }
+  }
+
+  private scheduleReport() {
+    // Legacy Crosswalk can return UTC from Intl while Date uses a local offset.
+    let timezone: string | undefined;
+    try {
+      timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    } catch {
+      // The software timer still uses Date even without Intl.
+    }
+    return {
+      timezone,
+      offset: -new Date().getTimezoneOffset(),
+      timer_mode: this.options.timerMode?.(),
+    };
   }
 
   private acknowledge() {

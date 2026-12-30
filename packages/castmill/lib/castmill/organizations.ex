@@ -1047,6 +1047,7 @@ defmodule Castmill.Organizations do
         :list_events -> :show
         :delete_events -> :update
         :get_telemetry -> :show
+        :get_telemetry_history -> :show
         :get_timers -> :show
         :set_timers -> :update
         :get_schedule -> :show

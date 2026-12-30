@@ -31,6 +31,65 @@ defmodule CastmillWeb.DevicesChannelTest do
   end
 
   describe "join/3 - authentication" do
+    for safe <- [false, true] do
+      test "bounds rapid timer replays with idempotent_timers=#{safe}", %{
+        socket: socket,
+        device: device,
+        token: token
+      } do
+        entry = %{"startHour" => 8, "endHour" => 17, "days" => [1]}
+        {:ok, _} = Castmill.Devices.set_device_schedule(device.id, [entry])
+
+        {:ok, _, joined} =
+          subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{
+            "token" => token,
+            "idempotent_timers" => unquote(safe)
+          })
+
+        send(joined.channel_pid, :sync_schedule)
+        assert_push "set", %{resource: "timers"}
+
+        for _ <- 1..2 do
+          {:ok, _} =
+            Castmill.Devices.insert_event(%{
+              device_id: device.id,
+              type: "o",
+              msg: "Device connected"
+            })
+        end
+
+        send(joined.channel_pid, :sync_schedule)
+
+        if unquote(safe) do
+          assert_push "set", %{resource: "timers"}
+          {:ok, _} = Castmill.Devices.set_device_schedule(device.id, [])
+          send(joined.channel_pid, :sync_schedule)
+          assert_push "set", %{resource: "timers", timers: %{on: [], off: []}}
+        else
+          refute_push "set", %{resource: "timers"}
+        end
+      end
+    end
+
+    test "negotiates history and acknowledges durable uploads for the verified device", %{
+      socket: socket,
+      device: device,
+      token: token
+    } do
+      {:ok, %{history_v1: true, server_ms: now}, socket} =
+        subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{"token" => token})
+
+      at = div(now, 60_000) * 60_000 - 60_000
+      payload = %{"v" => 1, "records" => [%{"at" => at, "minutes" => 1, "activity" => "c"}]}
+      ref = push(socket, "history", payload)
+      assert_reply ref, :ok
+      history = Castmill.Devices.History.read(device, "24h")
+      assert Enum.any?(history.activity, &(&1.state == "offline_cached"))
+      assert history.lastContact == at + 60_000
+      ref = push(socket, "history", Map.put(payload, "device_id", Ecto.UUID.generate()))
+      assert_reply ref, :error, %{permanent: true}
+    end
+
     test "returns unauthorized for a stale token so the player can recover", %{
       socket: socket,
       device: device
@@ -57,6 +116,36 @@ defmodule CastmillWeb.DevicesChannelTest do
   end
 
   describe "handle_info/2 - channel_updated" do
+    test "versions the timer actually used and corrects a misleading UTC report", %{
+      socket: socket,
+      device: device,
+      token: token
+    } do
+      {:ok, %{schedule_report: true}, socket} =
+        subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{"token" => token})
+
+      report = %{"timezone" => "UTC", "offset" => -60, "timer_mode" => "hardware"}
+
+      for payload <- [
+            report,
+            report,
+            %{report | "timer_mode" => "software"},
+            %{report | "offset" => 10000}
+          ] do
+        ref = push(socket, "heartbeat", payload)
+        assert_reply ref, :ok
+      end
+
+      assert %{timezone: "Etc/GMT+1", timer_mode: "software"} =
+               Castmill.Devices.get_device(device.id)
+
+      assert [["hardware"], ["software"]] =
+               Castmill.Repo.query!(
+                 "SELECT timer_mode FROM device_schedule_history WHERE device_id=$1 AND timer_mode IS NOT NULL ORDER BY id",
+                 [Ecto.UUID.dump!(device.id)]
+               ).rows
+    end
+
     test "advertises and acknowledges device heartbeats, restoring presence", %{
       socket: socket,
       device: device,
@@ -70,7 +159,8 @@ defmodule CastmillWeb.DevicesChannelTest do
       assert_receive %{online: false}
 
       ref = push(socket, "heartbeat", %{})
-      assert_reply ref, :ok
+      assert_reply ref, :ok, %{server_ms: server_ms}
+      assert_in_delta server_ms, System.system_time(:millisecond), 1000
       assert_receive %{online: true}
     end
 

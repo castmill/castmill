@@ -47,6 +47,7 @@ defmodule Castmill.Application do
           Process.sleep(5_000)
           Castmill.Workers.JobRecovery.recover_all()
           Castmill.Workers.FeedMediaCleanup.ensure_scheduled()
+          Castmill.Workers.DeviceHistoryMaintenance.ensure_scheduled()
           Castmill.Notifications.Email.ensure_scheduled()
           Castmill.Workers.SupportAccessExpiry.ensure_scheduled()
         end)
@@ -466,6 +467,9 @@ defmodule Castmill.Application do
 
       {:maintenance, "feed_media_cleanup"} ->
         Castmill.Workers.FeedMediaCleanup
+
+      {:maintenance, "device_history_maintenance"} ->
+        Castmill.Workers.DeviceHistoryMaintenance
 
       {:maintenance, "support_access_expiry"} ->
         Castmill.Workers.SupportAccessExpiry

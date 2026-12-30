@@ -63,6 +63,8 @@ import {
 import { TimerManager } from './timer-manager';
 import { OrientationManager } from './orientation';
 import { ControlConnection, reconnectDelay } from './control-connection';
+import { DeviceHistory } from './device-history';
+import { PlatformRead } from './history-evidence';
 import { showDeviceToast } from './device-toast';
 import { getWidgetTemplateMedias } from './template-medias';
 import {
@@ -300,10 +302,7 @@ interface DeviceRequest {
 
 interface DeviceSetRequest {
   resource: 'timers';
-  timers: {
-    on: Array<{ hours: number; minutes: number; weekDays: string[] }>;
-    off: Array<{ hours: number; minutes: number; weekDays: string[] }>;
-  };
+  timers: Timers;
   opts: { ref: string };
 }
 
@@ -374,6 +373,10 @@ export class Device extends EventEmitter {
   private pincodeRenewals = 0;
   private readonly startedAt = getMonotonicNow();
   private connectedAt?: number;
+  private history?: DeviceHistory;
+  private readonly platformRead = new PlatformRead(
+    async () => (await this.integration.getTelemetry?.()) ?? {}
+  );
   private maintenanceToastDelayMs = MAINTENANCE_TOAST_DELAY_MS;
   private cache: CacheBackend;
   private resourceManager?: ResourceManager;
@@ -488,6 +491,7 @@ export class Device extends EventEmitter {
         }
         this.stopIdleEffect();
         this.showTimerOffOverlay();
+        this.history?.transition('standby');
       },
       onTurnOn: () => {
         this.hideTimerOffOverlay();
@@ -533,7 +537,11 @@ export class Device extends EventEmitter {
       target: 'poster',
       baseUrl: this.baseUrl,
       recoverStalledPlayback: true,
-      reportError: (report) => this.errorReporter.report(report),
+      onItemProgress: (element) => this.history?.playback.itemProgress(element),
+      reportError: (report) => {
+        if (report.category === 'playback') this.history?.change('s');
+        this.errorReporter.report(report);
+      },
       createVideoPlaybackController: this.opts?.createVideoPlaybackController,
     };
   }
@@ -599,6 +607,26 @@ export class Device extends EventEmitter {
     };
   }
 
+  private startHistory(deviceId: string) {
+    const identity = JSON.stringify([this.baseUrl, deviceId]);
+    if (this.history?.identity === identity) return;
+    this.history?.stop(true);
+    this.history = new DeviceHistory(
+      identity,
+      this.integration.getTelemetry ? this.platformRead : undefined,
+      (playback) =>
+        playback.observe(
+          this.renderer?.getCurrentLayer()?.el,
+          this.contentQueue?.waitingForPlayableItem
+        )
+    );
+  }
+
+  private forgetHistory() {
+    this.history?.stop(true);
+    this.history = undefined;
+  }
+
   async start(el: HTMLElement, logDiv?: HTMLDivElement) {
     const credentials = await this.getCredentials();
 
@@ -607,6 +635,7 @@ export class Device extends EventEmitter {
     }
 
     const { device } = credentials;
+    this.startHistory(device.id);
     await this.errorReporter.init(device.id);
 
     this.resourceManager = new ResourceManager(this.cache, {
@@ -651,7 +680,12 @@ export class Device extends EventEmitter {
     );
 
     let retireScheduled = false;
+    this.player.on('playback-state', (state) => {
+      this.history?.transition(state);
+    });
     this.player.on('time', () => {
+      if (this.contentQueue)
+        this.history?.playback.tick(this.contentQueue.time);
       if (retireScheduled || !this.contentQueue || this.contentQueue.length < 2)
         return;
       retireScheduled = true;
@@ -1152,6 +1186,8 @@ export class Device extends EventEmitter {
 
   async stop() {
     this.closing = true;
+    this.history?.stop();
+    this.history = undefined;
     this.optionalMediaQueue.clear();
     this.controlConnection?.stop();
     this.cancelLogin?.();
@@ -1456,6 +1492,7 @@ export class Device extends EventEmitter {
       // Set device id and name early so they're available even if start() isn't called (e.g. timer-off)
       this.id = credentials.device.id;
       this.name = credentials.device.name;
+      this.startHistory(credentials.device.id);
       await this.errorReporter.init(credentials.device.id);
 
       // Start login in the background so the player can begin playing cached
@@ -1675,6 +1712,7 @@ export class Device extends EventEmitter {
   async login(credentials: Credentials, hardwareId: string) {
     if (this.closing) throw new Error('Cannot login while device is closing');
     const { device } = credentials;
+    this.startHistory(device.id);
     this.controlConnection?.stop();
     this.cancelLogin?.();
     this.emitProgress(2, 5, 'Connecting to server');
@@ -1694,6 +1732,7 @@ export class Device extends EventEmitter {
       this.controlConnection = new ControlConnection({
         deviceId: device.id,
         token: device.token,
+        timerMode: () => this.timerManager.mode,
         createSocket: () =>
           (this.socket = new Socket(this.socketEndpoint, {
             params: { device_id: device.id, hardware_id: hardwareId },
@@ -1704,6 +1743,7 @@ export class Device extends EventEmitter {
         onJoined: (channel, response, fresh) => {
           if (this.closing) return;
           this.connectedAt = getMonotonicNow();
+          this.history?.join(channel, response);
           if (fresh) {
             this.initListeners(channel);
             if (this.debugMode === 'remote') this.setLogMode('remote');
@@ -1722,12 +1762,15 @@ export class Device extends EventEmitter {
             resolve(channel);
           }
         },
+        onServerTime: (serverMs) => this.history?.checkClock(serverMs),
         onDisconnected: () => {
+          this.history?.disconnect();
           this.errorReporter.detach();
           this.stopOsUpdateReports?.();
           this.stopDisplaysReports?.();
         },
         onRecovery: (durationMs, attempts, channel) => {
+          this.history?.recover(channel);
           this.errorReporter.attach(channel);
           // onDisconnected stopped them, and a recovery without a new join
           // doesn't start them again.
@@ -1767,6 +1810,7 @@ export class Device extends EventEmitter {
     ) {
       this.closing = true;
       this.controlConnection?.stop();
+      this.forgetHistory();
       await this.integration.removeCredentials();
       await this.orientationManager.ready();
       await this.integration.setSetting('ORIENTATION', '0');
@@ -1837,6 +1881,7 @@ export class Device extends EventEmitter {
           // Clear credentials and cached data, then reload to show registration page
           this.closing = true;
           this.controlConnection?.stop();
+          this.forgetHistory();
           this.cancelLogin?.();
           await this.runMaintenanceAction('deviceRemoved', async () => {
             await this.integration.removeCredentials();
@@ -1872,26 +1917,10 @@ export class Device extends EventEmitter {
       switch (resource) {
         case 'timers':
           try {
-            // Idempotency check: skip if timers haven't changed
-            const currentTimers = await this.getTimers();
-            const normalize = (t: Timers) =>
-              JSON.stringify({
-                on: [...t.on].sort(
-                  (a, b) => a.hours - b.hours || a.minutes - b.minutes
-                ),
-                off: [...t.off].sort(
-                  (a, b) => a.hours - b.hours || a.minutes - b.minutes
-                ),
-              });
-
-            if (normalize(timers as Timers) === normalize(currentTimers)) {
-              console.log('[Device] Timers unchanged, skipping update');
-              channel.push('res:set', { success: true, ref: opts.ref });
-            } else {
-              // Send ack before reload to avoid WebSocket timeout
-              channel.push('res:set', { success: true, ref: opts.ref });
-              await this.setTimers(timers as Timers);
-            }
+            const standbyChanged =
+              await this.timerManager.applySchedule(timers);
+            channel.push('res:set', { success: true, ref: opts.ref });
+            if (standbyChanged) location.reload();
           } catch (error) {
             channel.push('res:set', { success: false, ref: opts.ref });
           }
@@ -2135,7 +2164,7 @@ export class Device extends EventEmitter {
   async getTelemetry(): Promise<DeviceTelemetryData> {
     let platform: TelemetryData = {};
     try {
-      platform = (await this.integration.getTelemetry?.()) ?? {};
+      platform = await this.platformRead.get();
     } catch (error) {
       this.logger.error(`Unable to read platform telemetry: ${error}`);
     }
@@ -2452,6 +2481,7 @@ export class Device extends EventEmitter {
     }
     const currentBaseUrl = this.baseUrl || (await this.getBaseUrl());
     if (normalizeServerUrl(currentBaseUrl) !== baseUrl) {
+      this.forgetHistory();
       await this.integration.removeCredentials();
     }
     await this.integration.setSetting('BASE_URL', baseUrl);
@@ -2491,7 +2521,10 @@ export class Device extends EventEmitter {
     const pinned = normalizeServerUrl(baseUrl) ?? baseUrl;
     const saved = await this.integration.getSetting('BASE_URL');
     if (saved && (normalizeServerUrl(saved) ?? saved) === pinned) return;
-    if (saved) await this.integration.removeCredentials();
+    if (saved) {
+      this.forgetHistory();
+      await this.integration.removeCredentials();
+    }
     await this.integration.setSetting('BASE_URL', pinned);
   }
 
@@ -2633,8 +2666,10 @@ export class Device extends EventEmitter {
     );
     try {
       this.errorReporter.expectExit();
+      if (action === 'shutdown') this.history?.shutdown();
       await run();
     } catch (error) {
+      if (action === 'shutdown') this.history?.resume();
       this.errorReporter.resumeSession();
       this.logger.error(`Maintenance action ${action} failed: ${error}`);
       this.errorReporter.report({ category: 'device', error });
@@ -2787,6 +2822,7 @@ export class Device extends EventEmitter {
    * cannot be completed.
    */
   async syncSchedule(): Promise<boolean> {
+    const revision = this.timerManager.scheduleRevision;
     const credentials = await this.getCredentials();
     if (!credentials) {
       return false;
@@ -2814,7 +2850,7 @@ export class Device extends EventEmitter {
         throw new Error('Invalid schedule response');
       }
 
-      await this.timerManager.setTimers(payload.timers);
+      await this.timerManager.applySchedule(payload.timers, revision);
       return true;
     } catch (error) {
       this.logger.error(`Unable to synchronize device schedule: ${error}`);
@@ -2863,12 +2899,10 @@ export class Device extends EventEmitter {
 
   /**
    * Set timers via the timer manager.
-   * Computes the initial TIMER_OFF state based on the most recent timer event,
-   * then reloads so the device applies the new schedule.
+   * Only restart playback when entering or leaving standby.
    */
   async setTimers(timers: Timers): Promise<void> {
-    await this.timerManager.setTimers(timers);
-    location.reload();
+    if (await this.timerManager.applySchedule(timers)) location.reload();
   }
 
   /**
@@ -2876,6 +2910,7 @@ export class Device extends EventEmitter {
    * Used when the device is in timer-off state to detect ON timers.
    */
   startTimerMonitoring() {
+    this.history?.transition('standby');
     this.timerManager.startTimerMonitoring();
   }
 

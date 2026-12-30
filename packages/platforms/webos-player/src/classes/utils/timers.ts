@@ -13,6 +13,8 @@ interface WebosTimer {
 export const toWebosWeekDays = (week: TimerEntry['weekDays']) => {
   return week.reduce((acc, day) => {
     switch (day) {
+      case 'ALL':
+        return 0b1111111;
       case 'MON':
         return acc | 0b1;
       case 'TUE':

@@ -287,7 +287,12 @@ const DeviceView: Component<{
       title: () => t('common.telemetry'),
       icon: BsActivity,
       content: () => (
-        <DeviceTelemetry baseUrl={props.baseUrl} device={props.device} t={t} />
+        <DeviceTelemetry
+          baseUrl={props.baseUrl}
+          device={props.device}
+          t={t}
+          locale={props.store?.i18n?.locale()}
+        />
       ),
     },
     {

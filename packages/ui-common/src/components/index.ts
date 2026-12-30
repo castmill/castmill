@@ -21,6 +21,7 @@ export * from './dropdown/dropdown';
 export * from './loading-overlay/loading-overlay';
 export * from './switch/switch';
 export * from './filter-chip/filter-chip';
+export * from './info-tip/info-tip';
 export * from './slider/slider';
 export * from './combobox/combobox';
 export * from './select-sheet/select-sheet';

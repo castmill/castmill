@@ -16,6 +16,10 @@ import {
 import { authFetch } from '../../common/services/auth-fetch';
 import { DeviceCommand } from '../types/device-command.type';
 import { DeviceEvent } from '../interfaces/device-event.interface';
+import type {
+  HistoryRange,
+  TelemetryHistory,
+} from '../interfaces/telemetry-history';
 import {
   AndromoteConnection,
   AndromoteUnregistered,
@@ -409,14 +413,32 @@ export const DevicesService = {
     });
   },
 
+  async getTelemetryHistory(
+    baseUrl: string,
+    deviceId: string,
+    range: HistoryRange,
+    signal: AbortSignal
+  ) {
+    const response = await authFetch(
+      `${baseUrl}/dashboard/devices/${deviceId}/telemetry/history?range=${range}`,
+      { method: 'GET', signal }
+    );
+    return handleResponse<TelemetryHistory>(response, { parse: true });
+  },
+
   /**
    * Get telemetry data from the device (proxied through the backend WebSocket).
    */
-  async getDeviceTelemetry(baseUrl: string, deviceId: string) {
+  async getDeviceTelemetry(
+    baseUrl: string,
+    deviceId: string,
+    signal?: AbortSignal
+  ) {
     const response = await authFetch(
       `${baseUrl}/dashboard/devices/${deviceId}/telemetry`,
       {
         method: 'GET',
+        signal,
         headers: {
           'Content-Type': 'application/json',
         },

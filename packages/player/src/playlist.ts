@@ -581,6 +581,7 @@ export class Playlist extends EventEmitter {
       let slotEnded: number | undefined;
       let preparingRetry = false;
       let lastSample = phaseStarted;
+      let lastPosition = this.time;
       let suspendedAt = -Infinity;
       const recover = this.globals?.recoverStalledPlayback;
 
@@ -739,6 +740,24 @@ export class Playlist extends EventEmitter {
           (readinessBlock &&
             phase === 'playing' &&
             stall !== 'widget transition');
+        const onProgress = this.globals?.onItemProgress;
+        if (
+          onProgress &&
+          phase === 'playing' &&
+          !stall &&
+          !block &&
+          !readinessBlock &&
+          slotEnded === undefined &&
+          this.time !== lastPosition &&
+          renderer.getCurrentLayer() === layer
+        ) {
+          try {
+            onProgress(layer.el);
+          } catch {
+            // Host telemetry must never interrupt playback or recovery.
+          }
+        }
+        lastPosition = this.time;
         if (
           debug &&
           (stats.lastDraw === undefined || now - stats.lastDraw >= SAMPLE_MS)

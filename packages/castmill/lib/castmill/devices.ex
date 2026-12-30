@@ -1260,6 +1260,20 @@ defmodule Castmill.Devices do
     6 => "SUN"
   }
 
+  # Older players reload on a timer write, even when the hardware just
+  # returns the same timers in a different format. Break rapid rejoin loops
+  # without suppressing live edits or the first retry after an offline edit.
+  def repeated_schedule_join?(%Device{id: id, updated_at: changed}) do
+    cutoff = DateTime.add(DateTime.utc_now(), -60, :second)
+
+    Repo.exists?(
+      from event in DevicesEvents,
+        where: event.device_id == ^id and event.type == "o",
+        where: event.timestamp >= ^cutoff and event.timestamp >= ^changed,
+        offset: 2
+    )
+  end
+
   @doc """
   Get the schedule for a device. Returns the schedule entries list or nil.
   """

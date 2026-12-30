@@ -1,0 +1,127 @@
+defmodule Castmill.Devices.HistorySchedule do
+  @moduledoc "Configured power windows, not a record of timer execution."
+  alias Castmill.Repo
+
+  def report(id, zone, offset, mode) do
+    timezone =
+      case is_binary(zone) && DateTime.shift_zone(DateTime.utc_now(), zone) do
+        {:ok, dt} when dt.utc_offset + dt.std_offset == offset * 60 ->
+          zone
+
+        _ when zone in [nil, "UTC", "Etc/UTC", "GMT"] and rem(offset, 60) == 0 ->
+          # Etc/GMT uses the POSIX sign, opposite to the offset east of UTC.
+          hours = div(-offset, 60)
+          if hours == 0, do: "UTC", else: "Etc/GMT#{if hours > 0, do: "+"}#{hours}"
+
+        _ ->
+          nil
+      end
+
+    Repo.query!(
+      """
+      UPDATE devices SET timezone = coalesce($2, timezone), timer_mode = coalesce($3, timer_mode)
+      WHERE id = $1 AND (($2::text IS NOT NULL AND timezone IS DISTINCT FROM $2)
+        OR ($3::text IS NOT NULL AND timer_mode IS DISTINCT FROM $3))
+      """,
+      [Ecto.UUID.dump!(id), timezone, mode]
+    )
+  end
+
+  def prune do
+    Repo.query!("""
+    DELETE FROM device_schedule_history h
+    WHERE EXISTS (
+      SELECT 1 FROM device_schedule_history newer
+      WHERE newer.device_id = h.device_id AND newer.id > h.id
+        AND newer.effective_ms <= extract(epoch FROM now() - interval '30 days') * 1000
+    )
+    """)
+
+    :ok
+  end
+
+  def read(device_id, from, to) do
+    result =
+      Repo.query!(
+        """
+        SELECT effective_ms, timezone, schedule, timer_mode FROM device_schedule_history
+        WHERE device_id = $1 AND effective_ms < $2
+        ORDER BY effective_ms, id
+        """,
+        [Ecto.UUID.dump!(device_id), to]
+      )
+
+    expand(result.rows, from, to)
+  end
+
+  def expand(versions, from, to) do
+    (versions ++ [[to, nil, nil, nil]])
+    |> Enum.chunk_every(2, 1, :discard)
+    |> Enum.flat_map(fn
+      [[start, zone, schedule, mode], [stop, _, _, _]]
+      when stop > from and stop > start and start < to ->
+        a = max(start, from)
+        b = min(stop, to)
+
+        case schedule do
+          empty when empty in [nil, %{"entries" => []}] ->
+            [%{from: a, to: b, on: true, always: true}]
+
+          %{"entries" => [_ | _] = entries} when is_binary(zone) ->
+            windows(entries, zone, a, b)
+            |> Enum.map(&Map.put(&1, :mode, mode))
+
+          _ ->
+            []
+        end
+
+      _ ->
+        []
+    end)
+  end
+
+  defp windows(entries, zone, from, to) do
+    with {:ok, first} <- DateTime.shift_zone(DateTime.from_unix!(from, :millisecond), zone),
+         {:ok, last} <- DateTime.shift_zone(DateTime.from_unix!(to, :millisecond), zone) do
+      spans =
+        for date <- Date.range(DateTime.to_date(first), DateTime.to_date(last)),
+            %{"days" => days, "startHour" => h1, "endHour" => h2} = e <- entries,
+            is_list(days) and (Date.day_of_week(date) - 1) in days,
+            a = boundary(date, h1, e["startMinute"] || 0, zone, :start),
+            b = boundary(date, h2, e["endMinute"] || 0, zone, :stop),
+            is_integer(a) and is_integer(b) and a < b,
+            b > from and a < to,
+            do: {max(a, from), min(b, to)}
+
+      {cursor, acc} =
+        spans
+        |> Enum.sort()
+        |> Enum.reduce({from, []}, fn {a, b}, {cursor, acc} ->
+          acc = segment(acc, cursor, a, false)
+          {max(cursor, b), segment(acc, max(a, cursor), b, true)}
+        end)
+
+      segment(acc, cursor, to, false) |> Enum.reverse()
+    else
+      _ -> []
+    end
+  end
+
+  defp segment(acc, a, b, _) when a >= b, do: acc
+  defp segment([%{on: on, to: a} = head | tail], a, b, on), do: [%{head | to: b} | tail]
+  defp segment(acc, a, b, on), do: [%{from: a, to: b, on: on} | acc]
+
+  defp boundary(date, 24, _, zone, side), do: boundary(Date.add(date, 1), 0, 0, zone, side)
+
+  defp boundary(date, h, m, zone, side) when h in 0..23 and m in 0..59 do
+    # Repeated wall times cover both occurrences; skipped times start at the next valid instant.
+    case DateTime.new(date, Time.new!(h, m, 0), zone) do
+      {:ok, dt} -> dt
+      {:ambiguous, first, last} -> if side == :start, do: first, else: last
+      {:gap, _, next} -> next
+    end
+    |> DateTime.to_unix(:millisecond)
+  end
+
+  defp boundary(_, _, _, _, _), do: nil
+end

@@ -148,6 +148,7 @@ describe('TimerManager', () => {
       await manager.setTimers(timers);
 
       expect(hwSetTimers).toHaveBeenCalledWith(timers);
+      expect(manager.mode).toBe('hardware');
       expect(integration.setSetting).toHaveBeenCalledWith(
         'TIMERS',
         JSON.stringify(timers)
@@ -170,6 +171,10 @@ describe('TimerManager', () => {
       await manager.setTimers(timers);
 
       // Should still persist in settings
+      expect(manager.mode).toBe('software');
+      await integration.setSetting('TIMER_OFF', 'true');
+      await manager.checkTimers(dateForDay(1, 6, 30));
+      expect(await manager.isTimerOff()).toBe(false);
       expect(integration.setSetting).toHaveBeenCalledWith(
         'TIMERS',
         JSON.stringify(timers)
@@ -323,6 +328,47 @@ describe('TimerManager', () => {
   // ── checkTimers ────────────────────────────────────────────
 
   describe('checkTimers', () => {
+    it('catches up once after sleeping through a scheduled stop or start', async () => {
+      const { manager, callbacks } = createTimerManager();
+      vi.setSystemTime(dateForDay(2, 16, 50));
+      const timers: Timers = {
+        on: [{ hours: 14, minutes: 0, weekDays: ['TUE'] }],
+        off: [{ hours: 17, minutes: 0, weekDays: ['TUE'] }],
+      };
+      await manager.applySchedule(timers);
+      await vi.advanceTimersByTimeAsync(0);
+      vi.setSystemTime(dateForDay(2, 18, 13));
+      await manager.applySchedule(timers);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(await manager.isTimerOff()).toBe(true);
+      expect(callbacks.onTurnOff).toHaveBeenCalledOnce();
+
+      const nextWeek = dateForDay(2, 14, 30);
+      nextWeek.setDate(nextWeek.getDate() + 7);
+      vi.setSystemTime(nextWeek);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(await manager.isTimerOff()).toBe(false);
+      expect(callbacks.onTurnOn).toHaveBeenCalledOnce();
+      manager.dispose();
+    });
+
+    it('uses the latest boundary only and includes the exact scheduled minute', async () => {
+      const { manager, integration, callbacks } = createTimerManager();
+      await integration.setSetting(
+        'TIMERS',
+        JSON.stringify({
+          on: [{ hours: 14, minutes: 0, weekDays: ['ALL'] }],
+          off: [{ hours: 17, minutes: 0, weekDays: ['ALL'] }],
+        })
+      );
+      await manager.checkTimers(dateForDay(2, 16, 50));
+      await manager.checkTimers(dateForDay(3, 14, 0));
+      expect(callbacks.onTurnOff).not.toHaveBeenCalled();
+      expect(callbacks.onTurnOn).not.toHaveBeenCalled();
+      await manager.checkTimers(dateForDay(3, 17, 0));
+      expect(callbacks.onTurnOff).toHaveBeenCalledOnce();
+    });
+
     it('should not run when hardware setTimers is available', async () => {
       const onTurnOff = vi.fn();
       const integration = createMockIntegration({
@@ -449,7 +495,6 @@ describe('TimerManager', () => {
           off: [{ hours: 10, minutes: 0, weekDays: ['ALL'] }],
         })
       );
-      await integration.setSetting('TIMER_OFF', 'true');
 
       const { manager } = createTimerManager(integration, {
         onTurnOff,
@@ -458,7 +503,7 @@ describe('TimerManager', () => {
 
       await manager.checkTimers(dateForDay(3, 10, 0));
 
-      // Off takes priority (checked first, returns early)
+      // Off takes priority even at the exact boundary.
       expect(onTurnOff).toHaveBeenCalledTimes(1);
       expect(onTurnOn).not.toHaveBeenCalled();
     });

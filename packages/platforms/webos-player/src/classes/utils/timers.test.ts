@@ -34,6 +34,7 @@ describe('timers', () => {
       expect(toWebosWeekDays(['FRI'])).toBe(0b10000);
       expect(toWebosWeekDays(['SAT'])).toBe(0b100000);
       expect(toWebosWeekDays(['SUN'])).toBe(0b1000000);
+      expect(toWebosWeekDays(['ALL'])).toBe(0b1111111);
     });
 
     it('should combine TimerEntry weekdays to webos', () => {

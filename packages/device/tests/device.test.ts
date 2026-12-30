@@ -140,6 +140,129 @@ describe('Device socket transport', () => {
   });
 });
 
+describe('Device timer synchronization', () => {
+  const create = () => {
+    const settings = new Map<string, string>();
+    const machine = {
+      getSetting: vi.fn(async (key: string) => settings.get(key) ?? null),
+      setSetting: vi.fn(async (key: string, value: string) => {
+        settings.set(key, value);
+      }),
+      getTimers: vi.fn(async () => ({ on: [], off: [] })),
+      setTimers: vi.fn(async () => {}),
+    };
+    const device = new Device(machine as unknown as Machine, {} as never);
+    const channel = createMockPhoenixChannel();
+    device['initListeners'](channel as unknown as PhoenixChannel);
+    const handler = channel.on.mock.calls.find(
+      ([event]) => event === 'set'
+    )![1];
+    const send = (timers: unknown) =>
+      handler({ resource: 'timers', timers, opts: { ref: 'sync' } });
+    return { device, machine, channel, send };
+  };
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('ignores a late startup response and reloads only for a standby transition', async () => {
+    const { device, machine, send } = create();
+    vi.stubGlobal('location', { reload: vi.fn() });
+    vi.spyOn(device, 'getCredentials').mockResolvedValue({
+      device: { id: 'device1', token: 'token123', name: 'Device 1' },
+    });
+    let finish!: () => void;
+    const response = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        await response;
+        return {
+          ok: true,
+          json: async () => ({ timers: { on: [], off: [] } }),
+        };
+      })
+    );
+    const startup = device.syncSchedule();
+    const timers = {
+      on: [],
+      off: [{ hours: 9, minutes: 0, weekDays: ['ALL'] }],
+    };
+    await send(timers);
+    finish();
+    await startup;
+    await send(timers);
+    expect(machine.setTimers).toHaveBeenCalledOnce();
+    expect(await device.isTimerOff()).toBe(true);
+    expect(location.reload).toHaveBeenCalledOnce();
+    await send({ on: [], off: [] });
+    expect(await device.isTimerOff()).toBe(false);
+    expect(location.reload).toHaveBeenCalledTimes(2);
+  });
+
+  it('applies overlapping startup and join timers once despite empty SCAP readback', async () => {
+    const { device, machine, send } = create();
+    vi.stubGlobal('location', { reload: vi.fn() });
+    vi.spyOn(device, 'getCredentials').mockResolvedValue({
+      device: { id: 'device1', token: 'token123', name: 'Device 1' },
+    });
+    const timers = {
+      on: [{ hours: 9, minutes: 0, weekDays: ['MON', 'FRI'] }],
+      off: [],
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, json: async () => ({ timers }) }))
+    );
+    let finish!: () => void;
+    machine.setTimers.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        })
+    );
+    const startup = device.syncSchedule();
+    await vi.waitFor(() => expect(machine.setTimers).toHaveBeenCalledOnce());
+    const join = send({
+      on: [
+        { minutes: 0, hours: 9, weekDays: ['FRI'] },
+        { minutes: 0, hours: 9, weekDays: ['MON', 'MON'] },
+      ],
+      off: [],
+    });
+    finish();
+    await Promise.all([startup, join]);
+    await send(timers);
+    expect(machine.setTimers).toHaveBeenCalledOnce();
+    await send({ on: [{ hours: 9, minutes: 1, weekDays: ['MON'] }], off: [] });
+    await send({ on: [], off: [] });
+    expect(machine.setTimers).toHaveBeenCalledTimes(3);
+    expect(location.reload).not.toHaveBeenCalled();
+  });
+
+  it('does not acknowledge or cache a failed write as successful', async () => {
+    const { machine, send, channel } = create();
+    machine.setSetting.mockRejectedValueOnce(new Error('write failed'));
+    const timers = {
+      on: [{ hours: 9, minutes: 0, weekDays: ['ALL'] }],
+      off: [],
+    };
+    await send(timers);
+    expect(channel.push).toHaveBeenCalledOnce();
+    expect(channel.push).toHaveBeenCalledWith('res:set', {
+      success: false,
+      ref: 'sync',
+    });
+    await send(timers);
+    expect(machine.setTimers).toHaveBeenCalledTimes(2);
+    expect(channel.push).toHaveBeenLastCalledWith('res:set', {
+      success: true,
+      ref: 'sync',
+    });
+  });
+});
+
 describe('Device orientation synchronization', () => {
   const create = () => {
     const machine = {

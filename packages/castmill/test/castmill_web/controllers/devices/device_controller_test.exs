@@ -45,6 +45,24 @@ defmodule CastmillWeb.DeviceControllerTest do
     {:ok, conn: conn, user: user, organization: organization}
   end
 
+  test "history works offline, restricts ranges and requires device read access", %{
+    conn: conn,
+    organization: org
+  } do
+    device = device_fixture(%{organization_id: org.id})
+    path = "/dashboard/devices/#{device.id}/telemetry/history"
+
+    assert %{"activity" => [%{"state" => "unknown"}], "trends" => %{}, "connectionOnly" => true} =
+             conn |> get(path <> "?range=30d") |> json_response(200)
+
+    assert %{"error" => "invalid_range"} =
+             conn |> get(path <> "?range=365d") |> json_response(400)
+
+    other = organization_fixture(%{network_id: network_fixture().id})
+    foreign = device_fixture(%{organization_id: other.id})
+    assert conn |> get("/dashboard/devices/#{foreign.id}/telemetry/history") |> json_response(403)
+  end
+
   describe "show as device" do
     test "returns the device's current identity", %{organization: organization} do
       {:ok, devices_registration} =

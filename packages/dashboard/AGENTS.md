@@ -82,6 +82,19 @@ older players and platforms without a metric simply hide that cell. Build the
 UI only from the dependency-free ui-common metrics components; strings live
 under `devices.health` in all nine locales.
 
+The separate **Telemetry** tab keeps live readings online-only. `DeviceHistory`
+loads `/devices/:id/telemetry/history?range=24h|7d|30d` even offline. Changing
+range or metric must not trigger hardware reads. Refresh history on reconnect,
+manual refresh, tab visibility and every five visible minutes. Use epoch
+milliseconds and the device time zone, showing UTC explicitly if unavailable.
+Keep schedule intent separate from evidence: missing or pending observations
+are unknown, `likely_off` is an estimate, and `off` means software timer
+standby, not physical power loss. Use four activity states, a separate schedule
+strip and optional connectivity. Count observed always-on periods as playback
+hours and exclude unknowns from availability. Keep the timeline usable without trends and
+provide keyboard-accessible chart details for intervals and readings. Localize under
+`devices.telemetry.history` in all nine locales.
+
 ## Responsive App Shell
 
 The side panel (`components/sidepanel`) and top bar (`components/topbar`) adapt

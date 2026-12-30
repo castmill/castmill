@@ -1,4 +1,18 @@
-import { Machine, Timers, TimerEntry, WeekDay } from '../interfaces/machine';
+import { Machine, Timers, TimerEntry } from '../interfaces/machine';
+
+function scheduleKey(timers: Timers) {
+  const events: Record<string, boolean> = {};
+  for (const kind of ['on', 'off'] as const) {
+    for (const { hours, minutes, weekDays } of timers[kind]) {
+      const days = weekDays.includes('ALL')
+        ? ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']
+        : weekDays;
+      for (const day of days)
+        events[`${kind}:${day}:${hours}:${minutes}`] = true;
+    }
+  }
+  return Object.keys(events).sort().join(',');
+}
 
 /**
  * Manages device on/off timers.
@@ -12,6 +26,42 @@ import { Machine, Timers, TimerEntry, WeekDay } from '../interfaces/machine';
  */
 export class TimerManager {
   private timerCheckInterval?: ReturnType<typeof setInterval>;
+  private appliedMode?: 'software' | 'hardware';
+  private appliedSchedule?: string;
+  private pendingSchedule = Promise.resolve(false);
+
+  get scheduleRevision() {
+    return this.pendingSchedule;
+  }
+
+  // SCAP clears and rebuilds its timer lists one entry at a time. Serialize
+  // REST and channel writes and compare completed requests, not partial reads.
+  applySchedule(
+    timers: Timers,
+    startupRevision?: Promise<boolean>
+  ): Promise<boolean> {
+    if (startupRevision && startupRevision !== this.pendingSchedule) {
+      // A newer channel update arrived while the startup request was in flight.
+      return this.pendingSchedule;
+    }
+    const apply = async () => {
+      const key = scheduleKey(timers);
+      if (key === this.appliedSchedule) return false;
+      const wasOff = await this.isTimerOff();
+      this.appliedSchedule = undefined;
+      await this.setTimers(timers);
+      this.appliedSchedule = key;
+      return wasOff !== (await this.isTimerOff());
+    };
+    this.pendingSchedule = this.pendingSchedule.then(apply, apply);
+    return this.pendingSchedule;
+  }
+
+  get mode() {
+    return (
+      this.appliedMode ?? (this.integration.setTimers ? undefined : 'software')
+    );
+  }
 
   constructor(
     private integration: Machine,
@@ -29,7 +79,7 @@ export class TimerManager {
    */
   async getTimers(): Promise<Timers> {
     // Try hardware implementation first
-    if (this.integration.getTimers) {
+    if (this.integration.getTimers && this.appliedMode !== 'software') {
       try {
         return await this.integration.getTimers();
       } catch (error) {
@@ -64,25 +114,21 @@ export class TimerManager {
    * timers exist the device is considered on.
    */
   async setTimers(timers: Timers): Promise<void> {
-    // Try hardware implementation first
+    let hardware = false;
     if (this.integration.setTimers) {
       try {
         await this.integration.setTimers(timers);
-        // Also save to settings as backup
-        await this.integration.setSetting('TIMERS', JSON.stringify(timers));
-        await this.computeTimerOffState(timers);
-        return;
+        hardware = true;
       } catch (error) {
         console.warn('Hardware setTimers failed, using fallback:', error);
       }
     }
 
-    // Fallback: store in settings
+    this.appliedMode = hardware ? 'hardware' : 'software';
+    if (hardware) this.dispose();
     await this.integration.setSetting('TIMERS', JSON.stringify(timers));
     await this.computeTimerOffState(timers);
-
-    // Schedule timer checks
-    this.scheduleTimerChecks();
+    if (!hardware) this.scheduleTimerChecks();
   }
 
   /**
@@ -97,24 +143,18 @@ export class TimerManager {
     timers: Timers,
     now: Date = new Date()
   ): Promise<void> {
-    const hasOn = timers.on.length > 0;
-    const hasOff = timers.off.length > 0;
+    const event = this.latestEvent(timers, now);
+    await this.integration.setSetting('TIMER_OFF', String(event.off));
+  }
 
-    if (!hasOn && !hasOff) {
-      await this.integration.setSetting('TIMER_OFF', 'false');
-      return;
-    }
-
-    const lastOn = hasOn ? this.findPreviousTimer(timers.on, now) : null;
-    const lastOff = hasOff ? this.findPreviousTimer(timers.off, now) : null;
-
-    if (lastOff && (!lastOn || lastOff > lastOn)) {
-      // Most recent event was an off-timer
-      await this.integration.setSetting('TIMER_OFF', 'true');
-    } else {
-      // Most recent event was an on-timer, or no previous events exist
-      await this.integration.setSetting('TIMER_OFF', 'false');
-    }
+  private latestEvent(timers: Timers, now: Date) {
+    // findPreviousTimer is exclusive; include the exact boundary here.
+    const before = new Date(now.getTime() + 1);
+    const on = this.findPreviousTimer(timers.on, before);
+    const off = this.findPreviousTimer(timers.off, before);
+    return off && (!on || off >= on)
+      ? { off: true, at: off }
+      : { off: false, at: on };
   }
 
   /**
@@ -185,49 +225,24 @@ export class TimerManager {
    */
   async checkTimers(now: Date = new Date()) {
     // Only use software timers if hardware doesn't support them
-    if (this.integration.setTimers) {
+    if (this.mode !== 'software') {
       return;
     }
 
     const timers = await this.getTimers();
-    const currentHour = now.getHours();
-    const currentMinute = now.getMinutes();
-    const currentDay = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][
-      now.getDay()
-    ] as WeekDay;
+    const event = this.latestEvent(timers, now);
+    if (!event.at) return;
 
-    const isTimerActive = (timer: TimerEntry) => {
-      if (timer.hours !== currentHour || timer.minutes !== currentMinute) {
-        return false;
-      }
-      return (
-        timer.weekDays.includes(currentDay) || timer.weekDays.includes('ALL')
-      );
-    };
-
-    // Check off timers
-    const shouldTurnOff = timers.off.some(isTimerActive);
-    if (shouldTurnOff) {
-      console.log(
-        `[Timer] Stopping player at ${now.toISOString()} due to off-timer`
-      );
-      await this.integration.setSetting('TIMER_OFF', 'true');
-      await this.callbacks.onTurnOff();
+    // Sleep or browser throttling can skip entire windows. Reconcile the
+    // current window, but keep standalone on/off alarms minute-specific.
+    const standalone = !timers.on.length || !timers.off.length;
+    if (standalone && now.getTime() - event.at.getTime() >= 60_000) return;
+    if ((!standalone || !event.off) && event.off === (await this.isTimerOff()))
       return;
-    }
 
-    // Check on timers
-    const shouldTurnOn = timers.on.some(isTimerActive);
-    if (shouldTurnOn) {
-      const wasOff = await this.integration.getSetting('TIMER_OFF');
-      if (wasOff === 'true') {
-        console.log(
-          `[Timer] Starting player at ${now.toISOString()} due to on-timer`
-        );
-        await this.integration.setSetting('TIMER_OFF', 'false');
-        await this.callbacks.onTurnOn();
-      }
-    }
+    await this.integration.setSetting('TIMER_OFF', String(event.off));
+    if (event.off) await this.callbacks.onTurnOff();
+    else await this.callbacks.onTurnOn();
   }
 
   /**

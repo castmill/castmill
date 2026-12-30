@@ -83,6 +83,47 @@ describe('Playlist item start notifications', () => {
     expect(calls).to.equal(3);
   });
 
+  it('reports progress only for the current playing item whose clock advanced', () => {
+    const seen: HTMLElement[] = [];
+    const playlist = new Playlist('zone', {} as any, {
+      target: 'poster',
+      recoverStalledPlayback: true,
+      onItemProgress: (element) => {
+        seen.push(element);
+        throw Error('telemetry unavailable');
+      },
+    });
+    const layer = Object.assign(fakeLayer('message', 20000), {
+      el: {} as HTMLElement,
+    }) as unknown as Layer;
+    playlist.add(layer);
+    let current: Layer | undefined;
+    const active = {
+      getCurrentLayer: () => current,
+      play: (
+        _layer: Layer,
+        ticks: Observable<number>,
+        _offset: number,
+        _volume: number,
+        phase: (value: string) => void
+      ) => {
+        phase('playing');
+        return ticks;
+      },
+    } as unknown as Renderer;
+    subscription = playlist.play(active, timer$, { loop: true }).subscribe();
+    timer$.next(0);
+    run(1000);
+    expect(seen).to.have.length(0);
+    current = layer;
+    run(2000);
+    expect(seen).to.deep.equal([layer.el, layer.el]);
+    clock.tick(2000);
+    // The first sample still sees the last tick from run().
+    expect(seen).to.have.length(3);
+    expect(subscription.closed).to.equal(false);
+  });
+
   it('keeps an auto-duration layer active until its measured duration ends', () => {
     let autoDuration = 6000;
     const started: string[] = [];

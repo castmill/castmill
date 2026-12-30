@@ -393,6 +393,8 @@
 
 @media (max-width: 36em) {
   .device-section-tab {
+    // Keep hidden labels inside the scrolling tab strip, not the drawer.
+    position: relative;
     padding: 0.75em 0.7em;
 
     &:not(.active) .device-section-label {

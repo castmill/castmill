@@ -81,6 +81,7 @@ defmodule CastmillWeb.DeviceController do
              :list_events,
              :delete_events,
              :get_telemetry,
+             :get_telemetry_history,
              :get_timers,
              :set_timers,
              :get_schedule,
@@ -92,9 +93,8 @@ defmodule CastmillWeb.DeviceController do
       {:ok, true}
     else
       device = Devices.get_device(device_id)
-      organization_id = device.organization_id
 
-      if Organizations.has_access(organization_id, actor_id, "devices", action) do
+      if device && Organizations.has_access(device.organization_id, actor_id, "devices", action) do
         {:ok, true}
       else
         # TODO: Check if the actor has access via teams
@@ -160,6 +160,7 @@ defmodule CastmillWeb.DeviceController do
            :get_playlist,
            :list_events,
            :get_telemetry,
+           :get_telemetry_history,
            :get_timers,
            :set_timers,
            :get_schedule,
@@ -476,6 +477,19 @@ defmodule CastmillWeb.DeviceController do
   # Full native-storage cleanup can take longer than a regular per-entry deletion.
   defp cache_delete_timeout("all"), do: 60_000
   defp cache_delete_timeout(_type), do: 5_000
+
+  def get_telemetry_history(conn, %{"device_id" => device_id} = params) do
+    case Map.get(params, "range", "24h") do
+      range when range in ["24h", "7d", "30d"] ->
+        case Devices.get_device(device_id) do
+          nil -> conn |> put_status(:not_found) |> json(%{error: "not_found"})
+          device -> json(conn, Devices.History.read(device, range))
+        end
+
+      _ ->
+        conn |> put_status(:bad_request) |> json(%{error: "invalid_range"})
+    end
+  end
 
   def get_telemetry(conn, %{"device_id" => device_id}) do
     pid = self()

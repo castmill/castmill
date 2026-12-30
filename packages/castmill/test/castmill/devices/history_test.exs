@@ -1,0 +1,142 @@
+defmodule Castmill.Devices.HistoryTest do
+  use Castmill.DataCase, async: true
+
+  alias Castmill.Devices.{History, HistorySchedule}
+  alias Castmill.Devices
+  import Castmill.NetworksFixtures
+  import Castmill.OrganizationsFixtures
+  import Castmill.DevicesFixtures
+
+  @minute 60_000
+
+  test "actual timer standby is distinct from both connectivity and scheduled intent" do
+    data = %{contacts: [0], records: [%{"at" => 0, "activity" => "tt"}], through: nil}
+
+    assert [%{state: "off", connected: true}, %{state: "off", connected: false}] =
+             History.activity(data, [], 0, 2 * @minute)
+  end
+
+  test "old devices have no inferred playback; late evidence fills disconnected minutes" do
+    data = %{contacts: [@minute, 5 * @minute], records: [], through: nil}
+
+    states = fn data ->
+      History.activity(data, [], 0, 6 * @minute) |> Enum.map(& &1.state)
+    end
+
+    assert states.(data) == ~w(unknown online disconnected online)
+    records = [%{"at" => @minute, "activity" => "pccsi"}]
+
+    assert states.(%{data | records: records}) ==
+             ~w(unknown playing offline_cached offline_stalled idle)
+  end
+
+  test "contact preserves observed playback independently of connectivity" do
+    data = %{
+      contacts: [0, @minute, 2 * @minute],
+      records: [%{"at" => 0, "activity" => "cis"}],
+      through: nil
+    }
+
+    assert [
+             %{state: "playing", connected: true},
+             %{state: "idle", connected: true},
+             %{state: "stalled", connected: true}
+           ] =
+             History.activity(data, [], 0, 3 * @minute)
+  end
+
+  test "estimated downtime needs a synced clean boundary, not just schedule or reboot" do
+    stop = 10 * @minute
+    schedule = [%{from: @minute, to: stop, on: false}]
+    start = %{"at" => stop, "start" => true, "boot" => stop}
+    before = %{"at" => 0, "activity" => "p"}
+    data = %{contacts: [0, stop], through: stop, records: [before, start]}
+    gap = fn data, schedule -> Enum.at(History.activity(data, schedule, 0, stop + @minute), 1) end
+    assert %{state: "likely_off", reason: "scheduled_restart"} = gap.(data, schedule)
+    assert gap.(data, [Map.put(hd(schedule), :mode, "software")]).state == "unknown"
+
+    no_hardware = %{
+      data
+      | records: [Map.put(before, "shutdown", true), Map.delete(start, "boot")]
+    }
+
+    assert gap.(no_hardware, schedule).state == "likely_off"
+    assert gap.(%{no_hardware | contacts: [stop]}, schedule).state == "likely_off"
+    assert gap.(no_hardware, []).state == "unknown"
+    assert gap.(data, []).state == "unknown"
+    assert gap.(%{data | through: nil}, schedule).state == "disconnected"
+
+    assert gap.(%{data | records: [before, %{start | "boot" => 0}]}, schedule).state ==
+             "unknown"
+
+    assert gap.(%{data | records: [before, Map.put(start, "incomplete", true)]}, schedule).state ==
+             "unknown"
+
+    assert gap.(%{data | records: [Map.put(before, "shutdown", true), start]}, []).reason ==
+             "shutdown"
+  end
+
+  test "trend aggregation weights samples and preserves zero, extrema and gaps" do
+    records = [
+      %{"at" => 0, "minutes" => 5, "metrics" => %{"cpu" => [0, 1, 0, 0]}},
+      %{"at" => 5 * @minute, "minutes" => 5, "metrics" => %{"cpu" => [60, 2, 10, 50]}},
+      %{"at" => 120 * @minute, "minutes" => 60, "metrics" => %{"cpu" => [9, 1, 9, 9]}}
+    ]
+
+    assert %{"cpu" => [%{at: 0, avg: 20.0, count: 3, min: 0, max: 50}, %{avg: 9.0}]} =
+             History.trends(records, 0, 180 * @minute, 60)
+  end
+
+  test "historical windows follow local DST, versions, removal and midnight" do
+    from = DateTime.to_unix(~U[2026-03-28 23:00:00Z], :millisecond)
+    hour = 60 * @minute
+    entry = %{"days" => [6], "startHour" => 1, "endHour" => 24}
+
+    versions = [
+      [from, "Europe/Stockholm", %{"entries" => [entry]}, "software"],
+      [from + 24 * hour, "UTC", %{"entries" => []}, nil]
+    ]
+
+    assert [
+             %{on: false, mode: "software"},
+             %{on: true, from: a, to: b},
+             %{on: false, to: c},
+             %{always: true, on: true, from: c}
+           ] =
+             HistorySchedule.expand(versions, from, from + 25 * hour)
+
+    assert a == from + hour
+    assert b == from + 23 * hour
+    assert c == from + 24 * hour
+
+    assert [] ==
+             HistorySchedule.expand(
+               [[from, "invalid", %{"entries" => [entry]}, nil]],
+               from,
+               from + hour
+             )
+  end
+
+  test "schedule and zone revisions are captured atomically and pruned with a baseline" do
+    org = organization_fixture(%{network_id: network_fixture().id})
+    device = device_fixture(%{organization_id: org.id})
+    entry = %{"days" => [0], "startHour" => 12, "endHour" => 15}
+    {:ok, saved} = Devices.set_device_schedule(device.id, [entry])
+    {:ok, _} = Devices.update_device(saved, %{timezone: "UTC"})
+    {:ok, _} = Devices.set_device_schedule(device.id, [])
+    id = Ecto.UUID.dump!(device.id)
+    sql = "SELECT timezone, schedule FROM device_schedule_history WHERE device_id=$1 ORDER BY id"
+
+    assert [
+             [_, nil],
+             [_, %{"entries" => [^entry]}],
+             ["UTC", %{"entries" => [^entry]}],
+             ["UTC", %{"entries" => []}]
+           ] =
+             Repo.query!(sql, [id]).rows
+
+    Repo.query!("UPDATE device_schedule_history SET effective_ms=0 WHERE device_id=$1", [id])
+    assert :ok = HistorySchedule.prune()
+    assert [["UTC", %{"entries" => []}]] = Repo.query!(sql, [id]).rows
+  end
+end

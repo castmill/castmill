@@ -1,4 +1,12 @@
-import { Component, createSignal, onMount, Show, For } from 'solid-js';
+import {
+  Component,
+  createSignal,
+  createMemo,
+  createEffect,
+  onCleanup,
+  Show,
+  For,
+} from 'solid-js';
 import {
   BsDeviceHdd,
   BsMemory,
@@ -25,6 +33,7 @@ import { DevicesService } from '../services/devices.service';
 import styles from './device-telemetry.module.scss';
 import { DeviceIconButton } from './device-section';
 import { formatUptime } from './format-uptime';
+import { DeviceHistory, createHistory } from './device-history';
 
 interface TelemetryData {
   storage?: { totalBytes: number; usedBytes: number };
@@ -132,34 +141,61 @@ const SignalBars: Component<{ percent: number }> = (props) => {
 export const DeviceTelemetry: Component<{
   baseUrl: string;
   device: Device;
+  locale?: string;
   t?: (key: string, params?: Record<string, any>) => string;
 }> = (props) => {
   const t = props.t || ((key: string) => key);
   const [telemetry, setTelemetry] = createSignal<TelemetryData | null>(null);
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
+  const history = createHistory(props);
+  let trend: HTMLSelectElement | undefined;
+  const Link: Component<{ name: string; metric: string }> = (link) => (
+    <Show
+      when={history.findMetric(link.metric)}
+      fallback={t(`devices.telemetry.${link.name}`)}
+    >
+      {(metric) => (
+        <button
+          type="button"
+          class={styles.trendLink}
+          onClick={() => {
+            history.select(metric());
+            trend?.focus();
+          }}
+        >
+          {t(`devices.telemetry.${link.name}`)} ↓
+        </button>
+      )}
+    </Show>
+  );
 
-  const fetchTelemetry = async () => {
-    if (!props.device.online) return;
-    setLoading(true);
+  const [refresh, setRefresh] = createSignal(0);
+  const deviceId = createMemo(() => props.device.id);
+  const online = createMemo(() => props.device.online);
+  createEffect(() => {
+    refresh();
+    setTelemetry(null);
     setError(null);
-    try {
-      const data = await DevicesService.getDeviceTelemetry(
-        props.baseUrl,
-        props.device.id
-      );
-      setTelemetry(data);
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  onMount(() => {
-    if (props.device.online) {
-      fetchTelemetry();
-    }
+    setLoading(false);
+    if (!online()) return;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    setLoading(true);
+    DevicesService.getDeviceTelemetry(
+      props.baseUrl,
+      deviceId(),
+      controller.signal
+    )
+      .then((data) => {
+        if (!controller.signal.aborted) setTelemetry(data);
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) setError(String(err));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
   });
 
   const hasData = () => {
@@ -180,6 +216,22 @@ export const DeviceTelemetry: Component<{
 
   return (
     <div class={styles.container}>
+      <SectionCardHeader
+        icon={BsActivity}
+        title={t('common.telemetry')}
+        description={t('devices.telemetry.description')}
+        actions={
+          <DeviceIconButton
+            icon={BsArrowClockwise}
+            label={t('devices.telemetry.refresh')}
+            disabled={loading()}
+            onClick={() => {
+              setRefresh((n) => n + 1);
+              history.refresh();
+            }}
+          />
+        }
+      />
       <Show
         when={props.device.online}
         fallback={
@@ -188,20 +240,6 @@ export const DeviceTelemetry: Component<{
           </Notice>
         }
       >
-        <SectionCardHeader
-          icon={BsActivity}
-          title={t('common.telemetry')}
-          description={t('devices.telemetry.description')}
-          actions={
-            <DeviceIconButton
-              icon={BsArrowClockwise}
-              label={t('devices.telemetry.refresh')}
-              disabled={loading()}
-              onClick={fetchTelemetry}
-            />
-          }
-        />
-
         <Show when={error()}>
           <Notice tone="error">
             <p>{error()}</p>
@@ -222,9 +260,7 @@ export const DeviceTelemetry: Component<{
               {(storage) => {
                 const usedPercent = () =>
                   storage().totalBytes > 0
-                    ? Math.round(
-                        (storage().usedBytes / storage().totalBytes) * 100
-                      )
+                    ? (100 * storage().usedBytes) / storage().totalBytes
                     : 0;
                 return (
                   <div class={styles.card}>
@@ -232,13 +268,16 @@ export const DeviceTelemetry: Component<{
                       <span class={styles.cardIcon}>
                         <BsDeviceHdd />
                       </span>
-                      {t('devices.telemetry.storage')}
+                      <Link name="storage" metric="storage" />
                     </div>
                     <div
                       class={styles.cardValue}
                       style={{ color: getUsageColor(usedPercent()) }}
                     >
-                      {usedPercent()}%
+                      {usedPercent().toLocaleString(props.locale, {
+                        maximumFractionDigits: 2,
+                      })}
+                      %
                     </div>
                     <ProgressBar
                       percent={usedPercent()}
@@ -269,7 +308,7 @@ export const DeviceTelemetry: Component<{
                       <span class={styles.cardIcon}>
                         <BsMemory />
                       </span>
-                      {t('devices.telemetry.memory')}
+                      <Link name="memory" metric="memory" />
                     </div>
                     <Show
                       when={showPercent()}
@@ -311,7 +350,7 @@ export const DeviceTelemetry: Component<{
                       <span class={styles.cardIcon}>
                         <BsCpu />
                       </span>
-                      {t('devices.telemetry.cpu')}
+                      <Link name="cpu" metric="cpu" />
                     </div>
                     <div
                       class={styles.cardValue}
@@ -336,7 +375,7 @@ export const DeviceTelemetry: Component<{
                     <span class={styles.cardIcon}>
                       <BsBarChartFill />
                     </span>
-                    {t('devices.telemetry.cpuLoad')}
+                    <Link name="cpuLoad" metric="load" />
                   </div>
                   <div class={styles.loadAvgContainer}>
                     <div class={styles.loadAvgPill}>
@@ -370,7 +409,7 @@ export const DeviceTelemetry: Component<{
                     <span class={styles.cardIcon}>
                       <BsGlobe />
                     </span>
-                    {t('devices.telemetry.network')}
+                    <Link name="network" metric="wifi" />
                   </div>
                   <Show
                     when={network().wifiSignalStrengthPercent !== undefined}
@@ -442,7 +481,7 @@ export const DeviceTelemetry: Component<{
                   <span class={styles.cardIcon}>
                     <BsThermometerHalf />
                   </span>
-                  {t('devices.telemetry.temperature')}
+                  <Link name="temperature" metric="temp" />
                 </div>
                 <div class={styles.tempList}>
                   <For each={telemetry()!.temperatures!}>
@@ -473,7 +512,7 @@ export const DeviceTelemetry: Component<{
                   <span class={styles.cardIcon}>
                     <BsFan />
                   </span>
-                  {t('devices.telemetry.fanSpeed')}
+                  <Link name="fanSpeed" metric="fan" />
                 </div>
                 <div class={styles.fanList}>
                   <For each={telemetry()!.fanSpeeds!}>
@@ -498,7 +537,7 @@ export const DeviceTelemetry: Component<{
                       <span class={styles.cardIcon}>
                         <BsBatteryFull />
                       </span>
-                      {t('devices.telemetry.battery')}
+                      <Link name="battery" metric="battery" />
                     </div>
                     <div class={styles.batteryContainer}>
                       <span class={styles.cardValue} style={{ color: color() }}>
@@ -536,8 +575,19 @@ export const DeviceTelemetry: Component<{
           </div>
         </Show>
 
-        <LoadingOverlay show={loading()} />
+        <Show when={loading()}>
+          <div class={styles.liveLoading}>
+            <LoadingOverlay show />
+          </div>
+        </Show>
       </Show>
+      <DeviceHistory
+        history={history}
+        live={telemetry()}
+        t={t}
+        locale={props.locale}
+        selector={(el) => (trend = el)}
+      />
     </div>
   );
 };
