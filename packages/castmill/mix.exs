@@ -68,7 +68,7 @@ defmodule Castmill.MixProject do
       {:sweet_xml, "~> 0.7"},
       {:gen_smtp, "~> 1.0"},
       {:swoosh, "~> 1.3"},
-      {:tailwind, "~> 0.2.0", runtime: Mix.env() == :dev},
+      {:tailwind, "~> 0.5", runtime: Mix.env() == :dev},
       {:telemetry_metrics, "~> 0.6"},
       {:telemetry_poller, "~> 1.0"},
       {:tarams, "~> 1.8.0"},
