@@ -367,6 +367,7 @@ export const ImageCarousel: Component<ImageCarouselProps> = (props) => {
       image.release?.();
       props.globals.setPlaybackBlocked?.(image);
       if (images[index]) {
+        images[index].removeAttribute('data-image-ready');
         images[index].style.backgroundImage = '';
         // Empty transformed elements can still retain full-size GPU surfaces.
         images[index].style.display = 'none';
@@ -416,6 +417,7 @@ export const ImageCarousel: Component<ImageCarouselProps> = (props) => {
         }
         if (!current()) return;
         image.ready = true;
+        images[index].setAttribute('data-image-ready', 'true');
         if (attempt > 0) props.globals.setPlaybackBlocked?.(image);
         syncImages();
       })
@@ -527,11 +529,13 @@ export const ImageCarousel: Component<ImageCarouselProps> = (props) => {
       }
     });
     images.forEach((image) => {
+      image.removeAttribute('data-image-ready');
       image.style.backgroundImage = '';
       image.style.display = 'none';
     });
     retained.forEach(([index, , background]) => {
       nextImages[index].style.backgroundImage = background;
+      nextImages[index].setAttribute('data-image-ready', 'true');
       nextImages[index].style.display = '';
     });
     previousImageUrls = imageUrls.slice();

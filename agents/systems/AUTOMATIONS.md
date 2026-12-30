@@ -190,8 +190,8 @@ playlists referenced by its effective automations).
 ### Socket events (device channel `devices:<id>`)
 
 - `automations_updated` `{}` → the device refetches the payload. Sent when an
-  automation, an assignment, a referenced playlist or a device↔channel
-  membership changes.
+  automation, an assignment, a referenced playlist, a device↔channel
+  membership, or a device timezone report changes the stored timezone.
 - `automation_run` `{automation_id, rule: <device rule>}` → "Run now": the
   device runs the rule's action once through the arbitration (ignores cooldown).
   Only enabled automations can be run manually.

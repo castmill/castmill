@@ -30,7 +30,103 @@ defmodule CastmillWeb.DevicesChannelTest do
     %{socket: socket, device: device, token: token, organization: organization}
   end
 
+  test "timer receipt is distinct from the final application result", %{socket: socket} do
+    ref = self() |> :erlang.term_to_binary() |> Base.url_encode64()
+    DevicesChannel.handle_in("res:set", %{"ref" => ref, "received" => true}, socket)
+    assert_received :timers_received
+    refute_received {:device_response, _}
+    DevicesChannel.handle_in("res:set", %{"ref" => ref, "success" => false}, socket)
+    assert_received {:device_response, %{success: false}}
+  end
+
   describe "join/3 - authentication" do
+    test "replays direct alarms instead of the preceding clear", %{
+      socket: socket,
+      device: device,
+      token: token
+    } do
+      {:ok, _} = Castmill.Devices.set_device_schedule(device.id, [])
+      timers = %{on: [%{"hours" => 7, "minutes" => 30, "weekDays" => ["MON"]}], off: []}
+      {:ok, _} = Castmill.Devices.set_device_timers(device.id, timers)
+
+      {:ok, _, joined} =
+        subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{
+          "token" => token,
+          "idempotent_timers" => true
+        })
+
+      send(joined.channel_pid, :sync_schedule)
+      assert_push "set", %{resource: "timers", timers: ^timers}
+    end
+
+    for safe <- [false, true] do
+      test "bounds rapid timer replays with idempotent_timers=#{safe}", %{
+        socket: socket,
+        device: device,
+        token: token
+      } do
+        entry = %{"startHour" => 8, "endHour" => 17, "days" => [1]}
+        {:ok, _} = Castmill.Devices.set_device_schedule(device.id, [entry])
+
+        {:ok, _, joined} =
+          subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{
+            "token" => token,
+            "idempotent_timers" => unquote(safe)
+          })
+
+        # Two short connections closed before their delayed pushes.
+        for _ <- 1..2 do
+          {:ok, _} =
+            Castmill.Devices.insert_event(%{
+              device_id: device.id,
+              type: "o",
+              msg: "Device connected"
+            })
+        end
+
+        send(joined.channel_pid, :sync_schedule)
+        assert_push "set", %{resource: "timers"}
+
+        {:ok, previous} =
+          Castmill.Devices.insert_event(%{
+            device_id: device.id,
+            type: "o",
+            msg: "Device connected"
+          })
+
+        Castmill.Devices.mark_schedule_replay(previous.id)
+        send(joined.channel_pid, :sync_schedule)
+
+        if unquote(safe) do
+          assert_push "set", %{resource: "timers"}
+          {:ok, _} = Castmill.Devices.set_device_schedule(device.id, [])
+          send(joined.channel_pid, :sync_schedule)
+          assert_push "set", %{resource: "timers", timers: %{on: [], off: []}}
+        else
+          refute_push "set", %{resource: "timers"}
+        end
+      end
+    end
+
+    test "negotiates history and acknowledges durable uploads for the verified device", %{
+      socket: socket,
+      device: device,
+      token: token
+    } do
+      {:ok, %{history_v1: true, server_ms: now}, socket} =
+        subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{"token" => token})
+
+      at = div(now, 60_000) * 60_000 - 60_000
+      payload = %{"v" => 1, "records" => [%{"at" => at, "minutes" => 1, "activity" => "c"}]}
+      ref = push(socket, "history", payload)
+      assert_reply ref, :ok
+      history = Castmill.Devices.History.read(device, "24h")
+      assert Enum.any?(history.activity, &(&1.state == "offline_cached"))
+      assert history.lastContact == at + 60_000
+      ref = push(socket, "history", Map.put(payload, "device_id", Ecto.UUID.generate()))
+      assert_reply ref, :error, %{permanent: true}
+    end
+
     test "returns unauthorized for a stale token so the player can recover", %{
       socket: socket,
       device: device
@@ -57,6 +153,48 @@ defmodule CastmillWeb.DevicesChannelTest do
   end
 
   describe "handle_info/2 - channel_updated" do
+    test "versions the timer actually used and corrects a misleading UTC report", %{
+      socket: socket,
+      device: device,
+      token: token
+    } do
+      {:ok, %{schedule_report: true}, socket} =
+        subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{"token" => token})
+
+      report = %{"timezone" => "UTC", "offset" => -60, "timer_mode" => "hardware"}
+
+      ref = push(socket, "heartbeat", report)
+      assert_reply ref, :ok
+      refute_receive %{event: "automations_updated"}
+
+      ref = push(socket, "heartbeat", report)
+      assert_reply ref, :ok
+      refute_receive %{event: "automations_updated"}
+
+      ref = push(socket, "heartbeat", %{report | "timer_mode" => "software"})
+      assert_reply ref, :ok
+      refute_receive %{event: "automations_updated"}
+
+      ref = push(socket, "heartbeat", %{report | "offset" => 10000})
+      assert_reply ref, :ok
+
+      assert %{timer_timezone_override: "Etc/GMT+1", timer_mode: "software"} =
+               Castmill.Devices.get_device(device.id)
+
+      assert [["hardware"], ["software"]] =
+               Castmill.Repo.query!(
+                 "SELECT timer_mode FROM device_schedule_history WHERE device_id=$1 AND timer_mode IS NOT NULL ORDER BY id",
+                 [Ecto.UUID.dump!(device.id)]
+               ).rows
+
+      ref = push(socket, "heartbeat", %{"timezone" => "Asia/Kolkata", "offset" => 330})
+      assert_reply ref, :ok
+      assert_receive %{event: "automations_updated"}
+
+      assert %{timezone: "Asia/Kolkata", timer_timezone_override: nil} =
+               Castmill.Devices.get_device(device.id)
+    end
+
     test "advertises and acknowledges device heartbeats, restoring presence", %{
       socket: socket,
       device: device,
@@ -70,7 +208,8 @@ defmodule CastmillWeb.DevicesChannelTest do
       assert_receive %{online: false}
 
       ref = push(socket, "heartbeat", %{})
-      assert_reply ref, :ok
+      assert_reply ref, :ok, %{server_ms: server_ms}
+      assert_in_delta server_ms, System.system_time(:millisecond), 1000
       assert_receive %{online: true}
     end
 

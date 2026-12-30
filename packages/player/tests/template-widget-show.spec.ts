@@ -110,8 +110,14 @@ describe('TemplateWidget.show', () => {
         finishLookup = resolve;
       });
     let finishLoad: (() => void) | undefined;
+    let finishDecode!: () => void;
     globals.Image = class {
       onload: (() => void) | null = null;
+      decode() {
+        return new Promise<void>((resolve) => {
+          finishDecode = resolve;
+        });
+      }
       set src(url: string) {
         if (url) finishLoad = () => this.onload?.();
       }
@@ -134,12 +140,21 @@ describe('TemplateWidget.show', () => {
       });
       finishLookup(secretUrl);
       await flush();
+      const photo = document.querySelector<HTMLElement>(
+        '[data-component=image]'
+      )!;
+      expect(photo.style.backgroundImage).to.contain(secretUrl);
+      expect(photo.hasAttribute('data-image-ready')).to.equal(false);
       expect(widget.samplePlayback()[0]).to.deep.include({
         pending: 'Image load/decode',
       });
       expect(JSON.stringify(widget.samplePlayback())).not.to.contain(secretUrl);
       finishLoad?.();
       await flush();
+      expect(photo.hasAttribute('data-image-ready')).to.equal(false);
+      finishDecode();
+      await flush();
+      expect(photo.dataset.imageReady).to.equal('true');
       expect(widget.samplePlayback()).to.deep.equal([]);
     } finally {
       subscription.unsubscribe();
@@ -168,7 +183,11 @@ describe('TemplateWidget.show', () => {
           name: 'photo',
           template: {
             type: 'image',
-            opts: { url: 'https://example.com/optional.png', optional: true },
+            opts: {
+              url: 'https://example.com/optional.png',
+              optional: true,
+              motion: 'zoom-in',
+            },
           },
         } as any,
         config: { options: {}, data: {} } as any,
@@ -184,12 +203,18 @@ describe('TemplateWidget.show', () => {
       expect(widget.samplePlayback()[0].pending).to.equal('Image cache lookup');
       finishLookup('https://example.com/optional.png');
       await flush();
+      const layer = root.querySelector(
+        '[data-component=image] > [data-motion]'
+      );
+      expect(layer.style.backgroundImage).to.contain('optional.png');
+      expect(layer.hasAttribute('data-image-ready')).to.equal(false);
       finishLoad();
       await flush();
       expect(widget.samplePlayback()).to.deep.equal([]);
-      expect(
-        root.querySelector('[data-component=image]').style.backgroundImage
-      ).to.contain('optional.png');
+      expect(layer.dataset.imageReady).to.equal('true');
+      expect(layer.parentElement.hasAttribute('data-image-ready')).to.equal(
+        false
+      );
     } finally {
       finishLookup('https://example.com/optional.png');
       subscription.unsubscribe();

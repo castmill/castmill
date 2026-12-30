@@ -268,6 +268,8 @@ describe('Player.play', () => {
 
     const player = new Player(playlist, renderer);
     const stopSpy = spy(player, 'stop');
+    const states: string[] = [];
+    player.on('playback-state', (state) => states.push(state));
 
     player.timerSubscription = new Subscription();
     player.playing = new Subscription();
@@ -280,6 +282,7 @@ describe('Player.play', () => {
     expect(play.calledOnce).to.equal(true);
 
     player.stop();
+    expect(states).to.deep.equal(['stopped', 'starting', 'stopped']);
   });
 });
 

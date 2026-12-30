@@ -10,7 +10,7 @@ import {
 import { Device } from '../interfaces/device.interface';
 import { Button, useToast } from '@castmill/ui-common';
 import { DevicesService } from '../services/devices.service';
-import './device-timers.scss';
+import './device-schedule.scss';
 
 // ── Types ──────────────────────────────────────────────────
 
@@ -188,6 +188,7 @@ export const DeviceTimers: Component<{
 
   const [loading, setLoading] = createSignal(false);
   const [entries, setEntries] = createSignal<ScheduleEntry[]>([]);
+  const [directTimers, setDirectTimers] = createSignal(false);
   const [savedEntries, setSavedEntries] = createSignal<ScheduleEntry[]>([]);
   const [selectedId, setSelectedId] = createSignal<string | null>(null);
   const [dragState, setDragState] = createSignal<DragState | null>(null);
@@ -221,6 +222,7 @@ export const DeviceTimers: Component<{
         endMinute: e.endMinute || 0,
         days: e.days || [],
       }));
+      setDirectTimers(result.direct_timers === true);
       setEntries(loaded);
       setSavedEntries(loaded.map((e) => ({ ...e, days: [...e.days] })));
     } catch (err) {
@@ -248,11 +250,18 @@ export const DeviceTimers: Component<{
       );
 
       if (!result.timers_sent) {
-        toast.warning(t('deviceSchedule.savedOffline'));
+        toast.warning(
+          t(
+            result.timers_pending
+              ? 'deviceSchedule.savedPending'
+              : 'deviceSchedule.savedUnconfirmed'
+          )
+        );
       } else {
         toast.success(t('deviceSchedule.saved'));
       }
 
+      setDirectTimers(false);
       setSavedEntries(entries().map((e) => ({ ...e, days: [...e.days] })));
     } catch (err) {
       toast.error(t('deviceSchedule.saveError'));
@@ -896,14 +905,14 @@ export const DeviceTimers: Component<{
       {/* Schedule summary */}
       <div class="schedule-summary">
         <Show
-          when={entries().length > 0}
+          when={directTimers() || entries().length > 0}
           fallback={
             <span class="schedule-summary-always-on">
               {t('deviceSchedule.noScheduleAlwaysOn')}
             </span>
           }
         >
-          {summary()}
+          {directTimers() ? t('deviceSchedule.directTimers') : summary()}
         </Show>
       </div>
 

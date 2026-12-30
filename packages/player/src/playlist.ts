@@ -581,8 +581,12 @@ export class Playlist extends EventEmitter {
       let slotEnded: number | undefined;
       let preparingRetry = false;
       let lastSample = phaseStarted;
+      let lastPosition = this.time;
       let suspendedAt = -Infinity;
       const recover = this.globals?.recoverStalledPlayback;
+      const onProgress = this.globals?.onItemProgress;
+      let shortItemPending =
+        !!onProgress && element.duration - layerOffset <= SAMPLE_MS;
 
       const setPhase = (next: PlaybackPhase, expected = 0) => {
         const now = Date.now();
@@ -666,10 +670,24 @@ export class Playlist extends EventEmitter {
 
       // Keeps the clock running while the item waits to be shown, so holds
       // and skips start from the current time.
-      const ticking = timer$.subscribe();
+      const ticking = timer$.subscribe((position) => {
+        // Short slots can disappear before the first health interval. Sample
+        // one advancing tick in the slot, never the tick that wraps or ends it.
+        if (!shortItemPending) return;
+        if (
+          phase === 'playing' &&
+          !block &&
+          !readinessBlock &&
+          position > lastPosition &&
+          position >= element.start &&
+          position < element.end
+        )
+          sample(true);
+        else lastPosition = position;
+      });
       const watchLayer = () => {
         const subscriptions = layer.blocked$().subscribe(onBlocked);
-        if (holdOnReadiness || recover || renderer.debugOverlay) {
+        if (holdOnReadiness || recover || renderer.debugOverlay || onProgress) {
           subscriptions.add(
             (layer.readiness$?.() ?? of(undefined)).subscribe((value) => {
               if (readinessBlock && !value) suspendedAt = Date.now();
@@ -708,7 +726,7 @@ export class Playlist extends EventEmitter {
           },
         });
 
-      const sample = () => {
+      const sample = (progressOnly = false) => {
         const now = Date.now();
         const debug = !!renderer.debugOverlay && isDebugOverlayEnabled();
         const late = now - lastSample > SAMPLE_MS + STALL_GRACE_MS;
@@ -716,7 +734,7 @@ export class Playlist extends EventEmitter {
         if (late || (typeof document !== 'undefined' && document.hidden)) {
           suspendedAt = now;
         }
-        if (!debug && !recover) return;
+        if (!debug && !recover && !onProgress) return;
         const widget = layer.samplePlayback?.() ?? [];
         const expired = (deadline: number) =>
           now >= deadline && now >= suspendedAt + STALL_GRACE_MS;
@@ -739,6 +757,25 @@ export class Playlist extends EventEmitter {
           (readinessBlock &&
             phase === 'playing' &&
             stall !== 'widget transition');
+        if (
+          onProgress &&
+          phase === 'playing' &&
+          !stall &&
+          !block &&
+          !readinessBlock &&
+          slotEnded === undefined &&
+          this.time !== lastPosition &&
+          renderer.getCurrentLayer() === layer
+        ) {
+          shortItemPending = false;
+          try {
+            onProgress(layer.el);
+          } catch {
+            // Host telemetry must never interrupt playback or recovery.
+          }
+        }
+        lastPosition = this.time;
+        if (progressOnly) return;
         if (
           debug &&
           (stats.lastDraw === undefined || now - stats.lastDraw >= SAMPLE_MS)
@@ -849,7 +886,7 @@ export class Playlist extends EventEmitter {
       )
         sample();
       const healthTimer =
-        !subscriber.closed && (renderer.debugOverlay || recover)
+        !subscriber.closed && (renderer.debugOverlay || recover || onProgress)
           ? setInterval(sample, SAMPLE_MS)
           : undefined;
 

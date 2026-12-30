@@ -140,6 +140,155 @@ describe('Device socket transport', () => {
   });
 });
 
+describe('Device timer synchronization', () => {
+  const create = () => {
+    const settings = new Map<string, string>();
+    const machine = {
+      getSetting: vi.fn(async (key: string) => settings.get(key) ?? null),
+      setSetting: vi.fn(async (key: string, value: string) => {
+        settings.set(key, value);
+      }),
+      getTimers: vi.fn(async () => ({ on: [], off: [] })),
+      setTimers: vi.fn(async () => {}),
+    };
+    const device = new Device(machine as unknown as Machine, {} as never);
+    const channel = createMockPhoenixChannel();
+    device['initListeners'](channel as unknown as PhoenixChannel);
+    const handler = channel.on.mock.calls.find(
+      ([event]) => event === 'set'
+    )![1];
+    const send = (timers: unknown, ack_receipt = false) =>
+      handler({
+        resource: 'timers',
+        timers,
+        opts: { ref: 'sync', ack_receipt },
+      });
+    return { device, machine, channel, send };
+  };
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('ignores a late startup response and reloads only for a standby transition', async () => {
+    const { device, machine, send } = create();
+    vi.stubGlobal('location', { reload: vi.fn() });
+    vi.spyOn(device, 'getCredentials').mockResolvedValue({
+      device: { id: 'device1', token: 'token123', name: 'Device 1' },
+    });
+    let finish!: () => void;
+    const response = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        await response;
+        return {
+          ok: true,
+          json: async () => ({ timers: { on: [], off: [] } }),
+        };
+      })
+    );
+    const startup = device.syncSchedule();
+    const timers = {
+      on: [],
+      off: [{ hours: 9, minutes: 0, weekDays: ['ALL'] }],
+    };
+    await send(timers);
+    finish();
+    await startup;
+    await send(timers);
+    expect(machine.setTimers).toHaveBeenCalledOnce();
+    expect(await device.isTimerOff()).toBe(true);
+    expect(location.reload).toHaveBeenCalledOnce();
+    await send({ on: [], off: [] });
+    expect(await device.isTimerOff()).toBe(false);
+    expect(location.reload).toHaveBeenCalledTimes(2);
+  });
+
+  it('applies overlapping startup and join timers once despite empty SCAP readback', async () => {
+    const { device, machine, send } = create();
+    vi.stubGlobal('location', { reload: vi.fn() });
+    vi.spyOn(device, 'getCredentials').mockResolvedValue({
+      device: { id: 'device1', token: 'token123', name: 'Device 1' },
+    });
+    const timers = {
+      on: [{ hours: 9, minutes: 0, weekDays: ['MON', 'FRI'] }],
+      off: [],
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, json: async () => ({ timers }) }))
+    );
+    let finish!: () => void;
+    machine.setTimers.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        })
+    );
+    const startup = device.syncSchedule();
+    await vi.waitFor(() => expect(machine.setTimers).toHaveBeenCalledOnce());
+    const join = send({
+      on: [
+        { minutes: 0, hours: 9, weekDays: ['FRI'] },
+        { minutes: 0, hours: 9, weekDays: ['MON', 'MON'] },
+      ],
+      off: [],
+    });
+    finish();
+    await Promise.all([startup, join]);
+    await send(timers);
+    expect(machine.setTimers).toHaveBeenCalledOnce();
+    await send({ on: [{ hours: 9, minutes: 1, weekDays: ['MON'] }], off: [] });
+    await send({ on: [], off: [] });
+    expect(machine.setTimers).toHaveBeenCalledTimes(3);
+    expect(location.reload).not.toHaveBeenCalled();
+  });
+
+  it('separates requested receipt from completion of a slow native timer write', async () => {
+    const { machine, send, channel } = create();
+    let finish!: () => void;
+    machine.setTimers.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      })
+    );
+    const applying = send({ on: [], off: [] }, true);
+    await vi.waitFor(() => expect(machine.setTimers).toHaveBeenCalledOnce());
+    expect(channel.push.mock.calls).toEqual([
+      ['res:set', { received: true, ref: 'sync' }],
+    ]);
+    finish();
+    await applying;
+    expect(channel.push).toHaveBeenLastCalledWith('res:set', {
+      success: true,
+      ref: 'sync',
+    });
+  });
+
+  it('does not acknowledge or cache a failed write as successful', async () => {
+    const { machine, send, channel } = create();
+    machine.setSetting.mockRejectedValueOnce(new Error('write failed'));
+    const timers = {
+      on: [{ hours: 9, minutes: 0, weekDays: ['ALL'] }],
+      off: [],
+    };
+    await send(timers);
+    expect(channel.push).toHaveBeenCalledOnce();
+    expect(channel.push).toHaveBeenCalledWith('res:set', {
+      success: false,
+      ref: 'sync',
+    });
+    expect(machine.setTimers).not.toHaveBeenCalled();
+    await send(timers);
+    expect(machine.setTimers).toHaveBeenCalledOnce();
+    expect(channel.push).toHaveBeenLastCalledWith('res:set', {
+      success: true,
+      ref: 'sync',
+    });
+  });
+});
+
 describe('Device orientation synchronization', () => {
   const create = () => {
     const machine = {
@@ -350,6 +499,81 @@ describe('Device', () => {
     expect(failure.cause).toBe(rejection);
   });
 
+  it('keeps programming and automations stopped after OFF even when a playlist changes', async () => {
+    vi.useFakeTimers();
+    const stage = document.createElement('div');
+    const wednesday = new Date(2026, 11, 30, 14, 59);
+    vi.setSystemTime(wednesday);
+    const settings = new Map([
+      [
+        'TIMERS',
+        JSON.stringify({
+          on: [{ hours: 13, minutes: 15, weekDays: ['WED'] }],
+          off: [{ hours: 15, minutes: 0, weekDays: ['WED'] }],
+        }),
+      ],
+    ]);
+    mockIntegration.getSetting.mockImplementation(async (key: string) =>
+      settings.get(key)
+    );
+    mockIntegration.setSetting.mockImplementation(
+      async (key: string, value: string) => {
+        settings.set(key, value);
+      }
+    );
+    mockIntegration.getCredentials.mockResolvedValue(
+      JSON.stringify({
+        device: { id: 'device-1', name: 'Test', token: 'test' },
+      })
+    );
+    const play = vi
+      .spyOn(Player.prototype, 'play')
+      .mockImplementation(() => {});
+    const init = vi
+      .spyOn(device['errorReporter'], 'init')
+      .mockResolvedValue(undefined);
+    device.on('ready', () => {
+      device['channels'] = [
+        new Channel({
+          name: 'test',
+          description: undefined,
+          timezone: 'UTC',
+          default_playlist_id: '1',
+        }),
+      ];
+      vi.spyOn(device['resourceManager']!, 'getData').mockResolvedValue({
+        id: 1,
+        name: 'test',
+        status: 'live',
+        items: [],
+      });
+    });
+    try {
+      const started = device.start(stage);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(play).toHaveBeenCalledOnce();
+      const dispose = vi.spyOn(device['automationEngine']!, 'dispose');
+      const clear = vi.spyOn(device['player']!, 'clear');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(settings.get('TIMER_OFF')).toBe('true');
+      expect(dispose).toHaveBeenCalledOnce();
+      expect(clear).toHaveBeenCalledOnce();
+      expect(device.getPlaybackInfo()).toBeUndefined();
+      expect(stage.querySelector('[data-timer-off-overlay]')).not.toBeNull();
+      device['resetPlaybackQueue']();
+      await vi.advanceTimersByTimeAsync(25 * 60_000);
+      expect(play).toHaveBeenCalledOnce();
+      expect(device['history']).toBeDefined();
+      await started;
+    } finally {
+      await device.stop();
+      device['timerManager'].dispose();
+      init.mockRestore();
+      play.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it('forwards the video controller factory into scheduled playlist globals', async () => {
     vi.useFakeTimers();
     const factory = vi.fn(() => ({
@@ -367,6 +591,12 @@ describe('Device', () => {
       })
     );
     mockIntegration.setTimers = vi.fn();
+    mockIntegration.getSetting.mockImplementation(async (key: string) =>
+      key === 'TIMERS'
+        ? JSON.stringify({ on: [], off: [], appliedMode: 'software' })
+        : null
+    );
+    const monitor = vi.spyOn(device['timerManager'], 'scheduleTimerChecks');
     const init = vi
       .spyOn(device['errorReporter'], 'init')
       .mockResolvedValue(undefined);
@@ -398,6 +628,7 @@ describe('Device', () => {
       const started = device.start(document.createElement('div'));
       await vi.advanceTimersByTimeAsync(5000);
       await started;
+      expect(monitor).toHaveBeenCalledOnce();
       expect(ResourceManager).toHaveBeenCalledWith(expect.anything(), {
         authToken: 'test',
         authOrigins: ['https://api.castmill.example/'],

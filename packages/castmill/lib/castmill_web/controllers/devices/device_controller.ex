@@ -81,6 +81,7 @@ defmodule CastmillWeb.DeviceController do
              :list_events,
              :delete_events,
              :get_telemetry,
+             :get_telemetry_history,
              :get_timers,
              :set_timers,
              :get_schedule,
@@ -92,9 +93,8 @@ defmodule CastmillWeb.DeviceController do
       {:ok, true}
     else
       device = Devices.get_device(device_id)
-      organization_id = device.organization_id
 
-      if Organizations.has_access(organization_id, actor_id, "devices", action) do
+      if device && Organizations.has_access(device.organization_id, actor_id, "devices", action) do
         {:ok, true}
       else
         # TODO: Check if the actor has access via teams
@@ -160,6 +160,7 @@ defmodule CastmillWeb.DeviceController do
            :get_playlist,
            :list_events,
            :get_telemetry,
+           :get_telemetry_history,
            :get_timers,
            :set_timers,
            :get_schedule,
@@ -477,6 +478,19 @@ defmodule CastmillWeb.DeviceController do
   defp cache_delete_timeout("all"), do: 60_000
   defp cache_delete_timeout(_type), do: 5_000
 
+  def get_telemetry_history(conn, %{"device_id" => device_id} = params) do
+    case Map.get(params, "range", "24h") do
+      range when range in ["24h", "7d", "30d"] ->
+        case Devices.get_device(device_id) do
+          nil -> conn |> put_status(:not_found) |> json(%{error: "not_found"})
+          device -> json(conn, Devices.History.read(device, range))
+        end
+
+      _ ->
+        conn |> put_status(:bad_request) |> json(%{error: "invalid_range"})
+    end
+  end
+
   def get_telemetry(conn, %{"device_id" => device_id}) do
     pid = self()
 
@@ -546,40 +560,24 @@ defmodule CastmillWeb.DeviceController do
   }
 
   def set_timers(conn, %{"device_id" => device_id} = params) do
-    with {:ok, params} <- Tarams.cast(params, @set_timers_schema) do
-      pid = self()
+    with {:ok, params} <- Tarams.cast(params, @set_timers_schema),
+         {:ok, _device} <- Devices.set_device_timers(device_id, params) do
+      case push_timers_to_device(device_id, params) do
+        {:applied, success} ->
+          json(conn, %{success: success})
 
-      ref =
-        pid
-        |> :erlang.term_to_binary()
-        |> Base.url_encode64()
+        :pending ->
+          conn |> put_status(:accepted) |> json(%{pending: true})
 
-      Phoenix.PubSub.broadcast(Castmill.PubSub, "devices:#{device_id}", %{
-        set: "timers",
-        payload: %{
-          resource: "timers",
-          timers: %{
-            on: params.on,
-            off: params.off
-          },
-          opts: %{
-            ref: ref
-          }
-        }
-      })
-
-      receive do
-        {:device_response, data} ->
-          conn
-          |> put_status(:ok)
-          |> json(data)
-      after
-        5_000 ->
+        :timeout ->
           conn
           |> put_status(:request_timeout)
-          |> json(%{error: "No response from device. It may be offline."})
+          |> json(%{error: "Timers saved, but no response from device. It may be offline."})
       end
     else
+      {:error, %Ecto.Changeset{} = changeset} ->
+        conn |> put_status(:bad_request) |> json(%{error: inspect(changeset.errors)})
+
       {:error, errors} ->
         conn
         |> put_status(:bad_request)
@@ -604,7 +602,11 @@ defmodule CastmillWeb.DeviceController do
 
         conn
         |> put_status(:ok)
-        |> json(%{entries: entries, timers: Devices.schedule_to_timers(entries)})
+        |> json(%{
+          entries: entries,
+          timers: Devices.schedule_to_timers(schedule),
+          direct_timers: match?(%{"timers" => _}, schedule)
+        })
 
       {:error, :not_found} ->
         conn
@@ -629,11 +631,15 @@ defmodule CastmillWeb.DeviceController do
         {:ok, _device} ->
           # Convert schedule to timers and push to device
           timers = Devices.schedule_to_timers(entries)
-          timers_sent = push_timers_to_device(device_id, timers)
+          result = push_timers_to_device(device_id, timers)
 
           conn
           |> put_status(:ok)
-          |> json(%{success: true, timers_sent: timers_sent})
+          |> json(%{
+            success: true,
+            timers_sent: result == {:applied, true},
+            timers_pending: result == :pending
+          })
 
         {:error, reason} ->
           conn
@@ -664,18 +670,24 @@ defmodule CastmillWeb.DeviceController do
           on: timers.on,
           off: timers.off
         },
-        opts: %{
-          ref: ref
-        }
+        opts: %{ref: ref, ack_receipt: true}
       }
     })
 
+    # Older players reply only once. A receipt from an updated player buys
+    # extra time for queued native writes, but is never proof of application.
     receive do
-      {:device_response, _data} ->
-        true
+      {:device_response, %{success: success}} ->
+        {:applied, success}
+
+      :timers_received ->
+        receive do
+          {:device_response, %{success: success}} -> {:applied, success}
+        after
+          15_000 -> :pending
+        end
     after
-      5_000 ->
-        false
+      5_000 -> :timeout
     end
   end
 

@@ -10,7 +10,7 @@ export function PlayerComponent(props: { device: Device }) {
       await props.device.syncSchedule();
 
       // Check if player is off due to timer
-      const isOff = await props.device.isTimerOff();
+      const isOff = await props.device.isTimerOffAtStartup();
       if (isOff) {
         // Signal that device is ready (just in standby) so the progress bar hides
         props.device.emit('ready', {

@@ -59,7 +59,7 @@ function transport() {
 describe('independent device control connection', () => {
   const connections: ControlConnection[] = [];
 
-  function setup() {
+  function setup(timerMode?: () => 'software' | 'hardware') {
     const transports: ReturnType<typeof transport>[] = [];
     const owner = transport();
     owner.socket.channels = [];
@@ -77,10 +77,12 @@ describe('independent device control connection', () => {
       return next.channel;
     });
     const options = {
+      timerMode,
       createSocket: vi.fn(() => owner.socket as unknown as Socket),
       deviceId: 'device-id',
       token: 'test-token',
       onJoined: vi.fn(),
+      onServerTime: vi.fn(),
       onDisconnected: vi.fn(),
       onRecovery: vi.fn(),
       onFatal: vi.fn(),
@@ -100,6 +102,42 @@ describe('independent device control connection', () => {
   afterEach(() => {
     connections.splice(0).forEach((connection) => connection.stop());
     vi.useRealTimers();
+  });
+
+  it('uses fresh heartbeat timestamps but ignores missing, malformed and delayed clocks', () => {
+    const { transports, options } = setup();
+    const first = transports[0];
+    first.join.reply('ok', { heartbeat_ack: true });
+    first.probes[0].reply('ok', { server_ms: Date.now() });
+    expect(options.onServerTime).toHaveBeenCalledWith(Date.now());
+    for (const response of [
+      {},
+      { server_ms: '123' },
+      { server_ms: Date.now() },
+    ]) {
+      vi.advanceTimersByTime(30_000);
+      if (typeof response.server_ms === 'number')
+        vi.advanceTimersByTime(12_000);
+      first.probes.at(-1)!.reply('ok', response);
+    }
+    expect(options.onServerTime).toHaveBeenCalledOnce();
+  });
+
+  it('reports the timer clock and applied mode only to supporting servers', () => {
+    const { transports } = setup(() => 'software');
+    const first = transports[0];
+    first.join.reply('ok', { heartbeat_ack: true });
+    expect(first.channel.push).toHaveBeenLastCalledWith('heartbeat', {}, 10000);
+    first.join.reply('ok', { heartbeat_ack: true, schedule_report: true });
+    expect(first.channel.push).toHaveBeenLastCalledWith(
+      'heartbeat',
+      {
+        timer_mode: 'software',
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        offset: -new Date().getTimezoneOffset(),
+      },
+      10000
+    );
   });
 
   it('replaces an open but silent authenticated socket after 90s and recovers only on acknowledgement', () => {
@@ -125,6 +163,8 @@ describe('independent device control connection', () => {
     const next = transports[1];
     expect(next.socket.channel).toHaveBeenCalledWith('devices:device-id', {
       token: 'test-token',
+      history_v1: true,
+      idempotent_timers: true,
     });
     next.join.reply('ok', { heartbeat_ack: true });
     expect(options.onJoined).toHaveBeenCalledTimes(2);

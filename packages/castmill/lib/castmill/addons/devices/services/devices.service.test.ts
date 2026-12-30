@@ -17,6 +17,21 @@ describe('DevicesService - Multiple Channel Assignment', () => {
     vi.clearAllMocks();
   });
 
+  it('loads stored telemetry for the requested range with cancellation', async () => {
+    const payload = { activity: [], schedule: [], trends: {} };
+    const { signal } = new AbortController();
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify(payload))
+    );
+    expect(
+      await DevicesService.getTelemetryHistory(baseUrl, deviceId, '7d', signal)
+    ).toEqual(payload);
+    expect(fetch).toHaveBeenCalledWith(
+      `${baseUrl}/dashboard/devices/${deviceId}/telemetry/history?range=7d`,
+      expect.objectContaining({ method: 'GET', signal })
+    );
+  });
+
   it('fetches the effective automations of a device', async () => {
     const payload = {
       data: {

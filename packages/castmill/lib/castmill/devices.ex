@@ -1260,6 +1260,27 @@ defmodule Castmill.Devices do
     6 => "SUN"
   }
 
+  # Older players reload on a timer write, even when the hardware just
+  # returns the same timers in a different format. Break rapid rejoin loops
+  # without suppressing live edits or the first retry after an offline edit.
+  def repeated_schedule_replay?(%Device{id: id, updated_at: changed}) do
+    cutoff = DateTime.add(DateTime.utc_now(), -60, :second)
+
+    Repo.exists?(
+      from event in DevicesEvents,
+        where: event.device_id == ^id and event.type == "o",
+        where: event.code == "timer_replay",
+        where: event.timestamp >= ^cutoff and event.timestamp >= ^changed,
+        offset: 1
+    )
+  end
+
+  def mark_schedule_replay(event_id) do
+    Repo.update_all(from(event in DevicesEvents, where: event.id == ^event_id),
+      set: [code: "timer_replay"]
+    )
+  end
+
   @doc """
   Get the schedule for a device. Returns the schedule entries list or nil.
   """
@@ -1275,12 +1296,35 @@ defmodule Castmill.Devices do
   `schedule_entries` is a list of maps: `[%{"startHour" => 8, "endHour" => 17, "days" => [0,1,2,3,4]}]`
   """
   def set_device_schedule(device_id, schedule_entries) do
+    save_schedule(device_id, %{"entries" => schedule_entries || []})
+  end
+
+  # Direct alarms can be one-sided, so they cannot be reconstructed from ON windows.
+  def set_device_timers(device_id, %{on: [], off: []}), do: set_device_schedule(device_id, [])
+
+  def set_device_timers(device_id, %{on: on, off: off}) when is_list(on) and is_list(off) do
+    if Enum.all?(on ++ off, &valid_timer?/1) do
+      save_schedule(device_id, %{"timers" => %{"on" => on, "off" => off}})
+    else
+      {:error, :invalid_timers}
+    end
+  end
+
+  def set_device_timers(_, _), do: {:error, :invalid_timers}
+
+  defp valid_timer?(%{"hours" => h, "minutes" => m, "weekDays" => days})
+       when h in 0..23 and m in 0..59 and is_list(days) and days != [],
+       do: Enum.all?(days, &(&1 in ~w(MON TUE WED THU FRI SAT SUN ALL)))
+
+  defp valid_timer?(_), do: false
+
+  defp save_schedule(device_id, schedule) do
     case get_device(device_id) do
       nil ->
         {:error, :not_found}
 
       device ->
-        update_device(device, %{schedule: %{"entries" => schedule_entries || []}})
+        update_device(device, %{schedule: schedule})
     end
   end
 
@@ -1294,7 +1338,15 @@ defmodule Castmill.Devices do
   If no schedule entries exist, returns empty timers (device stays always on).
   """
   def schedule_to_timers(nil), do: %{on: [], off: []}
-  def schedule_to_timers(%{"entries" => entries}), do: schedule_to_timers(entries)
+
+  def schedule_to_timers(%{"timers" => %{"on" => on, "off" => off}})
+      when is_list(on) and is_list(off),
+      do: %{on: on, off: off}
+
+  def schedule_to_timers(%{"entries" => entries}) when is_list(entries),
+    do: schedule_to_timers(entries)
+
+  def schedule_to_timers(schedule) when is_map(schedule), do: nil
 
   def schedule_to_timers(entries) when is_list(entries) do
     {on_timers, off_timers} =

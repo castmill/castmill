@@ -119,6 +119,8 @@ export interface PlayerGlobals {
    * an automation interruption. Errors thrown by the callback are ignored.
    */
   onItemStart?: (info: PlaylistItemStart) => void;
+  /** Health monitor observation of the current, unblocked item advancing. */
+  onItemProgress?: (element: HTMLElement) => void;
   /**
    * Read by the `@shape` binding. Set by each template for its components
    * (undefined without `fontScale`); not meant to be provided by the host.

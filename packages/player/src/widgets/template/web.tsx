@@ -97,12 +97,12 @@ const WebFrame: Component<WebProps & { url: string }> = (props) => {
     clearTimeout(timeout);
     disposeAnimations?.();
     props.globals.setPlaybackBlocked?.(loadBlock);
-    if (frame) frame.src = 'about:blank';
+    frame?.setAttribute('src', 'about:blank');
   });
 
   return (
     <iframe
-      ref={frame}
+      ref={(element) => (frame = element)}
       data-component="web"
       data-name={props.name}
       title={props.name || 'Web widget'}
@@ -118,6 +118,8 @@ const WebFrame: Component<WebProps & { url: string }> = (props) => {
       onLoad={() => {
         if (disposed) return;
         clearTimeout(timeout);
+        // Browsers also fire load for failed navigations. Unblock the
+        // playlist, but don't treat this event as playback evidence.
         props.globals.setPlaybackBlocked?.(loadBlock);
         if (!ready) {
           ready = true;

@@ -5,6 +5,11 @@
   gap: 1em;
 }
 
+.liveLoading {
+  position: relative;
+  min-height: 5em;
+}
+
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(13em, 1fr));
@@ -12,6 +17,8 @@
 }
 
 .card {
+  min-width: 0;
+  overflow-wrap: anywhere;
   background: var(--cm-bg-elevated-secondary);
   border-radius: 0.6em;
   padding: 1em;
@@ -20,6 +27,20 @@
   gap: 0.75em;
   border: 1px solid var(--cm-border-color);
   transition: border-color 0.2s;
+}
+
+.trendLink {
+  border: none;
+  color: var(--cm-text-primary);
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  text-transform: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+  min-height: 2.75em;
+  padding: 0;
 }
 
 .card:hover {

@@ -16,6 +16,10 @@ import {
 import { authFetch } from '../../common/services/auth-fetch';
 import { DeviceCommand } from '../types/device-command.type';
 import { DeviceEvent } from '../interfaces/device-event.interface';
+import type {
+  HistoryRange,
+  TelemetryHistory,
+} from '../interfaces/telemetry-history';
 import {
   AndromoteConnection,
   AndromoteUnregistered,
@@ -409,14 +413,32 @@ export const DevicesService = {
     });
   },
 
+  async getTelemetryHistory(
+    baseUrl: string,
+    deviceId: string,
+    range: HistoryRange,
+    signal: AbortSignal
+  ) {
+    const response = await authFetch(
+      `${baseUrl}/dashboard/devices/${deviceId}/telemetry/history?range=${range}`,
+      { method: 'GET', signal }
+    );
+    return handleResponse<TelemetryHistory>(response, { parse: true });
+  },
+
   /**
    * Get telemetry data from the device (proxied through the backend WebSocket).
    */
-  async getDeviceTelemetry(baseUrl: string, deviceId: string) {
+  async getDeviceTelemetry(
+    baseUrl: string,
+    deviceId: string,
+    signal?: AbortSignal
+  ) {
     const response = await authFetch(
       `${baseUrl}/dashboard/devices/${deviceId}/telemetry`,
       {
         method: 'GET',
+        signal,
         headers: {
           'Content-Type': 'application/json',
         },
@@ -508,7 +530,7 @@ export const DevicesService = {
       }
     );
 
-    return handleResponse<{ success: boolean }>(response, {
+    return handleResponse<{ success: boolean } | { pending: true }>(response, {
       parse: true,
     });
   },
@@ -528,6 +550,7 @@ export const DevicesService = {
     );
 
     return handleResponse<{
+      direct_timers?: boolean;
       entries: Array<{
         startHour: number;
         startMinute?: number;
@@ -565,12 +588,13 @@ export const DevicesService = {
       }
     );
 
-    return handleResponse<{ success: boolean; timers_sent: boolean }>(
-      response,
-      {
-        parse: true,
-      }
-    );
+    return handleResponse<{
+      success: boolean;
+      timers_sent: boolean;
+      timers_pending?: boolean;
+    }>(response, {
+      parse: true,
+    });
   },
 
   /** Android and webOS: the installed and newest app and firmware. */

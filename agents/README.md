@@ -74,6 +74,7 @@ agents/
 - **[ADDON-UI.md](./systems/ADDON-UI.md)** - Where add-ons show in the dashboard: `sidepanel.*`, `network.*` and `settings.*` mount points
 - **[EMAIL-BRANDING.md](./systems/EMAIL-BRANDING.md)** - White-label emails: sending network emails as the network, not Castmill
 - **[DEVICE-ERROR-REPORTING.md](./systems/DEVICE-ERROR-REPORTING.md)** - Bounded offline-capable player error diagnostics
+- **[DEVICE-HISTORY.md](./systems/DEVICE-HISTORY.md)** - Telemetry retention, offline playback evidence and historical power schedules
 - **[SPOTIFY-WIDGET-POC.md](./systems/SPOTIFY-WIDGET-POC.md)** - Spotify "Now Playing" widget proof of concept
 - **[RSS-NEWS-WIDGET.md](./systems/RSS-NEWS-WIDGET.md)** - The system RSS News widget: layouts, text fitting, feed data contract and old-player fallbacks
 - **[MESSAGES-WIDGET.md](./systems/MESSAGES-WIDGET.md)** - Messages: ordered announcements, adaptive typography, shared backgrounds and playlist timing

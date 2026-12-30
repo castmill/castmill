@@ -45,6 +45,24 @@ defmodule CastmillWeb.DeviceControllerTest do
     {:ok, conn: conn, user: user, organization: organization}
   end
 
+  test "history works offline, restricts ranges and requires device read access", %{
+    conn: conn,
+    organization: org
+  } do
+    device = device_fixture(%{organization_id: org.id})
+    path = "/dashboard/devices/#{device.id}/telemetry/history"
+
+    assert %{"activity" => [%{"state" => "unknown"}], "trends" => %{}, "connectionOnly" => true} =
+             conn |> get(path <> "?range=30d") |> json_response(200)
+
+    assert %{"error" => "invalid_range"} =
+             conn |> get(path <> "?range=365d") |> json_response(400)
+
+    other = organization_fixture(%{network_id: network_fixture().id})
+    foreign = device_fixture(%{organization_id: other.id})
+    assert conn |> get("/dashboard/devices/#{foreign.id}/telemetry/history") |> json_response(403)
+  end
+
   describe "show as device" do
     test "returns the device's current identity", %{organization: organization} do
       {:ok, devices_registration} =
@@ -252,6 +270,76 @@ defmodule CastmillWeb.DeviceControllerTest do
       # Capabilities that are not a map are dropped too.
       assert response(post_info.(%{"appType" => "WebOS", "capabilities" => "all"}), 204)
       assert Castmill.Devices.get_device(device.id).info == %{"appType" => "WebOS"}
+    end
+  end
+
+  describe "timer acknowledgements" do
+    test "direct alarms replace an empty schedule until an explicit clear", %{
+      conn: conn,
+      organization: org
+    } do
+      device = device_fixture(%{organization_id: org.id})
+      path = "/dashboard/devices/#{device.id}"
+      {:ok, _} = Castmill.Devices.set_device_schedule(device.id, [])
+      alarms = %{"on" => [], "off" => [%{"hours" => 18, "minutes" => 15, "weekDays" => ["ALL"]}]}
+
+      response =
+        run_request_with_device_response(fn -> post(conn, path <> "/timers", alarms) end, %{
+          success: true
+        })
+
+      assert %{"success" => true} = json_response(response, 200)
+      assert 400 == post(conn, path <> "/timers", %{"on" => [%{}], "off" => []}).status
+
+      assert %{"direct_timers" => true, "timers" => ^alarms} =
+               get(conn, path <> "/schedule") |> json_response(200)
+
+      {:ok, _} = Castmill.Devices.set_device_schedule(device.id, [])
+
+      assert %{"direct_timers" => false, "timers" => %{"on" => [], "off" => []}} =
+               get(conn, path <> "/schedule") |> json_response(200)
+    end
+
+    test "saving the schedule is not confirmation that the device applied it", %{
+      conn: conn,
+      organization: org
+    } do
+      device = device_fixture(%{organization_id: org.id})
+      path = "/dashboard/devices/#{device.id}/schedule"
+
+      for success <- [false, true] do
+        response =
+          run_request_with_device_response(
+            fn -> put(conn, path, %{"entries" => []}) end,
+            %{success: success}
+          )
+
+        assert %{"success" => true, "timers_sent" => ^success, "timers_pending" => false} =
+                 json_response(response, 200)
+      end
+    end
+
+    test "both timer endpoints wait for the actual result after receipt", %{
+      conn: conn,
+      organization: org
+    } do
+      device = device_fixture(%{organization_id: org.id})
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{device.id}")
+      path = "/dashboard/devices/#{device.id}"
+      schedule = Task.async(fn -> put(conn, path <> "/schedule", %{"entries" => []}) end)
+      direct = Task.async(fn -> post(conn, path <> "/timers", %{"on" => [], "off" => []}) end)
+
+      for _ <- 1..2 do
+        assert_receive %{set: "timers", payload: %{opts: %{ack_receipt: true, ref: ref}}}, 2_000
+        pid = ref |> Base.url_decode64!() |> :erlang.binary_to_term([:safe])
+        send(pid, :timers_received)
+        Process.send_after(pid, {:device_response, %{success: false}}, 5_100)
+      end
+
+      assert %{"timers_sent" => false, "timers_pending" => false} =
+               schedule |> Task.await(8_000) |> json_response(200)
+
+      assert %{"success" => false} = direct |> Task.await(8_000) |> json_response(200)
     end
   end
 

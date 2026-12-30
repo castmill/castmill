@@ -50,6 +50,10 @@ defmodule CastmillWeb.Telemetry do
         tags: [:event],
         unit: {:native, :millisecond}
       ),
+      sum("castmill.history.ingest.records"),
+      sum("castmill.history.ingest.incomplete"),
+      summary("castmill.history.ingest.lag", unit: :millisecond),
+      counter("castmill.history.rejected.count", tags: [:reason]),
 
       # Database Metrics
       summary("castmill.repo.query.total_time",

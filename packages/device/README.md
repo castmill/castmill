@@ -24,6 +24,37 @@ It saves that server on startup and removes credentials saved for another
 server. It uses the server's `DASHBOARD_URL` environment variable for the QR
 code; without it, the page shows only the pincode.
 
+## Device history
+
+With credentials, Device starts recording before login, including on a cached
+offline boot. Only servers advertising `history_v1: true` on the authenticated
+channel receive uploads. A five-minute timer also runs without a dashboard
+viewer. It shares a native telemetry read with concurrent live requests,
+without scanning the media cache. The initial read supplies a system boot
+estimate if uptime is available. Unsupported readings are omitted. Temperature
+and fan slots follow the first four and two distinct labels, truncated to 64
+characters and stored locally for this server/device. Servers advertising
+`history_sensor_labels` receive these names with the sync watermark, not with
+each sample. No media URLs, content identifiers or raw snapshots are uploaded.
+
+Activity records playback observed within each UTC minute, not proof of display
+output or sub-minute durations. The renderer reports advancing, visible items
+between history checks. Video alone also needs observed media progress;
+an optional background cannot invalidate a playing text widget.
+Recognized local media include file, blob and loopback cache sources. Widgets
+without observable local sources are never labelled cached. Standby means the
+player actually entered timer-off mode, not that the display lost power.
+Clean shutdown markers describe expected exits, not confirmed power loss.
+
+The versioned localStorage queue is scoped to server and device, separate from
+media storage. It checkpoints six-hour chunks, budgets UTF-16 keys and values
+under 1 MiB and retains up to 30 days. Older metrics compact from five-minute
+to hourly and, under pressure, six-hour intervals. Storage failures fall back
+to bounded memory with incomplete coverage; this cannot survive a process
+exit. The player must be able to start offline to collect offline observations.
+Only sealed records are sent, oldest first, in acknowledged batches up to
+512 records and 32 KiB, followed by a separate completion watermark.
+
 ## Playback orientation
 
 The dashboard device **Details** form saves clockwise orientations of **0, 90,

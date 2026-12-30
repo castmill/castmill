@@ -200,10 +200,12 @@ export class Player extends EventEmitter {
       share()
     );
 
+    this.emit('playback-state', 'starting');
     const subscription = (this.timerSubscription = timer$.subscribe({
       next: (time) => this.emit('time', time),
       error: (err) => {
         console.log('Timer error', err);
+        this.emit('playback-state', 'failed');
         this.errorReporter?.report({ category: 'playback', error: err });
       },
     }));
@@ -240,6 +242,7 @@ export class Player extends EventEmitter {
       .subscribe({
         error: (err) => {
           console.log('Playing error', err);
+          this.emit('playback-state', 'failed');
           this.errorReporter?.report({ category: 'playback', error: err });
         },
         complete: () => {
@@ -248,6 +251,7 @@ export class Player extends EventEmitter {
             return;
           }
           this.timerSubscription?.unsubscribe();
+          this.emit('playback-state', 'stopped');
           this.emit('completed');
         },
       });
@@ -261,6 +265,7 @@ export class Player extends EventEmitter {
   }
 
   stop() {
+    const wasPlaying = !!this.playing;
     this.detach?.();
     this.detach = void 0;
     this.timerSubscription?.unsubscribe();
@@ -268,6 +273,7 @@ export class Player extends EventEmitter {
 
     this.timerSubscription = void 0;
     this.playing = void 0;
+    if (wasPlaying) this.emit('playback-state', 'stopped');
   }
 
   clear() {

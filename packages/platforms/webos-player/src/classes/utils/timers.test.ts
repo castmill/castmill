@@ -34,6 +34,7 @@ describe('timers', () => {
       expect(toWebosWeekDays(['FRI'])).toBe(0b10000);
       expect(toWebosWeekDays(['SAT'])).toBe(0b100000);
       expect(toWebosWeekDays(['SUN'])).toBe(0b1000000);
+      expect(toWebosWeekDays(['ALL'])).toBe(0b1111111);
     });
 
     it('should combine TimerEntry weekdays to webos', () => {
@@ -206,15 +207,14 @@ describe('timers', () => {
       });
     });
 
-    it('should return empty lists if api throws', async () => {
-      vi.spyOn(power, 'getOnTimerList').mockRejectedValue(new Error(''));
-      vi.spyOn(power, 'getOffTimerList').mockRejectedValue(new Error(''));
-
-      const timers = await getTimers();
-
-      expect(power.getOnTimerList).toHaveBeenCalled();
-      expect(power.getOffTimerList).toHaveBeenCalled();
-      expect(timers).toEqual({ on: [], off: [] });
-    });
+    it.each(['getOnTimerList', 'getOffTimerList'] as const)(
+      'does not confirm an empty schedule when %s fails',
+      async (method) => {
+        vi.spyOn(power, 'getOnTimerList').mockResolvedValue({ timerList: [] });
+        vi.spyOn(power, 'getOffTimerList').mockResolvedValue({ timerList: [] });
+        vi.spyOn(power, method).mockRejectedValue(new Error('read failed'));
+        await expect(getTimers()).rejects.toThrow('read failed');
+      }
+    );
   });
 });

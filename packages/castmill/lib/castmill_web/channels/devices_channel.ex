@@ -1,12 +1,13 @@
 defmodule CastmillWeb.DevicesChannel do
   use CastmillWeb, :channel
   alias Castmill.Devices
+  alias Castmill.Devices.HistoryStore
 
   # Example interval, in milliseconds
   @heartbeat_interval 30_000
 
   @impl true
-  def join("devices:" <> device_id, %{"token" => token}, socket) do
+  def join("devices:" <> device_id, %{"token" => token} = params, socket) do
     %{:device_id => _device_id, :device_ip => _device_ip, :hardware_id => _hardware_id} =
       socket.assigns.device
 
@@ -17,7 +18,8 @@ defmodule CastmillWeb.DevicesChannel do
       {:ok, device} ->
         {:ok, _device} = mark_online(socket)
 
-        Devices.insert_event(%{device_id: device_id, type: "o", msg: "Device connected"})
+        {:ok, connected} =
+          Devices.insert_event(%{device_id: device_id, type: "o", msg: "Device connected"})
 
         # Schedule the heartbeat check
         socket = schedule_heartbeat_check(self(), socket)
@@ -25,6 +27,8 @@ defmodule CastmillWeb.DevicesChannel do
         # The device whose token was verified (the topic's ID). The ID in the
         # socket's connect params is client-supplied and not authenticated.
         socket = assign(socket, :verified_device_id, device.id)
+        socket = assign(socket, :connection_event_id, connected.id)
+        socket = assign(socket, :idempotent_timers, params["idempotent_timers"] == true)
 
         # Push saved schedule timers to device after a short delay
         Process.send_after(self(), :sync_schedule, 1_000)
@@ -33,7 +37,18 @@ defmodule CastmillWeb.DevicesChannel do
         # Castmill OS PCs: their video walls, once the device has reported
         Process.send_after(self(), :sync_displays, 10_000)
 
-        {:ok, %{orientation: device.orientation, heartbeat_ack: true}, socket}
+        now = System.system_time(:millisecond)
+        socket = record_contact(socket, now)
+
+        {:ok,
+         %{
+           orientation: device.orientation,
+           heartbeat_ack: true,
+           history_v1: true,
+           history_sensor_labels: true,
+           schedule_report: true,
+           server_ms: now
+         }, socket}
 
       {:error, :invalid_device} ->
         {:error, :invalid_device}
@@ -70,13 +85,39 @@ defmodule CastmillWeb.DevicesChannel do
   end
 
   @impl true
-  def handle_in("heartbeat", _payload, socket) do
+  def handle_in("heartbeat", payload, socket) do
     # Reset the heartbeat timer
     socket = schedule_heartbeat_check(self(), socket)
 
     {:ok, _device} = mark_online(socket)
+    socket = report_schedule(socket, payload)
+    now = System.system_time(:millisecond)
+    {:reply, {:ok, %{server_ms: now}}, record_contact(socket, now)}
+  end
 
-    {:reply, :ok, socket}
+  def handle_in("history", payload, socket) do
+    id = socket.assigns.verified_device_id
+
+    with :ok <- Castmill.DeviceErrorRateLimiter.allow("history:" <> id, 1),
+         :ok <- HistoryStore.ingest(id, payload) do
+      records = payload["records"]
+      now = System.system_time(:millisecond)
+
+      oldest =
+        Enum.reduce(records, payload["through"] || now, fn record, at -> min(at, record["at"]) end)
+
+      :telemetry.execute([:castmill, :history, :ingest], %{
+        records: length(records),
+        incomplete: Enum.count(records, &(&1["incomplete"] == true)),
+        lag: max(0, now - oldest)
+      })
+
+      {:reply, :ok, socket}
+    else
+      {:error, reason} ->
+        :telemetry.execute([:castmill, :history, :rejected], %{count: 1}, %{reason: reason})
+        {:reply, {:error, %{permanent: reason == :invalid}}, socket}
+    end
   end
 
   @impl true
@@ -163,13 +204,22 @@ defmodule CastmillWeb.DevicesChannel do
   end
 
   @impl true
-  def handle_in("res:set", %{"ref" => ref, "success" => success}, socket) do
+  def handle_in("res:set", %{"ref" => ref} = response, socket) do
     pid =
       ref
       |> Base.url_decode64!()
       |> :erlang.binary_to_term()
 
-    send(pid, {:device_response, %{success: success}})
+    case response do
+      %{"success" => success} when is_boolean(success) ->
+        send(pid, {:device_response, %{success: success}})
+
+      %{"received" => true} ->
+        send(pid, :timers_received)
+
+      _ ->
+        :ok
+    end
 
     {:noreply, socket}
   end
@@ -355,40 +405,26 @@ defmodule CastmillWeb.DevicesChannel do
   end
 
   def handle_info(:sync_schedule, socket) do
-    device_id = socket.assigns.device.device_id
+    with %{schedule: schedule} = device when is_map(schedule) <-
+           Devices.get_device(socket.assigns.verified_device_id),
+         %{} = timers <- Devices.schedule_to_timers(schedule),
+         true <-
+           socket.assigns.idempotent_timers or
+             (schedule["entries"] != [] and not Devices.repeated_schedule_replay?(device)) do
+      ref = self() |> :erlang.term_to_binary() |> Base.url_encode64()
 
-    case Devices.get_device_schedule(device_id) do
-      {:ok, nil} ->
-        # No schedule set — device stays always on, nothing to push
-        {:noreply, socket}
+      push(socket, "set", %{
+        resource: "timers",
+        timers: timers,
+        opts: %{ref: ref}
+      })
 
-      {:ok, schedule} ->
-        entries =
-          case schedule do
-            %{"entries" => e} when is_list(e) and length(e) > 0 -> e
-            _ -> nil
-          end
-
-        if entries do
-          timers = Devices.schedule_to_timers(entries)
-
-          ref =
-            self()
-            |> :erlang.term_to_binary()
-            |> Base.url_encode64()
-
-          push(socket, "set", %{
-            resource: "timers",
-            timers: %{on: timers.on, off: timers.off},
-            opts: %{ref: ref}
-          })
-        end
-
-        {:noreply, socket}
-
-      {:error, _} ->
-        {:noreply, socket}
+      unless socket.assigns.idempotent_timers do
+        Devices.mark_schedule_replay(socket.assigns.connection_event_id)
+      end
     end
+
+    {:noreply, socket}
   end
 
   @impl true
@@ -480,5 +516,40 @@ defmodule CastmillWeb.DevicesChannel do
   defp allow_error_reports(socket, reports, dropped_count) do
     report_count = max(length(reports) + if(dropped_count > 0, do: 1, else: 0), 1)
     Castmill.DeviceErrorRateLimiter.allow(socket.assigns.device.device_id, report_count)
+  end
+
+  defp report_schedule(socket, %{"offset" => offset} = payload)
+       when is_integer(offset) and offset in -720..840 do
+    zone = payload["timezone"]
+    mode = payload["timer_mode"]
+    report = {zone, offset, mode}
+
+    if report == socket.assigns[:schedule_report] or
+         not (is_nil(zone) or (is_binary(zone) and byte_size(zone) <= 64)) or
+         mode not in [nil, "software", "hardware"] do
+      socket
+    else
+      device_id = socket.assigns.verified_device_id
+
+      case Devices.HistorySchedule.report(device_id, zone, offset, mode) do
+        {:ok, true} -> Castmill.Automations.notify_devices([device_id])
+        _ -> :ok
+      end
+
+      assign(socket, :schedule_report, report)
+    end
+  end
+
+  defp report_schedule(socket, _), do: socket
+
+  defp record_contact(socket, now) do
+    minute = div(now, 60_000)
+
+    if socket.assigns[:history_minute] != minute and
+         HistoryStore.contact(socket.assigns.verified_device_id, now) == :ok do
+      assign(socket, :history_minute, minute)
+    else
+      socket
+    end
   end
 end

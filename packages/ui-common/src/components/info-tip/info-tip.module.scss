@@ -1,0 +1,49 @@
+.root {
+  display: inline-flex;
+  flex-shrink: 0;
+  vertical-align: middle;
+
+  button {
+    display: grid;
+    place-items: center;
+    width: 1.7em;
+    height: 1.7em;
+    border: 0;
+    padding: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--cm-text-secondary);
+    font: inherit;
+    cursor: help;
+
+    &:hover,
+    &:focus-visible {
+      background: var(--cm-bg-hover);
+      color: var(--cm-text-primary);
+    }
+
+    @media (pointer: coarse) {
+      width: 2.75em;
+      height: 2.75em;
+    }
+  }
+}
+
+.tip {
+  position: fixed;
+  z-index: 1100;
+  box-sizing: border-box;
+  width: min(21em, 100vw - 2em);
+  padding: 0.8em 1em;
+  border: 1px solid var(--cm-border-strong);
+  border-radius: 0.6em;
+  box-shadow: var(--cm-shadow-md);
+  background: var(--cm-bg-elevated);
+  color: var(--cm-text-primary);
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}

@@ -189,7 +189,7 @@ defmodule Castmill.Application do
           "Starting BullMQ workers for queues: #{inspect(Enum.map(queue_specs, fn {q, _} -> q end))}"
         )
 
-        build_bullmq_workers(bullmq_config)
+        build_bullmq_workers(bullmq_config) ++ [Castmill.Workers.DeviceHistoryMaintenance]
       else
         []
       end
@@ -466,6 +466,9 @@ defmodule Castmill.Application do
 
       {:maintenance, "feed_media_cleanup"} ->
         Castmill.Workers.FeedMediaCleanup
+
+      {:maintenance, "device_history_maintenance"} ->
+        Castmill.Workers.DeviceHistoryMaintenance
 
       {:maintenance, "support_access_expiry"} ->
         Castmill.Workers.SupportAccessExpiry
