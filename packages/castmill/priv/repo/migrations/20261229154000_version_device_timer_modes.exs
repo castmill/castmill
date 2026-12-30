@@ -39,13 +39,6 @@ defmodule Castmill.Repo.Migrations.VersionDeviceTimerModes do
       VALUES (NEW.id, floor(extract(epoch FROM clock_timestamp()) * 1000), NEW.timezone,
               CASE WHEN NEW.schedule IS NULL OR octet_length(NEW.schedule::text) <= 32768
                    THEN NEW.schedule ELSE '{}'::jsonb END#{value});
-
-      DELETE FROM device_schedule_history WHERE id IN (
-        SELECT id FROM (
-          SELECT id, sum(pg_column_size(h)+48) OVER (ORDER BY id DESC) AS bytes
-          FROM device_schedule_history h WHERE device_id = NEW.id
-        ) sizes WHERE bytes > 65536
-      );
       RETURN NULL;
     END;
     $$ LANGUAGE plpgsql

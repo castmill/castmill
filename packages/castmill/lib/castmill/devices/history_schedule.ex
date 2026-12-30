@@ -1,6 +1,8 @@
 defmodule Castmill.Devices.HistorySchedule do
   @moduledoc "Configured power windows, not a record of timer execution."
-  alias Castmill.Repo
+  alias Castmill.{Devices, Repo}
+
+  @weekdays ~w(MON TUE WED THU FRI SAT SUN)
 
   def report(id, zone, offset, mode) do
     device_id = Ecto.UUID.dump!(id)
@@ -101,6 +103,41 @@ defmodule Castmill.Devices.HistorySchedule do
       _ ->
         []
     end)
+  end
+
+  # Software timers follow whichever resolved ON/OFF event happened last (OFF
+  # wins ties), so a skipped hour can reorder them instead of emptying a window.
+  defp windows(entries, zone, "software" = mode, from, to) do
+    with {:ok, first} <- DateTime.shift_zone(DateTime.from_unix!(from, :millisecond), zone),
+         {:ok, last} <- DateTime.shift_zone(DateTime.from_unix!(to, :millisecond), zone) do
+      timers =
+        entries
+        |> Enum.filter(
+          &match?(%{"days" => d, "startHour" => _, "endHour" => _} when is_list(d), &1)
+        )
+        |> Devices.schedule_to_timers()
+
+      # A weekly event preceding the range decides its initial state.
+      events =
+        for date <- Date.range(Date.add(DateTime.to_date(first), -8), DateTime.to_date(last)),
+            {list, on} <- [{timers.on, true}, {timers.off, false}],
+            %{hours: h, minutes: m, weekDays: days} <- list,
+            Enum.at(@weekdays, Date.day_of_week(date) - 1) in days,
+            at = boundary(date, h, m, zone, mode, :start),
+            is_integer(at) and at < to,
+            do: {at, on}
+
+      {cursor, on, acc} =
+        events
+        |> Enum.sort_by(fn {at, on} -> {at, not on} end)
+        |> Enum.reduce({from, true, []}, fn {at, next}, {cursor, on, acc} ->
+          {max(cursor, at), next, segment(acc, cursor, at, on)}
+        end)
+
+      segment(acc, cursor, to, on) |> Enum.reverse()
+    else
+      _ -> []
+    end
   end
 
   defp windows(entries, zone, mode, from, to) do

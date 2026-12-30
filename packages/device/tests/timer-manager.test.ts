@@ -375,6 +375,31 @@ describe('TimerManager', () => {
       expect(offline.manager.mode).toBeUndefined();
     });
 
+    it('ends software standby when a failed native cleanup disables the fallback', async () => {
+      const timers: Timers = {
+        on: [{ hours: 8, minutes: 0, weekDays: ['ALL'] }],
+        off: [{ hours: 18, minutes: 0, weekDays: ['ALL'] }],
+      };
+      const integration = createMockIntegration({
+        setTimers: vi.fn(async () => {
+          throw new Error('hw error');
+        }),
+        getTimers: vi.fn(async () => ({ on: [], off: [] })),
+      });
+      await integration.setSetting(
+        'TIMERS',
+        JSON.stringify({ ...timers, appliedMode: 'software' })
+      );
+      await integration.setSetting('TIMER_OFF', 'true');
+      const { manager, callbacks } = createTimerManager(integration);
+
+      await expect(manager.applySchedule(timers)).rejects.toThrow('hw error');
+
+      expect(await manager.isTimerOff()).toBe(false);
+      expect(callbacks.onTurnOn).toHaveBeenCalledOnce();
+      expect(manager.mode).toBeUndefined();
+    });
+
     it('resumes software timers offline and stops falling back after hardware recovers', async () => {
       const integration = createMockIntegration({
         setTimers: vi

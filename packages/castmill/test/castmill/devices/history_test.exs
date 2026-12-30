@@ -165,6 +165,30 @@ defmodule Castmill.Devices.HistoryTest do
     end
   end
 
+  test "software windows collapsed by a skipped hour follow the latest resolved event" do
+    from = DateTime.to_unix(~U[2026-03-29 00:00:00Z], :millisecond)
+    to = from + 120 * @minute
+    on_at = from + 90 * @minute
+
+    entry = %{
+      "days" => [6],
+      "startHour" => 2,
+      "startMinute" => 30,
+      "endHour" => 3,
+      "endMinute" => 0
+    }
+
+    versions = [[from, "Europe/Stockholm", %{"entries" => [entry]}, "software"]]
+
+    assert [%{on: false, from: ^from, to: ^on_at}, %{on: true, from: ^on_at, to: ^to}] =
+             HistorySchedule.expand(versions, from, to)
+
+    # The preceding ON event still applies to a range starting after it.
+    later = on_at + @minute
+
+    assert [%{on: true, from: ^later, to: ^to}] = HistorySchedule.expand(versions, later, to)
+  end
+
   test "software timers stop on the first repeated time while hardware spans both" do
     from = DateTime.to_unix(~U[2026-10-25 00:00:00Z], :millisecond)
     entry = %{"days" => [6], "startHour" => 1, "endHour" => 2, "endMinute" => 30}
@@ -227,6 +251,14 @@ defmodule Castmill.Devices.HistoryTest do
              ["UTC", %{"entries" => []}]
            ] =
              Repo.query!(sql, [id]).rows
+
+    # Frequent edits must not evict revisions that are still within retention.
+    for n <- 1..600 do
+      Repo.query!("UPDATE devices SET timezone=$2 WHERE id=$1", [id, "zone-#{n}"])
+    end
+
+    assert length(Repo.query!(sql, [id]).rows) == 604
+    Repo.query!("UPDATE devices SET timezone='UTC' WHERE id=$1", [id])
 
     Repo.query!("UPDATE device_schedule_history SET effective_ms=0 WHERE device_id=$1", [id])
     assert :ok = HistorySchedule.prune()

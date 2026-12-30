@@ -171,6 +171,11 @@ export class TimerManager {
           if (this.appliedMode === 'software') {
             this.appliedMode = undefined;
             await this.integration.setSetting('TIMERS', '');
+            // Without a fallback schedule, nothing would end its standby.
+            if (await this.isTimerOff()) {
+              await this.integration.setSetting('TIMER_OFF', 'false');
+              await this.callbacks.onTurnOn();
+            }
           }
           throw cleanupError;
         }

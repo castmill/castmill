@@ -44,7 +44,10 @@ points; longer views use hourly points. Do not interpolate missing data.
   end hour 24 means next midnight. The revision is configured intent, not
   device acknowledgement. An explicitly empty or absent schedule means always
   on; unknown revisions and invalid zones are not assumed to be always on.
-  Keep the revision spanning the retention boundary.
+  Keep the revision spanning the retention boundary. Only age-based pruning
+  removes revisions; never cap them by count or size within retention.
+  Software-timer windows follow the latest resolved ON/OFF event, including the
+  one preceding the range, so DST-reordered events match the player.
 - The dashboard groups playback into playing, scheduled off, issue and no data.
   Playing is green online and amber offline (including cached playback).
   Both count equally toward availability.
