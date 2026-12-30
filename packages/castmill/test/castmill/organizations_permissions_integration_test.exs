@@ -152,24 +152,44 @@ defmodule Castmill.OrganizationsPermissionsIntegrationTest do
     # Performance Regression Tests
     # ========================================================================
 
-    test "permission checks are fast (no unnecessary DB queries)", %{
+    test "permission checks issue a small, constant number of DB queries", %{
       organization: org,
       member_user: user
     } do
-      # This test ensures we're using the matrix, not hitting DB for every check
-      # Run 100 permission checks - should be very fast
-      start_time = System.monotonic_time(:millisecond)
+      # Counting queries instead of timing keeps this deterministic on loaded CI runners.
+      count_queries = fn fun ->
+        me = self()
+        handler = "permission-query-count-#{System.unique_integer([:positive])}"
+        counter = :counters.new(1, [])
 
-      for _ <- 1..100 do
-        Organizations.has_access(org.id, user.id, "playlists", :index)
+        :telemetry.attach(
+          handler,
+          [:castmill, :repo, :query],
+          fn _, _, _, _ -> if self() == me, do: :counters.add(counter, 1, 1) end,
+          nil
+        )
+
+        try do
+          fun.()
+          :counters.get(counter, 1)
+        after
+          :telemetry.detach(handler)
+        end
       end
 
-      end_time = System.monotonic_time(:millisecond)
-      duration = end_time - start_time
+      single =
+        count_queries.(fn ->
+          assert Organizations.has_access(org.id, user.id, "playlists", :index)
+        end)
 
-      # Should complete in under 500ms (would be several seconds if hitting DB each time)
-      # This is a reasonable threshold that accounts for CI and varying machine performance
-      assert duration < 500, "Permission checks took #{duration}ms, should be < 500ms"
+      hundred =
+        count_queries.(fn ->
+          for _ <- 1..100, do: Organizations.has_access(org.id, user.id, "playlists", :index)
+        end)
+
+      # The permission matrix itself needs no queries; only the membership lookup does.
+      assert single in 1..3, "A permission check issued #{single} queries, expected 1 to 3"
+      assert hundred == single * 100
     end
   end
 
