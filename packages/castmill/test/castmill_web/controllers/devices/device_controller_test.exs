@@ -290,10 +290,13 @@ defmodule CastmillWeb.DeviceControllerTest do
 
       assert %{"success" => true} = json_response(response, 200)
       assert 400 == post(conn, path <> "/timers", %{"on" => [%{}], "off" => []}).status
-      assert %{"timers" => ^alarms} = get(conn, path <> "/schedule") |> json_response(200)
+
+      assert %{"direct_timers" => true, "timers" => ^alarms} =
+               get(conn, path <> "/schedule") |> json_response(200)
+
       {:ok, _} = Castmill.Devices.set_device_schedule(device.id, [])
 
-      assert %{"timers" => %{"on" => [], "off" => []}} =
+      assert %{"direct_timers" => false, "timers" => %{"on" => [], "off" => []}} =
                get(conn, path <> "/schedule") |> json_response(200)
     end
 

@@ -2405,6 +2405,7 @@
     "delete": "Delete Entry",
     "onLabel": "ON",
     "noScheduleAlwaysOn": "No schedule set — device is always on",
+    "directTimers": "Direct timers are configured. Saving a weekly schedule will replace them.",
     "saved": "Schedule saved and sent to device",
     "savedUnconfirmed": "Schedule saved. The device did not confirm applying the timers. They will be sent again when it reconnects.",
     "savedPending": "Schedule saved. The device received the timers but has not yet confirmed applying them.",

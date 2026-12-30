@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Device } from '../interfaces/device.interface';
 import { DevicesService } from '../services/devices.service';
 import { DeviceSchedule, getScheduleNow } from './device-schedule';
+import { DeviceTimers } from './device-timers';
 
 // jsdom's MouseEvent drops PointerEvent fields, so expose them for fireEvent.
 if (!('pointerType' in MouseEvent.prototype)) {
@@ -64,6 +65,23 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
+
+it.each([DeviceSchedule, DeviceTimers])(
+  'distinguishes direct alarms from always on in %s',
+  async (Editor) => {
+    vi.mocked(DevicesService.getDeviceSchedule).mockResolvedValue({
+      entries: [],
+      direct_timers: true,
+    });
+    render(() => <Editor baseUrl="/api" device={device} />);
+    expect(
+      await screen.findByText('deviceSchedule.directTimers')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('deviceSchedule.noScheduleAlwaysOn')
+    ).not.toBeInTheDocument();
+  }
+);
 
 describe('getScheduleNow', () => {
   it('uses the device time zone, including across midnight', () => {

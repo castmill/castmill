@@ -602,7 +602,11 @@ defmodule CastmillWeb.DeviceController do
 
         conn
         |> put_status(:ok)
-        |> json(%{entries: entries, timers: Devices.schedule_to_timers(schedule)})
+        |> json(%{
+          entries: entries,
+          timers: Devices.schedule_to_timers(schedule),
+          direct_timers: match?(%{"timers" => _}, schedule)
+        })
 
       {:error, :not_found} ->
         conn

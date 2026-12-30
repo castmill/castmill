@@ -550,6 +550,7 @@ export const DevicesService = {
     );
 
     return handleResponse<{
+      direct_timers?: boolean;
       entries: Array<{
         startHour: number;
         startMinute?: number;

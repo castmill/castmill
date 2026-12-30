@@ -1263,14 +1263,21 @@ defmodule Castmill.Devices do
   # Older players reload on a timer write, even when the hardware just
   # returns the same timers in a different format. Break rapid rejoin loops
   # without suppressing live edits or the first retry after an offline edit.
-  def repeated_schedule_join?(%Device{id: id, updated_at: changed}) do
+  def repeated_schedule_replay?(%Device{id: id, updated_at: changed}) do
     cutoff = DateTime.add(DateTime.utc_now(), -60, :second)
 
     Repo.exists?(
       from event in DevicesEvents,
         where: event.device_id == ^id and event.type == "o",
+        where: event.code == "timer_replay",
         where: event.timestamp >= ^cutoff and event.timestamp >= ^changed,
-        offset: 2
+        offset: 1
+    )
+  end
+
+  def mark_schedule_replay(event_id) do
+    Repo.update_all(from(event in DevicesEvents, where: event.id == ^event_id),
+      set: [code: "timer_replay"]
     )
   end
 

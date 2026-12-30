@@ -2410,6 +2410,7 @@
     "delete": "删除条目",
     "onLabel": "开启",
     "noScheduleAlwaysOn": "未设置排程 — 设备始终开启",
+    "directTimers": "已直接设置定时器。保存每周排程将替换这些定时器。",
     "saved": "排程已保存并发送到设备",
     "savedUnconfirmed": "排程已保存。设备未确认应用定时器设置，重新连接时将再次发送。",
     "savedPending": "排程已保存。设备已收到定时器设置，但尚未确认应用。",

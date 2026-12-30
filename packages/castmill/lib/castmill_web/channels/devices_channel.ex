@@ -18,7 +18,8 @@ defmodule CastmillWeb.DevicesChannel do
       {:ok, device} ->
         {:ok, _device} = mark_online(socket)
 
-        Devices.insert_event(%{device_id: device_id, type: "o", msg: "Device connected"})
+        {:ok, connected} =
+          Devices.insert_event(%{device_id: device_id, type: "o", msg: "Device connected"})
 
         # Schedule the heartbeat check
         socket = schedule_heartbeat_check(self(), socket)
@@ -26,6 +27,7 @@ defmodule CastmillWeb.DevicesChannel do
         # The device whose token was verified (the topic's ID). The ID in the
         # socket's connect params is client-supplied and not authenticated.
         socket = assign(socket, :verified_device_id, device.id)
+        socket = assign(socket, :connection_event_id, connected.id)
         socket = assign(socket, :idempotent_timers, params["idempotent_timers"] == true)
 
         # Push saved schedule timers to device after a short delay
@@ -408,7 +410,7 @@ defmodule CastmillWeb.DevicesChannel do
          %{} = timers <- Devices.schedule_to_timers(schedule),
          true <-
            socket.assigns.idempotent_timers or
-             (schedule["entries"] != [] and not Devices.repeated_schedule_join?(device)) do
+             (schedule["entries"] != [] and not Devices.repeated_schedule_replay?(device)) do
       ref = self() |> :erlang.term_to_binary() |> Base.url_encode64()
 
       push(socket, "set", %{
@@ -416,6 +418,10 @@ defmodule CastmillWeb.DevicesChannel do
         timers: timers,
         opts: %{ref: ref}
       })
+
+      unless socket.assigns.idempotent_timers do
+        Devices.mark_schedule_replay(socket.assigns.connection_event_id)
+      end
     end
 
     {:noreply, socket}

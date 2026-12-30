@@ -102,8 +102,10 @@ on standby transitions. They also receive explicit schedule clears on rejoin.
 Direct timer POSTs persist the raw ON/OFF lists in place of weekly windows
 before delivery. Startup and reconnect replay them until the next schedule
 write. Standalone alarms do not establish expected playback windows for history.
-For older players, skip automatic timer replay from the third join within a
-minute since the last device edit; live dashboard edits are unaffected.
+Both editors use `direct_timers` to warn that saving a weekly schedule replaces
+direct alarms. For older players, suppress the third automatic replay within a
+minute since the last device edit. Mark only connections that actually received
+a push attempt; short joins and live dashboard edits do not count.
 Hardware-capable players persist the applied mode with `TIMERS` so software
 fallback still runs after an offline restart. At startup, a stored hardware
 schedule whose latest event is ON clears stale standby without reprogramming

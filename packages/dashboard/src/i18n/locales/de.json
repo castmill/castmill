@@ -2405,6 +2405,7 @@
     "delete": "Eintrag löschen",
     "onLabel": "EIN",
     "noScheduleAlwaysOn": "Kein Zeitplan festgelegt — Gerät ist immer eingeschaltet",
+    "directTimers": "Direkte Timer sind eingerichtet. Wenn Sie einen Wochenplan speichern, werden sie ersetzt.",
     "saved": "Zeitplan gespeichert und an das Gerät gesendet",
     "savedUnconfirmed": "Zeitplan gespeichert. Das Gerät hat die Übernahme der Timer nicht bestätigt. Sie werden bei der nächsten Verbindung erneut gesendet.",
     "savedPending": "Zeitplan gespeichert. Das Gerät hat die Timer empfangen, ihre Übernahme aber noch nicht bestätigt.",

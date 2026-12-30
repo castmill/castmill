@@ -74,9 +74,7 @@ defmodule CastmillWeb.DevicesChannelTest do
             "idempotent_timers" => unquote(safe)
           })
 
-        send(joined.channel_pid, :sync_schedule)
-        assert_push "set", %{resource: "timers"}
-
+        # Two short connections closed before their delayed pushes.
         for _ <- 1..2 do
           {:ok, _} =
             Castmill.Devices.insert_event(%{
@@ -86,6 +84,17 @@ defmodule CastmillWeb.DevicesChannelTest do
             })
         end
 
+        send(joined.channel_pid, :sync_schedule)
+        assert_push "set", %{resource: "timers"}
+
+        {:ok, previous} =
+          Castmill.Devices.insert_event(%{
+            device_id: device.id,
+            type: "o",
+            msg: "Device connected"
+          })
+
+        Castmill.Devices.mark_schedule_replay(previous.id)
         send(joined.channel_pid, :sync_schedule)
 
         if unquote(safe) do

@@ -2405,6 +2405,7 @@
     "delete": "Ta bort post",
     "onLabel": "PÅ",
     "noScheduleAlwaysOn": "Inget schema inställt — enheten är alltid på",
+    "directTimers": "Tider har ställts in direkt på enheten. Om du sparar ett veckoschema ersätts de.",
     "saved": "Schema sparat och skickat till enheten",
     "savedUnconfirmed": "Schemat har sparats. Enheten har inte bekräftat att timerinställningarna har tillämpats. De skickas igen när enheten återansluter.",
     "savedPending": "Schemat har sparats. Enheten har tagit emot timerinställningarna men ännu inte bekräftat att de har tillämpats.",

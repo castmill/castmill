@@ -2411,6 +2411,7 @@
     "delete": "Eliminar entrada",
     "onLabel": "ENCENDIDO",
     "noScheduleAlwaysOn": "Sin horario establecido — el dispositivo está siempre encendido",
+    "directTimers": "Hay temporizadores configurados directamente. Al guardar un horario semanal, se sustituirán.",
     "saved": "Horario guardado y enviado al dispositivo",
     "savedUnconfirmed": "Horario guardado. El dispositivo no confirmó la aplicación de los temporizadores. Se volverán a enviar cuando se reconecte.",
     "savedPending": "Horario guardado. El dispositivo recibió los temporizadores, pero aún no ha confirmado su aplicación.",
