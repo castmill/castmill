@@ -2941,6 +2941,10 @@ export class Device extends EventEmitter {
     this.timerManager.startTimerMonitoring();
   }
 
+  isTimerOffAtStartup(): Promise<boolean> {
+    return this.timerManager.isTimerOffAtStartup();
+  }
+
   /**
    * Check if player is currently off due to timer
    */

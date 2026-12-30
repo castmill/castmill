@@ -105,7 +105,9 @@ write. Standalone alarms do not establish expected playback windows for history.
 For older players, skip automatic timer replay from the third join within a
 minute since the last device edit; live dashboard edits are unaffected.
 Hardware-capable players persist the applied mode with `TIMERS` so software
-fallback still runs after an offline restart. After a failed native write,
+fallback still runs after an offline restart. At startup, a stored hardware
+schedule whose latest event is ON clears stale standby without reprogramming
+native alarms or starting software checks. After a failed native write,
 clear and verify both native timer lists before using software timers. Retry
 native writes on the next schedule sync even if the schedule is unchanged.
 Before a native write, persist a hardware-mode guard so a restart cannot run

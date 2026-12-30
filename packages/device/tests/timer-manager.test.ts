@@ -729,6 +729,41 @@ describe('TimerManager', () => {
       ).toBe('hardware');
     });
 
+    it.each([
+      [7, 59, true],
+      [8, 0, false],
+      [11, 30, false],
+      [18, 0, true],
+    ] as const)(
+      'reconciles native standby at offline boot at %i:%i',
+      async (hour, minute, off) => {
+        const integration = createMockIntegration({
+          setTimers: vi.fn(async () => {}),
+          getTimers: vi.fn(async () => ({ on: [], off: [] })),
+        });
+        vi.setSystemTime(dateForDay(1, 19, 0));
+        const first = createTimerManager(integration);
+        await first.manager.applySchedule({
+          on: [{ hours: 8, minutes: 0, weekDays: ['ALL'] }],
+          off: [{ hours: 18, minutes: 0, weekDays: ['ALL'] }],
+        });
+        expect(await first.manager.isTimerOff()).toBe(true);
+        first.manager.dispose();
+
+        vi.setSystemTime(dateForDay(2, hour, minute));
+        const { manager, callbacks } = createTimerManager(integration);
+        expect(await manager.isTimerOffAtStartup()).toBe(off);
+        expect(await integration.getSetting('TIMER_OFF')).toBe(String(off));
+        expect(manager.mode).toBe('hardware');
+        if (off) manager.startTimerMonitoring();
+        expect(vi.getTimerCount()).toBe(0);
+        expect(integration.setTimers).toHaveBeenCalledOnce();
+        expect(integration.getTimers).not.toHaveBeenCalled();
+        expect(callbacks.onTurnOn).not.toHaveBeenCalled();
+        expect(callbacks.onTurnOff).not.toHaveBeenCalled();
+      }
+    );
+
     it('resumes software timers offline and stops falling back after hardware recovers', async () => {
       const integration = createMockIntegration({
         setTimers: vi

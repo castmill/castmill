@@ -77,12 +77,17 @@ export class TimerManager {
       }
       return this.pendingPlaybackTransition;
     };
-    const operation = this.timerOperations.then(apply, apply);
+    const operation = this.serialize(apply);
+    this.pendingSchedule = operation;
+    return operation;
+  }
+
+  private serialize<T>(task: () => Promise<T>): Promise<T> {
+    const operation = this.timerOperations.then(task, task);
     this.timerOperations = operation.then(
       () => undefined,
       () => undefined
     );
-    this.pendingSchedule = operation;
     return operation;
   }
 
@@ -345,7 +350,22 @@ export class TimerManager {
    * Used when the device is in timer-off state to detect ON timers.
    */
   startTimerMonitoring() {
-    this.scheduleTimerChecks();
+    if (this.mode !== 'hardware') this.scheduleTimerChecks();
+  }
+
+  // Native ON alarms can boot the display without updating the app's standby
+  // flag. Reconcile once from the saved schedule, not SCAP alarm readback.
+  isTimerOffAtStartup(): Promise<boolean> {
+    return this.serialize(async () => {
+      const off = await this.isTimerOff();
+      if (!off || this.mode === 'software') return off;
+      const timers = await this.readStoredTimers();
+      if (this.mode !== 'hardware') return off;
+      const event = this.latestEvent(timers, new Date());
+      if (!event.at || event.off) return off;
+      await this.writeTimerOffState(false);
+      return false;
+    });
   }
 
   /**
@@ -438,12 +458,7 @@ export class TimerManager {
       if (event.off) await this.callbacks.onTurnOff();
       else await this.callbacks.onTurnOn();
     };
-    const operation = this.timerOperations.then(check, check);
-    this.timerOperations = operation.then(
-      () => undefined,
-      () => undefined
-    );
-    await operation;
+    await this.serialize(check);
   }
 
   /**
