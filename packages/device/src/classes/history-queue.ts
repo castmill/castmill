@@ -227,7 +227,16 @@ export class HistoryQueue {
       this.incomplete = true;
     }
     // An earlier boot's monotonic clock is no longer available.
-    this.reanchor(0);
+    this.discardUnanchored();
+  }
+
+  discardUnanchored() {
+    for (const [base, chunk] of this.chunks) {
+      if (!chunk.current) continue;
+      delete chunk.current;
+      this.incomplete = true;
+      this.save(base, chunk);
+    }
   }
 
   private boundary(minute: number) {

@@ -40,6 +40,7 @@ export class DeviceHistory {
   private anchor = this.wall - this.elapsed;
   private lastMinute = this.minute();
   private clockTrusted = false;
+  private clockEpoch = 0;
   private deferredAnchor?: number;
   private state: Activity = 'i';
   private starting = true;
@@ -88,10 +89,11 @@ export class DeviceHistory {
       // performance.now stops in sleep needs a new clock anchor.
       if (jumped && !this.connected) {
         this.anchor = wall - elapsed;
-        this.deferredAnchor = undefined;
       }
+      this.clockEpoch++;
+      this.deferredAnchor = undefined;
       this.lastMinute = this.minute();
-      if (!this.clockTrusted) this.queue.reanchor(0);
+      if (!this.clockTrusted) this.queue.discardUnanchored();
       this.clockTrusted = false;
       this.state = this.playback.resetEvidence();
       this.queue.record(this.lastMinute, this.state, { incomplete: true });
@@ -151,10 +153,11 @@ export class DeviceHistory {
     )
       return;
     this.reading = true;
+    const epoch = this.clockEpoch;
     const started = monotonic();
     try {
       const data = await this.platform.get();
-      if (this.closed) return;
+      if (this.closed || epoch !== this.clockEpoch) return;
       this.failures = 0;
       const now = initial ? Math.round(this.anchor + started) : this.now();
       const minute = Math.floor(now / MINUTE);

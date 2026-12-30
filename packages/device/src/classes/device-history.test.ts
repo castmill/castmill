@@ -54,6 +54,14 @@ function joinWithHeartbeat(
     history.checkClock(response.server_ms);
 }
 
+function anchorOffline(history: DeviceHistory) {
+  joinWithHeartbeat(history, channel().socket, {
+    history_v1: true,
+    server_ms: Date.now(),
+  });
+  history.disconnect();
+}
+
 beforeEach(() => {
   localStorage.clear();
   vi.useFakeTimers({ now: epoch });
@@ -91,6 +99,7 @@ describe('device history', () => {
         {} as StorageIntegration
       );
       device['startHistory']('one');
+      anchorOffline(device['history']!);
       const identity = device['history']!.identity;
       expect(new HistoryQueue(identity).batch(start + 1)[0].activity).toBe('i');
       if (cause === 'timer-off boot') {
@@ -220,6 +229,34 @@ describe('device history', () => {
       await vi.advanceTimersByTimeAsync(1000);
       expect(requests[4].through).toBe(epoch + 4 * MINUTE);
       history.stop();
+    }
+  );
+
+  it.each(['reboot', 'clock jump'])(
+    'drops only undated playback and metrics after a %s before the first heartbeat',
+    async (event) => {
+      new HistoryQueue('one').record(start, 'i', {}, { cpu: [9, 1, 9, 9] });
+      let history = new DeviceHistory(
+        'one',
+        new PlatformRead(async () => ({ cpuUsagePercent: 42 })),
+        () => 'p'
+      );
+      await vi.advanceTimersByTimeAsync(6 * MINUTE);
+      if (event === 'reboot') history.stop();
+      vi.setSystemTime(epoch + 10 * MINUTE);
+      if (event === 'reboot')
+        history = new DeviceHistory('one', undefined, () => 'i');
+      await vi.advanceTimersByTimeAsync(5000);
+      anchorOffline(history);
+      history.stop();
+      const records = new HistoryQueue('one').batch(start + 15);
+      expect(records.filter((r) => r.activity)).toMatchObject([
+        { at: epoch, activity: 'i' },
+        { at: epoch + 10 * MINUTE, incomplete: true },
+      ]);
+      expect(records.filter((r) => r.metrics)).toMatchObject([
+        { at: epoch, metrics: { cpu: [9, 1, 9, 9] } },
+      ]);
     }
   );
 
@@ -367,6 +404,7 @@ describe('device history', () => {
     }));
     const history = new DeviceHistory('one', new PlatformRead(read), () => 'p');
     await vi.advanceTimersByTimeAsync(15 * MINUTE);
+    anchorOffline(history);
     history.stop();
     const records = new HistoryQueue('one').batch(start + 15);
     expect(read).toHaveBeenCalledTimes(4);
@@ -457,10 +495,12 @@ describe('device history', () => {
 
   it('leaves a suspension gap instead of extending the last known state', async () => {
     const history = new DeviceHistory('one', undefined, () => 'c');
+    anchorOffline(history);
     history.transition('starting');
     await vi.advanceTimersByTimeAsync(10_000);
     vi.setSystemTime(epoch + 10 * MINUTE);
     await vi.advanceTimersByTimeAsync(5000);
+    anchorOffline(history);
     const records = new HistoryQueue('one').batch(start + 11);
     expect(records).toHaveLength(2);
     expect(records[1]).toMatchObject({
@@ -483,11 +523,12 @@ describe('device history', () => {
       history.playback.itemProgress(item);
       vi.setSystemTime(epoch + 10 * MINUTE);
       await vi.advanceTimersByTimeAsync(10_000);
+      anchorOffline(history);
       const queue = () => new HistoryQueue('one').batch(start + 11);
-      expect(queue()[1].activity).toBe('s');
+      expect(queue().map((record) => record.activity)).toEqual(['s']);
       history.playback.itemProgress(item);
       await vi.advanceTimersByTimeAsync(5000);
-      expect(queue()[1].activity).toBe('p');
+      expect(queue()[0].activity).toBe('p');
     } finally {
       item.remove();
       history.stop();
@@ -496,6 +537,7 @@ describe('device history', () => {
 
   it('accounts item-progress callbacks in the minute observed', async () => {
     const history = new DeviceHistory('one', undefined, () => 's');
+    anchorOffline(history);
     const item = document.createElement('div');
     item.innerHTML = '<div data-component="text">Message</div>';
     document.body.appendChild(item);
@@ -546,6 +588,7 @@ describe('device history', () => {
     'keeps %s through a same-minute restart but allows standby',
     (activity) => {
       const history = new DeviceHistory('one', undefined, () => activity);
+      anchorOffline(history);
       const recorded = () =>
         new HistoryQueue('one').batch(start + 1)[0].activity;
       history.change(activity);
@@ -563,6 +606,7 @@ describe('device history', () => {
     vi.stubGlobal('performance', undefined);
     const history = new DeviceHistory('one', undefined, () => 'i');
     try {
+      anchorOffline(history);
       history.shutdown();
       await vi.advanceTimersByTimeAsync(3 * MINUTE);
       expect(
@@ -710,6 +754,7 @@ describe('device history', () => {
     await vi.advanceTimersByTimeAsync(11 * MINUTE);
     await live;
     expect(read).toHaveBeenCalledOnce();
+    anchorOffline(history);
     expect(
       new HistoryQueue('one')
         .batch(start + 12)
@@ -1117,6 +1162,7 @@ describe('history queue', () => {
       0
     );
     expect(size).toBeLessThan(1024 * 1024);
+    queue.reanchor(0);
     const restored = new HistoryQueue('one');
     const records: HistoryRecord[] = [];
     for (;;) {
@@ -1185,6 +1231,7 @@ describe('history queue', () => {
     );
     expect(size).toBeLessThan(1024 * 1024);
 
+    queue.reanchor(0);
     const restored = new HistoryQueue('one');
     const records: HistoryRecord[] = [];
     for (;;) {

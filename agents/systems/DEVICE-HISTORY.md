@@ -153,8 +153,10 @@ do not compact its metric slots before reanchoring. If quota requires dropping
 them, retain minute activity and mark the first dropped sample minute incomplete.
 Defer clock corrections even for a trusted clock while a record batch is
 pending, so its ACK cannot erase newer observations. Shift only an untrusted
-epoch after the immutable retry is resolved. Never redate
-observations from a prior boot. Wait for server time before sending new batches.
+epoch after the immutable retry is resolved. If a reboot or clock discontinuity
+breaks the monotonic timeline before a trusted heartbeat, discard that epoch
+and mark the next observation incomplete. Keep previously anchored records,
+even in the same chunk. Wait for server time before sending new batches.
 Uploads drain oldest first; persist the end of the last transmitted metric
 before sending. Never compact across that boundary: after an ACK is lost,
 the server must see the original individual slots, not an overlapping aggregate
