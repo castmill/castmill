@@ -19,12 +19,18 @@ type Internals = {
 };
 
 describe('Device programming queue', () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
 
   it('immediately reloads updated image options and duration on notification', async () => {
     vi.useFakeTimers();
     const device = new Device(
-      { setTimers: vi.fn() } as unknown as Machine,
+      {
+        setTimers: vi.fn(),
+        getSetting: vi.fn().mockResolvedValue(null),
+      } as unknown as Machine,
       {} as StorageIntegration
     );
     const internals = device as any;
