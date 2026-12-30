@@ -14,17 +14,35 @@ defmodule Castmill.Workers.VideoTranscoderTest do
   # Tell ExUnit to verify mocks on exit
   setup :verify_on_exit!
 
-  describe "ffmpeg_args/3" do
-    test "produces legacy-compatible H.264 video within the target level 4.0 frame size" do
-      args = VideoTranscoder.ffmpeg_args("input.mov", "output.mp4", 1920)
+  describe "ffmpeg_args/2" do
+    test "makes every output from a single input" do
+      args =
+        VideoTranscoder.ffmpeg_args("input.mov", [{"preview.mp4", 640}, {"poster.mp4", 1920}])
 
-      assert Enum.at(args, Enum.find_index(args, &(&1 == "-profile:v")) + 1) == "main"
-      assert Enum.at(args, Enum.find_index(args, &(&1 == "-level:v")) + 1) == "4.0"
-      assert Enum.at(args, Enum.find_index(args, &(&1 == "-pix_fmt")) + 1) == "yuv420p"
+      assert Enum.count(args, &(&1 == "-i")) == 1
 
-      assert Enum.at(args, Enum.find_index(args, &(&1 == "-vf")) + 1) ==
-               "scale=trunc(iw*min(1\\,min(min(1920/iw\\,1920/ih)\\,sqrt(2097152/(iw*ih))))/16)*16:trunc(ih*min(1\\,min(min(1920/iw\\,1920/ih)\\,sqrt(2097152/(iw*ih))))/16)*16"
+      # ffmpeg applies the options before each output path to that output only.
+      {["-y", "-i", "input.mov" | preview], ["preview.mp4" | poster]} =
+        Enum.split_while(args, &(&1 != "preview.mp4"))
+
+      assert List.last(poster) == "poster.mp4"
+
+      for {options, max_dimension} <- [{preview, 640}, {poster, 1920}] do
+        # Legacy-compatible H.264 within the level 4.0 frame size.
+        assert option(options, "-c:v") == "libx264"
+        assert option(options, "-profile:v") == "main"
+        assert option(options, "-level:v") == "4.0"
+        assert option(options, "-pix_fmt") == "yuv420p"
+
+        scale =
+          "min(1\\,min(min(#{max_dimension}/iw\\,#{max_dimension}/ih)\\,sqrt(2097152/(iw*ih))))"
+
+        assert option(options, "-vf") ==
+                 "scale=trunc(iw*#{scale}/16)*16:trunc(ih*#{scale}/16)*16"
+      end
     end
+
+    defp option(args, name), do: Enum.at(args, Enum.find_index(args, &(&1 == name)) + 1)
   end
 
   describe "notify_media_progress/2" do

@@ -95,8 +95,6 @@ defmodule Castmill.Workers.VideoTranscoder do
   end
 
   defp transcode_assets(input_file, media_id, organization_id, total_duration) do
-    total_duration = length(@file_sizes_and_contexts) * total_duration
-
     output_image_filename = "thumbnail.jpg"
     output_image_path = Path.join("/tmp", "#{media_id}_#{output_image_filename}")
 
@@ -116,54 +114,54 @@ defmodule Castmill.Workers.VideoTranscoder do
     with {:ok, thumbnail_uri, thumbnail_size} <- thumbnail_result do
       transcoded_files_metadata = %{"thumbnail" => {thumbnail_uri, thumbnail_size, "image/jpeg"}}
 
-      Enum.reduce_while(
-        @file_sizes_and_contexts,
-        {:ok, 0.0, transcoded_files_metadata, thumbnail_size},
-        fn {width, context}, {:ok, acc_progress, acc_files, acc_size} ->
-          output_filename = "#{context}.mp4"
-          output_path = Path.join("/tmp", "#{media_id}_#{output_filename}")
-
-          step_result =
-            try do
-              case transcode_video(
-                     input_file,
-                     output_path,
-                     width,
-                     media_id,
-                     total_duration,
-                     acc_progress
-                   ) do
-                :ok ->
-                  {uri, size} =
-                    upload_file(output_path, organization_id, media_id, output_filename)
-
-                  new_progress =
-                    Float.floor(acc_progress + 100 / length(@file_sizes_and_contexts))
-
-                  notify_media_progress(media_id, new_progress)
-
-                  {:ok, new_progress, Map.put(acc_files, context, {uri, size, "video/mp4"}),
-                   acc_size + size}
-
-                {:error, reason} ->
-                  {:error, "Transcoding failed: #{inspect(reason)}"}
-              end
-            after
-              cleanup_temp_file(output_path)
-            end
-
-          case step_result do
-            {:ok, new_progress, files, size} -> {:cont, {:ok, new_progress, files, size}}
-            {:error, _} = error -> {:halt, error}
-          end
-        end
+      transcode_and_upload_videos(
+        input_file,
+        media_id,
+        organization_id,
+        total_duration,
+        transcoded_files_metadata,
+        thumbnail_size
       )
-      |> case do
-        {:ok, _final_progress, files_metadata, size} -> {:ok, files_metadata, size}
-        {:error, _} = error -> error
+    end
+  end
+
+  # All sizes are encoded by a single ffmpeg command, so the input is only
+  # decoded once.
+  defp transcode_and_upload_videos(
+         input_file,
+         media_id,
+         organization_id,
+         total_duration,
+         files_metadata,
+         total_size
+       ) do
+    outputs =
+      for {width, context} <- @file_sizes_and_contexts do
+        filename = "#{context}.mp4"
+        {context, filename, Path.join("/tmp", "#{media_id}_#{filename}"), width}
       end
-    else
-      {:error, _} = error -> error
+
+    args = ffmpeg_args(input_file, for({_, _, path, width} <- outputs, do: {path, width}))
+
+    try do
+      case run_ffmpeg_with_progress(args, media_id, total_duration) do
+        :ok ->
+          notify_media_progress(media_id, 100.0)
+
+          {files_metadata, total_size} =
+            Enum.reduce(outputs, {files_metadata, total_size}, fn
+              {context, filename, path, _width}, {files, acc_size} ->
+                {uri, size} = upload_file(path, organization_id, media_id, filename)
+                {Map.put(files, context, {uri, size, "video/mp4"}), acc_size + size}
+            end)
+
+          {:ok, files_metadata, total_size}
+
+        {:error, reason} ->
+          {:error, "Transcoding failed: #{inspect(reason)}"}
+      end
+    after
+      for {_context, _filename, path, _width} <- outputs, do: cleanup_temp_file(path)
     end
   end
 
@@ -235,23 +233,18 @@ defmodule Castmill.Workers.VideoTranscoder do
     end
   end
 
-  defp transcode_video(input_file, output_path, width, media_id, total_duration, acc_progress) do
-    run_ffmpeg_with_progress(
-      ffmpeg_args(input_file, output_path, width),
-      media_id,
-      total_duration,
-      acc_progress
-    )
+  @doc false
+  # `outputs` is a list of `{output_path, max_dimension}`.
+  def ffmpeg_args(input_file, outputs) do
+    ["-y", "-i", input_file] ++
+      Enum.flat_map(outputs, fn {path, max_dimension} -> output_args(path, max_dimension) end)
   end
 
-  @doc false
-  def ffmpeg_args(input_file, output_path, max_dimension) do
+  defp output_args(output_path, max_dimension) do
     scale_factor =
       "min(1\\,min(min(#{max_dimension}/iw\\,#{max_dimension}/ih)\\,sqrt(2097152/(iw*ih))))"
 
     [
-      "-i",
-      input_file,
       "-c:v",
       "libx264",
       "-profile:v",
@@ -270,7 +263,6 @@ defmodule Castmill.Workers.VideoTranscoder do
       "scale=trunc(iw*#{scale_factor}/16)*16:trunc(ih*#{scale_factor}/16)*16",
       "-movflags",
       "+faststart",
-      "-y",
       output_path
     ]
   end
@@ -313,7 +305,7 @@ defmodule Castmill.Workers.VideoTranscoder do
     end)
   end
 
-  defp run_ffmpeg_with_progress(args, media_id, total_duration, acc_progress) do
+  defp run_ffmpeg_with_progress(args, media_id, total_duration) do
     # Append progress output to the FFmpeg arguments
     ffmpeg_args = args ++ ["-progress", "pipe:1", "-nostats"]
 
@@ -328,21 +320,21 @@ defmodule Castmill.Workers.VideoTranscoder do
         ]
       )
 
-    listen_for_progress(port, media_id, total_duration, acc_progress)
+    listen_for_progress(port, media_id, total_duration)
   end
 
   # Timeout for receiving FFmpeg progress data. If no data is received within this
   # period, FFmpeg is assumed to have been killed (e.g., OOM on constrained containers).
   @ffmpeg_receive_timeout_ms 120_000
 
-  defp listen_for_progress(port, media_id, total_duration, acc_progress) do
+  defp listen_for_progress(port, media_id, total_duration) do
     receive do
       {^port, {:data, data}} ->
         data
         |> parse_progress_output()
-        |> maybe_broadcast_progress(media_id, total_duration, acc_progress)
+        |> maybe_broadcast_progress(media_id, total_duration)
 
-        listen_for_progress(port, media_id, total_duration, acc_progress)
+        listen_for_progress(port, media_id, total_duration)
 
       {^port, {:exit_status, exit_status}} ->
         Logger.info("FFmpeg exited with status: #{exit_status}")
@@ -382,7 +374,7 @@ defmodule Castmill.Workers.VideoTranscoder do
     end)
   end
 
-  defp maybe_broadcast_progress(progress_map, media_id, total_duration, acc_progress) do
+  defp maybe_broadcast_progress(progress_map, media_id, total_duration) do
     if Map.has_key?(progress_map, "out_time_ms") do
       out_time_str = progress_map["out_time_ms"]
 
@@ -391,7 +383,7 @@ defmodule Castmill.Workers.VideoTranscoder do
           # Convert to seconds
           current_time = out_time_ms / 1_000_000
 
-          progress = calculate_progress(current_time, total_duration, acc_progress)
+          progress = calculate_progress(current_time, total_duration)
 
           # TODO: only broadcast if progress has changed
 
@@ -405,8 +397,8 @@ defmodule Castmill.Workers.VideoTranscoder do
     end
   end
 
-  defp calculate_progress(current_time, total_duration, acc_progress) do
-    progress = min(current_time / total_duration * 100 + acc_progress, 100.0)
+  defp calculate_progress(current_time, total_duration) do
+    progress = min(current_time / total_duration * 100, 100.0)
     Float.round(progress, 0)
   end
 
