@@ -192,9 +192,7 @@ export class DeviceHistory {
     this.disconnect();
     this.enabled = response.history_v1 === true ? channel : undefined;
     this.sendSensorLabels = response.history_sensor_labels === true;
-    const server = response.server_ms;
-    if (this.enabled && server && Number.isSafeInteger(server))
-      this.anchorClock(server);
+    // Automatic rejoins have no measured round trip; trust heartbeat time only.
     this.recover(channel);
   }
 

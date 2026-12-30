@@ -112,7 +112,10 @@ schedule persistence is independent of that reply.
 
 Phoenix join advertises `history_v1` and `server_ms`. Existing heartbeat
 acknowledgements also carry `server_ms` so the recorder can correct drift
-over one minute without reconnecting. Ignore stale replies, preserve in-flight
+over one minute without reconnecting. A join timestamp has no reliable
+round-trip measurement (including automatic rejoins), so the recorder waits
+for a fresh heartbeat timestamp before initially trusting its clock. Without
+one, new history stays queued. Ignore stale replies, preserve in-flight
 batches and mark discontinuities rather than filling gaps. Clients send `history`
 messages `{v: 1, records: [...]}` on the authenticated channel, not on the
 dashboard socket. A final empty batch with `through` advances the sync

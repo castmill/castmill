@@ -44,6 +44,16 @@ function channel() {
   return { requests, socket: { push } as unknown as Channel };
 }
 
+function joinWithHeartbeat(
+  history: DeviceHistory,
+  socket: Channel,
+  response: Parameters<DeviceHistory['join']>[1]
+) {
+  history.join(socket, response);
+  if (response.history_v1 && response.server_ms)
+    history.checkClock(response.server_ms);
+}
+
 beforeEach(() => {
   localStorage.clear();
   vi.useFakeTimers({ now: epoch });
@@ -114,7 +124,10 @@ describe('device history', () => {
     await vi.advanceTimersByTimeAsync(5 * MINUTE);
     expect(requests).toHaveLength(0);
     expect(read).toHaveBeenCalledTimes(2);
-    history.join(socket, { history_v1: true, server_ms: Date.now() });
+    joinWithHeartbeat(history, socket, {
+      history_v1: true,
+      server_ms: Date.now(),
+    });
     await vi.advanceTimersByTimeAsync(10);
     const first = requests[0].records;
     expect(first[0]).toMatchObject({
@@ -155,13 +168,16 @@ describe('device history', () => {
       const { socket, requests } = channel();
       const history = new DeviceHistory('one', undefined, () => 'p');
       await vi.advanceTimersByTimeAsync(MINUTE);
-      history.join(socket, { history_v1: true, server_ms: Date.now() });
+      joinWithHeartbeat(history, socket, {
+        history_v1: true,
+        server_ms: Date.now(),
+      });
       await vi.advanceTimersByTimeAsync(1);
       const original = JSON.stringify(requests[0].records);
       history.disconnect();
       vi.setSystemTime(Date.now() + 70 * MINUTE);
       await vi.advanceTimersByTimeAsync(2 * MINUTE);
-      history.join(socket, {
+      joinWithHeartbeat(history, socket, {
         history_v1: true,
         server_ms: Date.now() - 70 * MINUTE,
       });
@@ -201,7 +217,7 @@ describe('device history', () => {
       () => 'i'
     );
     await vi.advanceTimersByTimeAsync(10 * MINUTE);
-    history.join(socket, {
+    joinWithHeartbeat(history, socket, {
       history_v1: true,
       server_ms: Date.now() + 120 * MINUTE,
     });
@@ -238,7 +254,10 @@ describe('device history', () => {
         if (key === 'castmill.history.v1:sent') throw Error('quota');
         set.call(this, key, value);
       });
-    history.join(socket, { history_v1: true, server_ms: Date.now() });
+    joinWithHeartbeat(history, socket, {
+      history_v1: true,
+      server_ms: Date.now(),
+    });
     await vi.advanceTimersByTimeAsync(1);
     expect(requests[0].records.every((r) => r.activity)).toBe(true);
     requests[0].reply('ok');
@@ -290,14 +309,17 @@ describe('device history', () => {
       fanSpeeds: [{ label: 'case', rpm: 1200 }],
     }));
     const first = new DeviceHistory('one', platform, () => 'p');
-    first.join(socket, { history_v1: true, server_ms: Date.now() });
+    joinWithHeartbeat(first, socket, {
+      history_v1: true,
+      server_ms: Date.now(),
+    });
     await vi.advanceTimersByTimeAsync(10);
     expect(requests[0]).toMatchObject({ through: epoch });
     expect(requests[0]).not.toHaveProperty('sensor_labels', expect.anything());
     first.stop();
     temperatures.reverse();
     const second = new DeviceHistory('one', platform, () => 'p');
-    second.join(socket, {
+    joinWithHeartbeat(second, socket, {
       history_v1: true,
       history_sensor_labels: true,
       server_ms: Date.now(),
@@ -343,7 +365,10 @@ describe('device history', () => {
       ),
       () => 'i'
     );
-    history.join(socket, { history_v1: true, server_ms: Date.now() });
+    joinWithHeartbeat(history, socket, {
+      history_v1: true,
+      server_ms: Date.now(),
+    });
     await vi.advanceTimersByTimeAsync(2000);
     expect(requests).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(2000);
@@ -368,7 +393,10 @@ describe('device history', () => {
     const { socket, requests } = channel();
     const history = new DeviceHistory('one', undefined, () => 's');
     await vi.advanceTimersByTimeAsync(2 * MINUTE);
-    history.join(socket, { history_v1: true, server_ms: Date.now() });
+    joinWithHeartbeat(history, socket, {
+      history_v1: true,
+      server_ms: Date.now(),
+    });
     await vi.advanceTimersByTimeAsync(1);
     expect(requests[0].records).toHaveLength(2);
     requests[0].reply('error', { permanent: true });
@@ -390,7 +418,10 @@ describe('device history', () => {
     vi.mocked(socket.push).mockImplementationOnce(() => {
       throw Error('disconnected');
     });
-    history.join(socket, { history_v1: true, server_ms: Date.now() });
+    joinWithHeartbeat(history, socket, {
+      history_v1: true,
+      server_ms: Date.now(),
+    });
     await vi.advanceTimersByTimeAsync(2500);
     expect(requests[0]).toMatchObject({ records: [], through: epoch });
     history.disconnect();
@@ -533,7 +564,7 @@ describe('device history', () => {
         () => 'c'
       );
       await vi.advanceTimersByTimeAsync(6 * MINUTE);
-      history.join(socket, {
+      joinWithHeartbeat(history, socket, {
         history_v1: true,
         server_ms: Date.now() + shift * MINUTE,
       });
@@ -556,14 +587,68 @@ describe('device history', () => {
     }
   );
 
-  it('corrects a stale join clock on heartbeat without reconnecting or filling the gap', async () => {
+  it('waits for a fresh heartbeat before dating and uploading a delayed join', async () => {
     const { socket, requests } = channel();
     const history = new DeviceHistory(
       'one',
       new PlatformRead(async () => ({ cpuUsagePercent: 42 })),
       () => 'p'
     );
-    history.join(socket, { history_v1: true, server_ms: epoch - 17 * MINUTE });
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    history.join(socket, {
+      history_v1: true,
+      server_ms: epoch + 103 * MINUTE,
+    });
+    await vi.advanceTimersByTimeAsync(4 * MINUTE);
+    expect(requests).toHaveLength(0);
+
+    history.checkClock(Date.now() + 120 * MINUTE);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(requests[0].records).toContainEqual(
+      expect.objectContaining({ at: epoch + 120 * MINUTE, start: true })
+    );
+    expect(requests[0].records).toContainEqual({
+      at: epoch + 120 * MINUTE,
+      minutes: 5,
+      metrics: { cpu: [42, 1, 42, 42] },
+    });
+    history.stop();
+  });
+
+  it('ignores a stale rejoin timestamp after a clock was trusted', async () => {
+    const { socket, requests } = channel();
+    const history = new DeviceHistory('one', undefined, () => 'p');
+    joinWithHeartbeat(history, socket, {
+      history_v1: true,
+      server_ms: epoch,
+    });
+    await vi.advanceTimersByTimeAsync(1);
+    requests[0].reply('ok');
+    history.disconnect();
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    history.join(socket, {
+      history_v1: true,
+      server_ms: epoch - 17 * MINUTE,
+    });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(requests[1].records.length).toBeGreaterThan(0);
+    expect(requests[1].records.every((record) => record.at >= epoch)).toBe(
+      true
+    );
+    history.stop();
+  });
+
+  it('corrects a trusted clock on heartbeat without reconnecting or filling the gap', async () => {
+    const { socket, requests } = channel();
+    const history = new DeviceHistory(
+      'one',
+      new PlatformRead(async () => ({ cpuUsagePercent: 42 })),
+      () => 'p'
+    );
+    joinWithHeartbeat(history, socket, {
+      history_v1: true,
+      server_ms: epoch - 17 * MINUTE,
+    });
     await vi.advanceTimersByTimeAsync(10);
     requests[0].reply('ok');
     history.checkClock(Date.now());
@@ -729,7 +814,10 @@ describe('history evidence', () => {
     video.currentTime = 3;
     await vi.advanceTimersByTimeAsync(MINUTE);
     const { socket, requests } = channel();
-    history.join(socket, { history_v1: true, server_ms: Date.now() });
+    joinWithHeartbeat(history, socket, {
+      history_v1: true,
+      server_ms: Date.now(),
+    });
     await vi.advanceTimersByTimeAsync(10);
     expect(requests[0].records.map((r) => r.activity).join('')).toBe('cccs');
     history.stop();
@@ -765,7 +853,10 @@ describe('history evidence', () => {
     await vi.advanceTimersByTimeAsync(MINUTE + 5000);
     clearInterval(timer);
     const { socket, requests } = channel();
-    history.join(socket, { history_v1: true, server_ms: Date.now() });
+    joinWithHeartbeat(history, socket, {
+      history_v1: true,
+      server_ms: Date.now(),
+    });
     await vi.advanceTimersByTimeAsync(10);
     expect(requests[0].records.map((r) => r.activity).join('')).toBe('ccsc');
     history.stop();
