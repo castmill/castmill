@@ -2406,7 +2406,8 @@
     "onLabel": "EIN",
     "noScheduleAlwaysOn": "Kein Zeitplan festgelegt — Gerät ist immer eingeschaltet",
     "saved": "Zeitplan gespeichert und an das Gerät gesendet",
-    "savedOffline": "Zeitplan gespeichert. Gerät ist offline — Timer werden bei Wiederverbindung gesendet.",
+    "savedUnconfirmed": "Zeitplan gespeichert. Das Gerät hat die Übernahme der Timer nicht bestätigt. Sie werden bei der nächsten Verbindung erneut gesendet.",
+    "savedPending": "Zeitplan gespeichert. Das Gerät hat die Timer empfangen, ihre Übernahme aber noch nicht bestätigt.",
     "loadError": "Fehler beim Laden des Zeitplans",
     "saveError": "Fehler beim Speichern des Zeitplans",
     "editor": {

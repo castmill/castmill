@@ -561,34 +561,14 @@ defmodule CastmillWeb.DeviceController do
 
   def set_timers(conn, %{"device_id" => device_id} = params) do
     with {:ok, params} <- Tarams.cast(params, @set_timers_schema) do
-      pid = self()
+      case push_timers_to_device(device_id, params) do
+        {:applied, success} ->
+          json(conn, %{success: success})
 
-      ref =
-        pid
-        |> :erlang.term_to_binary()
-        |> Base.url_encode64()
+        :pending ->
+          conn |> put_status(:accepted) |> json(%{pending: true})
 
-      Phoenix.PubSub.broadcast(Castmill.PubSub, "devices:#{device_id}", %{
-        set: "timers",
-        payload: %{
-          resource: "timers",
-          timers: %{
-            on: params.on,
-            off: params.off
-          },
-          opts: %{
-            ref: ref
-          }
-        }
-      })
-
-      receive do
-        {:device_response, data} ->
-          conn
-          |> put_status(:ok)
-          |> json(data)
-      after
-        5_000 ->
+        :timeout ->
           conn
           |> put_status(:request_timeout)
           |> json(%{error: "No response from device. It may be offline."})
@@ -643,11 +623,15 @@ defmodule CastmillWeb.DeviceController do
         {:ok, _device} ->
           # Convert schedule to timers and push to device
           timers = Devices.schedule_to_timers(entries)
-          timers_sent = push_timers_to_device(device_id, timers)
+          result = push_timers_to_device(device_id, timers)
 
           conn
           |> put_status(:ok)
-          |> json(%{success: true, timers_sent: timers_sent})
+          |> json(%{
+            success: true,
+            timers_sent: result == {:applied, true},
+            timers_pending: result == :pending
+          })
 
         {:error, reason} ->
           conn
@@ -678,18 +662,24 @@ defmodule CastmillWeb.DeviceController do
           on: timers.on,
           off: timers.off
         },
-        opts: %{
-          ref: ref
-        }
+        opts: %{ref: ref, ack_receipt: true}
       }
     })
 
+    # Older players reply only once. A receipt from an updated player buys
+    # extra time for queued native writes, but is never proof of application.
     receive do
-      {:device_response, _data} ->
-        true
+      {:device_response, %{success: success}} ->
+        {:applied, success}
+
+      :timers_received ->
+        receive do
+          {:device_response, %{success: success}} -> {:applied, success}
+        after
+          15_000 -> :pending
+        end
     after
-      5_000 ->
-        false
+      5_000 -> :timeout
     end
   end
 

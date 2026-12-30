@@ -112,12 +112,17 @@ export class PlaybackEvidence {
 
   transition(state: PlayerState): Activity {
     this.state = state;
+    return this.resetEvidence();
+  }
+
+  resetEvidence(): Activity {
     this.rendered = undefined;
     this.visibleItems = undefined;
+    this.videos = new WeakMap();
     this.position = undefined;
     this.progress = false;
-    if (state === 'standby') return 't';
-    return state === 'stopped' ? 'i' : state === 'failed' ? 's' : 'u';
+    if (this.state === 'standby') return 't';
+    return this.state === 'stopped' ? 'i' : this.state === 'failed' ? 's' : 'u';
   }
 
   tick(position: number) {
@@ -227,14 +232,16 @@ export class PlaybackEvidence {
     for (let i = 0; i < images.length; i++) {
       if (!visible(images[i], layer)) continue;
       seen = true;
+      if (images[i].getAttribute('data-image-ready') !== 'true') continue;
       const source =
         images[i].style.backgroundImage.match(/^url\(["']?([^"']+)/i);
       if (!source) continue;
       ready = true;
       local = local && isLocal(source[1]);
     }
-    if (seen && !ready) return pending ? 'u' : 's';
+    if (!seen) return 'u';
+    if (!ready) return pending ? 'u' : 's';
     if (!progress) return 's';
-    return ready && local ? 'c' : 'p';
+    return local ? 'c' : 'p';
   }
 }

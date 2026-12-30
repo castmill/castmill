@@ -647,6 +647,8 @@ describe('ImageCarousel', () => {
         expect(Number(images[1].style.opacity)).to.equal(0);
         expect(widget.duration()).to.be.greaterThan(19000);
         expect(preloads).to.have.length(2);
+        expect(images[0].dataset.imageReady).to.equal('true');
+        expect(images[1].dataset.imageReady).to.equal(undefined);
         preloads[1].onload?.();
         await flush();
         await clock.tickAsync(500);
@@ -655,6 +657,8 @@ describe('ImageCarousel', () => {
         await clock.tickAsync(600);
         expect(images[1].style.opacity).to.equal('1');
         expect(images[0].style.backgroundImage).to.equal('');
+        expect(images[0].dataset.imageReady).to.equal(undefined);
+        expect(images[1].dataset.imageReady).to.equal('true');
         expect(preloads).to.have.length(3);
       } finally {
         playing.unsubscribe();

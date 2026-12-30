@@ -157,8 +157,12 @@ describe('Device timer synchronization', () => {
     const handler = channel.on.mock.calls.find(
       ([event]) => event === 'set'
     )![1];
-    const send = (timers: unknown) =>
-      handler({ resource: 'timers', timers, opts: { ref: 'sync' } });
+    const send = (timers: unknown, ack_receipt = false) =>
+      handler({
+        resource: 'timers',
+        timers,
+        opts: { ref: 'sync', ack_receipt },
+      });
     return { device, machine, channel, send };
   };
 
@@ -239,6 +243,27 @@ describe('Device timer synchronization', () => {
     await send({ on: [], off: [] });
     expect(machine.setTimers).toHaveBeenCalledTimes(3);
     expect(location.reload).not.toHaveBeenCalled();
+  });
+
+  it('separates requested receipt from completion of a slow native timer write', async () => {
+    const { machine, send, channel } = create();
+    let finish!: () => void;
+    machine.setTimers.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      })
+    );
+    const applying = send({ on: [], off: [] }, true);
+    await vi.waitFor(() => expect(machine.setTimers).toHaveBeenCalledOnce());
+    expect(channel.push.mock.calls).toEqual([
+      ['res:set', { received: true, ref: 'sync' }],
+    ]);
+    finish();
+    await applying;
+    expect(channel.push).toHaveBeenLastCalledWith('res:set', {
+      success: true,
+      ref: 'sync',
+    });
   });
 
   it('does not acknowledge or cache a failed write as successful', async () => {
@@ -490,6 +515,12 @@ describe('Device', () => {
       })
     );
     mockIntegration.setTimers = vi.fn();
+    mockIntegration.getSetting.mockImplementation(async (key: string) =>
+      key === 'TIMERS'
+        ? JSON.stringify({ on: [], off: [], appliedMode: 'software' })
+        : null
+    );
+    const monitor = vi.spyOn(device['timerManager'], 'scheduleTimerChecks');
     const init = vi
       .spyOn(device['errorReporter'], 'init')
       .mockResolvedValue(undefined);
@@ -521,6 +552,7 @@ describe('Device', () => {
       const started = device.start(document.createElement('div'));
       await vi.advanceTimersByTimeAsync(5000);
       await started;
+      expect(monitor).toHaveBeenCalledOnce();
       expect(ResourceManager).toHaveBeenCalledWith(expect.anything(), {
         authToken: 'test',
         authOrigins: ['https://api.castmill.example/'],

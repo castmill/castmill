@@ -428,9 +428,9 @@ function Chart(props: Props & { data: TelemetryHistory }) {
   });
   const reading = (value: number) =>
     `${number(value)}\u00a0${unit(h.metric())}`.trim();
-  let plot!: HTMLDivElement;
+  let plot: HTMLDivElement | undefined;
   onMount(() => {
-    if (typeof ResizeObserver === 'undefined') return;
+    if (!plot || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(([entry]) => {
       if (entry.contentRect.width)
         setWidth(Math.max(1, Math.round(entry.contentRect.width)));
@@ -557,9 +557,9 @@ function Chart(props: Props & { data: TelemetryHistory }) {
       .filter(Boolean)
       .join(' · ');
   };
-  const move = (e: PointerEvent) => {
+  const move = (e: PointerEvent & { currentTarget: HTMLDivElement }) => {
     setInspecting(true);
-    const rect = plot.getBoundingClientRect();
+    const rect = e.currentTarget.getBoundingClientRect();
     if (rect.width)
       setPosition(
         Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
@@ -567,6 +567,7 @@ function Chart(props: Props & { data: TelemetryHistory }) {
   };
   const keydown = (e: KeyboardEvent) => {
     if (e.key === 'Escape' && inspecting()) {
+      e.preventDefault();
       e.stopPropagation();
       setInspecting(false);
       return;
@@ -846,7 +847,7 @@ function Chart(props: Props & { data: TelemetryHistory }) {
             }}
             onFocus={() => setInspecting(true)}
             onBlur={() => setInspecting(false)}
-            onKeyDown={keydown}
+            on:keydown={keydown}
           >
             <div class={styles.lanes}>
               <Show when={actual()}>

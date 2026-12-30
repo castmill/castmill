@@ -3,12 +3,14 @@ defmodule Castmill.Devices.HistorySchedule do
   alias Castmill.Repo
 
   def report(id, zone, offset, mode) do
+    fallback = zone in [nil, "UTC", "Etc/UTC", "GMT"]
+
     timezone =
       case is_binary(zone) && DateTime.shift_zone(DateTime.utc_now(), zone) do
         {:ok, dt} when dt.utc_offset + dt.std_offset == offset * 60 ->
           zone
 
-        _ when zone in [nil, "UTC", "Etc/UTC", "GMT"] and rem(offset, 60) == 0 ->
+        _ when fallback and rem(offset, 60) == 0 ->
           # Etc/GMT uses the POSIX sign, opposite to the offset east of UTC.
           hours = div(-offset, 60)
           if hours == 0, do: "UTC", else: "Etc/GMT#{if hours > 0, do: "+"}#{hours}"
@@ -17,13 +19,18 @@ defmodule Castmill.Devices.HistorySchedule do
           nil
       end
 
+    # A fractional offset has no Etc/GMT equivalent. Record an unknown zone
+    # rather than keeping a false UTC schedule. Ignore invalid named reports.
+    replace_zone = fallback or not is_nil(timezone)
+
     Repo.query!(
       """
-      UPDATE devices SET timezone = coalesce($2, timezone), timer_mode = coalesce($3, timer_mode)
-      WHERE id = $1 AND (($2::text IS NOT NULL AND timezone IS DISTINCT FROM $2)
+      UPDATE devices SET timezone = CASE WHEN $4 THEN $2::text ELSE timezone END,
+        timer_mode = coalesce($3, timer_mode)
+      WHERE id = $1 AND (($4 AND timezone IS DISTINCT FROM $2)
         OR ($3::text IS NOT NULL AND timer_mode IS DISTINCT FROM $3))
       """,
-      [Ecto.UUID.dump!(id), timezone, mode]
+      [Ecto.UUID.dump!(id), timezone, mode, replace_zone]
     )
   end
 
@@ -68,7 +75,7 @@ defmodule Castmill.Devices.HistorySchedule do
             [%{from: a, to: b, on: true, always: true}]
 
           %{"entries" => [_ | _] = entries} when is_binary(zone) ->
-            windows(entries, zone, a, b)
+            windows(entries, zone, mode, a, b)
             |> Enum.map(&Map.put(&1, :mode, mode))
 
           _ ->
@@ -80,15 +87,15 @@ defmodule Castmill.Devices.HistorySchedule do
     end)
   end
 
-  defp windows(entries, zone, from, to) do
+  defp windows(entries, zone, mode, from, to) do
     with {:ok, first} <- DateTime.shift_zone(DateTime.from_unix!(from, :millisecond), zone),
          {:ok, last} <- DateTime.shift_zone(DateTime.from_unix!(to, :millisecond), zone) do
       spans =
         for date <- Date.range(DateTime.to_date(first), DateTime.to_date(last)),
             %{"days" => days, "startHour" => h1, "endHour" => h2} = e <- entries,
             is_list(days) and (Date.day_of_week(date) - 1) in days,
-            a = boundary(date, h1, e["startMinute"] || 0, zone, :start),
-            b = boundary(date, h2, e["endMinute"] || 0, zone, :stop),
+            a = boundary(date, h1, e["startMinute"] || 0, zone, mode, :start),
+            b = boundary(date, h2, e["endMinute"] || 0, zone, mode, :stop),
             is_integer(a) and is_integer(b) and a < b,
             b > from and a < to,
             do: {max(a, from), min(b, to)}
@@ -111,17 +118,28 @@ defmodule Castmill.Devices.HistorySchedule do
   defp segment([%{on: on, to: a} = head | tail], a, b, on), do: [%{head | to: b} | tail]
   defp segment(acc, a, b, on), do: [%{from: a, to: b, on: on} | acc]
 
-  defp boundary(date, 24, _, zone, side), do: boundary(Date.add(date, 1), 0, 0, zone, side)
+  defp boundary(date, 24, _, zone, mode, side),
+    do: boundary(Date.add(date, 1), 0, 0, zone, mode, side)
 
-  defp boundary(date, h, m, zone, side) when h in 0..23 and m in 0..59 do
-    # Repeated wall times cover both occurrences; skipped times start at the next valid instant.
-    case DateTime.new(date, Time.new!(h, m, 0), zone) do
-      {:ok, dt} -> dt
-      {:ambiguous, first, last} -> if side == :start, do: first, else: last
-      {:gap, _, next} -> next
+  defp boundary(date, h, m, zone, mode, side) when h in 0..23 and m in 0..59 do
+    time = Time.new!(h, m, 0)
+
+    case DateTime.new(date, time, zone) do
+      {:ok, dt} ->
+        dt
+
+      {:ambiguous, first, last} ->
+        if mode == "software" or side == :start, do: first, else: last
+
+      {:gap, before, _} when mode == "software" ->
+        # JS Date.setHours uses the pre-transition offset throughout the gap.
+        DateTime.add(DateTime.new!(date, time), -(before.utc_offset + before.std_offset))
+
+      {:gap, _, next} ->
+        next
     end
     |> DateTime.to_unix(:millisecond)
   end
 
-  defp boundary(_, _, _, _, _), do: nil
+  defp boundary(_, _, _, _, _, _), do: nil
 end

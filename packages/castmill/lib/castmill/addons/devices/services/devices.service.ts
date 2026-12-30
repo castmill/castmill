@@ -530,7 +530,7 @@ export const DevicesService = {
       }
     );
 
-    return handleResponse<{ success: boolean }>(response, {
+    return handleResponse<{ success: boolean } | { pending: true }>(response, {
       parse: true,
     });
   },
@@ -587,12 +587,13 @@ export const DevicesService = {
       }
     );
 
-    return handleResponse<{ success: boolean; timers_sent: boolean }>(
-      response,
-      {
-        parse: true,
-      }
-    );
+    return handleResponse<{
+      success: boolean;
+      timers_sent: boolean;
+      timers_pending?: boolean;
+    }>(response, {
+      parse: true,
+    });
   },
 
   /** Android and webOS: the installed and newest app and firmware. */

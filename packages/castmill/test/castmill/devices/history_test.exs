@@ -117,6 +117,50 @@ defmodule Castmill.Devices.HistoryTest do
              )
   end
 
+  test "software timers shift skipped times by the gap while hardware starts at the gap end" do
+    from = DateTime.to_unix(~U[2026-03-29 00:00:00Z], :millisecond)
+    entry = %{"days" => [6], "startHour" => 2, "startMinute" => 30, "endHour" => 4}
+
+    for {mode, minutes} <- [{"software", 90}, {"hardware", 60}] do
+      versions = [[from, "Europe/Stockholm", %{"entries" => [entry]}, mode]]
+      start = from + minutes * @minute
+      stop = from + 120 * @minute
+
+      assert [%{on: false, to: ^start}, %{on: true, from: ^start, to: ^stop}] =
+               HistorySchedule.expand(versions, from, stop)
+    end
+  end
+
+  test "software timers stop on the first repeated time while hardware spans both" do
+    from = DateTime.to_unix(~U[2026-10-25 00:00:00Z], :millisecond)
+    entry = %{"days" => [6], "startHour" => 1, "endHour" => 2, "endMinute" => 30}
+
+    for {mode, minutes} <- [{"software", 30}, {"hardware", 90}] do
+      versions = [[from, "Europe/Stockholm", %{"entries" => [entry]}, mode]]
+      stop = from + minutes * @minute
+
+      assert [%{on: true, to: ^stop}, %{on: false, from: ^stop}] =
+               HistorySchedule.expand(versions, from, from + 120 * @minute)
+    end
+  end
+
+  test "a fractional offset contradicting UTC marks configured windows unknown until a valid report" do
+    org = organization_fixture(%{network_id: network_fixture().id})
+    device = device_fixture(%{organization_id: org.id, timezone: "UTC"})
+    entry = %{"days" => [0], "startHour" => 12, "endHour" => 15}
+    {:ok, _} = Devices.set_device_schedule(device.id, [entry])
+    HistorySchedule.report(device.id, "UTC", 330, "software")
+
+    assert %{timezone: nil, timer_mode: "software"} = Repo.reload!(device)
+    future = System.system_time(:millisecond) + @minute
+    assert HistorySchedule.read(device.id, future, future + @minute) == []
+
+    HistorySchedule.report(device.id, "Asia/Kolkata", 330, nil)
+    HistorySchedule.report(device.id, "invalid", 330, "hardware")
+    assert %{timezone: "Asia/Kolkata", timer_mode: "hardware"} = Repo.reload!(device)
+    assert [%{mode: "hardware"} | _] = HistorySchedule.read(device.id, future, future + @minute)
+  end
+
   test "schedule and zone revisions are captured atomically and pruned with a baseline" do
     org = organization_fixture(%{network_id: network_fixture().id})
     device = device_fixture(%{organization_id: org.id})

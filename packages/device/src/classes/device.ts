@@ -303,7 +303,7 @@ interface DeviceRequest {
 interface DeviceSetRequest {
   resource: 'timers';
   timers: Timers;
-  opts: { ref: string };
+  opts: { ref: string; ack_receipt?: boolean };
 }
 
 interface DeviceDeleteRequest {
@@ -700,9 +700,9 @@ export class Device extends EventEmitter {
 
     this.emitProgress(5, 5, 'Starting player');
 
+    await this.timerManager.restoreMode();
     this.emit('ready', device);
-    // Start timer checks only if using software fallback
-    if (!this.integration.setTimers) {
+    if (this.timerManager.mode === 'software') {
       this.timerManager.scheduleTimerChecks();
     }
 
@@ -1916,6 +1916,9 @@ export class Device extends EventEmitter {
       const { resource, timers, opts } = payload;
       switch (resource) {
         case 'timers':
+          if (opts.ack_receipt) {
+            channel.push('res:set', { received: true, ref: opts.ref });
+          }
           try {
             const standbyChanged =
               await this.timerManager.applySchedule(timers);

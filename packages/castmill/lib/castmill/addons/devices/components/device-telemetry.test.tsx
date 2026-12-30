@@ -644,8 +644,9 @@ describe('DeviceTelemetry', () => {
       fireEvent.keyDown(chart, { key: 'ArrowRight' });
       expect(tip).toHaveTextContent('online');
       expect(tip).not.toHaveTextContent('offline_idle');
-      fireEvent.keyDown(chart, { key: 'Escape' });
+      expect(fireEvent.keyDown(chart, { key: 'Escape' })).toBe(false);
       expect(screen.queryByRole('tooltip')).toBeNull();
+      expect(fireEvent.keyDown(chart, { key: 'Escape' })).toBe(true);
       unmount();
       expect(disconnect).toHaveBeenCalled();
     } finally {

@@ -30,6 +30,15 @@ defmodule CastmillWeb.DevicesChannelTest do
     %{socket: socket, device: device, token: token, organization: organization}
   end
 
+  test "timer receipt is distinct from the final application result", %{socket: socket} do
+    ref = self() |> :erlang.term_to_binary() |> Base.url_encode64()
+    DevicesChannel.handle_in("res:set", %{"ref" => ref, "received" => true}, socket)
+    assert_received :timers_received
+    refute_received {:device_response, _}
+    DevicesChannel.handle_in("res:set", %{"ref" => ref, "success" => false}, socket)
+    assert_received {:device_response, %{success: false}}
+  end
+
   describe "join/3 - authentication" do
     for safe <- [false, true] do
       test "bounds rapid timer replays with idempotent_timers=#{safe}", %{

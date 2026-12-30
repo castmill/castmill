@@ -463,6 +463,11 @@ describe('time-dependent template updates', () => {
         expect(created).to.have.length(2);
         expect(revoked).to.deep.equal(['blob:clock-1']);
         expect(
+          root
+            .querySelector('[data-component="image"]')
+            ?.getAttribute('data-image-ready')
+        ).to.equal('true');
+        expect(
           root.querySelector('[data-component="image"]')?.getAttribute('style')
         ).to.contain('blob:clock-2');
       },
@@ -727,10 +732,13 @@ describe('time-dependent template updates', () => {
       async (root, _widget, media, advanceClock) => {
         const image = root.querySelector('[data-component="image"]')!;
         expect(image.getAttribute('style')).to.contain('/cached/sooner.jpg');
+        expect(image.getAttribute('data-image-ready')).to.equal('true');
         expect(media).to.include('sooner.jpg');
         advanceClock();
+        expect(image.hasAttribute('data-image-ready')).to.equal(false);
         await flush();
         expect(image.getAttribute('style')).to.contain('/cached/later.jpg');
+        expect(image.getAttribute('data-image-ready')).to.equal('true');
         expect(media).to.include('later.jpg');
       },
       undefined

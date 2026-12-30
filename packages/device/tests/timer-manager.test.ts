@@ -151,7 +151,7 @@ describe('TimerManager', () => {
       expect(manager.mode).toBe('hardware');
       expect(integration.setSetting).toHaveBeenCalledWith(
         'TIMERS',
-        JSON.stringify(timers)
+        JSON.stringify({ ...timers, appliedMode: 'hardware' })
       );
     });
 
@@ -177,8 +177,44 @@ describe('TimerManager', () => {
       expect(await manager.isTimerOff()).toBe(false);
       expect(integration.setSetting).toHaveBeenCalledWith(
         'TIMERS',
-        JSON.stringify(timers)
+        JSON.stringify({ ...timers, appliedMode: 'software' })
       );
+    });
+
+    it('resumes software timers offline and stops falling back after hardware recovers', async () => {
+      const integration = createMockIntegration({
+        setTimers: vi
+          .fn(async () => {})
+          .mockRejectedValueOnce(new Error('hw error')),
+        getTimers: vi.fn(async () => ({ on: [], off: [] })),
+      });
+      const timers: Timers = {
+        on: [{ hours: 8, minutes: 0, weekDays: ['ALL'] }],
+        off: [{ hours: 18, minutes: 0, weekDays: ['ALL'] }],
+      };
+      vi.setSystemTime(dateForDay(1, 19, 0));
+      const first = createTimerManager(integration);
+      await first.manager.applySchedule(timers);
+      first.manager.dispose();
+
+      vi.setSystemTime(dateForDay(2, 9, 0));
+      const offline = createTimerManager(integration);
+      offline.manager.startTimerMonitoring();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(offline.callbacks.onTurnOn).toHaveBeenCalledOnce();
+      expect(offline.manager.mode).toBe('software');
+      expect(await offline.manager.getTimers()).toEqual(timers);
+      expect(integration.getTimers).not.toHaveBeenCalled();
+
+      await offline.manager.applySchedule(timers);
+      expect(integration.setTimers).toHaveBeenCalledTimes(2);
+      expect(offline.manager.mode).toBe('hardware');
+      const recovered = createTimerManager(integration);
+      await recovered.manager.restoreMode();
+      expect(recovered.manager.mode).toBe('hardware');
+      await recovered.manager.checkTimers(dateForDay(2, 19, 0));
+      expect(recovered.callbacks.onTurnOff).not.toHaveBeenCalled();
+      expect(await recovered.manager.getTimers()).toEqual({ on: [], off: [] });
     });
 
     it('should store timers in settings when no hardware support', async () => {
@@ -778,6 +814,38 @@ describe('TimerManager', () => {
   // ── findPreviousTimer ──────────────────────────────────────
 
   describe('findPreviousTimer', () => {
+    // Run with TZ=Europe/Stockholm to exercise both local clock transitions.
+    it('normalizes a missing hour only on the date of the spring gap', async () => {
+      const { manager } = createTimerManager();
+      const timers: Timers = {
+        on: [{ hours: 2, minutes: 30, weekDays: ['ALL'] }],
+        off: [{ hours: 3, minutes: 0, weekDays: ['ALL'] }],
+      };
+      const before = new Date(2026, 2, 29, 1, 45);
+      await manager.computeTimerOffState(timers, before);
+      expect(await manager.isTimerOff()).toBe(true);
+      expect(
+        manager.findPreviousTimer(
+          [{ hours: 2, minutes: 30, weekDays: ['SUN'] }],
+          before
+        )
+      ).toEqual(new Date(2026, 2, 22, 2, 30));
+      expect(
+        manager.findPreviousTimer(timers.on, new Date(2026, 2, 29, 4))
+      ).toEqual(new Date(2026, 2, 29, 2, 30));
+    });
+
+    it('uses the first occurrence of a repeated autumn hour', () => {
+      const { manager } = createTimerManager();
+      const first = new Date(2026, 9, 25, 2, 30);
+      expect(
+        manager.findPreviousTimer(
+          [{ hours: 2, minutes: 30, weekDays: ['ALL'] }],
+          new Date(first.getTime() + 45 * 60_000)
+        )
+      ).toEqual(first);
+    });
+
     it('should return null for empty timers array', () => {
       const { manager } = createTimerManager();
       expect(manager.findPreviousTimer([], new Date())).toBeNull();

@@ -2423,7 +2423,8 @@
     "onLabel": "ALLUMÉ",
     "noScheduleAlwaysOn": "Aucun horaire défini — l'appareil est toujours allumé",
     "saved": "Horaire enregistré et envoyé à l'appareil",
-    "savedOffline": "Horaire enregistré. L'appareil est hors ligne — les minuteurs seront envoyés lors de la reconnexion.",
+    "savedUnconfirmed": "Planning enregistré. L’appareil n’a pas confirmé l’application des minuteries. Elles seront renvoyées à la reconnexion.",
+    "savedPending": "Planning enregistré. L’appareil a reçu les minuteries mais n’a pas encore confirmé leur application.",
     "loadError": "Erreur lors du chargement de l'horaire",
     "saveError": "Erreur lors de l'enregistrement de l'horaire",
     "editor": {

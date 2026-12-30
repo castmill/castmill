@@ -2412,7 +2412,8 @@
     "onLabel": "ENCENDIDO",
     "noScheduleAlwaysOn": "Sin horario establecido — el dispositivo está siempre encendido",
     "saved": "Horario guardado y enviado al dispositivo",
-    "savedOffline": "Horario guardado. El dispositivo está sin conexión — los temporizadores se enviarán cuando se reconecte.",
+    "savedUnconfirmed": "Horario guardado. El dispositivo no confirmó la aplicación de los temporizadores. Se volverán a enviar cuando se reconecte.",
+    "savedPending": "Horario guardado. El dispositivo recibió los temporizadores, pero aún no ha confirmado su aplicación.",
     "loadError": "Error al cargar el horario",
     "saveError": "Error al guardar el horario",
     "editor": {

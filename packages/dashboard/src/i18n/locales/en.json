@@ -2406,7 +2406,8 @@
     "onLabel": "ON",
     "noScheduleAlwaysOn": "No schedule set — device is always on",
     "saved": "Schedule saved and sent to device",
-    "savedOffline": "Schedule saved. Device is offline — timers will be sent when it reconnects.",
+    "savedUnconfirmed": "Schedule saved. The device did not confirm applying the timers. They will be sent again when it reconnects.",
+    "savedPending": "Schedule saved. The device received the timers but has not yet confirmed applying them.",
     "loadError": "Error loading schedule",
     "saveError": "Error saving schedule",
     "editor": {

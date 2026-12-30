@@ -238,6 +238,9 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
     props.globals.setPlaybackBlocked?.(loadBlock);
     setFailed(false);
     if (!target) return;
+    // History samples the actual painted layer, not widget readiness (an
+    // optional image can report ready before the cache lookup finishes).
+    onCleanup(() => target.removeAttribute('data-image-ready'));
     // Only the layer shows the image while there is motion.
     if (layer?.parentElement) layer.parentElement.style.backgroundImage = '';
 
@@ -311,6 +314,7 @@ export const Image: Component<ImageProps> = (props: ImageProps) => {
           }
           if (currentLoad !== loadId) return;
           pending = undefined;
+          target.setAttribute('data-image-ready', 'true');
           setFailed(false);
           loading.release();
           preparation = undefined;

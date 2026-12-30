@@ -73,12 +73,18 @@ export class TimerManager {
 
   // ── Public API ──────────────────────────────────────────────
 
+  /** Restore the last applied mode without suppressing a fresh hardware retry. */
+  async restoreMode(): Promise<void> {
+    if (this.mode === undefined) await this.readStoredTimers();
+  }
+
   /**
    * Get timers. If the hardware supports getTimers, use that.
    * Otherwise, use the fallback implementation that stores timers in settings.
    */
   async getTimers(): Promise<Timers> {
-    // Try hardware implementation first
+    const stored =
+      this.mode === undefined ? await this.readStoredTimers() : undefined;
     if (this.integration.getTimers && this.appliedMode !== 'software') {
       try {
         return await this.integration.getTimers();
@@ -87,11 +93,22 @@ export class TimerManager {
       }
     }
 
-    // Fallback: read from settings
+    return stored ?? this.readStoredTimers();
+  }
+
+  private async readStoredTimers(): Promise<Timers> {
     const timersJson = await this.integration.getSetting('TIMERS');
     if (timersJson) {
       try {
         const parsed = JSON.parse(timersJson);
+        // A hardware write may have completed while the setting was loading.
+        if (
+          this.mode === undefined &&
+          (parsed?.appliedMode === 'software' ||
+            parsed?.appliedMode === 'hardware')
+        ) {
+          this.appliedMode = parsed.appliedMode;
+        }
         // Validate shape - ensure on/off arrays exist
         return {
           on: Array.isArray(parsed?.on) ? parsed.on : [],
@@ -126,7 +143,10 @@ export class TimerManager {
 
     this.appliedMode = hardware ? 'hardware' : 'software';
     if (hardware) this.dispose();
-    await this.integration.setSetting('TIMERS', JSON.stringify(timers));
+    const stored = this.integration.setTimers
+      ? { ...timers, appliedMode: this.appliedMode }
+      : timers;
+    await this.integration.setSetting('TIMERS', JSON.stringify(stored));
     await this.computeTimerOffState(timers);
     if (!hardware) this.scheduleTimerChecks();
   }
@@ -224,12 +244,10 @@ export class TimerManager {
    * Check if any timer should trigger now (software fallback implementation)
    */
   async checkTimers(now: Date = new Date()) {
-    // Only use software timers if hardware doesn't support them
-    if (this.mode !== 'software') {
-      return;
-    }
+    if (this.mode === 'hardware') return;
 
-    const timers = await this.getTimers();
+    const timers = await this.readStoredTimers();
+    if (this.mode !== 'software') return;
     const event = this.latestEvent(timers, now);
     if (!event.at) return;
 
@@ -271,19 +289,16 @@ export class TimerManager {
         : timer.weekDays.map((d) => dayMap[d]);
 
       for (const day of days) {
-        const timerDate = new Date(before);
-        timerDate.setHours(timer.hours, timer.minutes, 0, 0);
-
-        // Adjust to the correct day of week, going backwards
-        const currentDay = before.getDay();
-        let daysToSubtract = currentDay - day;
-        if (
-          daysToSubtract < 0 ||
-          (daysToSubtract === 0 && timerDate >= before)
-        ) {
-          daysToSubtract += 7;
-        }
-        timerDate.setDate(timerDate.getDate() - daysToSubtract);
+        // Resolve DST gaps and repeated hours on the occurrence's own date.
+        const daysBack = (before.getDay() - day + 7) % 7;
+        const occurrence = (offset: number) => {
+          const date = new Date(before);
+          date.setDate(before.getDate() - offset);
+          date.setHours(timer.hours, timer.minutes, 0, 0);
+          return date;
+        };
+        let timerDate = occurrence(daysBack);
+        if (timerDate >= before) timerDate = occurrence(daysBack + 7);
 
         const diff = before.getTime() - timerDate.getTime();
         if (diff > 0 && diff < minDiff) {

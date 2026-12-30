@@ -72,14 +72,23 @@ points; longer views use hourly points. Do not interpolate missing data.
 UTC and timer mode on existing heartbeats. The channel ignores repeated reports.
 Use the timer's actual mode, not a platform name: failed native timers can
 fall back to software. When Crosswalk reports UTC but its clock disagrees, use
-the matching whole-hour `Etc/GMT` zone (reversed sign). Changes apply from
-report time and never reinterpret earlier schedules.
+the matching whole-hour `Etc/GMT` zone (reversed sign). A conflicting fractional
+offset leaves the zone unknown rather than applying UTC. Software schedules
+follow JavaScript local time: shift skipped times by the DST gap and use the
+first occurrence of repeated times. Changes apply from report time and never
+reinterpret earlier schedules.
 
 Players advertising `idempotent_timers` serialize startup and channel writes,
 compare weekly timer occurrences rather than native readback, and reload only
 on standby transitions. They also receive explicit schedule clears on rejoin.
 For older players, skip automatic timer replay from the third join within a
 minute since the last device edit; live dashboard edits are unaffected.
+Hardware-capable players persist the applied mode with `TIMERS` so software
+fallback still runs after an offline restart. Dashboard timer requests opt
+into a separate receipt (`ack_receipt`). Wait up to five seconds for a reply
+and, after receipt, up to fifteen more seconds for application. A receipt alone
+means pending, not success. `timers_sent` requires a positive final reply;
+schedule persistence is independent of that reply.
 
 Phoenix join advertises `history_v1` and `server_ms`. Existing heartbeat
 acknowledgements also carry `server_ms` so the recorder can correct drift

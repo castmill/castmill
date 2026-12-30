@@ -2411,7 +2411,8 @@
     "onLabel": "开启",
     "noScheduleAlwaysOn": "未设置排程 — 设备始终开启",
     "saved": "排程已保存并发送到设备",
-    "savedOffline": "排程已保存。设备离线 — 重新连接时将发送计时器。",
+    "savedUnconfirmed": "排程已保存。设备未确认应用定时器设置，重新连接时将再次发送。",
+    "savedPending": "排程已保存。设备已收到定时器设置，但尚未确认应用。",
     "loadError": "加载排程出错",
     "saveError": "保存排程出错",
     "editor": {

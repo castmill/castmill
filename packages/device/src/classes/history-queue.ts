@@ -315,7 +315,7 @@ export class HistoryQueue {
     const previous = padded[at];
     if (
       (previous === 'c' || previous === 'p') &&
-      (activity === 's' || activity === 'u')
+      (activity === 's' || activity === 'u' || activity === 'i')
     )
       activity = previous;
     chunk.activity = padded.slice(0, at) + activity + padded.slice(at + 1);

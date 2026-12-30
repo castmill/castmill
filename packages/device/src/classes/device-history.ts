@@ -88,7 +88,7 @@ export class DeviceHistory {
       if (jumped && !this.connected) this.anchor = wall - elapsed;
       this.lastMinute = this.minute();
       this.unanchoredFrom = this.lastMinute;
-      this.state = 'u';
+      this.state = this.playback.resetEvidence();
       this.queue.record(this.lastMinute, this.state, { incomplete: true });
       return;
     }
@@ -200,6 +200,7 @@ export class DeviceHistory {
     const previous = this.minute();
     this.anchor = server - monotonic();
     if (Math.abs(skew) > MINUTE) {
+      this.state = this.playback.resetEvidence();
       this.lastMinute = this.minute();
       if (this.unanchoredFrom !== undefined && !this.pending?.length) {
         this.queue.reanchor(

@@ -202,13 +202,22 @@ defmodule CastmillWeb.DevicesChannel do
   end
 
   @impl true
-  def handle_in("res:set", %{"ref" => ref, "success" => success}, socket) do
+  def handle_in("res:set", %{"ref" => ref} = response, socket) do
     pid =
       ref
       |> Base.url_decode64!()
       |> :erlang.binary_to_term()
 
-    send(pid, {:device_response, %{success: success}})
+    case response do
+      %{"success" => success} when is_boolean(success) ->
+        send(pid, {:device_response, %{success: success}})
+
+      %{"received" => true} ->
+        send(pid, :timers_received)
+
+      _ ->
+        :ok
+    end
 
     {:noreply, socket}
   end

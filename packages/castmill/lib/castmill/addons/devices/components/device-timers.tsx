@@ -248,7 +248,13 @@ export const DeviceTimers: Component<{
       );
 
       if (!result.timers_sent) {
-        toast.warning(t('deviceSchedule.savedOffline'));
+        toast.warning(
+          t(
+            result.timers_pending
+              ? 'deviceSchedule.savedPending'
+              : 'deviceSchedule.savedUnconfirmed'
+          )
+        );
       } else {
         toast.success(t('deviceSchedule.saved'));
       }

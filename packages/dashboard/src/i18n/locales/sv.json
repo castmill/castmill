@@ -2406,7 +2406,8 @@
     "onLabel": "PÅ",
     "noScheduleAlwaysOn": "Inget schema inställt — enheten är alltid på",
     "saved": "Schema sparat och skickat till enheten",
-    "savedOffline": "Schema sparat. Enheten är offline — timers skickas när den återansluter.",
+    "savedUnconfirmed": "Schemat har sparats. Enheten har inte bekräftat att timerinställningarna har tillämpats. De skickas igen när enheten återansluter.",
+    "savedPending": "Schemat har sparats. Enheten har tagit emot timerinställningarna men ännu inte bekräftat att de har tillämpats.",
     "loadError": "Fel vid inläsning av schema",
     "saveError": "Fel vid sparande av schema",
     "editor": {

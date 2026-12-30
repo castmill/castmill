@@ -63,16 +63,19 @@ describe('device history', () => {
       const now = new Date();
       const device = new Device(
         {
-          getTimers: async () => ({
-            on: [],
-            off: [
-              {
-                hours: now.getHours(),
-                minutes: now.getMinutes(),
-                weekDays: ['ALL'],
-              },
-            ],
-          }),
+          getSetting: async (key: string) =>
+            key === 'TIMERS'
+              ? JSON.stringify({
+                  on: [],
+                  off: [
+                    {
+                      hours: now.getHours(),
+                      minutes: now.getMinutes(),
+                      weekDays: ['ALL'],
+                    },
+                  ],
+                })
+              : undefined,
           setSetting: async () => {},
         } as unknown as Machine,
         {} as StorageIntegration
@@ -268,6 +271,7 @@ describe('device history', () => {
 
   it('leaves a suspension gap instead of extending the last known state', async () => {
     const history = new DeviceHistory('one', undefined, () => 'c');
+    history.transition('starting');
     await vi.advanceTimersByTimeAsync(10_000);
     vi.setSystemTime(epoch + 10 * MINUTE);
     await vi.advanceTimersByTimeAsync(5000);
@@ -280,6 +284,46 @@ describe('device history', () => {
     });
     history.stop();
   });
+
+  it('discards pre-sleep item progress while allowing new observations after wake', async () => {
+    const history = new DeviceHistory('one', undefined, (player) =>
+      player.observe(undefined, true)
+    );
+    const item = document.createElement('div');
+    item.innerHTML = '<div data-component="text">Message</div>';
+    document.body.appendChild(item);
+    try {
+      history.transition('starting');
+      history.playback.itemProgress(item);
+      vi.setSystemTime(epoch + 10 * MINUTE);
+      await vi.advanceTimersByTimeAsync(10_000);
+      const queue = () => new HistoryQueue('one').batch(start + 11);
+      expect(queue()[1].activity).toBe('s');
+      history.playback.itemProgress(item);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(queue()[1].activity).toBe('p');
+    } finally {
+      item.remove();
+      history.stop();
+    }
+  });
+
+  it.each(['c', 'p'] as const)(
+    'keeps %s through a same-minute restart but allows standby',
+    (activity) => {
+      const history = new DeviceHistory('one', undefined, () => activity);
+      const recorded = () =>
+        new HistoryQueue('one').batch(start + 1)[0].activity;
+      history.change(activity);
+      history.transition('stopped');
+      expect(recorded()).toBe(activity);
+      history.transition('starting');
+      expect(recorded()).toBe(activity);
+      history.transition('standby');
+      expect(recorded()).toBe('t');
+      history.stop();
+    }
+  );
 
   it('withdraws an expected shutdown when a legacy host keeps running', async () => {
     vi.stubGlobal('performance', undefined);
@@ -388,6 +432,60 @@ describe('device history', () => {
 });
 
 describe('history evidence', () => {
+  it('requires visible nonempty text progress when media is absent or hidden', () => {
+    const playback = new PlaybackEvidence();
+    playback.transition('starting');
+    const item = document.createElement('div');
+    item.innerHTML =
+      '<video style="display:none"></video><div data-component="text">   </div>';
+    const text = item.lastElementChild as HTMLElement;
+    document.body.appendChild(item);
+    try {
+      const sample = () => {
+        playback.tick(1);
+        playback.tick(2);
+        playback.itemProgress(item);
+        return playback.observe(item);
+      };
+      expect(sample()).toBe('u');
+      text.style.opacity = '0';
+      text.textContent = 'Message';
+      expect(sample()).toBe('u');
+      text.style.opacity = '1';
+      expect(sample()).toBe('p');
+      expect(playback.observe(item)).toBe('u');
+    } finally {
+      item.remove();
+    }
+  });
+
+  it('does not compare video time, playlist positions or visible items across discontinuities', () => {
+    const playback = new PlaybackEvidence();
+    playback.transition('starting');
+    const layer = document.createElement('div');
+    layer.innerHTML = '<div data-layer><video src="blob:clip"></video></div>';
+    const video = layer.querySelector('video')!;
+    Object.defineProperties(video, {
+      paused: { value: false },
+      readyState: { value: 4 },
+      played: { value: { length: 1 } },
+    });
+    playback.tick(1);
+    playback.observe(layer);
+    playback.tick(2);
+    playback.resetEvidence();
+    layer.innerHTML = '<div data-layer></div>';
+    layer.firstElementChild!.appendChild(video);
+    video.currentTime = 3;
+    playback.tick(3);
+    expect(playback.observe(layer)).toBe('s');
+    video.currentTime = 4;
+    expect(playback.observe(layer)).toBe('c');
+    playback.transition('standby');
+    playback.resetEvidence();
+    expect(playback.observe(layer)).toBe('t');
+  });
+
   it('preserves rendered Messages between checks without counting hidden preloads or frozen video alone', () => {
     const playback = new PlaybackEvidence();
     playback.transition('starting');
@@ -411,6 +509,9 @@ describe('history evidence', () => {
       item.innerHTML =
         '<div data-component="image" style="background-image:url(blob:photo)"></div>';
       playback.itemProgress(item);
+      expect(playback.observe(item)).toBe('s');
+      item.firstElementChild!.setAttribute('data-image-ready', 'true');
+      playback.itemProgress(item);
       expect(playback.observe()).toBe('c');
       playback.itemProgress(item);
       playback.transition('standby');
@@ -423,7 +524,7 @@ describe('history evidence', () => {
   it('syncs playback from nested Messages items despite a stationary queue clock and a stalled last check', async () => {
     const layer = document.createElement('div');
     layer.innerHTML = `
-      <div data-layer="messages"><div data-component="image" style="background-image:url(blob:photo)"></div></div>
+      <div data-layer="messages"><div data-component="image" data-image-ready="true" style="background-image:url(blob:photo)"></div></div>
       <div data-layer="messages" style="visibility:hidden"><video src="blob:video"></video></div>`;
     const image = layer.children[0] as HTMLElement;
     const video = layer.querySelector('video')!;
@@ -480,7 +581,7 @@ describe('history evidence', () => {
     clearInterval(playing);
     await vi.advanceTimersByTimeAsync(MINUTE + 1000);
     layer.innerHTML =
-      '<div data-component="image"><div data-motion="zoom" style="background-image:url(blob:photo)"></div></div>';
+      '<div data-component="image"><div data-motion="zoom" data-image-ready="true" style="background-image:url(blob:photo)"></div></div>';
     await vi.advanceTimersByTimeAsync(MINUTE + 5000);
     clearInterval(timer);
     const { socket, requests } = channel();
@@ -508,14 +609,19 @@ describe('history evidence', () => {
     playback.transition('starting');
     expect(observe()).toBe('s');
     image.style.backgroundImage = 'url("blob:cached")';
+    expect(observe()).toBe('s');
+    image.dataset.imageReady = 'true';
     expect(observe()).toBe('c');
     expect(playback.observe(layer)).toBe('s');
     image.style.backgroundImage = 'url("https://example.com/remote")';
+    delete image.dataset.imageReady;
+    expect(observe()).toBe('s');
+    image.dataset.imageReady = 'true';
     expect(observe()).toBe('p');
     playback.tick(2);
     expect(playback.observe(layer, true)).toBe('s');
     image.remove();
-    expect(observe()).toBe('p');
+    expect(observe()).toBe('u');
     image.style.display = 'none';
     video.style.visibility = 'visible';
     video.src = 'file:///media.mp4';

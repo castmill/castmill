@@ -12,20 +12,26 @@ import styles from './info-tip.module.scss';
 export const InfoTip = (props: { label: string; text: string }) => {
   const id = createUniqueId();
   const [open, setOpen] = createSignal(false);
-  let button!: HTMLButtonElement;
-  let tip!: HTMLSpanElement;
+  const [buttonRef, setButtonRef] = createSignal<HTMLButtonElement>();
+  const [tipRef, setTipRef] = createSignal<HTMLSpanElement>();
   let wasOpen = false;
   const close = () => setOpen(false);
   const leave = (event: PointerEvent) => {
     if (event.pointerType !== 'mouse') return;
     const next = event.relatedTarget;
-    if (next instanceof Node && (button.contains(next) || tip.contains(next)))
+    if (
+      next instanceof Node &&
+      (buttonRef()?.contains(next) || tipRef()?.contains(next))
+    )
       return;
     close();
   };
 
   createEffect(() => {
     if (!open()) return;
+    const button = buttonRef();
+    const tip = tipRef();
+    if (!button || !tip) return;
     const rect = button.getBoundingClientRect();
     const margin = parseFloat(getComputedStyle(tip).fontSize);
     const left = rect.left + (rect.width - tip.offsetWidth) / 2;
@@ -59,7 +65,7 @@ export const InfoTip = (props: { label: string; text: string }) => {
   return (
     <span class={styles.root} onPointerLeave={leave}>
       <button
-        ref={button}
+        ref={setButtonRef}
         type="button"
         aria-label={props.label}
         aria-describedby={id}
@@ -75,9 +81,11 @@ export const InfoTip = (props: { label: string; text: string }) => {
       >
         <BsInfoCircle aria-hidden="true" />
       </button>
-      <Portal mount={button.closest('[data-drawer-panel]') ?? document.body}>
+      <Portal
+        mount={buttonRef()?.closest('[data-drawer-panel]') ?? document.body}
+      >
         <span
-          ref={tip}
+          ref={setTipRef}
           id={id}
           role="tooltip"
           hidden={!open()}

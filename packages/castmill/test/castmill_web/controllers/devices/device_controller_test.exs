@@ -273,6 +273,50 @@ defmodule CastmillWeb.DeviceControllerTest do
     end
   end
 
+  describe "timer acknowledgements" do
+    test "saving the schedule is not confirmation that the device applied it", %{
+      conn: conn,
+      organization: org
+    } do
+      device = device_fixture(%{organization_id: org.id})
+      path = "/dashboard/devices/#{device.id}/schedule"
+
+      for success <- [false, true] do
+        response =
+          run_request_with_device_response(
+            fn -> put(conn, path, %{"entries" => []}) end,
+            %{success: success}
+          )
+
+        assert %{"success" => true, "timers_sent" => ^success, "timers_pending" => false} =
+                 json_response(response, 200)
+      end
+    end
+
+    test "both timer endpoints wait for the actual result after receipt", %{
+      conn: conn,
+      organization: org
+    } do
+      device = device_fixture(%{organization_id: org.id})
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{device.id}")
+      path = "/dashboard/devices/#{device.id}"
+      schedule = Task.async(fn -> put(conn, path <> "/schedule", %{"entries" => []}) end)
+      direct = Task.async(fn -> post(conn, path <> "/timers", %{"on" => [], "off" => []}) end)
+
+      for _ <- 1..2 do
+        assert_receive %{set: "timers", payload: %{opts: %{ack_receipt: true, ref: ref}}}, 2_000
+        pid = ref |> Base.url_decode64!() |> :erlang.binary_to_term([:safe])
+        send(pid, :timers_received)
+        Process.send_after(pid, {:device_response, %{success: false}}, 5_100)
+      end
+
+      assert %{"timers_sent" => false, "timers_pending" => false} =
+               schedule |> Task.await(8_000) |> json_response(200)
+
+      assert %{"success" => false} = direct |> Task.await(8_000) |> json_response(200)
+    end
+  end
+
   describe "schedule as device" do
     test "returns authoritative empty timers for an always-on schedule", %{
       organization: organization
