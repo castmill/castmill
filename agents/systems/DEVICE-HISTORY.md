@@ -75,8 +75,9 @@ points; longer views use hourly points. Do not interpolate missing data.
 `schedule_report` on join enables the local timezone, offset in minutes east of
 UTC and timer mode on existing heartbeats. The channel ignores repeated reports.
 Use the timer's actual mode, not a platform name: failed native timers can
-fall back to software. When Crosswalk reports UTC but its clock disagrees, use
-the matching whole-hour `Etc/GMT` zone (reversed sign). A conflicting fractional
+fall back to software. When Crosswalk reports UTC or omits its zone, retain
+a stored zone matching its current offset. Otherwise use the matching
+whole-hour `Etc/GMT` zone (reversed sign). A conflicting fractional
 offset leaves the zone unknown rather than applying UTC. Software schedules
 follow JavaScript local time: shift skipped times by the DST gap and use the
 first occurrence of repeated times. Changes apply from report time and never

@@ -156,6 +156,21 @@ defmodule Castmill.Devices.HistoryTest do
     end
   end
 
+  test "placeholder reports preserve matching named zones and update the timer mode" do
+    org = organization_fixture(%{network_id: network_fixture().id})
+
+    for zone <- ["Asia/Kolkata", "Europe/Stockholm", "Europe/London"] do
+      device = device_fixture(%{organization_id: org.id, timezone: zone})
+      local = DateTime.shift_zone!(DateTime.utc_now(), zone)
+      offset = div(local.utc_offset + local.std_offset, 60)
+
+      for placeholder <- [nil, "UTC", "GMT", "Etc/UTC"] do
+        HistorySchedule.report(device.id, placeholder, offset, "software")
+        assert %{timezone: ^zone, timer_mode: "software"} = Repo.reload!(device)
+      end
+    end
+  end
+
   test "a fractional offset contradicting UTC marks configured windows unknown until a valid report" do
     org = organization_fixture(%{network_id: network_fixture().id})
     device = device_fixture(%{organization_id: org.id, timezone: "UTC"})

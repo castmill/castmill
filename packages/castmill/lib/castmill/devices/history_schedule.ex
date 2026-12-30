@@ -3,12 +3,25 @@ defmodule Castmill.Devices.HistorySchedule do
   alias Castmill.Repo
 
   def report(id, zone, offset, mode) do
+    device_id = Ecto.UUID.dump!(id)
     fallback = zone in [nil, "UTC", "Etc/UTC", "GMT"]
 
+    # Legacy players can report UTC even in a named zone. Prefer a matching
+    # stored zone so future DST changes still apply to timers and automations.
+    candidate =
+      if fallback do
+        case Repo.query!("SELECT timezone FROM devices WHERE id=$1", [device_id]).rows do
+          [[stored]] -> stored
+          [] -> nil
+        end
+      else
+        zone
+      end
+
     timezone =
-      case is_binary(zone) && DateTime.shift_zone(DateTime.utc_now(), zone) do
+      case is_binary(candidate) && DateTime.shift_zone(DateTime.utc_now(), candidate) do
         {:ok, dt} when dt.utc_offset + dt.std_offset == offset * 60 ->
-          zone
+          candidate
 
         _ when fallback and rem(offset, 60) == 0 ->
           # Etc/GMT uses the POSIX sign, opposite to the offset east of UTC.
@@ -30,7 +43,7 @@ defmodule Castmill.Devices.HistorySchedule do
       WHERE id = $1 AND (($4 AND timezone IS DISTINCT FROM $2)
         OR ($3::text IS NOT NULL AND timer_mode IS DISTINCT FROM $3))
       """,
-      [Ecto.UUID.dump!(id), timezone, mode, replace_zone]
+      [device_id, timezone, mode, replace_zone]
     )
   end
 
