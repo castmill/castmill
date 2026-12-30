@@ -279,8 +279,9 @@ describe('Device timer synchronization', () => {
       success: false,
       ref: 'sync',
     });
+    expect(machine.setTimers).not.toHaveBeenCalled();
     await send(timers);
-    expect(machine.setTimers).toHaveBeenCalledTimes(2);
+    expect(machine.setTimers).toHaveBeenCalledOnce();
     expect(channel.push).toHaveBeenLastCalledWith('res:set', {
       success: true,
       ref: 'sync',

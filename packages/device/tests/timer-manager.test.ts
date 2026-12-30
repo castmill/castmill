@@ -155,6 +155,199 @@ describe('TimerManager', () => {
       );
     });
 
+    it('clears native timers and persists a software fallback when mode persistence fails', async () => {
+      const timers: Timers = {
+        on: [{ hours: 8, minutes: 0, weekDays: ['ALL'] }],
+        off: [{ hours: 18, minutes: 0, weekDays: ['ALL'] }],
+      };
+      const settings: Record<string, string> = {};
+      let native: Timers = { on: [], off: [] };
+      const integration = createMockIntegration({
+        getSetting: vi.fn(async (key: string) => settings[key] ?? null),
+        setTimers: vi.fn(async (value: Timers) => {
+          native = value;
+        }),
+        getTimers: vi.fn(async () => native),
+        setSetting: vi.fn(async (key: string, value: string) => {
+          if (
+            key === 'TIMERS' &&
+            value === JSON.stringify({ ...timers, appliedMode: 'hardware' })
+          ) {
+            throw new Error('hardware mode persistence failed');
+          }
+          settings[key] = value;
+        }),
+      });
+      const { manager } = createTimerManager(integration);
+
+      await manager.setTimers(timers);
+
+      expect(native).toEqual({ on: [], off: [] });
+      expect(integration.getTimers).toHaveBeenCalledOnce();
+      expect(settings.TIMERS).toBe(
+        JSON.stringify({ ...timers, appliedMode: 'software' })
+      );
+      expect(manager.mode).toBe('software');
+      expect(vi.getTimerCount()).toBe(1);
+      manager.dispose();
+    });
+
+    it('fails closed when software fallback persistence also fails', async () => {
+      const timers: Timers = {
+        on: [{ hours: 8, minutes: 0, weekDays: ['ALL'] }],
+        off: [{ hours: 18, minutes: 0, weekDays: ['ALL'] }],
+      };
+      const previousTimers: Timers = {
+        on: [{ hours: 7, minutes: 0, weekDays: ['ALL'] }],
+        off: [{ hours: 19, minutes: 0, weekDays: ['ALL'] }],
+      };
+      const settings: Record<string, string> = {
+        TIMER_OFF: 'true',
+        TIMERS: JSON.stringify({
+          ...previousTimers,
+          appliedMode: 'software',
+        }),
+      };
+      let native: Timers = { on: [], off: [] };
+      const integration = createMockIntegration({
+        getSetting: vi.fn(async (key: string) => settings[key] ?? null),
+        setTimers: vi.fn(async (value: Timers) => {
+          native = value;
+        }),
+        getTimers: vi.fn(async () => native),
+        setSetting: vi.fn(async (key: string, value: string) => {
+          if (
+            key === 'TIMERS' &&
+            value !==
+              JSON.stringify({
+                ...previousTimers,
+                appliedMode: 'hardware',
+              })
+          ) {
+            throw new Error('timer persistence failed');
+          }
+          settings[key] = value;
+        }),
+      });
+      const { manager, callbacks } = createTimerManager(integration);
+
+      await expect(manager.setTimers(timers)).rejects.toThrow(
+        'timer persistence failed'
+      );
+
+      expect(native).toEqual({ on: [], off: [] });
+      expect(settings.TIMERS).toBe(
+        JSON.stringify({ ...previousTimers, appliedMode: 'hardware' })
+      );
+      expect(settings.TIMER_OFF).toBe('false');
+      expect(callbacks.onTurnOn).toHaveBeenCalledOnce();
+      expect(manager.mode).toBe('hardware');
+      expect(vi.getTimerCount()).toBe(0);
+      const offline = createTimerManager(integration);
+      await offline.manager.restoreMode();
+      expect(offline.manager.mode).toBe('hardware');
+    });
+
+    it('does not mutate native timers when the fail-closed guard cannot persist', async () => {
+      const previousTimers: Timers = {
+        on: [{ hours: 7, minutes: 0, weekDays: ['ALL'] }],
+        off: [{ hours: 19, minutes: 0, weekDays: ['ALL'] }],
+      };
+      const previousRecord = JSON.stringify({
+        ...previousTimers,
+        appliedMode: 'software',
+      });
+      const settings: Record<string, string> = {
+        TIMERS: previousRecord,
+        TIMER_OFF: 'false',
+      };
+      const setTimers = vi.fn(async () => {});
+      const integration = createMockIntegration({
+        getSetting: vi.fn(async (key: string) => settings[key] ?? null),
+        setTimers,
+        setSetting: vi.fn(async (key: string, value: string) => {
+          if (key === 'TIMERS' && value !== previousRecord) {
+            throw new Error('guard persistence failed');
+          }
+          settings[key] = value;
+        }),
+      });
+      const { manager } = createTimerManager(integration);
+      await manager.restoreMode();
+      manager.startTimerMonitoring();
+
+      await expect(
+        manager.applySchedule({
+          on: [{ hours: 8, minutes: 0, weekDays: ['ALL'] }],
+          off: [{ hours: 18, minutes: 0, weekDays: ['ALL'] }],
+        })
+      ).rejects.toThrow('guard persistence failed');
+
+      expect(setTimers).not.toHaveBeenCalled();
+      expect(settings.TIMERS).toBe(previousRecord);
+      expect(manager.mode).toBe('software');
+      expect(vi.getTimerCount()).toBe(1);
+      manager.dispose();
+    });
+
+    it('restores persisted software mode after native cleanup for offline restart', async () => {
+      const previousTimers: Timers = {
+        on: [{ hours: 7, minutes: 0, weekDays: ['ALL'] }],
+        off: [{ hours: 19, minutes: 0, weekDays: ['ALL'] }],
+      };
+      const requestedTimers: Timers = {
+        on: [{ hours: 8, minutes: 0, weekDays: ['ALL'] }],
+        off: [{ hours: 18, minutes: 0, weekDays: ['ALL'] }],
+      };
+      const settings: Record<string, string> = {
+        TIMERS: JSON.stringify({
+          ...previousTimers,
+          appliedMode: 'software',
+        }),
+      };
+      let native: Timers = { on: [], off: [] };
+      const integration = createMockIntegration({
+        getSetting: vi.fn(async (key: string) => settings[key] ?? null),
+        setTimers: vi.fn(async (value: Timers) => {
+          native = value;
+        }),
+        getTimers: vi.fn(async () => native),
+        setSetting: vi.fn(async (key: string, value: string) => {
+          if (
+            key === 'TIMERS' &&
+            (value ===
+              JSON.stringify({ ...requestedTimers, appliedMode: 'hardware' }) ||
+              value ===
+                JSON.stringify({ ...requestedTimers, appliedMode: 'software' }))
+          ) {
+            throw new Error('requested timer persistence failed');
+          }
+          settings[key] = value;
+        }),
+      });
+      const { manager } = createTimerManager(integration);
+      await manager.restoreMode();
+      manager.startTimerMonitoring();
+
+      await expect(manager.setTimers(requestedTimers)).rejects.toThrow(
+        'requested timer persistence failed'
+      );
+
+      expect(native).toEqual({ on: [], off: [] });
+      expect(settings.TIMERS).toBe(
+        JSON.stringify({ ...previousTimers, appliedMode: 'software' })
+      );
+      expect(manager.mode).toBe('software');
+      expect(await manager.getTimers()).toEqual(previousTimers);
+      expect(vi.getTimerCount()).toBe(1);
+
+      const offline = createTimerManager(integration);
+      await offline.manager.restoreMode();
+      expect(offline.manager.mode).toBe('software');
+      expect(await offline.manager.getTimers()).toEqual(previousTimers);
+      manager.dispose();
+    });
+
     it('clears and verifies partial native timers before running software timers', async () => {
       let native: Timers = { on: [], off: [] };
       const integration = createMockIntegration({
@@ -185,6 +378,40 @@ describe('TimerManager', () => {
       );
     });
 
+    it('keeps software monitoring active when computing standby fails', async () => {
+      const timers: Timers = {
+        on: [{ hours: 8, minutes: 0, weekDays: ['ALL'] }],
+        off: [{ hours: 18, minutes: 0, weekDays: ['ALL'] }],
+      };
+      let native: Timers = { on: [], off: [] };
+      let failStandby = true;
+      const integration = createMockIntegration({
+        setTimers: vi.fn(async (value: Timers) => {
+          native = value;
+          if (value.on.length) throw new Error('native failure');
+        }),
+        getTimers: vi.fn(async () => native),
+      });
+      const setSetting = integration.setSetting;
+      integration.setSetting = vi.fn(async (key, value) => {
+        if (key === 'TIMER_OFF' && failStandby) {
+          failStandby = false;
+          throw new Error('standby persistence failed');
+        }
+        await setSetting(key, value);
+      });
+      const { manager } = createTimerManager(integration);
+
+      await expect(manager.applySchedule(timers)).rejects.toThrow(
+        'standby persistence failed'
+      );
+      expect(manager.mode).toBe('software');
+      expect(vi.getTimerCount()).toBe(1);
+      await manager.checkTimers(dateForDay(1, 19, 0));
+      expect(await manager.isTimerOff()).toBe(true);
+      manager.dispose();
+    });
+
     it.each(['clear failed', 'read failed', 'unavailable', 'remaining'])(
       'rejects unverified cleanup (%s) and retries the same schedule',
       async (failure) => {
@@ -209,8 +436,11 @@ describe('TimerManager', () => {
         });
         const { manager } = createTimerManager(integration);
         await expect(manager.applySchedule(timers)).rejects.toThrow();
-        expect(integration.setSetting).not.toHaveBeenCalled();
-        expect(manager.mode).toBeUndefined();
+        expect(integration.setSetting).toHaveBeenCalledWith(
+          'TIMERS',
+          JSON.stringify({ on: [], off: [], appliedMode: 'hardware' })
+        );
+        expect(manager.mode).toBe('hardware');
         expect(vi.getTimerCount()).toBe(0);
         await manager.applySchedule(timers);
         expect(manager.mode).toBe('hardware');
@@ -369,13 +599,13 @@ describe('TimerManager', () => {
       expect(manager.mode).toBe('software');
       await expect(manager.applySchedule(timers)).rejects.toThrow();
       expect(vi.getTimerCount()).toBe(0);
-      expect(manager.mode).toBeUndefined();
+      expect(manager.mode).toBe('hardware');
       const offline = createTimerManager(integration);
       await offline.manager.restoreMode();
-      expect(offline.manager.mode).toBeUndefined();
+      expect(offline.manager.mode).toBe('hardware');
     });
 
-    it('ends software standby when a failed native cleanup disables the fallback', async () => {
+    it('ends software standby but keeps the hardware guard when native cleanup fails', async () => {
       const timers: Timers = {
         on: [{ hours: 8, minutes: 0, weekDays: ['ALL'] }],
         off: [{ hours: 18, minutes: 0, weekDays: ['ALL'] }],
@@ -397,7 +627,10 @@ describe('TimerManager', () => {
 
       expect(await manager.isTimerOff()).toBe(false);
       expect(callbacks.onTurnOn).toHaveBeenCalledOnce();
-      expect(manager.mode).toBeUndefined();
+      expect(manager.mode).toBe('hardware');
+      expect(
+        JSON.parse((await integration.getSetting('TIMERS'))!).appliedMode
+      ).toBe('hardware');
     });
 
     it('resumes software timers offline and stops falling back after hardware recovers', async () => {

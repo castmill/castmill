@@ -300,19 +300,18 @@ export class HistoryQueue {
     for (const base of bases) {
       if (this.pinned.has(base)) continue;
       const chunk = this.chunks.get(base)!;
-      const part = this.clockTrusted() ? chunk : chunk.current;
-      if (this.clockTrusted() && base + CHUNK <= minute - WINDOW)
-        this.remove(base);
+      const trusted = this.clockTrusted();
+      if (trusted && base + CHUNK <= minute - WINDOW) this.remove(base);
       else if (
-        part &&
+        trusted &&
         base + CHUNK <= minute - 48 * 60 &&
-        offsets(part.samples).some(
+        offsets(chunk.samples).some(
           (at) =>
             base + floor(at, 60) >= this.sentThrough &&
-            part.samples[at][0] === 5
+            chunk.samples[at][0] === 5
         )
       ) {
-        compact(part, 60, this.sentThrough - base);
+        compact(chunk, 60, this.sentThrough - base);
         this.save(base, chunk);
       }
     }
@@ -327,20 +326,20 @@ export class HistoryQueue {
           if (
             base < this.sentThrough ||
             base + CHUNK > minute ||
-            !parts.some(
-              (part) =>
-                Object.keys(part.samples).length &&
-                part.samples[0]?.[0] !== CHUNK
-            )
+            !offsets(chunk.samples).some((at) => chunk.samples[at][0] !== CHUNK)
           )
             continue;
-          for (const part of parts) compact(part, 360, this.sentThrough - base);
+          compact(chunk, 360, this.sentThrough - base);
         } else if (action === 'metrics') {
           if (!parts.some((part) => Object.keys(part.samples).length)) continue;
           for (const part of parts) {
             if (!Object.keys(part.samples).length) continue;
+            const firstLost = Math.min(...offsets(part.samples));
+            part.flags[firstLost] = {
+              ...part.flags[firstLost],
+              incomplete: true,
+            };
             part.samples = {};
-            part.flags[0] = { ...part.flags[0], incomplete: true };
           }
         } else {
           this.remove(base);

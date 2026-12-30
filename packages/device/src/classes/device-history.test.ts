@@ -881,18 +881,23 @@ describe('history queue', () => {
     }
   );
 
-  it('preserves a partial compacted bucket through a non-hour clock shift', () => {
+  it('keeps untrusted metric slots separate until a non-hour clock shift', () => {
     const queue = new HistoryQueue('one', () => false);
-    queue.record(start + 17, 'p', {}, { cpu: [10, 1, 10, 10] });
-    queue.record(start + 22, 'c', {}, { cpu: [90, 1, 90, 90] });
+    queue.record(start + 27, 'p', {}, { cpu: [10, 1, 10, 10] });
+    queue.record(start + 37, 'c', {}, { cpu: [90, 1, 90, 90] });
     queue.record(start + 54 * 60, 'i');
-    queue.reanchor(63);
+    queue.reanchor(30);
     const records = new HistoryQueue('one').batch(start + 56 * 60);
     expect(records.filter((record) => record.metrics)).toEqual([
       {
-        at: epoch + 60 * MINUTE,
-        minutes: 60,
-        metrics: { cpu: [100, 2, 10, 90] },
+        at: epoch + 55 * MINUTE,
+        minutes: 5,
+        metrics: { cpu: [10, 1, 10, 10] },
+      },
+      {
+        at: epoch + 65 * MINUTE,
+        minutes: 5,
+        metrics: { cpu: [90, 1, 90, 90] },
       },
     ]);
   });
@@ -979,7 +984,7 @@ describe('history queue', () => {
     expect(memory.batch(start + 366)[0].incomplete).toBe(true);
   });
 
-  it('keeps 30 days of unanchored minute evidence under 1 MiB and drains compacted metrics without double counting', () => {
+  it('keeps 30 days of unanchored minute evidence under 1 MiB and marks discarded metrics', () => {
     const queue = new HistoryQueue('one', () => false);
     const duration = 30 * 24 * 60;
     for (let n = 0; n < duration; n++) {
@@ -1014,14 +1019,89 @@ describe('history queue', () => {
       'ip'.repeat(duration / 2).slice(0, -1)
     );
     const samples = records.filter((record) => record.metrics);
-    expect(samples.some((record) => record.minutes === 360)).toBe(true);
+    expect(samples.every((record) => record.minutes === 5)).toBe(true);
     expect(samples.some((record) => record.minutes === 5)).toBe(true);
     expect(
       samples.every((record) => record.at % (record.minutes * MINUTE) === 0)
     ).toBe(true);
-    expect(samples.reduce((n, record) => n + record.metrics!.cpu![1], 0)).toBe(
-      duration / 5 - 1
+    const metricChunks = new Set(
+      samples.map((record) => Math.floor((record.at / MINUTE - start) / 360))
     );
-    expect(samples[0].metrics!.cpu).toEqual([3180.72, 72, 0.01, 95.01]);
+    const incompleteRecords = records.filter((record) => record.incomplete);
+    const incompleteChunks = new Set(
+      incompleteRecords.map((record) =>
+        Math.floor((record.at / MINUTE - start) / 360)
+      )
+    );
+    expect(incompleteRecords.length).toBeGreaterThan(0);
+    expect(
+      incompleteRecords.every(
+        (record) => (record.at / MINUTE - start) % 360 === 0
+      )
+    ).toBe(true);
+    for (let chunk = 0; chunk < duration / 360; chunk++) {
+      expect(metricChunks.has(chunk)).not.toBe(incompleteChunks.has(chunk));
+    }
   }, 30_000);
+
+  it('drops quota-exhausted untrusted metrics without compacting them or losing minute evidence', () => {
+    let trusted = true;
+    const queue = new HistoryQueue('one', () => trusted);
+    const sentMinute = start + 100_000;
+    queue.record(sentMinute, 'p', {}, { cpu: [1, 1, 1, 1] });
+    const sent = queue.batch(sentMinute + 5);
+    queue.acknowledge(sent);
+    trusted = false;
+
+    const duration = 10 * 360;
+    for (let n = 0; n < duration; n++) {
+      const metrics: Metrics = {};
+      if (n % 5 === 0) {
+        for (const name of SERIES) {
+          const value = 12_345_678_901;
+          metrics[name] = [value, 1, value, value];
+        }
+      }
+      queue.record(start + n, n % 2 ? 'p' : 'i', {}, metrics);
+    }
+
+    const size = Object.keys(localStorage).reduce(
+      (sum, key) => sum + 2 * (key.length + localStorage.getItem(key)!.length),
+      0
+    );
+    expect(size).toBeLessThan(1024 * 1024);
+
+    const restored = new HistoryQueue('one');
+    const records: HistoryRecord[] = [];
+    for (;;) {
+      const batch = restored.batch(start + duration);
+      if (!batch.length) break;
+      expect(batch.length).toBeLessThanOrEqual(512);
+      expect(
+        JSON.stringify({ v: 1, records: batch }).length
+      ).toBeLessThanOrEqual(32 * 1024);
+      records.push(...batch);
+      restored.acknowledge(batch);
+    }
+
+    expect(records.map((record) => record.activity ?? '').join('')).toBe(
+      'ip'.repeat(duration / 2)
+    );
+    const samples = records.filter((record) => record.metrics);
+    expect(samples.length).toBeGreaterThan(0);
+    expect(samples.every((record) => record.minutes === 5)).toBe(true);
+    const metricChunks = new Set(
+      samples.map((record) => Math.floor((record.at / MINUTE - start) / 360))
+    );
+    const incompleteRecords = records.filter((record) => record.incomplete);
+    const incompleteChunks = new Set(
+      incompleteRecords.map((record) =>
+        Math.floor((record.at / MINUTE - start) / 360)
+      )
+    );
+    expect(incompleteRecords.length).toBeGreaterThan(0);
+    for (let chunk = 0; chunk < duration / 360; chunk++) {
+      expect(metricChunks.has(chunk)).not.toBe(incompleteChunks.has(chunk));
+    }
+  });
 });

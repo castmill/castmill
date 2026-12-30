@@ -100,6 +100,10 @@ Hardware-capable players persist the applied mode with `TIMERS` so software
 fallback still runs after an offline restart. After a failed native write,
 clear and verify both native timer lists before using software timers. Retry
 native writes on the next schedule sync even if the schedule is unchanged.
+Before a native write, persist a hardware-mode guard so a restart cannot run
+software timers alongside partially installed native alarms. If persistence
+fails after verified cleanup, restore the previous software schedule when
+possible; otherwise keep the guard and attempt to wake the player from standby.
 Dashboard timer requests opt
 into a separate receipt (`ack_receipt`). Wait up to five seconds for a reply
 and, after receipt, up to fifteen more seconds for application. A receipt alone
@@ -134,7 +138,9 @@ fallback when persistence fails. Six-hour chunks keep minute activity apart
 from the metric summaries. Stay below 1 MiB including UTF-16 storage and
 replacement headroom. Defer age-based expiry until the server clock is trusted.
 Keep observations from the current untrusted clock separate within each chunk;
-correct only that epoch after the immutable retry is resolved. Never redate
+do not compact its metric slots before reanchoring. If quota requires dropping
+them, retain minute activity and mark the first dropped sample minute incomplete.
+Correct only that epoch after the immutable retry is resolved. Never redate
 observations from a prior boot. Wait for server time before sending new batches.
 Uploads drain oldest first; persist the end of the last transmitted metric
 before sending. Never compact across that boundary: after an ACK is lost,

@@ -107,27 +107,38 @@ export class TimerManager {
 
   private async readStoredTimers(): Promise<Timers> {
     const timersJson = await this.integration.getSetting('TIMERS');
-    if (timersJson) {
-      try {
-        const parsed = JSON.parse(timersJson);
-        // A hardware write may have completed while the setting was loading.
-        if (
-          this.mode === undefined &&
-          (parsed?.appliedMode === 'software' ||
-            parsed?.appliedMode === 'hardware')
-        ) {
-          this.appliedMode = parsed.appliedMode;
-        }
-        // Validate shape - ensure on/off arrays exist
-        return {
+    const stored = this.parseStoredTimers(timersJson);
+    // A hardware write may have completed while the setting was loading.
+    if (
+      this.mode === undefined &&
+      (stored.appliedMode === 'software' || stored.appliedMode === 'hardware')
+    ) {
+      this.appliedMode = stored.appliedMode;
+    }
+    return stored.timers;
+  }
+
+  private parseStoredTimers(value: string | null): {
+    timers: Timers;
+    appliedMode?: 'software' | 'hardware';
+  } {
+    if (!value) return { timers: { on: [], off: [] } };
+    try {
+      const parsed = JSON.parse(value);
+      return {
+        timers: {
           on: Array.isArray(parsed?.on) ? parsed.on : [],
           off: Array.isArray(parsed?.off) ? parsed.off : [],
-        };
-      } catch {
-        return { on: [], off: [] };
-      }
+        },
+        appliedMode:
+          parsed?.appliedMode === 'software' ||
+          parsed?.appliedMode === 'hardware'
+            ? parsed.appliedMode
+            : undefined,
+      };
+    } catch {
+      return { timers: { on: [], off: [] } };
     }
-    return { on: [], off: [] };
   }
 
   /**
@@ -141,8 +152,25 @@ export class TimerManager {
    */
   async setTimers(timers: Timers): Promise<void> {
     let hardware = false;
+    let previousSoftwareMode = false;
+    let previousTimers: Timers = { on: [], off: [] };
     if (this.integration.setTimers) {
+      const previous = this.parseStoredTimers(
+        await this.integration.getSetting('TIMERS')
+      );
+      previousTimers = previous.timers;
+      previousSoftwareMode =
+        (this.appliedMode ?? previous.appliedMode) === 'software';
+
+      // Persist a hardware-mode guard before touching native alarms. If a
+      // native cleanup later fails, restart must not revive an old software
+      // schedule alongside partially installed native timers.
+      await this.integration.setSetting(
+        'TIMERS',
+        JSON.stringify({ ...previous.timers, appliedMode: 'hardware' })
+      );
       this.dispose();
+      this.appliedMode = 'hardware';
       try {
         await this.integration.setTimers(timers);
         hardware = true;
@@ -152,45 +180,111 @@ export class TimerManager {
           error
         );
         try {
-          // A failed rebuild can leave native alarms active. Read the device
-          // directly: getTimers() here could return cached software timers.
-          await this.integration.setTimers({ on: [], off: [] });
-          const remaining = await this.integration.getTimers?.();
-          if (
-            !Array.isArray(remaining?.on) ||
-            !Array.isArray(remaining?.off) ||
-            remaining.on.length ||
-            remaining.off.length
-          ) {
-            throw new Error('Could not verify hardware timer cleanup');
-          }
+          await this.clearNativeTimers();
         } catch (cleanupError) {
-          // A previous fallback must not resume alongside partial native
-          // alarms, even after an offline restart.
-          await this.restoreMode();
-          if (this.appliedMode === 'software') {
-            this.appliedMode = undefined;
-            await this.integration.setSetting('TIMERS', '');
-            // Without a fallback schedule, nothing would end its standby.
-            if (await this.isTimerOff()) {
-              await this.integration.setSetting('TIMER_OFF', 'false');
-              await this.callbacks.onTurnOn();
-            }
-          }
+          await this.wakeFromTimerStandby();
           throw cleanupError;
         }
       }
     }
 
-    this.appliedMode = hardware ? 'hardware' : 'software';
+    const mode = hardware ? 'hardware' : 'software';
     const stored = this.integration.setTimers
-      ? { ...timers, appliedMode: this.appliedMode }
+      ? { ...timers, appliedMode: mode }
       : timers;
-    await this.integration.setSetting('TIMERS', JSON.stringify(stored));
-    await this.computeTimerOffState(timers);
-    if (!hardware) this.scheduleTimerChecks();
+    try {
+      await this.integration.setSetting('TIMERS', JSON.stringify(stored));
+    } catch (persistenceError) {
+      if (!this.integration.setTimers) throw persistenceError;
+
+      if (hardware) {
+        try {
+          await this.clearNativeTimers();
+        } catch (cleanupError) {
+          await this.wakeFromTimerStandby();
+          throw cleanupError;
+        }
+
+        try {
+          await this.integration.setSetting(
+            'TIMERS',
+            JSON.stringify({ ...timers, appliedMode: 'software' })
+          );
+        } catch (fallbackPersistenceError) {
+          await this.restorePreviousTimerMode(
+            previousSoftwareMode,
+            previousTimers
+          );
+          throw fallbackPersistenceError;
+        }
+
+        hardware = false;
+      } else {
+        await this.restorePreviousTimerMode(
+          previousSoftwareMode,
+          previousTimers
+        );
+        throw persistenceError;
+      }
+    }
+
+    this.appliedMode = hardware ? 'hardware' : 'software';
+    try {
+      await this.computeTimerOffState(timers);
+    } finally {
+      if (!hardware) this.scheduleTimerChecks();
+    }
   }
 
+  private async restorePreviousTimerMode(
+    previousSoftwareMode: boolean,
+    previousTimers: Timers
+  ) {
+    if (previousSoftwareMode) {
+      try {
+        await this.integration.setSetting(
+          'TIMERS',
+          JSON.stringify({ ...previousTimers, appliedMode: 'software' })
+        );
+      } catch {
+        this.appliedMode = 'hardware';
+        await this.wakeFromTimerStandby();
+        return;
+      }
+
+      this.appliedMode = 'software';
+      this.scheduleTimerChecks();
+      return;
+    }
+
+    this.appliedMode = 'hardware';
+    await this.wakeFromTimerStandby();
+  }
+
+  private async wakeFromTimerStandby(): Promise<void> {
+    try {
+      if (await this.isTimerOff()) {
+        await this.integration.setSetting('TIMER_OFF', 'false');
+        await this.callbacks.onTurnOn();
+      }
+    } catch {
+      // Preserve the original timer persistence/cleanup failure.
+    }
+  }
+
+  private async clearNativeTimers(): Promise<void> {
+    // Read the device directly: getTimers() here could return cached software timers.
+    await this.integration.setTimers!({ on: [], off: [] });
+    const remaining = await this.integration.getTimers?.();
+    if (
+      !Array.isArray(remaining?.on) ||
+      !Array.isArray(remaining?.off) ||
+      remaining.on.length ||
+      remaining.off.length
+    ) {
+      throw new Error('Could not verify hardware timer cleanup');
+    }
+  }
   /**
    * Determine the correct TIMER_OFF state based on the most recent timer
    * event that would have fired before now.
