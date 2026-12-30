@@ -34,7 +34,10 @@ points; longer views use hourly points. Do not interpolate missing data.
   connection, not all network traffic.
 - `Castmill.Devices.History` combines contact and observation minutes. A
   software timer stopping the player is **not** evidence that the display
-  lost power. A missing heartbeat alone means disconnected. A synced gap
+  lost power. At software OFF, clear the renderer and queue, stop programming
+  and automations, and leave the menu, control connection, history and timer
+  checks running. The next ON reloads the player. A missing heartbeat alone
+  means disconnected. A synced gap
   without sufficient evidence is unknown. A likely-off estimate requires a
   gap of at least five minutes, a new session, no contradictory uptime or
   known data loss, and corroborating shutdown/boot or schedule boundaries.

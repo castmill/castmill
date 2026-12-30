@@ -368,6 +368,7 @@ const toChannels = (rawChannels: unknown): Channel[] | undefined => {
  */
 export class Device extends EventEmitter {
   private closing = false;
+  private inStandby = false;
   // Pincode renewals since the registration channel last accepted a pincode,
   // to space them out when the server keeps refusing new ones.
   private pincodeRenewals = 0;
@@ -485,10 +486,13 @@ export class Device extends EventEmitter {
     });
 
     this.timerManager = new TimerManager(this.integration, {
-      onTurnOff: async () => {
-        if (this.player) {
-          await this.player.stop();
-        }
+      onTurnOff: () => {
+        // ON reloads the app. Retire programming for this session, but keep
+        // the timer, control connection and history recorder running.
+        this.inStandby = true;
+        this.stopAutomations(true);
+        this.clearPlayback();
+        this.wakeProgramming?.();
         this.stopIdleEffect();
         this.showTimerOffOverlay();
         this.history?.transition('standby');
@@ -628,6 +632,7 @@ export class Device extends EventEmitter {
   }
 
   async start(el: HTMLElement, logDiv?: HTMLDivElement) {
+    this.playerContainer = el;
     const credentials = await this.getCredentials();
 
     if (!credentials) {
@@ -666,8 +671,11 @@ export class Device extends EventEmitter {
     this.logDiv = logDiv;
 
     // TODO: Should be able to pass the logger to the renderer and the player.
-    this.playerContainer = el;
     await this.orientationManager.ready();
+    if (this.inStandby) {
+      this.emit('ready', device);
+      return;
+    }
     const content = this.orientationManager.attach(el);
     this.startIdleEffect(content);
     const renderer = new Renderer(content);
@@ -718,7 +726,7 @@ export class Device extends EventEmitter {
      */
 
     // Main loop. This loop will run until the device is stopped.
-    while (!this.closing) {
+    while (!this.closing && !this.inStandby) {
       // Add next batch of items from the next calendar.
       // Play until only one item remains in the playlist or the device is stopped.
       if (
@@ -828,7 +836,12 @@ export class Device extends EventEmitter {
     generation = this.channelGeneration,
     channel?: string
   ): Promise<boolean> {
-    if (!this.resourceManager || !this.contentQueue || !this.player)
+    if (
+      this.inStandby ||
+      !this.resourceManager ||
+      !this.contentQueue ||
+      !this.player
+    )
       return false;
     const layer = await Layer.fromPlaylist(
       jsonPlaylist,
@@ -983,6 +996,8 @@ export class Device extends EventEmitter {
     this.automationPlayback?.dispose();
     clearTimeout(this.automationsRefresh);
     if (final) {
+      this.automationEngine = undefined;
+      this.automationPlayback = undefined;
       clearInterval(this.automationsDebugTimer);
       this.automationsDebug?.hide();
     }
@@ -1022,7 +1037,7 @@ export class Device extends EventEmitter {
   }
 
   private async runAutomationLoads(deviceId: string, fresh: boolean) {
-    while (this.automationsLoadQueued && !this.closing) {
+    while (this.automationsLoadQueued && !this.closing && !this.inStandby) {
       this.automationsLoadQueued = false;
       try {
         const url = this.automationsUrl(deviceId);
@@ -1043,7 +1058,7 @@ export class Device extends EventEmitter {
       fresh = true;
     }
     clearTimeout(this.automationsRefresh);
-    if (!this.closing) {
+    if (!this.closing && !this.inStandby) {
       this.automationsRefresh = setTimeout(
         () => void this.refreshAutomations(deviceId, true),
         AUTOMATIONS_REFRESH_MS
@@ -2785,7 +2800,7 @@ export class Device extends EventEmitter {
    * turns the device off. This prevents the last frame from remaining visible.
    */
   private showTimerOffOverlay() {
-    if (this.timerOffOverlay) return; // already showing
+    if (this.timerOffOverlay || !this.playerContainer) return;
 
     const overlay = document.createElement('div');
     overlay.style.position = 'fixed';
@@ -2798,7 +2813,9 @@ export class Device extends EventEmitter {
     overlay.style.zIndex = '999999';
     overlay.setAttribute('data-timer-off-overlay', 'true');
 
-    document.body.appendChild(overlay);
+    // Android's player frame creates its own stacking context. A body-level
+    // overlay would cover the menu regardless of the menu's z-index.
+    this.playerContainer.appendChild(overlay);
     this.timerOffOverlay = overlay;
   }
 
@@ -2913,6 +2930,7 @@ export class Device extends EventEmitter {
    * Used when the device is in timer-off state to detect ON timers.
    */
   startTimerMonitoring() {
+    this.inStandby = true;
     this.history?.transition('standby');
     this.timerManager.startTimerMonitoring();
   }

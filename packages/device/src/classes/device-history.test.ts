@@ -90,11 +90,10 @@ describe('device history', () => {
         ).mockImplementation(() => {});
         device.startTimerMonitoring();
       } else {
+        const stage = document.createElement('div');
+        device['playerContainer'] = stage;
         await device['timerManager'].checkTimers(now);
-        expect(
-          document.querySelector('[data-timer-off-overlay]')
-        ).not.toBeNull();
-        document.querySelector('[data-timer-off-overlay]')?.remove();
+        expect(stage.querySelector('[data-timer-off-overlay]')).not.toBeNull();
       }
       await vi.advanceTimersByTimeAsync(MINUTE);
       expect(

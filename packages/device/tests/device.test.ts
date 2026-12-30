@@ -498,6 +498,81 @@ describe('Device', () => {
     expect(failure.cause).toBe(rejection);
   });
 
+  it('keeps programming and automations stopped after OFF even when a playlist changes', async () => {
+    vi.useFakeTimers();
+    const stage = document.createElement('div');
+    const wednesday = new Date(2026, 11, 30, 14, 59);
+    vi.setSystemTime(wednesday);
+    const settings = new Map([
+      [
+        'TIMERS',
+        JSON.stringify({
+          on: [{ hours: 13, minutes: 15, weekDays: ['WED'] }],
+          off: [{ hours: 15, minutes: 0, weekDays: ['WED'] }],
+        }),
+      ],
+    ]);
+    mockIntegration.getSetting.mockImplementation(async (key: string) =>
+      settings.get(key)
+    );
+    mockIntegration.setSetting.mockImplementation(
+      async (key: string, value: string) => {
+        settings.set(key, value);
+      }
+    );
+    mockIntegration.getCredentials.mockResolvedValue(
+      JSON.stringify({
+        device: { id: 'device-1', name: 'Test', token: 'test' },
+      })
+    );
+    const play = vi
+      .spyOn(Player.prototype, 'play')
+      .mockImplementation(() => {});
+    const init = vi
+      .spyOn(device['errorReporter'], 'init')
+      .mockResolvedValue(undefined);
+    device.on('ready', () => {
+      device['channels'] = [
+        new Channel({
+          name: 'test',
+          description: undefined,
+          timezone: 'UTC',
+          default_playlist_id: '1',
+        }),
+      ];
+      vi.spyOn(device['resourceManager']!, 'getData').mockResolvedValue({
+        id: 1,
+        name: 'test',
+        status: 'live',
+        items: [],
+      });
+    });
+    try {
+      const started = device.start(stage);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(play).toHaveBeenCalledOnce();
+      const dispose = vi.spyOn(device['automationEngine']!, 'dispose');
+      const clear = vi.spyOn(device['player']!, 'clear');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(settings.get('TIMER_OFF')).toBe('true');
+      expect(dispose).toHaveBeenCalledOnce();
+      expect(clear).toHaveBeenCalledOnce();
+      expect(device.getPlaybackInfo()).toBeUndefined();
+      expect(stage.querySelector('[data-timer-off-overlay]')).not.toBeNull();
+      device['resetPlaybackQueue']();
+      await vi.advanceTimersByTimeAsync(25 * 60_000);
+      expect(play).toHaveBeenCalledOnce();
+      expect(device['history']).toBeDefined();
+      await started;
+    } finally {
+      await device.stop();
+      device['timerManager'].dispose();
+      init.mockRestore();
+      play.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it('forwards the video controller factory into scheduled playlist globals', async () => {
     vi.useFakeTimers();
     const factory = vi.fn(() => ({
