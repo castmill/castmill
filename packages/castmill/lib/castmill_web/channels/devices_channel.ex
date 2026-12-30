@@ -403,16 +403,17 @@ defmodule CastmillWeb.DevicesChannel do
   end
 
   def handle_info(:sync_schedule, socket) do
-    with %{schedule: %{"entries" => entries}} = device when is_list(entries) <-
+    with %{schedule: schedule} = device when is_map(schedule) <-
            Devices.get_device(socket.assigns.verified_device_id),
+         %{} = timers <- Devices.schedule_to_timers(schedule),
          true <-
            socket.assigns.idempotent_timers or
-             (entries != [] and not Devices.repeated_schedule_join?(device)) do
+             (schedule["entries"] != [] and not Devices.repeated_schedule_join?(device)) do
       ref = self() |> :erlang.term_to_binary() |> Base.url_encode64()
 
       push(socket, "set", %{
         resource: "timers",
-        timers: Devices.schedule_to_timers(entries),
+        timers: timers,
         opts: %{ref: ref}
       })
     end

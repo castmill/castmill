@@ -40,6 +40,25 @@ defmodule CastmillWeb.DevicesChannelTest do
   end
 
   describe "join/3 - authentication" do
+    test "replays direct alarms instead of the preceding clear", %{
+      socket: socket,
+      device: device,
+      token: token
+    } do
+      {:ok, _} = Castmill.Devices.set_device_schedule(device.id, [])
+      timers = %{on: [%{"hours" => 7, "minutes" => 30, "weekDays" => ["MON"]}], off: []}
+      {:ok, _} = Castmill.Devices.set_device_timers(device.id, timers)
+
+      {:ok, _, joined} =
+        subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{
+          "token" => token,
+          "idempotent_timers" => true
+        })
+
+      send(joined.channel_pid, :sync_schedule)
+      assert_push "set", %{resource: "timers", timers: ^timers}
+    end
+
     for safe <- [false, true] do
       test "bounds rapid timer replays with idempotent_timers=#{safe}", %{
         socket: socket,

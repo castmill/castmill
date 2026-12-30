@@ -99,6 +99,9 @@ reinterpret earlier schedules.
 Players advertising `idempotent_timers` serialize startup and channel writes,
 compare weekly timer occurrences rather than native readback, and reload only
 on standby transitions. They also receive explicit schedule clears on rejoin.
+Direct timer POSTs persist the raw ON/OFF lists in place of weekly windows
+before delivery. Startup and reconnect replay them until the next schedule
+write. Standalone alarms do not establish expected playback windows for history.
 For older players, skip automatic timer replay from the third join within a
 minute since the last device edit; live dashboard edits are unaffected.
 Hardware-capable players persist the applied mode with `TIMERS` so software
@@ -148,7 +151,9 @@ replacement headroom. Defer age-based expiry until the server clock is trusted.
 Keep observations from the current untrusted clock separate within each chunk;
 do not compact its metric slots before reanchoring. If quota requires dropping
 them, retain minute activity and mark the first dropped sample minute incomplete.
-Correct only that epoch after the immutable retry is resolved. Never redate
+Defer clock corrections even for a trusted clock while a record batch is
+pending, so its ACK cannot erase newer observations. Shift only an untrusted
+epoch after the immutable retry is resolved. Never redate
 observations from a prior boot. Wait for server time before sending new batches.
 Uploads drain oldest first; persist the end of the last transmitted metric
 before sending. Never compact across that boundary: after an ACK is lost,

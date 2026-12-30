@@ -197,11 +197,11 @@ export class DeviceHistory {
   }
 
   checkClock(server: number) {
-    if (
-      !this.connected ||
-      (this.clockTrusted && Math.abs(server - this.now()) <= MINUTE)
-    )
+    if (!this.connected) return;
+    if (this.clockTrusted && Math.abs(server - this.now()) <= MINUTE) {
+      this.deferredAnchor = undefined;
       return;
+    }
     // Keep in-flight uploads immutable. A clock discontinuity is not proof
     // that playback continued throughout the intervening minutes.
     this.anchorClock(server);
@@ -214,7 +214,7 @@ export class DeviceHistory {
     const anchor = server - monotonic();
     // Keep recording on the same timeline until the retry is acknowledged.
     // Store the offset, not the reply time: retries can take several minutes.
-    if (!this.clockTrusted && this.pending?.length) {
+    if (this.pending?.length) {
       this.deferredAnchor = anchor;
       return;
     }

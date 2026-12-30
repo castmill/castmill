@@ -274,6 +274,29 @@ defmodule CastmillWeb.DeviceControllerTest do
   end
 
   describe "timer acknowledgements" do
+    test "direct alarms replace an empty schedule until an explicit clear", %{
+      conn: conn,
+      organization: org
+    } do
+      device = device_fixture(%{organization_id: org.id})
+      path = "/dashboard/devices/#{device.id}"
+      {:ok, _} = Castmill.Devices.set_device_schedule(device.id, [])
+      alarms = %{"on" => [], "off" => [%{"hours" => 18, "minutes" => 15, "weekDays" => ["ALL"]}]}
+
+      response =
+        run_request_with_device_response(fn -> post(conn, path <> "/timers", alarms) end, %{
+          success: true
+        })
+
+      assert %{"success" => true} = json_response(response, 200)
+      assert 400 == post(conn, path <> "/timers", %{"on" => [%{}], "off" => []}).status
+      assert %{"timers" => ^alarms} = get(conn, path <> "/schedule") |> json_response(200)
+      {:ok, _} = Castmill.Devices.set_device_schedule(device.id, [])
+
+      assert %{"timers" => %{"on" => [], "off" => []}} =
+               get(conn, path <> "/schedule") |> json_response(200)
+    end
+
     test "saving the schedule is not confirmation that the device applied it", %{
       conn: conn,
       organization: org

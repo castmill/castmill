@@ -162,6 +162,29 @@ describe('device history', () => {
     expect(next[0]).toMatchObject({ shutdown: true });
   });
 
+  it('defers a trusted clock rollback so an ACK cannot erase newer playback', async () => {
+    const { socket, requests } = channel();
+    const history = new DeviceHistory('one', undefined, () => 'i');
+    await vi.advanceTimersByTimeAsync(3 * MINUTE);
+    joinWithHeartbeat(history, socket, {
+      history_v1: true,
+      server_ms: Date.now(),
+    });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(requests[0].records).toContainEqual(
+      expect.objectContaining({ at: epoch + MINUTE, activity: 'i' })
+    );
+    history.checkClock(Date.now() - 2 * MINUTE);
+    history.change('p');
+    requests[0].reply('ok');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(requests[1].through).toBe(epoch + MINUTE);
+    history.stop();
+    expect(new HistoryQueue('one').batch(start + 4)).toContainEqual(
+      expect.objectContaining({ at: epoch + 3 * MINUTE, activity: 'p' })
+    );
+  });
+
   it.each(['ok', 'error'])(
     'defers an offline clock correction until the immutable retry gets %s',
     async (reply) => {

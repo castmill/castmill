@@ -560,7 +560,8 @@ defmodule CastmillWeb.DeviceController do
   }
 
   def set_timers(conn, %{"device_id" => device_id} = params) do
-    with {:ok, params} <- Tarams.cast(params, @set_timers_schema) do
+    with {:ok, params} <- Tarams.cast(params, @set_timers_schema),
+         {:ok, _device} <- Devices.set_device_timers(device_id, params) do
       case push_timers_to_device(device_id, params) do
         {:applied, success} ->
           json(conn, %{success: success})
@@ -571,9 +572,12 @@ defmodule CastmillWeb.DeviceController do
         :timeout ->
           conn
           |> put_status(:request_timeout)
-          |> json(%{error: "No response from device. It may be offline."})
+          |> json(%{error: "Timers saved, but no response from device. It may be offline."})
       end
     else
+      {:error, %Ecto.Changeset{} = changeset} ->
+        conn |> put_status(:bad_request) |> json(%{error: inspect(changeset.errors)})
+
       {:error, errors} ->
         conn
         |> put_status(:bad_request)
@@ -598,7 +602,7 @@ defmodule CastmillWeb.DeviceController do
 
         conn
         |> put_status(:ok)
-        |> json(%{entries: entries, timers: Devices.schedule_to_timers(entries)})
+        |> json(%{entries: entries, timers: Devices.schedule_to_timers(schedule)})
 
       {:error, :not_found} ->
         conn
