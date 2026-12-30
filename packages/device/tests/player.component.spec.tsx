@@ -12,7 +12,7 @@ describe('PlayerComponent', () => {
       syncSchedule: vi.fn(async () => {
         calls.push('sync');
       }),
-      isTimerOff: vi.fn(async () => {
+      isTimerOffAtStartup: vi.fn(async () => {
         calls.push('check');
         return false;
       }),
@@ -32,7 +32,7 @@ describe('PlayerComponent', () => {
     const device = Object.assign(new EventEmitter(), {
       loginOrRegister: vi.fn().mockResolvedValue({ status: Status.Ready }),
       syncSchedule: vi.fn().mockResolvedValue(false),
-      isTimerOff: vi.fn().mockResolvedValue(false),
+      isTimerOffAtStartup: vi.fn().mockResolvedValue(false),
       start: vi.fn(
         () =>
           new Promise<void>((resolve) => {
@@ -71,7 +71,7 @@ describe('PlayerComponent', () => {
     });
   });
 
-  it.each(['syncSchedule', 'isTimerOff', 'start'] as const)(
+  it.each(['syncSchedule', 'isTimerOffAtStartup', 'start'] as const)(
     'reports a %s failure and replaces the authentication overlay',
     async (failingStep) => {
       const failure = new Error(`Failed during ${failingStep}`);
@@ -81,8 +81,8 @@ describe('PlayerComponent', () => {
           failingStep === 'syncSchedule'
             ? vi.fn().mockRejectedValue(failure)
             : vi.fn().mockResolvedValue(false),
-        isTimerOff:
-          failingStep === 'isTimerOff'
+        isTimerOffAtStartup:
+          failingStep === 'isTimerOffAtStartup'
             ? vi.fn().mockRejectedValue(failure)
             : vi.fn().mockResolvedValue(false),
         start:
