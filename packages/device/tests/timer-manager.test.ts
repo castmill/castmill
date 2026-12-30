@@ -135,6 +135,102 @@ describe('TimerManager', () => {
   // ── setTimers ──────────────────────────────────────────────
 
   describe('setTimers', () => {
+    it('reports the written standby transition when setting readback fails', async () => {
+      vi.setSystemTime(dateForDay(2, 19, 0));
+      const settings: Record<string, string> = { TIMER_OFF: 'false' };
+      let timerOffReadFails = false;
+      const getSetting = vi.fn(async (key: string) => {
+        if (key === 'TIMER_OFF' && timerOffReadFails) return null;
+        return settings[key] ?? null;
+      });
+      const setSetting = vi.fn(async (key: string, value: string) => {
+        settings[key] = value;
+        if (key === 'TIMER_OFF') timerOffReadFails = true;
+      });
+      const integration = createMockIntegration({ getSetting, setSetting });
+      const { manager } = createTimerManager(integration);
+      const timers: Timers = {
+        on: [],
+        off: [{ hours: 18, minutes: 0, weekDays: ['ALL'] }],
+      };
+
+      expect(await manager.applySchedule(timers)).toBe(true);
+      expect(settings.TIMER_OFF).toBe('true');
+      expect(getSetting).toHaveBeenCalledWith('TIMER_OFF');
+      expect(
+        getSetting.mock.calls.filter(([key]) => key === 'TIMER_OFF')
+      ).toHaveLength(1);
+      expect(await manager.applySchedule(timers)).toBe(true);
+      manager.acknowledgePlaybackTransition();
+      expect(await manager.applySchedule(timers)).toBe(false);
+      manager.dispose();
+    });
+
+    it('uses the written state after an unreadable initial read and retains live transitions', async () => {
+      vi.setSystemTime(dateForDay(2, 19, 0));
+      const settings: Record<string, string> = {};
+      const integration = createMockIntegration({
+        getSetting: vi.fn(async () => null),
+        setSetting: vi.fn(async (key: string, value: string) => {
+          settings[key] = value;
+        }),
+      });
+      const { manager } = createTimerManager(integration);
+      const timers: Timers = {
+        on: [],
+        off: [{ hours: 18, minutes: 0, weekDays: ['ALL'] }],
+      };
+
+      expect(await manager.applySchedule(timers)).toBe(true);
+      expect(await manager.isTimerOff()).toBe(true);
+      expect(await manager.applySchedule(timers)).toBe(true);
+      manager.acknowledgePlaybackTransition();
+      expect(await manager.applySchedule(timers)).toBe(false);
+      expect(settings.TIMER_OFF).toBe('true');
+      manager.dispose();
+    });
+
+    it('leaves startup state reconciliation to the player start flow', async () => {
+      vi.setSystemTime(dateForDay(2, 19, 0));
+      const integration = createMockIntegration({
+        getSetting: vi.fn(async () => null),
+      });
+      const { manager } = createTimerManager(integration);
+      const timers: Timers = {
+        on: [],
+        off: [{ hours: 18, minutes: 0, weekDays: ['ALL'] }],
+      };
+      const startupRevision = manager.scheduleRevision;
+
+      expect(await manager.applySchedule(timers, startupRevision)).toBe(true);
+      expect(await manager.isTimerOff()).toBe(true);
+      expect(await manager.applySchedule(timers)).toBe(false);
+      manager.dispose();
+    });
+
+    it('retains a startup read when later TIMER_OFF reads fail', async () => {
+      const settings: Record<string, string> = {};
+      let timerOffReads = 0;
+      const integration = createMockIntegration({
+        getSetting: vi.fn(async (key: string) => {
+          if (key !== 'TIMER_OFF') return settings[key] ?? null;
+          return timerOffReads++ === 0 ? 'true' : null;
+        }),
+        setSetting: vi.fn(async (key: string, value: string) => {
+          settings[key] = value;
+        }),
+      });
+      const { manager } = createTimerManager(integration);
+
+      expect(await manager.isTimerOff()).toBe(true);
+      expect(await manager.applySchedule({ on: [], off: [] })).toBe(true);
+      expect(settings.TIMER_OFF).toBe('false');
+      expect(await manager.applySchedule({ on: [], off: [] })).toBe(true);
+      manager.acknowledgePlaybackTransition();
+      expect(await manager.applySchedule({ on: [], off: [] })).toBe(false);
+      manager.dispose();
+    });
+
     it('should use hardware setTimers and also save to settings', async () => {
       const hwSetTimers = vi.fn(async () => {});
       const integration = createMockIntegration({ setTimers: hwSetTimers });

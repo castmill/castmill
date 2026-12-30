@@ -28,6 +28,8 @@ export class TimerManager {
   private timerCheckInterval?: ReturnType<typeof setInterval>;
   private appliedMode?: 'software' | 'hardware';
   private appliedSchedule?: string;
+  private lastKnownTimerOff?: boolean;
+  private pendingPlaybackTransition = false;
   private pendingSchedule = Promise.resolve(false);
   private timerOperations = Promise.resolve<void>(undefined);
 
@@ -47,15 +49,33 @@ export class TimerManager {
     }
     const apply = async () => {
       const key = scheduleKey(timers);
-      if (key === this.appliedSchedule) return false;
-      const wasOff = await this.isTimerOff();
+      if (key === this.appliedSchedule) {
+        if (startupRevision) {
+          this.pendingPlaybackTransition = false;
+          return false;
+        }
+        return this.pendingPlaybackTransition;
+      }
+      const wasOff = await this.readTimerOffState();
       this.appliedSchedule = undefined;
       await this.setTimers(timers);
       // A software fallback is provisional: retry native timers on rejoin.
       if (!this.integration.setTimers || this.mode === 'hardware') {
         this.appliedSchedule = key;
       }
-      return wasOff !== (await this.isTimerOff());
+      const isOff = this.lastKnownTimerOff;
+      const needsTransition =
+        isOff !== undefined &&
+        (wasOff === undefined ? isOff : wasOff !== isOff);
+      if (startupRevision) {
+        // Startup applies the resulting state before playback begins.
+        this.pendingPlaybackTransition = false;
+        return needsTransition;
+      }
+      if (needsTransition) {
+        this.pendingPlaybackTransition = true;
+      }
+      return this.pendingPlaybackTransition;
     };
     const operation = this.timerOperations.then(apply, apply);
     this.timerOperations = operation.then(
@@ -64,6 +84,10 @@ export class TimerManager {
     );
     this.pendingSchedule = operation;
     return operation;
+  }
+
+  acknowledgePlaybackTransition(): void {
+    this.pendingPlaybackTransition = false;
   }
 
   get mode() {
@@ -264,7 +288,7 @@ export class TimerManager {
   private async wakeFromTimerStandby(): Promise<void> {
     try {
       if (await this.isTimerOff()) {
-        await this.integration.setSetting('TIMER_OFF', 'false');
+        await this.writeTimerOffState(false);
         await this.callbacks.onTurnOn();
       }
     } catch {
@@ -298,7 +322,12 @@ export class TimerManager {
     now: Date = new Date()
   ): Promise<void> {
     const event = this.latestEvent(timers, now);
-    await this.integration.setSetting('TIMER_OFF', String(event.off));
+    await this.writeTimerOffState(event.off);
+  }
+
+  private async writeTimerOffState(off: boolean): Promise<void> {
+    await this.integration.setSetting('TIMER_OFF', String(off));
+    this.lastKnownTimerOff = off;
   }
 
   private latestEvent(timers: Timers, now: Date) {
@@ -323,8 +352,14 @@ export class TimerManager {
    * Check if player is currently off due to timer
    */
   async isTimerOff(): Promise<boolean> {
+    return (await this.readTimerOffState()) ?? false;
+  }
+
+  private async readTimerOffState(): Promise<boolean | undefined> {
     const timerOff = await this.integration.getSetting('TIMER_OFF');
-    return timerOff === 'true';
+    if (timerOff === 'true') this.lastKnownTimerOff = true;
+    else if (timerOff === 'false') this.lastKnownTimerOff = false;
+    return this.lastKnownTimerOff;
   }
 
   /**
@@ -395,9 +430,9 @@ export class TimerManager {
       if (revision !== this.pendingSchedule) return;
       if ((!standalone || !event.off) && event.off === current) return;
 
-      await this.integration.setSetting('TIMER_OFF', String(event.off));
+      await this.writeTimerOffState(event.off);
       if (revision !== this.pendingSchedule) {
-        await this.integration.setSetting('TIMER_OFF', String(current));
+        await this.writeTimerOffState(current);
         return;
       }
       if (event.off) await this.callbacks.onTurnOff();

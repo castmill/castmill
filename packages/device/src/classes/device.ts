@@ -1938,7 +1938,10 @@ export class Device extends EventEmitter {
             const standbyChanged =
               await this.timerManager.applySchedule(timers);
             channel.push('res:set', { success: true, ref: opts.ref });
-            if (standbyChanged) location.reload();
+            if (standbyChanged) {
+              location.reload();
+              this.timerManager.acknowledgePlaybackTransition();
+            }
           } catch (error) {
             channel.push('res:set', { success: false, ref: opts.ref });
           }
@@ -2922,7 +2925,10 @@ export class Device extends EventEmitter {
    * Only restart playback when entering or leaving standby.
    */
   async setTimers(timers: Timers): Promise<void> {
-    if (await this.timerManager.applySchedule(timers)) location.reload();
+    if (await this.timerManager.applySchedule(timers)) {
+      location.reload();
+      this.timerManager.acknowledgePlaybackTransition();
+    }
   }
 
   /**
