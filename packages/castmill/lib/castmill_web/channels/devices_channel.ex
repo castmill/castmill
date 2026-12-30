@@ -522,7 +522,13 @@ defmodule CastmillWeb.DevicesChannel do
          mode not in [nil, "software", "hardware"] do
       socket
     else
-      Devices.HistorySchedule.report(socket.assigns.verified_device_id, zone, offset, mode)
+      device_id = socket.assigns.verified_device_id
+
+      case Devices.HistorySchedule.report(device_id, zone, offset, mode) do
+        {:ok, true} -> Castmill.Automations.notify_devices([device_id])
+        _ -> :ok
+      end
+
       assign(socket, :schedule_report, report)
     end
   end

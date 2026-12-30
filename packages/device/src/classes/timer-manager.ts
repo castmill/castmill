@@ -29,6 +29,7 @@ export class TimerManager {
   private appliedMode?: 'software' | 'hardware';
   private appliedSchedule?: string;
   private pendingSchedule = Promise.resolve(false);
+  private timerOperations = Promise.resolve<void>(undefined);
 
   get scheduleRevision() {
     return this.pendingSchedule;
@@ -56,8 +57,13 @@ export class TimerManager {
       }
       return wasOff !== (await this.isTimerOff());
     };
-    this.pendingSchedule = this.pendingSchedule.then(apply, apply);
-    return this.pendingSchedule;
+    const operation = this.timerOperations.then(apply, apply);
+    this.timerOperations = operation.then(
+      () => undefined,
+      () => undefined
+    );
+    this.pendingSchedule = operation;
+    return operation;
   }
 
   get mode() {
@@ -273,23 +279,37 @@ export class TimerManager {
    * Check if any timer should trigger now (software fallback implementation)
    */
   async checkTimers(now: Date = new Date()) {
-    if (this.mode === 'hardware') return;
+    const revision = this.pendingSchedule;
+    const check = async () => {
+      if (revision !== this.pendingSchedule || this.mode === 'hardware') return;
 
-    const timers = await this.readStoredTimers();
-    if (this.mode !== 'software') return;
-    const event = this.latestEvent(timers, now);
-    if (!event.at) return;
+      const timers = await this.readStoredTimers();
+      if (this.mode !== 'software') return;
+      const event = this.latestEvent(timers, now);
+      if (!event.at) return;
 
-    // Sleep or browser throttling can skip entire windows. Reconcile the
-    // current window, but keep standalone on/off alarms minute-specific.
-    const standalone = !timers.on.length || !timers.off.length;
-    if (standalone && now.getTime() - event.at.getTime() >= 60_000) return;
-    if ((!standalone || !event.off) && event.off === (await this.isTimerOff()))
-      return;
+      // Sleep or browser throttling can skip entire windows. Reconcile the
+      // current window, but keep standalone on/off alarms minute-specific.
+      const standalone = !timers.on.length || !timers.off.length;
+      if (standalone && now.getTime() - event.at.getTime() >= 60_000) return;
+      const current = await this.isTimerOff();
+      if (revision !== this.pendingSchedule) return;
+      if ((!standalone || !event.off) && event.off === current) return;
 
-    await this.integration.setSetting('TIMER_OFF', String(event.off));
-    if (event.off) await this.callbacks.onTurnOff();
-    else await this.callbacks.onTurnOn();
+      await this.integration.setSetting('TIMER_OFF', String(event.off));
+      if (revision !== this.pendingSchedule) {
+        await this.integration.setSetting('TIMER_OFF', String(current));
+        return;
+      }
+      if (event.off) await this.callbacks.onTurnOff();
+      else await this.callbacks.onTurnOn();
+    };
+    const operation = this.timerOperations.then(check, check);
+    this.timerOperations = operation.then(
+      () => undefined,
+      () => undefined
+    );
+    await operation;
   }
 
   /**

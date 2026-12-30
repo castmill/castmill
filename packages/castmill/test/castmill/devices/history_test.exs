@@ -15,10 +15,32 @@ defmodule Castmill.Devices.HistoryTest do
     now = div(System.system_time(:millisecond), @minute) * @minute
     last = now - 36 * 60 * @minute
     assert :ok = HistoryStore.contact(device.id, now - 31 * 24 * 60 * @minute)
-    assert History.read(device, "24h").lastContact == nil
+    no_contact = History.read(device, "24h")
+    assert no_contact.lastContact == nil
+    assert [%{state: "unknown", connected: nil}] = no_contact.activity
+
     assert :ok = HistoryStore.contact(device.id, last - @minute)
     assert :ok = HistoryStore.contact(device.id, last)
     for range <- ["24h", "7d", "30d"], do: assert(History.read(device, range).lastContact == last)
+
+    history = History.read(device, "24h")
+    assert [%{state: "disconnected", connected: false, from: from, to: to}] = history.activity
+    assert from == history.from
+    assert to == history.to
+  end
+
+  test "an earlier retained contact does not override synced gaps or observed playback" do
+    data = %{
+      contacts: [],
+      records: [%{"at" => 2 * @minute, "activity" => "c"}],
+      through: 3 * @minute
+    }
+
+    assert [
+             %{state: "unknown", connected: false},
+             %{state: "offline_cached", connected: false},
+             %{state: "disconnected", connected: false}
+           ] = History.activity(data, [], @minute, 5 * @minute, 0)
   end
 
   test "actual timer standby is distinct from both connectivity and scheduled intent" do

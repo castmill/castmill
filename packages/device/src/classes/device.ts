@@ -537,7 +537,7 @@ export class Device extends EventEmitter {
       target: 'poster',
       baseUrl: this.baseUrl,
       recoverStalledPlayback: true,
-      onItemProgress: (element) => this.history?.playback.itemProgress(element),
+      onItemProgress: (element) => this.history?.itemProgress(element),
       reportError: (report) => {
         if (report.category === 'playback') this.history?.change('s');
         this.errorReporter.report(report);

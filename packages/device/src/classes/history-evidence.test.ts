@@ -53,6 +53,45 @@ describe('rendered item evidence', () => {
     expect(playback.observe()).toBe('s');
   });
 
+  it('consumes only item evidence, preserving playlist progress for the checkpoint', () => {
+    const layer = document.createElement('div');
+    layer.innerHTML =
+      '<div data-component="image" data-image-ready="true" style="background-image:url(blob:photo)"></div>';
+    item.innerHTML = '<div data-component="text">Message</div>';
+    playback.tick(1);
+    playback.tick(2);
+    playback.itemProgress(item);
+    expect(playback.consumeItemEvidence()).toBe('p');
+    expect(playback.consumeItemEvidence()).toBeUndefined();
+    expect(playback.observe(layer)).toBe('c');
+    expect(playback.observe(layer)).toBe('s');
+  });
+
+  it('preserves playlist progress when an item yields no evidence', () => {
+    const layer = document.createElement('div');
+    layer.innerHTML =
+      '<div data-component="image" data-image-ready="true" style="background-image:url(blob:photo)"></div>';
+    item.innerHTML = '<div data-component="text"> </div>';
+    playback.tick(1);
+    playback.tick(2);
+    playback.itemProgress(item);
+    expect(playback.consumeItemEvidence()).toBeUndefined();
+    expect(playback.observe(layer)).toBe('c');
+  });
+
+  it('preserves visible-item baselines when consuming item evidence', () => {
+    const layer = document.createElement('div');
+    layer.innerHTML =
+      '<div data-layer><div data-component="image" data-image-ready="true" style="background-image:url(blob:first)"></div></div>';
+    expect(playback.observe(layer)).toBe('s');
+    layer.innerHTML =
+      '<div data-layer><div data-component="image" data-image-ready="true" style="background-image:url(blob:second)"></div></div>';
+    item.innerHTML = '<div data-component="text">Message</div>';
+    playback.itemProgress(item);
+    expect(playback.consumeItemEvidence()).toBe('p');
+    expect(playback.observe(layer)).toBe('c');
+  });
+
   it('only counts a loaded, visible web frame, never a web error', () => {
     item.innerHTML = '<div data-component="web" role="alert">Invalid</div>';
     expect(sample()).toBe('s');

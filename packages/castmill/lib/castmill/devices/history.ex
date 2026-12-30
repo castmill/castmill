@@ -38,7 +38,7 @@ defmodule Castmill.Devices.History do
       sensorLabels: data.sensor_labels,
       lastContact: last_contact,
       connectionOnly: is_nil(data.through) and data.records == [],
-      activity: activity(data, schedule, from, now),
+      activity: activity(data, schedule, from, now, last_contact),
       schedule: schedule,
       trends: trends(data.records, from, now, if(range == "24h", do: 5, else: 60))
     }
@@ -68,12 +68,14 @@ defmodule Castmill.Devices.History do
     |> Map.new(fn {key, points} -> {key, Enum.sort_by(points, & &1.at)} end)
   end
 
-  def activity(data, schedule, from, to) do
+  def activity(data, schedule, from, to, last_contact \\ nil) do
     contacts = MapSet.new(data.contacts)
     {samples, markers} = index_records(data.records)
     # The whole preceding session may have run from cache before the first join.
+    first_contact = min(last_contact || to, Enum.min(data.contacts, fn -> to end))
+
     first =
-      Enum.reduce(samples, Enum.min(data.contacts, fn -> to end), fn {at, _}, acc ->
+      Enum.reduce(samples, first_contact, fn {at, _}, acc ->
         min(at, acc)
       end)
 

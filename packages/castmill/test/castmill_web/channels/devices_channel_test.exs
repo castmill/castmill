@@ -133,17 +133,23 @@ defmodule CastmillWeb.DevicesChannelTest do
       {:ok, %{schedule_report: true}, socket} =
         subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{"token" => token})
 
+      Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{device.id}")
       report = %{"timezone" => "UTC", "offset" => -60, "timer_mode" => "hardware"}
 
-      for payload <- [
-            report,
-            report,
-            %{report | "timer_mode" => "software"},
-            %{report | "offset" => 10000}
-          ] do
-        ref = push(socket, "heartbeat", payload)
-        assert_reply ref, :ok
-      end
+      ref = push(socket, "heartbeat", report)
+      assert_reply ref, :ok
+      assert_receive %{event: "automations_updated"}
+
+      ref = push(socket, "heartbeat", report)
+      assert_reply ref, :ok
+      refute_receive %{event: "automations_updated"}
+
+      ref = push(socket, "heartbeat", %{report | "timer_mode" => "software"})
+      assert_reply ref, :ok
+      refute_receive %{event: "automations_updated"}
+
+      ref = push(socket, "heartbeat", %{report | "offset" => 10000})
+      assert_reply ref, :ok
 
       assert %{timezone: "Etc/GMT+1", timer_mode: "software"} =
                Castmill.Devices.get_device(device.id)

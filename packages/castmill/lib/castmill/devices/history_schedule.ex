@@ -6,45 +6,48 @@ defmodule Castmill.Devices.HistorySchedule do
     device_id = Ecto.UUID.dump!(id)
     fallback = zone in [nil, "UTC", "Etc/UTC", "GMT"]
 
-    # Legacy players can report UTC even in a named zone. Prefer a matching
-    # stored zone so future DST changes still apply to timers and automations.
-    candidate =
-      if fallback do
-        case Repo.query!("SELECT timezone FROM devices WHERE id=$1", [device_id]).rows do
+    Repo.transaction(fn ->
+      stored_zone =
+        case Repo.query!("SELECT timezone FROM devices WHERE id=$1 FOR UPDATE", [device_id]).rows do
           [[stored]] -> stored
           [] -> nil
         end
-      else
-        zone
-      end
 
-    timezone =
-      case is_binary(candidate) && DateTime.shift_zone(DateTime.utc_now(), candidate) do
-        {:ok, dt} when dt.utc_offset + dt.std_offset == offset * 60 ->
-          candidate
+      # Legacy players can report UTC even in a named zone. Prefer a matching
+      # stored zone so future DST changes still apply to timers and automations.
+      candidate = if fallback, do: stored_zone, else: zone
 
-        _ when fallback and rem(offset, 60) == 0 ->
-          # Etc/GMT uses the POSIX sign, opposite to the offset east of UTC.
-          hours = div(-offset, 60)
-          if hours == 0, do: "UTC", else: "Etc/GMT#{if hours > 0, do: "+"}#{hours}"
+      timezone =
+        case is_binary(candidate) && DateTime.shift_zone(DateTime.utc_now(), candidate) do
+          {:ok, dt} when dt.utc_offset + dt.std_offset == offset * 60 ->
+            candidate
 
-        _ ->
-          nil
-      end
+          _ when fallback and rem(offset, 60) == 0 ->
+            # Etc/GMT uses the POSIX sign, opposite to the offset east of UTC.
+            hours = div(-offset, 60)
+            if hours == 0, do: "UTC", else: "Etc/GMT#{if hours > 0, do: "+"}#{hours}"
 
-    # A fractional offset has no Etc/GMT equivalent. Record an unknown zone
-    # rather than keeping a false UTC schedule. Ignore invalid named reports.
-    replace_zone = fallback or not is_nil(timezone)
+          _ ->
+            nil
+        end
 
-    Repo.query!(
-      """
-      UPDATE devices SET timezone = CASE WHEN $4 THEN $2::text ELSE timezone END,
-        timer_mode = coalesce($3, timer_mode)
-      WHERE id = $1 AND (($4 AND timezone IS DISTINCT FROM $2)
-        OR ($3::text IS NOT NULL AND timer_mode IS DISTINCT FROM $3))
-      """,
-      [device_id, timezone, mode, replace_zone]
-    )
+      # A fractional offset has no Etc/GMT equivalent. Record an unknown zone
+      # rather than keeping a false UTC schedule. Ignore invalid named reports.
+      replace_zone = fallback or not is_nil(timezone)
+
+      result =
+        Repo.query!(
+          """
+          UPDATE devices SET timezone = CASE WHEN $4 THEN $2::text ELSE timezone END,
+            timer_mode = coalesce($3, timer_mode)
+          WHERE id = $1 AND (($4 AND timezone IS DISTINCT FROM $2)
+            OR ($3::text IS NOT NULL AND timer_mode IS DISTINCT FROM $3))
+          """,
+          [device_id, timezone, mode, replace_zone]
+        )
+
+      replace_zone and stored_zone != timezone and result.num_rows == 1
+    end)
   end
 
   def prune do

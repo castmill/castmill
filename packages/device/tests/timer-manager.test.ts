@@ -238,6 +238,119 @@ describe('TimerManager', () => {
       expect(integration.setTimers).toHaveBeenCalledTimes(3);
     });
 
+    it('serializes timer checks with schedule updates', async () => {
+      let releaseOldCheck!: () => void;
+      const oldCheckPaused = new Promise<void>((resolve) => {
+        releaseOldCheck = resolve;
+      });
+      let pauseOldCheck = false;
+      let oldCheckReachedPauseResolve!: () => void;
+      const oldCheckReachedPause = new Promise<void>((resolve) => {
+        oldCheckReachedPauseResolve = resolve;
+      });
+      const settings: Record<string, string> = {};
+      const integration = createMockIntegration({
+        getSetting: vi.fn(async (key: string) => {
+          if (key === 'TIMER_OFF' && pauseOldCheck) {
+            oldCheckReachedPauseResolve();
+            await oldCheckPaused;
+          }
+          return settings[key] ?? null;
+        }),
+        setSetting: vi.fn(async (key: string, value: string) => {
+          settings[key] = value;
+        }),
+      });
+      const { manager, callbacks } = createTimerManager(integration);
+
+      await manager.applySchedule({
+        on: [{ hours: 8, minutes: 0, weekDays: ['ALL'] }],
+        off: [{ hours: 10, minutes: 0, weekDays: ['ALL'] }],
+      });
+      manager.dispose();
+      await manager.checkTimers(new Date(2026, 2, 29, 12, 0));
+      await integration.setSetting('TIMER_OFF', 'false');
+      vi.mocked(callbacks.onTurnOff).mockClear();
+      vi.mocked(callbacks.onTurnOn).mockClear();
+      pauseOldCheck = true;
+      const checking = manager.checkTimers(new Date(2026, 2, 29, 12, 0));
+      await oldCheckReachedPause;
+      const applying = manager.applySchedule({ on: [], off: [] });
+      releaseOldCheck();
+
+      await checking;
+      await applying;
+      expect(await manager.isTimerOff()).toBe(false);
+      expect(callbacks.onTurnOff).not.toHaveBeenCalled();
+      expect(callbacks.onTurnOn).not.toHaveBeenCalled();
+    });
+
+    it('discards a queued check when a new schedule is requested', async () => {
+      const { manager, integration, callbacks } = createTimerManager();
+      await integration.setSetting(
+        'TIMERS',
+        JSON.stringify({
+          on: [{ hours: 8, minutes: 0, weekDays: ['ALL'] }],
+          off: [{ hours: 10, minutes: 0, weekDays: ['ALL'] }],
+        })
+      );
+      await integration.setSetting('TIMER_OFF', 'false');
+
+      const checking = manager.checkTimers(new Date(2026, 2, 29, 12, 0));
+      const applying = manager.applySchedule({ on: [], off: [] });
+      await checking;
+      await applying;
+
+      expect(await manager.isTimerOff()).toBe(false);
+      expect(callbacks.onTurnOff).not.toHaveBeenCalled();
+      expect(callbacks.onTurnOn).not.toHaveBeenCalled();
+      manager.dispose();
+    });
+
+    it('restores timer state if a schedule changes during a timer write', async () => {
+      let releaseWrite!: () => void;
+      let writeStarted!: () => void;
+      const pausedWrite = new Promise<void>((resolve) => {
+        releaseWrite = resolve;
+      });
+      const reachedWrite = new Promise<void>((resolve) => {
+        writeStarted = resolve;
+      });
+      const settings: Record<string, string> = {};
+      let pauseWrite = false;
+      const integration = createMockIntegration({
+        getSetting: vi.fn(async (key: string) => settings[key] ?? null),
+        setSetting: vi.fn(async (key: string, value: string) => {
+          if (key === 'TIMER_OFF' && value === 'true' && pauseWrite) {
+            writeStarted();
+            await pausedWrite;
+          }
+          settings[key] = value;
+        }),
+      });
+      const { manager, callbacks } = createTimerManager(integration);
+      await integration.setSetting(
+        'TIMERS',
+        JSON.stringify({
+          on: [{ hours: 8, minutes: 0, weekDays: ['ALL'] }],
+          off: [{ hours: 10, minutes: 0, weekDays: ['ALL'] }],
+        })
+      );
+      await integration.setSetting('TIMER_OFF', 'false');
+      pauseWrite = true;
+      const checking = manager.checkTimers(new Date(2026, 2, 29, 12, 0));
+      await reachedWrite;
+      const applying = manager.applySchedule({ on: [], off: [] });
+      releaseWrite();
+      await checking;
+
+      expect(await applying).toBe(false);
+      expect(await manager.isTimerOff()).toBe(false);
+      expect(callbacks.onTurnOff).not.toHaveBeenCalled();
+      expect(callbacks.onTurnOn).not.toHaveBeenCalled();
+      manager.dispose();
+    });
+
     it('does not resume an earlier fallback after a failed native cleanup', async () => {
       const timers: Timers = {
         on: [{ hours: 8, minutes: 0, weekDays: ['ALL'] }],

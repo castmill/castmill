@@ -360,6 +360,54 @@ describe('device history', () => {
     }
   });
 
+  it('accounts item-progress callbacks in the minute observed', async () => {
+    const history = new DeviceHistory('one', undefined, () => 's');
+    const item = document.createElement('div');
+    item.innerHTML = '<div data-component="text">Message</div>';
+    document.body.appendChild(item);
+    try {
+      history.transition('starting');
+      vi.setSystemTime(epoch + MINUTE - 1);
+      history.itemProgress(item);
+      expect(new HistoryQueue('one').batch(start + 1)[0].activity).toBe('p');
+      item.remove();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(
+        new HistoryQueue('one')
+          .batch(start + 2)
+          .map((record) => record.activity)
+          .join('')
+      ).toBe('ps');
+    } finally {
+      item.remove();
+      history.stop();
+    }
+  });
+
+  it('retains playlist progress for the next checkpoint after an item callback', async () => {
+    const layer = document.createElement('div');
+    layer.innerHTML =
+      '<div data-component="image" data-image-ready="true" style="background-image:url(blob:photo)"></div>';
+    const observe = vi.fn((playback: PlaybackEvidence) =>
+      playback.observe(layer)
+    );
+    const history = new DeviceHistory('one', undefined, observe);
+    const item = document.createElement('div');
+    item.innerHTML = '<div data-component="text">Message</div>';
+    document.body.appendChild(item);
+    try {
+      history.transition('starting');
+      history.playback.tick(1);
+      history.playback.tick(2);
+      history.itemProgress(item);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(observe).toHaveReturnedWith('c');
+    } finally {
+      item.remove();
+      history.stop();
+    }
+  });
+
   it.each(['c', 'p'] as const)(
     'keeps %s through a same-minute restart but allows standby',
     (activity) => {

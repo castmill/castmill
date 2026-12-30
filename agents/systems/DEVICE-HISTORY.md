@@ -13,7 +13,9 @@ points; longer views use hourly points. Do not interpolate missing data.
   heartbeat in each minute. A contact means connected at some point in the
   minute; overlapping sessions union together. Unmodified players provide
   this track only. Last contact uses the full retention period regardless of
-  the selected chart range. There is no backfill from free-text device events.
+  the selected chart range. A retained contact before the chart lookback
+  establishes a disconnected baseline, without overriding synced gaps or
+  playback evidence. There is no backfill from free-text device events.
 - `packages/device/src/classes/device-history.ts` records local activity even
   before the device can log in. Observed playback requires more than queued
   content. A local resource and a progressing player are evidence of cached

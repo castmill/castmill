@@ -174,11 +174,16 @@ export class PlaybackEvidence {
     }
   }
 
+  consumeItemEvidence() {
+    const rendered = this.rendered;
+    this.rendered = undefined;
+    return rendered;
+  }
+
   observe(layer?: HTMLElement, blocked = false): Activity {
     let progress = this.progress;
     this.progress = false;
-    const rendered = this.rendered;
-    this.rendered = undefined;
+    const rendered = this.consumeItemEvidence();
     if (this.state === 'standby') return 't';
     if (this.state === 'stopped') return 'i';
     if (rendered) return rendered;

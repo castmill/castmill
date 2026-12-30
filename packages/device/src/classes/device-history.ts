@@ -115,6 +115,12 @@ export class DeviceHistory {
     this.change(this.playback.transition(state));
   }
 
+  itemProgress(item: HTMLElement) {
+    this.playback.itemProgress(item);
+    const activity = this.playback.consumeItemEvidence();
+    if (activity === 'c' || activity === 'p') this.change(activity);
+  }
+
   shutdown() {
     this.shuttingDown ??= this.minute();
     this.queue.record(this.shuttingDown, this.state, { shutdown: true });
