@@ -217,6 +217,29 @@ defmodule Castmill.Devices.HistoryTest do
     end
   end
 
+  test "conflicting offsets affect timer history but not the automation clock" do
+    org = organization_fixture(%{network_id: network_fixture().id})
+    device = device_fixture(%{organization_id: org.id, timezone: "Europe/Stockholm"})
+    assert {:ok, false} = HistorySchedule.report(device.id, "UTC", -60, "software")
+    entry = %{"days" => [0], "startHour" => 12, "endHour" => 15}
+    {:ok, _} = Devices.set_device_schedule(device.id, [entry])
+    saved = Repo.reload!(device)
+    assert saved.timezone == "Europe/Stockholm"
+    assert History.read(saved, "24h").timezone == "Etc/GMT+1"
+
+    assert [["Etc/GMT+1"]] =
+             Repo.query!(
+               "SELECT timezone FROM device_schedule_history WHERE device_id=$1 ORDER BY id DESC LIMIT 1",
+               [Ecto.UUID.dump!(device.id)]
+             ).rows
+
+    assert {:ok, false} = HistorySchedule.report(device.id, nil, 330, "software")
+    assert Repo.reload!(device).timezone == "Europe/Stockholm"
+    assert History.read(Repo.reload!(device), "24h").timezone == ""
+    {:ok, _} = Devices.update_device(saved, %{timezone: "Asia/Kolkata"})
+    assert History.read(Repo.reload!(device), "24h").timezone == "Asia/Kolkata"
+  end
+
   test "a fractional offset contradicting UTC marks configured windows unknown until a valid report" do
     org = organization_fixture(%{network_id: network_fixture().id})
     device = device_fixture(%{organization_id: org.id, timezone: "UTC"})
@@ -224,13 +247,18 @@ defmodule Castmill.Devices.HistoryTest do
     {:ok, _} = Devices.set_device_schedule(device.id, [entry])
     HistorySchedule.report(device.id, "UTC", 330, "software")
 
-    assert %{timezone: nil, timer_mode: "software"} = Repo.reload!(device)
+    assert %{timezone: "UTC", timer_timezone_override: "", timer_mode: "software"} =
+             Repo.reload!(device)
+
     future = System.system_time(:millisecond) + @minute
     assert HistorySchedule.read(device.id, future, future + @minute) == []
 
     HistorySchedule.report(device.id, "Asia/Kolkata", 330, nil)
     HistorySchedule.report(device.id, "invalid", 330, "hardware")
-    assert %{timezone: "Asia/Kolkata", timer_mode: "hardware"} = Repo.reload!(device)
+
+    assert %{timezone: "Asia/Kolkata", timer_timezone_override: nil, timer_mode: "hardware"} =
+             Repo.reload!(device)
+
     assert [%{mode: "hardware"} | _] = HistorySchedule.read(device.id, future, future + @minute)
   end
 

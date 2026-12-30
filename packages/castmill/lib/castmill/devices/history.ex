@@ -31,7 +31,7 @@ defmodule Castmill.Devices.History do
     %{
       from: from,
       to: now,
-      timezone: device.timezone || "",
+      timezone: device.timer_timezone_override || device.timezone || "",
       timerMode: device.timer_mode,
       alwaysOn: device.schedule in [nil, %{"entries" => []}],
       through: data.through,

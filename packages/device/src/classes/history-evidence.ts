@@ -159,7 +159,7 @@ export class PlaybackEvidence {
       return;
     }
     const components = item.querySelectorAll<HTMLElement | SVGElement>(
-      '[data-component="text"], [data-component="qr-code"] > svg, iframe[data-component="web"][data-web-ready="true"]'
+      '[data-component="text"], [data-component="qr-code"] > svg'
     );
     for (let i = 0; i < components.length; i++) {
       const component = components[i];

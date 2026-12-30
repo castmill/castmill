@@ -123,7 +123,7 @@ describe('Web template component', () => {
     frame().dispatchEvent(new dom.window.Event('load'));
     await flush();
     expect(ready).to.equal(1);
-    expect(frame().getAttribute('data-web-ready')).to.equal('true');
+    expect(frame().hasAttribute('data-web-ready')).to.equal(false);
     frame().dispatchEvent(new dom.window.Event('load'));
     await flush();
     expect(ready).to.equal(1);
@@ -175,9 +175,8 @@ describe('Web template component', () => {
       .subscribe((block) => blocks.push(block))
       .unsubscribe();
     expect(blocks).to.deep.equal([undefined]);
-    expect(frame().getAttribute('data-web-ready')).to.equal('true');
     frame().dispatchEvent(new dom.window.Event('error'));
-    expect(frame().hasAttribute('data-web-ready')).to.equal(false);
+    expect(errors[errors.length - 1].code).to.equal('web-load-failed');
   });
 
   it('bounds loading time and cancels the timeout when unloaded', async () => {

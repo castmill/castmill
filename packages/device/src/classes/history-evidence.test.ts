@@ -92,18 +92,17 @@ describe('rendered item evidence', () => {
     expect(playback.observe(layer)).toBe('c');
   });
 
-  it('only counts a loaded, visible web frame, never a web error', () => {
+  it('keeps unverified web navigation unknown unless explicitly blocked', () => {
     item.innerHTML = '<div data-component="web" role="alert">Invalid</div>';
-    expect(sample()).toBe('s');
+    expect(playback.observe(item, true)).toBe('s');
     const frame = document.createElement('iframe');
     frame.dataset.component = 'web';
     frame.src = 'https://example.org/';
     item.appendChild(frame);
-    expect(sample()).toBe('s');
+    // Older renderers mark even failed cross-origin loads ready.
     frame.dataset.webReady = 'true';
-    item.style.display = 'none';
-    expect(sample()).toBe('s');
-    item.style.display = 'block';
-    expect(sample()).toBe('p');
+    playback.itemProgress(item);
+    expect(playback.observe(item)).toBe('u');
+    expect(playback.observe(item, true)).toBe('s');
   });
 });

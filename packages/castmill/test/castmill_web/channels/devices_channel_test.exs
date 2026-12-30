@@ -133,12 +133,11 @@ defmodule CastmillWeb.DevicesChannelTest do
       {:ok, %{schedule_report: true}, socket} =
         subscribe_and_join(socket, DevicesChannel, "devices:#{device.id}", %{"token" => token})
 
-      Phoenix.PubSub.subscribe(Castmill.PubSub, "devices:#{device.id}")
       report = %{"timezone" => "UTC", "offset" => -60, "timer_mode" => "hardware"}
 
       ref = push(socket, "heartbeat", report)
       assert_reply ref, :ok
-      assert_receive %{event: "automations_updated"}
+      refute_receive %{event: "automations_updated"}
 
       ref = push(socket, "heartbeat", report)
       assert_reply ref, :ok
@@ -151,7 +150,7 @@ defmodule CastmillWeb.DevicesChannelTest do
       ref = push(socket, "heartbeat", %{report | "offset" => 10000})
       assert_reply ref, :ok
 
-      assert %{timezone: "Etc/GMT+1", timer_mode: "software"} =
+      assert %{timer_timezone_override: "Etc/GMT+1", timer_mode: "software"} =
                Castmill.Devices.get_device(device.id)
 
       assert [["hardware"], ["software"]] =
@@ -159,6 +158,13 @@ defmodule CastmillWeb.DevicesChannelTest do
                  "SELECT timer_mode FROM device_schedule_history WHERE device_id=$1 AND timer_mode IS NOT NULL ORDER BY id",
                  [Ecto.UUID.dump!(device.id)]
                ).rows
+
+      ref = push(socket, "heartbeat", %{"timezone" => "Asia/Kolkata", "offset" => 330})
+      assert_reply ref, :ok
+      assert_receive %{event: "automations_updated"}
+
+      assert %{timezone: "Asia/Kolkata", timer_timezone_override: nil} =
+               Castmill.Devices.get_device(device.id)
     end
 
     test "advertises and acknowledges device heartbeats, restoring presence", %{

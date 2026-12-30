@@ -27,8 +27,10 @@ points; longer views use hourly points. Do not interpolate missing data.
   current unblocked item while its clock advances. Inspect it before a
   transition replaces it; a visible Messages text layer can play even if its
   optional background fails. Sample short items on an advancing tick before
-  they finish. Visible rendered QR codes and loaded web frames count as
-  playback, not as evidence of caching. A minute with observed playback is not
+  they finish. Visible rendered QR codes count as playback, not caching.
+  An iframe load (including a failed navigation) unblocks the playlist but
+  is not playback evidence. Web-only playback stays unknown unless blocked.
+  A minute with observed playback is not
   reclassified as stalled by a later missed check in the same minute.
   Offline refers to the Castmill
   connection, not all network traffic.
@@ -86,7 +88,10 @@ Use the timer's actual mode, not a platform name: failed native timers can
 fall back to software. When Crosswalk reports UTC or omits its zone, retain
 a stored zone matching its current offset. Otherwise use the matching
 whole-hour `Etc/GMT` zone (reversed sign). A conflicting fractional
-offset leaves the zone unknown rather than applying UTC. Software schedules
+offset leaves the zone unknown rather than applying UTC. These fallbacks
+only override timer history and its chart axis, not the canonical timezone
+used by clock automations. A verified named report or a change to the
+canonical zone clears the override. Software schedules
 follow JavaScript local time: shift skipped times by the DST gap and use the
 first occurrence of repeated times. Changes apply from report time and never
 reinterpret earlier schedules.

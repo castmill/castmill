@@ -33,22 +33,26 @@ defmodule Castmill.Devices.HistorySchedule do
             nil
         end
 
-      # A fractional offset has no Etc/GMT equivalent. Record an unknown zone
-      # rather than keeping a false UTC schedule. Ignore invalid named reports.
-      replace_zone = fallback or not is_nil(timezone)
+      # Only verified named zones should change the automation clock.
+      # Invalid named reports leave the previous timer evidence untouched.
+      canonical = if fallback, do: stored_zone, else: timezone || stored_zone
+      override = if fallback and timezone != stored_zone, do: timezone || ""
+      update_timer = fallback or not is_nil(timezone)
 
       result =
         Repo.query!(
           """
-          UPDATE devices SET timezone = CASE WHEN $4 THEN $2::text ELSE timezone END,
+          UPDATE devices SET timezone = $2,
+            timer_timezone_override = CASE WHEN $4 THEN $5::text ELSE timer_timezone_override END,
             timer_mode = coalesce($3, timer_mode)
-          WHERE id = $1 AND (($4 AND timezone IS DISTINCT FROM $2)
+          WHERE id = $1 AND (timezone IS DISTINCT FROM $2
+            OR ($4 AND timer_timezone_override IS DISTINCT FROM $5)
             OR ($3::text IS NOT NULL AND timer_mode IS DISTINCT FROM $3))
           """,
-          [device_id, timezone, mode, replace_zone]
+          [device_id, canonical, mode, update_timer, override]
         )
 
-      replace_zone and stored_zone != timezone and result.num_rows == 1
+      stored_zone != canonical and result.num_rows == 1
     end)
   end
 
